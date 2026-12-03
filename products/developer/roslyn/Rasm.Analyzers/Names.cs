@@ -10,94 +10,6 @@ namespace Rasm.Analyzers;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class NamespaceOwnerAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Borrowed = new(
-        "RASM3005",
-        "Namespace owned by a referenced assembly, declare under project namespace",
-        "`{1}` declares `{0}`, declare types under the project namespace",
-        Categories.CSharp,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "Declare types under project namespaces, outside every namespace a referenced assembly declares.",
-        Link());
-
-    private static readonly DiagnosticDescriptor Clash = new(
-        "RASM3006",
-        "Type name clashes with an imported type, rename the declaration",
-        "`{0}` clashes with `{1}`, rename the project declaration",
-        Categories.CSharp,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "Name namespace-level types apart from public imported types and public types of project references, of equal arity.",
-        Link());
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Borrowed, Clash];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            IAssemblySymbol own = start.Compilation.Assembly;
-            bool Exposed(INamedTypeSymbol other) => other.DeclaredAccessibility is Accessibility.Public && !Same(other.ContainingAssembly, own);
-            Lazy<ILookup<(string Name, int Arity), INamedTypeSymbol>> available = new(() => {
-                List<INamedTypeSymbol> referenced = [];
-                List<INamespaceSymbol> remaining = [.. Projects(start.Compilation, start.Options).Select(static source => source.GlobalNamespace)];
-                while (remaining.Count is not 0) {
-                    INamespaceSymbol space = remaining[remaining.Count - 1];
-                    remaining.RemoveAt(remaining.Count - 1);
-                    referenced.AddRange(space.GetTypeMembers().Where(Exposed));
-                    remaining.AddRange(space.GetNamespaceMembers());
-                }
-                return referenced.ToLookup(static type => (type.Name, type.Arity));
-            });
-            start.RegisterSyntaxNodeAction(
-                static node => {
-                    BaseNamespaceDeclarationSyntax declaration = (BaseNamespaceDeclarationSyntax)node.Node;
-                    if (node.SemanticModel.GetDeclaredSymbol(declaration, node.CancellationToken) is INamespaceSymbol declared
-                        && node.Compilation.GetCompilationNamespace(declared)?.ConstituentNamespaces.FirstOrDefault(space => space.ContainingAssembly is { } owner && !Same(owner, node.Compilation.Assembly)) is { ContainingAssembly: { } assembly })
-                        node.ReportDiagnostic(Diagnostic.Create(Borrowed, declaration.Name.GetLocation(), declared.ToDisplayString(), assembly.Name));
-                },
-                SyntaxKind.NamespaceDeclaration,
-                SyntaxKind.FileScopedNamespaceDeclaration);
-            start.RegisterSymbolStartAction(
-                symbol => {
-                    if (symbol.Symbol is not INamedTypeSymbol { ContainingType: null } type || type.Locations.FirstOrDefault(static location => location.IsInSource) is not { } first) return;
-                    ConcurrentBag<ImmutableArray<INamedTypeSymbol>> clashes = [];
-                    symbol.RegisterSyntaxNodeAction(
-                        node => clashes.Add([.. node.SemanticModel.GetImportScopes(node.Node.SpanStart, node.CancellationToken)
-                            .SelectMany(static scope => scope.Imports).Select(static import => import.NamespaceOrType).OfType<INamespaceSymbol>()
-                            .Distinct<INamespaceSymbol>(SymbolEqualityComparer.Default).SelectMany(space => space.GetTypeMembers(type.Name, type.Arity)).Where(Exposed)]),
-                        SyntaxKind.ClassDeclaration,
-                        SyntaxKind.StructDeclaration,
-                        SyntaxKind.RecordDeclaration,
-                        SyntaxKind.RecordStructDeclaration,
-                        SyntaxKind.InterfaceDeclaration,
-                        SyntaxKind.EnumDeclaration,
-                        SyntaxKind.DelegateDeclaration);
-                    Report(symbol, _ => clashes.SelectMany(static found => found).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
-                        .OrderBy(static found => found.ContainingAssembly.Identity.ToString(), StringComparer.Ordinal).ThenBy(static found => found.ToDisplayString(), StringComparer.Ordinal)
-                        .Concat(available.Value[(type.Name, type.Arity)]).Take(1)
-                        .Select(clash => Diagnostic.Create(Clash, first, type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), clash.ToDisplayString())));
-                },
-                SymbolKind.NamedType);
-        });
-    }
-
-    internal static ImmutableArray<IAssemblySymbol> Projects(Compilation compilation, AnalyzerOptions options) {
-        ImmutableHashSet<string> projects = [
-            with(StringComparer.Ordinal),
-            .. options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue("build_property.ProjectReferenceAssemblies", out string? listed)
-                ? listed.Split([','], StringSplitOptions.RemoveEmptyEntries)
-                : [],
-        ];
-        return [.. compilation.SourceModule.ReferencedAssemblySymbols.Where(assembly => projects.Contains(assembly.Identity.Name))];
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class QualifiedNameAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
@@ -129,7 +41,7 @@ public sealed class QualifiedNameAnalyzer : DiagnosticAnalyzer {
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Write types and delegates at each use: where two imported namespaces hold one simple name, import the namespace the file names simply and write the other type through its namespace; a namespace alias keeps the namespace's own name, and a tuple alias stays only where more than one use reads its shape.",
+        "Write types, delegates, and namespaces by their own names, which an alias choosing between two imported types of one name keeps. A tuple alias stays where more than one use reads its shape.",
         Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Shadowed, Qualified, Renamed];
@@ -141,13 +53,11 @@ public sealed class QualifiedNameAnalyzer : DiagnosticAnalyzer {
             static node => {
                 if (node.Node is UsingDirectiveSyntax { Alias: not null } directive
                     && node.SemanticModel.GetDeclaredSymbol(directive, node.CancellationToken) is { Target: var target } alias
-                    && target switch {
-                        INamespaceSymbol space => !string.Equals(alias.Name, space.Name, StringComparison.Ordinal),
-                        INamedTypeSymbol { IsTupleType: true } when directive.GlobalKeyword.IsKind(SyntaxKind.None) => !directive.Parent!.DescendantNodes().OfType<IdentifierNameSyntax>()
+                    && (target is INamedTypeSymbol { IsTupleType: true }
+                        ? directive.GlobalKeyword.IsKind(SyntaxKind.None) && !directive.Parent!.DescendantNodes().OfType<IdentifierNameSyntax>()
                             .Where(used => string.Equals(used.Identifier.ValueText, alias.Name, StringComparison.Ordinal)
-                                && SymbolEqualityComparer.Default.Equals(node.SemanticModel.GetAliasInfo(used, node.CancellationToken), alias)).Skip(1).Any(),
-                        _ => true,
-                    })
+                                && SymbolEqualityComparer.Default.Equals(node.SemanticModel.GetAliasInfo(used, node.CancellationToken), alias)).Skip(1).Any()
+                        : !string.Equals(alias.Name, target.Name, StringComparison.Ordinal)))
                     node.ReportDiagnostic(Diagnostic.Create(Renamed, directive.GetLocation(), alias.Name, target switch {
                         INamespaceSymbol => "namespace",
                         INamedTypeSymbol { IsTupleType: true } => "tuple",

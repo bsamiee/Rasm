@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
@@ -10,110 +9,18 @@ namespace Rasm.Analyzers;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class UncheckedCountAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Rule = new(
-        "RASM2002",
-        "Unchecked item count, compare with input count",
-        "`{0}` count reaches no `==` or `!=`, compare with `{1}` count and fail naming `{0}` and both counts",
-        Categories.RhinoCommon,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "RhinoCommon delete, remove, set, and attach counts over a collection reach `==` or `!=`.",
-        Link());
-
-    private static readonly ImmutableArray<(string Owner, string Member)> Counts = [
-        ("Rhino.DocObjects.Tables.ObjectTable", "Delete"),
-        ("Rhino.DocObjects.Tables.ObjectTable", "DeleteGrips"),
-        ("Rhino.DocObjects.Tables.LayerTable", "Delete"),
-        ("Rhino.DocObjects.Tables.HatchPatternTable", "Delete"),
-        ("Rhino.DocObjects.Tables.MarkupTable", "Delete"),
-        ("Rhino.DocObjects.Tables.SectionStyleTable", "Delete"),
-        ("Rhino.FileIO.File3dmObjectTable", "Delete"),
-        ("Rhino.Geometry.Collections.MeshFaceList", "DeleteFaces"),
-        ("Rhino.Geometry.Collections.MeshNgonList", "RemoveNgons"),
-        ("Rhino.Geometry.PointCloud", "RemoveRange"),
-        ("Rhino.DocObjects.HatchPattern", "SetHatchLines"),
-        ("Rhino.DocObjects.Worksession", "Attach"),
-    ];
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            static bool Collected(IParameterSymbol? parameter) => parameter is { RefKind: RefKind.None, Type: var type } && Enumerated(type) is not null;
-            ImmutableArray<IMethodSymbol> counting = [.. Counts.SelectMany(row => Members(types.GetOrCreateTypeByMetadataName(row.Owner), row.Member))
-                .Where(static method => method.ReturnType.SpecialType is SpecialType.System_Int32 && method.Parameters.Any(Collected))];
-            if (counting.IsEmpty) return;
-            Report<IInvocationOperation>(start, [OperationKind.Invocation], (invocation, _) =>
-                Among(invocation.TargetMethod, counting) && Consumer(invocation) is not IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals }
-                    ? [Diagnostic.Create(Rule, invocation.Syntax.GetLocation(), invocation.TargetMethod.Name, invocation.Arguments.First(static argument => Collected(argument.Parameter)).Value.Syntax)]
-                    : []);
-        });
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class OffUiThreadAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Rule = new(
-        "RASM2003",
-        "`RhinoDoc` read off UI thread, read through `OnUiThread()`",
-        "`{0}` reads `RhinoDoc` off UI thread in `{1}`, read in an `OnUiThread()` `IO` and pass values or duplicated geometry",
-        Categories.RhinoCommon,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "Lambdas passed to `Task`, `TaskFactory`, `Parallel`, `ThreadPool`, or `Thread` read no `RhinoDoc` expression.",
-        Link());
-
-    private static readonly ImmutableArray<string> Schedulers = [
-        "System.Threading.Tasks.Parallel", "System.Threading.ThreadPool", "System.Threading.Thread", "System.Threading.Tasks.TaskFactory", "System.Threading.Tasks.TaskFactory`1", "System.Threading.Tasks.Task",
-    ];
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            if (types.GetOrCreateTypeByMetadataName("Rhino.RhinoDoc") is not { } document || types.GetOrCreateTypeByMetadataName("Rasm.Rhino.Session") is null) return;
-            ImmutableArray<INamedTypeSymbol> schedulers = [.. Schedulers.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
-            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.ObjectCreation], (operation, _) =>
-                operation switch {
-                    IInvocationOperation invocation => (invocation.TargetMethod, invocation.Arguments),
-                    IObjectCreationOperation creation => (creation.Constructor, creation.Arguments),
-                    _ => default,
-                } is ( { } method, var arguments) && Among(method.ContainingType, schedulers) && Delegated(method)
-                    ? arguments.SelectMany(static argument => argument.Value.DescendantsAndSelf().OfType<IAnonymousFunctionOperation>().Take(1))
-                        .SelectMany(static callback => callback.Body.Descendants())
-                        .Where(reach => reach is not IConversionOperation && Same(reach.Type, document) && !Same(Consumer(reach)?.Type, document))
-                        .Select(reach => Diagnostic.Create(Rule, reach.Syntax.GetLocation(), reach.Syntax, Label(method)))
-                    : []);
-        });
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ActiveDocumentAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
     private static readonly DiagnosticDescriptor Rule = new(
         "RASM2004",
-        "`ActiveDoc` read with document in scope, read the held document",
-        "`RhinoDoc.ActiveDoc` read where `{0}` holds a `RhinoDoc`, write `{0}`",
+        "`ActiveDoc` read in a member Rhino passes a document, read the parameter",
+        "`RhinoDoc.ActiveDoc` can differ from document `{0}` Rhino runs this member for, write `{0}`",
         Categories.RhinoCommon,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Read an in-scope `RhinoDoc` parameter, local, field, or property over `RhinoDoc.ActiveDoc` outside `==` or `!=` comparisons.",
+        "Overrides of RhinoCommon members with a `RhinoDoc` parameter read it in place of `RhinoDoc.ActiveDoc`, outside comparisons and functions that run later.",
         Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -128,21 +35,13 @@ public sealed class ActiveDocumentAnalyzer : DiagnosticAnalyzer {
                 while (operation.Parent is IConversionOperation or IConditionalAccessOperation or IMemberReferenceOperation) operation = operation.Parent;
                 return operation.Parent is IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals };
             }
-            Report<IPropertyReferenceOperation>(start, [OperationKind.PropertyReference], (reference, analysis) => {
-                if (!Same(reference.Property, active) || Inside<INameOfOperation>(reference) || Compared(reference) || reference.SemanticModel is not { } model) return [];
-                ISymbol owner = analysis.ContainingSymbol;
-                int position = reference.Syntax.SpanStart;
-                return model.LookupSymbols(position).FirstOrDefault(held => held switch {
-                    IParameterSymbol parameter => Same(parameter.Type, document),
-                    ILocalSymbol local => Same(local.Type, document) && local.DeclaringSyntaxReferences.All(declared => declared.Span.End <= position),
-                    IFieldSymbol field => Same(field.Type, document) && (field.IsStatic || !owner.IsStatic),
-                    IPropertySymbol property => Same(property.Type, document) && (property.IsStatic || !owner.IsStatic)
-                        && !Same(property, owner) && !Same(property, (owner as IMethodSymbol)?.AssociatedSymbol),
-                    _ => false,
-                }) is { } holder
-                    ? [Diagnostic.Create(Rule, reference.Syntax.GetLocation(), holder.Name)]
-                    : [];
-            });
+            Report<IPropertyReferenceOperation>(start, [OperationKind.PropertyReference], (reference, analysis) =>
+                Same(reference.Property, active) && !Inside<INameOfOperation>(reference) && !Compared(reference)
+                && !Inside<IAnonymousFunctionOperation>(reference) && !Inside<ILocalFunctionOperation>(reference)
+                && Overridden(analysis.ContainingSymbol).Skip(1).Any(member => Same(member.ContainingAssembly, document.ContainingAssembly))
+                && analysis.ContainingSymbol is IMethodSymbol owner && owner.Parameters.FirstOrDefault(parameter => Same(parameter.Type, document)) is { } given
+                    ? [Diagnostic.Create(Rule, reference.Syntax.GetLocation(), given.Name)]
+                    : []);
         });
     }
 }
@@ -184,56 +83,6 @@ public sealed class ScriptRunnerAnalyzer : DiagnosticAnalyzer {
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class UiMarshalAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Rule = new(
-        "RASM2006",
-        "Single call marshaled to UI thread, compose one `OnUiThread()` `IO`",
-        "`{0}` marshals one call to UI thread, compose UI-thread calls into one `IO` run through `OnUiThread()`",
-        Categories.RhinoCommon,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "Libraries and plug-ins compose UI-thread calls into one `OnUiThread()` `IO` over `RhinoApp.InvokeOnUiThread` and `InvokeAndWait`, delegate-taking Eto `Application`, main `DispatchQueue`, or `NSObject` main-thread calls outside `Session`, and the type declaring the entry point owns the process main thread.",
-        Link());
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            INamedTypeSymbol? entry = start.Compilation.GetEntryPoint(start.CancellationToken)?.ContainingType;
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            INamedTypeSymbol? callbacks = types.GetOrCreateTypeByMetadataName("Rasm.Rhino.Session");
-            INamedTypeSymbol? application = types.GetOrCreateTypeByMetadataName("Eto.Forms.Application");
-            INamedTypeSymbol? queue = types.GetOrCreateTypeByMetadataName("CoreFoundation.DispatchQueue");
-            INamedTypeSymbol? objects = types.GetOrCreateTypeByMetadataName("Foundation.NSObject");
-            INamedTypeSymbol? threads = types.GetOrCreateTypeByMetadataName("Foundation.NSThread");
-            ImmutableArray<ISymbol> mains = Declared(start.Compilation, "P:CoreFoundation.DispatchQueue.MainQueue", "P:Foundation.NSThread.MainThread");
-            ImmutableArray<IMethodSymbol> marshals = [
-                .. Members(types.GetOrCreateTypeByMetadataName("Rhino.RhinoApp"), "InvokeOnUiThread", "InvokeAndWait"),
-                .. Members(objects, "InvokeOnMainThread", "BeginInvokeOnMainThread"),
-            ];
-            bool Main(IOperation? value) => value is IMemberReferenceOperation reference && Among(reference.Member, mains);
-            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference], (operation, analysis) =>
-                operation switch {
-                    IInvocationOperation invocation => (invocation.TargetMethod, invocation.Instance, invocation.Arguments),
-                    IMethodReferenceOperation reference => (reference.Method, reference.Instance, ImmutableArray<IArgumentOperation>.Empty),
-                    _ => default,
-                } is ( { } method, var instance, var arguments) && !Inside<INameOfOperation>(operation) && !Within(analysis.ContainingSymbol, callbacks) && !Within(analysis.ContainingSymbol, entry)
-                && (Among(method, marshals)
-                    || (Same(method.ContainingType, application) && Delegated(method))
-                    || (Same(method.ContainingType, queue) && Delegated(method) && Main(instance))
-                    || (objects is not null && Derives(method.ContainingType, objects) && method.Parameters.Any(parameter => Same(parameter.Type, threads)) && arguments.Any(argument => Main(argument.Value))))
-                    ? [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), Label(method))]
-                    : []);
-        });
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DisplayModeOverrideAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
@@ -269,12 +118,12 @@ public sealed class MacGuardAnalyzer : DiagnosticAnalyzer {
 
     private static readonly DiagnosticDescriptor Rule = new(
         "RASM2008",
-        "macOS-breaking member outside macOS guard, guard or replace the call",
-        "`{0}` runs outside the false branch of `OperatingSystem.IsMacOS()` and on macOS {1}, {2}",
+        "macOS-breaking member outside a platform guard, guard or replace it",
+        "`{0}` runs on macOS, where it {1}, {2}",
         Categories.RhinoCommon,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "`NamedViewTable.RestoreWithAspectRatio` and `Environment.GetCommandLineArgs` run in an `IsMacOS()` conditional's false branch, after `!IsMacOS() &&`, or after `IsMacOS() ||`.",
+        "Members that break Rhino on macOS run after a platform test that excludes macOS, or in members and assemblies whose platform attributes exclude it.",
         Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -284,413 +133,40 @@ public sealed class MacGuardAnalyzer : DiagnosticAnalyzer {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
             WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            if (Declared(start.Compilation, "M:System.OperatingSystem.IsMacOS").FirstOrDefault() is not { } mac) return;
-            ImmutableArray<(ISymbol Member, string Fact, string Action)> broken = [
-                .. Members(types.GetOrCreateTypeByMetadataName("Rhino.DocObjects.Tables.NamedViewTable"), "RestoreWithAspectRatio")
-                    .Select(static member => ((ISymbol)member, "asserts and aborts Rhino when a docked target's aspect differs from its named view's", "guard it with `!OperatingSystem.IsMacOS() &&`")),
-                .. Members(types.GetOrCreateTypeByMetadataName("System.Environment"), "GetCommandLineArgs")
-                    .Select(static member => ((ISymbol)member, "returns only Rhino's .NET startup assembly", "read macOS launch arguments through `NSProcessInfo.ProcessInfo.Arguments`")),
+            if (types.GetOrCreateTypeByMetadataName("Rhino.Display.RhinoView") is not { } view) return;
+            INamedTypeSymbol? host = types.GetOrCreateTypeByMetadataName("Rhino.Runtime.HostUtils");
+            INamedTypeSymbol? supported = types.GetOrCreateTypeByMetadataName("System.Runtime.Versioning.SupportedOSPlatformAttribute");
+            INamedTypeSymbol? unsupported = types.GetOrCreateTypeByMetadataName("System.Runtime.Versioning.UnsupportedOSPlatformAttribute");
+            ImmutableArray<(ISymbol Member, string Fact, string Remedy)> broken = [
+                .. from member in types.GetOrCreateTypeByMetadataName("Rhino.DocObjects.Tables.NamedViewTable")?.GetMembers("RestoreWithAspectRatio") ?? []
+                select (member, "asserts and aborts Rhino when a docked target's aspect differs from its named view's", "guard it with `!OperatingSystem.IsMacOS()`"),
+                .. from member in view.GetMembers("Floating")
+                select (member, "destroys a floated view in place of docking it", "guard it with `!OperatingSystem.IsMacOS()`"),
+                .. from member in start.Compilation.GetEntryPoint(start.CancellationToken) is null ? types.GetOrCreateTypeByMetadataName("System.Environment")?.GetMembers("GetCommandLineArgs") ?? [] : []
+                select (member, "returns only Rhino's .NET startup assembly", "read `NSProcessInfo.ProcessInfo.Arguments`"),
             ];
-            if (broken.IsEmpty) return;
-            bool OnMac(IOperation condition) => Stripped(condition) is IInvocationOperation call && Same(call.TargetMethod, mac);
-            bool OffMac(IOperation condition) => Stripped(condition) is IUnaryOperation { OperatorKind: UnaryOperatorKind.Not } negated && OnMac(negated.Operand);
-            bool Shielded(IOperation child) =>
-                child.Parent switch {
-                    IConditionalOperation branch when branch.WhenFalse == child => OnMac(branch.Condition),
-                    IConditionalOperation branch when branch.WhenTrue == child => OffMac(branch.Condition),
-                    IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd } both when both.RightOperand == child => OffMac(both.LeftOperand),
-                    IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalOr } either when either.RightOperand == child => OnMac(either.LeftOperand),
-                    _ => false,
-                };
-            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference], (operation, _) =>
-                Target(operation) is { } member && broken.FirstOrDefault(row => Same(member, row.Member)) is { Member: not null } row && !Inside<INameOfOperation>(operation)
-                && !Shielded(operation) && Ancestor<IOperation>(operation, Shielded) is null
-                    ? [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), operation.Syntax, row.Fact, row.Action)]
-                    : []);
-        });
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class GrayscaleCaptureAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Rule = new(
-        "RASM2009",
-        "`GrayscaleDib` result read without null check, acquire through `Products.Of` or `Conversions.Required`",
-        "`{0}` returns null on macOS, acquire it through `Products.Of` or `Conversions.Required`",
-        Categories.RhinoCommon,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "`ZBufferCapture.GrayscaleDib` results enter as first argument of `Optional` or a null-checking acquire.",
-        Link());
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            INamedTypeSymbol? products = types.GetOrCreateTypeByMetadataName("Rasm.Rhino.Products");
-            ImmutableArray<IMethodSymbol> found = Members(products, "Of", "Many", "Maybe", "Transfer");
-            if (Declared(start.Compilation, "M:Rhino.Display.ZBufferCapture.GrayscaleDib").FirstOrDefault() is not { } grayscale || found.IsEmpty) return;
-            ImmutableArray<IMethodSymbol> checks = [.. Members(types.GetOrCreateTypeByMetadataName("Rasm.Rhino.Conversions"), "Required"), .. Members(types.GetOrCreateTypeByMetadataName("LanguageExt.Prelude"), "Optional")];
-            static bool First(IOperation? consumer, ImmutableArray<IMethodSymbol> owners) =>
-                consumer is IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation call } && Among(call.TargetMethod, owners);
-            Report<IInvocationOperation>(start, [OperationKind.Invocation], Rule, (invocation, _) =>
-                Same(invocation.TargetMethod, grayscale) && Consumer(invocation) is var consumer && consumer is not IExpressionStatementOperation && !First(consumer, checks)
-                && !(consumer is IReturnOperation { Parent: IBlockOperation { Parent: IAnonymousFunctionOperation function } } && Consumer(function) is IDelegateCreationOperation creation && First(Consumer(creation), found)));
-        });
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class PageControlAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Rule = new(
-        "RASM2010",
-        "Page view built in `PageControl`, realize in `OnActivate(true)`",
-        "`{0}.PageControl` reaches `{1}` and Rhino disposes every page's result on panel close, return a held control realized in `OnActivate(true)`",
-        Categories.RhinoCommon,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "`ObjectPropertiesPage.PageControl` getters create no Eto control, call no acquire or `Rasm.Rhino.UI` `Open` or `Realize`, directly or through type members.",
-        Link(),
-        WellKnownDiagnosticTags.CompilationEnd);
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            Compilation compilation = start.Compilation;
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
-            if (types.GetOrCreateTypeByMetadataName("Rhino.UI.ObjectPropertiesPage") is not { } page || Declared(compilation, "P:Rhino.UI.ObjectPropertiesPage.PageControl").FirstOrDefault() is not IPropertySymbol shown
-                || types.GetOrCreateTypeByMetadataName("Eto.Forms.Control") is not { } control) return;
-            ImmutableArray<IMethodSymbol> scopes = Members(types.GetOrCreateTypeByMetadataName("Rasm.Rhino.Products"), "Of", "Many", "Maybe", "Transfer");
-            ISymbol? views = Declared(compilation, "N:Rasm.Rhino.UI").FirstOrDefault();
-            ImmutableArray<IMethodSymbol> callbacks = Members(types.GetOrCreateTypeByMetadataName("LanguageExt.IO"), "lift", "liftAsync", "liftVAsync", "pure");
-            SemanticModels models = new(start);
-            ControlFlow flow = ControlFlow.For(compilation);
-            IMethodSymbol? Realization(IOperation operation) =>
-                operation switch {
-                    IObjectCreationOperation { Constructor: { } made } when Derives(made.ContainingType, control) => made,
-                    IInvocationOperation call when Among(call.TargetMethod, scopes)
-                        || (call.TargetMethod.Name is "Open" or "Realize" && Namespaced(compilation, call.TargetMethod, views)) => call.TargetMethod,
-                    _ => null,
-                };
-            ConcurrentDictionary<INamedTypeSymbol, ConcurrentQueue<(ISymbol Owner, ImmutableArray<IOperation> Roots)>> pages = new(SymbolEqualityComparer.Default);
-            start.RegisterSymbolStartAction(
-                symbol => {
-                    if (symbol.Symbol is not INamedTypeSymbol type || !Derives(type.BaseType, page)) return;
-                    ConcurrentQueue<(ISymbol Owner, ImmutableArray<IOperation> Roots)> blocks = pages.GetOrAdd(type, static _ => new());
-                    symbol.RegisterOperationBlockAction(block => blocks.Enqueue((block.OwningSymbol, [
-                        .. from body in block.OperationBlocks from operation in body.DescendantsAndSelf() where operation == body || operation is IAnonymousFunctionOperation or ILocalFunctionOperation select operation,
-                    ])));
-                },
-                SymbolKind.NamedType);
-            IEnumerable<ISymbol?> Reads(IOperation operation, ImmutableDictionary<SyntaxTree, SemanticModel> provided, CancellationToken token) =>
-                operation switch {
-                    IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation or ITupleOperation } property when Written(property) => [property.Property.SetMethod],
-                    IPropertyReferenceOperation property when Written(property) => [property.Property.GetMethod, property.Property.SetMethod],
-                    IPropertyReferenceOperation property => [property.Property.GetMethod],
-                    IInvocationOperation call => Calls(call, new Reading(call.SemanticModel!, provided, token), flow, callbacks),
-                    _ => [Target(operation)],
-                };
-            models.Complete((end, provided) => {
-                foreach (Diagnostic diagnostic in
-                         from type in pages
-                         let bodies = (from block in type.Value
-                                       from root in block.Roots
-                                       let operations = ImmutableArray.CreateRange(ControlFlow.Operations(root, end.CancellationToken))
-                                       select (Owner: (root switch {
-                                           IAnonymousFunctionOperation function => function.Symbol,
-                                           ILocalFunctionOperation function => function.Symbol,
-                                           _ => block.Owner,
-                                       }).OriginalDefinition, Realized: operations.Select(Realization).FirstOrDefault(static made => made is not null), Operations: operations))
-                             .GroupBy(static body => body.Owner, SymbolEqualityComparer.Default)
-                             .ToDictionary(static body => body.Key, body => (
-                                 Realized: body.Select(static held => held.Realized).FirstOrDefault(static made => made is not null),
-                                 Reads: ImmutableArray.CreateRange(body.SelectMany(static held => held.Operations)
-                                     .Where(static operation => operation is IPropertyReferenceOperation or IFieldReferenceOperation or IInvocationOperation)
-                                     .SelectMany(operation => Reads(operation, provided, end.CancellationToken)).OfType<ISymbol>()
-                                     .Where(member => member is not IEventSymbol && Same(member.ContainingType, type.Key)).Select(static member => member.OriginalDefinition).Distinct(SymbolEqualityComparer.Default))),
-                                 SymbolEqualityComparer.Default)
-                         from property in type.Key.GetMembers().OfType<IPropertySymbol>()
-                         where !Same(property, shown) && Overridden(property).Any(held => Same(held, shown))
-                         from made in ControlFlow.Trace<ISymbol, IMethodSymbol?>(
-                                 property.GetMethod is { } getter ? [getter.OriginalDefinition] : [],
-                                 current => bodies.TryGetValue(current, out (IMethodSymbol? Realized, ImmutableArray<ISymbol> Reads) held) ? (held.Reads, [held.Realized]) : ([], []),
-                                 depthFirst: false, end.CancellationToken, SymbolEqualityComparer.Default)
-                             .OfType<IMethodSymbol>().Take(1)
-                         select Diagnostic.Create(Rule, property.Locations[0], type.Key.Name, Label(made)))
-                    end.ReportDiagnostic(diagnostic);
-            });
-        });
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class PropertyWriteAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Docked = new(
-        "RASM2011",
-        "Floating view docked by assignment, delete the assignment",
-        "`{0}` destroys a floated view on macOS in place of docking it, delete the assignment",
-        Categories.RhinoCommon,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "`RhinoView.Floating` takes no `false` assignment.",
-        Link());
-
-    private static readonly DiagnosticDescriptor Toggled = new(
-        "RASM2104",
-        "Conduit toggled outside `Conduits`, toggle through `Conduits`",
-        "`{0}` toggles a conduit outside `Conduits`, toggle through the one library enable operation",
-        Categories.RhinoCommon,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "`DisplayConduit.Enabled` writes run inside `Conduits`.",
-        Link());
-
-    private static readonly DiagnosticDescriptor Rendering = new(
-        "RASM2105",
-        "`RenderSettings` written outside `RenderSettingsSources`, write through `Edit`",
-        "`{0}` writes `RhinoDoc.RenderSettings` with no undo record, write through `RenderSettingsSources.Edit`",
-        Categories.RhinoCommon,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "`RhinoDoc.RenderSettings` assignments run inside `RenderSettingsSources`.",
-        Link());
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Docked, Toggled, Rendering];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            Writes(start, Declared(start.Compilation, "P:Rhino.Display.RhinoView.Floating").FirstOrDefault(), Docked,
-                static (assignment, value, _) => assignment is ISimpleAssignmentOperation or IDeconstructionAssignmentOperation && value?.ConstantValue is { HasValue: true, Value: false });
-            if (types.GetOrCreateTypeByMetadataName("Rasm.Rhino.Display.Conduits") is { } conduits)
-                Writes(start, Declared(start.Compilation, "P:Rhino.Display.DisplayConduit.Enabled").FirstOrDefault(), Toggled, (_, _, analysis) => !Within(analysis.ContainingSymbol, conduits));
-            if (types.GetOrCreateTypeByMetadataName("Rasm.Rhino.Render.Settings.RenderSettingsSources") is { } sources)
-                Writes(start, Declared(start.Compilation, "P:Rhino.RhinoDoc.RenderSettings").FirstOrDefault(), Rendering, (_, _, analysis) => !Within(analysis.ContainingSymbol, sources));
-        });
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class OwnedDisplayModeAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Rule = new(
-        "RASM2012",
-        "Owned `DisplayModeDescription` left undisposed, acquire through `Products.Of`",
-        "`{0}` returns an owned `DisplayModeDescription` copy no release reaches, acquire it through `Products.Of`",
-        Categories.RhinoCommon,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "`DisplayModeDescription.GetDisplayMode`, `FindByName`, and `RhinoViewport.DisplayMode` copies reach `Dispose`, `using`, `use`, `release`, acquire, or retaining call.",
-        Link(),
-        WellKnownDiagnosticTags.CompilationEnd);
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            if (types.GetOrCreateTypeByMetadataName("Rhino.Display.DisplayModeDescription") is not { } description || types.GetOrCreateTypeByMetadataName("Rasm.Rhino.Products") is null
-                || Lifetimes.Of(start.Compilation) is not { } lifetimes) return;
-            ImmutableArray<ISymbol> owned = [.. Members(description, "GetDisplayMode", "FindByName"), .. Declared(start.Compilation, "P:Rhino.Display.RhinoViewport.DisplayMode")];
-            new SemanticModels(start).Report<IOperation>([OperationKind.Invocation, OperationKind.PropertyReference], (operation, _, reading) =>
-                !Written(operation) && Among(Target(operation), owned) && !Inside<INameOfOperation>(operation) && !lifetimes.Released(operation, description, reading).Any()
-                    ? [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), operation.Syntax)] : []);
-        });
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class DefaultedSettingAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Rule = new(
-        "RASM2101",
-        "`PersistentSettings` read through a default, call `TryGet<Kind>`",
-        "`{0}` reads `PersistentSettings` through a default value, call `{1}`",
-        Categories.RhinoCommon,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "Read `PersistentSettings` keys through `TryGet<Kind>` over `Get<Kind>` overloads taking a default value.",
-        Link());
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            if (WellKnownTypeProvider.GetOrCreate(start.Compilation).GetOrCreateTypeByMetadataName("Rhino.PersistentSettings") is not { } settings) return;
-            ImmutableArray<IMethodSymbol> methods = [
-                .. settings.GetMembers().OfType<IMethodSymbol>().Where(static method => method is { IsStatic: false, Parameters: { IsEmpty: false } parameters } && parameters[0].Type.SpecialType is SpecialType.System_String),
+            ImmutableArray<ISymbol> mac = [.. Declared(start.Compilation, "M:System.OperatingSystem.IsMacOS"), .. host?.GetMembers("RunningOnOSX") ?? []];
+            ImmutableArray<ISymbol> others = [
+                .. types.GetOrCreateTypeByMetadataName("System.OperatingSystem")?.GetMembers().OfType<IMethodSymbol>()
+                    .Where(static method => method is { IsStatic: true, Parameters.IsEmpty: true, ReturnType.SpecialType: SpecialType.System_Boolean }).Except(mac, SymbolEqualityComparer.Default) ?? [],
+                .. host?.GetMembers("RunningOnWindows") ?? [],
             ];
-            ImmutableArray<(IMethodSymbol Get, IMethodSymbol Try)> defaulted = [
-                .. from get in methods
-                where get.Parameters.Length > 1 && get.Name.StartsWith("Get", StringComparison.Ordinal) && Same(get.Parameters[1].Type, get.ReturnType)
-                from candidate in settings.GetMembers($"Try{get.Name}").OfType<IMethodSymbol>()
-                where candidate.Arity == get.Arity
-                let tried = candidate.IsGenericMethod ? candidate.Construct([.. get.TypeArguments]) : candidate
-                where tried is { ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 2 } && tried.Parameters[1] is { RefKind: RefKind.Out } result && Same(result.Type, get.ReturnType)
-                select (get, tried),
-            ];
-            Report<IInvocationOperation>(start, [OperationKind.Invocation], (invocation, _) =>
-                invocation is { Instance: { } source, TargetMethod: var method } && defaulted.FirstOrDefault(pair => Same(method, pair.Get)).Try is { } tried
-                    ? [Diagnostic.Create(
-                        Rule,
-                        invocation.Syntax.GetLocation(),
-                        method.Name,
-                        $"{source.Syntax}.{tried.Name}{string.Concat(method.ToDisplayParts(SymbolDisplayFormat.MinimallyQualifiedFormat.WithMemberOptions(SymbolDisplayMemberOptions.None)).SkipWhile(static part => part.Kind is SymbolDisplayPartKind.MethodName))}({invocation.Arguments.First(static argument => argument.Parameter?.Ordinal is 0).Value.Syntax}, out {method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} value)")]
-                    : []);
-        });
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class RedrawOwnerAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Rule = new(
-        "RASM2102",
-        "View redraw outside `Commits`, pass a `RedrawPolicy`",
-        "`{0}` controls view redraw outside `Commits`, pass a `RedrawPolicy` to `Commits.Commit` or `Commits.WithinRedraw`",
-        Categories.RhinoCommon,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "`ViewTable.Redraw`, `ViewTable.EnableRedraw`, and `RhinoView.Redraw` calls and `ViewTable.RedrawEnabled` writes run inside `Commits`.",
-        Link());
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            if (types.GetOrCreateTypeByMetadataName("Rasm.Rhino.Document.Commits") is not { } commits) return;
-            ImmutableArray<ISymbol> redraws = [
-                .. Members(types.GetOrCreateTypeByMetadataName("Rhino.DocObjects.Tables.ViewTable"), "Redraw", "EnableRedraw"),
-                .. Members(types.GetOrCreateTypeByMetadataName("Rhino.Display.RhinoView"), "Redraw"),
-                .. Declared(start.Compilation, "P:Rhino.DocObjects.Tables.ViewTable.RedrawEnabled"),
-            ];
-            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference, OperationKind.PropertyReference], Rule, (call, analysis) =>
-                (call is not IPropertyReferenceOperation || Written(call)) && Among(Target(call), redraws) && !Inside<INameOfOperation>(call) && !Within(analysis.ContainingSymbol, commits));
-        });
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class NarrowedDuplicateAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Rule = new(
-        "RASM2103",
-        "Cast or type test on `GeometryBase` duplicate, acquire a typed copy through `Products.Copied`",
-        "`{0}` narrows `{1}` to `{2}`, acquire a copy typed `{2}` through `Products.Copied`",
-        Categories.RhinoCommon,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "`GeometryBase.Duplicate` and `DuplicateShallow` results reach no narrowing cast, type test, or switch.",
-        Link(),
-        WellKnownDiagnosticTags.CompilationEnd);
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            if (Members(types.GetOrCreateTypeByMetadataName("Rasm.Rhino.Products"), "Copied").IsEmpty) return;
-            ImmutableArray<IMethodSymbol> duplicates = Members(types.GetOrCreateTypeByMetadataName("Rhino.Geometry.GeometryBase"), "Duplicate", "DuplicateShallow");
-            static IEnumerable<ITypeSymbol?> Tested(IOperation test) {
-                IEnumerable<IPatternOperation> patterns = test switch {
-                    IIsPatternOperation patterned => [patterned.Pattern],
-                    ISwitchExpressionOperation dispatch => dispatch.Arms.Select(static arm => arm.Pattern),
-                    ISwitchOperation dispatch => dispatch.Cases.SelectMany(static section => section.Clauses).OfType<IPatternCaseClauseOperation>().Select(static clause => clause.Pattern),
-                    _ => [],
-                };
-                return test switch {
-                    IConversionOperation { IsImplicit: false } conversion => [conversion.Type],
-                    IIsTypeOperation typed => [typed.TypeOperand],
-                    _ => patterns.SelectMany(static pattern => pattern.DescendantsAndSelf()).OfType<IPatternOperation>().Select(static ITypeSymbol? (pattern) => pattern.NarrowedType),
-                };
-            }
-            static (SyntaxNode Test, ITypeSymbol Narrowed)? Narrowing(IOperation operand, INamedTypeSymbol copied) =>
-                Consumer(operand) is { } parent && Tested(parent).FirstOrDefault(type => !Same(type, copied) && Derives(type, copied)) is { } narrowed ? (parent.Syntax, narrowed) : null;
-            new SemanticModels(start).Report<IInvocationOperation>([OperationKind.Invocation], (invocation, owner, reading) => {
-                if (!Overridden(invocation.TargetMethod).Any(method => Among(method, duplicates))
-                    || invocation is not { Type: INamedTypeSymbol copied, Instance.Type: not null }) return [];
-                (ImmutableArray<SyntaxNode> sites, ISymbol holder, IEnumerable<IOperation> operands) = Consumer(invocation) switch {
-                    IArgumentOperation { Parameter: { } parameter } argument => (ImmutableArray.Create(argument.Syntax), parameter.ContainingSymbol,
-                        Declarations(parameter.ContainingSymbol.OriginalDefinition, reading).SelectMany(body => References(parameter.OriginalDefinition, body, reading))),
-                    IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var local } } => ([], owner,
-                        References(local, invocation, reading).OrderBy(static reference => reference.Syntax.SpanStart).TakeWhile(static reference => !Written(reference))),
-                    _ => ([], owner, [invocation]),
-                };
-                return operands.Select(operand => Narrowing(operand, copied)).OfType<(SyntaxNode Test, ITypeSymbol Narrowed)>().Select(found => {
-                    ImmutableArray<Location> located = [.. sites.Add(found.Test).Select(static node => node.GetLocation())];
-                    return Diagnostic.Create(Rule, located[0], additionalLocations: located.Skip(1), messageArgs: [Member(holder).Name, invocation.Syntax, found.Narrowed.Name]);
-                });
-            });
-        });
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class TextRoundTripAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Rule = new(
-        "RASM2014",
-        "Host object round-tripped through text, hold the object",
-        "`{0}` rebuilds a host object from text on every decode, hold the object in one `use` scope across every host call",
-        Categories.RhinoCommon,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "RhinoCommon JSON, encoded-string, Base64, and Draco string conversions rebuild native objects per decode, one held object serves every host call.",
-        Link());
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            ImmutableArray<IMethodSymbol> conversions = [
-                .. Members(types.GetOrCreateTypeByMetadataName("Rhino.Runtime.CommonObject"), "ToJSON", "FromJSON", "FromBase64String"),
-                .. Members(types.GetOrCreateTypeByMetadataName("Rhino.Geometry.MeshingParameters"), "ToEncodedString", "FromEncodedString"),
-                .. Members(types.GetOrCreateTypeByMetadataName("Rhino.Geometry.SubDDisplayParameters"), "ToEncodedString", "FromEncodedString"),
-                .. Members(types.GetOrCreateTypeByMetadataName("Rhino.FileIO.DracoCompression"), "ToBase64String", "DecompressBase64String"),
-            ];
-            if (conversions.IsEmpty) return;
-            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference], (operation, _) =>
-                Target(operation) is IMethodSymbol method && Among(method, conversions) && !Inside<INameOfOperation>(operation)
-                    ? [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), Label(method))]
+            ControlFlow flow = ControlFlow.For(start.Compilation);
+            bool Excluding(AttributeData mark) =>
+                (Same(mark.AttributeClass, supported) || Same(mark.AttributeClass, unsupported))
+                && mark.ConstructorArguments is { Length: 1 } arguments && arguments[0].Value is string platform && platform.StartsWith("macos", StringComparison.OrdinalIgnoreCase) == Same(mark.AttributeClass, unsupported);
+            bool Excludes(ControlFlow.Value condition, bool holds, CancellationToken token) =>
+                ControlFlow.Trace<(ControlFlow.Value Test, bool Holds), bool>([(condition, holds)], current =>
+                    current.Test.Operation is IUnaryOperation { OperatorKind: UnaryOperatorKind.Not } negated ? ([(current.Test.With(negated.Operand), !current.Holds)], [])
+                    : Target(current.Test.Operation) is { } test ? ([], [Among(test, current.Holds ? others : mac)])
+                    : flow.Sources(current.Test, token) is var sources && sources.All(static source => source.HasValue) ? (sources.Select(source => (source.Value, current.Holds)), [])
+                    : ([], [false]), depthFirst: false, token).All(static excluded => excluded);
+            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference, OperationKind.SimpleAssignment], (operation, analysis) =>
+                (operation is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var written }, Value.ConstantValue: { HasValue: true, Value: false } } ? written : Target(operation)) is { } member
+                && broken.FirstOrDefault(row => Same(member, row.Member)) is { Member: not null } row
+                && !Containers(analysis.ContainingSymbol).SelectMany(static held => held.GetAttributes()).Any(Excluding)
+                && !flow.Guarded(operation, (condition, holds) => Excludes(condition, holds, analysis.CancellationToken), analysis.CancellationToken)
+                    ? [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), operation.Syntax, row.Fact, row.Remedy)]
                     : []);
         });
     }

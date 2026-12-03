@@ -15,9 +15,14 @@ public sealed class TypeNameTextTests : CSharpCodeFixVerifier<TypeNameTextAnalyz
         """
         using System;
         using System.Reflection;
+        using LanguageExt;
         using LanguageExt.Common;
 
         internal sealed record Label(string? Text);
+
+        internal sealed record Held {
+            internal string Text { get; init; } = "";
+        }
 
         internal readonly record struct DisplayText(string Text) {
             public static implicit operator DisplayText(string text) => new("display");
@@ -42,11 +47,13 @@ public sealed class TypeNameTextTests : CSharpCodeFixVerifier<TypeNameTextAnalyz
             internal static Label Interpolated(Type type) => new($"name: {{|#2:type.FullName|}}");
             internal static Tag Tagged(Type type) => new({|#3:type.Name|});
             internal static Label Overridden(RenderedType type) => new({|#4:type.ToString()|});
+            internal static Held Initialized(Type type) => new() { Text = {|#5:type.Name|} };
             internal static Label Hidden(DisplayType type) => new(type.ToString());
             internal static Label MethodName(MethodInfo method) => new(method.Name);
             internal static Label Counted(Type type) => new(type.Name.Length.ToString());
             internal static Exception Thrown(Type type) => new InvalidOperationException(type.Name);
             internal static Error Failure(Type type) => new Expected(type.Name, 0, default);
+            internal static Either<Label, int> Lifted(Option<int> count, Type type) => count.ToEither(new Label(type.Name));
             internal static Caption Captioned(Type type) => new(type.Name);
             internal static DisplayedLabel Converted(Type type) => new(type.Name);
         }
@@ -63,7 +70,8 @@ public sealed class TypeNameTextTests : CSharpCodeFixVerifier<TypeNameTextAnalyz
         Diagnostic().WithLocation(1).WithArguments("nameof(T)", "Label"),
         Diagnostic().WithLocation(2).WithArguments("type.FullName", "Label"),
         Diagnostic().WithLocation(3).WithArguments("type.Name", "Tag"),
-        Diagnostic().WithLocation(4).WithArguments("type.ToString()", "Label"));
+        Diagnostic().WithLocation(4).WithArguments("type.ToString()", "Label"),
+        Diagnostic().WithLocation(5).WithArguments("type.Name", "Held"));
 
     // --- [FLOW]
 
@@ -97,6 +105,16 @@ public sealed class TypeNameTextTests : CSharpCodeFixVerifier<TypeNameTextAnalyz
                     return new(name);
                 }
                 return new(name);
+            }
+            internal static Func<Label> Captured(Type type) {
+                string name = {|#5:type.Name|};
+                return () => new(name);
+            }
+            internal static Func<Label> CapturedThenReassigned(Type type) {
+                string name = type.Name;
+                Func<Label> made = () => new(name);
+                name = "display";
+                return made;
             }
             internal static void OverwrittenFinally<T>(bool stop) {
                 string name = typeof(T).Name;
@@ -133,7 +151,8 @@ public sealed class TypeNameTextTests : CSharpCodeFixVerifier<TypeNameTextAnalyz
         Diagnostic().WithLocation(1).WithArguments("type.Name", "Label"),
         Diagnostic().WithLocation(2).WithArguments("type.Name", "Label"),
         Diagnostic().WithLocation(3).WithArguments("typeof(T).Name", "Label"),
-        Diagnostic().WithLocation(4).WithArguments("type.Name", "Label"));
+        Diagnostic().WithLocation(4).WithArguments("type.Name", "Label"),
+        Diagnostic().WithLocation(5).WithArguments("type.Name", "Label"));
 
     // --- [FILES]
 

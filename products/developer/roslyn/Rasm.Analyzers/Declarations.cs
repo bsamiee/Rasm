@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
@@ -64,7 +65,6 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
 
     private static void Start(CompilationStartAnalysisContext context) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(context.Compilation);
-        SemanticModels models = new(context);
         ImmutableArray<INamedTypeSymbol> cells = Cells(context.Compilation);
         ImmutableArray<INamedTypeSymbol> sets = [.. Sets.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
         ImmutableArray<IMethodSymbol> contains = [
@@ -102,7 +102,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
             return Stripped(value) switch {
                 ICollectionExpressionOperation collection => collection.Elements,
                 IArrayCreationOperation { Initializer: { } initializer } => initializer.ElementValues,
-                IObjectCreationOperation { Type: { } type, Arguments.IsEmpty: true, Initializer: { } initializer } when Among(type, sets) && initializer.Initializers.All(static added => added is IInvocationOperation { Arguments.Length: 1 }) =>
+                IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: { } initializer } when initializer.Initializers.All(static added => added is IInvocationOperation { Arguments.Length: 1 }) =>
                     [.. initializer.Initializers.OfType<IInvocationOperation>().Select(static added => added.Arguments[0].Value)],
                 _ => [],
             };
@@ -194,11 +194,14 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
             };
         static bool Free(SyntaxNode moved, ImmutableHashSet<string> bound, ImmutableHashSet<string> local) =>
             !Referenced(moved).Any(used => !bound.Contains(used.Identifier.ValueText) && local.Contains(used.Identifier.ValueText));
-        Func<ISymbol, bool> hidden = Hidden(context.Compilation);
+        bool closed = Marked(context.Compilation.Assembly, types.GetOrCreateTypeByMetadataName(typeof(InternalsVisibleToAttribute).FullName)) is null;
+        bool Hidden(ISymbol symbol) =>
+            Containers(symbol).TakeWhile(static held => held is not INamespaceSymbol).Any(held => held.DeclaredAccessibility is Accessibility.Private
+                || (closed && held.DeclaredAccessibility is Accessibility.Internal or Accessibility.ProtectedAndInternal));
         INamedTypeSymbol? captioned = types.GetOrCreateTypeByMetadataName("System.Runtime.CompilerServices.CallerArgumentExpressionAttribute");
         bool Folding(ISymbol symbol) =>
             symbol is { IsImplicitlyDeclared: false, IsVirtual: false, IsAbstract: false, IsOverride: false, ContainingType: { IsExtension: false, IsAnonymousType: false, TypeKind: not TypeKind.Enum } owner } && symbol.GetAttributes().IsEmpty
-            && hidden(symbol)
+            && Hidden(symbol)
             && !owner.AllInterfaces.SelectMany(static face => face.GetMembers()).Any(member => Same(owner.FindImplementationForInterfaceMember(member), symbol))
             && symbol switch {
                 IFieldSymbol field => field.IsConst || field is { IsStatic: true, IsReadOnly: true },
@@ -238,7 +241,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
                     return;
                 }
                 ISymbol reader = Member(Enclosing(analysis.ContainingSymbol));
-                if (analysis.Operation is IPropertyReferenceOperation read && hidden(read.Property) && analysis.ContainingSymbol.ContainingType is { } containing) uses.Add((read, containing));
+                if (analysis.Operation is IPropertyReferenceOperation read && Hidden(read.Property) && analysis.ContainingSymbol.ContainingType is { } containing) uses.Add((read, containing));
                 if (Candidate(target)) reads.AddOrUpdate(target, (analysis.Operation, reader, 1), static (_, held) => (held.Read, held.Reader, held.Count + 1));
                 else if (target.DeclaredAccessibility is not Accessibility.Private && Sourced(target)) assembled.AddOrUpdate(Member(target), (analysis.Operation, reader, 1), static (_, held) => (held.Read, held.Reader, held.Count + 1));
             },
@@ -247,17 +250,16 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
             OperationKind.Invocation,
             OperationKind.MethodReference,
             OperationKind.NameOf);
-        models.Complete((end, available) => {
+        Complete(context, (end, models) => {
             ImmutableHashSet<ISymbol> candidates = ImmutableHashSet.CreateRange(SymbolEqualityComparer.Default,
                 values.Keys.Where(member => reads.TryGetValue(member, out (IOperation Read, ISymbol Reader, int Count) read) && read.Count is 1));
             bool Passed(IOperation value, IOperation? instance, ImmutableArray<IArgumentOperation> arguments) {
-                Reading reading = new(value.SemanticModel!, available, end.CancellationToken);
                 ILookup<ISymbol?, IOperation> used = value.DescendantsAndSelf()
                     .Where(static held => held is IParameterReferenceOperation or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance })
                     .ToLookup(Variable, SymbolEqualityComparer.Default);
                 bool Kept(IOperation passed, ISymbol? parameter) =>
                     !used[parameter].Any(Written) && (passed.ConstantValue.HasValue
-                        || (passed.Syntax is IdentifierNameSyntax && Variable(passed) is { } held and not IParameterSymbol { RefKind: not RefKind.None } && !References(held, passed, reading).Any(Written))
+                        || (passed.Syntax is IdentifierNameSyntax && Variable(passed) is { } held and not IParameterSymbol { RefKind: not RefKind.None } && !Root(passed).DescendantsAndSelf().Any(use => Same(Variable(use), held) && Written(use)))
                         || (used[parameter].Take(2).ToImmutableArray() is { Length: 1 } uses && !Deferred(uses[0].Syntax, value.Syntax) && Pure(passed) && Pure(value)));
                 return (instance is null or IInstanceReferenceOperation || Kept(instance, parameter: null))
                     && ((instance is null or IInstanceReferenceOperation && arguments.All(static argument => argument.Value.Syntax is IdentifierNameSyntax name && string.Equals(name.Identifier.ValueText, argument.Parameter?.Name, StringComparison.Ordinal)))
@@ -285,8 +287,8 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
                     && Passed(value, instance: null, arguments);
             }
             bool Inlined(ISymbol member, IOperation value, IOperation read, ISymbol reader) {
-                if (read.Syntax.SyntaxTree != value.Syntax.SyntaxTree || !Same(reader.ContainingType, member.ContainingType) || Inside<IAttributeOperation>(read) || Inside<IParameterInitializerOperation>(read)
-                    || Inside<INameOfOperation>(read) || (Unsafe(value.Syntax) && !Unsafe(read.Syntax)) || read.Syntax.FirstAncestorOrSelf<MemberDeclarationSyntax>() is not { } site
+                if (read.Syntax.SyntaxTree != value.Syntax.SyntaxTree || !Same(reader.ContainingType, member.ContainingType) || Inside<IAttributeOperation>(read)
+                    || (Unsafe(value.Syntax) && !Unsafe(read.Syntax)) || read.Syntax.FirstAncestorOrSelf<MemberDeclarationSyntax>() is not { } site
                     || (read switch { IMemberReferenceOperation reference => reference.Instance, IInvocationOperation call => call.Instance, _ => null }) is not (null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }))
                     return false;
                 ImmutableHashSet<string> local = [with(StringComparer.Ordinal), .. Bound(site), "value"];
@@ -348,7 +350,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
                 ImmutableArray<IParameterReferenceOperation> parameters = [.. value.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
                     .Where(static read => read.Parameter.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor })];
                 return (property.DeclaredAccessibility is not Accessibility.Private && parameters.IsEmpty && members.All(member => Public(member.Member, property.ContainingType)))
-                    || (hidden(property) && !pinned.ContainsKey(property.OriginalDefinition) && observed[property.OriginalDefinition].ToImmutableArray() is { IsEmpty: false } held && held.All(use => {
+                    || (Hidden(property) && !pinned.ContainsKey(property.OriginalDefinition) && observed[property.OriginalDefinition].ToImmutableArray() is { IsEmpty: false } held && held.All(use => {
                         end.CancellationToken.ThrowIfCancellationRequested();
                         bool Bound(ISymbol symbol, SyntaxNode syntax) =>
                             syntax is ExpressionSyntax expression && use.Read.SemanticModel!.GetSpeculativeSymbolInfo(use.Read.Syntax.SpanStart, expression, SpeculativeBindingOption.BindAsExpression) is var binding
@@ -374,7 +376,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
                 (ISymbol member, IOperation site, ISymbol reader) = (pair.Key, pair.Value.Read, pair.Value.Reader);
                 (IOperation? instance, ImmutableArray<IArgumentOperation> arguments) = site is IInvocationOperation call ? (call.Instance, call.Arguments) : ((site as IMemberReferenceOperation)?.Instance, []);
                 if (pair.Value.Count is 1 && Folding(member) && !pinned.ContainsKey(member) && !reported.Contains(member) && !cyclic.Contains(member) && reader.ContainingType is { } within
-                    && member.DeclaringSyntaxReferences is { Length: 1 } declared && available.TryGetValue(declared[0].SyntaxTree, out SemanticModel? model)
+                    && member.DeclaringSyntaxReferences is { Length: 1 } declared && models.TryGetValue(declared[0].SyntaxTree, out SemanticModel? model)
                     && declared[0].GetSyntax(end.CancellationToken) is var body && Nesting(site.Syntax) + (site is IMethodReferenceOperation ? 1 : 0) + Depth(body) <= 3
                     && (member is not IFieldSymbol { IsConst: false } || Once(site)
                         || (body is VariableDeclaratorSyntax { Initializer.Value: var stated } && model.GetConstantValue(stated, end.CancellationToken).HasValue))
@@ -465,172 +467,6 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
                 ? Rooted(instance) : member.Member.IsStatic && !Same(member.Member.ContainingType, property.ContainingType),
             _ => false,
         };
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class RestatedInstanceAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Rule = new(
-        "RASM3011",
-        "Static instance restated at a construction site, read the instance",
-        "`{0}` restates `{1}`, read `{1}`",
-        Categories.CSharp,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "Read same-type static members over immutable record or readonly value constructions and transparent factories restating their constant initializers.",
-        Link(),
-        WellKnownDiagnosticTags.CompilationEnd);
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(Start);
-    }
-
-    private sealed class ShapeComparer : EqualityComparer<ImmutableArray<(ISymbol Symbol, object? Constant)>> {
-        public override bool Equals(ImmutableArray<(ISymbol Symbol, object? Constant)> x, ImmutableArray<(ISymbol Symbol, object? Constant)> y) =>
-            x.Length == y.Length && x.Zip(y, static (one, other) => SymbolEqualityComparer.Default.Equals(one.Symbol, other.Symbol) && Equals(one.Constant, other.Constant)).All(static same => same);
-
-        public override int GetHashCode(ImmutableArray<(ISymbol Symbol, object? Constant)> obj) =>
-            obj.Aggregate(0, static (hash, part) => (hash, SymbolEqualityComparer.Default.GetHashCode(part.Symbol), part.Constant).GetHashCode());
-    }
-
-    private static void Start(CompilationStartAnalysisContext context) {
-        SemanticModels models = new(context);
-        ConcurrentDictionary<ISymbol, IOperation> initializers = new(SymbolEqualityComparer.Default);
-        ConcurrentDictionary<IMethodSymbol, IOperation> factories = new(SymbolEqualityComparer.Default);
-        ConcurrentDictionary<INamedTypeSymbol, ConcurrentBag<IOperation>> instanceInitializers = new(SymbolEqualityComparer.Default);
-        ConcurrentBag<(IOperation Site, INamedTypeSymbol Type, ISymbol Owner)> sites = [];
-        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(context.Compilation);
-        ImmutableArray<INamedTypeSymbol> smartEnums = [.. new[] { types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute"), types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute`1") }.OfType<INamedTypeSymbol>()];
-        static bool ValueBased(INamedTypeSymbol type) => type.IsRecord || (type.IsValueType && type.IsReadOnly);
-        static INamedTypeSymbol? Made(IOperation operation) =>
-            operation switch {
-                IObjectCreationOperation { Constructor: { } made, Initializer: null } => made.ContainingType,
-                IInvocationOperation { TargetMethod: { IsStatic: true } method } when Same(method.ReturnType, method.ContainingType) => method.ContainingType,
-                _ => null,
-            };
-        context.RegisterOperationBlockAction(block => {
-            if (block.OwningSymbol is not IMethodSymbol { IsStatic: true, TypeParameters.IsEmpty: true } method || !Same(method.ReturnType, method.ContainingType)
-                || block.OperationBlocks is not { Length: 1 } bodies || Expressed(bodies[0]) is not { } value) return;
-            IEqualityComparer<IParameterSymbol> comparer = SymbolEqualityComparer.Default;
-            ILookup<IParameterSymbol, IParameterReferenceOperation> references = value.DescendantsAndSelf().OfType<IParameterReferenceOperation>().ToLookup(static read => read.Parameter, comparer);
-            if (method.Parameters.All(parameter => references[parameter].Take(2).Count() is 1)) factories[method] = value;
-        });
-        context.RegisterOperationAction(
-            analysis => {
-                switch (analysis.Operation) {
-                    case IFieldInitializerOperation { InitializedFields: { Length: > 0 } fields, Value: var value } when !fields[0].IsStatic && ValueBased(fields[0].ContainingType):
-                        instanceInitializers.GetOrAdd(fields[0].ContainingType, static _ => []).Add(value);
-                        break;
-                    case IPropertyInitializerOperation { InitializedProperties: { Length: > 0 } properties, Value: var value } when !properties[0].IsStatic && ValueBased(properties[0].ContainingType):
-                        instanceInitializers.GetOrAdd(properties[0].ContainingType, static _ => []).Add(value);
-                        break;
-                    case IFieldInitializerOperation { InitializedFields: { Length: 1 } fields, Value: var value } when fields[0] is { IsStatic: true, IsReadOnly: true } field && Same(field.Type, field.ContainingType):
-                        initializers[field] = value;
-                        break;
-                    case IPropertyInitializerOperation { InitializedProperties: { Length: 1 } properties, Value: var value } when properties[0] is { IsStatic: true, SetMethod: null } property && Same(property.Type, property.ContainingType):
-                        initializers[property] = value;
-                        break;
-                    case var operation:
-                        if (Made(operation) is { } type && Sourced(type) && type.TypeArguments.IsEmpty) sites.Add((operation, type, Member(analysis.ContainingSymbol)));
-                        break;
-                }
-            },
-            OperationKind.FieldInitializer,
-            OperationKind.PropertyInitializer,
-            OperationKind.ObjectCreation,
-            OperationKind.Invocation);
-        models.Complete((end, available) => {
-            Dictionary<IMethodSymbol, bool> transparent = [with(SymbolEqualityComparer.Default)];
-            bool Transparent(IMethodSymbol constructor) {
-                end.CancellationToken.ThrowIfCancellationRequested();
-                IMethodSymbol held = constructor.OriginalDefinition;
-                if (transparent.TryGetValue(held, out bool known)) return known;
-                INamedTypeSymbol type = held.ContainingType;
-                transparent[held] = type.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType;
-                if (transparent[held]) return true;
-                ImmutableArray<IFieldSymbol> fields = [.. type.GetMembers().OfType<IFieldSymbol>().Where(static field => !field.IsStatic)];
-                if (!ValueBased(type) || held.Parameters.Any(static parameter => parameter.RefKind is not RefKind.None) || fields.Any(static field => !field.IsReadOnly)
-                    || type.GetMembers().OfType<IPropertySymbol>().Any(static property => !property.IsStatic && property.SetMethod is { IsInitOnly: false })) return false;
-                ImmutableHashSet<ISymbol> automatic = fields.Select(static field => field.AssociatedSymbol).OfType<IPropertySymbol>().ToImmutableHashSet<ISymbol>(SymbolEqualityComparer.Default);
-                ImmutableArray<SyntaxNode> declarations = [.. held.DeclaringSyntaxReferences.Where(reference => end.Compilation.ContainsSyntaxTree(reference.SyntaxTree))
-                    .Select(reference => reference.GetSyntax(end.CancellationToken))];
-                ImmutableArray<IOperation> bodies = [.. declarations.Where(declaration => available.ContainsKey(declaration.SyntaxTree))
-                    .Select(declaration => available[declaration.SyntaxTree].GetOperation(declaration, end.CancellationToken)).OfType<IOperation>()];
-                TypeDeclarationSyntax? primary = declarations.OfType<TypeDeclarationSyntax>().FirstOrDefault(static declaration => declaration.ParameterList is not null);
-                if (bodies.IsEmpty && primary is null) return false;
-                ImmutableArray<IOperation> parts = [.. bodies.Concat(instanceInitializers.TryGetValue(type, out ConcurrentBag<IOperation>? initialized) ? initialized : []).SelectMany(static root => root.DescendantsAndSelf())];
-                bool Plain(IOperation operation) =>
-                    operation is IConstructorBodyOperation or IBlockOperation or IExpressionStatementOperation or IArgumentOperation or IFieldInitializerOperation or IPropertyInitializerOperation or ISimpleAssignmentOperation
-                        or IParameterReferenceOperation or IInstanceReferenceOperation or ILiteralOperation or IDefaultValueOperation or IReturnOperation { ReturnedValue: null } or IConversionOperation { OperatorMethod: null }
-                        or IInvocationOperation { TargetMethod.MethodKind: MethodKind.Constructor } or IObjectCreationOperation { Constructor: not null, Initializer: null }
-                    || (operation is IFieldReferenceOperation { Parent: ISimpleAssignmentOperation assignment, Field: { IsReadOnly: true } field } && assignment.Target == operation && Same(field.ContainingType, type))
-                    || (operation is IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation setter, Property: var property } && setter.Target == operation && automatic.Contains(property));
-                if (!parts.All(Plain)) return false;
-                IMethodSymbol? parent = bodies.IsEmpty && primary is not null && type.BaseType is { } baseType
-                    ? baseType.InstanceConstructors.FirstOrDefault(static member => member.Parameters.IsEmpty)
-                    : null;
-                if (bodies.IsEmpty && primary is not null && type.BaseType is not null && parent is null) return false;
-                ImmutableArray<IMethodSymbol> called = [.. parts.Select(static operation => (operation as IInvocationOperation)?.TargetMethod ?? (operation as IObjectCreationOperation)?.Constructor)
-                    .Append(parent).OfType<IMethodSymbol>().Select(static member => member.OriginalDefinition).Distinct<IMethodSymbol>(SymbolEqualityComparer.Default)];
-                foreach (IMethodSymbol target in called.Reverse()) Transparent(target);
-                return transparent[held] = called.All(target => transparent[target]);
-            }
-            ImmutableArray<(ISymbol Symbol, object? Constant)>.Builder shape = ImmutableArray.CreateBuilder<(ISymbol Symbol, object? Constant)>();
-            bool Shape(IOperation value, ImmutableDictionary<IParameterSymbol, IOperation> arguments, ImmutableHashSet<ISymbol> seen) {
-                end.CancellationToken.ThrowIfCancellationRequested();
-                switch (value) {
-                    case { ConstantValue: { HasValue: true, Value: decimal number }, Type: { } type }:
-                        shape.AddRange(decimal.GetBits(number).Select<int, (ISymbol Symbol, object? Constant)>(bit => (type, bit)));
-                        return true;
-                    case { ConstantValue: { HasValue: true, Value: float single }, Type: { } type }:
-                        shape.Add((type, BitConverter.DoubleToInt64Bits(single)));
-                        return true;
-                    case { ConstantValue: { HasValue: true, Value: double wide }, Type: { } type }:
-                        shape.Add((type, BitConverter.DoubleToInt64Bits(wide)));
-                        return true;
-                    case { ConstantValue: { HasValue: true, Value: var constant }, Type: { } type }:
-                        shape.Add((type, constant));
-                        return true;
-                    case IConversionOperation { IsImplicit: true, OperatorMethod: null, Operand: var operand }:
-                        return Shape(operand, arguments, seen);
-                    case IParameterReferenceOperation parameter when arguments.TryGetValue(parameter.Parameter, out IOperation? argument):
-                        return Shape(argument, arguments, seen);
-                    case IObjectCreationOperation { Constructor: { } made, Initializer: null, Arguments: { IsEmpty: false } passed } when Transparent(made):
-                        shape.Add((made, passed.Length));
-                        return passed.OrderBy(static item => item.Parameter!.Ordinal).All(item => Shape(item.Value, arguments, seen));
-                    case IInvocationOperation { TargetMethod: { IsStatic: true } method, Arguments: { IsEmpty: false } passed } when !seen.Contains(method) && factories.TryGetValue(method, out IOperation? body):
-                        return Shape(body, arguments.SetItems(passed.Select(static item => new KeyValuePair<IParameterSymbol, IOperation>(item.Parameter!, item.Value))), seen.Add(method));
-                    case IMemberReferenceOperation { Member: { ContainingType: { } holder } member } when initializers.ContainsKey(member) && Marked(holder, smartEnums) is not null:
-                        shape.Add((member, null));
-                        return true;
-                    case IMemberReferenceOperation reference when !seen.Contains(reference.Member) && initializers.TryGetValue(reference.Member, out IOperation? initializer):
-                        return Shape(initializer, arguments, seen.Add(reference.Member));
-                    default:
-                        return false;
-                }
-            }
-            ImmutableDictionary<IParameterSymbol, IOperation> unbound = ImmutableDictionary.Create<IParameterSymbol, IOperation>(SymbolEqualityComparer.Default);
-            ImmutableHashSet<ISymbol> unseen = ImmutableHashSet.Create<ISymbol>(SymbolEqualityComparer.Default);
-            Dictionary<IOperation, ImmutableArray<(ISymbol Symbol, object? Constant)>?> shapes = [];
-            foreach (IOperation root in initializers.Values.Concat(sites.Select(static held => held.Site)).Distinct()) {
-                shape.Clear();
-                shapes[root] = Shape(root, unbound, unseen) ? shape.DrainToImmutable() : null;
-            }
-            ILookup<ImmutableArray<(ISymbol Symbol, object? Constant)>, ISymbol> statics = initializers
-                .Select(pair => (Member: pair.Key, Shape: shapes[pair.Value])).Where(static held => held.Shape is not null)
-                .OrderBy(static held => held.Member.Locations[0].SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(static held => held.Member.Locations[0].SourceSpan.Start)
-                .ToLookup(static held => held.Shape!.Value, static held => held.Member, new ShapeComparer());
-            foreach ((IOperation site, INamedTypeSymbol type, ISymbol owner) in sites)
-                if (shapes[site] is { } found && statics[found].FirstOrDefault(member => Same(member.ContainingType, type) && !Same(member, owner)) is { } restated)
-                    end.ReportDiagnostic(Diagnostic.Create(Rule, site.Syntax.GetLocation(), site.Syntax, $"{type.Name}.{restated.Name}"));
-        });
     }
 }
 

@@ -13,21 +13,6 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
     // --- [RASM1004]
 
     [Fact]
-    public Task IgnoresRoundTripThroughUserDefinedConversions() => VerifyAnalyzerAsync(
-        """
-        using LanguageExt;
-        using LanguageExt.Common;
-
-        internal static class CustomConversions {
-            internal static Fin<int> Preserve(Fin<int> value) => ToFin(ToValidation(value));
-
-            internal static Validation<Error, int> ToValidation(Fin<int> value) => value.Map(static held => held + 1).ToValidation();
-
-            internal static Fin<int> ToFin(Validation<Error, int> value) => value.ToFin().Map(static held => held * 2);
-        }
-        """);
-
-    [Fact]
     public Task DeletesRoundTripConversionsDirectOrThroughApplyOrTraverse() => VerifyCodeFixAsync(
         """
         using System;
@@ -137,7 +122,7 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
         """);
 
     [Fact]
-    public Task IgnoresValidationResultOrOperandNotFromFin() => VerifyAnalyzerAsync(
+    public Task IgnoresValidationResultOperandNotFromFinAndUserDefinedConversions() => VerifyAnalyzerAsync(
         """
         using LanguageExt;
         using LanguageExt.Common;
@@ -147,20 +132,13 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
             internal static Validation<Error, int> Kept(int left, int right) => (Positive(left).ToValidation(), Positive(right).ToValidation()).Apply(static (first, second) => first + second).As();
             internal static Fin<int> Mixed(Validation<Error, int> held, int right) => (held, Positive(right).ToValidation()).Apply(static (first, second) => first + second).As().ToFin();
         }
-        """);
 
-    // --- [LOCATIONS]
-
-    [Fact]
-    public Task ReportsAtToFinWithToValidationAndWholeExpressionLocations() => VerifyAnalyzerAsync(
-        """
-        using LanguageExt;
-
-        internal static class Sample {
-            internal static Fin<int> Round(Fin<int> value) => {|#2:{|#1:value.ToValidation()|}.{|#0:ToFin()|}|};
+        internal static class CustomConversions {
+            internal static Fin<int> Preserved(Fin<int> value) => ToFin(ToValidation(value));
+            internal static Validation<Error, int> ToValidation(Fin<int> value) => value.Map(static held => held + 1).ToValidation();
+            internal static Fin<int> ToFin(Validation<Error, int> value) => value.ToFin().Map(static held => held * 2);
         }
-        """,
-        Diagnostic().WithLocation(0).WithLocation(1).WithLocation(2).WithArguments("ToValidation", "ToValidation", "ToFin"));
+        """);
 
     // --- [TOP_LEVEL]
 

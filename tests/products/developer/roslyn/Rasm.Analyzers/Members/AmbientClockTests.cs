@@ -34,13 +34,18 @@ public sealed class AmbientClockTests : CSharpCodeFixVerifier<AmbientClockAnalyz
     // --- [RASM3107]
 
     [Fact]
-    public Task ReportsTheSystemClockInALibraryAndIgnoresASameNamedMemberOfAnotherProvider() => VerifyAnalyzerAsync(
+    public Task ReportsSystemClockReadsInALibraryAndIgnoresTheClockPassedAsAValueAndASameNamedMemberOfAnotherProvider() => VerifyAnalyzerAsync(
         """
         using System;
 
         internal static class Library {
-            internal static TimeProvider Defaulted(TimeProvider? time) => time ?? {|RASM3107:TimeProvider.System|};
-            internal static TimeProvider Fixed => Frozen.System;
+            internal static DateTimeOffset Read() => {|RASM3107:TimeProvider.System|}.GetUtcNow();
+            internal static DateTime Extended() => {|RASM3107:TimeProvider.System|}.Local();
+            internal static TimeZoneInfo Zone => {|RASM3107:TimeProvider.System|}.LocalTimeZone;
+            internal static TimeProvider Defaulted(TimeProvider? time) => time ?? TimeProvider.System;
+            internal static DateTime Passed() => Local(TimeProvider.System);
+            internal static DateTimeOffset Fixed => Frozen.System.GetUtcNow();
+            private static DateTime Local(this TimeProvider time) => time.GetLocalNow().DateTime;
         }
 
         internal sealed class Frozen : TimeProvider {
@@ -56,54 +61,8 @@ public sealed class AmbientClockTests : CSharpCodeFixVerifier<AmbientClockAnalyz
         TestCode = """
             using System;
 
-            _ = Host.Started(TimeProvider.System);
-
-            internal static class Host {
-                internal static DateTimeOffset Started(TimeProvider time) => time.GetUtcNow();
-                internal static DateTime Now => {|RASM3106:DateTime.UtcNow|};
-            }
+            Console.WriteLine(TimeProvider.System.GetUtcNow());
+            Console.WriteLine({|RASM3106:DateTime.UtcNow|});
             """,
     }.RunAsync(TestContext.Current.CancellationToken);
-
-    [Fact]
-    public async Task IgnoresTheSystemClockInATypeTheReferencedPlugInShellEntersAndReportsItElsewhere() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        CSharpCodeFixTest<AmbientClockAnalyzer, EmptyCodeFixProvider> test = new() {
-            TestCode = """
-                using System;
-                using Rasm.Rhino;
-                using Rasm.Rhino.PlugIns;
-
-                namespace Hosted;
-
-                internal abstract class Entered : IDefined<PlugInDefinition> {
-                    public static PlugInDefinition Definition { get; } = new(TimeProvider.System);
-                }
-
-                internal abstract class Registered : IDefined<EffectDefinition> {
-                    public static EffectDefinition Definition { get; } = new({|RASM3107:TimeProvider.System|});
-                }
-                """,
-        };
-        test.TestState.AdditionalReferences.Add(AdditionalMetadataReferences.Emitted(await AdditionalMetadataReferences.CompiledAsync("Rasm.Rhino", """
-            using System;
-
-            namespace Rasm.Rhino {
-                public interface IDefined<TDefinition> {
-                    static abstract TDefinition Definition { get; }
-                }
-            }
-
-            namespace Rasm.Rhino.PlugIns {
-                public sealed record PlugInDefinition(TimeProvider Clock);
-
-                public sealed record EffectDefinition(TimeProvider Clock);
-
-                public static class PlugInShell {
-                    public static PlugInDefinition PlugIn<TDefinition>(object host) where TDefinition : Rasm.Rhino.IDefined<PlugInDefinition> => TDefinition.Definition;
-                }
-            }
-            """, token), token));
-        await test.RunAsync(token);
-    }
 }

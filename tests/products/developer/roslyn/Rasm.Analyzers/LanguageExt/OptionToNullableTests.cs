@@ -49,6 +49,16 @@ public sealed class OptionToNullableTests : CSharpCodeFixVerifier<OptionHandlerA
             internal static string? Repeated(ChangingOption source) => source.Value.IsSome ? (string)source.Value : null;
 
             internal static string? FieldBacked(FieldBackedOption source) => source.Value.IsSome ? (string)source.Value : null;
+
+            internal static string? Volatile(VolatileOption source) => source.Held.Value.IsSome ? (string)source.Held.Value : null;
+        }
+
+        internal sealed class HeldOption {
+            internal readonly Option<string> Value = "held";
+        }
+
+        internal sealed class VolatileOption {
+            internal volatile HeldOption Held = new();
         }
 
         internal sealed class ChangingOption {

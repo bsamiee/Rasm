@@ -8,85 +8,73 @@ namespace Rasm.Analyzers.Tests.RhinoCommon;
 
 public sealed class MacGuardTests : CSharpCodeFixVerifier<MacGuardAnalyzer, EmptyCodeFixProvider> {
     [Fact]
-    public Task ReportsMacBreakingCallOutsideFalseBranchOfIsMacOS() => VerifyAnalyzerAsync(
+    public Task ReportsMacBreakingMembersThatRunOnMacOS() => VerifyAnalyzerAsync(
         """
         using System;
-        using LanguageExt;
-        using LanguageExt.Common;
         using Rhino.Display;
         using Rhino.DocObjects.Tables;
-        using static LanguageExt.Prelude;
 
-        namespace Rasm.Rhino {
-            internal static class Refused {
-                internal static Fin<Unit> Unless(bool done, string member) => done ? unit : Error.New(member);
+        internal static class Unguarded {
+            internal static bool Restored(NamedViewTable table, int index, RhinoViewport viewport) => {|RASM2008:table.RestoreWithAspectRatio(index, viewport)|};
+
+            internal static string[] OnMac() => OperatingSystem.IsMacOS() ? {|RASM2008:Environment.GetCommandLineArgs()|} : [];
+
+            internal static Func<string[]> Deferred() => {|RASM2008:Environment.GetCommandLineArgs|};
+
+            internal static void Docked(RhinoView view) {
+                if (!OperatingSystem.IsWindows()) return;
+                try {
+                    view.Floating = false;
+                } finally {
+                    view.Redraw();
+                }
+            }
+
+            internal static void Handled(RhinoView view) {
+                try {
+                    view.Redraw();
+                } catch (InvalidOperationException) {
+                    {|RASM2008:view.Floating = false|};
+                }
+            }
+
+            internal static void Either(RhinoView view, bool windows) {
+                if (windows || OperatingSystem.IsWindows()) {|RASM2008:view.Floating = false|};
             }
         }
-
-        internal static class UnguardedMac {
-            internal static Fin<Unit> Restored(NamedViewTable table, int index, RhinoViewport viewport) =>
-                Rasm.Rhino.Refused.Unless({|#0:table.RestoreWithAspectRatio(index, viewport)|}, nameof(NamedViewTable.RestoreWithAspectRatio));
-
-            internal static bool OnMac(NamedViewTable table, int index, RhinoViewport viewport) => OperatingSystem.IsMacOS() && {|#1:table.RestoreWithAspectRatio(index, viewport)|};
-
-            internal static string[] Arguments() {
-                string[] arguments = {|#2:Environment.GetCommandLineArgs()|};
-                return arguments;
-            }
-
-            internal static string[] Aliased() {
-                bool mac = OperatingSystem.IsMacOS();
-                return mac ? [] : {|#3:Environment.GetCommandLineArgs()|};
-            }
-
-            internal static string[] Inverted() => OperatingSystem.IsMacOS() ? {|#4:Environment.GetCommandLineArgs()|} : [];
-
-            internal static Func<string[]> Deferred() => {|#5:Environment.GetCommandLineArgs|};
-        }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("table.RestoreWithAspectRatio(index, viewport)", "asserts and aborts Rhino when a docked target's aspect differs from its named view's", "guard it with `!OperatingSystem.IsMacOS() &&`"),
-        Diagnostic().WithLocation(1).WithArguments("table.RestoreWithAspectRatio(index, viewport)", "asserts and aborts Rhino when a docked target's aspect differs from its named view's", "guard it with `!OperatingSystem.IsMacOS() &&`"),
-        Diagnostic().WithLocation(2).WithArguments("Environment.GetCommandLineArgs()", "returns only Rhino's .NET startup assembly", "read macOS launch arguments through `NSProcessInfo.ProcessInfo.Arguments`"),
-        Diagnostic().WithLocation(3).WithArguments("Environment.GetCommandLineArgs()", "returns only Rhino's .NET startup assembly", "read macOS launch arguments through `NSProcessInfo.ProcessInfo.Arguments`"),
-        Diagnostic().WithLocation(4).WithArguments("Environment.GetCommandLineArgs()", "returns only Rhino's .NET startup assembly", "read macOS launch arguments through `NSProcessInfo.ProcessInfo.Arguments`"),
-        Diagnostic().WithLocation(5).WithArguments("Environment.GetCommandLineArgs", "returns only Rhino's .NET startup assembly", "read macOS launch arguments through `NSProcessInfo.ProcessInfo.Arguments`"));
+        """);
 
     [Fact]
-    public Task IgnoresMacBreakingCallInFalseBranchOfIsMacOS() => VerifyAnalyzerAsync(
+    public Task IgnoresMembersAPlatformTestOrAttributeKeepsOffMacOS() => VerifyAnalyzerAsync(
         """
         using System;
-        using System.Linq;
-        using LanguageExt;
-        using LanguageExt.Common;
+        using System.Runtime.Versioning;
         using Rhino.Display;
         using Rhino.DocObjects.Tables;
-        using static LanguageExt.Prelude;
+        using Rhino.Runtime;
 
-        namespace Rasm.Rhino {
-            internal static class Refused {
-                internal static Fin<Unit> Unless(bool done, string member) => done ? unit : Error.New(member);
-            }
-        }
+        internal static class Guarded {
+            internal static bool Restored(NamedViewTable table, int index, RhinoViewport viewport) => !OperatingSystem.IsMacOS() && table.RestoreWithAspectRatio(index, viewport);
 
-        internal static class GuardedMac {
-            internal static Fin<Unit> Restored(NamedViewTable table, int index, RhinoViewport viewport) =>
-                Rasm.Rhino.Refused.Unless(!OperatingSystem.IsMacOS() && table.RestoreWithAspectRatio(index, viewport), nameof(NamedViewTable.RestoreWithAspectRatio));
-
-            internal static bool Either(NamedViewTable table, int index, RhinoViewport viewport) => OperatingSystem.IsMacOS() || table.RestoreWithAspectRatio(index, viewport);
-
-            internal static string[] Branched(Func<string[]> native) => OperatingSystem.IsMacOS() ? native() : Environment.GetCommandLineArgs();
-
-            internal static string[] Negated(Func<string[]> native) => !OperatingSystem.IsMacOS() ? Environment.GetCommandLineArgs() : native();
-
-            internal static string[] Statement(Func<string[]> native) {
-                if (OperatingSystem.IsMacOS()) return native();
-                else return Environment.GetCommandLineArgs();
+            internal static string[] Returned() {
+                if (OperatingSystem.IsMacOS()) return [];
+                return Environment.GetCommandLineArgs();
             }
 
-            internal static int Counted() {
-                if (!OperatingSystem.IsMacOS()) return Environment.GetCommandLineArgs().Count();
-                return 0;
+            internal static string[] Held() {
+                bool mac = OperatingSystem.IsMacOS();
+                return mac ? [] : Environment.GetCommandLineArgs();
             }
+
+            internal static Action? Deferred(RhinoView view) => HostUtils.RunningOnWindows ? () => view.Floating = false : null;
+
+            internal static void Floated(RhinoView view, bool floating) {
+                view.Floating = true;
+                view.Floating = floating;
+            }
+
+            [SupportedOSPlatform("windows")]
+            internal static string[] Windows() => Environment.GetCommandLineArgs();
         }
         """);
 }

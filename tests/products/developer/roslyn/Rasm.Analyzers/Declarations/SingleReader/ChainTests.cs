@@ -12,63 +12,48 @@ public sealed class ChainTests : CSharpCodeFixVerifier<SingleReaderAnalyzer, Sin
     // --- [CYCLES]
 
     [Fact]
-    public Task IgnoresMutuallyRecursivePrivateMethods() => VerifyAnalyzerAsync(
+    public Task IgnoresAnUnreadCycleAndInlinesTheFarMemberOfACycleReadFromOutside() => VerifyCodeFixAsync(
         """
-        internal static class RecursiveMembers {
+        internal static class Unread {
             private static int Read(int value) => ReadRead(value);
 
             private static int ReadRead(int value) => Read(value);
         }
-        """);
 
-    [Fact]
-    public Task IgnoresMutuallyRecursivePrivateProperties() => VerifyAnalyzerAsync(
-        """
-        internal static class RecursiveProperties {
-            private static int Read => ReadRead;
-
-            private static int ReadRead => Read;
-        }
-        """);
-
-    [Fact]
-    public Task InlinesSecondCyclePropertyWhenOutsideReadEntersFirst() => VerifyCodeFixAsync(
-        """
-        internal static class ReadEnteredProperties {
+        internal static class FirstEntered {
             internal static int Value => Read;
 
             private static int Read => ReadRead;
 
             private static int {|#0:ReadRead|} => Read;
         }
-        """,
-        [
-            Diagnostic("RASM3001").WithLocation(0).WithArguments("ReadRead", "Read").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations),
-        ],
-        """
-        internal static class ReadEnteredProperties {
-            internal static int Value => Read;
 
-            private static int Read => Read;
-        }
-        """);
-
-    [Fact]
-    public Task InlinesFirstCyclePropertyWhenOutsideReadEntersSecond() => VerifyCodeFixAsync(
-        """
-        internal static class ReadReadEnteredProperties {
+        internal static class SecondEntered {
             internal static int Value => ReadRead;
 
-            private static int {|#0:Read|} => ReadRead;
+            private static int {|#1:Read|} => ReadRead;
 
             private static int ReadRead => Read;
         }
         """,
         [
-            Diagnostic("RASM3001").WithLocation(0).WithArguments("Read", "ReadRead").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations),
+            Diagnostic("RASM3001").WithLocation(0).WithArguments("ReadRead", "Read").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations),
+            Diagnostic("RASM3001").WithLocation(1).WithArguments("Read", "ReadRead").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations),
         ],
         """
-        internal static class ReadReadEnteredProperties {
+        internal static class Unread {
+            private static int Read(int value) => ReadRead(value);
+
+            private static int ReadRead(int value) => Read(value);
+        }
+
+        internal static class FirstEntered {
+            internal static int Value => Read;
+
+            private static int Read => Read;
+        }
+
+        internal static class SecondEntered {
             internal static int Value => ReadRead;
 
             private static int ReadRead => ReadRead;

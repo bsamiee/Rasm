@@ -27,6 +27,8 @@ public sealed class TypeParameterTestTests : CSharpCodeFixVerifier<TypeParameter
             internal static bool Declared(Stage stage) => stage is Dither;
 
             internal static bool Abstract<TState>(TState state) => state is Stage;
+
+            internal static bool Referenced<TState>(TState state) => state is string;
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("state is Dither", "TState", "Dither"),
@@ -95,44 +97,4 @@ public sealed class TypeParameterTestTests : CSharpCodeFixVerifier<TypeParameter
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("typeof(TState) == typeof(Dither)", "TState", "Dither"));
-
-    // --- [REFERENCES]
-
-    [Fact]
-    public async Task ReportsTypeOfListedProjectReferenceAndIgnoresTypeOfUnlistedReference() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        CSharpCodeFixTest<TypeParameterTestAnalyzer, EmptyCodeFixProvider> test = new() {
-            TestCode = """
-                using Models;
-                using Vendor;
-
-                namespace Consumer;
-
-                internal static class Usage {
-                    internal static bool Listed<TState>(TState value) where TState : Stage => {|#0:value is Dither|};
-
-                    internal static bool Unlisted<TPart>(TPart value) where TPart : Part => value is Bolt;
-                }
-                """,
-            TestState = { AnalyzerConfigFiles = { ("/.globalconfig", "is_global = true\nbuild_property.ProjectReferenceAssemblies = Catalog\n") } },
-            ExpectedDiagnostics = { Diagnostic().WithLocation(0).WithArguments("value is Dither", "TState", "Dither") },
-        };
-        test.TestState.AdditionalReferences.AddRange([
-            AdditionalMetadataReferences.Emitted(await AdditionalMetadataReferences.CompiledAsync("Catalog", """
-                namespace Models;
-
-                public abstract record Stage;
-
-                public sealed record Dither(int Value) : Stage;
-                """, token), token),
-            AdditionalMetadataReferences.Emitted(await AdditionalMetadataReferences.CompiledAsync("Foreign", """
-                namespace Vendor;
-
-                public abstract record Part;
-
-                public sealed record Bolt(int Value) : Part;
-                """, token), token),
-        ]);
-        await test.RunAsync(token);
-    }
 }

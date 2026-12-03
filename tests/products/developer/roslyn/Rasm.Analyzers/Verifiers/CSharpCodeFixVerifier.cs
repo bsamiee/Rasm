@@ -25,12 +25,8 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
         TestBehaviors = TestBehaviors.SkipGeneratedSourcesCheck;
     }
 
-    public IList<DiagnosticAnalyzer> AdditionalAnalyzers { get; } = [];
-
     protected override CompilationOptions CreateCompilationOptions() =>
         ((CSharpCompilationOptions)base.CreateCompilationOptions()).WithNullableContextOptions(NullableContextOptions.Enable);
-
-    protected override IEnumerable<DiagnosticAnalyzer> GetDiagnosticAnalyzers() => [.. base.GetDiagnosticAnalyzers(), .. AdditionalAnalyzers];
 
     protected override IEnumerable<Type> GetSourceGenerators() => AdditionalMetadataReferences.Generators;
 }

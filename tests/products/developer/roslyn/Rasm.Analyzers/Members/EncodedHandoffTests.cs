@@ -30,6 +30,12 @@ public sealed class EncodedHandoffTests : CSharpCodeFixVerifier<EncodedHandoffAn
                 return {|#3:new System.Drawing.Bitmap(stream)|};
             }
 
+            internal static System.Drawing.Bitmap Copied(System.Drawing.Bitmap bitmap, Stream saved) {
+                bitmap.Save(saved, System.Drawing.Imaging.ImageFormat.Png);
+                using MemoryStream stream = new();
+                return new System.Drawing.Bitmap(stream);
+            }
+
             internal static SKImage? Loaded(SKImage image, Stream file) {
                 using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
                 return SKImage.FromEncodedData(file);

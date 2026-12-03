@@ -11,12 +11,15 @@ public sealed class InlinedConstantTests : CSharpCodeFixVerifier<SingleReaderAna
     // --- [CONSTANTS]
 
     [Fact]
-    public Task InlinesConstantReadWhereTheParameterOrLocalKeepsItsNameButNotUnderAnotherName() => VerifyCodeFixAsync(
+    public Task InlinesConstantReadWhereTheParameterOrLocalKeepsItsNameButNotUnderAnotherNameOrInAnAttribute() => VerifyCodeFixAsync(
         """
+        using System;
+
         internal static class NamedConstants {
             private const int {|#0:Retries|} = 3;
             private const string {|#1:Prefix|} = "tag:";
             private const int DefaultWidth = 80;
+            private const string Message = "held";
 
             internal static int Run() => Attempt({|#2:Retries|}) + Attempt(DefaultWidth);
 
@@ -26,6 +29,9 @@ public sealed class InlinedConstantTests : CSharpCodeFixVerifier<SingleReaderAna
             }
 
             internal static int Attempt(int retries) => retries;
+
+            [Obsolete(Message)]
+            internal static string Note() => "note";
         }
         """,
         [
@@ -33,8 +39,11 @@ public sealed class InlinedConstantTests : CSharpCodeFixVerifier<SingleReaderAna
             Diagnostic("RASM3001").WithLocation(1).WithLocation(3).WithArguments("Prefix", "Tagged"),
         ],
         """
+        using System;
+
         internal static class NamedConstants {
             private const int DefaultWidth = 80;
+            private const string Message = "held";
 
             internal static int Run() => Attempt(3) + Attempt(DefaultWidth);
 
@@ -44,34 +53,9 @@ public sealed class InlinedConstantTests : CSharpCodeFixVerifier<SingleReaderAna
             }
 
             internal static int Attempt(int retries) => retries;
-        }
-        """);
 
-    [Fact]
-    public Task InlinesConstantAtItsReadAndLeavesTheSameNamedConstantOfAnotherType() => VerifyCodeFixAsync(
-        """
-        public static class ScopedNames {
-            private const int {|#0:Count|} = 2;
-
-            public static int Changed() => Take({|#1:Count|}) + Other.Count;
-
-            public static int Take(int count) => count;
-        }
-
-        public static class Other {
-            public const int Count = 1;
-        }
-        """,
-        [Diagnostic("RASM3001").WithLocation(0).WithLocation(1).WithArguments("Count", "Changed")],
-        """
-        public static class ScopedNames {
-            public static int Changed() => Take(2) + Other.Count;
-
-            public static int Take(int count) => count;
-        }
-
-        public static class Other {
-            public const int Count = 1;
+            [Obsolete(Message)]
+            internal static string Note() => "note";
         }
         """);
 
@@ -93,6 +77,7 @@ public sealed class InlinedConstantTests : CSharpCodeFixVerifier<SingleReaderAna
             private static readonly FrozenSet<string> Frozen = new[] { "a" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
             private static readonly HashSet<string> Folded = new(StringComparer.OrdinalIgnoreCase) { "a" };
             private static readonly CustomSet Custom = new() { "a" };
+            private static readonly ICollection<string> Folding = new FoldingSet { "a" };
 
             public static bool Unsupported(string extension) => !{|#4:Known|}.Contains(extension);
 
@@ -107,11 +92,15 @@ public sealed class InlinedConstantTests : CSharpCodeFixVerifier<SingleReaderAna
             public static bool Seen(string text) => Folded.Contains(text);
 
             public static bool Found(string value) => Custom.Contains(value);
+
+            public static bool Matched(string value) => Folding.Contains(value);
         }
 
         public sealed class CustomSet : HashSet<string> {
             internal new bool Contains(string value) => false;
         }
+
+        public sealed class FoldingSet() : HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         namespace Custom {
             internal static class Membership {
@@ -141,6 +130,7 @@ public sealed class InlinedConstantTests : CSharpCodeFixVerifier<SingleReaderAna
             private static readonly FrozenSet<string> Frozen = new[] { "a" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
             private static readonly HashSet<string> Folded = new(StringComparer.OrdinalIgnoreCase) { "a" };
             private static readonly CustomSet Custom = new() { "a" };
+            private static readonly ICollection<string> Folding = new FoldingSet { "a" };
 
             public static bool Unsupported(string extension) => extension is not ("png" or "jpg");
 
@@ -155,11 +145,15 @@ public sealed class InlinedConstantTests : CSharpCodeFixVerifier<SingleReaderAna
             public static bool Seen(string text) => Folded.Contains(text);
 
             public static bool Found(string value) => Custom.Contains(value);
+
+            public static bool Matched(string value) => Folding.Contains(value);
         }
 
         public sealed class CustomSet : HashSet<string> {
             internal new bool Contains(string value) => false;
         }
+
+        public sealed class FoldingSet() : HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         namespace Custom {
             internal static class Membership {

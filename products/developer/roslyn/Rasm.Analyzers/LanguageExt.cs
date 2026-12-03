@@ -63,7 +63,6 @@ public sealed class ResultLiftAnalyzer : DiagnosticAnalyzer {
                     && Unlifted(operation.Syntax) is { } value
                     && operation.SemanticModel?.ClassifyConversion(value, target) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: { Parameters: { Length: 1 } sources } conversion }
                     && SymbolEqualityComparer.Default.Equals(sources[0].Type, parameter.Type)
-                    && !Inferred(operation)
                     && Scope(operation.Syntax) is { } scope
                     ? (operation, target, conversion, value, scope)
                     : null;
@@ -94,21 +93,6 @@ public sealed class ResultLiftAnalyzer : DiagnosticAnalyzer {
             CastExpressionSyntax cast => cast.Expression,
             _ => null,
         };
-
-    private static bool Inferred(IOperation lift) {
-        IOperation? consumer = Consumer(lift);
-        if (consumer is IReturnOperation { Parent: IBlockOperation { Parent: IAnonymousFunctionOperation function } } && Sole(function.Body) == lift)
-            consumer = Consumer(function) is IDelegateCreationOperation creation ? Consumer(creation) : null;
-        return consumer switch {
-            IVariableInitializerOperation { Parent.Syntax: VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Type.IsVar: true } } } => true,
-            IArgumentOperation { Parent: IInvocationOperation { TargetMethod: { IsGenericMethod: true } method } call, Parameter: { } parameter }
-                when call.Syntax is InvocationExpressionSyntax { Expression: not (GenericNameSyntax or MemberAccessExpressionSyntax { Name: GenericNameSyntax }) }
-                && (method.ReducedFrom ?? method).OriginalDefinition is { } definition
-                && definition.Parameters[parameter.Ordinal + (method.ReducedFrom is null ? 0 : 1)] is var held =>
-                definition.TypeParameters.Any(type => Mentions(held.Type, type) && !definition.Parameters.Any(other => !SymbolEqualityComparer.Default.Equals(other, held) && Mentions(other.Type, type))),
-            _ => false,
-        };
-    }
 
     private static SyntaxNode? Scope(SyntaxNode node) {
         while (node.Ancestors().FirstOrDefault(static held => held is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or MemberDeclarationSyntax or AttributeSyntax) is AnonymousFunctionExpressionSyntax callback) node = callback;
@@ -476,70 +460,6 @@ public sealed class OptionHandlerAnalyzer : DiagnosticAnalyzer {
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class RecordLensAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Rule = new(
-        "RASM1010",
-        "Record property lens written by hand, write `with` at the edit",
-        "`{0}` restates `{1}` of `{2}`, write `{3}` at the edit",
-        Categories.LanguageExt,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "`Lens<A, B>.New` getters and `with` setters over one positional record property path become `with` at the edit.",
-        Link());
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            ImmutableArray<IMethodSymbol> lenses = Members(WellKnownTypeProvider.GetOrCreate(start.Compilation).GetOrCreateTypeByMetadataName("LanguageExt.Lens`2"), "New");
-            if (lenses.IsEmpty) return;
-            static ImmutableArray<IPropertySymbol>? Read(IOperation value, IParameterSymbol root, CancellationToken token) {
-                Stack<IPropertySymbol> path = new();
-                while (Stripped(value) is IPropertyReferenceOperation { Instance: { } instance } reference) {
-                    token.ThrowIfCancellationRequested();
-                    path.Push(reference.Property);
-                    value = instance;
-                }
-                return Stripped(value) is IParameterReferenceOperation parameter && Same(parameter.Parameter, root) ? [.. path] : null;
-            }
-            static ImmutableArray<IPropertySymbol>? Written(IOperation value, IParameterSymbol root, IParameterSymbol held, CancellationToken token) {
-                ImmutableArray<IPropertySymbol>.Builder path = ImmutableArray.CreateBuilder<IPropertySymbol>();
-                while (Stripped(value) is IWithOperation { Operand: var operand, Initializer.Initializers: { Length: 1 } sets }
-                    && sets[0] is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation target, Value: var next }
-                    && Read(operand, root, token) is { } read && Enumerable.SequenceEqual(read, path, SymbolEqualityComparer.Default)) {
-                    token.ThrowIfCancellationRequested();
-                    path.Add(target.Property);
-                    value = next;
-                }
-                return Stripped(value) is IParameterReferenceOperation parameter && Same(parameter.Parameter, held) ? path.DrainToImmutable() : null;
-            }
-            Report<IInvocationOperation>(start, [OperationKind.Invocation], (call, analysis) => {
-                bool Positional(IPropertySymbol property) =>
-                    property.ContainingType is { IsRecord: true } owner && Sourced(owner) && property.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax(analysis.CancellationToken) is ParameterSyntax);
-                return !Among(call.TargetMethod, lenses) || Lambda(call.Arguments.Single(static argument => argument.Parameter!.Ordinal is 0).Value) is not { Symbol.Parameters.Length: 1 } getter || Sole(getter.Body) is not { } got || Read(got, getter.Symbol.Parameters[0], analysis.CancellationToken) is not { IsEmpty: false } path
-                    || Lambda(call.Arguments.Single(static argument => argument.Parameter!.Ordinal is 1).Value) is not { Symbol.Parameters.Length: 1 } setter || Sole(setter.Body) is not { } inner || Lambda(inner) is not { Symbol.Parameters.Length: 1 } writer
-                    || Sole(writer.Body) is not { } written || Written(written, writer.Symbol.Parameters[0], setter.Symbol.Parameters[0], analysis.CancellationToken) is not { } wrote || !Enumerable.SequenceEqual(wrote, path, SymbolEqualityComparer.Default) || !path.All(Positional)
-                    ? []
-                    : [
-                        Diagnostic.Create(
-                            Rule,
-                            call.Syntax.GetLocation(),
-                            $"{call.TargetMethod.ContainingType.ToDisplayString(Shown)}.{call.TargetMethod.Name}",
-                            string.Join(".", path.Select(static property => property.Name)),
-                            getter.Symbol.Parameters[0].Type.ToDisplayString(Shown),
-                            written.Syntax),
-                    ];
-            });
-        });
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class LiftedContinuationAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
@@ -686,21 +606,14 @@ public sealed class CatchPredicateAnalyzer : DiagnosticAnalyzer {
                 .Where(static parameter => parameter.Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnType.SpecialType: SpecialType.System_Boolean })];
             ImmutableArray<IMethodSymbol> suspended = [
                 .. Members(module, "pure", "pureAsync", "pureVAsync"),
-                .. Members(module, "lift", "liftAsync", "liftVAsync").Where(Delegated),
+                .. Members(module, "lift", "liftAsync", "liftVAsync").Where(static method => method.Parameters.Any(static parameter => parameter.Type.TypeKind is TypeKind.Delegate)),
                 .. Members(io, "Uninterruptible", "Timeout", "ApplyBack"),
             ];
             ImmutableArray<IMethodSymbol> recoveries = Members(io, "Catch", "IfFail", "Match", "Combine");
             ImmutableArray<IMethodSymbol> narrowed = Members(types.GetOrCreateTypeByMetadataName("LanguageExt.IOExtensions"), "As");
             bool Evaluated(IOperation source, CancellationToken token) =>
                 ControlFlow.Trace<ControlFlow.Value, IOperation>([ControlFlow.At(source)], current => current.Operation switch {
-                    IParenthesizedOperation grouped => ([current.With(grouped.Operand)], []),
                     IConversionOperation { OperatorMethod.ContainingType: { } owner } when Same(owner, io) => ([], []),
-                    IConversionOperation { OperatorMethod: null } converted => ([current.With(converted.Operand)], []),
-                    IConditionalOperation { WhenFalse: { } absent } conditional => ([current.With(conditional.WhenTrue), current.With(absent)], []),
-                    ICoalesceOperation coalesced => ([current.With(coalesced.Value), current.With(coalesced.WhenNull)], []),
-                    ISwitchExpressionOperation switched => (switched.Arms.Select(arm => current.With(arm.Value)), []),
-                    ILocalReferenceOperation or IFlowCaptureReferenceOperation when flow.Values(current, token) is var values && values.All(static definition => definition.HasValue) =>
-                        (values.Select(static definition => definition.Value), []),
                     IDelegateCreationOperation { Target: IAnonymousFunctionOperation handler } creation
                         when Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation recovery } && Among(recovery.TargetMethod, recoveries) && Sole(handler.Body) is { } returned =>
                         ([ControlFlow.At(returned)], []),
@@ -712,6 +625,7 @@ public sealed class CatchPredicateAnalyzer : DiagnosticAnalyzer {
                         .Select(argument => current.With(argument.Value)), []),
                     IInvocationOperation { Instance: { } receiver } call when Same(call.TargetMethod.ContainingType, io) => ([current.With(receiver)], []),
                     IInvocationOperation { Arguments: { Length: 1 } arguments } call when Among(call.TargetMethod, narrowed) => ([current.With(arguments[0].Value)], []),
+                    _ when flow.Sources(current, token) is var sources && sources.All(static source => source.HasValue) => (sources.Select(static source => source.Value), []),
                     _ => ([], [current.Operation]),
                 }, depthFirst: true, token).Any();
             Report<IInvocationOperation>(start, [OperationKind.Invocation], (call, analysis) =>
@@ -721,38 +635,6 @@ public sealed class CatchPredicateAnalyzer : DiagnosticAnalyzer {
                 && Evaluated(source, analysis.CancellationToken)
                     ? [Diagnostic.Create(Rule, call.Syntax.GetLocation())]
                     : []);
-        });
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class HandPairedExclusionAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Rule = new(
-        "RASM1014",
-        "Exclusion paired by hand, run it as one conduit",
-        "`{0}` pairs wait and release by hand, run exclusion as one `Conduit` under `Fork` or `AsyncSemaphore.EnterAsync()` under `use`",
-        Categories.LanguageExt,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "`SemaphoreSlim` and `ConcurrentExclusiveSchedulerPair` leave each wait and release to the caller, a LanguageExt `Conduit` under `Fork` serializes the work and an `AsyncSemaphore` scope releases on every path.",
-        Link());
-
-    private static readonly ImmutableArray<string> Pairs = ["System.Threading.SemaphoreSlim", "System.Threading.Tasks.ConcurrentExclusiveSchedulerPair"];
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            if (types.GetOrCreateTypeByMetadataName("LanguageExt.Prelude") is null) return;
-            ImmutableArray<INamedTypeSymbol> pairs = [.. Pairs.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
-            Report<IObjectCreationOperation>(start, [OperationKind.ObjectCreation], (creation, _) =>
-                Among(creation.Type, pairs) ? [Diagnostic.Create(Rule, creation.Syntax.GetLocation(), creation.Syntax)] : []);
         });
     }
 }

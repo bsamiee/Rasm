@@ -15,7 +15,7 @@ public sealed class PlugInShells : IIncrementalGenerator {
 
     private const string Entry = "PlugInEntry";
 
-    internal static readonly ImmutableArray<(string Entry, string? Exposed)> Entries = [("Rasm.Rhino.PlugIns.PlugInShell", null), ("Rasm.Grasshopper.PluginShell", "GrasshopperShell")];
+    private static readonly ImmutableArray<(string Entry, string? Exposed)> Entries = [("Rasm.Rhino.PlugIns.PlugInShell", null), ("Rasm.Grasshopper.PluginShell", "GrasshopperShell")];
 
     private static readonly SymbolDisplayFormat Named = SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 

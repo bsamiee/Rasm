@@ -24,11 +24,6 @@ internal sealed class ControlFlow {
             .Distinct().Select(state => new Value(operation, (scope, state)))]
         : [At(operation)];
 
-    internal IEnumerable<(Value Reference, Optional<Value> Definition)> Readings(IOperation read, CancellationToken token) =>
-        from reference in Evaluations(read, token)
-        from definition in Values(reference, token)
-        select (reference, definition);
-
     internal ImmutableArray<Optional<Value>> Values(Value read, CancellationToken token) {
         Scope? scope = read.Context is { } context ? context.Scope : Find(read.Operation, token);
         int? state = read.Context?.State;
@@ -57,16 +52,14 @@ internal sealed class ControlFlow {
             HashSet<IMethodSymbol> owners = [with(SymbolEqualityComparer.Default)];
             for (IOperation? held = operation; held is not null; held = held.Parent)
                 if (held is IAnonymousFunctionOperation function) owners.Add(function.Symbol);
-            return scope.Events.SelectMany(static (events, block) => events.Select((value, before) => (Value: value, Block: block, Before: before)))
-                .Where(point => point.Value is IFlowAnonymousFunctionOperation function && owners.Contains(function.Symbol))
-                .Select(static point => (point.Block, point.Before));
+            return owners.SelectMany(scope.Created);
         }
         ImmutableArray<(int Block, int Before)> origins = [.. Positions(first)];
         return scope.Reaches(from position in Positions(last) from state in scope.StatesByBlock[position.Block] select (state, position.Before),
             (state, before) => origins.Any(origin => origin.Block == scope.States[state].Block && origin.Before < before), token);
     }
 
-    internal static IEnumerable<IOperation> Operations(IOperation root, CancellationToken token) {
+    private static IEnumerable<IOperation> Operations(IOperation root, CancellationToken token) {
         Stack<(IOperation Value, bool Expanded)> pending = new([(root, false)]);
         while (pending.Count > 0) {
             token.ThrowIfCancellationRequested();
@@ -82,8 +75,8 @@ internal sealed class ControlFlow {
     }
 
     internal static IEnumerable<T> Trace<TNode, T>(
-        IEnumerable<TNode> seeds, Func<TNode, (IEnumerable<TNode> Next, IEnumerable<T> Found)> step, bool depthFirst, CancellationToken token, IEqualityComparer<TNode>? comparer = null) {
-        HashSet<TNode> visited = [with(comparer)];
+        IEnumerable<TNode> seeds, Func<TNode, (IEnumerable<TNode> Next, IEnumerable<T> Found)> step, bool depthFirst, CancellationToken token) {
+        HashSet<TNode> visited = [];
         LinkedList<TNode> pending = new(depthFirst ? seeds.Reverse() : seeds);
         while (pending.First is { Value: var current }) {
             token.ThrowIfCancellationRequested();
@@ -97,89 +90,40 @@ internal sealed class ControlFlow {
         }
     }
 
-    internal ImmutableArray<ISymbol> Targets(Value value, CancellationToken token) =>
-        [.. Trace<Value, ISymbol>([value], current => {
-            ImmutableArray<Optional<Value>> definitions = current.Operation is ILocalReferenceOperation or IParameterReferenceOperation or IFlowCaptureReferenceOperation
-                ? Values(current, token) : [];
-            ISymbol? target = current.Operation switch {
-                IAnonymousFunctionOperation function => function.Symbol,
-                IFlowAnonymousFunctionOperation function => function.Symbol,
-                IMethodReferenceOperation method => method.Method,
-                IParameterReferenceOperation parameter when definitions.Any(static reached => !reached.HasValue) => parameter.Parameter.OriginalDefinition,
-                _ => null,
-            };
-            IEnumerable<Value> next = current.Operation switch {
-                IConversionOperation { OperatorMethod: null } conversion => [current.With(conversion.Operand)],
-                IDelegateCreationOperation creation => [current.With(creation.Target)],
-                IParenthesizedOperation parenthesized => [current.With(parenthesized.Operand)],
-                ISimpleAssignmentOperation assignment => [current.With(assignment.Value)],
-                IConditionalOperation conditional => conditional.WhenFalse is { } otherwise
-                    ? [current.With(conditional.WhenTrue), current.With(otherwise)] : [current.With(conditional.WhenTrue)],
-                ICoalesceOperation coalesce => [current.With(coalesce.Value), current.With(coalesce.WhenNull)],
-                ISwitchExpressionOperation expression => expression.Arms.Select(arm => current.With(arm.Value)),
-                ILocalReferenceOperation or IParameterReferenceOperation or IFlowCaptureReferenceOperation =>
-                    definitions.Where(static reached => reached.HasValue).Select(static reached => reached.Value),
-                _ => [],
-            };
-            return (next, target is null ? [] : [target]);
-        }, depthFirst: false, token).Distinct(SymbolEqualityComparer.Default)];
+    internal ImmutableArray<Optional<Value>> Sources(Value value, CancellationToken token) =>
+        value.Operation switch {
+            IConversionOperation { OperatorMethod: null } conversion => [value.With(conversion.Operand)],
+            IDelegateCreationOperation creation => [value.With(creation.Target)],
+            IParenthesizedOperation parenthesized => [value.With(parenthesized.Operand)],
+            ISimpleAssignmentOperation assignment => [value.With(assignment.Value)],
+            IConditionalOperation { WhenFalse: { } otherwise } conditional => [value.With(conditional.WhenTrue), value.With(otherwise)],
+            ICoalesceOperation coalesce => [value.With(coalesce.Value), value.With(coalesce.WhenNull)],
+            ISwitchExpressionOperation expression => [.. expression.Arms.Select(arm => value.With(arm.Value))],
+            ILocalReferenceOperation or IParameterReferenceOperation or IFlowCaptureReferenceOperation => Values(value, token),
+            _ => [default],
+        };
 
-    internal bool Invoked(IParameterSymbol supplied, Func<IMethodSymbol, IEnumerable<IOperation>> bodies, Func<IParameterSymbol, bool> native, CancellationToken token) {
-        IParameterSymbol source = supplied.OriginalDefinition;
-        if (native(source)) return true;
-        ImmutableHashSet<IParameterSymbol> empty = ImmutableHashSet.Create<IParameterSymbol>(SymbolEqualityComparer.Default);
-        Dictionary<IParameterSymbol, ImmutableArray<ImmutableHashSet<IParameterSymbol>>> equations = [with(SymbolEqualityComparer.Default)];
-        Queue<IParameterSymbol> parameters = new([source]);
-        while (parameters.Count is > 0) {
-            token.ThrowIfCancellationRequested();
-            IParameterSymbol parameter = parameters.Dequeue();
-            if (equations.ContainsKey(parameter)) continue;
-            List<ImmutableHashSet<IParameterSymbol>> routes = [];
-            Queue<(IOperation Body, ImmutableHashSet<IParameterSymbol> Required)> pending = new(
-                bodies((IMethodSymbol)parameter.ContainingSymbol).Select(body => (body, empty)));
-            Dictionary<IOperation, List<ImmutableHashSet<IParameterSymbol>>> seen = [];
-            void Require(ImmutableHashSet<IParameterSymbol> required) {
-                routes.Add(required);
-                foreach (IParameterSymbol dependency in required) parameters.Enqueue(dependency);
-            }
-            if (native(parameter)) Require(empty);
-            while (pending.Count is > 0) {
-                token.ThrowIfCancellationRequested();
-                (IOperation body, ImmutableHashSet<IParameterSymbol> required) = pending.Dequeue();
-                if (!seen.TryGetValue(body, out List<ImmutableHashSet<IParameterSymbol>>? paths)) seen.Add(body, paths = []);
-                if (paths.Exists(path => path.SetEquals(required))) continue;
-                paths.Add(required);
-                ImmutableArray<IInvocationOperation> calls = [.. Operations(body, token).OfType<IInvocationOperation>()];
-                foreach (IOperation nested in calls.Where(static call => call.TargetMethod.MethodKind is MethodKind.LocalFunction).SelectMany(call => bodies(call.TargetMethod)))
-                    pending.Enqueue((nested, required));
-                ImmutableArray<(ISymbol Target, ImmutableHashSet<IParameterSymbol> Needs)> followed = [..
-                    from call in calls
-                    from handed in call.Arguments
-                        .Where(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate)
-                        .Select(argument => (argument.Value, Needs: required.Add(argument.Parameter!.OriginalDefinition)))
-                        .Concat(call is { TargetMethod.MethodKind: MethodKind.DelegateInvoke, Instance: { } instance } ? [(instance, required)] : [])
-                    from target in Targets(At(handed.Value), token)
-                    select (target, handed.Needs)];
-                foreach (ImmutableHashSet<IParameterSymbol> needs in from step in followed where SymbolEqualityComparer.Default.Equals(step.Target, parameter) select step.Needs)
-                    Require(needs);
-                foreach ((IOperation nested, ImmutableHashSet<IParameterSymbol> needs) in
-                    from step in followed
-                    let callback = step.Target as IMethodSymbol
-                    where callback is { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction }
-                    from nested in bodies(callback)
-                    select (nested, step.Needs)) pending.Enqueue((nested, needs));
-            }
-            equations.Add(parameter, [.. routes]);
+    internal ImmutableArray<ISymbol> Targets(Value value, CancellationToken token) =>
+        [.. Trace<Value, ISymbol?>([value], current => Sources(current, token) switch {
+            var sources => (sources.Where(static source => source.HasValue).Select(static source => source.Value), sources.All(static source => source.HasValue) ? [] : [
+                current.Operation switch {
+                    IAnonymousFunctionOperation function => function.Symbol,
+                    IFlowAnonymousFunctionOperation function => function.Symbol,
+                    IMethodReferenceOperation method => method.Method,
+                    IParameterReferenceOperation parameter => parameter.Parameter.OriginalDefinition,
+                    _ => null,
+                },
+            ]),
+        }, depthFirst: false, token).OfType<ISymbol>().Distinct(SymbolEqualityComparer.Default)];
+
+    internal bool Guarded(IOperation operation, Func<Value, bool, bool> guards, CancellationToken token) {
+        for (IOperation? held = operation; held is { Parent: { } parent }; held = Ancestor<IAnonymousFunctionOperation>(held, static _ => true)) {
+            if (Find(parent, token) is not { } scope) continue;
+            ImmutableArray<int> blocks = [.. held is IAnonymousFunctionOperation function ? scope.Created(function.Symbol).Select(static point => point.Block)
+                : scope.Positions[held.Syntax.Span].Select(static point => point.Block)];
+            if (!blocks.IsEmpty && !blocks.Any(scope.Open(guards, token).Contains)) return true;
         }
-        HashSet<IParameterSymbol> invoked = [with(SymbolEqualityComparer.Default)];
-        bool changed;
-        do {
-            token.ThrowIfCancellationRequested();
-            changed = false;
-            foreach (KeyValuePair<IParameterSymbol, ImmutableArray<ImmutableHashSet<IParameterSymbol>>> equation in equations)
-                if (!invoked.Contains(equation.Key) && equation.Value.Any(route => route.All(invoked.Contains))) changed |= invoked.Add(equation.Key);
-        } while (changed);
-        return invoked.Contains(source);
+        return false;
     }
 
     private Scope? Find(IOperation operation, CancellationToken token) {
@@ -247,10 +191,10 @@ internal sealed class ControlFlow {
 
     private static bool Same(IOperation operation, ISymbol? symbol) => symbol is not null && SymbolEqualityComparer.Default.Equals(Variable(operation), symbol);
 
-    internal sealed class Value(IOperation operation, (Scope Scope, int State)? context) : IEquatable<Value> {
-        internal IOperation Operation { get; } = operation;
+    internal sealed record Value(IOperation Operation, (Scope Scope, int State)? Context) {
+        internal IOperation Operation { get; } = Operation;
 
-        internal (Scope Scope, int State)? Context { get; } = context;
+        internal (Scope Scope, int State)? Context { get; } = Context;
 
         internal Value With(IOperation child) => new(child, Context);
 
@@ -262,16 +206,11 @@ internal sealed class ControlFlow {
                     at.Scope.Reaches([(at.State, at.Scope.Events[at.Scope.States[at.State].Block].Length)], (state, _) => state == origin.State, token),
                 _ => false,
             };
-
-        public bool Equals(Value? other) => other is not null && Operation == other.Operation && Nullable.Equals(Context, other.Context);
-
-        public override bool Equals(object? obj) => obj is Value value && Equals(value);
-
-        public override int GetHashCode() => Operation.GetHashCode() ^ Context.GetHashCode();
     }
 
     internal sealed class Scope {
         internal Scope(ControlFlowGraph graph, CancellationToken token) {
+            Graph = graph;
             Events = [.. graph.Blocks.Select(block => ImmutableArray.CreateRange(block.Operations.Append(block.BranchValue).OfType<IOperation>().SelectMany(value => Operations(value, token))))];
             Positions = Events.SelectMany(static (events, block) => events.Select((value, before) => (value.Syntax.Span, Block: block, Before: before)))
                 .ToLookup(static point => point.Span, static point => (point.Block, point.Before));
@@ -332,6 +271,8 @@ internal sealed class ControlFlow {
             Predecessors = [.. predecessors.Select(static values => ImmutableArray.CreateRange(values))];
         }
 
+        internal ControlFlowGraph Graph { get; }
+
         internal ImmutableArray<ImmutableArray<IOperation>> Events { get; }
 
         internal ILookup<TextSpan, (int Block, int Before)> Positions { get; }
@@ -345,6 +286,26 @@ internal sealed class ControlFlow {
         internal ConcurrentDictionary<(IOperation Operation, int? State), ImmutableArray<Optional<Value>>> Values { get; } = [];
 
         internal ConcurrentDictionary<ISymbol, ConcurrentDictionary<IOperation, ImmutableArray<Optional<Value>>>> Symbols { get; } = new(SymbolEqualityComparer.Default);
+
+        internal IEnumerable<(int Block, int Before)> Created(IMethodSymbol function) =>
+            Events.SelectMany(static (events, block) => events.Select((value, before) => (Value: value, Block: block, Before: before)))
+                .Where(point => point.Value is IFlowAnonymousFunctionOperation created && SymbolEqualityComparer.Default.Equals(created.Symbol, function))
+                .Select(static point => (point.Block, point.Before));
+
+        internal ImmutableHashSet<int> Open(Func<Value, bool, bool> guards, CancellationToken token) =>
+            [.. Trace<int, int>([0], ordinal => {
+                BasicBlock block = Graph.Blocks[ordinal];
+                bool Closed(ControlFlowBranch branch) =>
+                    block is { ConditionKind: not ControlFlowConditionKind.None, BranchValue: { } condition }
+                    && StatesByBlock[ordinal].All(state => guards(new Value(condition, (this, state)), branch.IsConditionalSuccessor == block.ConditionKind is ControlFlowConditionKind.WhenTrue));
+                return (new[] { block.FallThroughSuccessor, block.ConditionalSuccessor }.OfType<ControlFlowBranch>()
+                        .Where(branch => !Closed(branch)).Select(static branch => branch.Destination).OfType<BasicBlock>().Select(static destination => destination.Ordinal)
+                        .Concat(from region in Trace<ControlFlowRegion, ControlFlowRegion>([block.EnclosingRegion], static region => (region.EnclosingRegion is { } outer ? [outer] : [], [region]), depthFirst: false, token)
+                                where region.Kind is ControlFlowRegionKind.Try
+                                from handler in region.EnclosingRegion!.NestedRegions
+                                select handler.FirstBlockOrdinal),
+                    [ordinal]);
+            }, depthFirst: false, token)];
 
         internal bool Reaches(IEnumerable<(int State, int Before)> seeds, Func<int, int, bool> found, CancellationToken token) {
             Queue<(int State, int Before)> pending = new(seeds);

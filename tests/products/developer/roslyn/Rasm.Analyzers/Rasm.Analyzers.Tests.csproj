@@ -26,12 +26,10 @@
 
     <ItemGroup Label="Compiler Fixtures">
         <PackageReference Include="LanguageExt.Core" AdditionalReference="true" />
-        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" IncludeAssets="compile" AdditionalReference="true" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="RhinoCommon" IncludeAssets="compile" AdditionalReference="true" />
         <PackageReference Include="SkiaSharp" IncludeAssets="compile" AdditionalReference="true" />
         <PackageReference Include="System.Drawing.Common" IncludeAssets="compile" AdditionalReference="true" />
-        <PackageReference Include="System.Reactive" IncludeAssets="compile" AdditionalReference="true" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" AdditionalReference="true" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.SourceGenerator" PrivateAssets="all" ExcludeAssets="analyzers" GeneratePathProperty="true" />
         <Reference Include="$(PkgThinktecture_Runtime_Extensions_SourceGenerator)/analyzers/dotnet/cs/Thinktecture.Runtime.Extensions.SourceGenerator.dll" />

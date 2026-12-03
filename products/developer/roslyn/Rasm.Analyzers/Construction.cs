@@ -38,7 +38,6 @@ public sealed class TypeNameTextAnalyzer : DiagnosticAnalyzer {
             WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
             if (types.GetOrCreateTypeByMetadataName("System.Type") is not { } type) return;
             ControlFlow flow = ControlFlow.For(compilation);
-            SemanticModels semantics = new(start);
             ConcurrentBag<IOperation> sources = [];
             INamedTypeSymbol? error = types.GetOrCreateTypeByMetadataName("LanguageExt.Common.Error");
             ImmutableArray<INamedTypeSymbol> rendered = [.. new[] { types.GetOrCreateTypeByMetadataName("System.Exception"), error }.OfType<INamedTypeSymbol>()];
@@ -69,14 +68,15 @@ public sealed class TypeNameTextAnalyzer : DiagnosticAnalyzer {
                 bool unchanged = !uses.Any(static used => Written(used) || used.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.RefKind: not RefKind.None } });
                 return from used in uses
                        where !Written(used)
-                       from reading in flow.Readings(used, token)
-                       where !reading.Definition.HasValue
+                       from reading in flow.Evaluations(used, token)
+                       from definition in flow.Values(reading, token)
+                       where !definition.HasValue
                        ? unchanged || (symbol is IParameterSymbol captured
                            && (Ancestor<IOperation>(used, static owner => owner is IAnonymousFunctionOperation or ILocalFunctionOperation) is not { } function
                                || (function is IAnonymousFunctionOperation lambda && Same(lambda.Symbol, captured.ContainingSymbol))
                                || (function is ILocalFunctionOperation local && Same(local.Symbol, captured.ContainingSymbol))))
-                       : symbol is ILocalSymbol && reading.Definition.Value.Originates(at, token)
-                       select reading.Reference;
+                       : symbol is ILocalSymbol && definition.Value.Originates(at, token)
+                       select reading;
             }
             IEnumerable<INamedTypeSymbol> Stored(IOperation source, ImmutableDictionary<SyntaxTree, SemanticModel> models, CancellationToken token) =>
                 ControlFlow.Trace<ControlFlow.Value, INamedTypeSymbol?>(flow.Evaluations(source, token), current => Consumer(current.Operation) switch {
@@ -91,7 +91,7 @@ public sealed class TypeNameTextAnalyzer : DiagnosticAnalyzer {
                     (ICoalesceOperation or IConditionalOperation or IInterpolationOperation or IInterpolatedStringOperation or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }) and var parent => ([current.With(parent)], []),
                     _ => ([], []),
                 }, depthFirst: true, token).OfType<INamedTypeSymbol>();
-            semantics.Complete((end, models) => {
+            Complete(start, (end, models) => {
                 foreach (Diagnostic diagnostic in from source in sources
                                                   where source is not INameOfOperation named || named.SemanticModel!.GetSymbolInfo(named.Argument.Syntax, end.CancellationToken).Symbol is ITypeParameterSymbol
                                                   from made in Stored(source, models, end.CancellationToken).Take(1)
@@ -157,7 +157,6 @@ public sealed class SentinelAnalyzer : DiagnosticAnalyzer {
             Compilation compilation = start.Compilation;
             WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
             ControlFlow flow = ControlFlow.For(compilation);
-            SemanticModels semantics = new(start);
             ConcurrentDictionary<ISymbol, byte> compared = new(SymbolEqualityComparer.Default);
             ConcurrentDictionary<INamedTypeSymbol, bool> data = new(SymbolEqualityComparer.Default);
             ConcurrentBag<IOperation> records = [];
@@ -266,7 +265,7 @@ public sealed class SentinelAnalyzer : DiagnosticAnalyzer {
                     IBlockOperation body when Sole(body) is { } returned => ([current.With(returned)], []),
                     _ => ([], []),
                 }, depthFirst: true, token).FirstOrDefault();
-            semantics.Complete((end, models) => {
+            Complete(start, (end, models) => {
                 foreach (Diagnostic diagnostic in from site in records
                                                   let values = site.ChildOperations.OfType<IArgumentOperation>().Where(static argument => !argument.IsImplicit).Select(static argument => (argument.Value, Member: (ISymbol?)argument.Parameter))
                                                       .Concat(site.ChildOperations.OfType<IObjectOrCollectionInitializerOperation>().SelectMany(static initializer => initializer.Initializers)
@@ -300,24 +299,25 @@ public sealed class NullForgivingAnalyzer : DiagnosticAnalyzer {
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterSyntaxNodeAction(static analysis => {
-            if (analysis.Node is not PostfixUnaryExpressionSyntax { Operand: var operand } forgiven) return;
-            ISymbol? target = forgiven.Parent switch {
-                AssignmentExpressionSyntax { Left: var left } assignment when assignment.Right == forgiven =>
-                    analysis.SemanticModel.GetSymbolInfo(left, analysis.CancellationToken).Symbol is IParameterSymbol { RefKind: RefKind.Out } parameter ? parameter.ContainingSymbol : null,
-                ReturnStatementSyntax or ArrowExpressionClauseSyntax => analysis.SemanticModel.GetEnclosingSymbol(forgiven.SpanStart, analysis.CancellationToken),
-                _ => null,
-            };
-            bool nullable = analysis.SemanticModel.GetSymbolInfo(operand, analysis.CancellationToken).Symbol switch {
-                IMethodSymbol method => method.ReturnNullableAnnotation is NullableAnnotation.Annotated,
-                IPropertySymbol property => property.NullableAnnotation is NullableAnnotation.Annotated,
-                _ => false,
-            };
-            if (nullable && !Hosted(target)) analysis.ReportDiagnostic(Diagnostic.Create(Rule, forgiven.GetLocation(), forgiven));
-        }, SyntaxKind.SuppressNullableWarningExpression);
+        context.RegisterCompilationStartAction(static start => {
+            if (WellKnownTypeProvider.GetOrCreate(start.Compilation).GetOrCreateTypeByMetadataName("LanguageExt.Prelude") is null) return;
+            static bool Hosted(ISymbol? member) => member is IMethodSymbol { IsOverride: true }
+                || (member is IMethodSymbol method && method.ContainingType.AllInterfaces.SelectMany(static contract => contract.GetMembers()).Any(contract => Implements(method, contract)));
+            start.RegisterSyntaxNodeAction(static analysis => {
+                if (analysis.Node is not PostfixUnaryExpressionSyntax { Operand: var operand } forgiven) return;
+                ISymbol? target = forgiven.Parent switch {
+                    AssignmentExpressionSyntax { Left: var left } assignment when assignment.Right == forgiven =>
+                        analysis.SemanticModel.GetSymbolInfo(left, analysis.CancellationToken).Symbol is IParameterSymbol { RefKind: RefKind.Out } parameter ? parameter.ContainingSymbol : null,
+                    ReturnStatementSyntax or ArrowExpressionClauseSyntax => analysis.SemanticModel.GetEnclosingSymbol(forgiven.SpanStart, analysis.CancellationToken),
+                    _ => null,
+                };
+                bool nullable = analysis.SemanticModel.GetSymbolInfo(operand, analysis.CancellationToken).Symbol switch {
+                    IMethodSymbol method => method.ReturnNullableAnnotation is NullableAnnotation.Annotated,
+                    IPropertySymbol property => property.NullableAnnotation is NullableAnnotation.Annotated,
+                    _ => false,
+                };
+                if (nullable && !Hosted(target)) analysis.ReportDiagnostic(Diagnostic.Create(Rule, forgiven.GetLocation(), forgiven));
+            }, SyntaxKind.SuppressNullableWarningExpression);
+        });
     }
-
-    private static bool Hosted(ISymbol? member) => member is IMethodSymbol { IsOverride: true } or IMethodSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
-        || (member is IMethodSymbol method && method.ContainingType.AllInterfaces.SelectMany(static contract => contract.GetMembers())
-            .Any(contract => SymbolEqualityComparer.Default.Equals(method.ContainingType.FindImplementationForInterfaceMember(contract), method)));
 }

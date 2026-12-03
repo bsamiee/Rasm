@@ -19,6 +19,7 @@ public sealed class SentinelTests : CSharpCodeFixVerifier<SentinelAnalyzer, Empt
     public Task ReportsRecordValueThatCanBeASentinelButNotAPresentOrOverwrittenValue() => new CSharpCodeFixTest<SentinelAnalyzer, EmptyCodeFixProvider> {
         TestCode = """
             using System;
+            using LanguageExt;
             using Rhino;
             using Rhino.Geometry;
 
@@ -48,6 +49,8 @@ public sealed class SentinelTests : CSharpCodeFixVerifier<SentinelAnalyzer, Empt
                     held = Guid.NewGuid();
                     return first;
                 }
+                internal static Entry Coalesced(Guid? key) => {|#7:new(key ?? Guid.Empty)|};
+                internal static Entry Fallen(Option<Guid> key) => {|#8:new(key.IfNone(() => Guid.Empty))|};
                 internal static Entry Present(Guid key) => new(key);
                 internal static CountEntry Zero() => new(default);
                 internal static NumericEntry Ordinary() => new(Unsettled);
@@ -71,6 +74,8 @@ public sealed class SentinelTests : CSharpCodeFixVerifier<SentinelAnalyzer, Empt
             Reported.WithLocation(4).WithArguments("NumericEntry", "RhinoMath.UnsetValue"),
             Reported.WithLocation(5).WithArguments("NumericEntry", "Point3d.Unset"),
             Reported.WithLocation(6).WithArguments("Entry", "Guid.Empty"),
+            Reported.WithLocation(7).WithArguments("Entry", "Guid.Empty"),
+            Reported.WithLocation(8).WithArguments("Entry", "Guid.Empty"),
         },
     }.RunAsync(TestContext.Current.CancellationToken);
 

@@ -28,19 +28,9 @@ public sealed class CatchPredicateTests : CSharpCodeFixVerifier<CatchPredicateAn
             internal static IO<int> Branch(bool failed, Error failure) => {|#6:(failed ? IO.fail<int>(failure) : IO.pure(1)).Catch(static _ => false, static _ => IO.pure(0))|};
             internal static IO<int> Switched(bool failed, Error failure) => {|#7:(failed switch { true => IO.fail<int>(failure), false => IO.pure(1) }).Catch(static _ => false, static _ => IO.pure(0))|};
             internal static IO<int> Unknown(IO<int> supplied) => {|#8:supplied.Catch(static _ => false, static _ => IO.pure(0))|};
-            internal static IO<int> Ninth(int one, int two, int three, int four, int five, int six, int seven, int eight, K<IO, int> supplied) => {|#9:supplied.As().Catch(static _ => false, static _ => IO.pure(0))|};
-            internal static IO<int> Extended(this K<IO, int> supplied, int ignored) => {|#10:supplied.As().Catch(static _ => false, static _ => IO.pure(0))|};
-            internal static IO<int> MethodGroup(IO<int> supplied, Func<Error, bool> predicate, Func<Error, K<IO, int>> recovery) => {|#11:supplied.Catch(predicate, recovery)|};
-            internal static IO<int> EvaluatedArguments(Error failure) => {|#12:IO.fail<int>(failure).Catch(Fail: Recovery(), Predicate: Predicate())|};
-            internal static IO<int> Mutated(Error failure) {
-                IO<int> supplied = IO.pure(1);
-                supplied = IO.fail<int>(failure);
-                return {|#13:supplied.Catch(static _ => false, static _ => IO.pure(0))|};
-            }
-            internal static IO<int> Nested(Error failure) => {|#14:IO.fail<int>(failure).Catch(static _ => false, static error => {|#15:IO.fail<int>(error).Catch(static _ => false, static _ => IO.pure(0))|})|};
-            internal static IO<int> Called(Error failure) => Ninth(0, 0, 0, 0, 0, 0, 0, 0, IO.fail<int>(failure));
-            internal static IO<int> Reordered(Error failure) => Ninth(supplied: IO.fail<int>(failure), eight: 0, seven: 0, six: 0, five: 0, four: 0, three: 0, two: 0, one: 0);
-            internal static IO<int> Reduced(Error failure) => IO.fail<int>(failure).Extended(0);
+            internal static IO<int> MethodGroup(IO<int> supplied, Func<Error, bool> predicate, Func<Error, K<IO, int>> recovery) => {|#9:supplied.Catch(predicate, recovery)|};
+            internal static IO<int> EvaluatedArguments(Error failure) => {|#10:IO.fail<int>(failure).Catch(Fail: Recovery(), Predicate: Predicate())|};
+            internal static IO<int> Nested(Error failure) => {|#11:IO.fail<int>(failure).Catch(static _ => false, static error => {|#12:IO.fail<int>(error).Catch(static _ => false, static _ => IO.pure(0))|})|};
         }
         """,
         [
@@ -57,9 +47,6 @@ public sealed class CatchPredicateTests : CSharpCodeFixVerifier<CatchPredicateAn
             Diagnostic().WithLocation(10),
             Diagnostic().WithLocation(11),
             Diagnostic().WithLocation(12),
-            Diagnostic().WithLocation(13),
-            Diagnostic().WithLocation(14),
-            Diagnostic().WithLocation(15),
         ],
         """
         using System;
@@ -80,19 +67,9 @@ public sealed class CatchPredicateTests : CSharpCodeFixVerifier<CatchPredicateAn
             internal static IO<int> Branch(bool failed, Error failure) => (failed ? IO.fail<int>(failure) : IO.pure(1)) | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0));
             internal static IO<int> Switched(bool failed, Error failure) => (failed switch { true => IO.fail<int>(failure), false => IO.pure(1) }) | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0));
             internal static IO<int> Unknown(IO<int> supplied) => supplied | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0));
-            internal static IO<int> Ninth(int one, int two, int three, int four, int five, int six, int seven, int eight, K<IO, int> supplied) => supplied.As() | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0));
-            internal static IO<int> Extended(this K<IO, int> supplied, int ignored) => supplied.As() | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0));
             internal static IO<int> MethodGroup(IO<int> supplied, Func<Error, bool> predicate, Func<Error, K<IO, int>> recovery) => supplied | @catch(predicate: predicate, Fail: recovery);
             internal static IO<int> EvaluatedArguments(Error failure) => IO.fail<int>(failure) | @catch(Fail: Recovery(), predicate: Predicate());
-            internal static IO<int> Mutated(Error failure) {
-                IO<int> supplied = IO.pure(1);
-                supplied = IO.fail<int>(failure);
-                return supplied | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0));
-            }
             internal static IO<int> Nested(Error failure) => IO.fail<int>(failure) | @catch(predicate: static _ => false, Fail: static error => IO.fail<int>(error) | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0)));
-            internal static IO<int> Called(Error failure) => Ninth(0, 0, 0, 0, 0, 0, 0, 0, IO.fail<int>(failure));
-            internal static IO<int> Reordered(Error failure) => Ninth(supplied: IO.fail<int>(failure), eight: 0, seven: 0, six: 0, five: 0, four: 0, three: 0, two: 0, one: 0);
-            internal static IO<int> Reduced(Error failure) => IO.fail<int>(failure).Extended(0);
         }
         """);
 

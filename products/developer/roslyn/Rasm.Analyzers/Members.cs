@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -26,12 +27,12 @@ public sealed class AmbientClockAnalyzer : DiagnosticAnalyzer {
 
     private static readonly DiagnosticDescriptor System = new(
         "RASM3107",
-        "`TimeProvider.System` outside a composition root, take a `TimeProvider`",
-        "`{0}` names the system clock, take a `TimeProvider` argument and let the composition root pass `TimeProvider.System`",
+        "`TimeProvider.System` read in a library, read a `TimeProvider` argument",
+        "`{0}` reads the system clock, read a `TimeProvider` argument",
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Only a composition root names `TimeProvider.System`, a compilation with an entry point or a definition type a plug-in shell enters, every other member takes the `TimeProvider` its caller holds.",
+        "Compilations without an entry point call members of the `TimeProvider` their caller passes, `TimeProvider.System` stays a value they pass or default to.",
         Link());
 
     private static readonly ImmutableArray<(string Id, string Remedy)> Readings = [
@@ -57,17 +58,9 @@ public sealed class AmbientClockAnalyzer : DiagnosticAnalyzer {
         context.RegisterCompilationStartAction(static start => {
             ImmutableArray<(ISymbol Symbol, string Remedy)> readings = [.. from row in Readings from symbol in Declared(start.Compilation, row.Id) select (symbol, row.Remedy)];
             ISymbol? system = start.Compilation.GetEntryPoint(start.CancellationToken) is null ? Declared(start.Compilation, "P:System.TimeProvider.System").FirstOrDefault() : null;
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            ImmutableArray<ITypeSymbol> entered = [
-                .. from shell in PlugInShells.Entries
-                from method in types.GetOrCreateTypeByMetadataName(shell.Entry)?.GetMembers().OfType<IMethodSymbol>() ?? []
-                from definition in method.TypeParameters
-                from contract in definition.ConstraintTypes
-                select contract,
-            ];
-            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.PropertyReference, OperationKind.FieldReference, OperationKind.MethodReference, OperationKind.ObjectCreation], (operation, analysis) =>
+            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.PropertyReference, OperationKind.FieldReference, OperationKind.MethodReference, OperationKind.ObjectCreation], (operation, _) =>
                 Target(operation) is not { } member || Inside<INameOfOperation>(operation) ? []
-                : Same(member, system) && !Containers(analysis.ContainingSymbol).OfType<INamedTypeSymbol>().Any(type => type.AllInterfaces.Any(face => entered.Contains(face, SymbolEqualityComparer.Default)))
+                : Same(member, system) && operation.Syntax.Parent is MemberAccessExpressionSyntax receiving && receiving.Expression == operation.Syntax
                     ? [Diagnostic.Create(System, operation.Syntax.GetLocation(), operation.Syntax)]
                 : readings.FirstOrDefault(row => Same(row.Symbol, member) || Same(row.Symbol, member.ContainingType)) is { Symbol: not null } row
                     ? [Diagnostic.Create(Clock, operation.Syntax.GetLocation(), operation.Syntax, row.Remedy)]
@@ -84,31 +77,19 @@ public sealed class RuntimeBindingAnalyzer : DiagnosticAnalyzer {
     private static readonly DiagnosticDescriptor Rule = new(
         "RASM3108",
         "Member bound at run time, name the member in code",
-        "`{0}` {1}, {2}",
+        "`{0}` binds by name string, {1}",
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Members named by string, constructors reached by reflection, interface maps, uninitialized instances, and compiled expression trees bypass the binding the compiler checks, a direct call, method group, or constrained type parameter states the member.",
+        "Members and types named by string bypass the binding the compiler checks, a call, method group, or `MethodInfo` overload states the member.",
         Link());
 
-    private static readonly Func<ISymbol, bool> Named = static member => member is IMethodSymbol method && method.Parameters.Any(static parameter => parameter.Type.SpecialType is SpecialType.System_String);
-
-    private static readonly Func<ISymbol, bool> Constructed = static member => member is IMethodSymbol { IsGenericMethod: false, Parameters: var parameters }
-        && !(parameters.Length is 1 && parameters[0].Type.SpecialType is not SpecialType.System_String);
-
-    private static readonly Func<ISymbol, bool> Any = static _ => true;
-
-    private static readonly ImmutableArray<(string Owner, ImmutableArray<string> Members, Func<ISymbol, bool> Bound, string Fact, string Remedy)> Bindings = [
-        ("System.Linq.Expressions.Expression", ["Call", "Field", "Property", "PropertyOrField"], Named, "binds a member by string", "name it through an expression lambda or a `MethodInfo`, `PropertyInfo`, or `FieldInfo` overload"),
-        ("System.Delegate", ["CreateDelegate"], Named, "binds a method by string", "convert a method group or call `CreateDelegate(Type, MethodInfo)`"),
-        ("System.Activator", ["CreateInstance", "CreateInstanceFrom"], Constructed, "resolves a type or constructor at run time", "call a declared factory or public constructor"),
-        ("System.AppDomain", ["CreateInstance", "CreateInstanceAndUnwrap", "CreateInstanceFrom", "CreateInstanceFromAndUnwrap"], Any, "resolves a type from name strings", "construct through `new`"),
-        ("System.Type", ["InvokeMember", "GetInterfaceMap"], Any, "binds a member by reflection", "call it directly, or read static abstract members through a type parameter constrained to their interface"),
-        ("System.Reflection.TypeInfo", ["DeclaredConstructors"], Any, "lists non-public constructors", "call a declared factory or public constructor"),
-        ("System.Runtime.CompilerServices.RuntimeHelpers", ["GetUninitializedObject"], Any, "creates an instance without running a constructor", "call a declared factory or public constructor"),
-        ("System.Runtime.Serialization.FormatterServices", ["GetUninitializedObject", "GetSafeUninitializedObject"], Any, "creates an instance without running a constructor", "call a declared factory or public constructor"),
-        ("System.Linq.Expressions.LambdaExpression", ["Compile"], Any, "compiles an expression tree at run time", "take the delegate and its call text through `[CallerArgumentExpression]`"),
-        ("System.Linq.Expressions.Expression`1", ["Compile"], Any, "compiles an expression tree at run time", "take the delegate and its call text through `[CallerArgumentExpression]`"),
+    private static readonly ImmutableArray<(string Owner, string[] Members, string Remedy)> Bindings = [
+        ("System.Linq.Expressions.Expression", ["Call", "Field", "Property", "PropertyOrField"], "name it through an expression lambda or a `MethodInfo`, `PropertyInfo`, or `FieldInfo` overload"),
+        ("System.Delegate", ["CreateDelegate"], "convert a method group or call `CreateDelegate(Type, MethodInfo)`"),
+        ("System.Activator", ["CreateInstance", "CreateInstanceFrom"], "call a declared factory or public constructor"),
+        ("System.AppDomain", ["CreateInstance", "CreateInstanceAndUnwrap", "CreateInstanceFrom", "CreateInstanceFromAndUnwrap"], "construct through `new`"),
+        ("System.Type", ["InvokeMember"], "call it directly"),
     ];
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -118,51 +99,16 @@ public sealed class RuntimeBindingAnalyzer : DiagnosticAnalyzer {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
             WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            ImmutableArray<(ISymbol Member, string Fact, string Remedy)> bindings = [
+            ImmutableArray<(ISymbol Member, string Remedy)> bindings = [
                 .. from row in Bindings
-                from name in row.Members
-                from member in types.GetOrCreateTypeByMetadataName(row.Owner)?.GetMembers(name) ?? []
-                where row.Bound(member)
-                select (member, row.Fact, row.Remedy),
+                from member in Members(types.GetOrCreateTypeByMetadataName(row.Owner), row.Members)
+                where member.Parameters.Any(static parameter => parameter.Type.SpecialType is SpecialType.System_String)
+                select (member, row.Remedy),
             ];
             if (bindings.IsEmpty) return;
-            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.PropertyReference, OperationKind.MethodReference], (operation, _) =>
-                Target(operation) is { } member && !Inside<INameOfOperation>(operation) && bindings.FirstOrDefault(row => Same(row.Member, member)) is { Member: not null } row
-                    ? [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), operation.Syntax, row.Fact, row.Remedy)]
-                    : []);
-        });
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class PlaceholderValueAnalyzer : DiagnosticAnalyzer {
-
-    // --- [RULES]
-
-    private static readonly DiagnosticDescriptor Rule = new(
-        "RASM3109",
-        "No-op placeholder value, declare the optional member with its default",
-        "`{0}` stands in for an absent callback, declare optional callbacks as `init` members holding their default",
-        Categories.CSharp,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "Packaged no-op delegates and disposables restate absence as a value, an optional `init` member holding its default states it once.",
-        Link());
-
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            ImmutableArray<ISymbol> placeholders = [
-                .. Members(WellKnownTypeProvider.GetOrCreate(start.Compilation).GetOrCreateTypeByMetadataName("Thinktecture.Empty"), "Action", "Disposable", "AsyncDisposable"),
-                .. Declared(start.Compilation, "P:System.Reactive.Disposables.Disposable.Empty"),
-            ];
-            if (placeholders.IsEmpty) return;
-            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.PropertyReference, OperationKind.MethodReference], (operation, _) =>
-                Target(operation) is { } member && !Inside<INameOfOperation>(operation) && Among(member, placeholders)
-                    ? [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), operation.Syntax)]
+            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference], (operation, _) =>
+                Target(operation) is { } member && bindings.FirstOrDefault(row => Same(row.Member, member)) is { Member: not null } row
+                    ? [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), operation.Syntax, row.Remedy)]
                     : []);
         });
     }
@@ -242,19 +188,11 @@ public sealed class PlatformMemberAnalyzer : DiagnosticAnalyzer {
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Package members whose result is wrong or leaks on a path the signature hides, each with the form that works.",
+        "Package members whose every call fails what their documentation states, each with the form that works.",
         Link());
 
     private static readonly ImmutableArray<(string Id, string Fact, string Remedy)> Defects = [
-        ("M:System.Drawing.Bitmap.GetHicon", "leaks a handle no `Icon` releases", "call host overloads taking an assembly and resource name, or `new Icon(Stream)` on `.ico` resources"),
-        ("M:SkiaSharp.SKCanvas.Flush", "does nothing on a raster canvas", "present GPU surfaces through `SKSurface.Flush(submit: true)`"),
-        ("M:Rhino.Display.RhinoViewport.FromId(System.Guid)", "returns null for detail viewports and another document's viewport for repeated ids",
-            "match `doc.Objects.FindId(id) is DetailViewObject`, then `doc.Views.Find(id)`"),
-        ("P:Rhino.Display.DisplayPipeline.DpiScale", "reads 1 for a view not on screen", "read `RhinoEtoApp.MainWindowForDocument(view.Document).LogicalPixelSize`"),
         ("M:Rhino.Display.DisplayBitmap.Update(System.Drawing.Bitmap)", "flips images vertically while its constructor does not", "create `new DisplayBitmap(bitmap)` per change and dispose the old one"),
-        ("M:Rhino.Render.PostEffects.PostEffectCollection.PostEffectDataFromId(System.Guid)", "answers a missing id with data that throws on first use",
-            "find the id among enumerated `PostEffectData` rows"),
-        ("P:AppKit.NSWindow.Animator", "throws `RuntimeException` on an Eto `FloatingForm`", "write Eto `Window.Bounds` from an `Animated` sampled on `FrameLinks.Linked` ticks"),
         ("M:AppKit.NSWorkspace.Notifications.ObserveDisplayOptionsDidChange(System.EventHandler{Foundation.NSNotificationEventArgs})",
             "registers on `NSNotificationCenter.DefaultCenter` while AppKit posts to the workspace center",
             "call `NSWorkspace.SharedWorkspace.NotificationCenter.AddObserver(NSWorkspace.DisplayOptionsDidChangeNotification, handler)`"),
@@ -280,8 +218,8 @@ public sealed class PlatformMemberAnalyzer : DiagnosticAnalyzer {
                 select method,
             ];
             ImmutableArray<(ISymbol Member, string Fact, string Remedy)> defects = [.. from row in Defects from member in Declared(start.Compilation, row.Id) select (member, row.Fact, row.Remedy)];
-            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference, OperationKind.PropertyReference], (operation, _) =>
-                Target(operation) is not { } member || Inside<INameOfOperation>(operation) ? []
+            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference], (operation, _) =>
+                Target(operation) is not { } member ? []
                 : Among(member, names) ? [Diagnostic.Create(Names, operation.Syntax.GetLocation(), operation.Syntax)]
                 : Among(member, lanes) ? [Diagnostic.Create(Lanes, operation.Syntax.GetLocation(), operation.Syntax)]
                 : defects.FirstOrDefault(row => Same(row.Member, member)) is { Member: not null } row ? [Diagnostic.Create(Defect, operation.Syntax.GetLocation(), operation.Syntax, row.Fact, row.Remedy)]

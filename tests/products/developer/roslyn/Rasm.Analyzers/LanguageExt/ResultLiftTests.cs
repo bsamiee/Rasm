@@ -199,35 +199,4 @@ public sealed class ResultLiftTests : CSharpCodeFixVerifier<ResultLiftAnalyzer, 
             internal static Fin<string> Described() => Fin.Fail<string>("refused");
         }
         """);
-
-    // --- [FIX_ALL]
-
-    [Fact]
-    public Task FixAllOfRedundantAsDeletesConcreteNarrowingAloneAndKeepsTraitAndCustomAs() {
-        const string source = """
-            using LanguageExt;
-            using LanguageExt.Traits;
-
-            internal static class Sample {
-                internal static Fin<int> Lift(int value) => {|#0:{|RASM1001:Fin.Succ(value)|}|};
-                internal static Fin<int> Narrow(Fin<int> value) => value.{|RASM1007:As()|};
-                internal static Option<int> Traited(K<Option, int> value) => value.As();
-            }
-
-            namespace Custom {
-                internal static class CustomNarrowing {
-                    internal static Fin<int> Preserve(Fin<int> value) => value.As();
-
-                    internal static Fin<int> As(this K<Fin, int> value) => ((Fin<int>)value).Map(static held => held + 99);
-                }
-            }
-            """;
-        return new CSharpCodeFixTest<RedundantNarrowingAnalyzer, LanguageExtCodeFix> {
-            TestCode = source,
-            FixedCode = source.Replace("value.{|RASM1007:As()|}", "value", StringComparison.Ordinal),
-            FixedState = { ExpectedDiagnostics = { Diagnostic().WithLocation(0).WithArguments("Fin.Succ(value)", "value", "Fin<int>") } },
-            AdditionalAnalyzers = { new ResultLiftAnalyzer() },
-            CodeActionEquivalenceKey = "RASM1007",
-        }.RunAsync(TestContext.Current.CancellationToken);
-    }
 }

@@ -8,51 +8,21 @@ namespace Rasm.Analyzers.Tests.RhinoCommon;
 
 public sealed class ActiveDocumentTests : CSharpCodeFixVerifier<ActiveDocumentAnalyzer, EmptyCodeFixProvider> {
     [Fact]
-    public Task ActiveDocReadBesideAReachableDocumentMemberIsReportedNamingItWhileStaticSelfAndComparedReadsAreSilent() => VerifyAnalyzerAsync(
+    public Task ReportsActiveDocReadInAnOverrideRhinoPassesADocumentAndIgnoresComparedDeferredAndOwnMemberReads() => VerifyAnalyzerAsync(
         """
+        using System;
         using Rhino;
+        using Rhino.Commands;
 
-        internal sealed class Held {
-            private readonly RhinoDoc document;
+        internal sealed class Counted : Command {
+            public override string EnglishName => "Counted";
 
-            internal Held(RhinoDoc document) => this.document = document;
-
-            internal uint Field() => {|#0:RhinoDoc.ActiveDoc|}.RuntimeSerialNumber;
-
-            internal static uint Static() => RhinoDoc.ActiveDoc.RuntimeSerialNumber;
-
-            internal static uint Parameter(RhinoDoc given) => {|#1:RhinoDoc.ActiveDoc|}.RuntimeSerialNumber;
-
-            internal static bool Active(RhinoDoc given) => given.RuntimeSerialNumber == RhinoDoc.ActiveDoc.RuntimeSerialNumber;
-        }
-
-        internal sealed class Current {
-            internal RhinoDoc Document => RhinoDoc.ActiveDoc;
-
-            internal uint Serial() => {|#2:RhinoDoc.ActiveDoc|}.RuntimeSerialNumber;
-        }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("document"),
-        Diagnostic().WithLocation(1).WithArguments("given"),
-        Diagnostic().WithLocation(2).WithArguments("Document"));
-
-    [Fact]
-    public Task ActiveDocReadAfterALocalDocumentIsReportedWhileAReadBeforeItsDeclarationIsSilent() => VerifyAnalyzerAsync(
-        """
-        using Rhino;
-
-        internal static class Locals {
-            internal static uint Prior() {
-                RhinoDoc held = RhinoDoc.CreateHeadless(null);
-                return held.RuntimeSerialNumber + {|#0:RhinoDoc.ActiveDoc|}.RuntimeSerialNumber;
+            protected override Result RunCommand(RhinoDoc doc, RunMode mode) {
+                Func<uint> later = () => RhinoDoc.ActiveDoc.RuntimeSerialNumber;
+                return doc.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber && {|RASM2004:RhinoDoc.ActiveDoc|}.Objects.Count > later() ? Result.Success : Result.Failure;
             }
 
-            internal static uint Later() {
-                uint serial = RhinoDoc.ActiveDoc.RuntimeSerialNumber;
-                RhinoDoc held = RhinoDoc.ActiveDoc;
-                return serial + held.RuntimeSerialNumber;
-            }
+            private static int Objects(RhinoDoc doc) => doc == RhinoDoc.ActiveDoc ? 0 : RhinoDoc.ActiveDoc.Objects.Count;
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("held"));
+        """);
 }

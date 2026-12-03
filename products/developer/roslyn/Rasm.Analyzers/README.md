@@ -1,6 +1,6 @@
 # [RASM_ANALYZERS]
 
-Roslyn analyzers, code fixes, and a source generator that keep C# functional over LanguageExt, Thinktecture, Microsoft.Extensions.Logging, RhinoCommon, and Eto. Every rule reports as an error, and each diagnostic's help link opens its descriptor at the release that reported it.
+Roslyn analyzers, code fixes, and a source generator that keep C# functional over LanguageExt, Thinktecture, RhinoCommon, and Eto. Every rule reports as an error, and each diagnostic's help link opens its descriptor at the release that reported it.
 
 ## [01]-[INSTALL]
 

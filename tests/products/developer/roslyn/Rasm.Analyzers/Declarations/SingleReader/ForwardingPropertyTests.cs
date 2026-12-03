@@ -58,11 +58,13 @@ public sealed class ForwardingPropertyTests : CSharpCodeFixVerifier<SingleReader
     // --- [BINDING]
 
     [Fact]
-    public Task ReportsPrivateAliasButNotWhereAParameterShadowsItsTargetOrNameofNamesIt() => VerifyAnalyzerAsync(
+    public Task ReportsPrivateAliasButNotOfACellOrWhereAParameterShadowsItsTargetOrNameofNamesIt() => VerifyAnalyzerAsync(
         """
+        using System;
+        using System.Collections.Generic;
         using System.IO;
 
-        internal sealed class PrivateAliases(FileInfo file) {
+        internal sealed class PrivateAliases(FileInfo file, DirectoryInfo folder, Lazy<List<int>> delayed) {
             private readonly FileInfo Source = file;
 
             private string {|#0:Name|} => Source.Name;
@@ -71,14 +73,21 @@ public sealed class ForwardingPropertyTests : CSharpCodeFixVerifier<SingleReader
 
             private string NamedName => Source.Name;
 
+            private string {|#1:Extension|} => folder.Extension;
+
+            private int Count => delayed.Value.Count;
+
             internal string ReadName() => Name;
+
+            internal string ReadPassed() => Extension + (Count + Count);
 
             internal string ReadShadowed(FileInfo Source) => ShadowedName + Source.Name;
 
             internal string ReadNamed() => NamedName + nameof(NamedName);
         }
         """,
-        Diagnostic("RASM3012").WithLocation(0).WithArguments("Name", "Source.Name"));
+        Diagnostic("RASM3012").WithLocation(0).WithArguments("Name", "Source.Name"),
+        Diagnostic("RASM3012").WithLocation(1).WithArguments("Extension", "folder.Extension"));
 
     // --- [CONTRACTS]
 

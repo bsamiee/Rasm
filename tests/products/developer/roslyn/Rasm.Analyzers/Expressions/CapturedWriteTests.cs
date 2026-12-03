@@ -111,7 +111,7 @@ public sealed class CapturedWriteTests : CSharpCodeFixVerifier<CapturedWriteAnal
     // --- [PATHS]
 
     [Fact]
-    public Task ReportsCapturedAssignmentInsideACombinatorAndIgnoresDisjointPathsAndOtherCallbacks() => VerifyAnalyzerAsync(
+    public Task ReportsCapturedWriteInsideACombinatorOrItsMethodGroupAndIgnoresDisjointPathsAndOtherCallbacks() => VerifyAnalyzerAsync(
         """
         using System;
         using System.Collections.Generic;
@@ -123,6 +123,20 @@ public sealed class CapturedWriteTests : CSharpCodeFixVerifier<CapturedWriteAnal
                 int {|#0:result|} = 0;
                 values.Iter(value => result = value);
                 return result;
+            }
+
+            internal static List<int> Declared(Seq<int> values) {
+                List<int> {|#1:cell|};
+                cell = new();
+                values.Iter(value => cell.Add(value));
+                return cell;
+            }
+
+            internal static List<int> Named(Seq<int> values) {
+                List<int> {|#2:cell|} = new();
+                values.Iter(Append);
+                return cell;
+                void Append(int value) => cell.Add(value);
             }
 
             internal static int Disjoint(Seq<int> values, bool changed) {
@@ -148,7 +162,9 @@ public sealed class CapturedWriteTests : CSharpCodeFixVerifier<CapturedWriteAnal
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("result"));
+        Diagnostic().WithLocation(0).WithArguments("result"),
+        Diagnostic().WithLocation(1).WithArguments("cell"),
+        Diagnostic().WithLocation(2).WithArguments("cell"));
 
     // --- [QUERIES]
 

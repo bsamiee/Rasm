@@ -1,10 +1,7 @@
 using System.Reflection;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Emit;
 using Microsoft.CodeAnalysis.Testing;
 using Thinktecture.CodeAnalysis.SmartEnums;
-using Xunit;
 
 namespace Rasm.Analyzers.Tests.Verifiers;
 
@@ -25,15 +22,4 @@ public static class AdditionalMetadataReferences {
 
     public static ImmutableArray<Type> Generators { get; } = [.. typeof(SmartEnumSourceGenerator).Assembly.GetExportedTypes()
         .Where(static type => type.IsDefined(typeof(GeneratorAttribute), inherit: false))];
-
-    public static async Task<CSharpCompilation> CompiledAsync(string name, string source, CancellationToken token) =>
-        CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(source, cancellationToken: token)], await Framework.ResolveAsync(LanguageNames.CSharp, token).ConfigureAwait(false), new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-
-    public static PortableExecutableReference Emitted(CSharpCompilation compilation, CancellationToken token) {
-        using MemoryStream image = new();
-        EmitResult emitted = compilation.Emit(image, cancellationToken: token);
-        Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
-        image.Position = 0;
-        return MetadataReference.CreateFromStream(image);
-    }
 }

@@ -118,7 +118,7 @@ public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
                     tests++;
                 }
                 ImmutableArray<IFieldSymbol> unnamed = Unnamed(subject, named);
-                return fallback is null || unnamed.IsEmpty || (tests < 2 && unnamed.Length is not 1) ? []
+                return fallback is null || unnamed.IsEmpty || tests < 2 ? []
                     : [Diagnostic.Create(Fallback, fallback.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))];
             }
             Report<IConditionalOperation>(start, [OperationKind.Conditional], (conditional, analysis) => Chained(conditional, analysis.CancellationToken));
