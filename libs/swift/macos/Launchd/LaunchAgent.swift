@@ -137,14 +137,14 @@ extension LaunchAgent {
         for instance in try instances() {
             do throws(Errno) {
                 guard try instance.executable() == executable else { continue }
-            } catch where error == .noSuchProcess {
+            } catch  where error == .noSuchProcess {
                 continue
             } catch {
                 throw LaunchdFailure(subject: label, reason: .system(error))
             }
             do throws(ProcessFailure) {
                 if try instance.runsInstalledCode() { return true }
-            } catch where error.reason == .system(.noSuchProcess) {
+            } catch  where error.reason == .system(.noSuchProcess) {
                 continue
             } catch {
                 throw LaunchdFailure(subject: label, reason: .process(error))
@@ -156,7 +156,7 @@ extension LaunchAgent {
     private func terminate() async throws(LaunchdFailure) {
         let running = try instances()
         for instance in running {
-            do throws(Errno) { try instance.signal(SIGTERM) } catch where error == .noSuchProcess { continue } catch {
+            do throws(Errno) { try instance.signal(SIGTERM) } catch  where error == .noSuchProcess { continue } catch {
                 throw LaunchdFailure(subject: label, reason: .system(error))
             }
         }

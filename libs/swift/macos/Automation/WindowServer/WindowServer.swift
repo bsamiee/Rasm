@@ -312,7 +312,7 @@ final class WindowServerConnection: Sendable {
             let addressed: pid_t? = hasOwner != 0 ? ownerPID : nil
             let space: UInt64? = hasSpace != 0 ? spaceID : nil
             state.held.withLock { held in
-                if notification == .created, let window, held.owners[window] == nil, let observer = state.observer.withLock({ $0.value }) { held.request(on: observer) }
+                if notification == .created, let window, held.owners[window] == nil, let observer = state.observer.withLock({ box in box.value }) { held.request(on: observer) }
                 let owner: pid_t? = addressed ?? window.flatMap { window in held.owners[window] }
                 let responsible: pid_t? = owner.map(processResponsiblePID)
                 let broadcast: Bool = window == nil && addressed == nil
@@ -323,7 +323,7 @@ final class WindowServerConnection: Sendable {
             }
         }
         guard created.status == .success else { throw ApplicationFailure(subject: "window server notices", reason: .windowServer(created.status)) }
-        state.observer.withLock { $0.value = created }
+        state.observer.withLock { box in box.value = created }
         observer = created
     }
 

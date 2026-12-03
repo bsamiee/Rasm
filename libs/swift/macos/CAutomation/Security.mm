@@ -3,7 +3,6 @@
 #import <Carbon/Carbon.h>
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
-
 #include <crt_externs.h>
 #include <libproc.h>
 #include <spawn.h>
@@ -21,7 +20,7 @@
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" OSStatus ca_code_self_signature(void (CF_NOESCAPE ^visitor)(NSData* requirement, NSData* unique)) noexcept {
+extern "C" OSStatus ca_code_self_signature(void(CF_NOESCAPE ^ visitor)(NSData* requirement, NSData* unique)) noexcept {
     @autoreleasepool {
         ca::CfRef<SecCodeRef> running;
         OSStatus status = SecCodeCopySelf(kSecCSDefaultFlags, std::out_ptr(running));
@@ -57,7 +56,7 @@ extern "C" OSStatus ca_code_self_signature(void (CF_NOESCAPE ^visitor)(NSData* r
     }
 }
 
-extern "C" OSStatus ca_code_static_identifier(NSURL* url, void (CF_NOESCAPE ^visitor)(NSString* _Nullable identifier)) noexcept {
+extern "C" OSStatus ca_code_static_identifier(NSURL* url, void(CF_NOESCAPE ^ visitor)(NSString* _Nullable identifier)) noexcept {
     @autoreleasepool {
         ca::CfRef<SecStaticCodeRef> code;
         OSStatus status = SecStaticCodeCreateWithPath((__bridge CFURLRef)url, kSecCSDefaultFlags, std::out_ptr(code));
@@ -90,10 +89,13 @@ extern "C" int32_t ca_process_disclaim_and_exec(NSString* executable, NSArray<NS
     if (status != 0) {
         return status;
     }
+
     struct AttrGuard {
         posix_spawnattr_t* ptr;
+
         ~AttrGuard() { (void)posix_spawnattr_destroy(ptr); }
     } guard{&attrs};
+
     status = responsibility_spawnattrs_setdisclaim(&attrs, true);
     if (status != 0) {
         return status;
@@ -120,9 +122,7 @@ extern "C" int32_t ca_process_disclaim_and_exec(NSString* executable, NSArray<NS
     }
 }
 
-extern "C" pid_t ca_process_responsible_pid(pid_t pid) noexcept {
-    return responsibility_get_pid_responsible_for_pid(pid);
-}
+extern "C" pid_t ca_process_responsible_pid(pid_t pid) noexcept { return responsibility_get_pid_responsible_for_pid(pid); }
 
 extern "C" NSString* _Nullable ca_process_name(pid_t pid) noexcept {
     @autoreleasepool {
@@ -146,7 +146,7 @@ extern "C" bool ca_privacy_accessibility_trusted(bool prompt) noexcept {
     return AXIsProcessTrustedWithOptions(options.get()) != 0U;
 }
 
-extern "C" OSStatus ca_osa_copy_scripting_definition(NSURL* url, void (CF_NOESCAPE ^visitor)(NSData* _Nullable data)) noexcept {
+extern "C" OSStatus ca_osa_copy_scripting_definition(NSURL* url, void(CF_NOESCAPE ^ visitor)(NSData* _Nullable data)) noexcept {
     @autoreleasepool {
         ca::CfRef<CFDataRef> definition;
         const OSAError status = OSACopyScriptingDefinitionFromURL((__bridge CFURLRef)url, 0, std::out_ptr(definition));

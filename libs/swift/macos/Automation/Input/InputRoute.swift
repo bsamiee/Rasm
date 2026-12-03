@@ -178,7 +178,7 @@ extension InputRoute {
             }
             guard walked == nil || releasing || (edge.map { edge in !edge.down && held.contains(edge.contact) } ?? false) else { continue }
             event.setSource(source)
-            if authenticated && keys.contains(event.type) { _ = wsAuthenticateEvent(event, pid: receiver, version: version) }
+            if authenticated, keys.contains(event.type) { _ = wsAuthenticateEvent(event, pid: receiver, version: version) }
             if let origin, !keys.contains(event.type) {
                 for (field, value) in stamps { event.setIntegerValueField(field, value: value) }
                 wsSetWindowLocation(event, CGPoint(x: event.location.x - origin.x, y: event.location.y - origin.y))

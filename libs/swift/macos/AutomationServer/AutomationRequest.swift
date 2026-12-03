@@ -84,7 +84,7 @@ extension AutomationRequest {
                                     for (instance, tracked) in states {
                                         do throws(ApplicationFailure) {
                                             snapshots.append(try InstanceSnapshot(instance, state: tracked.state, language: tracked.language))
-                                        } catch where error.reason == .absent {
+                                        } catch  where error.reason == .absent {
                                             continue
                                         }
                                     }

@@ -96,7 +96,7 @@ let modules: [Target] = [
         path: "libs/swift/macos/CAutomation",
         publicHeadersPath: "include",
         cSettings: [
-            .headerSearchPath("../SPI"),
+            .headerSearchPath("../SPI")
         ],
         cxxSettings: [
             .headerSearchPath("../SPI"),
@@ -119,7 +119,8 @@ let modules: [Target] = [
         ],
         linkerSettings: [
             .linkedFramework("Accelerate"), .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("Carbon"), .linkedFramework("CoreGraphics"),
-            .linkedFramework("CoreText"), .linkedFramework("Foundation"), .linkedFramework("Security"), .linkedFramework("SkyLight"), .unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"]),
+            .linkedFramework("CoreText"), .linkedFramework("Foundation"), .linkedFramework("Security"), .linkedFramework("SkyLight"),
+            .unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"]),
         ],
     ),
     .target(

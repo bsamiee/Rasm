@@ -143,6 +143,18 @@ auto run_on_main_run_loop(dispatch_block_t block) noexcept -> void {
     }
 }
 
+template <auto Copy>
+auto copy_names(AXUIElementRef element, void(CF_NOESCAPE ^ handler)(NSArray<NSString*>* names)) noexcept -> AXError {
+    @autoreleasepool {
+        ca::CfRef<CFArrayRef> names;
+        const AXError error = Copy(element, std::out_ptr(names));
+        if (error == kAXErrorSuccess && names) {
+            handler(static_cast<NSArray<NSString*>*>(ca::bridge_release(std::move(names))));
+        }
+        return error;
+    }
+}
+
 template <AXValueType Type, typename Value>
 auto make_ax_value(const Value& value) noexcept -> ca::CfRef<AXValueRef> {
     return ca::CfRef<AXValueRef>{AXValueCreate(Type, &value)};
@@ -175,9 +187,7 @@ auto filter_rows_attribute(CFArrayRef names) noexcept -> ca::CfRef<CFArrayRef> {
     return ca::CfRef<CFArrayRef>{kept.release()};
 }
 
-auto is_answered(AXError error) noexcept -> bool {
-    return error == kAXErrorSuccess || error == kAXErrorFailure || error == kAXErrorAttributeUnsupported || error == kAXErrorActionUnsupported;
-}
+auto is_answered(AXError error) noexcept -> bool { return error == kAXErrorSuccess || error == kAXErrorFailure || error == kAXErrorAttributeUnsupported || error == kAXErrorActionUnsupported; }
 
 }
 
@@ -299,9 +309,9 @@ extern "C" CAAXCountResult ca_ax_attribute_value_count(AXUIElementRef element, N
 }
 
 extern "C" CAAXElementMeta ca_ax_read_element(AXUIElementRef element,
-                                              void (CF_NOESCAPE ^on_attribute)(NSAccessibilityAttributeName name, id value),
-                                              void (CF_NOESCAPE ^on_action)(NSAccessibilityActionName action, NSString* _Nullable description),
-                                              bool (CF_NOESCAPE ^needs_description)(NSAccessibilityActionName action)) noexcept {
+                                              void(CF_NOESCAPE ^ on_attribute)(NSAccessibilityAttributeName name, id value),
+                                              void(CF_NOESCAPE ^ on_action)(NSAccessibilityActionName action, NSString* _Nullable description),
+                                              bool(CF_NOESCAPE ^ needs_description)(NSAccessibilityActionName action)) noexcept {
     @autoreleasepool {
         CAAXElementMeta meta{
             .rowCount = 0,
@@ -393,7 +403,7 @@ extern "C" CAAXElementMeta ca_ax_read_element(AXUIElementRef element,
     }
 }
 
-extern "C" AXError ca_ax_copy_attribute_value(AXUIElementRef element, NSAccessibilityAttributeName attribute, void (CF_NOESCAPE ^handler)(id _Nullable value)) noexcept {
+extern "C" AXError ca_ax_copy_attribute_value(AXUIElementRef element, NSAccessibilityAttributeName attribute, void(CF_NOESCAPE ^ handler)(id _Nullable value)) noexcept {
     @autoreleasepool {
         ca::CfRef<CFTypeRef> value;
         const AXError error = AXUIElementCopyAttributeValue(element, (__bridge CFStringRef)attribute, std::out_ptr(value));
@@ -407,7 +417,7 @@ extern "C" AXError ca_ax_copy_attribute_value(AXUIElementRef element, NSAccessib
 extern "C" AXError ca_ax_copy_multiple_attribute_values(AXUIElementRef element,
                                                         NSArray<NSAccessibilityAttributeName>* attributes,
                                                         AXCopyMultipleAttributeOptions options,
-                                                        void (CF_NOESCAPE ^handler)(NSArray<id>* values)) noexcept {
+                                                        void(CF_NOESCAPE ^ handler)(NSArray<id>* values)) noexcept {
     @autoreleasepool {
         ca::CfRef<CFArrayRef> values;
         const AXError error = AXUIElementCopyMultipleAttributeValues(element, (__bridge CFArrayRef)attributes, options, std::out_ptr(values));
@@ -418,11 +428,8 @@ extern "C" AXError ca_ax_copy_multiple_attribute_values(AXUIElementRef element,
     }
 }
 
-extern "C" AXError ca_ax_copy_attribute_values(AXUIElementRef element,
-                                               NSAccessibilityAttributeName attribute,
-                                               int64_t index,
-                                               int64_t max_values,
-                                               void (CF_NOESCAPE ^handler)(NSArray<id>* values)) noexcept {
+extern "C" AXError
+ca_ax_copy_attribute_values(AXUIElementRef element, NSAccessibilityAttributeName attribute, int64_t index, int64_t max_values, void(CF_NOESCAPE ^ handler)(NSArray<id>* values)) noexcept {
     @autoreleasepool {
         if (index < 0 || max_values < 0) {
             return kAXErrorIllegalArgument;
@@ -436,32 +443,14 @@ extern "C" AXError ca_ax_copy_attribute_values(AXUIElementRef element,
     }
 }
 
-extern "C" AXError ca_ax_copy_action_names(AXUIElementRef element, void (CF_NOESCAPE ^handler)(NSArray<NSString*>* names)) noexcept {
-    @autoreleasepool {
-        ca::CfRef<CFArrayRef> names;
-        const AXError error = AXUIElementCopyActionNames(element, std::out_ptr(names));
-        if (error == kAXErrorSuccess && names) {
-            handler(static_cast<NSArray<NSString*>*>(ca::bridge_release(std::move(names))));
-        }
-        return error;
-    }
+extern "C" AXError ca_ax_copy_action_names(AXUIElementRef element, void(CF_NOESCAPE ^ handler)(NSArray<NSString*>* names)) noexcept { return copy_names<AXUIElementCopyActionNames>(element, handler); }
+
+extern "C" AXError ca_ax_copy_parameterized_attribute_names(AXUIElementRef element, void(CF_NOESCAPE ^ handler)(NSArray<NSString*>* names)) noexcept {
+    return copy_names<AXUIElementCopyParameterizedAttributeNames>(element, handler);
 }
 
-extern "C" AXError ca_ax_copy_parameterized_attribute_names(AXUIElementRef element, void (CF_NOESCAPE ^handler)(NSArray<NSString*>* names)) noexcept {
-    @autoreleasepool {
-        ca::CfRef<CFArrayRef> names;
-        const AXError error = AXUIElementCopyParameterizedAttributeNames(element, std::out_ptr(names));
-        if (error == kAXErrorSuccess && names) {
-            handler(static_cast<NSArray<NSString*>*>(ca::bridge_release(std::move(names))));
-        }
-        return error;
-    }
-}
-
-extern "C" AXError ca_ax_copy_parameterized_attribute_value(AXUIElementRef element,
-                                                            NSAccessibilityParameterizedAttributeName attribute,
-                                                            id parameter,
-                                                            void (CF_NOESCAPE ^handler)(id _Nullable value)) noexcept {
+extern "C" AXError
+ca_ax_copy_parameterized_attribute_value(AXUIElementRef element, NSAccessibilityParameterizedAttributeName attribute, id parameter, void(CF_NOESCAPE ^ handler)(id _Nullable value)) noexcept {
     @autoreleasepool {
         ca::CfRef<CFTypeRef> value;
         const AXError error = AXUIElementCopyParameterizedAttributeValue(element, (__bridge CFStringRef)attribute, (__bridge CFTypeRef)parameter, std::out_ptr(value));
@@ -472,7 +461,7 @@ extern "C" AXError ca_ax_copy_parameterized_attribute_value(AXUIElementRef eleme
     }
 }
 
-extern "C" AXError ca_ax_copy_element_at_position(AXUIElementRef element, float pos_x, float pos_y, void (CF_NOESCAPE ^handler)(AXUIElementRef _Nullable found)) noexcept {
+extern "C" AXError ca_ax_copy_element_at_position(AXUIElementRef element, float pos_x, float pos_y, void(CF_NOESCAPE ^ handler)(AXUIElementRef _Nullable found)) noexcept {
     @autoreleasepool {
         ca::CfRef<AXUIElementRef> found;
         const AXError error = AXUIElementCopyElementAtPosition(element, pos_x, pos_y, std::out_ptr(found));

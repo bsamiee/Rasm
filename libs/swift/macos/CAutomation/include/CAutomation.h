@@ -14,6 +14,7 @@
 
 #ifdef __cplusplus
 #include <stdbool.h>
+
 #include <cstdint>
 #else
 #include <stdbool.h>
@@ -157,7 +158,8 @@ NS_SWIFT_NAME(WindowObserver)
 @interface CAWindowObserver : NSObject
 @property (nonatomic, readonly) CGError status;
 - (instancetype)initWithNotifications:(NSArray<NSNumber*>*)notifications
-                              handler:(void (^NS_SWIFT_SENDABLE)(SLSWindowNotification type, CGWindowID window, pid_t owner, uint64_t space, uint8_t hasWindow, uint8_t hasOwner, uint8_t hasSpace))handler
+                              handler:
+                                  (void (^NS_SWIFT_SENDABLE)(SLSWindowNotification type, CGWindowID window, pid_t owner, uint64_t space, uint8_t hasWindow, uint8_t hasOwner, uint8_t hasSpace))handler
     NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 - (CGError)requestWindows:(NSArray<NSNumber*>*)windows;
@@ -178,29 +180,27 @@ __attribute__((nothrow)) CAAXWindowResult ca_ax_window_number(AXUIElementRef ele
 __attribute__((nothrow)) CAAXBoolResult ca_ax_is_attribute_settable(AXUIElementRef element, NSAccessibilityAttributeName attribute) NS_SWIFT_NAME(axIsAttributeSettable(_:attribute:));
 __attribute__((nothrow)) CAAXCountResult ca_ax_attribute_value_count(AXUIElementRef element, NSAccessibilityAttributeName attribute) NS_SWIFT_NAME(axAttributeValueCount(_:attribute:));
 __attribute__((nothrow)) CAAXElementMeta ca_ax_read_element(AXUIElementRef element,
-                                                            void (CF_NOESCAPE ^on_attribute)(NSAccessibilityAttributeName name, id value),
-                                                            void (CF_NOESCAPE ^on_action)(NSAccessibilityActionName action, NSString* _Nullable description),
-                                                            bool (CF_NOESCAPE ^needs_description)(NSAccessibilityActionName action))
+                                                            void(CF_NOESCAPE ^ on_attribute)(NSAccessibilityAttributeName name, id value),
+                                                            void(CF_NOESCAPE ^ on_action)(NSAccessibilityActionName action, NSString* _Nullable description),
+                                                            bool(CF_NOESCAPE ^ needs_description)(NSAccessibilityActionName action))
     NS_SWIFT_NAME(axReadElement(_:onAttribute:onAction:needsDescription:));
-__attribute__((nothrow)) AXError ca_ax_copy_attribute_value(AXUIElementRef element, NSAccessibilityAttributeName attribute, void (CF_NOESCAPE ^handler)(id _Nullable value))
+__attribute__((nothrow)) AXError ca_ax_copy_attribute_value(AXUIElementRef element, NSAccessibilityAttributeName attribute, void(CF_NOESCAPE ^ handler)(id _Nullable value))
     NS_SWIFT_NAME(axCopyAttribute(_:attribute:handler:));
 __attribute__((nothrow)) AXError ca_ax_copy_multiple_attribute_values(AXUIElementRef element,
                                                                       NSArray<NSAccessibilityAttributeName>* attributes,
                                                                       AXCopyMultipleAttributeOptions options,
-                                                                      void (CF_NOESCAPE ^handler)(NSArray<id>* values)) NS_SWIFT_NAME(axCopyAttributes(_:attributes:options:handler:));
-__attribute__((nothrow)) AXError ca_ax_copy_attribute_values(AXUIElementRef element,
-                                                             NSAccessibilityAttributeName attribute,
-                                                             int64_t index,
-                                                             int64_t max_values,
-                                                             void (CF_NOESCAPE ^handler)(NSArray<id>* values)) NS_SWIFT_NAME(axCopyAttributeValues(_:attribute:index:maxValues:handler:));
-__attribute__((nothrow)) AXError ca_ax_copy_action_names(AXUIElementRef element, void (CF_NOESCAPE ^handler)(NSArray<NSString*>* names)) NS_SWIFT_NAME(axCopyActionNames(_:handler:));
-__attribute__((nothrow)) AXError ca_ax_copy_parameterized_attribute_names(AXUIElementRef element, void (CF_NOESCAPE ^handler)(NSArray<NSString*>* names))
+                                                                      void(CF_NOESCAPE ^ handler)(NSArray<id>* values)) NS_SWIFT_NAME(axCopyAttributes(_:attributes:options:handler:));
+__attribute__((nothrow)) AXError
+ca_ax_copy_attribute_values(AXUIElementRef element, NSAccessibilityAttributeName attribute, int64_t index, int64_t max_values, void(CF_NOESCAPE ^ handler)(NSArray<id>* values))
+    NS_SWIFT_NAME(axCopyAttributeValues(_:attribute:index:maxValues:handler:));
+__attribute__((nothrow)) AXError ca_ax_copy_action_names(AXUIElementRef element, void(CF_NOESCAPE ^ handler)(NSArray<NSString*>* names)) NS_SWIFT_NAME(axCopyActionNames(_:handler:));
+__attribute__((nothrow)) AXError ca_ax_copy_parameterized_attribute_names(AXUIElementRef element, void(CF_NOESCAPE ^ handler)(NSArray<NSString*>* names))
     NS_SWIFT_NAME(axCopyParameterizedAttributeNames(_:handler:));
 __attribute__((nothrow)) AXError ca_ax_copy_parameterized_attribute_value(AXUIElementRef element,
                                                                           NSAccessibilityParameterizedAttributeName attribute,
                                                                           id parameter,
-                                                                          void (CF_NOESCAPE ^handler)(id _Nullable value)) NS_SWIFT_NAME(axCopyParameterizedAttribute(_:attribute:parameter:handler:));
-__attribute__((nothrow)) AXError ca_ax_copy_element_at_position(AXUIElementRef element, float pos_x, float pos_y, void (CF_NOESCAPE ^handler)(AXUIElementRef _Nullable found))
+                                                                          void(CF_NOESCAPE ^ handler)(id _Nullable value)) NS_SWIFT_NAME(axCopyParameterizedAttribute(_:attribute:parameter:handler:));
+__attribute__((nothrow)) AXError ca_ax_copy_element_at_position(AXUIElementRef element, float pos_x, float pos_y, void(CF_NOESCAPE ^ handler)(AXUIElementRef _Nullable found))
     NS_SWIFT_NAME(axElementAtPosition(_:x:y:handler:));
 
 // --- [VALUES]
@@ -221,7 +221,7 @@ __attribute__((nothrow)) AXTextMarkerRef _Nullable ca_cast_ax_text_marker(id val
 __attribute__((nothrow)) void ca_keyboard_refresh(uint32_t keyboard_type) CF_SWIFT_NAME(keyboardRefresh(type:));
 __attribute__((nothrow)) CAKeystroke ca_keyboard_lookup(uint32_t keyboard_type, NSString* text, bool command_held) NS_SWIFT_NAME(keyboardLookup(type:text:command:));
 __attribute__((nothrow)) void ca_keyboard_set_unicode(CGEventRef event, NSString* text) NS_SWIFT_NAME(keyboardSetUnicode(_:text:));
-__attribute__((nothrow)) OSStatus ca_enumerate_symbolic_hot_keys(void (CF_NOESCAPE ^visitor)(int32_t key_code, uint32_t modifiers)) NS_SWIFT_NAME(enumerateSymbolicHotKeys(_:));
+__attribute__((nothrow)) OSStatus ca_enumerate_symbolic_hot_keys(void(CF_NOESCAPE ^ visitor)(int32_t key_code, uint32_t modifiers)) NS_SWIFT_NAME(enumerateSymbolicHotKeys(_:));
 
 // --- [WINDOW_SERVER]
 
@@ -236,7 +236,7 @@ __attribute__((nothrow)) bool ca_ws_authenticate_event(CGEventRef event, pid_t p
 __attribute__((nothrow)) CAWSUnresponsive ca_ws_unresponsive_status(ProcessSerialNumber serial) CF_SWIFT_NAME(wsUnresponsiveStatus(of:));
 __attribute__((nothrow)) void ca_ws_set_window_location(CGEventRef event, CGPoint location) CF_SWIFT_NAME(wsSetWindowLocation(_:_:));
 __attribute__((nothrow)) CGImageRef _Nullable ca_ws_capture_window(CGWindowID window) CF_RETURNS_RETAINED CF_SWIFT_NAME(wsCaptureWindow(_:));
-__attribute__((nothrow)) void ca_ws_query_window_spaces(NSArray<NSNumber*>* windows, void (CF_NOESCAPE ^visitor)(CGWindowID window, CGWindowID parent, bool ordered_in, NSArray<NSNumber*>* spaces))
+__attribute__((nothrow)) void ca_ws_query_window_spaces(NSArray<NSNumber*>* windows, void(CF_NOESCAPE ^ visitor)(CGWindowID window, CGWindowID parent, bool ordered_in, NSArray<NSNumber*>* spaces))
     NS_SWIFT_NAME(wsQueryWindowSpaces(_:visitor:));
 __attribute__((nothrow)) int64_t ca_ws_permitted_front_count(void) CF_SWIFT_NAME(wsPermittedFrontCount());
 __attribute__((nothrow)) CGError ca_ws_permitted_front_add(ProcessSerialNumber serial) CF_SWIFT_NAME(wsPermittedFrontAdd(_:));
@@ -245,23 +245,22 @@ __attribute__((nothrow)) CGError ca_ws_permitted_front_remove(ProcessSerialNumbe
 // --- [DISPLAY]
 
 __attribute__((nothrow)) bool ca_resolve_cursor(NSArray<NSNumber*>* windows,
-                                                void (CF_NOESCAPE ^on_system)(NSString* name),
-                                                void (CF_NOESCAPE ^on_custom)(NSString* digest_base64, CGPoint hot_spot, CGSize size))
-    NS_SWIFT_NAME(resolveCursor(windows:onSystem:onCustom:));
+                                                void(CF_NOESCAPE ^ on_system)(NSString* name),
+                                                void(CF_NOESCAPE ^ on_custom)(NSString* digest_base64, CGPoint hot_spot, CGSize size)) NS_SWIFT_NAME(resolveCursor(windows:onSystem:onCustom:));
 __attribute__((nothrow)) bool ca_images_changed(CGImageRef first, CGImageRef second, CGImageRef after) CF_SWIFT_NAME(imagesChanged(first:second:after:));
 __attribute__((nothrow)) CGDirectDisplayID ca_display_for_rect(CGRect rect) CF_SWIFT_NAME(displayForRect(_:));
 __attribute__((nothrow)) CATypographicBounds ca_line_typographic_bounds(CTLineRef line) CF_SWIFT_NAME(typographicBounds(of:));
-__attribute__((nothrow)) void ca_enumerate_attributed_runs(NSAttributedString* string, void (CF_NOESCAPE ^visitor)(NSRange range, NSDictionary<NSAttributedStringKey, id>* attributes))
+__attribute__((nothrow)) void ca_enumerate_attributed_runs(NSAttributedString* string, void(CF_NOESCAPE ^ visitor)(NSRange range, NSDictionary<NSAttributedStringKey, id>* attributes))
     NS_SWIFT_NAME(enumerateAttributedRuns(of:visitor:));
 
 // --- [SECURITY]
 
-__attribute__((nothrow)) OSStatus ca_code_self_signature(void (CF_NOESCAPE ^visitor)(NSData* requirement, NSData* unique)) NS_SWIFT_NAME(codeSelfSignature(_:));
-__attribute__((nothrow)) OSStatus ca_code_static_identifier(NSURL* url, void (CF_NOESCAPE ^visitor)(NSString* _Nullable identifier)) NS_SWIFT_NAME(codeStaticIdentifier(at:visitor:));
+__attribute__((nothrow)) OSStatus ca_code_self_signature(void(CF_NOESCAPE ^ visitor)(NSData* requirement, NSData* unique)) NS_SWIFT_NAME(codeSelfSignature(_:));
+__attribute__((nothrow)) OSStatus ca_code_static_identifier(NSURL* url, void(CF_NOESCAPE ^ visitor)(NSString* _Nullable identifier)) NS_SWIFT_NAME(codeStaticIdentifier(at:visitor:));
 __attribute__((nothrow)) int32_t ca_process_disclaim_and_exec(NSString* executable, NSArray<NSString*>* arguments) NS_SWIFT_NAME(processDisclaimAndExec(executable:arguments:));
 __attribute__((nothrow)) pid_t ca_process_responsible_pid(pid_t pid) CF_SWIFT_NAME(processResponsiblePID(_:));
 __attribute__((nothrow)) NSString* _Nullable ca_process_name(pid_t pid) NS_SWIFT_NAME(processName(of:));
 __attribute__((nothrow)) bool ca_privacy_accessibility_trusted(bool prompt) CF_SWIFT_NAME(privacyAccessibilityTrusted(prompt:));
-__attribute__((nothrow)) OSStatus ca_osa_copy_scripting_definition(NSURL* url, void (CF_NOESCAPE ^visitor)(NSData* _Nullable data)) NS_SWIFT_NAME(osaCopyScriptingDefinition(at:visitor:));
+__attribute__((nothrow)) OSStatus ca_osa_copy_scripting_definition(NSURL* url, void(CF_NOESCAPE ^ visitor)(NSData* _Nullable data)) NS_SWIFT_NAME(osaCopyScriptingDefinition(at:visitor:));
 
 CAUTOMATION_EXTERN_C_END

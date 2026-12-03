@@ -1317,10 +1317,16 @@ extension ActionStep {
         guard let element else { throw ApplicationFailure(subject: "ref \(ref)", reason: .notOpen(nearest: [])) }
         let aimed: CGRect? = element.frame
         var scrolled: ActionOutcome.Scrolled?
-        if let aimed, let area = scrollArea(from: element, skipSelf: true, matching: { frame, content, _ in
-            guard let frame, content != nil else { return false }
-            return !frame.contains(CGPoint(x: aimed.midX, y: aimed.midY))
-        }), let frame = area.frame, let content = area.content {
+        if let aimed,
+            let area = scrollArea(
+                from: element,
+                skipSelf: true,
+                matching: { frame, content, _ in
+                    guard let frame, content != nil else { return false }
+                    return !frame.contains(CGPoint(x: aimed.midX, y: aimed.midY))
+                },
+            ), let frame = area.frame, let content = area.content
+        {
             let moved: [Double?] = try scrollBarAttributes.indices.map { axis throws(ApplicationFailure) -> Double? in
                 guard let bar = Self.scrollBar(of: area.element, axis: axis) else { return nil }
                 let (start, size, extent, center): (Double, Double, Double, Double) =

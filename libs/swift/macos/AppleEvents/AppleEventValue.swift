@@ -238,7 +238,9 @@ extension AppleEventValue {
                         descriptor.forKeyword(AEKeyword(keyAEDesiredClass)),
                         descriptor.forKeyword(AEKeyword(keyAEKeyForm)).flatMap { code in KeyForm(code: code.enumCodeValue) },
                         descriptor.forKeyword(AEKeyword(keyAEKeyData)),
-                        descriptor.forKeyword(AEKeyword(keyAEContainer)).map { container in (container, container.forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue ?? FourCharCode(cApplication)) },
+                        descriptor.forKeyword(AEKeyword(keyAEContainer)).map { container in
+                            (container, container.forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue ?? FourCharCode(cApplication))
+                        },
                     ) {
                         case (.some(let desired), .some(let form), .some(let key), .some(let (container, containerClass))):
                             .specifier(

@@ -267,9 +267,8 @@ auto decode_rgba8(CGImageRef image, vImage_Buffer& out_buffer) noexcept -> bool 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" bool ca_resolve_cursor(NSArray<NSNumber*>* windows,
-                                  void (CF_NOESCAPE ^on_system)(NSString* name),
-                                  void (CF_NOESCAPE ^on_custom)(NSString* digest_base64, CGPoint hot_spot, CGSize size)) noexcept {
+extern "C" bool
+ca_resolve_cursor(NSArray<NSNumber*>* windows, void(CF_NOESCAPE ^ on_system)(NSString* name), void(CF_NOESCAPE ^ on_custom)(NSString* digest_base64, CGPoint hot_spot, CGSize size)) noexcept {
     @autoreleasepool {
         const ca::CfRef<CGEventRef> event{CGEventCreate(nullptr)};
         if (!event) {
@@ -292,12 +291,14 @@ extern "C" bool ca_resolve_cursor(NSArray<NSNumber*>* windows,
         if (!owns) {
             return false;
         }
+
         struct CursorStore {
             std::mutex mutex;
             CachedCursor cached{};
             std::unordered_map<std::uint32_t, std::unordered_map<Sha256Digest, std::string, DigestHash>> catalogs;
             std::vector<std::byte> scratch;
         };
+
         static CursorStore& store = *new CursorStore();
         try {
             const std::scoped_lock lock{store.mutex};
@@ -351,8 +352,8 @@ extern "C" bool ca_images_changed(CGImageRef first, CGImageRef second, CGImageRe
     const std::size_t bpr = CGImageGetBytesPerRow(after);
     const std::size_t bpp = CGImageGetBitsPerPixel(after);
     const CGBitmapInfo info = CGImageGetBitmapInfo(after);
-    if (bpp >= 8U && (bpp % 8U) == 0U && CGImageGetBytesPerRow(first) == bpr && CGImageGetBytesPerRow(second) == bpr && CGImageGetBitsPerPixel(first) == bpp
-        && CGImageGetBitsPerPixel(second) == bpp && CGImageGetBitmapInfo(first) == info && CGImageGetBitmapInfo(second) == info) {
+    if (bpp >= 8U && (bpp % 8U) == 0U && CGImageGetBytesPerRow(first) == bpr && CGImageGetBytesPerRow(second) == bpr && CGImageGetBitsPerPixel(first) == bpp && CGImageGetBitsPerPixel(second) == bpp
+        && CGImageGetBitmapInfo(first) == info && CGImageGetBitmapInfo(second) == info) {
         const ca::CfRef<CFDataRef> d0{CGDataProviderCopyData(CGImageGetDataProvider(first))};
         const ca::CfRef<CFDataRef> d1{CGDataProviderCopyData(CGImageGetDataProvider(second))};
         const ca::CfRef<CFDataRef> d2{CGDataProviderCopyData(CGImageGetDataProvider(after))};
@@ -367,9 +368,10 @@ extern "C" bool ca_images_changed(CGImageRef first, CGImageRef second, CGImageRe
     vImage_Buffer b1{};
     vImage_Buffer b2{};
     const bool ok = decode_rgba8(first, b0) && decode_rgba8(second, b1) && decode_rgba8(after, b2);
-    const bool changed = ok && b0.rowBytes == b2.rowBytes && b1.rowBytes == b2.rowBytes
-        ? rows_changed(static_cast<const std::uint8_t*>(b0.data), static_cast<const std::uint8_t*>(b1.data), static_cast<const std::uint8_t*>(b2.data), height, width * 4U, b2.rowBytes)
-        : true;
+    const bool changed =
+        ok && b0.rowBytes == b2.rowBytes && b1.rowBytes == b2.rowBytes
+            ? rows_changed(static_cast<const std::uint8_t*>(b0.data), static_cast<const std::uint8_t*>(b1.data), static_cast<const std::uint8_t*>(b2.data), height, width * 4U, b2.rowBytes)
+            : true;
     std::free(b0.data);
     std::free(b1.data);
     std::free(b2.data);
@@ -390,7 +392,7 @@ extern "C" CATypographicBounds ca_line_typographic_bounds(CTLineRef line) noexce
     return CATypographicBounds{.advance = advance, .ascent = ascent, .descent = descent, .leading = leading};
 }
 
-extern "C" void ca_enumerate_attributed_runs(NSAttributedString* string, void (CF_NOESCAPE ^visitor)(NSRange range, NSDictionary<NSAttributedStringKey, id>* attributes)) noexcept {
+extern "C" void ca_enumerate_attributed_runs(NSAttributedString* string, void(CF_NOESCAPE ^ visitor)(NSRange range, NSDictionary<NSAttributedStringKey, id>* attributes)) noexcept {
     @autoreleasepool {
         [string enumerateAttributesInRange:NSMakeRange(0U, string.length)
                                    options:0U

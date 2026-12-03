@@ -75,7 +75,7 @@ APPKIT_EXTERN const NSAccessibilityAttributeName NSAccessibilityUserInputLabelsA
 APPKIT_EXTERN const NSAccessibilitySubrole NSAccessibilitySegmentSubrole NS_SWIFT_NAME(segment);
 APPKIT_EXTERN const NSAccessibilityNotificationName NSAccessibilityRemoteApplicationElementsAddedNotification NS_SWIFT_NAME(remoteApplicationElementsAdded);
 APPKIT_EXTERN const NSAccessibilityNotificationName NSAccessibilityRemoteApplicationElementsRemovedNotification NS_SWIFT_NAME(remoteApplicationElementsRemoved);
-APPKIT_EXTERN NSAccessibilityNotificationUserInfoKey const NSAccessibilityRemoteApplicationElementsKey NS_SWIFT_NAME(remoteApplicationElements);
+APPKIT_EXTERN const NSAccessibilityNotificationUserInfoKey NSAccessibilityRemoteApplicationElementsKey NS_SWIFT_NAME(remoteApplicationElements);
 APPKIT_EXTERN NSString* const NSAccessibilitySectionDescriptionKey NS_SWIFT_NAME(sectionDescriptionKey);
 APPKIT_EXTERN NSString* const NSAccessibilitySectionObjectKey NS_SWIFT_NAME(sectionObjectKey);
 
@@ -111,7 +111,8 @@ CGError SLSReleaseConnection(int connection);
 
 CGError SLSGetEventPort(int connection, mach_port_t* port);
 CGEventRef _Nullable SLEventCreateNextEvent(int connection) CF_RETURNS_RETAINED;
-CGError SLSRegisterConnectionNotifyProc(int connection, void (*callback)(uint32_t notification, void* _Nullable data, size_t length, void* _Nullable context), uint32_t notification, void* _Nullable context);
+CGError
+SLSRegisterConnectionNotifyProc(int connection, void (*callback)(uint32_t notification, void* _Nullable data, size_t length, void* _Nullable context), uint32_t notification, void* _Nullable context);
 CGError SLPSPostEventRecordTo(const ProcessSerialNumber* serial, const SLSEventRecord* record);
 const SLSEventRecord* SLEventRecordPointer(CGEventRef event);
 CGError SLSEventAppUnresponsiveStatus(int connection, const ProcessSerialNumber* serial, double* _Nullable seconds, uint32_t* _Nullable flags);
@@ -136,9 +137,21 @@ const char* _Nullable CGSCursorNameForSystemCursor(int cursor);
 CGError CGSGetGlobalCursorDataSize(int connection, size_t* length);
 CGError CGSGetGlobalCursorData(int connection, void* _Nullable data, size_t* length, size_t* rowBytes, CGRect* bounds, CGPoint* hotSpot, size_t* depth, size_t* components, size_t* bits);
 CGError CGSGetSystemDefinedCursorDataSize(int connection, int cursor, size_t* length);
-CGError CGSGetSystemDefinedCursorData(int connection, int cursor, void* _Nullable data, size_t* length, size_t* rowBytes, CGRect* bounds, CGPoint* hotSpot, size_t* depth, size_t* components, size_t* bits);
+CGError
+CGSGetSystemDefinedCursorData(int connection, int cursor, void* _Nullable data, size_t* length, size_t* rowBytes, CGRect* bounds, CGPoint* hotSpot, size_t* depth, size_t* components, size_t* bits);
 CGError CoreCursorGetDataSize(int connection, int cursor, size_t* length);
-CGError CoreCursorGetData(int connection, int cursor, void* _Nullable data, size_t* length, size_t* rowBytes, CGSize* size, CGPoint* hotSpot, size_t* depth, size_t* components, size_t* bits, size_t* frames, size_t* duration);
+CGError CoreCursorGetData(int connection,
+                          int cursor,
+                          void* _Nullable data,
+                          size_t* length,
+                          size_t* rowBytes,
+                          CGSize* size,
+                          CGPoint* hotSpot,
+                          size_t* depth,
+                          size_t* components,
+                          size_t* bits,
+                          size_t* frames,
+                          size_t* duration);
 
 CF_ASSUME_NONNULL_END
 
@@ -150,7 +163,8 @@ CF_ASSUME_NONNULL_END
 
 NS_ASSUME_NONNULL_BEGIN
 
-__attribute__((objc_runtime_visible)) @interface SLSEventAuthenticationMessage : NSObject
+__attribute__((objc_runtime_visible))
+@interface SLSEventAuthenticationMessage : NSObject
 + (nullable instancetype)messageWithEventRecord:(const SLSEventRecord*)record pid:(pid_t)pid version:(uint32_t)version;
 @end
 

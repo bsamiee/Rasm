@@ -284,7 +284,7 @@ extern "C" void ca_keyboard_set_unicode(CGEventRef event, NSString* text) noexce
     CGEventKeyboardSetUnicodeString(event, static_cast<UniCharCount>(count), units.data());
 }
 
-extern "C" OSStatus ca_enumerate_symbolic_hot_keys(void (CF_NOESCAPE ^visitor)(int32_t key_code, uint32_t modifiers)) noexcept {
+extern "C" OSStatus ca_enumerate_symbolic_hot_keys(void(CF_NOESCAPE ^ visitor)(int32_t key_code, uint32_t modifiers)) noexcept {
     @autoreleasepool {
         ca::CfRef<CFArrayRef> listed;
         const OSStatus status = CopySymbolicHotKeys(std::out_ptr(listed));

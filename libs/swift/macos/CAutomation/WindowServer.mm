@@ -331,9 +331,7 @@ extern "C" CAWSWindowHit ca_ws_find_window(CGPoint screen) noexcept {
     return CAWSWindowHit{.error = pid_error, .local = local, .window = window, .ownerPID = owner_pid};
 }
 
-extern "C" CGError ca_ws_post_event_to_psn(CGEventRef event, ProcessSerialNumber serial) noexcept {
-    return SLPSPostEventRecordTo(&serial, SLEventRecordPointer(event));
-}
+extern "C" CGError ca_ws_post_event_to_psn(CGEventRef event, ProcessSerialNumber serial) noexcept { return SLPSPostEventRecordTo(&serial, SLEventRecordPointer(event)); }
 
 extern "C" bool ca_ws_authenticate_event(CGEventRef event, pid_t pid, uint32_t version) noexcept {
     @autoreleasepool {
@@ -354,9 +352,7 @@ extern "C" CAWSUnresponsive ca_ws_unresponsive_status(ProcessSerialNumber serial
     return CAWSUnresponsive{.error = error, .seconds = seconds, .flags = flags};
 }
 
-extern "C" void ca_ws_set_window_location(CGEventRef event, CGPoint location) noexcept {
-    CGEventSetWindowLocation(event, location);
-}
+extern "C" void ca_ws_set_window_location(CGEventRef event, CGPoint location) noexcept { CGEventSetWindowLocation(event, location); }
 
 extern "C" CGImageRef _Nullable ca_ws_capture_window(CGWindowID window) noexcept {
     const ca::CfRef<CFArrayRef> images{SLSHWCaptureWindowList(CGSMainConnectionID(), &window, 1, kSLSWindowCaptureIgnoreGlobalClipShape | kSLSWindowCaptureBestResolution)};
@@ -367,7 +363,7 @@ extern "C" CGImageRef _Nullable ca_ws_capture_window(CGWindowID window) noexcept
     return image != nullptr ? CGImageRetain(image) : nullptr;
 }
 
-extern "C" void ca_ws_query_window_spaces(NSArray<NSNumber*>* windows, void (CF_NOESCAPE ^visitor)(CGWindowID window, CGWindowID parent, bool ordered_in, NSArray<NSNumber*>* spaces)) noexcept {
+extern "C" void ca_ws_query_window_spaces(NSArray<NSNumber*>* windows, void(CF_NOESCAPE ^ visitor)(CGWindowID window, CGWindowID parent, bool ordered_in, NSArray<NSNumber*>* spaces)) noexcept {
     @autoreleasepool {
         const ca::CfRef<SLSWindowQueryRef> query{SLSWindowQueryWindows(CGSMainConnectionID(), (__bridge CFArrayRef)windows, kSLSWindowQuerySpaces)};
         if (!query) {
@@ -400,10 +396,6 @@ extern "C" int64_t ca_ws_permitted_front_count(void) noexcept {
     return static_cast<std::int64_t>(CFArrayGetCount(static_cast<CFArrayRef>(value.get())));
 }
 
-extern "C" CGError ca_ws_permitted_front_add(ProcessSerialNumber serial) noexcept {
-    return SLPSAddToPermittedFrontPSNList(&serial);
-}
+extern "C" CGError ca_ws_permitted_front_add(ProcessSerialNumber serial) noexcept { return SLPSAddToPermittedFrontPSNList(&serial); }
 
-extern "C" CGError ca_ws_permitted_front_remove(ProcessSerialNumber serial) noexcept {
-    return SLPSRemoveFromPermittedFrontPSNList(&serial);
-}
+extern "C" CGError ca_ws_permitted_front_remove(ProcessSerialNumber serial) noexcept { return SLPSRemoveFromPermittedFrontPSNList(&serial); }

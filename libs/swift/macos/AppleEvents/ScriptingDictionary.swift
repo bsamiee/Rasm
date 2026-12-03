@@ -484,8 +484,8 @@ extension ScriptingDictionary {
                 }
                 if let code = cocoa.appleEventCode, codeNames[code] == nil { codeNames[code] = name }
             }
-            for (code, _) in entries(suite.declared.synonyms) {
-                if codeNames[code] == nil { codeNames[code] = suite.terms?.synonyms?[code]?.name ?? code }
+            for (code, _) in entries(suite.declared.synonyms) where codeNames[code] == nil {
+                codeNames[code] = suite.terms?.synonyms?[code]?.name ?? code
             }
             for (key, cocoa) in entries(suite.declared.enumerations) {
                 let code = cocoa.appleEventCode ?? key
@@ -540,7 +540,7 @@ extension ScriptingDictionary {
                 let elems = entries(cocoa.toManyRelationships).map { _, rel in rel.appleEventCode.flatMap { code in codeNames[code] } ?? resolved(rel.type).type }
                 let inheritedCode = cocoa.superclass.flatMap { superclass in classCodes[superclass] }
                 let inherited = cocoa.superclass.flatMap { superclass in classNames[superclass] }
-                if (cocoa.appleEventCode == nil || cocoa.appleEventCode == inheritedCode), let extended = inherited {
+                if cocoa.appleEventCode == nil || cocoa.appleEventCode == inheritedCode, let extended = inherited {
                     var existing = parsed.extensions[extended] ?? ([], [])
                     existing.properties.append(contentsOf: props)
                     existing.elements.append(contentsOf: elems)
@@ -582,10 +582,11 @@ extension ScriptingDictionary {
                 let codeString = [cocoa.appleEventClassCode, cocoa.appleEventCode].compactMap(\.self).joined()
                 guard let code = UInt64(codeString: codeString) else { continue }
                 let named = terms?.commands?[key]
-                let direct: [Term] = cocoa.unnamedArgument.map { arg in
-                    let (type, list) = resolved(arg.type)
-                    return [Term.direct(([type], list))]
-                } ?? []
+                let direct: [Term] =
+                    cocoa.unnamedArgument.map { arg in
+                        let (type, list) = resolved(arg.type)
+                        return [Term.direct(([type], list))]
+                    } ?? []
                 let params: [Term] = entries(cocoa.arguments).compactMap { argKey, argDecl in
                     argDecl.appleEventCode.flatMap(FourCharCode.init(codeString:)).map { code in makeTyped(name: named?.arguments?[argKey]?.name ?? argKey, code: code, cocoa: argDecl.type) }
                 }
@@ -724,7 +725,8 @@ extension ScriptingDictionary {
                 event,
                 within: deadline,
                 formatOffending: { object in (try? JSONEncoder.jsonLines.encode(AppleEventValue(object, in: self))).map { data in String(decoding: data, as: UTF8.self) } },
-            ) { reply in AppleEventValue(reply, in: self) }
+                reading: { reply in AppleEventValue(reply, in: self) },
+            )
         } catch {
             throw AggregateError(first: error)
         }
