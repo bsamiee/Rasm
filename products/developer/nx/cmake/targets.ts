@@ -1,6 +1,6 @@
 import { posix, resolve } from 'node:path';
 import { type CreateNodesContext, DependencyType, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { findProjectForPath, getNamedInputs } from '@nx/devkit/internal';
+import { getNamedInputs } from '@nx/devkit/internal';
 import { above, type Anchor, below, EXECUTORS, executors, inside, line, PLATFORM, projected, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
 import { Array, Option, Record, Schema, Struct } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
@@ -45,7 +45,7 @@ const edges = ({ configurations }: Entry) =>
 const varied = <R extends Row, A>(rows: readonly R[], each: (row: R) => A) => Option.map(Array.head(rows), (first) => ({ options: each(first), configurations: Record.fromIterableWith(rows, (row) => [row.configuration.name, each(row)] as const), defaultConfiguration: first.configuration.name }));
 
 const memberProject = (
-    { tree, presets, planned, configurations }: Entry,
+    { tree, presets, planned, configures, configurations }: Entry,
     { name, root }: { readonly name: string | undefined; readonly root: string },
     rows: readonly Row[],
     { outputPath }: Options,
@@ -59,9 +59,7 @@ const memberProject = (
     const configured = (row: Row) => ({ tree, configure: row.configuration.configure });
     const built = (row: Row) => ({ ...configured(row), ...(Array.isReadonlyArrayNonEmpty(row.member.targets) && { build: row.configuration.build === undefined ? {} : { preset: row.configuration.build } }) });
     const linted = preferred(contained.filter(({ member, configuration }) => Array.isReadonlyArrayNonEmpty(member.targets) && Array.isReadonlyArrayNonEmpty(configuration.tidy)));
-    const roots = new Map([tree, ...configurations.flatMap(({ members }) => members.map(Struct.get('root')))].map((at) => [at, at] as const));
-    const manifests = Array.dedupe(configurations.flatMap(({ manifest }) => Array.fromNullishOr(manifest))).filter((manifest) => findProjectForPath(manifest, roots) === root);
-    const configures = root === tree ? Array.dedupe(planned.map(Struct.get('configure'))) : [];
+    const manifests = Array.dedupe(configurations.flatMap(({ manifest, owner }) => Array.fromNullishOr(owner === root ? manifest : undefined)));
     const packing = Array.dedupeWith(
         building.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset }))),
         (left, right) => left.preset === right.preset,
@@ -174,7 +172,7 @@ const memberProject = (
                 }),
             ),
         }),
-        typegen: Array.match(configures, {
+        typegen: Array.match(root === tree ? configures : [], {
             onEmpty: () => ({}),
             onNonEmpty: (held) => ({
                 cmake: {
@@ -205,7 +203,7 @@ const memberProject = (
         attach: Record.getSomes({ gh: Option.as(Array.head(packing), { dependsOn: ['pack--cpack'] }) }),
     };
     const released = versioned && Array.isReadonlyArrayNonEmpty(packing);
-    const files = Array.dedupe([...presets, ...rows.flatMap(({ configuration }) => configuration.inputs.filter((file) => (findProjectForPath(file, roots) ?? tree) === tree)), ...rows.flatMap(({ member }) => member.inputs)]).filter((file) => !inside(root)(file));
+    const files = Array.dedupe([...presets, ...rows.flatMap(({ configuration }) => configuration.shared), ...rows.flatMap(({ member }) => member.inputs)]).filter((file) => !inside(root)(file));
     return Option.liftPredicate(
         projected(root, 'cmake', tools, declared, anchor, {
             ...(name !== undefined && { name }),

@@ -2,7 +2,7 @@ import { type as system } from 'node:os';
 import { basename, delimiter, dirname, join, posix, relative, resolve } from 'node:path';
 import { env } from 'node:process';
 import { hashArray, normalizePath } from '@nx/devkit';
-import { emitPluginWorkerLog } from '@nx/devkit/internal';
+import { emitPluginWorkerLog, findProjectForPath } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Function, Option, Order, Record, Result, Schema, SemVer, Stdio, String, Struct } from 'effect';
@@ -157,9 +157,9 @@ const held = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, p
     return Option.map(Option.flatten(index), (read) => ({ preset, ...read }));
 });
 
-const watched = Effect.fnUntraced(function* (workspaceRoot: string, { tree, planned }: { readonly tree: string; readonly planned: readonly { readonly configure: string }[] }) {
+const watched = Effect.fnUntraced(function* (workspaceRoot: string, { tree, configures }: { readonly tree: string; readonly configures: readonly string[] }) {
     return yield* Effect.forEach(
-        Array.dedupe(planned.map(Struct.get('configure'))),
+        configures,
         Effect.fnUntraced(function* (preset) {
             const folder = yield* folderOf(workspaceRoot, tree, preset);
             const seen = yield* Effect.transposeOption(Option.map(folder, stamped));
@@ -463,9 +463,9 @@ const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: stri
                   return { name, configure: configurePreset, build: step('build'), test: step('test'), package: step('package') ?? named('packagePresets', configurePreset) };
               })
         : [...shown].map((name) => ({ name, configure: name, build: named('buildPresets', name), test: named('testPresets', name), package: named('packagePresets', name) }));
-    const presetted = Array.dedupe(planned.map(Struct.get('configure')));
-    const found = yield* Effect.filterMapEffect(presetted, (preset) => Effect.map(held(workspaceRoot, tree, preset), Result.fromOption(Function.constVoid)), { concurrency: 'unbounded' });
-    yield* Array.match(Array.difference(presetted, found.map(Struct.get('preset'))), {
+    const configures = Array.dedupe(planned.map(Struct.get('configure')));
+    const found = yield* Effect.filterMapEffect(configures, (preset) => Effect.map(held(workspaceRoot, tree, preset), Result.fromOption(Function.constVoid)), { concurrency: 'unbounded' });
+    yield* Array.match(Array.difference(configures, found.map(Struct.get('preset'))), {
         onEmpty: () => Effect.void,
         onNonEmpty: (unread) => Effect.sync(() => emitPluginWorkerLog('warn', `${file} lists no projects of configure presets ${unread.join(', ')}, as no tree a configure recorded for them holds a File API reply; nx run-many -t typegen--cmake configures them`)),
     });
@@ -485,6 +485,7 @@ const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: stri
         ),
     );
     const presets = read.map(Struct.get('file'));
+    const roots = new Map([tree, ...configurations.flatMap(({ members }) => members.map(Struct.get('root')))].map((at) => [at, at] as const));
     const top = Option.flatMap(called(yield* fs.readFileString(join(workspaceRoot, manifest))), Array.head);
     return {
         tree,
@@ -496,9 +497,10 @@ const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: stri
         ),
         presets,
         planned,
+        configures,
         sources: Array.dedupe([...presets, user, manifest]),
         variables: Array.dedupe([...read.flatMap(({ text }) => [...text.matchAll(ENVIRONMENT)].flatMap(({ groups }) => Array.fromNullishOr(groups?.['name']))), ...(readings.some(({ reading }) => Option.isSome(reading.vcpkg)) ? [OVERLAYS] : [])]),
-        configurations,
+        configurations: configurations.map((configuration) => ({ ...configuration, shared: configuration.inputs.filter((file) => (findProjectForPath(file, roots) ?? tree) === tree), owner: configuration.manifest === undefined ? undefined : findProjectForPath(configuration.manifest, roots) })),
     };
 });
 
