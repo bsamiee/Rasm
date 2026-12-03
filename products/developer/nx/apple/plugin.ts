@@ -4,7 +4,7 @@ import { AggregateCreateNodesError, type CreateNodes, DependencyType, getOutputs
 import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile } from '@nx/devkit/internal';
 import { aggregated, anchored, caching, inferring, inside, joined, linking, manifested, type Verbs, within } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Effect, FileSystem, Function, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import which from 'which';
 import { Declared, Described, ENTITLEMENTS, INFO, MANIFEST, PACKAGED, type Package, packageEdges, packageParts, Shipped, sources, swift } from '#/swift-package';
@@ -45,7 +45,7 @@ const analyze = Effect.fnUntraced(function* (
     workspaceRoot: string,
     options: Options,
     { files, manifests, containers }: Record<'files' | 'manifests' | 'containers', readonly string[]>,
-    native: Option.Option<{ readonly developer: Option.Option<string>; readonly compiled: Result.Result<string, string>; readonly xcconfig: Option.Option<string> }>,
+    native: Option.Option<{ readonly developer: Option.Option<string>; readonly compiled: Result.Result<string, Error>; readonly xcconfig: Option.Option<string> }>,
 ) {
     const fs = yield* FileSystem.FileSystem;
     const paths = new Set(files);
@@ -88,13 +88,12 @@ const analyze = Effect.fnUntraced(function* (
             Effect.partition(manifests, (file) => Effect.mapError(listed(file), (error): [string, Error] => [file, error]), { concurrency: 'unbounded' }),
             Effect.transposeOption(
                 Option.map(native, ({ developer, compiled }) =>
-                    Effect.fromOption(developer).pipe(
-                        Effect.flatMap((path) => fs.stat(join(path, 'usr', 'bin', 'xcodebuild'))),
-                        Effect.mapError(() => 'xcodebuild is absent on this host'),
+                    Option.match(developer, { onNone: () => Effect.succeed(false), onSome: (path) => fs.exists(join(path, 'usr', 'bin', 'xcodebuild')) }).pipe(
+                        Effect.filterOrFail(Function.identity, () => new Cause.NoSuchElementError('xcodebuild is absent on this host')),
                         Effect.andThen(Effect.fromResult(compiled)),
                         Effect.flatMap((at) => spawned([at, 'analyze', ...containers], { cwd: workspaceRoot })),
                         Effect.flatMap(Schema.decodeEffect(Analyzed)),
-                        Effect.catchTag('SchemaError', ({ message }) => Effect.fail(`the ${CORE} core reports in a form this plugin does not read, ${BUILDER} rebuilds it: ${message}`)),
+                        Effect.catchTag('SchemaError', ({ message }) => new Cause.NoSuchElementError(`the ${CORE} core reports in a form this plugin does not read, ${BUILDER} rebuilds it: ${message}`)),
                         Effect.result,
                     ),
                 ),
@@ -105,7 +104,7 @@ const analyze = Effect.fnUntraced(function* (
     const [packages, unreadable] = Option.isSome(info) ? ([readable, failed] as const) : ([[], []] as const);
     const described = new Map(packages.map((swiftPackage) => [resolve(workspaceRoot, swiftPackage.root), swiftPackage] as const));
     const local = (at: string) => Option.fromUndefinedOr(described.get(resolve(workspaceRoot, at)));
-    const [reasons, errors] = Array.partition(Option.toArray(Option.flatMap(analysis, Result.getFailure)), (failure) => (Predicate.isString(failure) ? Result.succeed(failure) : Result.fail(failure)));
+    const [reasons, errors] = Array.partition(Option.toArray(Option.flatMap(analysis, Result.getFailure)), (failure) => (Cause.isNoSuchElementError(failure) ? Result.succeed(failure.message) : Result.fail(failure)));
     const analyzed = Option.getOrElse(Option.flatMap(analysis, Result.getSuccess), () => Analyzed.make({ containers: [], failures: {} }));
     const workspaces = analyzed.containers.filter((container) => extname(container.path) === '.xcworkspace');
     const built = (at: string) => {
@@ -208,7 +207,7 @@ const createNodes: CreateNodes = [
                 Effect.when(
                     Effect.all(
                         {
-                            compiled: Effect.result(Effect.mapError(analyzer, ({ message }) => message)),
+                            compiled: Effect.result(analyzer),
                             xcconfig: Config.option(Config.String('XCODE_XCCONFIG_FILE')),
                         },
                         { concurrency: 'unbounded' },

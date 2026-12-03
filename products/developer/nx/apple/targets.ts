@@ -41,9 +41,9 @@ class Options extends Schema.Opaque<Options>()(Schema.Struct({ outputPath: Schem
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const analyzer = Effect.try({ try: () => fileURLToPath(import.meta.resolve(`${CORE}/nx-apple-analyzer`)), catch: (cause) => new Cause.UnknownError(cause, `${PLUGIN} resolves no ${CORE} core on this host`) }).pipe(
+const analyzer = Effect.try({ try: () => fileURLToPath(import.meta.resolve(`${CORE}/nx-apple-analyzer`)), catch: () => new Cause.NoSuchElementError(`${PLUGIN} resolves no ${CORE} core on this host`) }).pipe(
     Effect.tap((binary) => FileSystem.FileSystem.use((fs) => fs.access(binary))),
-    Effect.catchReason('PlatformError', 'NotFound', (cause) => new Cause.UnknownError(cause, `the ${CORE} core is absent, ${BUILDER} builds it`)),
+    Effect.catchReason('PlatformError', 'NotFound', () => new Cause.NoSuchElementError(`the ${CORE} core is absent, ${BUILDER} builds it`)),
 );
 
 const templated = (at: string) => (!isAbsolute(at) && inside('.')(at) ? [join('{workspaceRoot}', at)] : []);
