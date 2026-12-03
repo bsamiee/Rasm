@@ -10,8 +10,8 @@ import { read } from '#/config';
 
 const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mts,cts}', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
     const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({
-        modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')],
-        extra: ({ env: { files: held, prefixes } }, root) => Effect.succeed([...held.flatMap((file) => [file, ...Array.fromNullishOr(hashFile(join(root, file)))]), hashObject(Record.filter(process.env, (_, name) => name === 'NODE_ENV' || prefixes.some((prefix) => name.startsWith(prefix))))]),
+        modules: ['#/config', '#/worker'],
+        extra: ({ env: { files: held, prefixes } }) => Effect.succeed([...held.flatMap((file) => [file, ...Array.fromNullishOr(hashFile(join(workspace.workspaceRoot, file)))]), hashObject(Record.filter(process.env, (_, name) => name === 'NODE_ENV' || prefixes.some((prefix) => name.startsWith(prefix))))]),
     });
     return yield* workspace.forEach(
         files.filter((file) => workspace.holds(posix.dirname(file))),

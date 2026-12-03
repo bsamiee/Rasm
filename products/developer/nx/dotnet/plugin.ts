@@ -6,7 +6,7 @@ import { combineGlobPatterns, emitPluginWorkerLog, hashFile, isCI, type PackageJ
 import { globbed, within } from '@rasm/nx/files';
 import { infer } from '@rasm/nx/inference';
 import { line, spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Duration, Effect, FileSystem, Function, Graph, Option, type PlatformError, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Duration, Effect, FileSystem, Function, Graph, Option, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import which from 'which';
@@ -151,17 +151,17 @@ const { createNodes, createDependencies } = infer(import.meta.url, FILES, Schema
         Effect.flatMap((real) => Effect.map(fs.readDirectory(join(dirname(real), 'sdk')), (versions) => [real, ...versions.toSorted()])),
         Effect.orElseSucceed(Array.empty<string>),
     );
-    const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof analyze>>, PlatformError.PlatformError>({
-        modules: [import.meta.url, import.meta.resolve('#/targets')],
+    const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof analyze>>>({
+        modules: [import.meta.filename, '#/targets'],
         keep: ({ failures }) => failures.length === 0,
         extra: Effect.fnUntraced(function* ({ nodes, probed, variables }) {
             const [installed, present] = yield* Effect.all([sdks, Effect.forEach(probed, fs.exists, { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
             const read = Array.dedupe([ANALYZER, ...nodes.flatMap(({ restored, external: outside }) => [...restored, ...outside])]);
             const set = Record.fromEntries(Object.entries(env).map(([name, value]) => [name.toLowerCase(), value] as const));
-            return [...installed, ...read.flatMap((at) => [at, ...Array.fromNullishOr(hashFile(resolve(workspaceRoot, at)))]), ...Array.zipWith(probed, present, (at, exists) => `${at} ${exists}`), ...variables.map((name) => `${name}=${set[name.toLowerCase()] ?? ''}`)];
+            return [...files, ...installed, ...read.flatMap((at) => [at, ...Array.fromNullishOr(hashFile(resolve(workspaceRoot, at)))]), ...Array.zipWith(probed, present, (at, exists) => `${at} ${exists}`), ...variables.map((name) => `${name}=${set[name.toLowerCase()] ?? ''}`)];
         }),
     });
-    const reports = yield* Effect.forEach(Option.toArray(host), () => pass.recall(hashArray([...files]), analyze(workspaceRoot, files)));
+    const reports = yield* Effect.forEach(Option.toArray(host), () => pass.recall('msbuild', analyze(workspaceRoot, files)));
     const nodes = reports.flatMap(Struct.get('nodes'));
     workspace.failures.push(...reports.flatMap(Struct.get('failures')).map(({ file, message }): [string, Error] => [file, new Cause.UnknownError(file, message)]));
     yield* workspace.link(({ projects }) => relate(nodes, projects));

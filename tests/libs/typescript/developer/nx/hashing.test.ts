@@ -40,7 +40,7 @@ const executing = (executor: string) => stating({ 'check--runner': { executor, i
 
 const reading = (sources: readonly string[], modules: readonly string[]) =>
     infer(import.meta.url, 'tool.lock', Schema.Struct({}), function* (files, _, { workspaceRoot, caching }) {
-        const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: string }>({ modules: modules.map((at) => pathToFileURL(join(workspaceRoot, at)).href) });
+        const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: string }>({ modules: modules.map((at) => join(workspaceRoot, at)) });
         const { read } = yield* pass.recall(
             'tool.lock',
             Effect.sync(() => ({ sources, read: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') })),

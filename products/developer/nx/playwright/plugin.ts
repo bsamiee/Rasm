@@ -12,8 +12,8 @@ import { read } from '#/config';
 
 const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,cjs,mts,cts}', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
     const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({
-        modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')],
-        extra: ({ environment, scanned }, root) => globbed(root, scanned).pipe(Effect.map(Array.prepend(hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))))),
+        modules: ['#/config', '#/worker'],
+        extra: ({ environment, scanned }) => globbed(workspace.workspaceRoot, scanned).pipe(Effect.map(Array.prepend(hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))))),
     });
     const configs = files.filter((file) => workspace.holds(posix.dirname(file)));
     return yield* workspace.forEach(

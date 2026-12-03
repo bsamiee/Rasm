@@ -42,7 +42,7 @@ const { createNodes } = infer(import.meta.url, `**/${LOCK}`, Options, function* 
     const found = yield* Effect.forEach(Array.fromNullishOr(yield* Effect.promise(() => which('uv', { nothrow: true }))), (at) => fs.realPath(at));
     const stats = yield* Effect.forEach(found, (at) => fs.stat(at));
     const binary = [...found, ...stats.flatMap(({ size, mtime }) => [`${size}`, ...Option.toArray(mtime).map(globalThis.String)])];
-    const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({ modules: [import.meta.url, import.meta.resolve('#/workspace'), import.meta.resolve('#/targets')], extra: () => Effect.succeed(binary) });
+    const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({ modules: [import.meta.filename, '#/workspace', '#/targets'], extra: () => Effect.succeed(binary) });
     const models = yield* workspace.forEach(locks, (lock) => pass.recall(lock, read(workspace.workspaceRoot, lock)));
     const members = models.flatMap(([, model]) => model.members);
     const patterns = Array.dedupe(members.flatMap(({ checks }) => checks.flatMap((check) => check.patterns)));

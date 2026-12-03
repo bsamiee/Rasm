@@ -3,7 +3,7 @@ import process from 'node:process';
 import { type CreateNodesResultArray, DependencyType, getOutputsForTargetAndConfiguration, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
 import { combineGlobPatterns, emitPluginWorkerLog, hashFile } from '@nx/devkit/internal';
 import { globbed, inside, within } from '@rasm/nx/files';
-import { caching, infer } from '@rasm/nx/inference';
+import { infer } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, FileSystem, Function, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
@@ -55,7 +55,7 @@ const assemble = Effect.fnUntraced(function* (
     { workspaceRoot, failures, link }: Parameters<Parameters<typeof infer>[3]>[2],
     options: Options,
     { files, manifests, containers }: Record<'files' | 'manifests' | 'containers', readonly string[]>,
-    printed: ReadonlyMap<string, Result.Result<Printed, Error>>,
+    printed: Readonly<Record<string, Result.Result<Printed, Error>>>,
     analysis: Option.Option<Result.Result<Analyzed, Error>>,
     xcconfig: Option.Option<string>,
 ) {
@@ -85,7 +85,7 @@ const assemble = Effect.fnUntraced(function* (
         return { file, root, manifest, declared, bins: read.bins, shipped, plists, entitled } satisfies Package;
     });
     const [packages, failed] = yield* Effect.partition(
-        [...printed],
+        Record.toEntries(printed),
         ([file, read]) =>
             Effect.mapError(
                 Effect.flatMap(Effect.fromResult(read), (held) => decoded(file, held)),
@@ -197,10 +197,10 @@ const { createNodes, createDependencies } = infer(import.meta.url, FILES, Option
     );
     const toolchains = yield* Config.option(Config.String('TOOLCHAINS'));
     const [packaging, reporting] = yield* Effect.all([
-        caching<Printed>({ name: 'apple-packages.hash', modules: [import.meta.url, import.meta.resolve('#/swift-package')], extra: () => Effect.succeed([...Option.toArray(developer), ...Array.fromNullishOr(driver), ...Option.toArray(toolchains)]) }),
-        caching<{ readonly sources: readonly string[]; readonly installed: readonly string[]; readonly report: Analyzed }>({
-            name: 'apple-containers.hash',
-            modules: [import.meta.url, import.meta.resolve('#/xcode-project')],
+        workspace.caching<Printed>({ name: 'packages', modules: [import.meta.filename, '#/swift-package'], extra: () => Effect.succeed([...Option.toArray(developer), ...Array.fromNullishOr(driver), ...Option.toArray(toolchains)]) }),
+        workspace.caching<{ readonly sources: readonly string[]; readonly installed: readonly string[]; readonly report: Analyzed }>({
+            name: 'containers',
+            modules: [import.meta.filename, '#/xcode-project'],
             extra: () => Effect.succeed(manifests),
             keep: ({ report }) => Record.isEmptyRecord(report.failures),
         }),
@@ -230,7 +230,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, FILES, Option
     const printed = yield* packaging.recallAll(manifests, (missed) =>
         Effect.map(
             Effect.forEach(missed, (file) => Effect.result(Effect.andThen(probed, read(file))), { concurrency: 'unbounded' }),
-            (results) => new Map(Array.zip(missed, results)),
+            (results) => Record.fromEntries(Array.zip(missed, results)),
         ),
     );
     const reported = (at: string) =>

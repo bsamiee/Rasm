@@ -1,5 +1,5 @@
 import { join, posix, relative, resolve } from 'node:path';
-import { type CreateNodesResultArray, detectPackageManager, hashArray, normalizePath } from '@nx/devkit';
+import { type CreateNodesResultArray, detectPackageManager, normalizePath } from '@nx/devkit';
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
 import { within } from '@rasm/nx/files';
 import { infer } from '@rasm/nx/inference';
@@ -92,7 +92,7 @@ const { createNodes } = infer(import.meta.url, `**/${MANIFEST}`, Options, functi
         ({ root, targets }): CreateNodesResultArray[number] => [MANIFEST, { projects: { [root]: { name: ENGINE, metadata: { technologies: [ENGINE] }, targets } } }],
     );
     const sources = files.filter((file) => holds(posix.dirname(file)));
-    const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: readonly { readonly file: string; readonly tagged: boolean; readonly images: Readonly<Record<string, string>> }[] }>({ modules: [import.meta.url] });
+    const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: readonly { readonly file: string; readonly tagged: boolean; readonly images: Readonly<Record<string, string>> }[] }>({ modules: [import.meta.filename], extra: () => Effect.succeed(sources) });
     const reading = Effect.forEach(
         sources,
         Effect.fnUntraced(function* (file) {
@@ -106,7 +106,7 @@ const { createNodes } = infer(import.meta.url, `**/${MANIFEST}`, Options, functi
         }),
         { concurrency: 'unbounded' },
     );
-    const { read } = yield* pass.recall(hashArray(sources), reading.pipe(Effect.map((held) => ({ sources: [getLockFileName(detectPackageManager(workspaceRoot)), ...sources], read: held }))));
+    const { read } = yield* pass.recall(MANIFEST, reading.pipe(Effect.map((held) => ({ sources: [getLockFileName(detectPackageManager(workspaceRoot)), ...sources], read: held }))));
     return [
         ...Option.toArray(engine),
         ...read.filter(({ tagged }) => tagged).map(({ file }): CreateNodesResultArray[number] => [file, { projects: { [posix.dirname(file)]: { tags: ['host:docker'] } } }]),

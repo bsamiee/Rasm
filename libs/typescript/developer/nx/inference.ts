@@ -1,8 +1,6 @@
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { createRequire, findPackageJSON } from 'node:module';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
-import { cwd } from 'node:process';
-import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import type { NodeServices } from '@effect/platform-node/NodeServices';
 import {
@@ -38,7 +36,7 @@ import {
     readModulePackageJson,
 } from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache } from '@nx/js/internal';
-import { Array, Cause, Clock, Context, Effect, Equal, FileSystem, Function, flow, identity, MutableRef, Option, Predicate, Record, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Effect, FileSystem, Function, identity, MutableRef, Option, Predicate, Record, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
 import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
 import { findImports } from 'nx/src/native';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
@@ -67,7 +65,6 @@ const Answered = Schema.Struct({ reply: Schema.Unknown, loaded: Schema.Array(Sch
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Root = Context.Reference<string>('@rasm/nx/Root', { defaultValue: cwd });
 const evaluated = Effect.runSync(Clock.currentTimeMillis);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -84,79 +81,6 @@ const resolveImports = (workspaceRoot: string, files: readonly string[], seen: R
     const rest = Array.isReadonlyArrayNonEmpty(next) ? resolveImports(workspaceRoot, next, seen.union(new Set(next))) : [];
     return [...files, ...packages.filter(held).map((folder) => join(folder, '**/*')), ...rest];
 };
-
-const caching = Effect.fnUntraced(function* <C extends { readonly sources: readonly string[]; readonly installed?: readonly string[] }, X = never>({
-    name,
-    modules,
-    options,
-    extra = () => Effect.succeed([]),
-    keep = ({ sources, installed = [] }) => sources.length + installed.length > 0,
-}: {
-    readonly name: string;
-    readonly modules: readonly string[];
-    readonly options?: unknown;
-    readonly extra?: (entry: C, root: string) => Effect.Effect<readonly string[], X>;
-    readonly keep?: (entry: C) => boolean;
-}) {
-    const root = yield* Root;
-    const files = [import.meta.filename, ...modules.map((module) => fileURLToPath(module))];
-    const digest = hashArray([...files.flatMap((file) => Array.fromNullishOr(hashFile(file))), hashObject({ options })]);
-    const current = yield* Effect.sync(() => files.every((file) => statSync(file).mtimeMs <= evaluated));
-    const [stored, environment] = [MutableRef.make(false), getDaemonClientEnvGeneration()];
-    const cache = yield* Effect.acquireRelease(
-        Effect.sync(() => new PluginCache<readonly (C & { readonly stamp: string })[]>(join(workspaceDataDirectoryForWorkspace(root), name))),
-        (opened) => Effect.sync(() => opened.writeToDisk()).pipe(Effect.when(Effect.sync(() => MutableRef.get(stored) && getDaemonClientEnvGeneration() === environment))),
-    );
-    const slot = (key: string) => hashArray([root, digest, key]);
-    const cached = (key: string) => (current ? (cache.get(slot(key)) ?? []) : []);
-    const sourced = (entries: readonly C[]) =>
-        Array.match(
-            entries.filter(({ sources }) => Array.isReadonlyArrayNonEmpty(sources)),
-            {
-                onEmpty: () => Effect.succeed(new Map<C, string>()),
-                onNonEmpty: (held) =>
-                    Effect.map(
-                        Effect.promise(() =>
-                            hashMultiGlobWithWorkspaceContext(
-                                root,
-                                held.map(({ sources }) => [...sources]),
-                            ),
-                        ),
-                        (hashes) => new Map(Array.zip(held, hashes)),
-                    ),
-            },
-        );
-    const stamp = (hashed: ReadonlyMap<C, string>) => (entry: C) => Effect.map(extra(entry, root), (more) => hashArray([hashed.get(entry) ?? hashArray([]), ...(entry.installed ?? []).flatMap((at) => [at, ...Array.fromNullishOr(hashFile(at))]), ...more]));
-    const held = (hashed: ReadonlyMap<C, string>) => (key: string) => Effect.findFirst(cached(key), (entry) => Effect.map(stamp(hashed)(entry), Equal.equals(entry.stamp)));
-    const store = (key: string) =>
-        Effect.fnUntraced(function* (read: C) {
-            const entry = { ...read, stamp: yield* Effect.flatMap(sourced([read]), (hashed) => stamp(hashed)(read)) };
-            yield* Effect.when(
-                Effect.sync(() => {
-                    cache.set(slot(key), [entry, ...Array.take(cache.get(slot(key)) ?? [], 1)]);
-                    MutableRef.set(stored, true);
-                }),
-                Effect.succeed(current && keep(read)),
-            );
-            return entry;
-        });
-    const sorted = ([key, entry]: readonly [string, Option.Option<C & { readonly stamp: string }>]) => Option.match(entry, { onNone: () => Result.fail(key), onSome: (hit) => Result.succeed([key, Result.succeed(hit)] as const) });
-    const renewed = <F>([key, result]: readonly [string, Result.Result<C, F>]): Effect.Effect<Result.Result<C & { readonly stamp: string }, F>, X> => Result.match(result, { onFailure: (failure) => Effect.succeed(Result.fail(failure)), onSuccess: flow(store(key), Effect.map(Result.succeed)) });
-    const recall = <E, R>(key: string, fresh: Effect.Effect<C, E, R>) =>
-        sourced(cached(key)).pipe(
-            Effect.flatMap((hashed) => held(hashed)(key)),
-            Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(fresh, store(key)) })),
-        );
-    const recallAll = Effect.fnUntraced(function* <F, E, R>(keys: readonly string[], fresh: (missed: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<ReadonlyMap<string, Result.Result<C, F>>, E, R>) {
-        const hashed = yield* sourced(keys.flatMap(cached));
-        const found = yield* Effect.forEach(keys, held(hashed), { concurrency: 'unbounded' });
-        const [kept, missed] = Array.partition(Array.zip(keys, found), sorted);
-        const read = yield* Array.match(missed, { onEmpty: () => Effect.succeed(new Map<string, Result.Result<C, F>>()), onNonEmpty: fresh });
-        const results = yield* Effect.forEach(read, renewed, { concurrency: 'unbounded' });
-        return new Map<string, Result.Result<C & { readonly stamp: string }, F>>([...kept, ...Array.zip([...read.keys()], results)]);
-    });
-    return { recall, recallAll };
-});
 
 const parsed = Effect.fnUntraced(function* (parse: Parse, workspaceRoot: string, files: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
@@ -184,7 +108,7 @@ const aggregates = (targets: Readonly<Record<string, TargetConfiguration>>): Rec
     );
 };
 
-const openWorkspace = (module: string, context: CreateNodesContext, name: string, options: unknown, linked: Map<string, (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]>) => {
+const openWorkspace = (module: string, context: CreateNodesContext, { name: owner }: PackageJson, options: unknown, linked: Map<string, (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]>) => {
     const { workspaceRoot } = context;
     const link = (edges: (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]) =>
         Effect.sync(() => {
@@ -200,7 +124,60 @@ const openWorkspace = (module: string, context: CreateNodesContext, name: string
         platform: PLATFORM,
         holds: (root: string) => existsSync(join(workspaceRoot, root, 'project.json')) || (member(posix.join(root, 'package.json')) && existsSync(join(workspaceRoot, root, 'package.json'))),
         input: (root: string) => ('production' in getNamedInputs(resolve(workspaceRoot, root), context) ? 'production' : 'default'),
-        caching: <C extends { readonly sources: readonly string[]; readonly installed?: readonly string[] }, X = never>(cache: Omit<Parameters<typeof caching<C, X>>[0], 'name' | 'options'>) => caching<C, X>({ ...cache, name, options }),
+        caching: Effect.fnUntraced(function* <C extends { readonly sources: readonly string[]; readonly installed?: readonly string[] }>({
+            name,
+            modules,
+            extra = () => Effect.succeed([]),
+            keep = ({ sources, installed = [] }) => sources.length + installed.length > 0,
+        }: {
+            readonly name?: string;
+            readonly modules: readonly string[];
+            readonly extra?: (entry: C) => Effect.Effect<readonly string[], Error, FileSystem.FileSystem>;
+            readonly keep?: (entry: C) => boolean;
+        }) {
+            const files = [import.meta.filename, createRequire(import.meta.url).resolve('#/worker'), ...modules.map((at) => createRequire(module).resolve(at))];
+            const code = hashArray([...files.flatMap((file) => Array.fromNullishOr(hashFile(file))), hashObject({ options, workspaceRoot })]);
+            const current = yield* Effect.sync(() => files.every((file) => statSync(file).mtimeMs <= evaluated));
+            const [stored, environment] = [MutableRef.make(false), getDaemonClientEnvGeneration()];
+            const cache = yield* Effect.acquireRelease(
+                Effect.sync(() => new PluginCache<readonly (C & { readonly code: string; readonly stamp: string })[]>(join(workspaceDataDirectoryForWorkspace(workspaceRoot), `${[posix.basename(owner), ...Array.fromNullishOr(name)].join('-')}.hash`))),
+                (opened) => Effect.sync(() => opened.writeToDisk()).pipe(Effect.when(Effect.sync(() => MutableRef.get(stored) && getDaemonClientEnvGeneration() === environment))),
+            );
+            const entries = (key: string) => (current ? (cache.get(key) ?? []).filter((entry) => entry.code === code) : []);
+            const hashSources = Effect.fnUntraced(function* (read: readonly C[]) {
+                const sourced = read.filter(({ sources }) => Array.isReadonlyArrayNonEmpty(sources));
+                const globs = sourced.map(({ sources }) => [...sources]);
+                return new Map(Array.zip(sourced, yield* Effect.promise(() => hashMultiGlobWithWorkspaceContext(workspaceRoot, globs))));
+            });
+            const stamp = (hashes: ReadonlyMap<C, string>) => (entry: C) => Effect.map(extra(entry), (more) => ({ ...entry, code, stamp: hashArray([hashes.get(entry) ?? hashArray([]), ...(entry.installed ?? []).flatMap((at) => [at, ...Array.fromNullishOr(hashFile(at))]), ...more]) }));
+            const find = Effect.fnUntraced(function* (keys: readonly string[]) {
+                const renew = stamp(yield* hashSources(keys.flatMap(entries)));
+                const matches = (entry: C & { readonly stamp: string }) => Effect.map(renew(entry), (renewed) => renewed.stamp === entry.stamp);
+                const found = yield* Effect.forEach(keys, (key) => Effect.findFirst(entries(key), matches), { concurrency: 'unbounded' });
+                return Record.getSomes(Record.fromEntries(Array.zip(keys, found)));
+            });
+            const store = Effect.fnUntraced(function* (read: Readonly<Record<string, C>>) {
+                const kept = Record.filter(read, (entry) => current && keep(entry));
+                const renewed = yield* Effect.all(Record.map(kept, stamp(yield* hashSources(Record.values(kept)))), { concurrency: 'unbounded' });
+                Record.toEntries(renewed).forEach(([key, entry]) => {
+                    cache.set(key, [entry, ...Array.take(cache.get(key) ?? [], 1)]);
+                    MutableRef.set(stored, true);
+                });
+            });
+            return {
+                recall: Effect.fnUntraced(function* <E, R>(key: string, fresh: Effect.Effect<C, E, R>) {
+                    const { [key]: found } = yield* find([key]);
+                    return found ?? (yield* Effect.tap(fresh, (entry) => store({ [key]: entry })));
+                }),
+                recallAll: Effect.fnUntraced(function* <F, E, R>(keys: readonly string[], fresh: (missed: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<Readonly<Record<string, Result.Result<C, F>>>, E, R>) {
+                    const found = yield* find(keys);
+                    const missed = Array.difference(keys, Record.keys(found));
+                    const read = Array.isReadonlyArrayNonEmpty(missed) ? yield* fresh(missed) : {};
+                    yield* store(Record.getSuccesses(read));
+                    return { ...Record.map(found, Result.succeed<C>), ...read };
+                }),
+            };
+        }),
         link,
         load: Effect.fnUntraced(function* <S extends Schema.Decoder<unknown>>(file: string, task: unknown, schema: S) {
             const { reply, loaded, imports } = yield* request(
@@ -311,9 +288,9 @@ const infer = <S extends Schema.Decoder<unknown>>(module: string, pattern: strin
                         { name: owner.name, executors: own },
                     ].flatMap(({ name, executors }) => Record.collect(executors, (executor, { description }) => [executor, { description, executor: `${name}:${executor}` }] as const)),
                 );
-                const workspace = openWorkspace(module, context, `${posix.basename(owner.name)}.hash`, settings, linked);
+                const workspace = openWorkspace(module, context, owner, settings, linked);
                 yield* workspace.link(Array.empty);
-                const inputs = yield* inferProjects(files, settings, workspace).pipe(Effect.provideService(Root, context.workspaceRoot));
+                const inputs = yield* inferProjects(files, settings, workspace);
                 const complete = completeProject(workspace, executorModules(workspace), owner, provided);
                 const results = inputs.map(([file, { projects = {}, ...result }]): CreateNodesResultArray[number] => [file, { ...result, projects: Record.map(projects, complete) }]);
                 return workspace.failures.length === 0 ? results : yield* Effect.fail(new AggregateCreateNodesError(workspace.failures, results));
@@ -335,4 +312,4 @@ const infer = <S extends Schema.Decoder<unknown>>(module: string, pattern: strin
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { aggregates, caching, hashable, infer, parsed, PLATFORM, required, Root, type Workspace };
+export { aggregates, hashable, infer, parsed, PLATFORM, required, type Workspace };

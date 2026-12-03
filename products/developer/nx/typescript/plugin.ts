@@ -6,7 +6,7 @@ import type { loadConfig } from '@cloudflare/config';
 import { DependencyType, detectPackageManager, normalizePath, type RawProjectGraphDependency, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getCatalogManager, getLockFileName, hashFile, isRelativePath } from '@nx/devkit/internal';
 import { based, globbed, inside, within } from '@rasm/nx/files';
-import { caching, hashable, infer } from '@rasm/nx/inference';
+import { hashable, infer } from '@rasm/nx/inference';
 import { line, spawned } from '@rasm/nx/runtime';
 import { imported } from '@rasm/nx/worker';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
@@ -174,7 +174,7 @@ const readPrograms = Effect.fnUntraced(function* (workspaceRoot: string, compile
         ignored: sources.filter((at) => !tracked.has(at)),
         installed: [...(manifests.get(manifest)?.linked ?? []).map(Struct.get('path')), ...extended.flatMap((spec) => Array.fromNullishOr(findManifest(spec, join(workspaceRoot, config))))],
     });
-    return new Map(programs.map(([config, program]) => [config, Result.map(program, (read) => completed(config, posix.join(posix.dirname(config), MANIFEST), read))] as const));
+    return Record.fromIterableWith(programs, ([config, program]) => [config, Result.map(program, (read) => completed(config, posix.join(posix.dirname(config), MANIFEST), read))]);
 }, Effect.scoped);
 
 const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: string, roots: readonly string[]) {
@@ -266,7 +266,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${CONFIG
     const edges = manifests.flatMap(([sourceFile, { linked }]) => linked.map(({ target }): RawProjectGraphDependency => ({ source: posix.dirname(sourceFile), target, type: DependencyType.static, sourceFile })));
     yield* workspace.link(() => edges);
     const compilations = yield* workspace.caching<Program>({
-        modules: [import.meta.url],
+        modules: [import.meta.filename],
         extra: Effect.fnUntraced(function* ({ included, ignored }: Program) {
             const listed = yield* globbed(workspaceRoot, included);
             return [...roots, ...listed, ...ignored.flatMap((at) => [at, ...Array.fromNullishOr(hashFile(join(workspaceRoot, at)))])];
@@ -274,7 +274,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${CONFIG
     });
     const configs = held.filter((file) => basename(file) === CONFIG);
     const recalled = yield* compilations.recallAll(configs, (missed) => readPrograms(workspaceRoot, compiler, roots, new Map(manifests), missed));
-    const read = yield* workspace.forEach(configs, (config) => Effect.flatMap(Effect.fromNullishOr(recalled.get(config)), Effect.fromResult));
+    const read = yield* workspace.forEach(configs, (config) => Effect.flatMap(Effect.fromNullishOr(recalled[config]), Effect.fromResult));
     const built = read.filter(([, { commands }]) => Array.isReadonlyArrayNonEmpty(commands));
     const oxlint = yield* Effect.transposeOption(
         Option.as(
@@ -374,7 +374,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${CONFIG
             return [file, { projects: { [root]: { tags, ...(manifest.version !== undefined && { release: {}, metadata: { technologies: ['npm'] }, targets }) } } }] as const;
         });
 
-    const pass = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[]; readonly inputs: readonly string[] }>({ name: 'typescript-tools.hash', modules: [import.meta.url] });
+    const pass = yield* workspace.caching<{ readonly sources: readonly string[]; readonly installed: readonly string[]; readonly inputs: readonly string[] }>({ name: 'tools', modules: [import.meta.filename] });
     const scanned = ['.jscpd.json', '.config/jscpd.json', '.config/.jscpd.json', ...manifests.filter(([file, { manifest }]) => file === MANIFEST && manifest.jscpd !== undefined).map(([file]) => file)];
     const checks = yield* workspace.forEach(
         held.filter((file) => file === MANIFEST),

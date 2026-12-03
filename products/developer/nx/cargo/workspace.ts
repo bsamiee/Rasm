@@ -1,9 +1,9 @@
 import { basename, join, posix, relative, resolve } from 'node:path';
 import { arch, platform } from 'node:process';
-import { hashArray, normalizePath, type TargetConfiguration } from '@nx/devkit';
+import { normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, hashObject } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
-import { caching, Root, type Workspace } from '@rasm/nx/inference';
+import type { Workspace } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, Equal, FileSystem, Graph, Option, Predicate, Record, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
@@ -27,42 +27,42 @@ const CONFIGS = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const WorkspacePath = Schema.String.pipe(Schema.decode({ decode: SchemaGetter.transformEffect((at) => Root.useSync((root) => normalizePath(relative(root, at)) || '.')), encode: SchemaGetter.forbiddenEncoding }));
-const Metadata = Schema.fromJsonString(
-    Schema.Struct({
-        packages: Schema.Array(
-            Schema.Struct({
-                name: Schema.String,
-                version: Schema.String,
-                manifest_path: WorkspacePath,
-                readme: Schema.NullOr(Schema.String),
-                publish: Schema.String.pipe(Schema.Array, Schema.NullOr),
-                dependencies: Schema.Array(Schema.Struct({ path: Schema.optionalKey(WorkspacePath) })),
-                targets: Schema.Array(Schema.Struct({ kind: Schema.Array(Schema.String), crate_types: Schema.Array(Schema.String), name: Schema.String, src_path: WorkspacePath, test: Schema.Boolean, doctest: Schema.Boolean })),
-                metadata: Schema.NullOr(
-                    Schema.Struct({
-                        'cargo-shear': Schema.optionalKey(Schema.Unknown),
-                        nx: Schema.optionalKey(
-                            Schema.Struct({
-                                implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-                                tags: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-                                targets: Schema.optionalKey(
-                                    Schema.Record(
-                                        Schema.String,
-                                        Schema.declare((row: unknown): row is TargetConfiguration => Predicate.isObject(row)),
+const Metadata = <S extends Schema.Decoder<string>>(WorkspacePath: S) =>
+    Schema.fromJsonString(
+        Schema.Struct({
+            packages: Schema.Array(
+                Schema.Struct({
+                    name: Schema.String,
+                    version: Schema.String,
+                    manifest_path: WorkspacePath,
+                    readme: Schema.NullOr(Schema.String),
+                    publish: Schema.String.pipe(Schema.Array, Schema.NullOr),
+                    dependencies: Schema.Array(Schema.Struct({ path: Schema.optionalKey(WorkspacePath) })),
+                    targets: Schema.Array(Schema.Struct({ kind: Schema.Array(Schema.String), crate_types: Schema.Array(Schema.String), name: Schema.String, src_path: WorkspacePath, test: Schema.Boolean, doctest: Schema.Boolean })),
+                    metadata: Schema.NullOr(
+                        Schema.Struct({
+                            'cargo-shear': Schema.optionalKey(Schema.Unknown),
+                            nx: Schema.optionalKey(
+                                Schema.Struct({
+                                    implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+                                    tags: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+                                    targets: Schema.optionalKey(
+                                        Schema.Record(
+                                            Schema.String,
+                                            Schema.declare((row: unknown): row is TargetConfiguration => Predicate.isObject(row)),
+                                        ),
                                     ),
-                                ),
-                            }),
-                        ),
-                    }),
-                ),
-            }),
-        ),
-        workspace_root: WorkspacePath,
-        target_directory: WorkspacePath,
-        metadata: Schema.NullOr(Schema.Struct({ 'cargo-shear': Schema.optionalKey(Schema.Unknown), dylint: Schema.optionalKey(Schema.Struct({ libraries: Schema.Array(Schema.Struct({ path: Schema.optionalKey(Schema.String) })) })) })),
-    }),
-);
+                                }),
+                            ),
+                        }),
+                    ),
+                }),
+            ),
+            workspace_root: WorkspacePath,
+            target_directory: WorkspacePath,
+            metadata: Schema.NullOr(Schema.Struct({ 'cargo-shear': Schema.optionalKey(Schema.Unknown), dylint: Schema.optionalKey(Schema.Struct({ libraries: Schema.Array(Schema.Struct({ path: Schema.optionalKey(Schema.String) })) })) })),
+        }),
+    );
 const Dependencies = Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ version: Schema.optionalKey(Schema.String), workspace: Schema.optionalKey(Schema.Boolean), path: Schema.optionalKey(Schema.String) })])));
 const Platform = Schema.Struct({ dependencies: Dependencies, 'dev-dependencies': Dependencies, 'build-dependencies': Dependencies });
 const Manifest = Platform.mapFields(
@@ -90,7 +90,9 @@ const Environment = Config.all(
 
 const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, manifest: string, files: ReadonlySet<string>) {
     const fs = yield* FileSystem.FileSystem;
-    const { packages, metadata, target_directory, workspace_root: root } = yield* Effect.flatMap(spawned(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: join(workspaceRoot, posix.dirname(manifest)) }), Schema.decodeEffect(Metadata));
+    const local = (at: string) => normalizePath(relative(workspaceRoot, at)) || '.';
+    const Local = Schema.String.pipe(Schema.decode({ decode: SchemaGetter.transform(local), encode: SchemaGetter.forbiddenEncoding }));
+    const { packages, metadata, target_directory, workspace_root: root } = yield* Effect.flatMap(spawned(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: join(workspaceRoot, posix.dirname(manifest)) }), Schema.decodeEffect(Metadata(Local)));
     const cwd = join(workspaceRoot, root);
     const nearest = (names: readonly string[], folder = root) => Array.cartesianWith(ancestorDirectories(posix.join(folder, MANIFEST)), names, posix.join).filter((file) => files.has(file));
     const decoded = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
@@ -116,7 +118,7 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, manife
     const lock = stated(environment.lock, ({ resolver }) => resolver?.['lockfile-path']).pipe(
         Option.map(({ value, from }) => resolve(from, value)),
         Option.getOrElse(() => join(cwd, 'Cargo.lock')),
-        (at) => normalizePath(relative(workspaceRoot, at)),
+        local,
     );
     const triples = Option.match(
         stated<string | readonly string[]>(environment.target, ({ build }) => build?.target),
@@ -129,7 +131,7 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, manife
     const merged = (option: 'force' | 'relative') => Array.findFirst(rows, (row) => Option.fromUndefinedOr(row[option])).pipe(Option.contains(true));
     const layered = Array.findFirst(rows, ({ value, from }) => Option.map(Option.fromUndefinedOr(value), (at) => resolve(merged('relative') ? from : cwd, at)));
     const inherited = Option.map(environment.clippy, (at) => resolve(cwd, at));
-    const clippy = Array.getSomes(merged('force') ? [layered, inherited] : [inherited, layered]).map((at) => normalizePath(relative(workspaceRoot, at)) || '.');
+    const clippy = Array.getSomes(merged('force') ? [layered, inherited] : [inherited, layered]).map(local);
     const uplifts = ({ kind, crate_types }: (typeof packages)[number]['targets'][number]) => Equal.equals(kind, crate_types);
     const crates = packages.map((crate) => ({ ...crate, root: posix.dirname(crate.manifest_path), versioned: crate.version !== '0.0.0' || crate.publish === null, registry: crate.publish !== null && Predicate.isTupleOf(crate.publish, 1) ? { registry: crate.publish[0] } : {} }));
     const roots = crates.map(Struct.get('root'));
@@ -200,12 +202,19 @@ const readWorkspaces = Effect.fnUntraced(function* (manifests: readonly string[]
     const configured = Record.values(CONFIGS).flatMap((names) => names.map((file) => `**/${file}`));
     const environment = yield* Environment;
     const cache = yield* workspace.caching<{ readonly sources: readonly string[]; readonly workspaces: readonly CargoWorkspace[] }>({
-        modules: [import.meta.url],
-        extra: () => Effect.map(globbed(workspaceRoot, Array.cartesianWith(manifests.map(posix.dirname), ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'], posix.join)), (laid) => [...laid, hashObject(Record.getSomes(environment)), platform, arch]),
+        modules: [import.meta.filename],
+        extra: () =>
+            Effect.map(globbed(workspaceRoot, Array.cartesianWith(manifests.map(posix.dirname), ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'], posix.join)), (laid) => [
+                ...manifests,
+                ...laid,
+                hashObject(Record.getSomes(environment)),
+                platform,
+                arch,
+            ]),
         keep: () => failures.length === 0,
     });
     const { workspaces } = yield* cache.recall(
-        hashArray([...manifests]),
+        MANIFEST,
         Effect.gen(function* () {
             const files = new Set([...manifests, ...(yield* globbed(workspaceRoot, configured))]);
             const sorted = manifests.toSorted((left, right) => left.split('/').length - right.split('/').length || left.localeCompare(right));
@@ -227,16 +236,12 @@ const readWorkspaces = Effect.fnUntraced(function* (manifests: readonly string[]
         }),
     );
     const roots = new Map(workspaces.flatMap(({ members }) => members.map(({ root }) => [root, root] as const)));
-    const scan = yield* caching<{ readonly sources: readonly string[]; readonly panicking: readonly string[] }>({ name: 'cargo-cfg.hash', modules: [import.meta.url] });
-    const tested = Effect.flatMap(
+    const tested = yield* Effect.flatMap(
         globbed(workspaceRoot, ['**/*.rs']),
         Effect.filter((file) => Effect.map(fs.readFileString(join(workspaceRoot, file)), (text) => /\bpanic\s*=\s*"/u.test(text)), { concurrency: 'unbounded' }),
     );
-    const { panicking } = yield* scan.recall(
-        hashArray([...roots.keys()]),
-        Effect.map(tested, (files) => ({ sources: ['**/*.rs'], panicking: Array.dedupe(files.flatMap((file) => Array.fromNullishOr(findProjectForPath(file, roots)))) })),
-    );
-    return workspaces.map((held) => ({ ...held, members: held.members.map((crate) => ({ ...crate, strategies: panicking.includes(crate.root) ? crate.strategies : [] })) }));
+    const panicking = new Set(tested.map((file) => findProjectForPath(file, roots)));
+    return workspaces.map((held) => ({ ...held, members: held.members.map((crate) => ({ ...crate, strategies: panicking.has(crate.root) ? crate.strategies : [] })) }));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
