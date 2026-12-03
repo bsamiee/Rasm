@@ -42,13 +42,13 @@ export default createConformanceRule({
             const ignored = createAncestorAwareIgnoreChecker(createIgnoreChainResolver((path) => tree.read(path, 'utf-8'), ['.gitignore'], true));
             const nxJson = readNxJson(tree) ?? {};
             const nodes = Object.values(projectGraph.nodes);
-            const declared = nodes.flatMap((node) => Record.collect(node.data.targets ?? {}, (target, configuration) => ({ node, target, configuration })));
+            const declared = nodes.flatMap((node) => Record.collect(node.data.targets ?? {}, (target, configuration) => ({ node, target, configuration, id: createTaskId(node.name, target, undefined) })));
             const cached = declared.filter(({ configuration }) => configuration.cache === true);
-            const configured = cached.flatMap(({ node, target, configuration }) => Record.collect({ '': {}, ...configuration.configurations }, (named, options) => ({ node, target, configuration, label: createTaskId(node.name, target, named), options })));
-            const bases = configured.flatMap(({ node, target, label, options }) =>
+            const configured = cached.flatMap(({ node, target, configuration, id }) => Record.collect({ '': {}, ...configuration.configurations }, (named, options) => ({ node, target, configuration, id, label: createTaskId(node.name, target, named), options })));
+            const bases = configured.flatMap(({ node, target, id, label, options }) =>
                 getOutputsForTargetAndConfiguration({ project: node.name, target }, options, node)
                     .filter((output) => !output.startsWith('!'))
-                    .map((output) => ({ owner: `${node.name}:${target}`, project: node.name, label, base: posix.normalize(based(output)) })),
+                    .map((output) => ({ owner: id, project: node.name, label, base: posix.normalize(based(output)) })),
             );
             const writers = Array.groupBy(bases, Struct.get('base'));
             const removed = new Set(
@@ -67,16 +67,16 @@ export default createConformanceRule({
             const { externalReferences } = yield* Effect.promise(() => getNxWorkspaceFilesFromContext(root, Object.fromEntries(roots), false));
             const { allWorkspaceFiles, projectFiles } = yield* Effect.fromNullishOr(externalReferences);
             const plans = new HashPlanInspector(allWorkspaceFiles, projectFiles, root).inspectInputs(new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph)).getPlansReference(cacheable.map(Struct.get('id')), graph));
-            const inputs = Record.map(plans, ({ files, environment }) => ({ owners: new Set(files.map((file) => findProjectForPath(file, roots))), environment }));
-            const inspected = cacheable.flatMap((task) => Option.toArray(Record.get(inputs, task.id)).map((plan) => ({ task, ...plan })));
-            const hashed = inspected.reduce((all, { owners }) => all.union(owners), new Set<string | null>(cacheable.map(({ target }) => target.project)));
+            const inspected = yield* Effect.forEach(cacheable, (task) => Effect.map(Effect.fromNullishOr(plans[task.id]), ({ files, environment }) => ({ task, files, environment })));
+            const owners = new Map(new Set(inspected.flatMap(({ files }) => files)).values().map((file) => [file, findProjectForPath(file, roots)] as const));
+            const hashed = new Set<string | null>([...cacheable.map(({ target }) => target.project), ...owners.values()]);
             const packages = getWorkspacePackagesFromGraph(projectGraph);
             const texts = nodes
                 .filter(({ name }) => hashed.has(name))
                 .flatMap(({ name, data }) =>
                     [
                         ...strings(Struct.pick(data, ['tags', 'namedInputs']), name),
-                        ...Record.collect(data.targets ?? {}, (target, configuration) => strings({ ...Struct.pick(configuration, ['executor', 'outputs', 'options', 'configurations']), ...(configuration.cache === true && Struct.pick(configuration, ['inputs'])) }, `${name}:${target}`)).flat(),
+                        ...Record.collect(data.targets ?? {}, (target, configuration) => strings({ ...Struct.pick(configuration, ['executor', 'outputs', 'options', 'configurations']), ...(configuration.cache === true && Struct.pick(configuration, ['inputs'])) }, createTaskId(name, target, undefined))).flat(),
                     ].map(([at, text]) => ({ project: name, at, text })),
                 );
             const indexes = new Map(tasks.map(({ id }, index) => [id, index]));
@@ -100,28 +100,29 @@ export default createConformanceRule({
                         .filter((outer) => outer.owner !== inner.owner)
                         .map((outer) => ({ sourceProject: outer.project, message: `${outer.label} writes ${outer.base}, which holds ${inner.base} of ${inner.label}` })),
                 ),
-                ...cached
-                    .filter(({ node, target, configuration: { outputs = [] } }) => Array.isReadonlyArrayNonEmpty(outputs) && !removed.has(createTaskId(node.name, target, undefined)))
-                    .map(({ node, target }) => ({ sourceProject: node.name, message: `${node.name}:${target} is cached and declares outputs no ${EXECUTORS.clean} target of ${node.name} names in its targets, so no clean run removes them, name it in one` })),
-                ...inspected.flatMap(({ task, owners }) =>
+                ...Record.collect(Array.groupBy(bases.filter(({ owner }) => !removed.has(owner)), Struct.get('owner')), (owner, [{ project }]) => ({
+                    sourceProject: project,
+                    message: `${owner} is cached and declares outputs no ${EXECUTORS.clean} target of ${project} names in its targets, so no clean run removes them, name it in one`,
+                })),
+                ...inspected.flatMap(({ task, files }) =>
                     pipe(
                         getExecutorNameForTask(task, projectGraph),
                         parseExecutor,
                         ([provider]) => Option.fromUndefinedOr(packages.get(provider)),
-                        Option.filter(({ name }) => !owners.has(name)),
+                        Option.filter(({ name }) => !files.some((file) => owners.get(file) === name)),
                         Option.toArray,
                     ).map(({ name }) => ({ sourceProject: task.target.project, message: `${task.id} runs an executor of ${name} and hashes no file of ${name}, so its cached result outlives every change to that executor, name ${name} in the projects of one of its inputs` })),
                 ),
                 ...texts.filter(({ text }) => machine.test(text)).map(({ project, at, text }) => ({ sourceProject: project, message: `${at} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
                 ...bases.filter(({ base }) => outside(base)).map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base} outside the workspace, which no other runner holds, write it under an ignored folder inside` })),
-                ...cached.flatMap(({ node, target }) =>
+                ...cached.flatMap(({ node, target, id }) =>
                     resolveNxTokensInOptions(
                         getTargetInputs(nxJson, node, target).selfInputs.filter((fileset) => !fileset.startsWith('!')),
                         node.data,
-                        `${node.name}:${target}.inputs`,
+                        `${id}.inputs`,
                     )
                         .filter(outside)
-                        .map((fileset) => ({ sourceProject: node.name, message: `${node.name}:${target} hashes ${fileset} outside the workspace, which matches no file Nx hashes, move it inside` })),
+                        .map((fileset) => ({ sourceProject: node.name, message: `${id} hashes ${fileset} outside the workspace, which matches no file Nx hashes, move it inside` })),
                 ),
                 ...configured.flatMap(({ node, configuration, label, options }) =>
                     Option.toArray(Schema.decodeUnknownOption(Located)({ ...configuration.options, ...options }))
