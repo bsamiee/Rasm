@@ -73,12 +73,12 @@ Composite actions and the mise environments jobs load:
 - Workflows accept YAML anchors, and runner 2.338.2 rejects them in composite action manifests before any job step runs
 - Runners fail a job before its first step where a tracked symlink of the archive names an untracked file
 - Action `tools` replaces a restored mise with its newest release, as an older mise refuses a newer lock format
-- Mise caches hold one entry per platform keyed by its locks, saved by one row each, and rows loading `ci-llvm` install its tools over it
+- Mise caches hold one entry per platform keyed by its locks, saved by one row each, and rows loading `ci-llvm` or `ci-clangsharp` install their tools over it
 - Job containers install mise tools in the runner's tool cache, outside the checkout
 - Windows jobs keep mise tools in `<workspace drive>/mise`, as `cmd.exe` finds no command past 8191 `PATH` characters and `C:` writes slower
 - Action `tools` sets `RUSTUP_INIT_SKIP_PATH_CHECK`, as macOS runner images hold a Homebrew rustup that `rustup-init` reports as an installed Rust before mise installs its own
 - Action `tools` downloads Xcode's `MetalToolchain` component on macOS where the repository tracks a `.metal` file and Xcode lacks it
-- Hosted Linux rows load mise environment `ci-linux` with a second environment per row, and macOS, Windows, and Unreal jobs load `ci`, row `Windows` with `ci-llvm`
+- Hosted Linux rows load mise environment `ci-linux` with further environments per row, and macOS, Windows, and Unreal jobs load `ci`, row `Windows` with `ci-llvm`
 - Environment `ci` sets `enable_tools` to the tools its jobs' steps, Nx tasks, and graph creation run, and skips Playwright browsers
 - Environment `ci-linux` sets `disable_tools` to the tools no Linux job runs, as the full Linux set outgrows the free disk, and a new tool row joins Linux jobs by itself
 - Environment `ci-linux` skips the Blender and darkroom environments, as Nx Python targets sync their own environments through `uv run`
@@ -87,6 +87,8 @@ Composite actions and the mise environments jobs load:
 - Linux rows loading `ci-llvm` install a second LLVM row under that alias, as `disable_tools` of `ci-linux` names the base row alone
 - Second LLVM row takes its values from the base row and its version from `mise.lock`, so `mise lock --check` fails once their versions differ
 - Row `Windows` loads LLVM for the resource directory Rasm.Rhino's binding generation reads
+- Environment `ci-linux` limits the ClangSharp generator row to macOS and Windows, as a tool `disable_tools` names stays off in later environments
+- Row `Linux` loads `ci-clangsharp`, which restates that row by name at its `mise.lock` version, as binding builds hash `mise current` of the row
 - Environment `ci-no-uv` disables mise's uv dependency provider on rows whose tasks read no root Python environment
 - Environment `ci` states row `http:lldb`, the `lldb-dap` of LLVM's macOS archive, as a Mac with Nix takes an LLDB built with Python from it
 - Environments state a `[tools]` row only with a lock of their own file, as a locked install fails on a row its lock lacks

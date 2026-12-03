@@ -69,7 +69,7 @@ jobs:
                 include:
                     - name: Linux
                       runner: ubuntu-26.04
-                      mise: ci-linux,ci-llvm
+                      mise: ci-linux,ci-llvm,ci-clangsharp
                       targets: check,test,build
                       graph: true
                       hk: true
