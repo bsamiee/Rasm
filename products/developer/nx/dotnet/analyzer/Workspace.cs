@@ -239,8 +239,8 @@ internal static partial class Workspace {
                     Stem: FileName.Match(instance.GetPropertyValue("OpenApiGenerateDocumentsOptions")) is { Success: true } named ? named.Groups["name"].Value : instance.GetPropertyValue("MSBuildProjectName")))
                 .Filter(documents => !Under(documents.Directory, documents.Instance.ExpandString("$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(OutputPath)))")) && !instances.Exists(instance => Under(documents.Directory, Extensions(instance))))
                 .Bind(static documents => Seq(Path.Combine(documents.Directory, $"{documents.Stem}.json"), Path.Combine(documents.Directory, $"{documents.Stem}_*.json")))
+                .Filter(documents => Under(documents, root))
                 .Map(Placed)
-                .Filter(static documents => !documents.StartsWith("..", StringComparison.Ordinal))
                 .Distinct()
                 .Order(StringComparer.Ordinal)],
             Placed(held.Head.IfNone(outer).GetPropertyValue("PackageOutputPath")));
@@ -250,7 +250,7 @@ internal static partial class Workspace {
             where !Under(import, Extensions(instance))
             select import;
         Seq<string> bases = Seq("BaseOutputPath", "BaseIntermediateOutputPath").Map(name => outer.ExpandString($"$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $({name})))"));
-        Seq<string> inside = imports.Map(import => Relative(root, import)).Filter(static relative => !relative.StartsWith("..", StringComparison.Ordinal));
+        Seq<string> inside = imports.Filter(import => Under(import, root)).Map(import => Relative(root, import));
         Seq<string> catalogs = instances
             .Map(static instance => instance.GetPropertyValue("DirectoryPackagesPropsPath"))
             .Filter(static at => at.Length > 0)
@@ -264,9 +264,8 @@ internal static partial class Workspace {
         if (!defined.IsEmpty) return Error.New($"{string.Join("; ", defined)}, which no lock file records, so each property moves to Directory.Build.props and the central package file holds package rows alone");
         Seq<string> Held(Seq<string> files) =>
             files
-                .Filter(input => !Under(input, folder) && !bases.Exists(at => Under(input, at)) && !catalogs.Exists(at => at.Equals(input, StringComparison.OrdinalIgnoreCase)) && probing.FileExists(input))
-                .Map(input => Relative(root, input))
-                .Filter(static relative => !relative.StartsWith("..", StringComparison.Ordinal));
+                .Filter(input => Under(input, root) && !Under(input, folder) && !bases.Exists(at => Under(input, at)) && !catalogs.Exists(at => at.Equals(input, StringComparison.OrdinalIgnoreCase)) && probing.FileExists(input))
+                .Map(input => Relative(root, input));
         ImmutableArray<string> Stated(string type) => [.. instances.Bind(instance => toSeq(instance.GetItems(type))).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)];
         Seq<string> locks = instances.Map(LockFile).Distinct().Filter(probing.FileExists);
         Seq<string> hosted = instances.Bind(static instance => Seq(instance.GetPropertyValue("NuGetPackageRoot"), instance.GetPropertyValue("NetCoreRoot"))).Filter(static at => at.Length > 0).Distinct();
