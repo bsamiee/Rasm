@@ -1,0 +1,20 @@
+{
+    "name": { "message": "Varaq", "description": "Extension name in Chrome and the Chrome Web Store" },
+    "description": { "message": "Switches tabs in most recent order, with a preview of each, while you hold one shortcut", "description": "Extension summary in Chrome and the Chrome Web Store, at most 132 characters" },
+    "action": { "message": "Switch tabs", "description": "Toolbar button tooltip" },
+    "cycle_forward": { "message": "Next tab in recent order", "description": "Name of the forward shortcut on chrome://extensions/shortcuts" },
+    "cycle_backward": { "message": "Previous tab in recent order", "description": "Name of the backward shortcut on chrome://extensions/shortcuts" },
+    "switcher": { "message": "Tab switcher", "description": "Accessible name of the panel over a page" },
+    "cards": { "message": "Tabs, most recent first", "description": "Accessible name of the list of tabs" },
+    "query": { "message": "Filter tabs", "description": "Placeholder and accessible name of the field that filters tabs" },
+    "matches": { "message": "$SHOWN$ of $TOTAL$", "description": "Tabs the filter keeps out of every open tab, beside the field and announced", "placeholders": { "shown": { "content": "$1", "example": "2" }, "total": { "content": "$2", "example": "37" } } },
+    "none": { "message": "No tab matches", "description": "Panel text and announcement when the filter keeps no tab" },
+    "asleep": { "message": "Asleep", "description": "Accessible state of a tab Chrome discarded or froze" },
+    "pinned": { "message": "Pinned", "description": "Accessible name of the pin mark on a pinned tab" },
+    "audible": { "message": "Playing audio", "description": "Accessible name of the sound mark on a tab playing audio" },
+    "switch": { "message": "Switch", "description": "Label beside the key that switches to the selected tab" },
+    "next": { "message": "Next", "description": "Label beside the key that selects the next tab" },
+    "accent": { "message": "Ring and caret", "description": "Label of the color input for the selected tab ring and the text caret on the options page" },
+    "seed": { "message": "Panel", "description": "Label of the color input for the hue of the panel on the options page" },
+    "reset": { "message": "Reset colors", "description": "Label of the button restoring both colors on the options page" }
+}

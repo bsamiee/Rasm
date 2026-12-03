@@ -352,6 +352,9 @@
         },
         {
             "path": "./libs/typescript/web/overlay"
+        },
+        {
+            "path": "./products/apps/chrome/varaq"
         }
     ]
 }

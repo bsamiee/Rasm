@@ -1,0 +1,25 @@
+{
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "module": "preserve",
+        "types": ["chrome", "vite/client", "web"]
+    },
+    "include": ["**/*", "_locales/*/messages.json", "manifest.json", "package.json"],
+    "exclude": ["vite.config.ts"],
+    "nx": {
+        "sync": {
+            "ignoredDependencies": ["@rasm/vite"]
+        }
+    },
+    "references": [
+        {
+            "path": "../../../../libs/typescript/web/overlay"
+        },
+        {
+            "path": "../../../../libs/typescript/data/search"
+        },
+        {
+            "path": "../../../../libs/typescript/web/media/tsconfig.lib.json"
+        }
+    ]
+}
