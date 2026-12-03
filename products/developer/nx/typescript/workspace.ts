@@ -148,7 +148,7 @@ const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageM
             upgrade: {
                 [manager]: {
                     executor: EXECUTORS.upgrade,
-                    options: { catalogs: getCatalogManager(workspaceRoot)?.getCatalogDefinitionFilePaths() ?? [], supported },
+                    options: { supported },
                     inputs: [{ externalDependencies: [] }],
                     metadata: { description: `Moves every exact version of the catalogs and package manifests to the newest dist-tag head published since, then installs and deduplicates the lockfile with ${manager}`, help: { command: `${anchor.exec} nx run --help`, example: { options: { dryRun: true } } } },
                 },

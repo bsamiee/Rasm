@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { detectPackageManager } from '@nx/devkit';
+import { getCatalogManager } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/inference';
 import { Dry } from '@rasm/nx/release';
 import { dried, executor, spawned } from '@rasm/nx/runtime';
@@ -17,12 +18,7 @@ const SECTIONS = [['catalog'], ['catalogs', '*'], ['workspaces', 'catalog'], ['w
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Upgrade = Dry.mapFields(
-    Struct.assign({
-        catalogs: Schema.Array(Schema.String).annotate({ description: 'Workspace files holding catalogs beside the package manifests, relative to the workspace root', default: [] }),
-        supported: Supported,
-    }),
-).annotate({
+const Upgrade = Dry.mapFields(Struct.assign({ supported: Supported })).annotate({
     title: 'Upgrade',
     description:
         "Moves every exact version a catalog or a package manifest of the workspace pins, npm: aliases included, to the newest of the package's undeprecated dist-tag heads, or of the versions an installed package lists for a supported name, among those published at or after the pinned version, ranked by release, then stable before prerelease, then publish time, ranges staying as floors, then installs and deduplicates to move the lockfile, then removes the packages no installed project uses where the package manager registers the workspace with its store, as pnpm store prune does for a store outside the workspace",
@@ -119,7 +115,7 @@ const opened = Effect.fnUntraced(function* (root: string, file: string) {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Upgrade, function* ({ catalogs, supported, dryRun }, context) {
+const execute = executor(Upgrade, function* ({ supported, dryRun }, context) {
     const [fs, dry, bounds] = yield* Effect.all([
         FileSystem.FileSystem,
         dried(dryRun),
@@ -128,7 +124,7 @@ const execute = executor(Upgrade, function* ({ catalogs, supported, dryRun }, co
             { concurrency: 'unbounded' },
         ),
     ]);
-    const held = yield* Effect.filter(Array.dedupe([...catalogs, ...Object.values(context.projectsConfigurations.projects).map(({ root }) => join(root, MANIFEST))]), (at) => fs.exists(join(context.root, at)));
+    const held = yield* Effect.filter(Array.dedupe([...(getCatalogManager(context.root)?.getCatalogDefinitionFilePaths() ?? []), ...Object.values(context.projectsConfigurations.projects).map(({ root }) => join(root, MANIFEST))]), (at) => fs.exists(join(context.root, at)));
     const files = yield* Effect.forEach(held, (file) => opened(context.root, file));
     const grouped = Array.groupBy(files.flatMap(Struct.get('rows')), Struct.get('registry'));
     const [resolutions, failures] = yield* Effect.partition(Record.toEntries(grouped), ([registry, pins]) => resolved(registry, pins, bounds), { concurrency: 16 });
