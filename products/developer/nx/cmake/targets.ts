@@ -6,11 +6,12 @@ import { PLATFORM } from '@rasm/nx/inference';
 import { joinShellArgs } from '@rasm/nx/runtime';
 import { Array, Option, Record, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
-import type { Entry } from '#/workspace';
+import { type Entry, MANIFEST } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SOURCES = ['default', '^default'];
+const HOST = [{ env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }, PLATFORM];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,6 +56,11 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                       .filter(inside('.')),
         );
         const configuring = root === tree && configures.length > 0;
+        const configured = {
+            executor: 'configure',
+            parallelism: false,
+            inputs: [...Array.dedupe([...presets, ...configurations.flatMap(({ inputs, globs }) => [...inputs, ...globs])]).map(workspacePath), { input: 'lists', projects: Array.dedupe(configurations.flatMap(({ members }) => members.map(Struct.get('name')))) }, ...HOST],
+        };
         const linting = { executor: 'clang-tidy', configurations: Record.fromIterableWith(linted, ({ configuration }) => [configuration.name, { presets: [configuration.lint] }] as const), parallelism: false, inputs: SOURCES };
         const linters = { tree, presets: linted.map(({ configuration }) => configuration.lint) };
         const targets: Readonly<Record<string, TargetConfiguration>> = {
@@ -67,18 +73,15 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
             }),
             ...(configuring && {
                 'check--cmake': {
-                    executor: 'configure',
+                    ...configured,
                     options: { tree, presets: configures, graphed: true },
-                    parallelism: false,
-                    inputs: Array.dedupe([...presets, ...configurations.flatMap(({ inputs, globs }) => [...inputs, ...globs])]).map(workspacePath),
+                    cache: true,
                     metadata: { description: 'Configures the tree of each available configure preset at once with cmake --preset, and fails where one lists a project the graph of the run lacks, as the run selected none of its tasks', help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
                 },
                 'typegen--cmake': {
-                    executor: 'configure',
+                    ...configured,
                     options: { tree, presets: configures },
                     configurations: Record.fromIterableWith(planned, (plan) => [plan.name, { presets: [plan.configure] }] as const),
-                    parallelism: false,
-                    inputs: SOURCES,
                     metadata: {
                         description:
                             'Configures the tree of each available configure preset at once with cmake --preset, or of the one a configuration names, which installs the packages the preset states, writes the compile_commands.json clangd and clang-tidy read, and records the tree whose File API reply the graph reads',
@@ -157,7 +160,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
             tags: building.length + linted.length > 0 ? ['technology:cmake'] : [],
             metadata: { technologies: ['cmake'] },
             ...(released && { release: {} }),
-            namedInputs: { default: [...(getNamedInputs(resolve(context.workspaceRoot, root), context)['default'] ?? ['{projectRoot}/**/*']), ...files.map(workspacePath), { env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }, PLATFORM] },
+            namedInputs: { default: [...(getNamedInputs(resolve(context.workspaceRoot, root), context)['default'] ?? ['{projectRoot}/**/*']), ...files.map(workspacePath), ...HOST], lists: [posix.join('{projectRoot}', MANIFEST)] },
             targets,
         };
         return [root, Option.liftPredicate(project, () => rows.some(({ member }) => member.hasAbstractTargets) || !Record.isEmptyRecord(targets))] as const;
