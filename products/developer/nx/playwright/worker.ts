@@ -9,7 +9,6 @@ import { Array, Effect, Option, Predicate, Record, Schema, Struct } from 'effect
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ROUTED: ReadonlySet<string> = new Set(['html', 'blob', 'perfetto']);
 const REPORTS: Readonly<Record<string, string>> = { html: 'playwright-report', blob: 'blob-report', perfetto: 'test-results' };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -75,8 +74,9 @@ const read = Effect.fnUntraced(function* (entry: string, routed: boolean) {
     const found = yield* Effect.forEach(projects, (project) => Effect.promise(() => projectUtils.collectFilesForProject(project, walked)));
     const reports = config.reporter.map(([name, options]) => {
         const { outputFile, outputFolder, outputDir = outputFolder } = Option.getOrElse(Schema.decodeUnknownOption(Reported)(options), () => Reported.make({}));
-        const routes = routed && ROUTED.has(name);
-        const folder = Option.map(Option.firstSomeOf([Record.get(REPORTS, name), Option.fromUndefinedOr(outputDir)]), (fallback) => resolveReporterOutputPath(fallback, configDir, outputDir));
+        const preset = Record.get(REPORTS, name);
+        const routes = routed && Option.isSome(preset);
+        const folder = Option.map(Option.firstSomeOf([preset, Option.fromUndefinedOr(outputDir)]), (fallback) => resolveReporterOutputPath(fallback, configDir, outputDir));
         return { name, routes, written: Option.toArray(Option.firstSomeOf([Option.map(Option.fromUndefinedOr(outputFile), (at) => resolve(configDir, at)), routes ? Option.none() : folder])) };
     });
     return {
