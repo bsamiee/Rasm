@@ -1,7 +1,7 @@
-import { posix, relative, resolve } from 'node:path';
+import { join, posix, relative, resolve } from 'node:path';
 import process from 'node:process';
-import { type CreateNodesResultArray, normalizePath, type PostTasksExecution, type PreTasksExecution, type TargetConfiguration } from '@nx/devkit';
-import { emitPluginWorkerLog } from '@nx/devkit/internal';
+import { type CreateNodesResultArray, normalizePath, type PostTasksExecution, type PreTasksExecution, type ProjectConfiguration, readJsonFile, type TargetConfiguration } from '@nx/devkit';
+import { emitPluginWorkerLog, type PackageJson } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
 import { aggregates, infer } from '@rasm/nx/inference';
 import { line, run } from '@rasm/nx/runtime';
@@ -9,8 +9,6 @@ import { Config, Effect, Formatter, Option, Record, Schema } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 import { resetHandler } from 'nx/src/command-line/reset/reset';
 import { withRunManyOptions } from 'nx/src/command-line/yargs-utils/shared-options';
-import { createNodes as packageNodes } from 'nx/src/plugins/package-json';
-import { ProjectJsonProjectsPlugin } from 'nx/src/plugins/project-json/build-nodes/project-json';
 import { splitArgsIntoNxArgsAndOverrides } from 'nx/src/utils/command-line-utils';
 import yargs from 'yargs';
 
@@ -26,8 +24,8 @@ const Options = Schema.Struct({ remoteCacheTimeout: Schema.DurationFromString.pi
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, '**/{package,project}.json', Options, function* (files, settings, workspace) {
-    const { workspaceRoot } = workspace;
+const { createNodes } = infer(import.meta.url, '**/{package,project}.json', Options, function* (files, _, workspace) {
+    const { workspaceRoot, holds } = workspace;
     const manifestAt = yield* Config.String('PIXI_WORKSPACE_MANIFEST').pipe(
         Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST')),
         Config.withDefault('{pixi,pyproject}.toml'),
@@ -125,10 +123,10 @@ const { createNodes } = infer(import.meta.url, '**/{package,project}.json', Opti
             },
         }),
     };
-    const projectFiles = files.filter((file) => posix.basename(file) === 'project.json');
-    const overrides = yield* Effect.promise(() => Promise.all([packageNodes[1](files, settings, workspace), ProjectJsonProjectsPlugin.createNodes?.[1](projectFiles, settings, workspace) ?? []]));
+    const manifests = files.filter((file) => holds(posix.dirname(file)));
+    const overrides = yield* workspace.forEach(manifests, (file) => Effect.sync(() => readJsonFile<PackageJson & Pick<ProjectConfiguration, 'targets'>>(join(workspaceRoot, file))));
     return [
-        ...overrides.flat().map(([file, { projects = {} }]): CreateNodesResultArray[number] => [file, { projects: Record.map(projects, (project) => ({ targets: aggregates(project.targets ?? {}) })) }]),
+        ...overrides.map(([file, { scripts = {}, nx, targets: rows = nx?.targets ?? {} }]): CreateNodesResultArray[number] => [file, { projects: { [posix.dirname(file)]: { targets: aggregates({ ...rows, ...Record.map(scripts, (command, name) => ({ command, ...rows[name] })) }) } } }]),
         ...files.filter((file) => file === 'package.json' && found.length > 0).map((file): CreateNodesResultArray[number] => [file, { projects: { '.': { metadata: { technologies: ['mise'] }, targets } } }]),
     ];
 });
