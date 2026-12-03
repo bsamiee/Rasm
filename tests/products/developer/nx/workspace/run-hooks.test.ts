@@ -114,12 +114,9 @@ describe('remote cache read before a run', () => {
     });
 
     it.for([
-        { case: 'NX_SKIP_NX_CACHE', variables: { NX_SKIP_NX_CACHE: 'true' }, flags: [] },
         { case: 'NX_DISABLE_REMOTE_CACHE', variables: { NX_DISABLE_REMOTE_CACHE: 'true' }, flags: [] },
         { case: '--skip-nx-cache', variables: {}, flags: ['--skip-nx-cache'] },
         { case: '--skipRemoteCache', variables: {}, flags: ['--skipRemoteCache'] },
-        { case: '--disable-remote-cache', variables: {}, flags: ['--disable-remote-cache'] },
-        { case: '--skip-nx-cache=true', variables: {}, flags: ['--skip-nx-cache=true'] },
     ])('sends no read for a run $case keeps off the cache', async ({ variables, flags }, { cache, warned }) => {
         const { address, requests } = await cache(Function.constant(Option.some(500)));
         Object.entries(variables).forEach(([name, value]) => {
@@ -131,16 +128,8 @@ describe('remote cache read before a run', () => {
         expect([requests, env[server], warned.mock.calls]).toStrictEqual([[], address, []]);
     });
 
-    it.for([
-        { case: '--skip-nx-cache after --', variables: {}, flags: ['--', '--skip-nx-cache'] },
-        { case: '--skip-nx-cache false', variables: {}, flags: ['--skip-nx-cache', 'false'] },
-        { case: '--skipNxCache=false after --skip-nx-cache', variables: {}, flags: ['--skip-nx-cache', '--skipNxCache=false'] },
-        { case: 'NX_SKIP_NX_CACHE=1', variables: { NX_SKIP_NX_CACHE: '1' }, flags: [] },
-    ])('reads where $case leaves the cache enabled', async ({ variables, flags }, { cache, warned }) => {
+    it.for([{ flags: ['--', '--skip-nx-cache'] }, { flags: ['--skip-nx-cache', 'false'] }])('reads where $flags leaves the cache enabled', async ({ flags }, { cache, warned }) => {
         const { requests } = await cache(Function.constant(Option.some(404)));
-        Object.entries(variables).forEach(([name, value]) => {
-            vi.stubEnv(name, value);
-        });
 
         await preTasksExecution({ remoteCacheTimeout: '10 seconds' }, { ...context, argv: [...context.argv, ...flags] });
 

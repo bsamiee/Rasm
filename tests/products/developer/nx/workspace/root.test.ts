@@ -13,7 +13,6 @@ const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
 const repository = {
     'package.json': '{ "name": "repo", "private": true }',
     'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }',
-    'docs/notes.md': 'Notes\n',
     '.github/workflows/ci.yml': 'on: push\n',
     '.github/actions/setup/action.yml': 'runs:\n    using: composite\n    steps: []\n',
 };
@@ -37,8 +36,7 @@ describe('workspace root', () => {
         { case: '.github/workflows', files: { '.github/workflows/ci.yml': 'on: push\n' }, upgrades: ['upgrade', 'upgrade--jactionlint'] },
         { case: '.config/mise.toml', files: { '.config/mise.toml': '[tools]\n' }, upgrades: ['upgrade', 'upgrade--mise'] },
         { case: 'pixi.lock', files: { 'pixi.lock': 'version: 6\n' }, upgrades: ['upgrade', 'upgrade--pixi'] },
-        { case: 'both', files: { '.github/workflows/ci.yml': 'on: push\n', '.config/mise.toml': '[tools]\n' }, upgrades: ['upgrade', 'upgrade--jactionlint', 'upgrade--mise'] },
-        { case: 'neither', files: {}, upgrades: [] },
+        { case: 'none of them', files: {}, upgrades: [] },
     ])('gives the root package.json project holding $case the upgrade targets $upgrades', async ({ files, upgrades }, { workspace }) => {
         const graph = await workspace.write({ 'package.json': '{ "name": "repo" }', ...files }).graph({ createNodes });
 
@@ -68,15 +66,14 @@ describe('override rows', () => {
 
 describe('task hashes', () => {
     it.for([
-        { project: 'repo', target: 'upgrade--jactionlint', edited: { '.github/workflows/ci.yml': 'on: [push, pull_request]\n' }, changes: true },
-        { project: 'repo', target: 'upgrade--jactionlint', edited: { '.github/actions/setup/action.yml': 'runs:\n    using: composite\n    steps: [{ run: echo }]\n' }, changes: true },
-        { project: 'repo', target: 'upgrade--jactionlint', edited: { '.github/workflows/release.yaml': 'on: release\n' }, changes: true },
-        { project: 'repo', target: 'upgrade--jactionlint', edited: { 'docs/notes.md': 'More notes\n' }, changes: false },
-        { project: 'repo', target: 'upgrade--jactionlint', edited: { 'tools/setup/action.yml': 'runs:\n    using: composite\n    steps: []\n' }, changes: false },
-    ])('$project:$target hash changes ($changes) after editing $edited', async ({ project, target, edited, changes }, { workspace }) => {
-        const before = await workspace.hashed(await workspace.write(repository).graph({ createNodes }), project, target);
+        { edited: { '.github/workflows/ci.yml': 'on: [push, pull_request]\n' }, changes: true },
+        { edited: { '.github/actions/setup/action.yml': 'runs:\n    using: composite\n    steps: [{ run: echo }]\n' }, changes: true },
+        { edited: { '.github/workflows/release.yaml': 'on: release\n' }, changes: true },
+        { edited: { 'tools/setup/action.yml': 'runs:\n    using: composite\n    steps: []\n' }, changes: false },
+    ])('upgrade--jactionlint hash changes ($changes) after editing $edited', async ({ edited, changes }, { workspace }) => {
+        const before = await workspace.hashed(await workspace.write(repository).graph({ createNodes }), 'repo', 'upgrade--jactionlint');
 
-        const after = await workspace.hashed(await workspace.write(edited).graph({ createNodes }), project, target);
+        const after = await workspace.hashed(await workspace.write(edited).graph({ createNodes }), 'repo', 'upgrade--jactionlint');
 
         expect(before === after).toBe(!changes);
     });

@@ -1,11 +1,11 @@
-import { join, posix, relative, resolve } from 'node:path';
+import { posix, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { type CreateNodesResultArray, normalizePath, type PostTasksExecution, type PreTasksExecution, type TargetConfiguration } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
-import { globbed, within } from '@rasm/nx/files';
+import { globbed, inside } from '@rasm/nx/files';
 import { aggregates, infer } from '@rasm/nx/inference';
 import { line, run } from '@rasm/nx/runtime';
-import { Array, Config, Duration, Effect, FileSystem, Formatter, Function, Option, Record, Schema, String } from 'effect';
+import { Config, Effect, Formatter, Option, Record, Schema } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 import { resetHandler } from 'nx/src/command-line/reset/reset';
 import { withRunManyOptions } from 'nx/src/command-line/yargs-utils/shared-options';
@@ -22,27 +22,35 @@ const MISE = '.config/mise.toml';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({ remoteCacheTimeout: Schema.optionalKey(Schema.DurationFromString) });
+const Options = Schema.Struct({ remoteCacheTimeout: Schema.DurationFromString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('Infinity'))) });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const targets = (environments: readonly string[], manifests: Array.NonEmptyReadonlyArray<string>): Readonly<Record<string, Readonly<Record<string, TargetConfiguration>>>> => {
-    const lock = posix.join(posix.dirname(Array.headNonEmpty(manifests)), 'pixi.lock');
-    const lockAll = ['mise', ...(Array.isReadonlyArrayNonEmpty(environments) ? ['--env', environments.join(',')] : []), 'lock'];
-    const lockEach = (...mode: readonly string[]) => ({ executor: 'nx:run-commands', options: { commands: [[], ...environments.map((environment) => ['--env', environment])].map((env) => line(['mise', ...env, 'lock', ...mode])), parallel: false } });
-    return {
-        [MISE]: {
+const { createNodes } = infer(import.meta.url, '**/{package,project}.json', Options, function* (files, settings, workspace) {
+    const { workspaceRoot } = workspace;
+    const manifestAt = yield* Config.String('PIXI_WORKSPACE_MANIFEST').pipe(
+        Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST')),
+        Config.withDefault('{pixi,pyproject}.toml'),
+    );
+    const manifest = normalizePath(relative(workspaceRoot, resolve(workspaceRoot, manifestAt)));
+    const pixiLock = posix.join(posix.dirname(manifest), 'pixi.lock');
+    const [found, miseLocks] = yield* Effect.all([globbed(workspaceRoot, [MISE, '.github/workflows/*', pixiLock]), globbed(workspaceRoot, ['.config/mise.*.lock'])]);
+    const environments = miseLocks.map((file) => posix.basename(file, '.lock').slice('mise.'.length)).toSorted();
+    const lock = ['mise', ...(environments.length > 0 ? ['--env', environments.join(',')] : []), 'lock'];
+    const locking = (...mode: readonly string[]) => ({ executor: 'nx:run-commands', options: { commands: [[], ...environments.map((environment) => ['--env', environment])].map((env) => line(['mise', ...env, 'lock', ...mode])), parallel: false } });
+    const targets: Readonly<Record<string, TargetConfiguration>> = {
+        ...(found.includes(MISE) && {
             'check--mise': {
-                ...lockEach('--check'),
+                ...locking('--check'),
                 cache: true,
-                inputs: [...['mise*.toml', 'mise*.lock', 'mise/locks/**/*'].map((files) => posix.join('{workspaceRoot}', posix.dirname(MISE), files)), '{workspaceRoot}/rust-toolchain.toml', { runtime: 'mise --version' }],
+                inputs: ['{workspaceRoot}/.config/mise*.toml', '{workspaceRoot}/.config/mise*.lock', '{workspaceRoot}/.config/mise/locks/**/*', '{workspaceRoot}/rust-toolchain.toml', { runtime: 'mise --version' }],
                 metadata: {
                     description: `Reports a tool row of ${MISE} or of an environment config beside it that its lock lacks for a locked platform, with mise lock --check under no environment and under each environment holding a lock`,
                     help: { command: 'mise lock --help', example: { args: ['--check'] } },
                 },
             },
             'fix--mise': {
-                ...lockEach(),
+                ...locking(),
                 inputs: [],
                 metadata: {
                     description: `Writes the lock rows check--mise reports missing, every locked platform of each tool row of ${MISE} and of the environment configs beside it, with mise lock under no environment and under each environment holding a lock, moving no pinned version`,
@@ -78,15 +86,15 @@ const targets = (environments: readonly string[], manifests: Array.NonEmptyReado
             },
             'upgrade--mise': {
                 dependsOn: [{ projects: '*', target: 'upgrade--!(mise)', params: 'forward' }],
-                options: { commands: [['mise', 'upgrade'], [...lockAll, '--bump'], lockAll].map((apply) => ({ apply, preview: [...apply, '--dry-run'] })) },
+                options: { commands: [['mise', 'upgrade'], [...lock, '--bump'], lock].map((apply) => ({ apply, preview: [...apply, '--dry-run'] })) },
                 inputs: [],
                 metadata: {
                     description: `Moves every tool row of ${MISE} to its newest release with mise upgrade, then moves every row of its lock and of each environment lock beside it with mise lock --bump, rows this host installs none of included, and locks the rows that read a version from a lock that moved with mise lock, once every other upgrade target ran`,
                     help: { command: 'mise upgrade --help', example: { options: { dryRun: true } } },
                 },
             },
-        },
-        '.github/workflows': {
+        }),
+        ...(found.some(inside('.github/workflows')) && {
             'upgrade--jactionlint': {
                 options: { commands: [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] }] },
                 inputs: ['{projectRoot}/.github/**/*'],
@@ -96,8 +104,8 @@ const targets = (environments: readonly string[], manifests: Array.NonEmptyReado
                     help: { command: 'jactionlint update --help', example: { options: { dryRun: true } } },
                 },
             },
-        },
-        [lock]: {
+        }),
+        ...(found.includes(pixiLock) && {
             'clean--pixi': {
                 configurations: { cache: { commands: [['pixi', 'clean']] } },
                 metadata: {
@@ -108,81 +116,67 @@ const targets = (environments: readonly string[], manifests: Array.NonEmptyReado
             },
             'upgrade--pixi': {
                 options: { commands: [{ apply: ['pixi', 'update'], preview: ['pixi', 'update', '--dry-run'] }] },
-                inputs: [...manifests, lock].map((file) => posix.join('{workspaceRoot}', file)),
+                inputs: [`{workspaceRoot}/${manifest}`, `{workspaceRoot}/${pixiLock}`],
                 metadata: {
                     technologies: ['pixi'],
                     description: 'Moves every package of the Pixi environments to the newest release its requirement allows and rewrites pixi.lock with pixi update',
                     help: { command: 'pixi update --help', example: { options: { dryRun: true } } },
                 },
             },
-        },
+        }),
     };
-};
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const { createNodes } = infer(import.meta.url, '**/{package,project}.json', Options, function* (files, settings, workspace) {
-    const [fs, manifest, locks] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('PIXI_WORKSPACE_MANIFEST').pipe(Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST')))), globbed(workspace.workspaceRoot, [posix.join(posix.dirname(MISE), 'mise.*.lock')])]);
-    const manifests = Option.match(manifest, { onNone: () => Array.make('pixi.toml', 'pyproject.toml'), onSome: (at) => Array.of(normalizePath(relative(workspace.workspaceRoot, resolve(workspace.workspaceRoot, at)))) });
-    const environments = locks.map((file) => posix.basename(file, '.lock').slice('mise.'.length)).toSorted();
-    const rows = Record.filter(targets(environments, manifests), (_, at) => within(at));
-    const held = yield* Effect.filter(Record.toEntries(rows), ([at]) => fs.exists(join(workspace.workspaceRoot, at)));
-    const projects = files.filter((file) => posix.basename(file) === 'project.json');
-    const overrides = yield* Effect.promise(() => Promise.all([packageNodes[1](files, settings, workspace), ProjectJsonProjectsPlugin.createNodes?.[1](projects, settings, workspace) ?? []]));
+    const projectFiles = files.filter((file) => posix.basename(file) === 'project.json');
+    const overrides = yield* Effect.promise(() => Promise.all([packageNodes[1](files, settings, workspace), ProjectJsonProjectsPlugin.createNodes?.[1](projectFiles, settings, workspace) ?? []]));
     return [
-        ...overrides.flat().map(([file, { projects: stated = {} }]): CreateNodesResultArray[number] => [file, { projects: Record.map(stated, (project) => ({ targets: aggregates(project.targets ?? {}) })) }]),
-        ...files.filter((file) => file === 'package.json' && Array.isReadonlyArrayNonEmpty(held)).map((file): CreateNodesResultArray[number] => [file, { projects: { '.': { metadata: { technologies: ['mise'] }, targets: Record.fromEntries(held.flatMap(([, row]) => Record.toEntries(row))) } } }]),
+        ...overrides.flat().map(([file, { projects = {} }]): CreateNodesResultArray[number] => [file, { projects: Record.map(projects, (project) => ({ targets: aggregates(project.targets ?? {}) })) }]),
+        ...files.filter((file) => file === 'package.json' && found.length > 0).map((file): CreateNodesResultArray[number] => [file, { projects: { '.': { metadata: { technologies: ['mise'] }, targets } } }]),
     ];
 });
 
 const preTasksExecution: PreTasksExecution = (options, { id, argv, nxJsonConfiguration }) =>
     run(
         Effect.gen(function* () {
-            const [{ remoteCacheTimeout = Duration.infinity }, server, nested, token, annotated, client] = yield* Effect.all([
+            const [{ remoteCacheTimeout }, server, project, token, client] = yield* Effect.all([
                 Schema.decodeEffect(Options)(options ?? {}),
                 Config.option(Config.String(SERVER)),
                 Config.option(Config.String('NX_TASK_TARGET_PROJECT')),
                 Config.option(Config.Redacted('NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN')),
-                ANNOTATED,
                 HttpClient.HttpClient,
             ]);
-            const { nxArgs } = splitArgsIntoNxArgsAndOverrides(
-                withRunManyOptions(yargs(argv.slice(2)))
-                    .help(false)
-                    .parseSync(),
-                'run-one',
-                { printWarnings: false },
-                nxJsonConfiguration,
-            );
-            const reader = client.pipe(
-                HttpClient.mapRequest(Option.match(token, { onNone: () => Function.identity<HttpClientRequest.HttpClientRequest>, onSome: (held) => HttpClientRequest.bearerToken(held) })),
-                HttpClient.filterStatus((status) => status === 200 || status === 404),
-                HttpClient.transformResponse(Effect.timeout(remoteCacheTimeout)),
-            );
-            const url = yield* Effect.fromOption(Option.filter(server, (held) => String.isNonEmpty(held) && Option.isNone(nested) && nxArgs.skipNxCache !== true && nxArgs.skipRemoteCache !== true));
-            yield* Effect.catch(reader.get(`${url}/v1/cache/${id}`, { accept: 'application/octet-stream' }), (error) =>
-                Effect.sync(() => {
-                    const text = `Remote cache ${url} serves no read, so this run uses the local cache alone: ${Formatter.format(error)}`;
-                    Object.assign(process.env, { [SERVER]: '' });
-                    emitPluginWorkerLog('warn', annotated ? `::warning title=Nx remote cache::${text}` : text);
-                }),
-            );
-        }).pipe(Effect.catchNoSuchElement, Effect.asVoid, Effect.provide(FetchHttpClient.layer)),
+            const args = withRunManyOptions(yargs(argv.slice(2)))
+                .help(false)
+                .parseSync();
+            const { nxArgs } = splitArgsIntoNxArgsAndOverrides(args, 'run-one', { printWarnings: false }, nxJsonConfiguration);
+            if (Option.isNone(server) || Option.isSome(project) || nxArgs.skipNxCache === true || nxArgs.skipRemoteCache === true) {
+                return;
+            }
+            const request = HttpClientRequest.get(`${server.value}/v1/cache/${id}`, { accept: 'application/octet-stream' });
+            yield* HttpClient.filterStatus(client, (status) => status === 200 || status === 404)
+                .execute(Option.match(token, { onNone: () => request, onSome: (bearer) => HttpClientRequest.bearerToken(request, bearer) }))
+                .pipe(
+                    Effect.timeout(remoteCacheTimeout),
+                    Effect.catch((error) =>
+                        Effect.map(ANNOTATED, (annotated) => {
+                            const warning = `Remote cache ${server.value} serves no read, so this run uses the local cache alone: ${Formatter.format(error)}`;
+                            Object.assign(process.env, { [SERVER]: '' });
+                            emitPluginWorkerLog('warn', annotated ? `::warning title=Nx remote cache::${warning}` : warning);
+                        }),
+                    ),
+                );
+        }).pipe(Effect.provide(FetchHttpClient.layer)),
     );
 
-const postTasksExecution: PostTasksExecution = (_, context) =>
+const postTasksExecution: PostTasksExecution = (_, { taskResults }) =>
     run(
-        Effect.all(
-            [
-                Effect.forEach(
-                    Object.values(context.taskResults).filter(({ status }) => status === 'failure' || status === 'stopped'),
-                    ({ task: { id }, status, code }) => Effect.sync(() => emitPluginWorkerLog('log', `::error title=${id.replaceAll(/[%\r\n:,]/gu, encodeURIComponent)}::${`${id} ended in ${status} with exit code ${code}`.replaceAll(/[%\r\n]/gu, encodeURIComponent)}`)),
-                    { discard: true },
-                ).pipe(Effect.when(ANNOTATED)),
-                Effect.promise(() => resetHandler({})).pipe(Effect.when(Effect.succeed(Object.values(context.taskResults).some(({ status, task }) => status === 'success' && task.target.target === 'clean--nx' && task.target.configuration === 'cache')))),
-            ],
-            { discard: true },
-        ),
+        Effect.gen(function* () {
+            const results = Object.values(taskResults);
+            const unsuccessful = (yield* ANNOTATED) ? results.filter(({ status }) => status === 'failure' || status === 'stopped') : [];
+            unsuccessful.forEach(({ task: { id }, status, code }) => emitPluginWorkerLog('log', `::error title=${id.replaceAll(/[%\r\n:,]/gu, encodeURIComponent)}::${`${id} ended in ${status} with exit code ${code}`.replaceAll(/[%\r\n]/gu, encodeURIComponent)}`));
+            yield* Effect.when(
+                Effect.promise(() => resetHandler({})),
+                Effect.succeed(results.some(({ status, task: { target } }) => status === 'success' && target.target === 'clean--nx' && target.configuration === 'cache')),
+            );
+        }),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
