@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { type ProjectGraph, parseJson } from '@nx/devkit';
 import { createProjectRootMappings, findProjectForPath } from '@nx/devkit/internal';
 import { tasks } from '@rasm/nx/project-graph';
-import { Array, ByteSize, ConfigProvider, DateTime, Effect, FileSystem, Option, Path, PlatformError, type Record } from 'effect';
+import { Array, ByteSize, DateTime, Effect, FileSystem, Option, Path, PlatformError } from 'effect';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, it, vi } from 'vitest';
@@ -10,11 +10,12 @@ import { describe, expect, it, vi } from 'vitest';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Files = ReadonlyMap<string, { readonly bytes: Uint8Array; readonly modified: number }>;
+type Environment = { readonly NX_WORKSPACE_DATA_DIRECTORY?: string; readonly NX_PROJECT_GRAPH_CACHE_DIRECTORY?: string };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ROOT = '/w';
-const DATA = { NX_WORKSPACE_DATA_DIRECTORY: '.cache/nx/workspace-data' };
+const ROOT = import.meta.dirname;
+const DATA: Environment = { NX_WORKSPACE_DATA_DIRECTORY: '.cache/nx/workspace-data' };
 const AT = `${ROOT}/.cache/nx/workspace-data/project-graph.json`;
 
 const mini = {
@@ -116,12 +117,12 @@ const served = (files: Files) => {
     });
 };
 
-const reader =
-    (files: Files, environment: Record.ReadonlyRecord<string, string> = DATA) =>
-    (root: string) =>
-        tasks(root).pipe(Effect.provideService(FileSystem.FileSystem, served(files)), Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(environment)), Effect.provide(Path.layer));
+const stubbed = <A, E, R>(environment: Environment, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(Effect.sync(() => vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', environment.NX_WORKSPACE_DATA_DIRECTORY).stubEnv('NX_PROJECT_GRAPH_CACHE_DIRECTORY', environment.NX_PROJECT_GRAPH_CACHE_DIRECTORY)), () => effect, () => Effect.sync(() => vi.unstubAllEnvs()));
 
-const graphOf = (graph: unknown, environment?: Record.ReadonlyRecord<string, string>, at = AT) => Effect.runPromise(reader(new Map([[at, { bytes: encoded(graph), modified: 1 }]]), environment)(ROOT));
+const reader = (files: Files, environment = DATA) => (root: string) => stubbed(environment, tasks(root)).pipe(Effect.provideService(FileSystem.FileSystem, served(files)), Effect.provide(Path.layer));
+
+const graphOf = (graph: unknown, environment?: Environment, at = AT) => reader(new Map([[at, { bytes: encoded(graph), modified: 1 }]]), environment)(ROOT);
 
 const failure = (files: Files) => reader(files)(ROOT).pipe(Effect.flip, Effect.runPromise);
 
@@ -155,28 +156,26 @@ const planned = (graph: ProjectGraph, { node, target, stated, configuration }: R
     };
 };
 
-const shown = (row: Awaited<ReturnType<typeof graphOf>>['tasks'] extends ReadonlyMap<string, infer Row> ? Row | undefined : never) => ({
+const shown = (row: Effect.Success<ReturnType<typeof graphOf>>['tasks'] extends ReadonlyMap<string, infer Row> ? Row | undefined : never) => ({
     cached: row?.cached,
     continuous: row?.continuous,
     outputs: row?.outputs.toSorted(),
     members: row?.runs._tag === 'Aggregate' ? row.runs.members.toSorted() : undefined,
 });
 
-const settled = (result: PromiseSettledResult<Awaited<ReturnType<typeof graphOf>>>) => (result.status === 'fulfilled' ? result.value.tasks.has('site:lint') : String(result.reason));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('task rows', () => {
     it('read cache, continuous, outputs, and aggregate members of every address as createTaskGraph resolves them', async () => {
         const graph = parseJson<ProjectGraph>(JSON.stringify(mini));
-        const { tasks: rows } = await graphOf(graph);
+        const { tasks: rows } = await Effect.runPromise(graphOf(graph));
         const expected = addresses(graph).map((address) => [address.id, planned(graph, address)] as const);
         expect([...rows.keys()].toSorted()).toStrictEqual(expected.map(([id]) => id).toSorted());
         expect(expected.map(([id]) => [id, shown(rows.get(id))])).toStrictEqual(expected);
     });
 
     it('state the shell lines and folder run-commands runs, the options a configuration merges, and the help command', async () => {
-        const { tasks: rows } = await graphOf(mini);
+        const { tasks: rows } = await Effect.runPromise(graphOf(mini));
         expect(['site:lint-a', 'site:lint-b', 'site:fmt', 'site:fmt:check', 'site:types'].map((id) => [id, rows.get(id)?.runs, rows.get(id)?.help])).toStrictEqual([
             ['site:lint-a', { _tag: 'Commands', cwd: 'apps/site', lines: ['eslint --max-warnings=0 .'] }, Option.none()],
             ['site:lint-b', { _tag: 'Commands', cwd: '.', lines: ['stylelint "**/*.css"', 'prettier --check .'] }, Option.none()],
@@ -190,14 +189,14 @@ describe('task rows', () => {
     it('keeps valid task rows and dependencies when Nx refuses a legacy project selector', async () => {
         const { site } = mini.nodes;
         const targets = { ...site.data.targets, legacy: { executor: 'nx:noop', dependsOn: [{ target: 'types', projects: 'self' }, 'fmt'] } };
-        const { tasks: rows } = await graphOf({ ...mini, nodes: { ...mini.nodes, site: { ...site, data: { ...site.data, targets } } } });
+        const { tasks: rows } = await Effect.runPromise(graphOf({ ...mini, nodes: { ...mini.nodes, site: { ...site, data: { ...site.data, targets } } } }));
 
         expect([rows.get('site:legacy')?.runs, rows.get('site:types')?.runs]).toStrictEqual([{ _tag: 'Aggregate', members: ['fmt'] }, { _tag: 'Executor' }]);
     });
 
     it('name the project owning each path as findProjectForPath does, and none outside the workspace', async () => {
         const graph = parseJson<ProjectGraph>(JSON.stringify(mini));
-        const { owner } = await graphOf(graph);
+        const { owner } = await Effect.runPromise(graphOf(graph));
         const roots = createProjectRootMappings(graph.nodes);
         const paths = ['apps/site', 'apps/site/src/main.ts', 'apps/site-docs/guide.md', 'apps/sites/x', 'apps', '.', 'README.md'];
         expect(paths.map((at) => [at, Option.getOrUndefined(owner(`${ROOT}/${at}`)), Option.getOrUndefined(owner(at))])).toStrictEqual(paths.map((at) => [at, findProjectForPath(at, roots), findProjectForPath(at, roots)]));
@@ -207,15 +206,11 @@ describe('task rows', () => {
 
 describe('the cached graph', () => {
     it('is read where Nx places its workspace data under each setting', async () => {
-        const settings = [{ NX_WORKSPACE_DATA_DIRECTORY: '/elsewhere/data' }, { NX_WORKSPACE_DATA_DIRECTORY: 'cache/data' }, { NX_PROJECT_GRAPH_CACHE_DIRECTORY: 'legacy' }, { NX_WORKSPACE_DATA_DIRECTORY: 'first', NX_PROJECT_GRAPH_CACHE_DIRECTORY: 'second' }, {}];
-        const placed = settings.map((environment: Partial<Record<'NX_WORKSPACE_DATA_DIRECTORY' | 'NX_PROJECT_GRAPH_CACHE_DIRECTORY', string>>) => {
-            vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', environment.NX_WORKSPACE_DATA_DIRECTORY);
-            vi.stubEnv('NX_PROJECT_GRAPH_CACHE_DIRECTORY', environment.NX_PROJECT_GRAPH_CACHE_DIRECTORY);
-            return join(workspaceDataDirectoryForWorkspace(ROOT), 'project-graph.json');
-        });
-        vi.unstubAllEnvs();
-        const read = await Promise.allSettled(settings.map((environment, at) => graphOf(mini, environment, placed[at])));
-        expect(Array.zip(settings, read.map(settled))).toStrictEqual(settings.map((environment) => [environment, true]));
+        const settings: readonly Environment[] = [{ NX_WORKSPACE_DATA_DIRECTORY: '/elsewhere/data' }, { NX_WORKSPACE_DATA_DIRECTORY: 'cache/data' }, { NX_PROJECT_GRAPH_CACHE_DIRECTORY: 'legacy' }, { NX_WORKSPACE_DATA_DIRECTORY: 'first', NX_PROJECT_GRAPH_CACHE_DIRECTORY: 'second' }, {}];
+        const read = await Effect.runPromise(
+            Effect.forEach(settings, (environment) => stubbed(environment, Effect.sync(() => join(workspaceDataDirectoryForWorkspace(ROOT), 'project-graph.json'))).pipe(Effect.flatMap((at) => graphOf(mini, environment, at)), Effect.match({ onFailure: String, onSuccess: ({ tasks: rows }) => rows.has('site:lint') }))),
+        );
+        expect(Array.zip(settings, read)).toStrictEqual(settings.map((environment) => [environment, true]));
     });
 
     it('is read again exactly when its modification time or size changes, and a failed read is never kept', async () => {
