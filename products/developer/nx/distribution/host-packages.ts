@@ -305,16 +305,16 @@ const HOSTS: readonly Host[] = [
         build: { executor: 'package', command: 'a zip of the extension folder' },
         pack: zip,
         install: {
-            command: 'chrome.runtime.reload() on a page of the unpacked build the running Chrome holds, loaded at once',
+            command: 'chrome-devtools install_extension, then chrome.runtime.reload(), which keeps it past the next start, loaded at once',
             help: 'chrome-devtools --help',
             unpacked: true,
             run: Effect.fnUntraced(function* ({ at }) {
-                const fs = yield* FileSystem.FileSystem;
                 const detached = Effect.map(spawn(['chrome-devtools', 'status']), (status) => !status.includes('--auto-connect'));
                 yield* Effect.when(spawn(['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/']), detached);
+                const folder = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(at));
+                yield* spawn(['chrome-devtools', 'install_extension', folder]);
                 const { extensions } = yield* Effect.flatMap(spawn(['chrome-devtools', 'list_extensions', '--output-format', 'json']), Schema.decodeEffect(Unpacked));
-                const folder = yield* fs.realPath(at);
-                const { id } = yield* Effect.mapError(Effect.fromNullishOr(extensions.find(({ path }) => path === folder)), (cause) => new Cause.UnknownError(cause, `${folder}: the running Chrome holds no unpacked extension of this folder, which Load unpacked on chrome://extensions takes once`));
+                const { id } = yield* Effect.fromNullishOr(extensions.find(({ path }) => path === folder));
                 const url = `chrome-extension://${id}/manifest.json`;
                 const { extensionPages } = yield* Effect.flatMap(spawn(['chrome-devtools', 'new_page', url, '--background', '--output-format', 'json']), Schema.decodeEffect(Opened));
                 const page = yield* Effect.fromNullishOr(extensionPages.find((opened) => opened.url === url));
