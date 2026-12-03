@@ -14,7 +14,7 @@ const { createNodes } = infer(import.meta.url, `**/.storybook/main{${supportedEx
         files.filter((file) => workspace.isProject(dirname(dirname(file)))),
         Effect.fnUntraced(function* (file) {
             const root = dirname(dirname(file));
-            const config = yield* workspace.recall(file, read(workspace, file));
+            const config = yield* workspace.memoize(file, read(workspace, file));
             const inputs = [
                 workspace.input(root),
                 '{workspaceRoot}/{projectRoot}/.storybook/**/*',

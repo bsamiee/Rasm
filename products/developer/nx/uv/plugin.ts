@@ -21,7 +21,7 @@ const { createNodes } = infer(import.meta.url, '**/uv.lock', function* (locks, w
             warnings: uv.warnings,
             members: uv.projects.map((member) => ({ lock, name: member.name, root: member.root, dependencies: member.dependencies, ...inferTargets(uv, member, settings) })),
         }));
-    const workspaces = yield* workspace.forEach(locks, (lock) => workspace.recall(lock, read(lock), () => Effect.succeed(binary)));
+    const workspaces = yield* workspace.forEach(locks, (lock) => workspace.memoize(lock, read(lock), () => Effect.succeed(binary)));
     const members = workspaces.flatMap(([, uv]) => uv.members);
     const roots = new Set(members.map(Struct.get('root')));
     const globs = Array.dedupe(members.flatMap(({ checks }) => Record.values(checks).flatMap(Struct.get('patterns'))));

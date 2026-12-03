@@ -159,7 +159,7 @@ const packageParts = ({ file, folder, name, root, title, built, products, publis
     });
 };
 
-const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, options: { outputPath }, forEach, recall }: Workspace, manifests: readonly string[], developer: Option.Option<string>, containers: readonly Container[]) {
+const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, options: { outputPath }, forEach, memoize }: Workspace, manifests: readonly string[], developer: Option.Option<string>, containers: readonly Container[]) {
     const driver = yield* Effect.promise(() => which('swift', { nothrow: true }));
     const toolchain = Option.all([developer, Option.fromNullOr(driver)]);
     const [fs, toolchains, bundled] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('TOOLCHAINS')), globFiles(workspaceRoot, ['**/{Info.plist,*.entitlements}'])]);
@@ -175,7 +175,7 @@ const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, options: { o
             (printed) => ({ ...printed, sources: [file, join(folder, 'Package@swift-*.swift')], installed }),
         );
         const printed = yield* Effect.flatMap(
-            recall(file, fresh, () => Effect.succeed([...installed, ...Option.toArray(toolchains)])),
+            memoize(file, fresh, () => Effect.succeed([...installed, ...Option.toArray(toolchains)])),
             Schema.decodeEffect(SwiftPackage),
         );
         const published = fs.readFileString(join(workspaceRoot, folder, 'package.json')).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('{}')));

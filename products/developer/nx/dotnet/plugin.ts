@@ -150,7 +150,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...P
         const set = Record.fromEntries(Object.entries(env).map(([name, value]) => [name.toLowerCase(), value] as const));
         return [...files, ...hosts, ...Array.zipWith(probed, exist, (at, exists) => `${at} ${exists}`), ...variables.map((name) => `${name}=${set[name.toLowerCase()] ?? ''}`)];
     });
-    const { nodes, solutions } = yield* workspace.recall('msbuild', analyze(workspaceRoot, files), readHost);
+    const { nodes, solutions } = yield* workspace.memoize('msbuild', analyze(workspaceRoot, files), readHost);
     yield* workspace.link(({ projects }) => findDependencies(nodes, projects));
     yield* Effect.forEach(
         nodes.filter((node) => node.external.length > 0),

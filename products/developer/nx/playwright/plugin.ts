@@ -18,7 +18,7 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
         configs,
         Effect.fnUntraced(function* (file) {
             const home = posix.dirname(file);
-            const { loaded, scanned, packages, environment, servers, reported, routes, suites } = yield* workspace.recall(file, read(workspace, file), readScanned);
+            const { loaded, scanned, packages, environment, servers, reported, routes, suites } = yield* workspace.memoize(file, read(workspace, file), readScanned);
             const to = posix.relative(home, outputPath ?? home);
             const folders = outputPath === undefined ? [] : ['test-results', ...routes].map((leaf) => posix.join(outputPath, leaf));
             const apart = (under: string) => (at: string) => matchOutputPaths(Array.map([under, ...folders.map((folder) => `!${folder}`)], String.replaceAll('{projectName}', '{*,*/*}')), [at]).includes(true);

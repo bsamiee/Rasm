@@ -11,7 +11,7 @@ const { createNodes } = infer(import.meta.url, '**/{vite,vitest}.config.{js,mjs,
     return yield* workspace.forEach(
         files.filter((file) => parse(file).name === 'vitest.config' || !files.some((other) => dirname(other) === dirname(file) && parse(other).name === 'vitest.config')),
         Effect.fnUntraced(function* (file) {
-            const { suites } = yield* workspace.recall(file, read(workspace, file), () => Effect.succeed(Array.fromNullishOr(env['NODE_ENV'])));
+            const { suites } = yield* workspace.memoize(file, read(workspace, file), () => Effect.succeed(Array.fromNullishOr(env['NODE_ENV'])));
             const tested = yield* Effect.forEach(
                 suites,
                 Effect.fnUntraced(function* ({ root, projects, providers, globs, outputs, ...config }) {

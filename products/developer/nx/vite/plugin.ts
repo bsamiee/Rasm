@@ -18,7 +18,7 @@ const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mt
         Effect.fnUntraced(function* (file) {
             const root = posix.dirname(file);
             const outDir = UndefinedOr.map(workspace.options.outputPath, (folder) => posix.relative(root, folder));
-            const config = yield* workspace.recall(file, read(workspace, file, outDir), readVariables);
+            const config = yield* workspace.memoize(file, read(workspace, file, outDir), readVariables);
             const { built, signals, env, cache } = config;
             const needs = {
                 options: { cwd: root },

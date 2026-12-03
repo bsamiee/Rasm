@@ -39,8 +39,8 @@ const stating = (targets: Readonly<Record<string, TargetConfiguration>>) =>
 const executing = (executor: string) => stating({ 'check--runner': { executor, inputs: ['default'] }, 'check--shell': { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] }, 'nx-release-publish': { executor, inputs: ['default'] } });
 
 const reading = (sources: readonly string[], module = import.meta.url) =>
-    infer(module, 'tool.lock', function* (files, { workspaceRoot, recall }) {
-        const { read } = yield* recall(
+    infer(module, 'tool.lock', function* (files, { workspaceRoot, memoize }) {
+        const { read } = yield* memoize(
             'tool.lock',
             Effect.sync(() => ({ sources, installed: [join(workspaceRoot, 'installed.json')], read: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') })),
         );

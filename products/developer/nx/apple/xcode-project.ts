@@ -62,7 +62,7 @@ const analyzer = Effect.try({ try: () => fileURLToPath(import.meta.resolve(`${CO
 
 const isPackage = (at: string) => extname(at) !== '.xcodeproj';
 
-const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, recall }: Workspace, files: readonly string[], manifests: readonly string[], developer: Option.Option<string>) {
+const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, memoize }: Workspace, files: readonly string[], manifests: readonly string[], developer: Option.Option<string>) {
     const [fs, xcconfig] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('XCODE_XCCONFIG_FILE'))]);
     const legacy = files.filter((file) => basename(file) === 'project.pbxproj' && !files.includes(join(dirname(file), 'project.xcproj')));
     const containers = files.filter((file) => basename(file) === 'project.xcproj' || (basename(file) !== 'project.pbxproj' && isPackage(dirname(dirname(file))))).toSorted();
@@ -85,7 +85,7 @@ const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, r
         const { sources, files: hashes } = isWorkspacePath(stamp) ? yield* readStamp : { sources: [], files: {} };
         const changed = Array.union(yield* globFiles(workspaceRoot, sources), Record.keys(hashes)).filter((file) => hashes[file] !== hashFile(join(workspaceRoot, file)));
         yield* Effect.when(new Cause.UnknownError(changed, `the ${CORE} core predates ${changed.join(', ')}, ${BUILDER} rebuilds it`), Effect.succeed(changed.length > 0));
-        return (yield* recall(FILES, analysis(binary), () => Effect.succeed(manifests))).found;
+        return (yield* memoize(FILES, analysis(binary), () => Effect.succeed(manifests))).found;
     });
     const analyzed = Effect.catchIf(analyze, Cause.isNoSuchElementError, ({ message }) => Effect.as(Effect.logWarning(`No Xcode target is inferred from ${containers.join(', ')}: ${message}`), []));
     yield* forEach(legacy, (file) => Effect.fail(new Cause.UnknownError(file, `${file} has no reader, and no project.xcproj sits beside it`)));

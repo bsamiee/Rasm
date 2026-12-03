@@ -16,7 +16,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, '**/CMakePres
         return [hashObject({ platform, replies, values: variables.map((variable) => env[variable]) })];
     });
     const trees = yield* Effect.filter(files, (file) => fs.exists(join(workspace.workspaceRoot, posix.dirname(file), MANIFEST)), { concurrency: 'unbounded' });
-    const entries = yield* workspace.forEach(trees, (file) => workspace.recall(file, evaluate(workspace.workspaceRoot, file), readReplies));
+    const entries = yield* workspace.forEach(trees, (file) => workspace.memoize(file, evaluate(workspace.workspaceRoot, file), readReplies));
     const edges = entries.flatMap(([, { readings }]) => readings).flatMap(Struct.get('edges'));
     yield* workspace.link(() => Array.dedupeWith(edges, (left, right) => left.source === right.source && left.target === right.target));
     return entries.map(([file, entry]) => [file, { projects: inferProjects(entry, workspace) }]);

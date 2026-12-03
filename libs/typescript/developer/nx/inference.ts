@@ -102,7 +102,7 @@ const openWorkspace = (context: CreateNodesContext, options: typeof Options.Type
     const member = buildPackageJsonWorkspacesMatcher(buildPackageJsonPatterns(workspaceRoot, (file: string) => readJsonFile<PackageJson>(join(workspaceRoot, file))));
     const jsonCache: RawTsconfigJsonCache = new Map();
     const input = (root: string) => ('production' in getNamedInputs(resolve(workspaceRoot, root), context) ? 'production' : 'default');
-    const recallAll = Effect.fnUntraced(function* <C extends Entry, F, E, R>(
+    const memoizeAll = Effect.fnUntraced(function* <C extends Entry, F, E, R>(
         keys: readonly string[],
         fresh: (missed: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<Readonly<Record<string, Result.Result<C, F>>>, E, R>,
         extra: (entry: C) => Effect.Effect<readonly string[], Error, FileSystem.FileSystem> = () => Effect.succeed([]),
@@ -127,13 +127,13 @@ const openWorkspace = (context: CreateNodesContext, options: typeof Options.Type
             cache.set(hashKey(key), [{ key, code, stamp: now, entry }, ...Array.take(cache.get(hashKey(key)) ?? [], 1)]);
             MutableRef.set(stored, true);
         });
-        const recalled = { ...found, ...read };
+        const results = { ...found, ...read };
         yield* Effect.forEach(
-            Object.values(Record.getSuccesses(recalled)).flatMap(({ warnings = [] }) => warnings),
+            Object.values(Record.getSuccesses(results)).flatMap(({ warnings = [] }) => warnings),
             (warning) => Effect.logWarning(warning),
             { discard: true },
         );
-        return recalled;
+        return results;
     });
     const workspace = {
         ...context,
@@ -141,9 +141,9 @@ const openWorkspace = (context: CreateNodesContext, options: typeof Options.Type
         exec: { npm: 'npx', pnpm: 'pnpm exec', yarn: 'yarn', bun: 'bun' }[detectPackageManager(workspaceRoot)],
         isProject: (root: string) => existsSync(join(workspaceRoot, root, 'project.json')) || (member(posix.join(root, 'package.json')) && existsSync(join(workspaceRoot, root, 'package.json'))),
         input,
-        recallAll,
-        recall: <C extends Entry, E, R>(key: string, fresh: Effect.Effect<C, E, R>, extra?: (entry: C) => Effect.Effect<readonly string[], Error, FileSystem.FileSystem>) =>
-            recallAll([key], () => Effect.map(Effect.result(fresh), (read) => ({ [key]: read })), extra).pipe(
+        memoizeAll,
+        memoize: <C extends Entry, E, R>(key: string, fresh: Effect.Effect<C, E, R>, extra?: (entry: C) => Effect.Effect<readonly string[], Error, FileSystem.FileSystem>) =>
+            memoizeAll([key], () => Effect.map(Effect.result(fresh), (read) => ({ [key]: read })), extra).pipe(
                 Effect.flatMap((read) => Effect.fromNullishOr(read[key])),
                 Effect.flatMap(Effect.fromResult),
             ),

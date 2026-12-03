@@ -202,7 +202,7 @@ const readWorkspaces = Effect.fnUntraced(function* (manifests: readonly string[]
     const configured = Record.values(CONFIGS).flatMap((names) => names.map((file) => `**/${file}`));
     const environment = yield* Environment;
     const layout = Array.cartesianWith(manifests.map(posix.dirname), ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'], posix.join);
-    const { workspaces } = yield* workspace.recall(
+    const { workspaces } = yield* workspace.memoize(
         MANIFEST,
         Effect.gen(function* () {
             const files = new Set([...manifests, ...(yield* globFiles(workspaceRoot, configured))]);

@@ -17,7 +17,7 @@ const Docker = Schema.Struct({ images: Schema.Record(Schema.String, Schema.Strin
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, '**/package.json', function* (files, { workspaceRoot, options, isProject, relativize, recall }) {
+const { createNodes } = infer(import.meta.url, '**/package.json', function* (files, { workspaceRoot, options, isProject, relativize, memoize }) {
     const { clients, ...sizes } = yield* Schema.decodeUnknownEffect(Options)(options);
     const flags = Object.entries(sizes)
         .map(([flag, size]) => `--${flag} ${size} `)
@@ -81,7 +81,7 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
         }),
     );
     const listed = Effect.map(reading, (read) => ({ read, sources: [getLockFileName(detectPackageManager(workspaceRoot)), ...sources] }));
-    const { read } = yield* recall('package.json', listed, () => Effect.succeed(sources));
+    const { read } = yield* memoize('package.json', listed, () => Effect.succeed(sources));
     return [
         ...Array.fromNullishOr(engine).map(([root, targets]): CreateNodesResultArray[number] => ['package.json', { projects: { [root]: { name: 'docker', metadata: { technologies: ['docker'] }, targets } } }]),
         ...read.flatMap(({ file, tagged, images }) =>

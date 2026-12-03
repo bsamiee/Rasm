@@ -263,8 +263,8 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
         return [...roots, ...listed, ...ignored.flatMap((at) => [at, ...Array.fromNullishOr(hashFile(join(workspaceRoot, at)))])];
     });
     const configs = held.filter((file) => basename(file) === TSCONFIG);
-    const recalled = yield* workspace.recallAll(configs, (missed) => readPrograms(workspace, compiler, roots, new Map(manifests), missed), readIncluded);
-    const read = yield* workspace.forEach(configs, (config) => Effect.flatMap(Effect.fromNullishOr(recalled[config]), Effect.fromResult));
+    const results = yield* workspace.memoizeAll(configs, (missed) => readPrograms(workspace, compiler, roots, new Map(manifests), missed), readIncluded);
+    const read = yield* workspace.forEach(configs, (config) => Effect.flatMap(Effect.fromNullishOr(results[config]), Effect.fromResult));
     const built = read.filter(([, { commands }]) => Array.isReadonlyArrayNonEmpty(commands));
     const oxlint = yield* Effect.transposeOption(
         Option.as(
@@ -369,8 +369,8 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
         held.filter((file) => file === MANIFEST),
         Effect.fnUntraced(function* () {
             const config = yield* Effect.findFirst(scanned, (at) => fs.exists(join(workspaceRoot, at)));
-            const jscpd = yield* Effect.transposeOption(Option.map(config, (at) => workspace.recall(at, readJscpd(workspaceRoot, at))));
-            const knip = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(findManifest('knip', base)), (at) => workspace.recall(at, readKnip(at))));
+            const jscpd = yield* Effect.transposeOption(Option.map(config, (at) => workspace.memoize(at, readJscpd(workspaceRoot, at))));
+            const knip = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(findManifest('knip', base)), (at) => workspace.memoize(at, readKnip(at))));
             const command = joinShellArgs(['knip', ...(knipConfig === undefined ? [] : ['--config', knipConfig])]);
             const targets = Record.getSomes<string, TargetConfiguration>({
                 [`upgrade--${manager}`]: Option.some({
@@ -404,7 +404,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
         held.filter((file) => basename(file) === 'cloudflare.config.ts' && findManifest('cf', join(workspaceRoot, file)) !== undefined),
         Effect.fnUntraced(function* (file) {
             const root = posix.dirname(file);
-            const { inputs } = yield* workspace.recall(file, readWorker(workspace, file));
+            const { inputs } = yield* workspace.memoize(file, readWorker(workspace, file));
             const typed = findManifest('@cloudflare/workers-types', join(workspaceRoot, file)) !== undefined;
             const target = {
                 command: typed ? 'cf workers types --include-runtime=false' : 'cf workers types',
