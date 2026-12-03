@@ -29,7 +29,7 @@ class Application extends Schema.Struct({ ApplicationPath: Schema.String }).pipe
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Package, function* ({ exports, products, __unparsed__: words = [] }, context) {
+const execute = executor(Package, function* ({ exports, products, __unparsed__: words }, context) {
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     yield* Effect.filterOrFail(commands({ runs: exports.map((exported) => exported.run) }, context.root), Struct.get('success'), () => new Cause.UnknownError(exports, 'xcodebuild archive does not exit 0'));
     const applications = yield* Effect.forEach(exports, ({ archive }) => Application.read(context.root, archive));

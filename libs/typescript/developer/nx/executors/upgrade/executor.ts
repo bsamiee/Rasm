@@ -1,6 +1,6 @@
 import { Effect, Option, Path, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
-import { dried, Dry, executor, spawned } from '#/runtime';
+import { Dry, executor, spawned } from '#/runtime';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -19,8 +19,8 @@ const Upgrade = Dry.mapFields(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Upgrade, function* ({ commands, cwd, dryRun }, context) {
-    const [dry, path] = yield* Effect.all([dried(dryRun), Path.Path]);
+const execute = executor(Upgrade, function* ({ commands, cwd, dryRun: dry }, context) {
+    const path = yield* Path.Path;
     yield* Effect.forEach(
         commands,
         ({ apply, preview, env = {} }) =>

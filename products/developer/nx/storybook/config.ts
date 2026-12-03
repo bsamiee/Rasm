@@ -32,7 +32,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
     const { named, stories, staticPaths, staticFound, loaded } = yield* request(
         Effect.sync(() => new Worker(new URL(import.meta.resolve('#/worker')), { workerData: [main, workspaceRoot] satisfies Task })),
         Loaded,
-        NxError.of({ _tag: 'Unloaded', tool: storybook.name }, file),
+        NxError.of({ _tag: 'Failed', step: 'storybook load' }, file),
     );
     const local = Option.liftThrowable((url: string) => normalizePath(relative(workspaceRoot, fileURLToPath(url))));
     const imported = Array.getSomes(loaded.map(([, specifier, parent]) => Option.as(Option.filter(local(parent), within), [specifier, parent] as const)));

@@ -24,7 +24,7 @@ const version = (tool: string) => ({ runtime: `cargo ${tool} --version` });
 
 const suites = (run: Array.NonEmptyReadonlyArray<string>): Command => ({ args: Array.appendAll(run, [LOCKED, '--cargo-message-format', 'json-diagnostic-rendered-ansi', '--message-format', 'libtest-json-plus', '--message-format-version', '0.1']), env: { NEXTEST_EXPERIMENTAL_LIBTEST_JSON: '1' } });
 
-const cargoTarget = (help: string, description: string, options: Cargo, extra: Partial<TargetConfiguration>): TargetConfiguration => ({
+const cargoTarget = (help: string, description: string, options: typeof Cargo.Encoded, extra: Partial<TargetConfiguration>): TargetConfiguration => ({
     executor: EXECUTORS.cargo,
     options,
     inputs: SOURCES,

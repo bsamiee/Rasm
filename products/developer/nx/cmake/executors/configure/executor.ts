@@ -15,7 +15,7 @@ const Configure = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Configure, function* ({ tree, presets, __unparsed__: words = [] }, context) {
+const execute = executor(Configure, function* ({ tree, presets, __unparsed__: words }, context) {
     yield* Effect.forEach(presets, (preset) => configure(context.root, tree, preset, words), { discard: true });
     return { success: true };
 });

@@ -1,8 +1,9 @@
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type ProjectGraph, type Tree } from '@nx/devkit';
-import { run, toml } from '@rasm/nx/runtime';
-import { relocked, texted } from '@rasm/nx/versioning';
+import { run } from '@rasm/nx/runtime';
+import { relocked } from '@rasm/nx/versioning';
 import { Array, Cause, Effect, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
+import { Toml } from 'effect/encoding';
 import { VersionActions } from 'nx/release';
 import { CRATES_IO, indexed, listed } from '#/registry';
 import { ACTIONS, MANIFEST, Manifest } from '#/workspace';
@@ -18,8 +19,8 @@ const Options = Schema.Struct({ workspace: Schema.String, registry: Schema.optio
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const read = Effect.fnUntraced(function* (tree: Tree, file: string) {
-    const text = yield* texted(tree, file);
-    const raw = yield* toml(text, file);
+    const text = yield* Effect.fromNullishOr(tree.read(file, 'utf-8'));
+    const raw = yield* Effect.fromResult(Toml.parse(text));
     return { file, text, raw, manifest: yield* Schema.decodeEffect(Manifest)(raw) };
 });
 

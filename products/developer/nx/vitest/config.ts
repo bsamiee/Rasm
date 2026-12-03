@@ -94,7 +94,7 @@ const read = (anchor: Anchor, file: string, outputPath: string | undefined) => {
     return request(
         Effect.sync(() => new Worker(WORKER, { workerData, env: primed() })),
         Loaded,
-        NxError.of({ _tag: 'Unloaded', tool: 'vitest' }, file),
+        NxError.of({ _tag: 'Failed', step: 'vitest load' }, file),
     ).pipe(
         Effect.flatMap(
             Loaded.match({

@@ -72,7 +72,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
         ...hosts,
         { externalDependencies: [] },
         ...files.map((input) => posix.join('{workspaceRoot}', input)),
-        ...Option.toArray(listed).map((at) => ({ runtime: `${line(['git', 'hash-object', '--no-filters', '--stdin-paths'])} < ${quoteShellArg(at)}` })),
+        ...Option.toArray(listed).map((at) => ({ runtime: `git hash-object --no-filters --stdin-paths < ${quoteShellArg(at)}` })),
     ];
     const [inputs, compiled, executed] = [hashed('^default', node.inputs), hashed('^default', node.inputs, PLATFORM), hashed({ dependentTasksOutputFiles: '**/*', transitive: true }, node.loaded, PLATFORM)];
     const moded = <A extends object>(each: (mode: Node['evaluated']) => A) => ({ options: each(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), each(mode)] as const) });
@@ -93,7 +93,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
     }));
     const formatted = (commands: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<string>>, description: string): TargetConfiguration => ({
         executor: DOTNET.format,
-        options: { commands, project, ...(node.frameworks.length > 1 && { frameworks: node.frameworks }), temporary: { variable: 'CACHE_DIR', segments: plugin.name.split('/') } },
+        options: { commands, project, ...(node.frameworks.length > 1 && { frameworks: node.frameworks }) },
         dependsOn: ['build--dotnet'],
         inputs,
         metadata: metadata(Array.headNonEmpty(Array.headNonEmpty(commands)), description),

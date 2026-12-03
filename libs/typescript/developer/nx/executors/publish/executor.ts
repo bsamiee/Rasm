@@ -1,7 +1,7 @@
 import { Array, Effect, Option, pipe, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { credentialed, forwarded, packaged, released } from '#/delivery';
-import { dried, Dry, executor, spawned, Words } from '#/runtime';
+import { Dry, executor, spawned, Words } from '#/runtime';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,8 +22,8 @@ const Publish = Dry.mapFields(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Publish, function* ({ publish, preview, credential, flag, dryRun, __unparsed__: words = [] }, context) {
-    const [dry, { files }, held] = yield* Effect.all([dried(dryRun), packaged(context), credentialed(credential)]);
+const execute = executor(Publish, function* ({ publish, preview, credential, flag, dryRun: dry, __unparsed__: words }, context) {
+    const [{ files }, held] = yield* Effect.all([packaged(context), credentialed(credential)]);
     const command = pipe(publish, Array.appendAll(files), Array.appendAll(forwarded(words)));
     const keyed = Option.getOrElse(Option.all([Option.fromUndefinedOr(flag), held]), Array.empty<string>);
     const delivered = Option.match(dry ? Option.map(Option.fromUndefinedOr(preview), Array.prependAll(command)) : Option.as(held, Array.appendAll(command, keyed)), {

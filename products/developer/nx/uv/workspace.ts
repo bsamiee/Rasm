@@ -1,10 +1,9 @@
 import { basename, join, posix, relative } from 'node:path';
 import { escapeGlob, normalizePath } from '@nx/devkit';
 import { globbed, inside } from '@rasm/nx/files';
-import { toml } from '@rasm/nx/runtime';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Cause, Effect, FileSystem, Function, Graph, Option, Record, Result, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
-import { Ini } from 'effect/encoding';
+import { Ini, Toml } from 'effect/encoding';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { CHECKERS, CONFIGS } from '#/targets';
 
@@ -79,7 +78,9 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
     const present = candidates.filter((at) => files.has(at));
     const read = yield* Effect.forEach(present, (at) => Effect.map(fs.readFileString(join(workspaceRoot, at)), (text) => [at, text] as const), { concurrency: 'unbounded' });
     const documented = new Map(
-        yield* Effect.validate(read, ([at, text]) => Effect.map(posix.extname(at) === '.toml' ? toml(text, at) : Effect.succeed<unknown>(Ini.parse(text)), (table) => [at, table] as const)).pipe(Effect.mapError((errors) => new Cause.UnknownError(errors, `${lock}: ${errors.map(({ message }) => message).join('; ')}`))),
+        yield* Effect.validate(read, ([at, text]) => Effect.fromResult(posix.extname(at) === '.toml' ? Toml.parse(text) : Result.succeed(Ini.parse(text))).pipe(Effect.mapBoth({ onFailure: ({ message }) => `${at}: ${message}`, onSuccess: (table) => [at, table] as const }))).pipe(
+            Effect.mapError((errors) => new Cause.UnknownError(errors, `${lock}: ${errors.join('; ')}`)),
+        ),
     );
     const stated = (root: string) => documented.get(posix.join(root, MANIFEST));
     const drilled = (at: string, keys: readonly string[]) => keys.reduce<Option.Option<unknown>>((table, key) => table.pipe(Option.flatMap(Schema.decodeUnknownOption(Table)), Option.flatMap(Record.get(key))), Option.fromUndefinedOr(documented.get(at)));

@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path';
 import type { NodeServices } from '@effect/platform-node/NodeServices';
 import { readCachedProjectGraph, type Tree } from '@nx/devkit';
-import { Array, Cause, DateTime, Effect, FileSystem, Option, Order, Predicate, Schema, SemVer, Struct } from 'effect';
+import { Array, DateTime, Effect, FileSystem, Option, Order, Predicate, Schema, SemVer, Struct } from 'effect';
 import { type AfterAllProjectsVersioned, VersionActions } from 'nx/release';
 import { run, spawned } from '#/runtime';
 
@@ -17,8 +17,6 @@ const Unlocked = Schema.Struct({ skipLockFileUpdate: Schema.optionalKey(Schema.B
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const texted = (tree: Tree, file: string) => Effect.mapError(Effect.fromNullishOr(tree.read(file, 'utf-8')), () => new Cause.NoSuchElementError(`${file} is absent from the tree nx release versions`));
-
 const versionActions = <E>({ read, write, manifest }: { readonly read: (text: string, file: string) => Effect.Effect<string, E, NodeServices>; readonly write: (text: string, version: string, file: string) => Effect.Effect<string, E, NodeServices>; readonly manifest?: string }) =>
     class extends VersionActions {
         override readonly excludeManifestsFromFormatting = true;
@@ -28,14 +26,12 @@ const versionActions = <E>({ read, write, manifest }: { readonly read: (text: st
         }
 
         readCurrentVersionFromSourceManifest(tree: Tree) {
-            const located = Effect.fromOption(Array.head(this.manifestsToUpdate), () => new Cause.NoSuchElementError(`${this.projectGraphNode.name} names no manifest in its versionActionsOptions`));
             return run(
-                Effect.flatMap(located, ({ manifestPath }) =>
-                    Effect.map(
-                        Effect.flatMap(texted(tree, manifestPath), (text) => read(text, manifestPath)),
-                        (currentVersion) => ({ currentVersion, manifestPath }),
-                    ),
-                ),
+                Effect.gen({ self: this }, function* () {
+                    const { manifestPath } = yield* Effect.fromOption(Array.head(this.manifestsToUpdate));
+                    const text = yield* Effect.fromNullishOr(tree.read(manifestPath, 'utf-8'));
+                    return { currentVersion: yield* read(text, manifestPath), manifestPath };
+                }),
             );
         }
 
@@ -48,21 +44,12 @@ const versionActions = <E>({ read, write, manifest }: { readonly read: (text: st
         }
 
         updateProjectVersion(tree: Tree, version: string) {
-            const written = Effect.forEach(this.manifestsToUpdate, ({ manifestPath }) =>
-                Effect.map(
-                    Effect.flatMap(texted(tree, manifestPath), (text) => write(text, version, manifestPath)),
-                    (text) => ({ manifestPath, text }),
-                ),
-            );
-            return run(
-                Effect.map(
-                    written,
-                    Array.map(({ manifestPath, text }) => {
-                        tree.write(manifestPath, text);
-                        return `New version ${version} written to manifest: ${manifestPath}`;
-                    }),
-                ),
-            );
+            const written = Effect.fnUntraced(function* ({ manifestPath }: VersionActions['manifestsToUpdate'][number]) {
+                const text = yield* Effect.fromNullishOr(tree.read(manifestPath, 'utf-8'));
+                tree.write(manifestPath, yield* write(text, version, manifestPath));
+                return `New version ${version} written to manifest: ${manifestPath}`;
+            });
+            return run(Effect.forEach(this.manifestsToUpdate, written));
         }
 
         override updateProjectDependencies(): Promise<string[]> {
@@ -98,4 +85,4 @@ const newest = <A extends { readonly version: SemVer.SemVer; readonly published?
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Locked, newest, relocked, texted, versionActions };
+export { newest, relocked, versionActions };

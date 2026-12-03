@@ -15,7 +15,7 @@ const Package = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Package, function* ({ outputPath, nativeSdks = [], __unparsed__: words = [] }, context, node) {
+const execute = executor(Package, function* ({ outputPath, nativeSdks = [], __unparsed__: words }, context, node) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const { project, folders } = yield* built(context, node, nativeSdks);
     const destination = path.join(context.root, outputPath);

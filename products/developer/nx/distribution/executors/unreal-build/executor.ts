@@ -53,7 +53,7 @@ const Listed = Schema.fromJsonString(Schema.Struct({ FabURL: Schema.optionalKey(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dependencies, packages, users, operation, __unparsed__: words = [] }, context) {
+const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dependencies, packages, users, operation, __unparsed__: words }, context) {
     const workspaceRoot = context.root;
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const absolute = (at: string) => path.resolve(workspaceRoot, at);

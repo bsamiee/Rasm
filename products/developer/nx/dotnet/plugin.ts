@@ -219,14 +219,14 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
                     help: { command: 'dotnet restore --help', example: { options: { dryRun: true } } },
                 },
             };
-            const restored = ['dotnet', 'restore', basename(file), '--locked-mode'] as const;
+            const restored = line(['dotnet', 'restore', basename(file), '--locked-mode']);
             const restore: TargetConfiguration = {
                 executor: 'nx:run-commands',
-                options: { cwd: root, command: line(restored) },
+                options: { cwd: root, command: restored },
                 cache: true,
                 inputs: [...declared, { runtime: 'dotnet --version' }, { externalDependencies: [] }],
                 metadata: {
-                    description: `Fails where a lock file of ${basename(file)} disagrees with the central package versions, project files, or NuGet settings its projects read, with ${line(restored)}, as task hashes reach a version change through lock files alone`,
+                    description: `Fails where a lock file of ${basename(file)} disagrees with the central package versions, project files, or NuGet settings its projects read, with ${restored}, as task hashes reach a version change through lock files alone`,
                     help: { command: 'dotnet restore --help', example: { args: ['--verbosity', 'detailed'] } },
                 },
             };

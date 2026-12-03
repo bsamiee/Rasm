@@ -2,8 +2,9 @@ import { basename, dirname, join, posix, relative, resolve } from 'node:path';
 import { normalizePath } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
 import { Stated, templated } from '@rasm/nx/inference';
-import { spawned, toml } from '@rasm/nx/runtime';
-import { Array, Config, Effect, Equivalence, FileSystem, Function, Graph, Option, Predicate, pipe, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { spawned } from '@rasm/nx/runtime';
+import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Graph, Option, Predicate, pipe, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Toml } from 'effect/encoding';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import plugin from '#/package.json' with { type: 'json' };
 
@@ -118,8 +119,10 @@ const nearest = (files: ReadonlySet<string>, folder: string, names: readonly str
 
 const decoded = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
     FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(
-        Effect.flatMap((text) => toml(text, file)),
+        Effect.map(Toml.parse),
+        Effect.flatMap(Effect.fromResult),
         Effect.flatMap(Schema.decodeUnknownEffect(schema)),
+        Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)),
     );
 
 const pinned = (cwd: string, toolchains: readonly string[]) =>

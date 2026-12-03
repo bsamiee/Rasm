@@ -18,7 +18,7 @@ const Install = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Install, function* ({ package: root, product, entitlements, __unparsed__: words = [] }, context) {
+const execute = executor(Install, function* ({ package: root, product, entitlements, __unparsed__: words }, context) {
     const [path, stated, home] = yield* Effect.all([Path.Path, configured, Config.String('HOME')]);
     const at = path.join(home, '.local', 'bin', product);
     const build = Array.make('swift', 'build', '--package-path', root, ...SWIFTPM, '--configuration', 'release', '--product', product, ...words);

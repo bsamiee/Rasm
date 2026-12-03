@@ -1,4 +1,4 @@
-import { dried, Dry, executor, spawned } from '@rasm/nx/runtime';
+import { Dry, executor, spawned } from '@rasm/nx/runtime';
 import { newest } from '@rasm/nx/versioning';
 import { Array, Effect, Match, Option, Path, Predicate, Record, Result, Schema, SemVer } from 'effect';
 import { CRATES_IO, indexed, listed } from '#/registry';
@@ -19,8 +19,8 @@ const Dependencies = Schema.fromJsonString(Schema.Struct({ packages: Schema.Arra
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(Upgrade, function* ({ cwd: root, dryRun }, context) {
-    const [path, dry] = yield* Effect.all([Path.Path, dried(dryRun)]);
-    const words = dry ? ['--dry-run'] : [];
+    const path = yield* Path.Path;
+    const words = dryRun ? ['--dry-run'] : [];
     const cwd = path.resolve(context.root, root);
     const shell = { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
     yield* spawned(['cargo', 'upgrade', '--incompatible', 'allow', ...words], shell);

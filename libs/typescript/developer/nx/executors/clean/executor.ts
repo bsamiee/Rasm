@@ -6,7 +6,7 @@ import { expandOutputs, getFilesForOutputsBatch } from 'nx/src/native';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { based, globbed, inside } from '#/files';
-import { executor, Folder, located, NxError, spawned, Words } from '#/runtime';
+import { executor, Folder, NxError, spawned, Words } from '#/runtime';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ const Clean = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Clean, function* ({ targets, commands, cwd, folders, patterns = [], __unparsed__: words = [] }, context, node) {
+const execute = executor(Clean, function* ({ targets, commands, cwd, folders, patterns = [], __unparsed__: words }, context, node) {
     const [fs, path, targetName] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.fromNullishOr(context.targetName)]);
     const selections = targets.flatMap((target) => [{ target }, ...Record.keys(node.data.targets?.[target]?.configurations ?? {}).map((configuration) => ({ target, configuration }))]);
     const [negated, outputs] = Array.partition(
@@ -41,9 +41,8 @@ const execute = executor(Clean, function* ({ targets, commands, cwd, folders, pa
     const entries = expandOutputs(context.root, outputs);
     const mixed = entries.filter((at) => held.has(at));
     const declared = [...entries, ...written.filter((at) => mixed.some((entry) => inside(entry)(at)))].filter((at) => !held.has(at));
-    const named = Array.getSomes(yield* Effect.forEach(folders, located));
     const workspaceData = workspaceDataDirectoryForWorkspace(context.root);
-    const [emptied, unemptied] = yield* Effect.partition(named, (folder) => fs.glob('*', { root: folder, dot: true }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry))), Effect.map(Array.filter((entry) => !inside(entry)(workspaceData)))));
+    const [emptied, unemptied] = yield* Effect.partition(Array.getSomes(folders), (folder) => fs.glob('*', { root: folder, dot: true }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry))), Effect.map(Array.filter((entry) => !inside(entry)(workspaceData)))));
     const [matched, unmatched] = yield* Effect.partition(patterns, (pattern) => fs.glob(pattern, { root: context.root }));
     const [, unremoved] = yield* Effect.partition([...declared, ...emptied.flat(), ...matched.flat().filter((at) => !held.has(at))], (at) => Effect.andThen(fs.remove(path.resolve(context.root, at), { recursive: true, force: true }), Effect.annotateLogs(Effect.logInfo('removed'), { path: at })));
     const bases = outputs.map(based);

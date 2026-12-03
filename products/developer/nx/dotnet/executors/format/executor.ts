@@ -1,6 +1,7 @@
-import { executor, Folder, located, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Console, Effect, FileSystem, Option, Path, Schema, String } from 'effect';
+import { executor, spawned, Words } from '@rasm/nx/runtime';
+import { Array, Config, Console, Effect, FileSystem, Option, Path, Schema, String } from 'effect';
 import { CommandLine } from 'effect/process';
+import plugin from '#/package.json' with { type: 'json' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -11,16 +12,19 @@ class Format extends Schema.Opaque<Format>()(
         frameworks: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({
             description: 'Target frameworks each command runs once for with --framework, inferred for a multi-targeted project, which dotnet format otherwise analyzes for its first target framework alone',
         }),
-        temporary: Schema.optionalKey(Folder).annotate({ description: "Folder the commands take as TMPDIR, which .NET's Path.GetTempPath reads on Unix and where Roslyn's MSBuild build host leaves the socket of its named pipe" }),
         __unparsed__: Words,
-    }).annotate({ title: 'Format', description: 'Runs dotnet format commands in order on one project, once per target framework the options name, formatting the files of that project alone, linked files included' }),
+    }).annotate({
+        title: 'Format',
+        description:
+            'Runs dotnet format commands in order on one project, once per target framework the options name, formatting the files of that project alone, linked files included, under a TMPDIR in CACHE_DIR where that is set, as .NET reads TMPDIR on Unix and the MSBuild build host of Roslyn leaves the socket of its named pipe there',
+    }),
 ) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Format, function* ({ commands, project, frameworks = [], temporary, __unparsed__: words = [] }, { root }) {
-    const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-    const tmpdir = Option.flatten(yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(temporary), located)));
+const execute = executor(Format, function* ({ commands, project, frameworks = [], __unparsed__: words }, { root }) {
+    const [path, fs, cache] = yield* Effect.all([Path.Path, FileSystem.FileSystem, Config.option(Config.String('CACHE_DIR'))]);
+    const tmpdir = Option.map(cache, (folder) => path.join(folder, plugin.name));
     yield* Effect.forEach(Option.toArray(tmpdir), (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true });
     const env = Option.match(tmpdir, { onNone: () => ({}), onSome: (TMPDIR) => ({ TMPDIR }) });
     const selected = Array.match(frameworks, { onEmpty: () => [[]], onNonEmpty: (named) => named.map((framework) => ['--framework', framework]) });

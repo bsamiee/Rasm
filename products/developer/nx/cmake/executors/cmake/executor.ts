@@ -46,7 +46,7 @@ const Cmake = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Cmake, function* ({ tree, configure: preset, build, test, install, package: packed, fixes, __unparsed__: words = [] }, context, { data: { root } }) {
+const execute = executor(Cmake, function* ({ tree, configure: preset, build, test, install, package: packed, fixes, __unparsed__: words }, context, { data: { root } }) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const cwd = path.join(context.root, tree);
     const ran = (argv: Array.NonEmptyReadonlyArray<string>, last: boolean) => spawned(Array.appendAll(argv, last ? words : []), { cwd, stdout: 'inherit', stderr: 'inherit' });

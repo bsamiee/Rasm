@@ -6,19 +6,30 @@ import type { Worker } from 'node:worker_threads';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type ProjectGraphProjectNode, type TaskGraph } from '@nx/devkit';
 import { killChildOnHostExit, quoteShellArg } from '@nx/devkit/internal';
-import { Array, Cause, Config, ConfigProvider, Duration, Effect, Formatter, Layer, Logger, ManagedRuntime, Match, Option, type PlatformError, Predicate, References, Schema, Scope, type Sink, Stream, String, Struct, Tuple } from 'effect';
-import { Toml } from 'effect/encoding';
+import { Array, Boolean, Cause, Config, ConfigProvider, Duration, Effect, Formatter, Layer, Logger, ManagedRuntime, Match, Option, type PlatformError, Predicate, References, Schema, SchemaGetter, Scope, type Sink, Stream, String, Struct, Tuple } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Words = Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Words after -- of the run, appended after the configured arguments', $default: { $source: 'unparsed' }, hidden: true, 'x-priority': 'internal' });
-const Dry = Schema.Struct({ dryRun: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Prints each change and makes none, as NX_DRY_RUN=true does' }) });
+const Words = Schema.Array(Schema.String)
+    .annotate({ description: 'Words after -- of the run, appended after the configured arguments', $default: { $source: 'unparsed' }, hidden: true, 'x-priority': 'internal' })
+    .pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
+const Dry = Schema.Struct({
+    dryRun: Schema.Boolean.annotate({ description: 'Prints each change and makes none, as NX_DRY_RUN=true does' }).pipe(
+        Schema.withDecodingDefaultKey(Effect.succeed(false)),
+        Schema.decode({ decode: SchemaGetter.transformEffect((stated) => Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie, Effect.map(Boolean.or(stated)))), encode: SchemaGetter.passthrough() }),
+    ),
+});
 const Folder = Schema.Struct({
     variable: Schema.String.annotate({ description: 'Environment variable naming the folder' }),
     home: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Path segments under the user's home folder the tool reads where the variable is unset, an unset variable without them naming no folder" }),
     segments: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Path segments under the folder' }),
-});
+}).pipe(
+    Schema.decodeTo(Schema.Option(Schema.String), {
+        decode: SchemaGetter.transformEffect(({ variable, home, segments = [] }) => Config.String(variable).pipe(Config.option, Effect.orDie, Effect.map(Option.orElse(() => Option.map(Option.fromUndefinedOr(home), (under) => join(homedir(), ...under)))), Effect.map(Option.map((folder) => join(folder, ...segments))))),
+        encode: SchemaGetter.forbiddenEncoding,
+    }),
+);
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -26,9 +37,6 @@ class NxError extends Schema.TaggedError<NxError, { readonly brand: unique symbo
     reason: Schema.TaggedUnion({
         Exited: { code: Schema.Int, stdout: Schema.String, stderr: Schema.String },
         Failed: { step: Schema.String },
-        Invalid: { code: Schema.String },
-        Unloaded: { tool: Schema.String },
-        Unmatched: { input: Schema.Array(Schema.String), outputs: Schema.Array(Schema.String), tasks: Schema.Array(Schema.String) },
     }),
     subject: Schema.String,
     cause: Schema.optionalKey(Schema.Defect()),
@@ -84,10 +92,6 @@ const runtime = ManagedRuntime.make(Layer.mergeAll(hosted, Logger.layer([reporte
 
 const run = <A, E>(effect: Effect.Effect<A, E, NodeServices | Scope.Scope>) => runtime.runPromise(effect.pipe(Effect.mapError(legible), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv())));
 
-const line = (argv: readonly string[]) => argv.map(quoteShellArg).join(' ');
-
-const dried = (dryRun = false) => Effect.map(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false)), (stated) => dryRun || stated);
-
 const executor = <S extends Schema.Decoder<unknown>, A>(options: S, body: (stated: S['Type'], context: ExecutorContext, project: ProjectGraphProjectNode) => Effect.fn.Return<A, Error, NodeServices | Scope.Scope>) => {
     const stated = Effect.fnUntraced(body);
     const execute = (raw: unknown, context: ExecutorContext) =>
@@ -113,13 +117,7 @@ const batched = <S extends Schema.Decoder<unknown>, A, E>(options: S, body: (gra
             .values();
 };
 
-const located = ({ variable, home, segments = [] }: typeof Folder.Type) =>
-    Config.map(Config.option(Config.String(variable)), (held) =>
-        held.pipe(
-            Option.orElse(() => Option.map(Option.fromUndefinedOr(home), (under) => join(homedir(), ...under))),
-            Option.map((folder) => join(folder, ...segments)),
-        ),
-    );
+const line = (argv: readonly string[]) => argv.map(quoteShellArg).join(' ');
 
 const spawned = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<string>, { within = Duration.infinity, tee, ...options }: ChildProcess.CommandOptions & { readonly within?: Duration.Input | undefined; readonly tee?: Sink.Sink<unknown, Uint8Array, unknown, PlatformError.PlatformError> | undefined } = {}) {
     const [command, deadline] = [CommandLine.display(argv), Duration.fromInputUnsafe(within)];
@@ -132,8 +130,6 @@ const spawned = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<s
     return code === 0 ? stdout : yield* NxError.of({ _tag: 'Exited', code, stdout: tee === undefined ? stdout.trim() : '', stderr: stderr.trim() }, command)();
 }, Effect.scoped);
 
-const toml = (text: string, subject: string) => Effect.mapError(Effect.fromResult(Toml.parse(text)), (cause) => new Cause.UnknownError(cause, `${subject} does not read as TOML`));
-
 const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker | NodeChildProcess>, reply: S, failed: (cause: unknown) => NxError) =>
     Effect.acquireDisposable(start).pipe(
         Effect.flatMap((peer) => Effect.raceFirst(Effect.tryPromise({ try: (signal) => once(peer, 'message', { signal }), catch: failed }), Effect.flatMap(Effect.tryPromise({ try: (signal) => once(peer, 'exit', { signal }), catch: failed }), failed))),
@@ -143,4 +139,4 @@ const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batched, dried, Dry, executor, Folder, legible, line, located, NxError, request, run, spawned, toml, Words };
+export { batched, Dry, executor, Folder, line, NxError, request, run, spawned, Words };

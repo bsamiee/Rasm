@@ -56,7 +56,7 @@ const targets = (root: string, { packages, linked, globs, sources }: Resolved, c
         },
         serve: {
             storybook: {
-                command: line([storybook.name, 'dev']),
+                command: `${storybook.name} dev`,
                 ...needs,
                 continuous: true,
                 readyWhen: { logMatches: 'Storybook ready!' },

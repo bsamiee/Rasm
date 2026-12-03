@@ -5,7 +5,7 @@ import { dirname, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { type BatchExecutorTaskResult, findProjectForPath, hashObject } from '@nx/devkit/internal';
-import { batched, executor, legible, NxError, request, Words } from '@rasm/nx/runtime';
+import { batched, executor, NxError, request, Words } from '@rasm/nx/runtime';
 import { imported } from '@rasm/nx/worker';
 import { Array, Cause, Clock, Console, Effect, Exit, Formatter, Function, Option, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import type { CliOptions, parseCLI, TestModule, TestsNotFoundError, Vitest } from 'vitest/node';
@@ -41,7 +41,7 @@ const reported = (module: TestModule) =>
     });
 
 const tested = Effect.fnUntraced(function* (root: string, group: Array.NonEmptyReadonlyArray<Planned>) {
-    const { config, attachmentsDir, __unparsed__: words = [] } = Array.headNonEmpty(group).options;
+    const { config, attachmentsDir, __unparsed__: words } = Array.headNonEmpty(group).options;
     const entry = resolve(root, config);
     const node = yield* imported<{ readonly createVitest: (options: CliOptions) => Promise<Vitest>; readonly parseCLI: typeof parseCLI; readonly TestsNotFoundError: typeof TestsNotFoundError }>('vitest/node', entry);
     const { filter, options: parsed } = node.parseCLI(['vitest', 'run', ...words]);
@@ -95,7 +95,7 @@ const tested = Effect.fnUntraced(function* (root: string, group: Array.NonEmptyR
 const settled = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<Planned>, run: Effect.Effect<readonly BatchExecutorTaskResult[], Error>) {
     const [startTime, outcome, endTime] = yield* Effect.all([Clock.currentTimeMillis, Effect.result(run), Clock.currentTimeMillis]);
     return Result.match(outcome, {
-        onFailure: Function.flow(legible, ({ message }) => Array.map(group, ({ task }): BatchExecutorTaskResult => ({ task, result: { success: false, terminalOutput: message, startTime, endTime } }))),
+        onFailure: (error) => Array.map(group, ({ task }): BatchExecutorTaskResult => ({ task, result: { success: false, terminalOutput: Formatter.format(error), startTime, endTime } })),
         onSuccess: Array.map(({ task, result }): BatchExecutorTaskResult => ({ task, result: { startTime, endTime, ...result } })),
     });
 });

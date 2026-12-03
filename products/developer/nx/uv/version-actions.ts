@@ -1,10 +1,11 @@
 import { dirname, join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type ProjectGraph, type Tree } from '@nx/devkit';
-import { run, spawned, toml } from '@rasm/nx/runtime';
-import { Locked, relocked, texted } from '@rasm/nx/versioning';
+import { run, spawned } from '@rasm/nx/runtime';
+import { relocked } from '@rasm/nx/versioning';
 import { clean, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
 import { Array, Cause, Effect, Function, Option, Predicate, Record, Schema, SemVer, Stream, String, Struct } from 'effect';
+import { Toml } from 'effect/encoding';
 import { VersionActions } from 'nx/release';
 import plugin from '#/package.json' with { type: 'json' };
 import { MANIFEST } from '#/workspace';
@@ -15,7 +16,6 @@ const PRERELEASES = { a: 'alpha', b: 'beta', rc: 'rc' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Table = Schema.Record(Schema.String, Schema.Unknown);
 const Project = Schema.Struct({
     project: Schema.Struct({
         name: Schema.String,
@@ -25,7 +25,7 @@ const Project = Schema.Struct({
     }),
     'dependency-groups': Schema.Record(Schema.String, Schema.Array(Schema.Unknown)).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
-const Raw = Schema.Struct({ project: Table });
+const Raw = Schema.Struct({ project: Schema.Record(Schema.String, Schema.Unknown) });
 const Pylock = Schema.Struct({ packages: Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.String) })) });
 const Semantic = Schema.Struct({
     epoch: Schema.Literal(0),
@@ -71,8 +71,8 @@ const raised = (floors: ReadonlyMap<string, string>, row: string) =>
     );
 
 const project = Effect.fnUntraced(function* (tree: Tree, at: string) {
-    const text = yield* texted(tree, at);
-    const parsed = yield* toml(text, at).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Table)));
+    const text = yield* Effect.fromNullishOr(tree.read(at, 'utf-8'));
+    const parsed = yield* Effect.fromResult(Toml.parse(text));
     const [decoded, raw] = yield* Effect.all([Schema.decodeUnknownEffect(Project)(parsed), Schema.decodeUnknownEffect(Raw)(parsed)]);
     const rows = [...decoded.project.dependencies, ...Object.values(decoded.project['optional-dependencies']).flat(), ...Object.values(decoded['dependency-groups']).flat().filter(Predicate.isString)];
     return { text, parsed, project: decoded.project, groups: decoded['dependency-groups'], table: raw.project, names: new Set(Array.getSomes(rows.map(required)).map(({ name }) => name)) };
@@ -88,11 +88,11 @@ const named = Effect.fnUntraced(function* (tree: Tree, projectGraph: ProjectGrap
     return held.map(({ dependency }) => dependency);
 }, run);
 
-const released = Effect.fnUntraced(function* (tree: Tree, manifest: string, options: unknown) {
-    const [{ lock }, { project: stated }] = yield* Effect.all([Schema.decodeUnknownEffect(Locked)(options), project(tree, manifest)]);
+const released = Effect.fnUntraced(function* (tree: Tree, manifest: string) {
+    const { project: stated } = yield* project(tree, manifest);
     const compile = ['uv', '--color', 'never', 'pip', 'compile', '-', '--no-deps', '--quiet', '--format', 'pylock.toml'] as const;
-    const stdout = yield* spawned(compile, { cwd: join(tree.root, dirname(lock)), stdin: Stream.encodeText(Stream.make(stated.name)) });
-    const { packages } = yield* toml(stdout, compile.join(' ')).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Pylock)));
+    const stdout = yield* spawned(compile, { cwd: join(tree.root, dirname(manifest)), stdin: Stream.encodeText(Stream.make(stated.name)) });
+    const { packages } = yield* Effect.flatMap(Effect.fromResult(Toml.parse(stdout)), Schema.decodeUnknownEffect(Pylock));
     const found = Array.findFirst(packages, ({ name, version }) => (normalized(name) === normalized(stated.name) ? Option.fromUndefinedOr(version) : Option.none()));
     const latest = yield* Effect.fromOption(found, () => new Cause.NoSuchElementError(`${compile.join(' ')} locks no version of ${stated.name}`));
     return { currentVersion: yield* semver(latest), logText: compile.join(' ') };
@@ -148,7 +148,7 @@ class UvVersionActions extends VersionActions {
     }
 
     override readCurrentVersionFromRegistry(tree: Tree) {
-        return released(tree, this.manifest, this.finalConfigForProject.versionActionsOptions);
+        return released(tree, this.manifest);
     }
 
     override readDependencies(tree: Tree, projectGraph: ProjectGraph) {

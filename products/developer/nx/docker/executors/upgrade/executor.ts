@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { dried, Dry, executor, spawned } from '@rasm/nx/runtime';
+import { Dry, executor, spawned } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Filter, Option, Order, Record, Schema, String } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { Imaged } from '#/plugin';
@@ -36,7 +36,7 @@ const parsed = (reference: string) => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(Upgrade, function* ({ dryRun }, context, { data: { root } }) {
-    const [fs, dry] = yield* Effect.all([FileSystem.FileSystem, dried(dryRun)]);
+    const fs = yield* FileSystem.FileSystem;
     const file = join(root, 'package.json');
     const text = yield* fs.readFileString(join(context.root, file));
     const {
@@ -58,7 +58,7 @@ const execute = executor(Upgrade, function* ({ dryRun }, context, { data: { root
     yield* Effect.forEach(moves, ({ name, from, to }) => Effect.logInfo(`${name} ${from} -> ${to} in ${file}`), { discard: true });
     yield* Effect.forEach(failures, (failure) => Effect.logError(failure), { discard: true });
     const edits = moves.flatMap(({ name, to }) => modify(text, [...IMAGES, name], to, {}));
-    yield* Effect.when(fs.writeFileString(join(context.root, file), applyEdits(text, edits)), Effect.succeed(Array.isReadonlyArrayNonEmpty(edits) && !dry));
+    yield* Effect.when(fs.writeFileString(join(context.root, file), applyEdits(text, edits)), Effect.succeed(Array.isReadonlyArrayNonEmpty(edits) && !dryRun));
     return { success: Array.isReadonlyArrayEmpty(failures) };
 });
 

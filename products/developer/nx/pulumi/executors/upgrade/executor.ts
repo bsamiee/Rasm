@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { dried, Dry, executor } from '@rasm/nx/runtime';
+import { Dry, executor } from '@rasm/nx/runtime';
 import { newest } from '@rasm/nx/versioning';
 import { Array, DateTime, Effect, FileSystem, flow, Option, Predicate, Record, Result, Schema, SemVer, Stream } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
@@ -61,7 +61,7 @@ const provided = Effect.fnUntraced(function* (address: string) {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(Upgrade, function* ({ dryRun }, context, { data: { root } }) {
-    const [fs, dry] = yield* Effect.all([FileSystem.FileSystem, dried(dryRun)]);
+    const fs = yield* FileSystem.FileSystem;
     const file = join(root, 'package.json');
     const text = yield* fs.readFileString(join(context.root, file));
     const { nx } = yield* Schema.decodeEffect(Manifest)(text);
@@ -90,7 +90,7 @@ const execute = executor(Upgrade, function* ({ dryRun }, context, { data: { root
         text,
         edits.flatMap(([path, value]) => modify(text, [...path], value, {})),
     );
-    yield* Effect.when(fs.writeFileString(join(context.root, file), rewritten), Effect.succeed(Array.isReadonlyArrayNonEmpty(edits) && !dry));
+    yield* Effect.when(fs.writeFileString(join(context.root, file), rewritten), Effect.succeed(Array.isReadonlyArrayNonEmpty(edits) && !dryRun));
     return { success: failures.length === 0 };
 });
 

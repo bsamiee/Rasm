@@ -4,7 +4,6 @@ import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:p
 import { cwd } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import {
-    AggregateCreateNodesError,
     type CreateDependencies,
     type CreateDependenciesContext,
     type CreateNodesContext,
@@ -33,7 +32,7 @@ import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-contex
 import collection from '#/executors.json' with { type: 'json' };
 import { inside, within } from '#/files';
 import plugin from '#/package.json' with { type: 'json' };
-import { legible, NxError } from '#/runtime';
+import { NxError } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -236,10 +235,7 @@ const inferringFiles = <S extends Schema.Decoder<unknown>, C extends Read, R>(
     inferring(options, entered, function* (files, settings, context) {
         const anchor = anchored(context.workspaceRoot);
         const [pass, selected] = yield* Effect.all([caching<C>({ ...cache, options: settings }), select(files, anchor)]);
-        return yield* Effect.tryPromise({
-            try: () => createNodesFromFiles((file) => entered(Effect.provideService(infer(file, pass, settings, context, anchor, selected), Root, context.workspaceRoot)), selected, settings, context),
-            catch: (cause) => (cause instanceof AggregateCreateNodesError ? cause : new AggregateCreateNodesError([[null, legible(cause)]], [])),
-        });
+        return yield* Effect.promise(() => createNodesFromFiles((file) => entered(Effect.provideService(infer(file, pass, settings, context, anchor, selected), Root, context.workspaceRoot)), selected, settings, context));
     });
 
 const manifested = Effect.fnUntraced(function* (workspaceRoot: string, root: string) {

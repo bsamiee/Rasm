@@ -1,6 +1,6 @@
 import { createProjectFileMapUsingProjectGraph, type ExecutorContext } from '@nx/devkit';
 import { createTaskId, matchGlobPaths } from '@nx/devkit/internal';
-import { Array, Config, Effect, Function, Graph, Option, Record, Schema, String, Struct } from 'effect';
+import { Array, Cause, Config, Effect, Function, Graph, Option, Record, Schema, String, Struct } from 'effect';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { getLatestGitTagForPattern, sanitizeProjectNameForGitTag } from 'nx/src/command-line/release/utils/git';
 import { RepoGitTags } from 'nx/src/command-line/release/utils/repository-git-tags';
@@ -38,14 +38,14 @@ const packaged = Effect.fnUntraced(function* ({ root, projectName, targetName, c
         return { input: dependentTasksOutputFiles, tasks: ids, outputs: outputs.flat(), files: found.filter((_, index) => selected[index]) };
     });
     const [outputs, files] = [Array.dedupe(matched.flatMap(Struct.get('outputs'))), Array.dedupe(matched.flatMap(Struct.get('files'))).toSorted()];
-    return outputs.length > 0 && files.length === 0 ? yield* NxError.of({ _tag: 'Unmatched', input: matched.map(Struct.get('input')), outputs, tasks: Array.dedupe(matched.flatMap(Struct.get('tasks'))) }, own)() : { project, target, outputs, files };
+    return outputs.length > 0 && files.length === 0 ? yield* new Cause.NoSuchElementError(`${own} unmatched input: ${matched.map(Struct.get('input')).join(' ')}, outputs: ${outputs.join(' ')}, tasks: ${Array.dedupe(matched.flatMap(Struct.get('tasks'))).join(' ')}`) : { project, target, outputs, files };
 });
 
 const released = Effect.fnUntraced(function* ({ root, projectName, projectGraph, nxJsonConfiguration }: ExecutorContext) {
     const project = yield* Effect.fromNullishOr(projectName);
     const files = yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph));
     const { error, nxReleaseConfig } = yield* Effect.promise(() => createNxReleaseConfig(projectGraph, files, nxJsonConfiguration.release));
-    const group = error === null ? Array.findFirst(Record.toEntries(nxReleaseConfig?.groups ?? {}), ([, { projects }]) => projects.includes(project)) : yield* NxError.of({ _tag: 'Invalid', code: error.code }, 'nx.json release')(error);
+    const group = error === null ? Array.findFirst(Record.toEntries(nxReleaseConfig?.groups ?? {}), ([, { projects }]) => projects.includes(project)) : yield* new Cause.UnknownError(error, `nx.json release invalid code: ${error.code}`);
     const [head, ordered] = yield* Effect.all([spawned(['git', 'tag', '--points-at', 'HEAD'], { cwd: root }), Effect.promise(() => RepoGitTags.create().resolveTags())]);
     const tags = Array.intersection(ordered, head.split('\n'));
     const held = yield* Effect.transposeOption(Option.map(group, ([name, { releaseTag }]) => Effect.promise(() => getLatestGitTagForPattern(releaseTag.pattern, { projectName: sanitizeProjectNameForGitTag(project), releaseGroupName: name }, Function.constant(Promise.resolve(tags)), releaseTag))));

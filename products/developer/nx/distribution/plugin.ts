@@ -26,7 +26,7 @@ class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         outputPath: Schema.optionalKey(Schema.String),
         storeCredentials: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-        nativeSdks: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Folder))),
+        nativeSdks: Schema.optionalKey(Schema.Record(Schema.String, Folder.pipe(Schema.toEncoded, Schema.Array))),
     }),
 ) {}
 

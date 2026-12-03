@@ -41,7 +41,7 @@ const Products = Schema.Array(
 
 const configured = Config.map(Config.withDefault(Config.Int('GIT_CONFIG_COUNT'), 0), (count) => ({ GIT_CONFIG_COUNT: `${count + 1}`, [`GIT_CONFIG_KEY_${count}`]: 'status.branch', [`GIT_CONFIG_VALUE_${count}`]: 'false' }));
 
-const commands = Effect.fnUntraced(function* ({ runs, applications = [], results = [], built, approved, symbols, dryRun: dry = false, __unparsed__: words = [] }: Run, root: string) {
+const commands = Effect.fnUntraced(function* ({ runs, applications = [], results = [], built, approved, symbols, dryRun: dry = false, __unparsed__: words = [] }: typeof Run.Encoded, root: string) {
     const [fs, stated] = yield* Effect.all([FileSystem.FileSystem, configured]);
     const cleared = Record.map(
         Record.filter(env, (_, name) => name.startsWith('NX_') || name === 'LERNA_PACKAGE_NAME'),

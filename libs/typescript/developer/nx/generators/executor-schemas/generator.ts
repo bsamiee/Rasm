@@ -51,7 +51,7 @@ const generate = Effect.fnUntraced(function* (tree: Tree) {
         rows.flat(),
         Effect.fnUntraced(function* (row) {
             const [file = row.implementation, exported = 'execute'] = row.implementation.split('#');
-            const loaded = yield* Effect.try({ try: (): unknown => loadTsFile(resolveImplementation(file, path.join(tree.root, path.dirname(row.collection)), row.package, projects)), catch: NxError.of({ _tag: 'Unloaded', tool: 'nx' }, path.join(row.root, file)) });
+            const loaded = yield* Effect.try({ try: (): unknown => loadTsFile(resolveImplementation(file, path.join(tree.root, path.dirname(row.collection)), row.package, projects)), catch: NxError.of({ _tag: 'Failed', step: 'load' }, path.join(row.root, file)) });
             const module = Option.liftPredicate(loaded, Predicate.isObject);
             const batched = exported === 'execute' && Option.exists(module, (held) => Predicate.hasProperty(held, 'batch'));
             return pipe(

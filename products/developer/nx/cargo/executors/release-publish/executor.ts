@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { credentialed, released } from '@rasm/nx/delivery';
-import { dried, Dry, executor, spawned, Words } from '@rasm/nx/runtime';
+import { Dry, executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Effect, Equal, Option, Path, Schema, SemVer, Struct } from 'effect';
 import { CRATES_IO, indexed } from '#/registry';
 import { Crate, variable } from '#/workspace';
@@ -24,8 +24,8 @@ const Publish = Dry.mapFields(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Publish, function* ({ dryRun, cwd: root, package: named, packages = [], registry, __unparsed__: words = [] }, context, node) {
-    const [path, dry] = yield* Effect.all([Path.Path, dried(dryRun)]);
+const execute = executor(Publish, function* ({ dryRun: dry, cwd: root, package: named, packages = [], registry, __unparsed__: words }, context, node) {
+    const path = yield* Path.Path;
     const cwd = path.resolve(context.root, root);
     const members = [{ root: node.data.root, name: named }, ...(dry ? packages : [])];
     const selected = members.flatMap((member) => ['--package', `path+${pathToFileURL(path.resolve(context.root, member.root)).href}#${member.name}`]);

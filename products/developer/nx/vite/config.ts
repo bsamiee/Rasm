@@ -34,7 +34,7 @@ const Inspected = Schema.Struct({ stated: Schema.Boolean, ...Struct.pick(Loaded.
 const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, outDir: string | undefined) {
     const at = join(workspaceRoot, file);
     const local = (to: string) => normalizePath(relative(workspaceRoot, to));
-    const unloaded = NxError.of({ _tag: 'Unloaded', tool: 'vite' }, file);
+    const unloaded = NxError.of({ _tag: 'Failed', step: 'vite load' }, file);
     const worker = (command: 'build' | 'serve') => Effect.sync(() => new Worker(WORKER, { workerData: { at, outDir, command } }));
     const resolved = request(worker('build'), Loaded, unloaded);
     const [resolution, vite] = yield* Effect.all([resolved, imported<{ readonly parseSync: typeof parseSync }>('vite', at)], { concurrency: 'unbounded' });

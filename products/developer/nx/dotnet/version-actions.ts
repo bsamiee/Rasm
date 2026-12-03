@@ -1,6 +1,6 @@
 import type { Tree } from '@nx/devkit';
 import { run, spawned } from '@rasm/nx/runtime';
-import { texted, versionActions } from '@rasm/nx/versioning';
+import { versionActions } from '@rasm/nx/versioning';
 import ast from '@xml-tools/ast';
 import xml, { type DocumentCstNode } from '@xml-tools/parser';
 import { Array, Cause, Effect, flow, identity, Option, Result, Schema, SemVer, String, Struct } from 'effect';
@@ -28,7 +28,7 @@ const located = Effect.fnUntraced(function* (text: string, at: string) {
 });
 
 const shipped = Effect.fnUntraced(function* (tree: Tree, version: string, files: typeof Tracking.Type) {
-    const [recorded, pending, release] = yield* Effect.all([texted(tree, files.shipped), texted(tree, files.unshipped), Effect.mapError(Effect.fromResult(SemVer.parse(version)), (cause) => new Cause.UnknownError(cause, `${version} is no semantic version`))]);
+    const [recorded, pending, release] = yield* Effect.all([Effect.fromNullishOr(tree.read(files.shipped, 'utf-8')), Effect.fromNullishOr(tree.read(files.unshipped, 'utf-8')), Effect.mapError(Effect.fromResult(SemVer.parse(version)), (cause) => new Cause.UnknownError(cause, `${version} is no semantic version`))]);
     const [rows, comments] = Array.partition(
         pending.split('\n'),
         Result.liftPredicate((row: string) => !row.trimStart().startsWith(';'), identity),

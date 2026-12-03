@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { credentialed, packaged, released } from '@rasm/nx/delivery';
-import { dried, Dry, executor, spawned, Words } from '@rasm/nx/runtime';
+import { Dry, executor, spawned, Words } from '@rasm/nx/runtime';
 import cf from 'cf/package.json' with { type: 'json' };
 import { Array, Cause, Effect, FileSystem, Function, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Application } from '#/executors/package/executor';
@@ -53,8 +53,8 @@ const fed = Effect.fnUntraced(function* (root: string, archive: string, files: r
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Publish, function* ({ exports, dryRun, __unparsed__: words = [] }, context) {
-    const [dry, tag, { files }] = yield* Effect.all([dried(dryRun), Effect.map(released(context), Option.map(Struct.get('tag'))), packaged(context)]);
+const execute = executor(Publish, function* ({ exports, dryRun: dry, __unparsed__: words }, context) {
+    const [tag, { files }] = yield* Effect.all([Effect.map(released(context), Option.map(Struct.get('tag'))), packaged(context)]);
     yield* Option.match(dry ? Option.orElseSome(tag, () => `<tag nx release makes for ${context.projectName}>`) : tag, {
         onNone: () => Effect.void,
         onSome: (at) => Effect.forEach(exports, ({ archive }) => fed(context.root, archive, files, at, dry, words), { discard: true }),

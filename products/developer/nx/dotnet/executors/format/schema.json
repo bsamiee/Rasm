@@ -45,32 +45,6 @@
                 "type": "string"
             }
         },
-        "temporary": {
-            "type": "object",
-            "properties": {
-                "variable": {
-                    "type": "string",
-                    "description": "Environment variable naming the folder"
-                },
-                "home": {
-                    "type": "array",
-                    "description": "Path segments under the user's home folder the tool reads where the variable is unset, an unset variable without them naming no folder",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "segments": {
-                    "type": "array",
-                    "description": "Path segments under the folder",
-                    "items": {
-                        "type": "string"
-                    }
-                }
-            },
-            "required": ["variable"],
-            "additionalProperties": true,
-            "description": "Folder the commands take as TMPDIR, which .NET's Path.GetTempPath reads on Unix and where Roslyn's MSBuild build host leaves the socket of its named pipe"
-        },
         "__unparsed__": {
             "type": "array",
             "description": "Words after -- of the run, appended after the configured arguments",
@@ -87,5 +61,5 @@
     "required": ["commands", "project"],
     "additionalProperties": true,
     "title": "Format",
-    "description": "Runs dotnet format commands in order on one project, once per target framework the options name, formatting the files of that project alone, linked files included"
+    "description": "Runs dotnet format commands in order on one project, once per target framework the options name, formatting the files of that project alone, linked files included, under a TMPDIR in CACHE_DIR where that is set, as .NET reads TMPDIR on Unix and the MSBuild build host of Roslyn leaves the socket of its named pipe there"
 }

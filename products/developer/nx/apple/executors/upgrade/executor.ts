@@ -1,4 +1,4 @@
-import { dried, Dry, executor, spawned } from '@rasm/nx/runtime';
+import { Dry, executor, spawned } from '@rasm/nx/runtime';
 import { newest } from '@rasm/nx/versioning';
 import { Array, Cause, DateTime, Effect, FileSystem, Option, Path, Result, Schema, SemVer, Struct } from 'effect';
 import { commands } from '#/executors/run/executor';
@@ -39,8 +39,8 @@ const upgraded = Effect.fnUntraced(function* (requirement: { readonly url: strin
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Upgrade, function* ({ package: root, dryRun }, context) {
-    const [fs, path, dry] = yield* Effect.all([FileSystem.FileSystem, Path.Path, dried(dryRun)]);
+const execute = executor(Upgrade, function* ({ package: root, dryRun: dry }, context) {
+    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const file = path.join(context.root, root, MANIFEST);
     const { dependencies } = yield* Declared.read(context.root, root);
     const requirements = dependencies

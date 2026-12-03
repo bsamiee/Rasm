@@ -118,12 +118,12 @@ const tasked = (tasks: TaskGraph, project: string, target: string) =>
 
 const outputs = (graph: ProjectGraph, project: string, target: string, configuration?: string, overrides: Record.ReadonlyRecord<string, unknown> = {}) => tasked(taskGraph(graph, [project], [target], configuration, overrides), project, target).outputs;
 
-const targetOptions = <A>(schema: Schema.Decoder<A>, graph: ProjectGraph, project: string, target: string, configuration?: string) =>
-    Schema.decodeUnknownPromise(schema)(
+const targetOptions = <S extends Schema.Constraint>(schema: S, graph: ProjectGraph, project: string, target: string, configuration?: string) =>
+    Schema.decodeUnknownPromise(Schema.toEncoded(schema))(
         readTargetOptions({ project, target, ...(configuration === undefined ? {} : { configuration }) }, { root: workspaceRoot, cwd: workspaceRoot, isVerbose: false, projectGraph: graph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(graph), nxJsonConfiguration: readNxJson(workspaceRoot) }),
     );
 
-const batchInputs = <A>(schema: Schema.Decoder<A>, graph: ProjectGraph, tasks: TaskGraph) => Effect.runPromise(Effect.all(Record.map(tasks.tasks, ({ target }) => Effect.promise(() => targetOptions(schema, graph, target.project, target.target, target.configuration)))));
+const batchInputs = <S extends Schema.Constraint>(schema: S, graph: ProjectGraph, tasks: TaskGraph) => Effect.runPromise(Effect.all(Record.map(tasks.tasks, ({ target }) => Effect.promise(() => targetOptions(schema, graph, target.project, target.target, target.configuration)))));
 
 const versionActions = <A extends VersionActions>(Actions: new (...args: ConstructorParameters<typeof VersionActions>) => A, tree: Tree, graph: ProjectGraph, project: string, release?: NxJsonConfiguration['release']) =>
     Effect.gen(function* () {

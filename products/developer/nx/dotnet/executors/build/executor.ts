@@ -38,7 +38,7 @@ const escaped = (text: string) => text.replaceAll(/[%*?@$();',"]/gu, (character)
 
 const built = Effect.fnUntraced(function* (root: string, group: Array.NonEmptyReadonlyArray<Planned>) {
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-    const [, { command, solution = {}, __unparsed__: words = [] }] = Array.headNonEmpty(group);
+    const [, { command, solution = {}, __unparsed__: words }] = Array.headNonEmpty(group);
     const assigned = Record.collect(solution, (file, configuration): Xml.Element => ({ name: 'ProjectConfiguration', attributes: { Project: file, AbsolutePath: path.resolve(root, file) }, children: [configuration] }));
     const projects = Array.map(group, ([, { project }]) => path.resolve(root, project));
     const folder = yield* fs.makeTempDirectoryScoped();

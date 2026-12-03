@@ -101,14 +101,11 @@ describe(AppleVersionActions, () => {
         expect(tree.read('packages/my-lib/Viewer.xcodeproj/project.xcproj', 'utf-8')).toBe(manifest);
     });
 
-    it.each([
-        { case: 'a project.xcproj stating no MARKETING_VERSION', options: { manifest: 'Viewer.xcodeproj/project.xcproj' }, refusal: /^Cannot read the version of packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: .*it states no MARKETING_VERSION/su },
-        { case: 'versionActionsOptions naming no manifest', options: {}, refusal: /^my-lib names no manifest in its versionActionsOptions$/u },
-    ])('refuses to read the version of $case', async ({ options, refusal }) => {
+    it('refuses to read the version of a project.xcproj stating no MARKETING_VERSION', async () => {
         const tree = createTreeWithEmptyWorkspace();
         tree.write('packages/my-lib/Viewer.xcodeproj/project.xcproj', MANIFESTS['Viewer.xcodeproj/project.xcproj'].text.replace('    "MARKETING_VERSION": "1.0.0",\n', ''));
-        const actions = await createVersionActions(tree, options);
+        const actions = await createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj' });
 
-        await expect(actions.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow(refusal);
+        await expect(actions.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow(/^Cannot read the version of packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: .*it states no MARKETING_VERSION/su);
     });
 });

@@ -9,11 +9,11 @@ import { packaged } from '@rasm/nx/delivery';
 import { globbed, inside } from '@rasm/nx/files';
 import { PLATFORM } from '@rasm/nx/inference';
 import { installed } from '@rasm/nx/installation';
-import { type Folder, line, located, spawned, toml } from '@rasm/nx/runtime';
+import { type Folder, line, spawned } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
 import { Array, Cause, Config, Duration, Effect, FileSystem, Function, Glob, Option, Path, Predicate, pipe, Record, Result, Schedule, Schema, SemVer, Stream, Struct, UndefinedOr } from 'effect';
-import { Yaml, Zip } from 'effect/encoding';
+import { Toml, Yaml, Zip } from 'effect/encoding';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import type { ChildProcessSpawner } from 'effect/process';
 import { applyEdits, modify } from 'jsonc-parser';
@@ -64,7 +64,7 @@ interface Host {
     readonly operations?: Partial<Record<'typegen' | 'check' | 'test' | 'pack' | 'install', string>>;
     readonly output: string;
     readonly read: (text: string, file: string) => Effect.Effect<Option.Option<Fields>, Cause.UnknownError>;
-    readonly write?: (text: string, version: string, file: string) => Effect.Effect<string, Cause.UnknownError>;
+    readonly write?: (text: string, version: string, file: string) => Effect.Effect<string, Error>;
     readonly build?: {
         readonly executor: keyof typeof collection.executors;
         readonly command: string;
@@ -252,7 +252,7 @@ const stated = (host: Host, at: string, text: string, file: string, names: reado
 const built = Effect.fnUntraced(function* (context: ExecutorContext, node: ProjectGraphProjectNode, sdks: readonly (typeof Folder.Type)[]) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const { project, target, outputs, files: packed } = yield* packaged(context);
-    const placed = { sdks: Array.getSomes(yield* Effect.forEach(sdks, located)), os: Array.filterMap(node.data.tags ?? [], (tag) => Result.map(Schema.decodeUnknownResult(OsTag)(tag), ([, system]) => system)) };
+    const placed = { sdks: Array.getSomes(sdks), os: Array.filterMap(node.data.tags ?? [], (tag) => Result.map(Schema.decodeUnknownResult(OsTag)(tag), ([, system]) => system)) };
     const files = packed.map((file) => path.join(context.root, file));
     const rows = HOSTS.filter(({ technology }) => node.data.metadata?.technologies?.includes(technology) === true);
     const owners = createProjectRootMappings(context.projectGraph.nodes);
@@ -280,14 +280,14 @@ const HOSTS: readonly Host[] = [
         archive: '.zip',
         output: '.',
         read: (text, file) =>
-            toml(text, file).pipe(
+            Effect.fromResult(Toml.parse(text)).pipe(
                 Effect.flatMap(Schema.decodeUnknownEffect(Extension)),
                 Effect.mapBoth({
                     onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`),
                     onSuccess: ({ id, version, platforms, build }) => Option.some({ name: id, version, ...UndefinedOr.match(build?.generated?.platforms ?? platforms, { onUndefined: () => ({}), onDefined: (supported) => ({ platforms: supported, foreign: !supported.includes(`${BLENDER[platform]}-${arch}`) }) }) }),
                 }),
             ),
-        write: (text, version, file) => Effect.map(toml(text, file), (document) => patch(text, { ...document, version })),
+        write: (text, version) => Effect.map(Effect.fromResult(Toml.parse(text)), (document) => patch(text, { ...document, version })),
         build: {
             executor: 'extension-build',
             command: 'blender_ext.py build',

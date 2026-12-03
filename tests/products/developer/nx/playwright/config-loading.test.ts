@@ -24,7 +24,7 @@ describe('loading a Playwright config', () => {
     it('refuses a config that throws, naming the config', async ({ workspace }) => {
         const graphed = workspace.write({ 'apps/e2e/playwright.config.js': "throw new Error('config refused');\n" }).graph({ createNodes });
 
-        await expect(graphed).rejects.toSatisfy(refused(/^apps\/e2e\/playwright\.config\.js unloaded tool: playwright/u));
+        await expect(graphed).rejects.toSatisfy(refused(/^apps\/e2e\/playwright\.config\.js failed step: playwright load/u));
     });
 
     it.for([

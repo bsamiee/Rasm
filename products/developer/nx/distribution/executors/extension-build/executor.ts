@@ -2,8 +2,9 @@ import { hash } from 'node:crypto';
 import { patch } from '@decimalturn/toml-patch';
 import type { ExecutorContext } from '@nx/devkit';
 import { globbed } from '@rasm/nx/files';
-import { executor, spawned, toml, Words } from '@rasm/nx/runtime';
+import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Option, Path, Record, Result, Schema, Struct } from 'effect';
+import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import type { ChildProcess } from 'effect/process';
 import { BUILDER, EXTENSION } from '#/host-packages';
@@ -40,11 +41,7 @@ const Locked = Schema.Struct({
 
 const uv = (args: readonly string[], cwd: string, options: ChildProcess.CommandOptions = {}) => spawned(['uv', '--color', 'never', ...args], { cwd, ...options });
 
-const locked = (args: readonly string[], cwd: string) =>
-    uv(args, cwd).pipe(
-        Effect.flatMap((pylock) => toml(pylock, `uv ${args.join(' ')}`)),
-        Effect.flatMap(Schema.decodeUnknownEffect(Locked)),
-    );
+const locked = (args: readonly string[], cwd: string) => uv(args, cwd).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(Schema.decodeUnknownEffect(Locked)));
 
 const keyed = (stem: string, tags: readonly string[]) => {
     const expanded = tags.flatMap((tag) => {
@@ -132,13 +129,13 @@ const staged = Effect.fnUntraced(function* (context: ExecutorContext, root: stri
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Build, function* ({ outputPath: folder, operation, __unparsed__: words = [] }, context, { data: { root } }) {
+const execute = executor(Build, function* ({ outputPath: folder, operation, __unparsed__: words }, context, { data: { root } }) {
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     yield* {
         check: uv([...BUILDER, 'validate', root, ...words], context.root, { stdout: 'inherit' }),
         build: Effect.gen(function* () {
             const text = yield* fs.readFileString(path.join(context.root, root, EXTENSION));
-            const document = yield* toml(text, EXTENSION);
+            const document = yield* Effect.fromResult(Toml.parse(text));
             const declared = yield* Schema.decodeUnknownEffect(Manifest)(document);
             const bundle = yield* fs.exists(path.join(context.root, root, 'pyproject.toml'));
             yield* fs.makeDirectory(path.join(context.root, folder), { recursive: true });

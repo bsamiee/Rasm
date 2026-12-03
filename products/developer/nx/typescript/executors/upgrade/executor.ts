@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { detectPackageManager } from '@nx/devkit';
 import { getCatalogManager } from '@nx/devkit/internal';
-import { dried, Dry, executor, spawned } from '@rasm/nx/runtime';
+import { Dry, executor, spawned } from '@rasm/nx/runtime';
 import { Array, Boolean, Cause, DateTime, Effect, FileSystem, Filter, Match, Option, Order, Predicate, Record, Result, Schema, SemVer, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import npa from 'npm-package-arg';
@@ -114,10 +114,9 @@ const opened = Effect.fnUntraced(function* (root: string, file: string) {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Upgrade, function* ({ supported, dryRun }, context) {
-    const [fs, dry, bounds] = yield* Effect.all([
+const execute = executor(Upgrade, function* ({ supported, dryRun: dry }, context) {
+    const [fs, bounds] = yield* Effect.all([
         FileSystem.FileSystem,
-        dried(dryRun),
         Effect.all(
             Record.map(supported, ({ package: owner, file, path }) => listed(context.root, owner, file, path)),
             { concurrency: 'unbounded' },
