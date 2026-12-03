@@ -25,7 +25,7 @@ const SUMS = format({ dir: dirname(ANALYZER), name: parse(ANALYZER).name, ext: '
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Report extends Schema.Opaque<Report>()(
+const Report = Schema.fromJsonString(
     Schema.Struct({
         nodes: Schema.Array(Node),
         solutions: Schema.Record(Schema.String, Schema.Struct({ members: Schema.Array(Schema.String), inputs: Schema.Array(Schema.String), upgrade: Schema.Array(Schema.String) })),
@@ -34,10 +34,7 @@ class Report extends Schema.Opaque<Report>()(
         probed: Schema.Array(Schema.String),
         variables: Schema.Array(Schema.String),
     }),
-) {
-    static readonly empty: Report = { nodes: [], solutions: {}, failures: [], evaluated: [], probed: [], variables: [] };
-}
-const Reported = Schema.fromJsonString(Report);
+);
 const Timeout = Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_DOTNET_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -52,12 +49,12 @@ const limited = (node: Node): Option.Option<readonly NodeJS.Platform[]> => {
 
 const hosted = (node: Node) => Option.match(limited(node), { onNone: Function.constTrue, onSome: (supported) => supported.includes(platform) });
 
-const published = (workspaceRoot: string) => `${line(['dotnet', 'publish', relative(workspaceRoot, SOURCE), '--output', relative(workspaceRoot, dirname(ANALYZER))])} builds it`;
+const republish = (workspaceRoot: string) => `${line(['dotnet', 'publish', relative(workspaceRoot, SOURCE), '--output', relative(workspaceRoot, dirname(ANALYZER))])} builds it`;
 
 const ready = Effect.fnUntraced(function* (workspaceRoot: string, matched: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
     const [host, present, sourced, sums] = yield* Effect.all([Effect.promise(() => which('dotnet', { nothrow: true })), fs.exists(ANALYZER), fs.exists(SOURCE), Effect.option(fs.readFileString(SUMS))], { concurrency: 'unbounded' });
-    const resolved = Result.fromNullishOr(host, () => 'no folder of PATH holds dotnet').pipe(Result.filterOrFail(Function.constant(present), () => `${relative(workspaceRoot, ANALYZER)} is absent, ${published(workspaceRoot)}`));
+    const resolved = Result.fromNullishOr(host, () => 'no folder of PATH holds dotnet').pipe(Result.filterOrFail(Function.constant(present), () => `${relative(workspaceRoot, ANALYZER)} is absent, ${republish(workspaceRoot)}`));
     yield* Result.getFailure(resolved).pipe(
         Option.filter(() => matched.some((file) => PROJECTS.includes(extname(file)))),
         Option.map((reason) => Effect.sync(() => emitPluginWorkerLog('warn', `No MSBuild project of the workspace enters the graph, as ${reason}`))),
@@ -67,30 +64,29 @@ const ready = Effect.fnUntraced(function* (workspaceRoot: string, matched: reado
         globbed(workspaceRoot, [posix.join(normalizePath(relative(workspaceRoot, dirname(SOURCE))), '**/*.cs')]),
         Array.map((at) => join(workspaceRoot, at)),
     );
-    yield* Effect.fromOption(sums).pipe(
+    const changed = Effect.fromOption(sums).pipe(
         Effect.map((text) => Array.map(text.split('\n').filter(String.isNonEmpty), (row) => [join(dirname(SOURCE), row.slice(row.indexOf(' ')).trim()), row.slice(0, row.indexOf(' ')).toLowerCase()] as const)),
         Effect.flatMap((rows) =>
             Effect.zipWith(
                 Effect.filter(rows, ([file, digest]) => Effect.match(fs.readFile(file), { onFailure: () => true, onSuccess: (bytes) => hash('sha256', bytes) !== digest }), { concurrency: 'unbounded' }),
                 compiled,
-                (changed, found) => [...changed.map(Tuple.get(0)), ...Array.difference(found, rows.map(Tuple.get(0)))],
+                (differing, found) => [...differing.map(Tuple.get(0)), ...Array.difference(found, rows.map(Tuple.get(0)))],
             ),
         ),
         Effect.orElseSucceed(() => [SUMS]),
-        Effect.filterOrFail(Array.isArrayEmpty, (files) => new Cause.UnknownError(files, `${relative(workspaceRoot, ANALYZER)} predates ${files.map((file) => relative(workspaceRoot, file)).join(', ')}, ${published(workspaceRoot)}`)),
-        Effect.when(Effect.succeed(Result.isSuccess(resolved) && sourced)),
     );
-    return Result.getSuccess(resolved);
+    const newer = Result.isSuccess(resolved) && sourced ? yield* changed : [];
+    return newer.length === 0 ? Result.getSuccess(resolved) : yield* new Cause.UnknownError(newer, `${relative(workspaceRoot, ANALYZER)} predates ${newer.map((file) => relative(workspaceRoot, file)).join(', ')}, ${republish(workspaceRoot)}`);
 });
 
-const analyzed = Effect.fnUntraced(function* (workspaceRoot: string, matched: readonly string[]) {
+const analyze = Effect.fnUntraced(function* (workspaceRoot: string, matched: readonly string[]) {
     const argv = ['dotnet', ANALYZER, workspaceRoot] as const;
     const [fs, seconds, dumps] = yield* Effect.all([FileSystem.FileSystem, Timeout, Config.option(Config.String('DOTNET_DbgMiniDumpName'))]);
     yield* Effect.forEach(Option.toArray(dumps), (at) => fs.makeDirectory(dirname(at), { recursive: true }), { discard: true });
     const report = yield* spawned(argv, { cwd: workspaceRoot, env: ENVIRONMENT, stdin: Stream.encodeText(Stream.make(matched.join('\n'))), detached: undefined, forceKillAfter: '100 millis' }).pipe(
         Effect.timeoutOrElse({ duration: Duration.seconds(seconds), orElse: () => new Cause.UnknownError(seconds, `${CommandLine.display(argv)} ran past ${Duration.format(Duration.seconds(seconds))}, set NX_DOTNET_PROJECT_GRAPH_TIMEOUT to a higher count of seconds`) }),
-        Effect.flatMap(Schema.decodeEffect(Reported)),
-        Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${CommandLine.display(argv)} printed a report this plugin cannot read, as ${relative(workspaceRoot, ANALYZER)} predates the plugin, ${published(workspaceRoot)}`)),
+        Effect.flatMap(Schema.decodeEffect(Report)),
+        Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${CommandLine.display(argv)} printed a report this plugin cannot read, as ${relative(workspaceRoot, ANALYZER)} predates the plugin, ${republish(workspaceRoot)}`)),
     );
     const known = new Set(yield* globbed(workspaceRoot, Array.dedupe([...report.nodes.flatMap(({ inputs, loaded }) => [...inputs, ...loaded]), ...Record.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])])));
     const placed = Record.fromIterableWith(report.nodes, (node) => [dirname(node.file), node] as const);
@@ -106,13 +102,14 @@ const analyzed = Effect.fnUntraced(function* (workspaceRoot: string, matched: re
     };
 });
 
-const related = ({ nodes }: Report, projects: Readonly<Record<string, ProjectConfiguration>>): readonly RawProjectGraphDependency[] =>
+const relate = (nodes: readonly Node[], projects: Readonly<Record<string, ProjectConfiguration>>): readonly RawProjectGraphDependency[] =>
     nodes.flatMap(({ file, references, packages, implicit }) => {
+        const source = dirname(file);
         const pinned = Record.fromIterableWith(packages, (reference) => [reference.id, reference] as const);
         return [
-            ...references.map((reference): RawProjectGraphDependency => ({ source: dirname(file), target: reference.root, ...(reference.declared === file && reference.linked ? { type: DependencyType.static, sourceFile: file } : { type: DependencyType.implicit }) })),
-            ...Array.getSomes(implicit.map((name) => Record.get(projects, name))).map(({ root }): RawProjectGraphDependency => ({ source: dirname(file), target: root, type: DependencyType.implicit })),
-            ...packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source: dirname(file), target: external(reference), type: DependencyType.implicit })),
+            ...references.map((reference): RawProjectGraphDependency => ({ source, target: reference.root, ...(reference.declared === file && reference.linked ? { type: DependencyType.static, sourceFile: file } : { type: DependencyType.implicit }) })),
+            ...Array.getSomes(implicit.map((name) => Record.get(projects, name))).map(({ root }): RawProjectGraphDependency => ({ source, target: root, type: DependencyType.implicit })),
+            ...packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source, target: external(reference), type: DependencyType.implicit })),
             ...packages.flatMap((reference) => Array.getSomes(reference.dependencies.map((dependency) => Record.get(pinned, dependency))).map((target): RawProjectGraphDependency => ({ source: external(reference), target: external(target), type: DependencyType.static }))),
         ];
     });
@@ -121,7 +118,7 @@ const releasable = (node: Node) => node.versioned && (node.packable || node.publ
 
 const listing = (workspaceRoot: string, node: Node) => join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'dotnet-external', `${hashArray([node.file])}.txt`);
 
-const projected = (nodes: readonly Node[], anchor: Anchor) => {
+const define = (nodes: readonly Node[], anchor: Anchor) => {
     const placed = Record.fromEntries(nodes.map((node, index) => [dirname(node.file), { index, released: releasable(node) }] as const));
     const referenced = Graph.fromSnapshot({
         type: 'directed',
@@ -150,7 +147,7 @@ const projected = (nodes: readonly Node[], anchor: Anchor) => {
     });
 };
 
-const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArray<string>, { workspaceRoot }: CreateNodesContext) {
+const infer = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArray<string>, { workspaceRoot }: CreateNodesContext) {
     const fs = yield* FileSystem.FileSystem;
     const host = yield* ready(workspaceRoot, matched);
     const sdks = Effect.fromOption(host).pipe(
@@ -158,38 +155,35 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
         Effect.flatMap((real) => Effect.map(fs.readDirectory(join(dirname(real), 'sdk')), (versions) => [real, ...versions.toSorted()])),
         Effect.orElseSucceed(Array.empty<string>),
     );
-    const pass = yield* caching<{ readonly sources: readonly string[]; readonly report: Report }, PlatformError.PlatformError>({
+    const pass = yield* caching<{ readonly sources: readonly string[]; readonly report: typeof Report.Type }, PlatformError.PlatformError>({
         name: 'dotnet.hash',
         modules: [import.meta.url, import.meta.resolve('#/targets')],
         depth: 2,
         keep: ({ report }) => report.failures.length === 0,
-        extra: Effect.fnUntraced(function* ({ report: { nodes, probed, variables } }: { readonly report: Report }) {
+        extra: Effect.fnUntraced(function* ({ report: { nodes, probed, variables } }: { readonly report: typeof Report.Type }) {
             const [installed, present] = yield* Effect.all([sdks, Effect.forEach(probed, fs.exists, { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
             const files = Array.dedupe([ANALYZER, ...Array.cartesianWith([workspaceRoot], nodes.flatMap(Struct.get('restored')), join), ...nodes.flatMap(Struct.get('external'))]);
             const set = Record.fromEntries(Object.entries(env).map(([name, value]) => [name.toLowerCase(), value] as const));
             return [...installed, ...files.flatMap((file) => [relative(workspaceRoot, file), ...Array.fromNullishOr(hashFile(file))]), ...Array.zipWith(probed, present, (at, exists) => `${at} ${exists}`), ...variables.map((name) => `${name}=${set[name.toLowerCase()] ?? ''}`)];
         }),
     });
-    const read = yield* Effect.result(
-        Option.match(host, {
-            onNone: () => Effect.succeed(Report.empty),
-            onSome: () =>
-                Effect.map(
-                    pass.recall(
-                        hashArray([...matched]),
-                        Effect.map(analyzed(workspaceRoot, matched), (report) => ({
-                            sources: Array.dedupe([...matched, SIDES, ...report.evaluated, ...report.nodes.flatMap(({ locks }) => locks), ...Record.values(report.solutions).flatMap(({ members, inputs, upgrade }) => [...members.filter(within), ...inputs, ...upgrade])]),
-                            report,
-                        })),
-                    ),
-                    Struct.get('report'),
-                ),
-        }),
+    const read = yield* host.pipe(
+        Option.as(
+            pass.recall(
+                hashArray([...matched]),
+                Effect.map(analyze(workspaceRoot, matched), (report) => ({
+                    sources: Array.dedupe([...matched, SIDES, ...report.evaluated, ...report.nodes.flatMap(({ locks }) => locks), ...Record.values(report.solutions).flatMap(({ members, inputs, upgrade }) => [...members.filter(within), ...inputs, ...upgrade])]),
+                    report,
+                })),
+            ),
+        ),
+        Effect.transposeOption,
+        Effect.result,
     );
-    const report = Result.getOrElse(read, () => Report.empty);
-    yield* link(workspaceRoot, ({ projects }) => related(report, projects));
+    const { nodes, solutions, failures } = read.pipe(Result.getSuccess, Option.flatten, Option.match({ onNone: (): Pick<typeof Report.Type, 'nodes' | 'solutions' | 'failures'> => ({ nodes: [], solutions: {}, failures: [] }), onSome: Struct.get('report') }));
+    yield* link(workspaceRoot, ({ projects }) => relate(nodes, projects));
     yield* Effect.forEach(
-        report.nodes.filter((node) => node.external.length > 0),
+        nodes.filter((node) => node.external.length > 0),
         (node) => {
             const at = listing(workspaceRoot, node);
             return Effect.flatMap(Effect.option(fs.readFileString(at)), (held) => (Option.contains(held, node.external.join('\n')) ? Effect.void : Effect.andThen(fs.makeDirectory(dirname(at), { recursive: true }), fs.writeFileString(at, node.external.join('\n')))));
@@ -197,9 +191,9 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
         { discard: true },
     );
     const anchor = anchored(workspaceRoot);
-    const solutions = yield* Effect.forEach(
-        Record.toEntries(report.solutions),
-        Effect.fnUntraced(function* ([file, { members, inputs, upgrade: feeds }]: readonly [string, Report['solutions'][string]]) {
+    const upgradable = yield* Effect.forEach(
+        Record.toEntries(solutions),
+        Effect.fnUntraced(function* ([file, { members, inputs, upgrade: feeds }]: readonly [string, (typeof solutions)[string]]) {
             const root = dirname(file);
             const named = yield* Effect.isSuccess(Effect.flatMap(fs.readFileString(join(workspaceRoot, root, 'package.json')), Schema.decodeEffect(Named)));
             const declared = Array.dedupe([file, ...inputs, ...members.filter(within)]).map((at) => posix.join('{workspaceRoot}', at));
@@ -246,9 +240,9 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
         }),
         { concurrency: 'unbounded' },
     );
-    const results = [...projected(report.nodes, anchor), ...solutions];
-    const failures = [...read.pipe(Result.getFailure, Option.toArray).map((error): [null, Error] => [null, error]), ...report.failures.map(({ file, message }): [string, Error] => [file, new Cause.UnknownError(file, message)])];
-    return yield* failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError(failures, results));
+    const results = [...define(nodes, anchor), ...upgradable];
+    const refused = [...read.pipe(Result.getFailure, Option.toArray).map((error): [null, Error] => [null, error]), ...failures.map(({ file, message }): [string, Error] => [file, new Cause.UnknownError(file, message)])];
+    return yield* refused.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError(refused, results));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -260,7 +254,7 @@ const createNodes: CreateNodes = [
     inferring(Schema.Struct({}), run, function* (matched, _, context) {
         return yield* Array.match(matched, {
             onEmpty: () => Effect.as(link(context.workspaceRoot, Function.constant([])), []),
-            onNonEmpty: (files) => inferred(files, context),
+            onNonEmpty: (files) => infer(files, context),
         });
     }),
 ];
