@@ -1,9 +1,10 @@
 import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
-import { above, inside } from '@rasm/nx/files';
+import { inside } from '@rasm/nx/files';
 import { aggregated, type Anchor, EXECUTORS, joined, PLATFORM, type Stated, type Verbs } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
 import { Array, Glob, identity, Option, pipe, Record, Schema, UndefinedOr } from 'effect';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import type { Member } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -170,7 +171,7 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
             inputs: [
                 ...Array.cartesianWith(stated.paths, row.sources, (root, glob) => posix.join('{workspaceRoot}', escapeGlob(root), '**', glob)),
                 ...built,
-                ...Array.cartesianWith(Array.dedupe([cwd, ...stated.paths, ...Array.fromNullishOr(stated.config).map(posix.dirname)].flatMap(above)), row.configs, (at, file) => posix.join('{workspaceRoot}', escapeGlob(at), file)),
+                ...Array.cartesianWith(Array.dedupe([cwd, ...stated.paths].flatMap((at) => ancestorDirectories(posix.join(at, '*')))), row.configs, (at, file) => posix.join('{workspaceRoot}', escapeGlob(at), file)),
                 ...row.variables.map((env) => ({ env })),
                 { runtime: line(['uv', '--color', 'never', 'python', 'find', '--show-version', '--directory', member.workspace]) },
                 ...project,

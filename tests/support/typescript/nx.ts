@@ -8,7 +8,7 @@ import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { chdir, cwd, env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type TaskGraph, type Tree } from '@nx/devkit';
-import { below } from '@rasm/nx/files';
+import { inside } from '@rasm/nx/files';
 import { NxError } from '@rasm/nx/runtime';
 import { Array, Cause, DateTime, Duration, Effect, Option, Predicate, Record, Schema } from 'effect';
 import type { VersionActions } from 'nx/release';
@@ -207,7 +207,7 @@ class Workspace {
             readdirSync(this.root, { recursive: true, withFileTypes: true })
                 .filter((entry) => entry.isFile())
                 .map((entry) => relative(this.root, join(entry.parentPath, entry.name)))
-                .filter((file) => !ignored.some((folder) => below(folder)(file))),
+                .filter((file) => !ignored.some((folder) => inside(folder)(file))),
         );
     }
     committed(...tags: readonly string[]) {

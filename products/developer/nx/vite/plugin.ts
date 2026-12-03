@@ -2,10 +2,9 @@ import { join, posix } from 'node:path';
 import process from 'node:process';
 import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, getReadyCheckReadyWhen, hashFile, hashObject } from '@nx/devkit/internal';
-import { child } from '@rasm/nx/files';
 import { type Anchor, extended, inferringFiles, manifested, namedInput, type Pass, projected, templated } from '@rasm/nx/inference';
 import { line, run } from '@rasm/nx/runtime';
-import { Array, Effect, Glob, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
+import { Array, Effect, Glob, Option, Record, Schema, UndefinedOr } from 'effect';
 import { read } from '#/config';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -26,8 +25,8 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
         inputs: [
             named,
             `^${named}`,
-            ...(yield* extended(anchor, root)).filter(Predicate.not(child(root))).map((at) => ({ json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] })),
-            ...loaded.filter(Predicate.not(child(root))).map((at) => posix.join('{workspaceRoot}', at)),
+            ...(yield* extended(anchor, root)),
+            ...loaded.filter((at) => posix.dirname(at) !== root).map((at) => posix.join('{workspaceRoot}', at)),
             ...Array.fromNullishOr(env.directory).map((at) => ({ fileset: posix.join('{workspaceRoot}', at, '.env*'), includeIgnored: true })),
             { runtime: line(['node', '-p', 'Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()', '--', ...env.prefixes]) },
             { env: 'NODE_ENV' },

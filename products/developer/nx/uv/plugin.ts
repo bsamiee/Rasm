@@ -1,10 +1,10 @@
 import { join, posix } from 'node:path';
 import { AggregateCreateNodesError, type CreateNodes, escapeGlob, type ProjectConfiguration } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
-import { above } from '@rasm/nx/files';
 import { anchored, caching, inferring, manifested, Named } from '@rasm/nx/inference';
 import { NxError, run, spawned } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Option, Order, type Record, Schema, String, Struct } from 'effect';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
 import plugin from '#/package.json' with { type: 'json' };
@@ -53,7 +53,7 @@ const createNodes: CreateNodes = [
         const held = patterns.filter((_, index) => Array.isReadonlyArrayNonEmpty(listed[index] ?? []));
         const [roots, anchor] = [new Set(members.map(({ root }) => root)), anchored(context.workspaceRoot)];
         const owners = members.filter(({ root, workspace }) => root === workspace).map(Struct.get('root'));
-        const pruning = Option.map(Option.liftPredicate(owners, Array.isArrayNonEmpty), Array.min(Order.mapInput(Order.Number, (root: string) => above(root).length)));
+        const pruning = Option.map(Option.liftPredicate(owners, Array.isArrayNonEmpty), Array.min(Order.mapInput(Order.Number, (root: string) => ancestorDirectories(posix.join(root, LOCK)).length)));
         const manifests = yield* Effect.forEach(members, ({ root }) => manifested(context.workspaceRoot, root), { concurrency: 'unbounded' });
         const results = Array.zipWith(members, manifests, (member, { stated, manifest }): [string, { readonly projects: Record<string, ProjectConfiguration> }] => {
             const checks = member.checks.filter((check) => Array.isReadonlyArrayNonEmpty(Array.intersection(check.patterns, held)));

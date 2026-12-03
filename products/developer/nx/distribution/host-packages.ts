@@ -3,10 +3,10 @@ import { constants, openAsBlob } from 'node:fs';
 import { basename, dirname, posix } from 'node:path';
 import { arch, platform } from 'node:process';
 import { patch } from '@decimalturn/toml-patch';
-import type { ExecutorContext, ProjectGraphProjectNode } from '@nx/devkit';
+import { escapeGlob, type ExecutorContext, type ProjectGraphProjectNode } from '@nx/devkit';
 import { createProjectRootMappings, findProjectForPath } from '@nx/devkit/internal';
 import { packaged } from '@rasm/nx/delivery';
-import { below, listed } from '@rasm/nx/files';
+import { globbed, inside } from '@rasm/nx/files';
 import { PLATFORM } from '@rasm/nx/inference';
 import { installed } from '@rasm/nx/installation';
 import { type Folder, line, located, spawned, toml } from '@rasm/nx/runtime';
@@ -256,12 +256,12 @@ const built = Effect.fnUntraced(function* (context: ExecutorContext, node: Proje
     const files = packed.map((file) => path.join(context.root, file));
     const rows = HOSTS.filter(({ technology }) => node.data.metadata?.technologies?.includes(technology) === true);
     const owners = createProjectRootMappings(context.projectGraph.nodes);
-    const sources = Array.isReadonlyArrayNonEmpty(outputs) ? files : (yield* listed(context.root, node.data.root)).filter((file) => findProjectForPath(file, owners) === project).map((file) => path.join(context.root, file));
+    const sources = Array.isReadonlyArrayNonEmpty(outputs) ? files : (yield* globbed(context.root, [posix.join(escapeGlob(node.data.root), '**')])).filter((file) => findProjectForPath(file, owners) === project).map((file) => path.join(context.root, file));
     const packages = yield* Effect.filterMapEffect(
         Array.cartesian(files, rows).filter(([file, { archive }]) => archive !== undefined && file.endsWith(archive)),
         ([file, host]) => Effect.flatMap(entry(file, Glob.make(`{,*/}${host.manifest}`)), Option.match({ onNone: () => Effect.succeed(Result.failVoid), onSome: ({ at, text }) => stated(host, file, text, path.join(file, at), [], placed) })),
     );
-    const under = (folder: string) => sources.filter(below(folder)).map((other) => path.relative(folder, other));
+    const under = (folder: string) => sources.filter(inside(folder)).map((other) => path.relative(folder, other));
     const folders = yield* Effect.filterMapEffect(
         Array.cartesianWith(sources, rows, (file, host) => ({ host, file, folder: path.join(file, path.relative(host.manifest, '.')) })).filter(
             ({ host, file, folder }) => (host.build?.pack !== undefined || host.install?.unpacked === true) && Glob.match(Glob.make(host.manifest), path.relative(folder, file).split(path.sep).join('/')),

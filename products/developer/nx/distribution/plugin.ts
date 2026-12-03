@@ -2,10 +2,11 @@ import { join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns } from '@nx/devkit/internal';
-import { above, globbed, inside } from '@rasm/nx/files';
+import { globbed, inside } from '@rasm/nx/files';
 import { aggregated, type Anchor, anchored, executors, inferring, linking, manifested, namedInput, tagged, templated, type Verbs } from '@rasm/nx/inference';
 import { Folder, line, run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Function, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import collection from '#/executors.json' with { type: 'json' };
 import { FOLDERS, HOSTS, type Host, routed } from '#/host-packages';
 import plugin from '#/package.json' with { type: 'json' };
@@ -65,7 +66,7 @@ const read = Effect.fnUntraced(function* (manifests: readonly string[], anchor: 
         Effect.fnUntraced(
             function* ({ file, host, fields }) {
                 const root = posix.join(file, posix.relative(host.manifest, '.'));
-                const [lock, { stated }] = yield* Effect.all([Effect.findFirst(Array.cartesianWith(above(root), Array.fromNullishOr(host.build?.lock), posix.join), (at) => fs.exists(join(workspaceRoot, at))), manifested(workspaceRoot, root)]);
+                const [lock, { stated }] = yield* Effect.all([Effect.findFirst(Array.cartesianWith(ancestorDirectories(posix.join(root, '*')), Array.fromNullishOr(host.build?.lock), posix.join), (at) => fs.exists(join(workspaceRoot, at))), manifested(workspaceRoot, root)]);
                 return { file, root, named: namedInput(root, context), fields, host, stated, dependents: dependents[root] ?? [], lock };
             },
             (effect, { file }) => Effect.mapError(effect, (error): [string, Error] => [file, error]),

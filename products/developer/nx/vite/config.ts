@@ -3,7 +3,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { normalizePath } from '@nx/devkit';
-import { below, inside, within } from '@rasm/nx/files';
+import { inside, within } from '@rasm/nx/files';
 import { parsed, required } from '@rasm/nx/inference';
 import { NxError, request } from '@rasm/nx/runtime';
 import { imported } from '@rasm/nx/worker';
@@ -58,7 +58,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, o
         ...(resolution.buildable && {
             built: {
                 type: resolution.library ? ('library' as const) : ('application' as const),
-                folders: folders.filter((to) => !folders.some((other) => below(other)(to))),
+                folders: folders.filter((to) => !folders.some((other) => other !== to && inside(other)(to))),
                 served: resolution.served || Option.exists(serve, ({ stated }) => stated),
             },
         }),

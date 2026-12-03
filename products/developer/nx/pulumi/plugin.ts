@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesResult, escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { globbed, listed } from '@rasm/nx/files';
+import { globbed } from '@rasm/nx/files';
 import { aggregated, anchored, executors, inferring, manifested, namedInput, type Verbs } from '@rasm/nx/inference';
 import { line, run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Option, Predicate, pipe, Record, Schema, String } from 'effect';
@@ -87,13 +87,13 @@ const nodes = inferring(Schema.Struct({}), run, function* (files, _settings, con
     const reached = (names: readonly string[], seen: ReadonlySet<string>): readonly string[] =>
         Array.match(Array.dedupe(names.filter((name) => !seen.has(name) && Record.has(packages, name))), { onEmpty: Array.empty, onNonEmpty: (fresh) => [...fresh, ...reached(fresh.flatMap(declared), new Set([...seen, ...fresh]))] });
     const imported = Record.map(programs, (_entry, name) => reached(declared(name), new Set([name])));
-    const folders = new Set([
+    const beneath = [
         ...Record.values(programs).map(({ entry }) => posix.dirname(entry)),
         ...Record.values(imported)
             .flat()
             .flatMap((name) => Array.fromNullishOr(packages[name]?.folder)),
-    ]);
-    const tracked = new Set((yield* Effect.forEach(folders, (folder) => listed(context.workspaceRoot, folder), { concurrency: 'unbounded' })).flat());
+    ].map((folder) => posix.join(escapeGlob(folder), '**'));
+    const tracked = new Set(yield* globbed(context.workspaceRoot, beneath));
     const exported = (name: string) =>
         Array.fromNullishOr(packages[name]).flatMap(({ folder, manifest: { exports, main } }) => {
             const entry = Option.liftThrowable((subpath: string) => resolved({ name, exports }, subpath) ?? []);
@@ -108,7 +108,7 @@ const nodes = inferring(Schema.Struct({}), run, function* (files, _settings, con
     const built = Record.map(imported, (names) => !names.flatMap(exported).every(present));
     const hosting = Array.getSomes(Record.values(programs).map((host) => Option.map(host.hosts, ({ config }) => [config, host] as const)));
     const patterns = hosting.map(([at]) => `**/${at}`);
-    const found = new Set(Array.isReadonlyArrayNonEmpty(patterns) ? yield* globbed(context.workspaceRoot, patterns) : []);
+    const found = new Set(yield* globbed(context.workspaceRoot, patterns));
     const selected = Array.getSomes(
         rows.map(([file, { name }]) => {
             const root = posix.dirname(file);

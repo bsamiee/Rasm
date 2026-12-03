@@ -1,10 +1,10 @@
-import { isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 import { arch, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
-import { inside } from '@rasm/nx/files';
 import { executors, PLATFORM, type Verbs } from '@rasm/nx/inference';
 import { type Array, Cause, Effect, FileSystem, Schema } from 'effect';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 import collection from '#/executors.json' with { type: 'json' };
 import type { Run } from '#/executors/run/executor';
 import generated from '#/generators.json' with { type: 'json' };
@@ -47,7 +47,7 @@ const analyzer = Effect.try({ try: () => fileURLToPath(import.meta.resolve(`${CO
     Effect.catchReason('PlatformError', 'NotFound', () => new Cause.NoSuchElementError(`the ${CORE} core is absent, ${BUILDER} builds it`)),
 );
 
-const templated = (at: string) => (!isAbsolute(at) && inside('.')(at) ? [join('{workspaceRoot}', at)] : []);
+const templated = (at: string) => (isContainedRelativePath(at) ? [join('{workspaceRoot}', at)] : []);
 
 const sequenced = (runs: Run['runs'], metadata: NonNullable<TargetConfiguration['metadata']>, { options, ...extra }: Partial<TargetConfiguration<Partial<Run>>> = {}): TargetConfiguration => ({
     executor: EXECUTORS.run,

@@ -2,12 +2,12 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getCatalogManager, hashFile, isRelativePath, type ProjectRootMappings } from '@nx/devkit/internal';
-import { globbed, inside, within } from '@rasm/nx/files';
+import { based, globbed, inside, within } from '@rasm/nx/files';
 import { type Anchor, caching, hashable, joined, projected, required, type Stated, templated, type Verbs } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
 import { imported } from '@rasm/nx/worker';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
-import { Array, Cause, Effect, FileSystem, flow, Glob, Option, type PlatformError, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, flow, Option, type PlatformError, Record, Result, Schema, Struct } from 'effect';
 import { MANIFEST } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -45,11 +45,7 @@ const Raw = Schema.Struct({ extends: Schema.optionalKey(Schema.Union([Schema.Str
 const included = (from: string, raw: unknown): readonly string[] =>
     Option.match(Schema.decodeUnknownOption(Raw)(raw), {
         onNone: () => [posix.join(from, `**/*.${READ}`)],
-        onSome: ({ files, include = files === undefined ? ['**/*'] : [] }) =>
-            include.flatMap((pattern) => {
-                const base = Array.takeWhile(pattern.split('/'), (segment) => Glob.escape(segment) === segment).join('/');
-                return base === pattern ? [posix.join(from, pattern), posix.join(from, pattern, `**/*.${READ}`)] : [posix.join(from, base, `**/*.${READ}`)];
-            }),
+        onSome: ({ files, include = files === undefined ? ['**/*'] : [] }) => include.map(based).flatMap((base) => [posix.join(from, base), posix.join(from, base, `**/*.${READ}`)]),
     });
 
 const referenced = ({ projectReferences = [] }: ParsedCommandLine) => projectReferences.map(({ path: at }) => (extname(at) === '.json' ? at : join(at, CONFIG)));
@@ -163,7 +159,7 @@ const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler:
         modules: [import.meta.url],
         options: { settings: options, roots: [...roots].toSorted() },
         extra: Effect.fnUntraced(function* ({ folder, included: patterns, absent, ignored }: Program) {
-            const listed = yield* Array.match([...patterns, ...absent], { onEmpty: () => Effect.succeed([]), onNonEmpty: (globs) => globbed(workspaceRoot, globs) });
+            const listed = yield* globbed(workspaceRoot, [...patterns, ...absent]);
             return [...Array.fromNullishOr(hashFile(join(workspaceRoot, folder, MANIFEST))), ...listed, ...ignored.flatMap((at) => [at, ...Array.fromNullishOr(hashFile(join(workspaceRoot, at)))])];
         }),
     });

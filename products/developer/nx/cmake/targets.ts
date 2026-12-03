@@ -1,10 +1,11 @@
 import { posix, resolve } from 'node:path';
 import { type CreateNodesContext, DependencyType, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs } from '@nx/devkit/internal';
-import { above, below, inside } from '@rasm/nx/files';
+import { inside } from '@rasm/nx/files';
 import { type Anchor, EXECUTORS, executors, PLATFORM, projected, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
 import { Array, Option, Record, Schema, Struct } from 'effect';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 import { type Configuration, type Entry, flag, type Member, REGISTRY } from '#/workspace';
@@ -63,7 +64,7 @@ const memberProject = ({ tree, presets, planned, configures, configurations }: E
         linted.flatMap(({ configuration }) =>
             configuration.tidy.flatMap(({ launcher }) =>
                 Option.match(flag(launcher, 'config-file'), {
-                    onNone: () => [...above(posix.dirname(root)), posix.join(root, '**')].map((at) => posix.join(at, '.clang-tidy')),
+                    onNone: () => [...ancestorDirectories(root), posix.join(root, '**')].map((at) => posix.join(at, '.clang-tidy')),
                     onSome: (file) => Array.fromNullishOr(posix.isAbsolute(normalizePath(file)) ? normalizePath(posix.relative(normalizePath(context.workspaceRoot), normalizePath(file))) : undefined).filter(inside('.')),
                 }),
             ),
@@ -116,7 +117,7 @@ const memberProject = ({ tree, presets, planned, configures, configurations }: E
             ctest: Option.map(
                 varied(tested, (row) => ({ ...configured(row), test: { preset: row.preset, directory: row.member.directory } })),
                 (row): TargetConfiguration => {
-                    const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((other) => other.tested && Array.isReadonlyArrayNonEmpty(other.targets) && below(member.directory)(other.directory)).map(Struct.get('name'))));
+                    const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((other) => other.tested && Array.isReadonlyArrayNonEmpty(other.targets) && other.directory !== member.directory && inside(member.directory)(other.directory)).map(Struct.get('name'))));
                     return {
                         executor: CMAKE.cmake,
                         ...row,

@@ -4,11 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { normalizePath, readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
-import { above, child, within } from '@rasm/nx/files';
+import { within } from '@rasm/nx/files';
 import { type Anchor, parsed, required } from '@rasm/nx/inference';
 import { NxError, request } from '@rasm/nx/runtime';
 import { imported } from '@rasm/nx/worker';
-import { Array, Cause, Effect, Glob, Option, Predicate, Record, Schema } from 'effect';
+import { Array, Cause, Effect, Glob, Option, Record, Schema } from 'effect';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import type { Vite } from 'vitest/node';
 import plugin from '#/package.json' with { type: 'json' };
 
@@ -17,6 +18,7 @@ import plugin from '#/package.json' with { type: 'json' };
 const EXTENSIONS = '{js,mjs,ts,cjs,mts,cts}';
 const SUITE = Glob.make(`vitest.config.${EXTENSIONS}`);
 const ATTACHMENTS = 'attachments';
+const MANIFEST = 'package.json';
 const WORKER = fileURLToPath(import.meta.resolve('#/worker'));
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -47,7 +49,7 @@ const surveyed = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, 
         projects,
         Effect.fnUntraced(function* ({ project, base, setup, written, providers }) {
             const home = posix.join(local(base), '.');
-            const folders = listed ? above(home) : [posix.dirname(file)];
+            const folders = listed ? ancestorDirectories(posix.join(home, MANIFEST)) : [posix.dirname(file)];
             const owner = Array.findFirst(folders, holds);
             yield* Effect.when(new Cause.UnknownError(base, `${file} declares a project under ${local(base)}, which no project root holds`), Effect.succeed(listed && Option.isNone(owner)));
             return Option.map(owner, (at) => ({ owner: at, home, project, folders, setup: setup.map(local).filter(within), written, providers }));
@@ -69,10 +71,10 @@ const surveyed = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, 
             return {
                 root: owner,
                 projects: includesAllProjects && selected.length === selectable.length ? [] : selected,
-                setup: Array.dedupe(group.flatMap(({ setup }) => setup)).filter(Predicate.not(child(owner))),
+                setup: Array.dedupe(group.flatMap(({ setup }) => setup)).filter((at) => posix.dirname(at) !== owner),
                 providers: Array.dedupe(group.flatMap(({ providers }) => providers)),
                 written: Array.dedupe(group.flatMap(({ written }) => written).map((at) => local(resolve(root, at)))),
-                loaded: [...held, ...Array.dedupe(group.map(({ home }) => home)).flatMap((at) => (at !== owner && within(at) ? [posix.join(at, '**/*')] : []))],
+                loaded: [...[...held].filter((at) => posix.dirname(at) !== owner), ...Array.dedupe(group.map(({ home }) => home)).flatMap((at) => (at !== owner && within(at) ? [posix.join(at, '**/*')] : []))],
                 packages,
             };
         }),
@@ -82,7 +84,7 @@ const surveyed = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, 
         installed,
         triggers: triggers.map((glob) => posix.join('{workspaceRoot}', isAbsolute(glob) ? local(glob) : glob)),
         shared: Array.dedupe([attachmentsDir, ...reports].map((at) => local(resolve(root, at)))),
-        sources: Array.dedupe([...depended, 'package.json', 'pnpm-workspace.yaml', 'lerna.json', ...(listed ? workspaces.positive : []), ...[dirname(file), ...probes.flatMap(({ folders }) => folders)].flatMap((at) => [posix.join(at, 'package.json'), posix.join(at, 'project.json')])]),
+        sources: Array.dedupe([...depended, MANIFEST, 'pnpm-workspace.yaml', 'lerna.json', ...(listed ? workspaces.positive : []), ...[dirname(file), ...probes.flatMap(({ folders }) => folders)].flatMap((at) => [posix.join(at, MANIFEST), posix.join(at, 'project.json')])]),
     };
 });
 

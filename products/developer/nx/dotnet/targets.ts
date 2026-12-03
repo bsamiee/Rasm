@@ -2,7 +2,7 @@ import { basename, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { below } from '@rasm/nx/files';
+import { inside } from '@rasm/nx/files';
 import { EXECUTORS, executors, PLATFORM, templated, type Verbs } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
 import { Array, Config, Effect, FileSystem, Option, Record, Schema } from 'effect';
@@ -65,7 +65,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
     const hashed = (upstream: NonNullable<TargetConfiguration['inputs']>[number], files: readonly string[], ...hosts: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [
         'default',
         upstream,
-        ...node.bases.filter((base) => root !== '.' && below(root)(base)).map((base) => `!${posix.join('{projectRoot}', posix.relative(root, base), '**')}`),
+        ...node.bases.filter((base) => root !== '.' && inside(root)(base) && posix.relative(root, base) !== '').map((base) => `!${posix.join('{projectRoot}', posix.relative(root, base), '**')}`),
         { runtime: 'dotnet --version' },
         ...node.environment.map((env) => ({ env })),
         ...node.runtime.map((runtime) => ({ runtime })),

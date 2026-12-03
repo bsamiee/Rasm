@@ -28,9 +28,10 @@ import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
 import { findImports } from 'nx/src/native';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import collection from '#/executors.json' with { type: 'json' };
-import { above, inside, within } from '#/files';
+import { inside, within } from '#/files';
 import plugin from '#/package.json' with { type: 'json' };
 import { legible, NxError } from '#/runtime';
 
@@ -53,6 +54,7 @@ const EXEC: Readonly<Record<PackageManager, string>> = { npm: 'npx', pnpm: 'pnpm
 const executors = <K extends string>(name: string, executed: Readonly<Record<K, unknown>>): Readonly<Record<K, string>> => Record.map(executed, (_, executor) => `${name}:${executor}`);
 const EXECUTORS = executors(plugin.name, collection.executors);
 const SEPARATOR = '--';
+const CONFIG = 'tsconfig.json';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -121,10 +123,11 @@ const anchored = (workspaceRoot: string) => {
     return { workspaceRoot, exec: EXEC[detectPackageManager(workspaceRoot)], holds, executed, configs: new Map() satisfies RawTsconfigJsonCache } as const;
 };
 
-const extended = Effect.fnUntraced(function* ({ workspaceRoot, configs }: Anchor, root: string) {
+const extended = Effect.fnUntraced(function* ({ workspaceRoot, configs }: Anchor, root: string, folders: readonly string[] = [root]) {
     const { walkTsconfigExtendsChain } = yield* Effect.promise(() => import('@nx/js/internal'));
     const files: string[] = [];
-    Option.toArray(Array.findFirst(above(root), (at) => Option.liftPredicate(join(workspaceRoot, at, 'tsconfig.json'), existsSync))).forEach((config) =>
+    const nearest = (folder: string) => Array.findFirst(ancestorDirectories(posix.join(folder, CONFIG)), (at) => Option.liftPredicate(join(workspaceRoot, at, CONFIG), existsSync));
+    Array.dedupe(Array.getSomes(folders.map(nearest))).forEach((config) =>
         walkTsconfigExtendsChain(
             config,
             (at) => {
@@ -134,7 +137,9 @@ const extended = Effect.fnUntraced(function* ({ workspaceRoot, configs }: Anchor
             { jsonCache: configs },
         ),
     );
-    return files.map((at) => normalizePath(relative(workspaceRoot, at))).filter(hashable);
+    return Array.dedupe(files.map((at) => normalizePath(relative(workspaceRoot, at))))
+        .filter((at) => hashable(at) && posix.dirname(at) !== root)
+        .map((at) => ({ json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] }));
 });
 
 const caching = Effect.fnUntraced(function* <C extends Read, X = never>({

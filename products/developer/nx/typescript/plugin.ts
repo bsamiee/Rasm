@@ -2,7 +2,7 @@ import { basename, dirname, join, posix, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { type CreateDependencies, type CreateNodes, createNodesFromFiles, DependencyType, detectPackageManager, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, readJsonFile } from '@nx/devkit';
 import { createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getCatalogManager, getLockFileName, hashFile, hashObject, isRelativePath, mergeTargetConfigurations } from '@nx/devkit/internal';
-import { below, child, globbed, inside } from '@rasm/nx/files';
+import { globbed, inside } from '@rasm/nx/files';
 import { anchored, caching, inferring, projected, Root, tagged } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Cause, Combiner, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
@@ -97,7 +97,7 @@ const oxlinted = Effect.fnUntraced(function* (workspaceRoot: string, roots: read
         const held = governing.filter(({ config }) => root === '.' || inside(posix.dirname(config))(root) || inside(root)(config));
         return {
             paths: root === '.' ? unowned : ['.'],
-            nested: root === '.' ? [] : nested.filter(below(root)).map((at) => posix.relative(root, at)),
+            nested: root === '.' ? [] : nested.filter((at) => at !== root && inside(root)(at)).map((at) => posix.relative(root, at)),
             inputs: [...Array.cartesianWith(['{workspaceRoot}'], [...(root === '.' ? unowned : []), ...held.flatMap(Struct.get('files'))], posix.join), ...(root === '.' ? [] : [posix.join('{projectRoot}', OXLINT.files)])],
             packages: Array.dedupe(['oxlint', ...backends, ...held.flatMap(Struct.get('named'))]),
         };
@@ -123,7 +123,7 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
     const oxlint = yield* Effect.when(oxlinted(workspaceRoot, linters), installed('oxlint', base).pipe(Option.isSome, Effect.succeed));
     const standalone = yield* Effect.findFirst(listed.has(MANIFEST) ? ['src', 'lib'] : [], (at) => FileSystem.FileSystem.use((fs) => fs.exists(join(workspaceRoot, at))));
     const lints = yield* linted(workspaceRoot, settings.compiler, anchor.exec, Option.isSome(installed('eslint', base)) ? [...[...held].map((root) => ({ root, scope: root })), ...Option.toArray(Option.map(standalone, (scope) => ({ root: '.', scope })))] : [], settings);
-    const chained = (root: string) => Array.fromOption(Option.flatMap(Option.fromUndefinedOr(programs.get(posix.join(root, CONFIG))), Option.getSuccess)).flatMap(({ chain }) => Array.cartesianWith(['{workspaceRoot}'], chain.filter(Predicate.not(child(root))), posix.join));
+    const chained = (root: string) => Array.fromOption(Option.flatMap(Option.fromUndefinedOr(programs.get(posix.join(root, CONFIG))), Option.getSuccess)).flatMap(({ chain }) => chain.flatMap((at) => (posix.dirname(at) === root ? [] : [posix.join('{workspaceRoot}', at)])));
     const read = Effect.fnUntraced(function* (file: string) {
         const root = dirname(file);
         const lint = Option.map(oxlint, Function.apply(root));

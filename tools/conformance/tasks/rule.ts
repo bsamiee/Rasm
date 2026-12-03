@@ -1,17 +1,19 @@
 import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { isAbsolute, posix, resolve } from 'node:path';
+import { posix, resolve } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, readNxJson } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, findProjectForPath, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { Clean } from '@rasm/nx/executors/clean';
-import { above, based, below, inside } from '@rasm/nx/files';
+import { based, inside } from '@rasm/nx/files';
 import { EXECUTORS } from '@rasm/nx/inference';
 import { Array, Config, ConfigProvider, Effect, Function, Graph, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { HashPlanInspector, HashPlanner } from 'nx/src/native';
 import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { createAncestorAwareIgnoreChecker, createIgnoreChainResolver } from 'nx/src/utils/ignore';
+import { isContainedRelativePath } from 'nx/src/utils/path';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -49,7 +51,7 @@ export default createConformanceRule({
             const bases = configured.flatMap(({ node, target, id, label, options }) =>
                 getOutputsForTargetAndConfiguration({ project: node.name, target }, options, node)
                     .filter((output) => !output.startsWith('!'))
-                    .map((output) => ({ owner: id, project: node.name, label, base: posix.normalize(based(output)) })),
+                    .map((output) => ({ owner: id, project: node.name, label, base: based(output) })),
             );
             const writers = Array.groupBy(bases, Struct.get('base'));
             const removed = new Set(
@@ -92,10 +94,10 @@ export default createConformanceRule({
                     cache ? Result.succeed({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${EXECUTORS.clean} task, so a replay skips or undoes its deletion, drop the cache or that dependsOn entry` }) : Result.failVoid,
                 ),
                 ...bases
-                    .filter(({ base }) => !isAbsolute(base) && inside('.')(base) && !(below('.')(base) && (ignored.isIgnoredDirectory(base) || ignored.isIgnoredFile(base))))
+                    .filter(({ base }) => isContainedRelativePath(base) && (base === '.' || !(ignored.isIgnoredDirectory(base) || ignored.isIgnoredFile(base))))
                     .map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` })),
                 ...bases.flatMap((inner) =>
-                    above(inner.base)
+                    ancestorDirectories(posix.join(inner.base, '*'))
                         .filter((folder) => inside(folder)(inner.base))
                         .flatMap((folder) => writers[folder] ?? [])
                         .filter((outer) => outer.owner !== inner.owner)

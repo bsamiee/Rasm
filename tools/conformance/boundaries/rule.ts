@@ -1,7 +1,7 @@
 import { createConformanceRule } from '@nx/conformance';
 import boundaries from '@nx/conformance/enforce-project-boundaries';
 import type { ProjectGraph, ProjectGraphProjectNode } from '@nx/devkit';
-import { below, inside } from '@rasm/nx/files';
+import { inside } from '@rasm/nx/files';
 import { Array, Option, Order, Record } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,7 +21,7 @@ const layered = ({ nodes, dependencies }: ProjectGraph, { layers }: Options) => 
     const roots = Record.values(nodes).map(({ data }) => data.root);
     const outermost = (root: string, folder: string) =>
         Array.match(
-            roots.filter((other) => below(folder)(other) && inside(other)(root)),
+            roots.filter((other) => other !== folder && inside(folder)(other) && inside(other)(root)),
             { onEmpty: () => root, onNonEmpty: Array.min(LENGTH) },
         );
     const constrained = (root: string, folder: string) =>

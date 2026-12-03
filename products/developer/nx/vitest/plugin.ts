@@ -2,10 +2,10 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, join, posix } from 'node:path';
 import type { CreateNodes, CreateNodesContext, TargetConfiguration } from '@nx/devkit';
 import { getDaemonClientEnvGeneration } from '@nx/devkit/internal';
-import { above, child, contains } from '@rasm/nx/files';
 import { type Anchor, executors, extended, inferringFiles, manifested, namedInput, type Pass, PLATFORM, projected, templated } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Effect, Function, flow, Glob, Option, Record, Schema } from 'effect';
+import { Array, Effect, Glob, Option, Record, Schema } from 'effect';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { ATTACHMENTS, EXTENSIONS, primed, read, SUITE } from '#/config';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
@@ -26,7 +26,7 @@ const Options = Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) })
 
 const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>, { outputPath }: typeof Options.Type, context: CreateNodesContext, anchor: Anchor) {
     const { suites, triggers, shared } = yield* pass.recall(file, read(anchor, file, outputPath));
-    const owner = Array.findFirst(above(dirname(file)), anchor.holds);
+    const owner = Array.findFirst(ancestorDirectories(file), anchor.holds);
     const homeless = Option.filter(owner, (at) => Array.isReadonlyArrayNonEmpty(suites) && !suites.some(({ root }) => root === at));
     const cleared = (root: string): Record<string, TargetConfiguration> =>
         Option.exists(owner, (at) => at === root)
@@ -42,18 +42,17 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
         Effect.fnUntraced(function* ({ root, projects: selected, setup: declared, providers, written, loaded: configs, packages }) {
             const { stated } = yield* manifested(context.workspaceRoot, root);
             const setup = declared.filter((at) => existsSync(join(context.workspaceRoot, at)));
-            const chain = (yield* Effect.forEach([root, ...setup.map(dirname)], (at) => extended(anchor, at))).flat();
-            const outside = Record.filter({ ...Record.fromIterableWith(chain, (at) => [at, { json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] }]), ...Record.fromIterableWith([...configs, ...setup], (at) => [at, posix.join('{workspaceRoot}', at)]) }, (_input, at) => !child(root)(at));
+            const chain = yield* extended(anchor, root, [root, ...setup.map(dirname)]);
+            const outside = Array.dedupe([...configs, ...setup]).map((at) => posix.join('{workspaceRoot}', at));
+            const folders = Array.dedupe([...Array.fromNullishOr(outputPath), ...written, ...(suites.length === 1 ? shared : [])]);
             const test = {
                 vitest: {
                     executor: EXECUTORS[providers.length > 0 ? 'browser' : 'test'],
                     options: { config: file, projects: selected, ...(outputPath !== undefined && { attachmentsDir: posix.join(outputPath, ATTACHMENTS) }) },
                     dependsOn: ['codegen--*', '^codegen--*'],
                     cache: true,
-                    inputs: ['default', `^${namedInput(root, context)}`, ...Object.values(outside), ...triggers, PLATFORM, { env: 'NODE_ENV' }, { externalDependencies: Array.dedupe(['vitest', ...packages]) }, { dependentTasksOutputFiles: '**/*', transitive: true }],
-                    outputs: Array.dedupe([...Array.fromNullishOr(outputPath), ...written, ...(suites.length === 1 ? shared : [])])
-                        .filter((at, index, all) => !Array.remove(all, index).some(flow(contains, Function.apply(at))))
-                        .map(templated(root)),
+                    inputs: ['default', `^${namedInput(root, context)}`, ...chain, ...outside, ...triggers, PLATFORM, { env: 'NODE_ENV' }, { externalDependencies: Array.dedupe(['vitest', ...packages]) }, { dependentTasksOutputFiles: '**/*', transitive: true }],
+                    outputs: folders.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(folders, ancestorDirectories(at)))).map(templated(root)),
                     metadata: {
                         description: 'Runs every Vitest project of the suite with vitest run, a suite without a browser provider in one run with every other such suite of the configuration the same nx run tests, as a batch holds every other Nx task until it ends',
                         help: { command: `${anchor.exec} vitest run --help`, example: { args: ['--reporter', 'verbose'] } },

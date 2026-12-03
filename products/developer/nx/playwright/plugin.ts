@@ -2,10 +2,11 @@ import { posix } from 'node:path';
 import { env } from 'node:process';
 import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, hashObject, quoteShellArg } from '@nx/devkit/internal';
-import { child, contains, globbed } from '@rasm/nx/files';
+import { globbed } from '@rasm/nx/files';
 import { type Anchor, extended, inferringFiles, manifested, namedInput, type Pass, PLATFORM, projected, templated } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Effect, Function, Option, Order, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Option, Order, Record, Schema, Struct } from 'effect';
+import { matchOutputPaths } from 'nx/src/native';
 import { read } from '#/config';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -17,6 +18,11 @@ type Resolved = Effect.Success<ReturnType<typeof read>>;
 const Options = Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const covering = (folders: readonly string[]) => {
+    const globs = folders.map((folder) => folder.replaceAll('{projectName}', '{*,*/*}'));
+    return (at: string) => matchOutputPaths(globs, [at]).includes(true);
+};
 
 const invocation = (flags: readonly string[]) => ['playwright test --forbid-only {args}', ...flags.map(quoteShellArg)].join(' ');
 
@@ -30,24 +36,20 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
             onSome: (to) => ({ flags: [`--output=${posix.join(to, 'test-results')}`], env: Record.fromIterableWith(routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]), held: ['test-results', ...routes].map((leaf) => posix.join(home, to, leaf)) }),
         }),
     );
-    const under = Option.map(Option.fromUndefinedOr(outputPath), contains);
-    const holding = routed.held.map(contains);
-    const unheld = (at: string) => !holding.some(Function.apply(at));
-    const packed = suites.filter(({ outputDir, found }) => found && unheld(outputDir) && Option.exists(under, Function.apply(outputDir)));
+    const [under, held] = [covering(Array.fromNullishOr(outputPath)), covering(routed.held)];
+    const packed = suites.filter(({ outputDir, found }) => found && under(outputDir) && !held(outputDir));
     const reached = new Set(packed.flatMap(Struct.get('closure')));
     const tested = Array.isReadonlyArrayNonEmpty(packed) ? suites.filter(({ name, default: selectable, found }) => selectable && found && !reached.has(name)) : suites;
     const selected = (chosen: typeof suites) => chosen.map(({ name }) => `--project=${name}`);
-    const outside = Record.filter(
-        { ...Record.fromIterableWith(yield* extended(anchor, home), (at) => [at, { json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions', 'extends'] }]), ...Record.fromIterableWith([...loaded, ...scanned], (at) => [at, posix.join('{workspaceRoot}', at)]) },
-        (_input, at) => !child(home)(at),
-    );
+    const outside = Array.dedupe([...loaded, ...scanned]).flatMap((at) => (posix.dirname(at) === home ? [] : [posix.join('{workspaceRoot}', at)]));
     const needs = {
         dependsOn: ['codegen--*', '^codegen--*', '^build--vite', ...Record.collect(Array.groupBy(servers, Struct.get('target')), (target, rows) => ({ projects: rows.map(({ project }) => project), target, waitFor: 'ready' as const }))],
         cache: true,
         inputs: [
             'default',
             ...(namedInput(home, context) === 'production' ? ['^production', '^{projectRoot}/tsconfig*.json'] : ['^default']),
-            ...Object.values(outside),
+            ...(yield* extended(anchor, home)),
+            ...outside,
             ...environment.filter((name) => name !== 'CI').map((name) => ({ env: name })),
             { dependentTasksOutputFiles: '**/*', transitive: true },
             { externalDependencies: [...packages] },
@@ -60,7 +62,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
                   command: invocation([...(Array.isReadonlyArrayNonEmpty(packed) ? selected(tested) : []), ...routed.flags]),
                   options: { cwd: home, ...(Record.isEmptyRecord(routed.env) ? {} : { env: routed.env }) },
                   ...needs,
-                  outputs: Array.dedupe([...routed.held, ...(outputPath === undefined ? tested.map(({ outputDir }) => outputDir) : []), ...reported.filter(unheld)]).map(templated(home)),
+                  outputs: Array.dedupe([...routed.held, ...(outputPath === undefined ? tested.map(({ outputDir }) => outputDir) : []), ...reported.filter((at) => !held(at))]).map(templated(home)),
                   metadata: {
                       description:
                           'Runs with playwright test every Playwright project of the config that a run without --project selects and pack--playwright does not run, with the projects each depends on and its teardown, after the Vite build of each project the suite depends on and once the Nx task each reused webServer row runs is ready',

@@ -1,10 +1,11 @@
 import { basename, join, posix, relative } from 'node:path';
 import { escapeGlob, normalizePath } from '@nx/devkit';
-import { above, below, globbed } from '@rasm/nx/files';
+import { globbed, inside } from '@rasm/nx/files';
 import { toml } from '@rasm/nx/runtime';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Cause, Effect, FileSystem, Function, Graph, Option, Record, Result, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
 import { Ini } from 'effect/encoding';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { CHECKERS, CONFIGS } from '#/targets';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -73,7 +74,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
     const workspace = rooted(metadata.workspace.path);
     const listed = metadata.members.map(({ name, id, path }) => ({ name, id, root: rooted(path), listed: true }));
     const members = listed.some(({ root }) => root === workspace) ? listed : [...listed, { name: basename(join(workspaceRoot, workspace)), id: metadata.workspace.id, root: workspace, listed: false }];
-    const candidates = Array.cartesianWith(Array.dedupe([workspace, ...members.map(({ root }) => root), ...Record.values(sited)].flatMap(above)), CONFIGS, posix.join);
+    const candidates = Array.cartesianWith(Array.dedupe([...members.map(({ root }) => root), ...Record.values(sited)].flatMap((root) => ancestorDirectories(posix.join(root, MANIFEST)))), CONFIGS, posix.join);
     const files = new Set(yield* globbed(workspaceRoot, candidates.map(escapeGlob)));
     const present = candidates.filter((at) => files.has(at));
     const read = yield* Effect.forEach(present, (at) => Effect.map(fs.readFileString(join(workspaceRoot, at)), (text) => [at, text] as const), { concurrency: 'unbounded' });
@@ -104,12 +105,13 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
     const shared = members.flatMap(({ root, id }) => (root === workspace ? (resolution[id]?.dependency_groups ?? []) : []));
     const index = Option.getOrUndefined(Option.flatMap(Schema.decodeUnknownOption(Indexed)(stated(workspace)), ({ tool }) => Array.findFirst(tool.uv.index, (row) => row['publish-url'] !== undefined)))?.name;
     const manifests = Array.filterMap(documented.keys(), (file) => (posix.basename(file) === MANIFEST ? Result.succeed(posix.join('{workspaceRoot}', escapeGlob(file))) : Result.failVoid));
-    const holding = (root: string) => members.some((other) => below(root)(other.root));
+    const holding = (root: string) => members.some((other) => other.root !== root && inside(root)(other.root));
     const leaves = listed.filter(({ root }) => !holding(root));
     const placed = members.map((member) => {
         const [owning, leaf, own] = [member.root === workspace, member.listed && !holding(member.root), resolution[member.id]?.dependency_groups ?? []];
         return {
             ...member,
+            folders: ancestorDirectories(posix.join(member.root, MANIFEST)),
             owning,
             leaf,
             alone: leaf ? [member] : [],
@@ -129,12 +131,12 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
             const shadowed = Option.exists(group, ({ id, name }) => member.own.has(name) && member.own.get(name) !== id);
             const from = Option.match(group, { onNone: () => [], onSome: ({ id }) => resolution[id]?.dependencies ?? [] });
             const [cwd, checked] = [row.folder(workspace, member.base), row.once ? member.every : member.alone];
-            const settings = Array.findFirst(Array.cartesian(above(member.root), Record.toEntries(row.settings)), ([folder, [file, keys]]) => Option.flatMap(drilled(posix.join(folder, file), keys), Schema.decodeUnknownOption(Patterned)));
+            const settings = Array.findFirst(Array.cartesian(member.folders, Record.toEntries(row.settings)), ([folder, [file, keys]]) => Option.flatMap(drilled(posix.join(folder, file), keys), Schema.decodeUnknownOption(Patterned)));
             const matches = Option.getOrElse(
                 Option.flatMapNullishOr(settings, (held) => held.python_files ?? held.ini_options?.python_files ?? held.pytest?.python_files),
                 (): readonly string[] => row.matches,
             );
-            const config = Array.findFirst(Array.cartesian(Array.fromNullishOr(row.table), above(member.root)), ([table, folder]) => Option.isSome(drilled(posix.join(folder, MANIFEST), ['tool', table])));
+            const config = Array.findFirst(Array.cartesian(Array.fromNullishOr(row.table), member.folders), ([table, folder]) => Option.isSome(drilled(posix.join(folder, MANIFEST), ['tool', table])));
             return Array.isReadonlyArrayNonEmpty(checked) && (installed || Option.isSome(group))
                 ? Result.succeed({
                       root: member.root,

@@ -1,10 +1,9 @@
 import { dirname, posix } from 'node:path';
 import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import web from '@nx/web/package.json' with { type: 'json' };
-import { child } from '@rasm/nx/files';
 import { type Anchor, extended, inferringFiles, manifested, namedInput, type Pass, projected, templated, type Verbs } from '@rasm/nx/inference';
 import { line, run } from '@rasm/nx/runtime';
-import { Array, Effect, Option, Predicate, Schema } from 'effect';
+import { Array, Effect, Option, Schema } from 'effect';
 import { supportedExtensions } from 'storybook/internal/common';
 import storybook from 'storybook/package.json' with { type: 'json' };
 import { read } from '#/config';
@@ -19,11 +18,11 @@ const Options = Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) })
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const targets = (root: string, { packages, linked, globs, sources }: Resolved, chain: readonly string[], production: boolean, output: Option.Option<string>, exec: string): Verbs => {
+const targets = (root: string, { packages, linked, globs, sources }: Resolved, chain: Effect.Success<ReturnType<typeof extended>>, production: boolean, output: Option.Option<string>, exec: string): Verbs => {
     const inputs = [
         ...(production ? ['production', '{workspaceRoot}/{projectRoot}/.storybook/**/*', '^production'] : ['default', '^default']),
-        ...[...globs, ...sources.filter(Predicate.not(child(root)))].map((at) => posix.join('{workspaceRoot}', at)),
-        ...chain.map((at) => ({ json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] })),
+        ...[...globs, ...sources.filter((at) => posix.dirname(at) !== root)].map((at) => posix.join('{workspaceRoot}', at)),
+        ...chain,
         ...(Array.isReadonlyArrayNonEmpty(linked)
             ? [
                   { input: 'default', projects: [...linked] },
@@ -71,7 +70,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
     const root = dirname(dirname(file));
     const resolved = yield* pass.recall(file, read(context.workspaceRoot, file));
     const { stated } = yield* manifested(context.workspaceRoot, root);
-    const chain = (yield* extended(anchor, root)).filter(Predicate.not(child(root)));
+    const chain = yield* extended(anchor, root);
     return { projects: { [root]: projected(root, storybook.name, targets(root, resolved, chain, namedInput(root, context) === 'production', Option.fromUndefinedOr(outputPath), anchor.exec), stated, anchor) } };
 });
 

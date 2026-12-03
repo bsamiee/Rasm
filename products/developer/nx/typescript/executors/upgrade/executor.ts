@@ -1,13 +1,13 @@
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { detectPackageManager } from '@nx/devkit';
 import { getCatalogManager } from '@nx/devkit/internal';
-import { inside } from '@rasm/nx/files';
 import { dried, Dry, executor, spawned } from '@rasm/nx/runtime';
 import { Array, Boolean, Cause, DateTime, Effect, FileSystem, Filter, Match, Option, Order, Predicate, Record, Result, Schema, SemVer, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import npa from 'npm-package-arg';
 import { packageRegistryView, parseRegistryViewJson } from 'nx/src/utils/package-manager';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 import { Composer, CST, Parser, Scalar, YAMLMap } from 'yaml';
 import { MANAGERS, MANIFEST, Supported } from '#/workspace';
 
@@ -148,7 +148,7 @@ const execute = executor(Upgrade, function* ({ supported, dryRun }, context) {
     );
     yield* Match.value({ store, dry }).pipe(
         Match.when({ store: Option.isNone }, () => Effect.void),
-        Match.when({ store: { value: (at: string) => !isAbsolute(at) && inside('.')(at) } }, ({ store: { value } }) => Effect.logInfo(`Keeps ${value} whole, as ${manager} registers no workspace holding its store and ${CommandLine.display(pruning)} there removes every package the workspace installed`)),
+        Match.when({ store: { value: isContainedRelativePath } }, ({ store: { value } }) => Effect.logInfo(`Keeps ${value} whole, as ${manager} registers no workspace holding its store and ${CommandLine.display(pruning)} there removes every package the workspace installed`)),
         Match.when({ dry: true }, () => Effect.logInfo(`Would run ${CommandLine.display(pruning)}`)),
         Match.orElse(() => spawned(pruning, shell)),
     );
