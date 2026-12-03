@@ -16,7 +16,7 @@ const ESLINT = ['eslint.config.js', 'eslint.config.mjs', 'eslint.config.cjs', 'e
 
 const Literal = Schema.Struct({ text: Schema.String });
 const Calculated = Schema.Struct({
-    languageOptions: Schema.Struct({ parserOptions: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    languageOptions: Schema.Struct({ parserOptions: Schema.Struct({ project: Schema.optionalKey(Schema.Unknown), projectService: Schema.optionalKey(Schema.Unknown) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     settings: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 
@@ -52,7 +52,7 @@ const inspected = Effect.fnUntraced(function* (workspaceRoot: string, compiler: 
     const reading = (file: string) =>
         Effect.tryPromise({ try: (): Promise<unknown> => eslint.calculateConfigForFile(join(workspaceRoot, file)), catch: unanswered }).pipe(
             Effect.flatMap(Schema.decodeUnknownEffect(Calculated)),
-            Effect.map(({ languageOptions, settings }) => [languageOptions.parserOptions['project'], languageOptions.parserOptions['projectService']].some(Boolean) || !Record.isEmptyRecord(settings)),
+            Effect.map(({ languageOptions: { parserOptions }, settings }) => [parserOptions.project, parserOptions.projectService].some(Boolean) || !Record.isEmptyRecord(settings)),
         );
     const governed = yield* Effect.forEach(
         rows,
