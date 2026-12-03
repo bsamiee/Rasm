@@ -116,7 +116,7 @@ const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, r
     });
 });
 
-const xcodePart = (workspaceRoot: string, container: Container, { packageAt, inputs }: Effect.Success<ReturnType<typeof swiftPackages>>, outputPath: string | undefined) => {
+const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, container: Container, { packageAt, inputs }: Effect.Success<ReturnType<typeof swiftPackages>>) => {
     const { path, schemes, projects, products, file, root, name, built, located } = container;
     const workspace = extname(built) === '.xcworkspace';
     const released = extname(path) === '.xcodeproj';
@@ -265,7 +265,7 @@ const xcodePart = (workspaceRoot: string, container: Container, { packageAt, inp
         ...(released &&
             archived.some(Struct.get('feed')) && {
                 'nx-release-publish': {
-                    dependsOn: ['pack--ditto', '^nx-release-publish'],
+                    dependsOn: ['pack--ditto'],
                     options: { exports: archived.filter(Struct.get('feed')).map(Struct.pick(['archive'])) },
                     metadata: {
                         description:

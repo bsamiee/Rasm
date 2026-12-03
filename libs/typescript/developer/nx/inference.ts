@@ -45,6 +45,7 @@ const PLATFORM = { runtime: 'node -p process.platform+process.arch' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Options = Schema.StructWithRest(Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), [Schema.Record(Schema.String, Schema.Unknown)]);
 const Loaded = Schema.Struct({ loaded: Schema.Array(Schema.String) });
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -93,7 +94,7 @@ const openCache = Effect.fnUntraced(function* (module: string, worker: readonly 
     return { cache, stored, readCode };
 });
 
-const openWorkspace = (context: CreateNodesContext, options: unknown, worker: readonly string[], { cache, stored, readCode }: Effect.Success<ReturnType<typeof openCache>>, links: Map<string, (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]>) => {
+const openWorkspace = (context: CreateNodesContext, options: typeof Options.Type, worker: readonly string[], { cache, stored, readCode }: Effect.Success<ReturnType<typeof openCache>>, links: Map<string, (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]>) => {
     const { workspaceRoot } = context;
     const failures: [file: string | null, error: Error][] = [];
     const relativize = (at: string) => normalizePath(relative(workspaceRoot, at)) || '.';
@@ -135,6 +136,7 @@ const openWorkspace = (context: CreateNodesContext, options: unknown, worker: re
     });
     const workspace = {
         ...context,
+        options,
         exec: { npm: 'npx', pnpm: 'pnpm exec', yarn: 'yarn', bun: 'bun' }[detectPackageManager(workspaceRoot)],
         isProject: (root: string) => existsSync(join(workspaceRoot, root, 'project.json')) || (member(posix.join(root, 'package.json')) && existsSync(join(workspaceRoot, root, 'package.json'))),
         input: (root: string) => ('production' in getNamedInputs(resolve(workspaceRoot, root), context) ? 'production' : 'default'),
@@ -234,6 +236,7 @@ const completeProject =
             const inputs = row.inputs === undefined || row.inputs.some(Predicate.hasProperty('externalDependencies')) ? row.inputs : [...row.inputs, { externalDependencies: [] }];
             return {
                 ...row,
+                ...(name.startsWith('nx-') && { dependsOn: [...(row.dependsOn ?? []), `^${name}`] }),
                 ...((inputs !== undefined || modules.length > 0) && { inputs: [...(inputs ?? ['default', '^default']), ...modules] }),
                 metadata: { ...(technology !== undefined && { technologies: [technology] }), ...row.metadata },
             };
@@ -253,20 +256,20 @@ const completeProject =
         };
     };
 
-const infer = <S extends Schema.Decoder<unknown>>(module: string, pattern: string, options: S, body: (files: readonly string[], settings: S['Type'], workspace: Workspace) => Effect.fn.Return<CreateNodesResultArray, Error, NodeServices | Scope.Scope>) => {
+const infer = (module: string, pattern: string, body: (files: readonly string[], workspace: Workspace) => Effect.fn.Return<CreateNodesResultArray, Error, NodeServices | Scope.Scope>) => {
     const inferProjects = Effect.fnUntraced(body);
     const worker = Array.fromNullishOr(UndefinedOr.liftThrowable(createRequire(module).resolve)('#/worker'));
     const links: Parameters<typeof openWorkspace>[4] = new Map();
     const nodes: CreateNodesFunction = (files, raw, context) =>
         run(
             Effect.gen(function* () {
-                const [manifest, settings] = yield* Effect.all([Effect.fromNullishOr(findPackageJSON(module)), Schema.decodeEffect(options)(raw ?? {})]);
+                const [manifest, options] = yield* Effect.all([Effect.fromNullishOr(findPackageJSON(module)), Schema.decodeUnknownEffect(Options)(raw ?? {})]);
                 const owner = readJsonFile<PackageJson>(manifest);
                 const own: Readonly<Record<string, { readonly description: string }>> = owner.executors === undefined ? {} : readJsonFile<typeof collection>(join(dirname(manifest), owner.executors)).executors;
                 const executors = Record.map({ ...collection.executors, ...own }, ({ description }, name) => ({ description, executor: `${name in own ? owner.name : plugin.name}:${name}` }));
-                const { failures, workspace } = openWorkspace(context, settings, worker, yield* openCache(module, worker, context.workspaceRoot, owner), links);
+                const { failures, workspace } = openWorkspace(context, options, worker, yield* openCache(module, worker, context.workspaceRoot, owner), links);
                 yield* workspace.link(Array.empty);
-                const inputs = yield* inferProjects(files, settings, workspace);
+                const inputs = yield* inferProjects(files, workspace);
                 const complete = completeProject(workspace, findExecutorModules(workspace), owner, executors);
                 const results = inputs.map(([file, { projects = {}, ...result }]): CreateNodesResultArray[number] => [file, { ...result, projects: Record.map(projects, complete) }]);
                 return failures.length === 0 ? results : yield* Effect.fail(new AggregateCreateNodesError(failures, results));

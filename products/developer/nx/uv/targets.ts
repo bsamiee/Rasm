@@ -176,7 +176,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
             !(dynamic.includes('classifiers') || classifiers.some((classifier) => classifier.startsWith('Private ::'))) && {
                 'nx-release-publish': {
                     options: { publish: ['uv', 'publish', ...option('--index', workspace.index)], preview: ['--dry-run'], credential: 'ACTIONS_ID_TOKEN_REQUEST_URL' },
-                    dependsOn: ['build--uv', '^nx-release-publish'],
+                    dependsOn: ['build--uv'],
                     metadata: { description: 'Publishes the distributions build--uv wrote with uv publish through trusted publishing, where GitHub Actions grants an OIDC token', help: { command: 'uv publish --help', example: { options: { dryRun: true } } } },
                 },
             }),

@@ -23,7 +23,7 @@ const Target = Schema.Struct({ project: Schema.String, target: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* ({ load, relativize, findPackages }: Workspace, file: string, outputPath: string | undefined) {
+const read = Effect.fnUntraced(function* ({ options: { outputPath }, load, relativize, findPackages }: Workspace, file: string) {
     const { environment, scripts, routes, reported, commands, suites, loaded } = yield* load(file, Config, { outputPath });
     const { packages, installed } = findPackages(file, ['@playwright/test'], loaded);
     const [tasks, unparsed] = Array.partition(commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(NX_RUN.exec(command)?.groups), () => command));

@@ -24,7 +24,7 @@ const Options = Schema.Struct({ remoteCacheTimeout: Schema.DurationFromString.pi
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, '**/{package,project}.json', Options, function* (files, _, workspace) {
+const { createNodes } = infer(import.meta.url, '**/{package,project}.json', function* (files, workspace) {
     const { workspaceRoot, isProject } = workspace;
     const manifestAt = yield* Config.String('PIXI_WORKSPACE_MANIFEST').pipe(
         Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST')),

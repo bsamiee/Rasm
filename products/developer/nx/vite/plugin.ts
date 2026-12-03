@@ -3,7 +3,7 @@ import process from 'node:process';
 import { getReadyCheckReadyWhen, hashObject } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
 import { joinShellArgs } from '@rasm/nx/runtime';
-import { Array, Effect, Glob, Record, Schema, UndefinedOr } from 'effect';
+import { Array, Effect, Glob, Record, UndefinedOr } from 'effect';
 import { read } from '#/config';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -12,12 +12,12 @@ const readVariables = ({ env: { prefixes } }: Effect.Success<ReturnType<typeof r
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mts,cts}', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
+const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mts,cts}', function* (files, workspace) {
     return yield* workspace.forEach(
         files.filter((file) => workspace.isProject(posix.dirname(file))),
         Effect.fnUntraced(function* (file) {
             const root = posix.dirname(file);
-            const outDir = UndefinedOr.map(outputPath, (folder) => posix.relative(root, folder));
+            const outDir = UndefinedOr.map(workspace.options.outputPath, (folder) => posix.relative(root, folder));
             const { built, signals, loaded, packages, env, cache } = yield* workspace.recall(file, read(workspace, file, outDir), readVariables);
             const needs = {
                 options: { cwd: root },

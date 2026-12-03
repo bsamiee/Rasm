@@ -159,7 +159,7 @@ const packageParts = ({ file, folder, name, root, title, built, products, publis
     });
 };
 
-const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, forEach, recall }: Workspace, manifests: readonly string[], developer: Option.Option<string>, containers: readonly Container[], outputPath: string | undefined) {
+const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, options: { outputPath }, forEach, recall }: Workspace, manifests: readonly string[], developer: Option.Option<string>, containers: readonly Container[]) {
     const driver = yield* Effect.promise(() => which('swift', { nothrow: true }));
     const toolchain = Option.all([developer, Option.fromNullOr(driver)]);
     const [fs, toolchains, bundled] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('TOOLCHAINS')), globFiles(workspaceRoot, ['**/{Info.plist,*.entitlements}'])]);

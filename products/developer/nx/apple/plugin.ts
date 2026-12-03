@@ -4,7 +4,7 @@ import { mergeTargetConfigurations } from '@nx/devkit/internal';
 import { globFiles, inside } from '@rasm/nx/files';
 import { infer } from '@rasm/nx/inference';
 import { spawn } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Effect, FileSystem, Glob, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Config, Effect, FileSystem, Glob, Predicate, Record, Result, Struct } from 'effect';
 import { swiftPackages } from '#/swift-package';
 import { FILES, xcodeContainers, xcodePart } from '#/xcode-project';
 
@@ -50,7 +50,7 @@ const assemble = ([root, group]: readonly [string, Array.NonEmptyReadonlyArray<R
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes, createDependencies } = infer(import.meta.url, FILES, Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
+const { createNodes, createDependencies } = infer(import.meta.url, FILES, function* (files, workspace) {
     if (platform !== 'darwin') {
         return [];
     }
@@ -60,8 +60,8 @@ const { createNodes, createDependencies } = infer(import.meta.url, FILES, Schema
     const selected = Effect.firstSuccessOf([Config.String('DEVELOPER_DIR'), fs.readLink('/var/db/xcode_select_link'), Effect.map(spawn(['xcode-select', '--print-path'], { cwd: workspaceRoot }), (at) => at.trim())]);
     const developer = yield* Effect.option(Effect.tap(selected, (path) => fs.access(path)));
     const containers = yield* xcodeContainers(workspace, files, manifests, developer);
-    const packages = yield* swiftPackages(workspace, manifests, developer, containers, outputPath);
-    const parts = [...packages.parts, ...containers.map((container) => xcodePart(workspaceRoot, container, packages, outputPath))];
+    const packages = yield* swiftPackages(workspace, manifests, developer, containers);
+    const parts = [...packages.parts, ...containers.map((container) => xcodePart(workspace, container, packages))];
     const [named, conflicts] = Array.partition(Record.toEntries(Array.groupBy(parts, Struct.get('root'))), (group) => (group[1].every(({ name }) => name === group[1][0].name) ? Result.succeed(group) : Result.fail(group)));
     yield* Effect.forEach(conflicts, ([root, group]) => forEach([group[0].file], () => Effect.fail(new Cause.UnknownError(root, `${root} holds projects named ${group.map(Struct.get('name')).join(' and ')}`))), { discard: true });
     const buildFiles = containers.flatMap(({ root, buildFiles: built }) => built.map((at) => ({ source: root, at })));

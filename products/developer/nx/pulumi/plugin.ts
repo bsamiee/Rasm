@@ -19,7 +19,7 @@ const Compiler = Schema.Struct({ options: Schema.Struct({ compiler: Schema.Strin
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, '**/package.json', Schema.Struct({}), function* (files, _settings, { exec, forEach, isProject, input, nxJsonConfiguration, workspaceRoot }) {
+const { createNodes } = infer(import.meta.url, '**/package.json', function* (files, { exec, forEach, isProject, input, nxJsonConfiguration, workspaceRoot }) {
     const [compilers = ['typescript']] = Array.filterMap(nxJsonConfiguration.plugins ?? [], (row) => Result.map(Schema.decodeUnknownResult(Compiler)(row), ({ options }) => [options.compiler, ...options.patches]));
     const rows = yield* forEach(
         files.filter((file) => isProject(posix.dirname(file))),

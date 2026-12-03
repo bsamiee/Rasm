@@ -134,7 +134,7 @@ const defineProjects = (nodes: readonly Node[], workspaceRoot: string) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...PROJECTS, '.slnx', '.sln'].join(',')}}`, Schema.Struct({}), function* (files, _, workspace) {
+const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...PROJECTS, '.slnx', '.sln'].join(',')}}`, function* (files, workspace) {
     const { workspaceRoot } = workspace;
     const fs = yield* FileSystem.FileSystem;
     const host = Array.isReadonlyArrayEmpty(files) ? Option.none() : yield* locateHost(workspaceRoot, files);

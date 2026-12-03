@@ -1,23 +1,23 @@
 import { basename, dirname, parse, posix } from 'node:path';
 import { env } from 'node:process';
 import { infer, PLATFORM } from '@rasm/nx/inference';
-import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Option, Record, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { read } from '#/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
+const { createNodes } = infer(import.meta.url, '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}', function* (files, workspace) {
     return yield* workspace.forEach(
         files.filter((file) => parse(file).name === 'vitest.config' || !files.some((other) => dirname(other) === dirname(file) && parse(other).name === 'vitest.config')),
         Effect.fnUntraced(function* (file) {
-            const { suites } = yield* workspace.recall(file, read(workspace, file, outputPath), () => Effect.succeed(Array.fromNullishOr(env['NODE_ENV'])));
+            const { suites } = yield* workspace.recall(file, read(workspace, file), () => Effect.succeed(Array.fromNullishOr(env['NODE_ENV'])));
             const tested = yield* Effect.forEach(
                 suites,
                 Effect.fnUntraced(function* ({ root, projects, providers, folders, loaded, globs, packages, outputs }) {
                     const target = {
                         ...(providers.length > 0 && { executor: 'browser' }),
-                        options: { config: file, projects, ...(outputPath !== undefined && { attachmentsDir: posix.join(outputPath, 'attachments') }) },
+                        options: { config: file, projects, ...(workspace.options.outputPath !== undefined && { attachmentsDir: posix.join(workspace.options.outputPath, 'attachments') }) },
                         dependsOn: ['codegen--*', '^codegen--*'],
                         cache: true,
                         inputs: ['default', `^${workspace.input(root)}`, ...globs, ...(yield* workspace.configInputs(root, loaded, folders)), PLATFORM, { env: 'NODE_ENV' }, { externalDependencies: packages }, { dependentTasksOutputFiles: '**/*', transitive: true }],

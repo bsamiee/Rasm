@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { infer } from '@rasm/nx/inference';
-import { Array, Effect, FileSystem, Option, Order, Record, Struct } from 'effect';
+import { Array, Effect, FileSystem, Option, Order, Record, Schema, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
@@ -10,7 +10,8 @@ import { readWorkspace } from '#/workspace';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, '**/uv.lock', Options, function* (locks, settings, workspace) {
+const { createNodes } = infer(import.meta.url, '**/uv.lock', function* (locks, workspace) {
+    const settings = yield* Schema.decodeEffect(Options)(workspace.options);
     const fs = yield* FileSystem.FileSystem;
     const paths = yield* Effect.forEach(Array.fromNullishOr(yield* Effect.promise(() => which('uv', { nothrow: true }))), (at) => fs.realPath(at));
     const binary = yield* Effect.forEach(paths, (at) => Effect.map(fs.stat(at), ({ size, mtime }) => `${at} ${size} ${Option.getOrUndefined(mtime)?.valueOf()}`));

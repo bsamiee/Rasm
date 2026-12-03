@@ -17,7 +17,8 @@ const Docker = Schema.Struct({ images: Schema.Record(Schema.String, Schema.Strin
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, '**/package.json', Options, function* (files, { clients, ...sizes }, { workspaceRoot, isProject, relativize, recall }) {
+const { createNodes } = infer(import.meta.url, '**/package.json', function* (files, { workspaceRoot, options, isProject, relativize, recall }) {
+    const { clients, ...sizes } = yield* Schema.decodeUnknownEffect(Options)(options);
     const flags = Object.entries(sizes)
         .map(([flag, size]) => `--${flag} ${size} `)
         .join('');

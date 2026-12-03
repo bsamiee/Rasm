@@ -2,14 +2,14 @@ import { dirname, posix } from 'node:path';
 import web from '@nx/web/package.json' with { type: 'json' };
 import { infer } from '@rasm/nx/inference';
 import { joinShellArgs } from '@rasm/nx/runtime';
-import { Array, Effect, Schema } from 'effect';
+import { Array, Effect } from 'effect';
 import { supportedExtensions } from 'storybook/internal/common';
 import storybook from 'storybook/package.json' with { type: 'json' };
 import { read } from '#/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, `**/.storybook/main{${supportedExtensions.join(',')}}`, Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
+const { createNodes } = infer(import.meta.url, `**/.storybook/main{${supportedExtensions.join(',')}}`, function* (files, workspace) {
     return yield* workspace.forEach(
         files.filter((file) => workspace.isProject(dirname(dirname(file)))),
         Effect.fnUntraced(function* (file) {
@@ -27,11 +27,11 @@ const { createNodes } = infer(import.meta.url, `**/.storybook/main{${supportedEx
                     : []),
                 { externalDependencies: packages },
             ];
-            const written = outputPath ?? posix.join(root, 'storybook-static');
+            const written = workspace.options.outputPath ?? posix.join(root, 'storybook-static');
             const needs = { options: { cwd: root }, dependsOn: ['codegen--*', '^codegen--*'], inputs };
             const targets = {
                 'build--storybook': {
-                    command: joinShellArgs([storybook.name, 'build', ...(outputPath === undefined ? [] : ['--output-dir', posix.relative(root, outputPath)])]),
+                    command: joinShellArgs([storybook.name, 'build', ...(workspace.options.outputPath === undefined ? [] : ['--output-dir', posix.relative(root, workspace.options.outputPath)])]),
                     ...needs,
                     cache: true,
                     outputs: [posix.join('{workspaceRoot}', written), ...['output-dir', 'o'].map((option) => `{projectRoot}/{options.${option}}`)],

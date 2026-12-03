@@ -13,6 +13,7 @@ import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, Option, Predicate, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import npa from 'npm-package-arg';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,7 +41,6 @@ const SCRIPTS = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Options = Schema.Struct({
-    outputPath: Schema.optionalKey(Schema.String),
     compiler: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('typescript'))),
     patches: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     knipConfig: Schema.optionalKey(Schema.String),
@@ -206,7 +206,7 @@ const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: str
     const backends = ['tsrs', 'oxlint-tsgolint'].filter((name) => findManifest(name, join(workspaceRoot, MANIFEST)) !== undefined);
     return (root: string, { dependsOn, inputs }: Required<Pick<TargetConfiguration, 'dependsOn' | 'inputs'>>) => {
         const held = governing.filter(({ config }) => root === '.' || inside(posix.dirname(config))(root) || inside(root)(config));
-        const nested = root === '.' ? [] : members.flatMap((at) => (at !== root && inside(root)(at) ? ['--ignore-pattern', posix.join(posix.relative(root, at), '**')] : []));
+        const nested = root === '.' ? [] : members.flatMap((at) => (ancestorDirectories(at).includes(root) ? ['--ignore-pattern', posix.join(posix.relative(root, at), '**')] : []));
         const command = joinShellArgs(['oxlint', ...nested, ...(root === '.' ? unowned : ['.'])]);
         const scope = root === '.' ? 'the files no other project folder holding a TypeScript program contains' : 'the files of the project folder';
         const help = { command: `${exec} oxlint --help`, example: { args: ['--type-check'] } };
@@ -234,7 +234,8 @@ const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: str
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONFIG},${MANIFEST},project.json}`, Options, function* (files, { outputPath, compiler, patches, knipConfig, supported }, workspace) {
+const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONFIG},${MANIFEST},project.json}`, function* (files, workspace) {
+    const { compiler, patches, knipConfig, supported } = yield* Schema.decodeUnknownEffect(Options)(workspace.options);
     const { workspaceRoot, exec } = workspace;
     const fs = yield* FileSystem.FileSystem;
     const manager = detectPackageManager(workspaceRoot);
@@ -334,7 +335,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                     executor: 'nx:run-commands',
                     options: {
                         commands: UndefinedOr.match(
-                            UndefinedOr.map(outputPath, (at) => posix.relative(root, at)),
+                            UndefinedOr.map(workspace.options.outputPath, (at) => posix.relative(root, at)),
                             {
                                 onUndefined: () => [joinShellArgs(argv)],
                                 onDefined: (folder) => [{ command: joinShellArgs(['node', '--eval', 'fs.mkdirSync(process.argv[1], { recursive: true })', folder]), forwardAllArgs: false }, joinShellArgs([...argv, flag, posix.join(folder, ...template)])],
@@ -344,7 +345,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                         parallel: false,
                     },
                     ...packing,
-                    outputs: [posix.join('{workspaceRoot}', outputPath ?? root, '*.tgz')],
+                    outputs: [posix.join('{workspaceRoot}', workspace.options.outputPath ?? root, '*.tgz')],
                     metadata: { description: `Packs the package into one tarball named for it with ${argv.join(' ')}`, help: { command: `${argv.join(' ')} --help`, example: { args: ['--json'] } } },
                 },
                 ...(manifest.private !== true &&

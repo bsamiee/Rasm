@@ -2,14 +2,14 @@ import { join, posix } from 'node:path';
 import { env, platform } from 'node:process';
 import { hashObject } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
-import { Array, Effect, FileSystem, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Struct } from 'effect';
 import { findReply } from '#/file-api';
 import { inferProjects } from '#/targets';
 import { type Entry, evaluate, MANIFEST } from '#/workspace';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes, createDependencies } = infer(import.meta.url, '**/CMakePresets.json', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
+const { createNodes, createDependencies } = infer(import.meta.url, '**/CMakePresets.json', function* (files, workspace) {
     const fs = yield* FileSystem.FileSystem;
     const readReplies = Effect.fnUntraced(function* ({ tree, configures, variables }: Entry) {
         const replies = yield* Effect.forEach(configures, (preset) => Effect.catchNoSuchElement(findReply(workspace.workspaceRoot, tree, preset)));
@@ -19,7 +19,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, '**/CMakePres
     const entries = yield* workspace.forEach(trees, (file) => workspace.recall(file, evaluate(workspace.workspaceRoot, file), readReplies));
     const edges = entries.flatMap(([, { readings }]) => readings).flatMap(Struct.get('edges'));
     yield* workspace.link(() => Array.dedupeWith(edges, (left, right) => left.source === right.source && left.target === right.target));
-    return entries.map(([file, entry]) => [file, { projects: inferProjects(entry, outputPath, workspace) }]);
+    return entries.map(([file, entry]) => [file, { projects: inferProjects(entry, workspace) }]);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -2,7 +2,7 @@ import { join, posix } from 'node:path';
 import { type CreateNodesResultArray, escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs, mergeTargetConfigurations } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
-import { Array, Record, Schema, String, Struct } from 'effect';
+import { Array, Record, String, Struct } from 'effect';
 import type { execute } from '#/executors/cargo/executor';
 import { type CargoWorkspace, MANIFEST, readWorkspaces } from '#/workspace';
 
@@ -156,7 +156,6 @@ const crateProject = (workspace: CargoWorkspace, { name, root, version, publish,
             publish?.length !== 0 && {
                 'nx-release-publish': {
                     options: { cwd, package: name, packages, ...registry },
-                    dependsOn: ['^nx-release-publish'],
                     inputs: SOURCES,
                     metadata: { description: `Publishes ${name} with cargo publish at the version nx release tagged at the checked-out commit, skipping a version the sparse index of its registry lists`, help: { command: 'cargo publish --help', example: { options: { dryRun: true } } } },
                 },
@@ -178,7 +177,7 @@ const crateProject = (workspace: CargoWorkspace, { name, root, version, publish,
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, `**/${MANIFEST}`, Schema.Struct({}), function* (manifests, _, workspace) {
+const { createNodes } = infer(import.meta.url, `**/${MANIFEST}`, function* (manifests, workspace) {
     const workspaces = yield* readWorkspaces(manifests, workspace);
     const roots = workspaces.flatMap(({ members }) => members.map(Struct.get('root')));
     return workspaces.map((cargo): CreateNodesResultArray[number] => {

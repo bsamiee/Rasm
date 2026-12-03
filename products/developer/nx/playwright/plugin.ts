@@ -4,20 +4,21 @@ import { hashObject } from '@nx/devkit/internal';
 import { globFiles } from '@rasm/nx/files';
 import { infer, PLATFORM } from '@rasm/nx/inference';
 import { joinShellArgs } from '@rasm/nx/runtime';
-import { Array, Effect, Order, Record, Schema, String, Struct } from 'effect';
+import { Array, Effect, Order, Record, String, Struct } from 'effect';
 import { matchOutputPaths } from 'nx/src/native';
 import { read } from '#/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,cjs,mts,cts}', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
+const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,cjs,mts,cts}', function* (files, workspace) {
+    const { outputPath } = workspace.options;
     const configs = files.filter((file) => workspace.isProject(posix.dirname(file)));
     const readScanned = ({ environment, scanned }: Effect.Success<ReturnType<typeof read>>) => Effect.map(globFiles(workspace.workspaceRoot, scanned), Array.prepend(hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))));
     return yield* workspace.forEach(
         configs,
         Effect.fnUntraced(function* (file) {
             const home = posix.dirname(file);
-            const { loaded, scanned, packages, environment, servers, reported, routes, suites } = yield* workspace.recall(file, read(workspace, file, outputPath), readScanned);
+            const { loaded, scanned, packages, environment, servers, reported, routes, suites } = yield* workspace.recall(file, read(workspace, file), readScanned);
             const to = posix.relative(home, outputPath ?? home);
             const folders = outputPath === undefined ? [] : ['test-results', ...routes].map((leaf) => posix.join(outputPath, leaf));
             const apart = (under: string) => (at: string) => matchOutputPaths(Array.map([under, ...folders.map((folder) => `!${folder}`)], String.replaceAll('{projectName}', '{*,*/*}')), [at]).includes(true);

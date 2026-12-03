@@ -1,8 +1,8 @@
 import { posix, resolve } from 'node:path';
-import { type CreateNodesContext, normalizePath, type TargetConfiguration } from '@nx/devkit';
+import { normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getNamedInputs } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/files';
-import { PLATFORM } from '@rasm/nx/inference';
+import { PLATFORM, type Workspace } from '@rasm/nx/inference';
 import { joinShellArgs } from '@rasm/nx/runtime';
 import { Array, Option, Record, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -27,7 +27,7 @@ const inferTarget = <R extends { readonly configuration: { readonly name: string
 
 const workspacePath = (at: string) => posix.join('{workspaceRoot}', at);
 
-const inferProjects = ({ tree, name: top, presets, planned, configures, readings }: Entry, outputPath: string | undefined, context: CreateNodesContext) => {
+const inferProjects = ({ tree, name: top, presets, planned, configures, readings }: Entry, workspace: Workspace) => {
     const configurations = planned.flatMap((plan) => readings.filter(({ preset }) => preset === plan.configure).map((reading) => ({ ...reading, ...plan, lint: { configure: plan.configure, build: plan.build === undefined ? [locate(tree, reading.folder)] : ['--preset', plan.build] } })));
     const roots = new Map([tree, ...configurations.flatMap(({ members }) => members.map(Struct.get('root')))].map((root) => [root, root] as const));
     const projects = Record.fromIterableWith(roots.keys(), (root) => {
@@ -52,7 +52,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                 ? [...ancestorDirectories(root), posix.join(root, '**')].map((at) => posix.join(at, '.clang-tidy'))
                 : [normalizePath(config)]
                       .filter(posix.isAbsolute)
-                      .map((file) => posix.relative(normalizePath(context.workspaceRoot), file))
+                      .map((file) => posix.relative(normalizePath(workspace.workspaceRoot), file))
                       .filter(inside('.')),
         );
         const configuring = root === tree && configures.length > 0;
@@ -131,7 +131,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                 'pack--cpack',
                 packing,
                 ({ preset, built, member: { directory }, configuration: { folder } }) => {
-                    const archives = outputPath === undefined ? posix.join(directory, 'packages') : posix.join(outputPath, 'cpack');
+                    const archives = workspace.options.outputPath === undefined ? posix.join(directory, 'packages') : posix.join(workspace.options.outputPath, 'cpack');
                     const packed = ['cpack', '--preset', preset, '--config', locate(folder, posix.join(directory, 'CPackConfig.cmake')), '-B', locate(folder, directory), '-D', `CPACK_OUTPUT_FILE_PREFIX=${locate(folder, archives)}`];
                     return { ...built, commands: [['cmake', '-E', 'rm', '-rf', locate(tree, archives)], packed], outputs: [archives] };
                 },
@@ -160,7 +160,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
             tags: building.length + linted.length > 0 ? ['technology:cmake'] : [],
             metadata: { technologies: ['cmake'] },
             ...(released && { release: {} }),
-            namedInputs: { default: [...(getNamedInputs(resolve(context.workspaceRoot, root), context)['default'] ?? ['{projectRoot}/**/*']), ...files.map(workspacePath), ...HOST], lists: [posix.join('{projectRoot}', MANIFEST)] },
+            namedInputs: { default: [...(getNamedInputs(resolve(workspace.workspaceRoot, root), workspace)['default'] ?? ['{projectRoot}/**/*']), ...files.map(workspacePath), ...HOST], lists: [posix.join('{projectRoot}', MANIFEST)] },
             targets,
         };
         return [root, Option.liftPredicate(project, () => rows.some(({ member }) => member.hasAbstractTargets) || !Record.isEmptyRecord(targets))] as const;

@@ -125,7 +125,7 @@ const targets = (node: Node, closure: readonly Node[], paths: Option.Option<stri
             ...(node.pushed && {
                 'nx-release-publish': {
                     options: { publish: ['dotnet', 'nuget', 'push', '--skip-duplicate'], credential: 'NUGET_API_KEY', flag: '--api-key' },
-                    dependsOn: ['pack--dotnet', '^nx-release-publish'],
+                    dependsOn: ['pack--dotnet'],
                     metadata: {
                         description: `Pushes the package pack--dotnet wrote for ${node.name} to the default push source NuGet resolves under the key NUGET_API_KEY holds with dotnet nuget push --skip-duplicate, and names NUGET_API_KEY and pushes nothing where it is unset`,
                         help: { command: 'dotnet nuget push --help', example: { options: { dryRun: true } } },

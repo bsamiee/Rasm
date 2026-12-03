@@ -20,7 +20,7 @@ const Config = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* ({ workspaceRoot, isProject, load, relativize, findPackages }: Workspace, file: string, outputPath: string | undefined) {
+const read = Effect.fnUntraced(function* ({ workspaceRoot, options: { outputPath }, isProject, load, relativize, findPackages }: Workspace, file: string) {
     const { suite, loaded } = yield* load(file, Config);
     if (suite === undefined) {
         return { suites: [], installed: findPackages(file, ['vite']).installed, sources: loaded };

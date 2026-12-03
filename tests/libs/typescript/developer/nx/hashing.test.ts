@@ -5,7 +5,7 @@ import { DependencyType, type TargetConfiguration } from '@nx/devkit';
 import { infer } from '@rasm/nx/inference';
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { it } from '@rasm/testing/nx';
-import { Cause, Effect, Record, Schema } from 'effect';
+import { Cause, Effect, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -31,7 +31,7 @@ const provider = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const stating = (targets: Readonly<Record<string, TargetConfiguration>>) =>
-    infer(import.meta.url, 'app/package.json', Schema.Struct({}), function* (files) {
+    infer(import.meta.url, 'app/package.json', function* (files) {
         yield* Effect.void;
         return files.map((file) => [file, { projects: { app: { root: 'app', metadata: { technologies: ['fixture'] }, targets: { ...targets } } } }]);
     });
@@ -39,7 +39,7 @@ const stating = (targets: Readonly<Record<string, TargetConfiguration>>) =>
 const executing = (executor: string) => stating({ 'check--runner': { executor, inputs: ['default'] }, 'check--shell': { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] }, 'nx-release-publish': { executor, inputs: ['default'] } });
 
 const reading = (sources: readonly string[], module = import.meta.url) =>
-    infer(module, 'tool.lock', Schema.Struct({}), function* (files, _, { workspaceRoot, recall }) {
+    infer(module, 'tool.lock', function* (files, { workspaceRoot, recall }) {
         const { read } = yield* recall(
             'tool.lock',
             Effect.sync(() => ({ sources, installed: [join(workspaceRoot, 'installed.json')], read: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') })),
@@ -53,12 +53,12 @@ const inferred = async ({ createNodes: [, nodes] }: ReturnType<typeof stating>, 
 };
 
 const linking = (sourceFile: string) =>
-    infer(import.meta.url, '**/project.json', Schema.Struct({}), function* (files, _, { link }) {
+    infer(import.meta.url, '**/project.json', function* (files, { link }) {
         yield* link(() => [{ source: 'lib', target: 'app', type: DependencyType.static, sourceFile }]);
         return files.map((file) => [file, { projects: { [dirname(file)]: {} } }]);
     });
 
-const { createNodes: refusing } = infer(import.meta.url, '**/project.json', Schema.Struct({}), function* (files, _, workspace) {
+const { createNodes: refusing } = infer(import.meta.url, '**/project.json', function* (files, workspace) {
     return yield* workspace.forEach(files, (file) => (file.startsWith('refused/') ? new Cause.NoSuchElementError(file) : Effect.sync(() => ({ projects: { [dirname(file)]: { metadata: { description: workspace.input(dirname(file)) } } } }))));
 });
 

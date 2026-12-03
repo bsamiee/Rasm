@@ -12,7 +12,6 @@ import { HOSTS, route } from '#/host-packages';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Options = Schema.Struct({
-    outputPath: Schema.optionalKey(Schema.String),
     storeCredentials: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     nativeSdks: Schema.Record(Schema.String, Folder.pipe(Schema.toEncoded, Schema.Array)).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
@@ -23,8 +22,8 @@ const describe = (description: string, help?: string) => ({ description, ...(hel
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPatterns(Array.dedupe(HOSTS.map(({ manifest }) => `**/${manifest}`))), Options, function* (files, settings, { workspaceRoot, exec, isProject, relativize, input, link, forEach }) {
-    const fs = yield* FileSystem.FileSystem;
+const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPatterns(Array.dedupe(HOSTS.map(({ manifest }) => `**/${manifest}`))), function* (files, { workspaceRoot, options: settings, exec, isProject, relativize, input, link, forEach }) {
+    const [fs, { storeCredentials, nativeSdks: sdks }] = yield* Effect.all([FileSystem.FileSystem, Schema.decodeUnknownEffect(Options)(settings)]);
     const workspaces = (yield* globFiles(workspaceRoot, ['**/package.json'])).filter((file) => isProject(posix.dirname(file)));
     const patterns = HOSTS.flatMap(({ lock }) => (lock === undefined ? [] : [`**/${lock}`]));
     const locks = new Map((yield* globFiles(workspaceRoot, patterns)).map((file) => [posix.dirname(file), file] as const));
@@ -59,7 +58,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
         const builds = hosts.length > 0 ? [{ projects: hosts.map((other) => other.name), target: 'build' }] : [];
         const packageName = requirements.find((member) => member.root === root)?.name;
         const dependents = requirements.filter((member) => packageName !== undefined && member.names.includes(packageName)).map(Struct.get('name'));
-        const { [technology]: nativeSdks = [] } = settings.nativeSdks;
+        const { [technology]: nativeSdks = [] } = sdks;
         const { outputPath = build === undefined ? '{projectRoot}/Saved' : '{projectRoot}' } = settings;
         const inputs: NonNullable<TargetConfiguration['inputs']> = [
             source,
@@ -134,8 +133,8 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
             ...UndefinedOr.map(archive, () => ({ 'attach--gh': { dependsOn: [packer, ...(dependents.length > 0 ? [{ projects: dependents, target: 'pack--*' }] : [])], inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }] } })),
             ...UndefinedOr.map(host.publish, ({ store, command, credential }) => ({
                 'nx-release-publish': {
-                    dependsOn: [packer, '^nx-release-publish'],
-                    options: { credential: settings.storeCredentials[technology] ?? credential },
+                    dependsOn: [packer],
+                    options: { credential: storeCredentials[technology] ?? credential },
                     metadata: { description: `Publishes the ${archive} packages of the project to ${store} with ${command}, under the credential its credential option names`, help: { command: `${exec} nx run --help`, example: { options: { dryRun: true } } } },
                 },
             })),
