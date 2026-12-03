@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <concepts>
@@ -12,6 +13,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <type_traits>
 #include <utility>
 
 #include "rhino/display/lists.h"
@@ -165,6 +167,13 @@ struct ListAccess {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [NUMBERS]
+
+template <typename Value>
+    requires std::is_trivially_copyable_v<Value> && (sizeof(Value) % sizeof(std::uint64_t) == 0U)
+constexpr auto identical(const Value& left, const Value& right) noexcept -> bool {
+    using Words = std::array<std::uint64_t, sizeof(Value) / sizeof(std::uint64_t)>;
+    return std::bit_cast<Words>(left) == std::bit_cast<Words>(right);
+}
 
 constexpr auto equal(double left, double right) noexcept [[clang::nonallocating]] -> bool {
     const double gap = std::fabs(left - right);
@@ -378,6 +387,10 @@ auto readout_text_of(const Reader& reader, RasmRhinoRange readout, std::optional
 // --- [SCREEN]
 
 auto measure(ON_wString text, const ON_Font& font, double height, double tracking, RasmRhinoStyleFlags flags) -> Run;
+
+inline auto dpi_of(const CRhinoDisplayPipeline& pipeline) -> double { return static_cast<double>(pipeline.DpiScale()); }
+
+auto rectangle_of(const ON_BoundingBox& box) -> ON_4fRect;
 
 auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect;
 

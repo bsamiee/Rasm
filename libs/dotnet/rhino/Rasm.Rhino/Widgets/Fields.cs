@@ -331,5 +331,5 @@ public static class Fields {
             : Graduations.Number(
                 component.Range.Decimals.IfNone(() => int.Max(0, (int)Math.Ceiling(-Math.Log10(component.Range.Stepped(component.Range.Low, 1d) - component.Range.Low)))),
                 component.Visible.Length,
-                component.Format)) { Spacing = 40f, Major = 5f, Medium = 4f, Minor = 3f, Side = side }) { Role = WidgetRole.Tick };
+                component.Format)) { Spacing = 40d, Major = 5d, Medium = 4d, Minor = 3d, Side = side }) { Role = WidgetRole.Tick };
 }

@@ -38,6 +38,11 @@ typedef struct RasmRhinoVector {
     double z;
 } RasmRhinoVector;
 
+typedef struct RasmRhinoVector2d {
+    double x;
+    double y;
+} RasmRhinoVector2d;
+
 typedef struct RasmRhinoInterval {
     double t0;
     double t1;

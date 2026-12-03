@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -164,6 +165,8 @@ auto measure(ON_wString text, const ON_Font& font, double height, double trackin
     };
 }
 
+auto rectangle_of(const ON_BoundingBox& box) -> ON_4fRect { return {ON_2fPoint{box.m_min}, ON_2fPoint{box.m_max}}; }
+
 auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
     const auto pixel = [](float coordinate) { return static_cast<int>(std::lround(coordinate)); };
     return {pixel(rectangle.left), pixel(rectangle.top), pixel(rectangle.right), pixel(rectangle.bottom)};
@@ -180,13 +183,13 @@ auto shade(State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect&
     if (engine == nullptr || !image || look.opacity <= 0.0) {
         return;
     }
-    const auto dpi = static_cast<float>(look.dpi);
-    const float reach = shadow.blur * dpi;
+    const double reach = shadow.blur * look.dpi;
     const auto corner = static_cast<int>(std::lround(reach + (look.corner * look.dpi)));
     const ON_4iRect frame = [&] {
         ON_4fRect cast{rectangle};
-        cast.OffsetRect(shadow.offset.width * dpi, shadow.offset.height * dpi);
-        cast.InflateRect(reach, reach);
+        const auto spread = static_cast<float>(reach);
+        cast.OffsetRect(ON_2fVector{look.dpi * std::bit_cast<ON_2dVector>(shadow.offset)});
+        cast.InflateRect(spread, spread);
         return pixels_of(cast);
     }();
     image->get().visit(Overloaded{
@@ -220,7 +223,7 @@ auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at,
 }
 
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const RasmRhinoStyle& row, double dpi) -> Anchor {
-    const ON_2dVector inset{row.inset_x * dpi, row.inset_y * dpi};
+    const ON_2dVector inset = dpi * std::bit_cast<ON_2dVector>(row.inset);
     const ON_2dPoint low = run.min - inset;
     const ON_2dPoint high = run.max + inset;
     ON_BoundingBox box{ON_3dPoint{at.x + low.x, at.y - high.y, 0.0}, ON_3dPoint{at.x + high.x, at.y - low.y, 0.0}};
@@ -229,9 +232,7 @@ auto anchor_of(const Run& run, ON_2dPoint at, double angle, const RasmRhinoStyle
 }
 
 auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused) -> void {
-    const ON_3dPoint& low = anchor.box.m_min;
-    const ON_3dPoint& high = anchor.box.m_max;
-    const ON_4fRect box{static_cast<float>(low.x), static_cast<float>(low.y), static_cast<float>(high.x), static_cast<float>(high.y)};
+    const ON_4fRect box = rectangle_of(anchor.box);
     fill(pipeline, box, look);
     if (focused) {
         outline(pipeline, box, look);

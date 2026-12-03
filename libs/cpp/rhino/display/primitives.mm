@@ -786,11 +786,10 @@ auto accepted_labels(const Reader& reader, std::uint32_t primitive) {
            | std::views::filter([primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.verdict == Verdict::Accepted; });
 }
 
-auto image_rectangle_of(const Reader& reader, const RasmRhinoImage& image, const ON_Xform& screen) -> ON_4fRect {
-    const ON_3dPoint at = screen * place_of(reader, image.at);
-    const double half_width = 0.5 * evaluate(reader, image.width) * reader.evaluation().dpi;
-    const double half_height = 0.5 * evaluate(reader, image.height) * reader.evaluation().dpi;
-    return {static_cast<float>(at.x - half_width), static_cast<float>(at.y - half_height), static_cast<float>(at.x + half_width), static_cast<float>(at.y + half_height)};
+auto image_box_of(const Reader& reader, const RasmRhinoImage& image, const ON_Xform& screen) -> ON_BoundingBox {
+    const ON_2dPoint at{screen * place_of(reader, image.at)};
+    const ON_2dVector half = 0.5 * reader.evaluation().dpi * ON_2dVector{evaluate(reader, image.width), evaluate(reader, image.height)};
+    return ON_BoundingBox{at - half, at + half};
 }
 
 // --- [SNAPPING]
@@ -871,7 +870,7 @@ auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitiv
         return;
     case RasmRhinoPrimitiveKindImage:
         if (const CRhinoDisplayEngine* const engine = pipeline.Engine(); engine != nullptr) {
-            blit(list, state, primitive, pipeline, image_rectangle_of(reader, row.data.image, engine->WorldToScreen(true)), look);
+            blit(list, state, primitive, pipeline, rectangle_of(image_box_of(reader, row.data.image, engine->WorldToScreen(true))), look);
         }
         return;
     case RasmRhinoPrimitiveKindObject:
@@ -971,8 +970,7 @@ auto distance_of(const Reader& reader, std::uint32_t primitive, const CRhinoView
         if (!viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen)) {
             return std::nullopt;
         }
-        const ON_4fRect rectangle = image_rectangle_of(reader, row.data.image, screen * reader.placement().sized);
-        return reached(ON_BoundingBox{ON_2dPoint{rectangle.left, rectangle.top}, ON_2dPoint{rectangle.right, rectangle.bottom}});
+        return reached(image_box_of(reader, row.data.image, screen * reader.placement().sized));
     }
     case RasmRhinoPrimitiveKindObject:
         return picked([&](const CRhinoPickContext& held) {

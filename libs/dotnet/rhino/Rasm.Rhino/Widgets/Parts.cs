@@ -250,10 +250,10 @@ public abstract partial record Primitive {
         public bool Snaps { get; init; }
         public bool AlignedLabels { get; init; }
         public bool Labeled { get; init; } = true;
-        public float Spacing { get; init; } = 100f;
-        public float Major { get; init; } = 12f;
-        public float Medium { get; init; } = 9f;
-        public float Minor { get; init; } = 7f;
+        public double Spacing { get; init; } = 100d;
+        public double Major { get; init; } = 12d;
+        public double Medium { get; init; } = 9d;
+        public double Minor { get; init; } = 7d;
         public RulerFacing Facing { get; init; } = new RulerFacing.View();
         public RulerSide Side { get; init; } = RulerSide.Left;
     }
@@ -263,7 +263,7 @@ public abstract partial record Primitive {
     }
 
     public sealed record Label(Readout Readout, Place At) : Primitive {
-        public SizeF Offset { get; init; }
+        public Vector2d Offset { get; init; }
         public TextHorizontalAlignment Horizontal { get; init; } = TextHorizontalAlignment.Center;
         public TextVerticalAlignment Vertical { get; init; } = TextVerticalAlignment.Middle;
         public Option<Vector3d> Along { get; init; }

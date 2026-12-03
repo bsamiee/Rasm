@@ -134,7 +134,7 @@ public:
                     const display::Look look = display::style_look_of(list, display::viewless(list, now), row.style, RasmRhinoStyleStateIdle);
                     const RasmRhinoStyle& style = look.row;
                     const display::Run run = display::measure(display::text_of(list.rows, row.caption), list.rows.fonts[style.font], look.font_size, style.tracking, style.flags);
-                    return ON_2fSize{static_cast<float>(run.max.x - run.min.x) + (2.0F * style.inset_x), height};
+                    return ON_2fSize{static_cast<float>(run.max.x - run.min.x + (2.0 * style.inset.x)), height};
                 })
                 .value_or(ON_2fSize{0.0F, 0.0F});
         });
@@ -149,7 +149,7 @@ public:
         display::List& list = *found->list;
         const display::Clock::time_point now = display::Clock::now();
         const ON_4iRect port = display::pixels_of(ComputedRect(&pipeline, false));
-        const double dpi = pipeline.DpiScale();
+        const double dpi = display::dpi_of(pipeline);
         if (row.kind == RasmRhinoCellKindDrawn) {
             const std::array size{port.Width() / dpi, port.Height() / dpi};
             if ((display::equal(list.values[row.component].current, size[0]) && display::equal(list.values[row.component + 1U].current, size[1]))
@@ -166,7 +166,7 @@ public:
             const display::Look look = display::style_look_of(list, display::evaluation_of(list, pipeline, now), row.style, state_of(list, false));
             const RasmRhinoStyle& style = look.row;
             const display::Run run = display::measure(display::text_of(list.rows, row.caption), list.rows.fonts[style.font], look.font_size * dpi, style.tracking * dpi, style.flags);
-            display::write(pipeline, run, ON_2dPoint{port.left + (style.inset_x * dpi), (0.5 * (port.top + port.bottom)) + std::midpoint(run.min.y, run.max.y)}, 0.0, look);
+            display::write(pipeline, run, ON_2dPoint{port.left + (style.inset.x * dpi), (0.5 * (port.top + port.bottom)) + std::midpoint(run.min.y, run.max.y)}, 0.0, look);
         }
     }
 

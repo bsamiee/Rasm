@@ -714,7 +714,7 @@ auto DefinedUserInterfaceObject<Base>::OnTrackpadScroll(const CRhinoMouseEventAr
     NSEvent* const event = NSApp.currentEvent;
     const bool wheel = event.type == NSEventTypeScrollWheel;
     const bool precise = wheel && event.hasPreciseScrollingDeltas;
-    step(mouse, precise ? event.scrollingDeltaY : wheel ? event.deltaY : vertical, precise, display::Clock::now());
+    step(mouse, precise ? event.scrollingDeltaY : wheel ? event.deltaY : static_cast<double>(vertical), precise, display::Clock::now());
 }
 
 template <typename Base>

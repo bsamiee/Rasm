@@ -267,9 +267,9 @@ public static class Gizmos {
         (Axes.Z, Axes.XY, new Plane(Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis)),
     ];
 
-    private static readonly (float Low, float High) Lined = (0.02f, 0.10f);
+    private static readonly Interval Lined = new(0.02d, 0.10d);
 
-    private static readonly (float Low, float High) Planar = (0.25f, 0.40f);
+    private static readonly Interval Planar = new(0.25d, 0.40d);
 
     public static Widget Triad(Property<Plane> frame) =>
         (Radius: (double)GumballSettings.GumballRadius, Corner: (double)GumballSettings.PlaneLocation, Side: (double)GumballSettings.PlaneSize) switch {
@@ -310,7 +310,7 @@ public static class Gizmos {
                 return NativeMethods.rasm_rhino_gumball_frame_read(doc.RuntimeSerialNumber, ids, (nuint)objects.Count, plane.IsSome ? &stated : null, framed);
         }).Map(static framed => Raised(framed));
 
-    private static Part Reach(Property<Plane> frame, Primitive shape, Motion moved, uint series, (float Low, float High) fade) =>
+    private static Part Reach(Property<Plane> frame, Primitive shape, Motion moved, uint series, Interval fade) =>
         new(shape) {
             Role = WidgetRole.Axis,
             Series = Some(series),

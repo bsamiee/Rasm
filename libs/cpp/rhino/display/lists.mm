@@ -81,13 +81,6 @@ Host::~Host() = default;
 
 namespace {
 
-template <typename Value>
-    requires std::is_trivially_copyable_v<Value> && (sizeof(Value) % sizeof(std::uint64_t) == 0U)
-constexpr auto identical(const Value& left, const Value& right) noexcept -> bool {
-    using Words = std::array<std::uint64_t, sizeof(Value) / sizeof(std::uint64_t)>;
-    return std::bit_cast<Words>(left) == std::bit_cast<Words>(right);
-}
-
 auto locks(const Rows& rows, const RasmRhinoInput& input) -> bool {
     const auto any = [&rows](RasmRhinoRange components) { return std::ranges::any_of(indices_of(components), std::bind_front(is_locked, std::cref(rows))); };
     switch (input.kind) {
@@ -161,7 +154,7 @@ auto check(const Rows& rows, const RasmRhinoPaint& paint) -> std::expected<void,
 }
 
 auto check(const Rows& rows, const RasmRhinoStateStyle& surface) -> std::expected<void, Refusal> {
-    const auto length = [](float value) { return require(std::isfinite(value) && value >= 0.0F, Refusal::Invalid); };
+    const auto length = [](double value) { return require(std::isfinite(value) && value >= 0.0, Refusal::Invalid); };
     return all(check(rows, surface.fill),
                check(rows, surface.stroke),
                check(rows, surface.ink),

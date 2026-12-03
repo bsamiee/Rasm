@@ -33,6 +33,7 @@ static_assert(SameLayout<RasmRhinoUuid, ON_UUID> && offsetof(RasmRhinoUuid, data
               && offsetof(RasmRhinoUuid, data4) == offsetof(ON_UUID, Data4));
 static_assert(SameLayout<RasmRhinoPoint, ON_3dPoint> && offsetof(RasmRhinoPoint, y) == offsetof(ON_3dPoint, y) && offsetof(RasmRhinoPoint, z) == offsetof(ON_3dPoint, z));
 static_assert(SameLayout<RasmRhinoVector, ON_3dVector> && offsetof(RasmRhinoVector, y) == offsetof(ON_3dVector, y) && offsetof(RasmRhinoVector, z) == offsetof(ON_3dVector, z));
+static_assert(SameLayout<RasmRhinoVector2d, ON_2dVector> && offsetof(RasmRhinoVector2d, y) == offsetof(ON_2dVector, y));
 static_assert(SameLayout<RasmRhinoInterval, ON_Interval> && offsetof(RasmRhinoInterval, t1) == offsetof(ON_Interval, m_t) + sizeof(double));
 static_assert(SameLayout<RasmRhinoBoundingBox, ON_BoundingBox> && offsetof(RasmRhinoBoundingBox, max) == offsetof(ON_BoundingBox, m_max));
 static_assert(SameLayout<RasmRhinoLine, ON_Line> && offsetof(RasmRhinoLine, to) == offsetof(ON_Line, to));

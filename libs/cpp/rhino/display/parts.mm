@@ -299,7 +299,8 @@ auto facing(const Reader& reader, const RasmRhinoStyle& row) -> double {
     const std::span<const RasmRhinoMotion> motions = input.kind == RasmRhinoInputKindHold ? slice(reader.rows().motions, reader.rows().drags[input.drag].motions) : std::span<const RasmRhinoMotion>{};
     const std::uint32_t axes = motions.empty() ? 0U : motions.front().axes;
     const int count = std::popcount(axes);
-    const bool fades = row.fade_high > row.fade_low && count != 0 && count != 3 && motions.front().kind != RasmRhinoMotionKindAlong;
+    const auto band = std::bit_cast<ON_Interval>(row.fade);
+    const bool fades = band.IsIncreasing() && count != 0 && count != 3 && motions.front().kind != RasmRhinoMotionKindAlong;
     const CRhinoViewport* const viewport = fades ? CRhinoViewport::FromRuntimeSerialNumber(reader.evaluation().viewport) : nullptr;
     if (viewport == nullptr) {
         return 1.0;
@@ -314,7 +315,7 @@ auto facing(const Reader& reader, const RasmRhinoStyle& row) -> double {
         return direction.Unitize() ? std::fabs(direction * viewport->VP().CameraZ()) : 1.0;
     }();
     const double seen = line ? 1.0 - measure : measure;
-    return std::clamp((seen - row.fade_low) / (row.fade_high - row.fade_low), 0.0, 1.0);
+    return band.ClampedNormalizedParameterAt(seen);
 }
 
 auto inactive_of(const Reader& reader, const RasmRhinoStyle& row, Clock::time_point now) -> double {
@@ -350,7 +351,7 @@ auto readout_look_of(const Reader& reader, Clock::time_point now) -> Look {
     return look_with(reader, reader.row().readout_style, reader.list().interaction.focused == reader.part() && state == RasmRhinoStyleStateIdle ? RasmRhinoStyleStateFocused : state, now);
 }
 
-auto fade(Look look, float opacity) -> Look {
+auto fade(Look look, double opacity) -> Look {
     look.opacity *= opacity;
     return look;
 }
@@ -445,7 +446,7 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
                        .local = local,
                        .projection = viewport.ViewProjectionContentHash(),
                        .port = port,
-                       .dpi = pipeline.DpiScale(),
+                       .dpi = dpi_of(pipeline),
                        .point_size = static_cast<double>(attributes->m_nPointSize),
                        .serial = rhino->RuntimeSerialNumber(),
                        .dark = dark_of(ground_of(*attributes, borrowed<const CRhinoView>(window))),
@@ -607,7 +608,7 @@ auto resolve(List& list, Evaluation& evaluation, const View& view, Clock::time_p
     if (!held) {
         return;
     }
-    if (const Reader ghost{list, evaluation, *held, Source::Initial}; style_of(ghost, ghost.row().style).ghosted_opacity > 0.0F) {
+    if (const Reader ghost{list, evaluation, *held, Source::Initial}; style_of(ghost, ghost.row().style).ghosted_opacity > 0.0) {
         for (const std::uint32_t primitive : indices_of(ghost.row().primitives)) {
             build(ghost, primitive);
         }
@@ -742,7 +743,7 @@ auto label_of(const Reader& reader, std::uint32_t primitive, const Seat& seat, d
     const double dpi = reader.evaluation().dpi;
     for (const auto [run, lettered] : std::views::zip(std::views::iota(0U), reader.cache(primitive).runs)) {
         const ON_2dVector aligned = alignment_of(lettered, label);
-        const ON_2dPoint at{origin.x + (label.offset.width * dpi) + aligned.x, origin.y - (label.offset.height * dpi) - aligned.y};
+        const ON_2dPoint at{origin.x + (label.offset.x * dpi) + aligned.x, origin.y - (label.offset.y * dpi) - aligned.y};
         const Anchor anchor = anchor_of(lettered, at, 0.0, row, dpi);
         reader.evaluation().candidates.push_back(Candidate{
             .anchor = anchor,
@@ -917,26 +918,26 @@ auto settle(const State& state, const List& drawing, CRhinoDisplayPipeline& pipe
 
 // --- [DRAWING]
 
-auto takes(Pass pass, bool front, float occluded_opacity) noexcept -> bool {
+auto takes(Pass pass, bool front, double occluded_opacity) noexcept -> bool {
     switch (pass) {
     case Pass::Occluded:
-        return !front && occluded_opacity > 0.0F && occluded_opacity < 1.0F;
+        return !front && occluded_opacity > 0.0 && occluded_opacity < 1.0;
     case Pass::Tested:
-        return !front && occluded_opacity < 1.0F;
+        return !front && occluded_opacity < 1.0;
     case Pass::Front:
-        return front || occluded_opacity >= 1.0F;
+        return front || occluded_opacity >= 1.0;
     }
     unreachable_enumerator();
 }
 
-auto selects(Depth depth, float occluded_opacity) noexcept -> bool {
+auto selects(Depth depth, double occluded_opacity) noexcept -> bool {
     switch (depth) {
     case Depth::Every:
         return true;
     case Depth::Tested:
-        return occluded_opacity <= 0.0F;
+        return occluded_opacity <= 0.0;
     case Depth::Front:
-        return occluded_opacity > 0.0F;
+        return occluded_opacity > 0.0;
     }
     unreachable_enumerator();
 }
@@ -1025,7 +1026,7 @@ private:
             draw_primitives(reader, seat, placed, look);
             return;
         }
-        if (list_.interaction.held() == reader.part() && row.ghosted_opacity > 0.0F) {
+        if (list_.interaction.held() == reader.part() && row.ghosted_opacity > 0.0) {
             const Reader ghost = reader.at(Source::Initial);
             draw_primitives(ghost, seat, seat.prefix * part_frame_of(ghost, seat.view).sized, fade(look, row.ghosted_opacity));
         }
@@ -1125,7 +1126,7 @@ auto draw_labels(const List& list, Evaluation& evaluation, CRhinoDisplayPipeline
             const Marks& marks = reader.cache(candidate.primitive).marks;
             const Mark& mark = marks.labels[candidate.run];
             const Look look = look_with(reader, list.rows.primitives[candidate.primitive].data.ruler.label_style, reader.placement().state, now);
-            label(pipeline, marks.runs[mark.run], candidate.anchor, fade(look, static_cast<float>(mark.fade)), false);
+            label(pipeline, marks.runs[mark.run], candidate.anchor, fade(look, mark.fade), false);
             break;
         }
         case Claim::Label:

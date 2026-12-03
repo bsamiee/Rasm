@@ -419,7 +419,7 @@ auto ticks_of(const RulerContext& context, const Rank& rank) -> std::vector<Tick
                   return ON_Interval{start, start + step};
               }) | std::ranges::to<std::vector>()
             : rank.values | std::views::pairwise_transform([](double from, double to) { return ON_Interval{from, to}; }) | std::ranges::to<std::vector>();
-    const double shortest = std::max(std::min(ruler.medium, ruler.minor), 1.0F) * context.dpi;
+    const double shortest = std::max(std::min(ruler.medium, ruler.minor), 1.0) * context.dpi;
     const bool room = static_cast<double>(intervals.size()) * std::max(divisions - 1.0, 0.0) * shortest <= context.length;
     std::vector<Tick> ticks = rank.values | std::views::transform([major](double value) { return Tick{.value = value, .length = major, .fixed = true}; }) | std::ranges::to<std::vector>();
     ticks.append_range(std::array{context.drawn.Min(), context.drawn.Max()} | std::views::filter([&rank, &context](double end) {

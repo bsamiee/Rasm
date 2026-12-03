@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <flat_map>
 #include <memory>
@@ -49,7 +50,7 @@ struct Group {
 
 auto shares(const RasmRhinoPanel& left, const RasmRhinoPanel& right) -> bool {
     return left.tracked.count == 0U && right.tracked.count == 0U && left.horizontal == right.horizontal && left.vertical == right.vertical && left.flags == right.flags
-           && display::equal(left.inset_x, right.inset_x) && display::equal(left.inset_y, right.inset_y);
+           && display::identical(left.inset, right.inset);
 }
 
 auto reuse(const std::vector<PanelCell>& prior, const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, std::uint32_t cell, RasmRhinoCellKind kind) -> PanelCell {
@@ -148,9 +149,10 @@ public:
         display::Evaluation& evaluation = display::evaluation_of(*list, pipeline, now);
         const display::Look look = display::style_look_of(*list, evaluation, panel.style, RasmRhinoStyleStateIdle);
         const RasmRhinoStyle& style = look.row;
-        SetSize(has_flag(panel.flags, RasmRhinoPanelFlagBitsFillsWidth) ? (static_cast<float>(viewport->VP().ScreenPortWidth()) / pipeline.DpiScale()) - (2.0F * panel.inset_x) : panel.width, 0.0F);
+        SetSize(has_flag(panel.flags, RasmRhinoPanelFlagBitsFillsWidth) ? (static_cast<float>(viewport->VP().ScreenPortWidth()) / pipeline.DpiScale()) - (2.0F * panel.inset.width) : panel.width,
+                0.0F);
         if (has_flag(panel.flags, RasmRhinoPanelFlagBitsAtPointer) && overlay->pointer && overlay->pointer->viewport == viewport->RuntimeSerialNumber()) {
-            SetLocation(ON_2fPoint{overlay->pointer->at.x + panel.inset_x, overlay->pointer->at.y + panel.inset_y}, ControlHorizontalAlignment::Left, ControlVerticalAlignment::Top);
+            SetLocation(ON_2fPoint{overlay->pointer->at.x + panel.inset.width, overlay->pointer->at.y + panel.inset.height}, ControlHorizontalAlignment::Left, ControlVerticalAlignment::Top);
         } else {
             if (panel.tracked.count != 0U) {
                 SetTrackingPoint(places_of(display::Reader{*list, evaluation, 0U}, panel.tracked)[0]);
@@ -160,11 +162,11 @@ public:
             const CRhinoAppSettings& settings = RhinoApp().AppSettings();
             SetLocation(
                 ON_2fPoint{
-                    panel.inset_x
+                    panel.inset.width
                         + (viewport->ShowWorldAxes() && vertical == ControlVerticalAlignment::Bottom && horizontal == ControlHorizontalAlignment::Left
                                ? static_cast<float>(settings.WorldCoordIconAxisSize() + settings.WorldCoordIconLabelSize())
                                : 0.0F),
-                    panel.inset_y
+                    panel.inset.height
                         + (settings.DisplayViewportTitles() && vertical == ControlVerticalAlignment::Top && horizontal == ControlHorizontalAlignment::Left ? static_cast<float>(look.extent) : 0.0F)},
                 horizontal,
                 vertical);
@@ -174,9 +176,11 @@ public:
         SetBorderColor(look.stroke);
         SetBorderThickness(static_cast<float>(look.width));
         SetCornerRadius(static_cast<float>(look.corner));
-        SetPadding(style.inset_x, style.inset_y, style.inset_x, style.inset_y);
-        SetRowSpacing(style.gap);
-        SetColumnSpacing(style.gap);
+        const ON_2fVector inset{std::bit_cast<ON_2dVector>(style.inset)};
+        const auto gap = static_cast<float>(style.gap);
+        SetPadding(inset.x, inset.y, inset.x, inset.y);
+        SetRowSpacing(gap);
+        SetColumnSpacing(gap);
         const ON_4fRect rectangle = ComputedRect(&pipeline, false);
         display::shade(*state, pipeline, rectangle, look);
         CRhinoUserInterfaceGrid::Draw(pipeline);

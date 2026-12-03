@@ -440,41 +440,35 @@ typedef struct RasmRhinoStateStyle {
     RasmRhinoScalar corner;
     RasmRhinoScalar font_size;
     RasmRhinoTransition transition;
-    float halo_width;
-    float dash_on;
-    float dash_off;
-    uint32_t reserved;
+    double halo_width;
+    double dash_on;
+    double dash_off;
 } RasmRhinoStateStyle;
 
-typedef struct RasmRhinoSize2f {
-    float width;
-    float height;
-} RasmRhinoSize2f;
-
 typedef struct RasmRhinoShadow {
+    RasmRhinoVector2d offset;
+    double blur;
     RasmRhinoHandle image;
-    RasmRhinoSize2f offset;
-    float blur;
+    uint32_t reserved;
 } RasmRhinoShadow;
 
 typedef struct RasmRhinoStyle {
     RasmRhinoStateStyle states[RasmRhinoStyleStateFaulted + 1];
     RasmRhinoPaint preview;
     RasmRhinoShadow shadow;
+    RasmRhinoVector2d inset;
+    RasmRhinoInterval fade;
+    double gap;
+    double pickbox_radius;
+    double occluded_opacity;
+    double inactive_opacity;
+    double inactive_width;
+    double ghosted_opacity;
+    double tracking;
     uint32_t font;
-    float inset_x;
-    float inset_y;
-    float gap;
-    float pickbox_radius;
-    float occluded_opacity;
-    float inactive_opacity;
-    float inactive_width;
-    float ghosted_opacity;
-    float fade_low;
-    float fade_high;
-    float tracking;
     RasmRhinoPointStyle point_style;
     RasmRhinoStyleFlags flags;
+    uint32_t reserved;
 } RasmRhinoStyle;
 
 typedef struct RasmRhinoFont {
@@ -550,12 +544,12 @@ typedef struct RasmRhinoRuler {
     RasmRhinoScalar drawn_from;
     RasmRhinoScalar drawn_to;
     RasmRhinoRange graduations;
+    double spacing;
+    double major;
+    double medium;
+    double minor;
     uint32_t rail;
     uint32_t label_style;
-    float spacing;
-    float major;
-    float medium;
-    float minor;
     RasmRhinoRulerFlags flags;
     uint32_t reserved;
 } RasmRhinoRuler;
@@ -571,7 +565,7 @@ typedef struct RasmRhinoLabel {
     RasmRhinoPlace at;
     RasmRhinoRange readout;
     RasmRhinoRange along;
-    RasmRhinoSize2f offset;
+    RasmRhinoVector2d offset;
     int32_t priority;
     RasmRhinoTextHorizontalAlignment horizontal;
     RasmRhinoTextVerticalAlignment vertical;
@@ -648,13 +642,17 @@ typedef struct RasmRhinoCell {
     uint32_t reserved;
 } RasmRhinoCell;
 
+typedef struct RasmRhinoSize2f {
+    float width;
+    float height;
+} RasmRhinoSize2f;
+
 typedef struct RasmRhinoPanel {
     RasmRhinoRange tracked;
     RasmRhinoRange dismissed;
     uint32_t style;
     float width;
-    float inset_x;
-    float inset_y;
+    RasmRhinoSize2f inset;
     RasmRhinoControlHorizontalAlignment horizontal;
     RasmRhinoControlVerticalAlignment vertical;
     RasmRhinoPanelFlags flags;

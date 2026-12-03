@@ -149,9 +149,7 @@ auto Lowering::stop() -> void { loop_.reset(); }
 
 namespace {
 
-auto dpi_of(const CRhinoViewport& viewport) -> std::expected<double, Refusal> {
-    return present(viewport.DisplayPipeline(), Refusal::Missing).transform([](const CRhinoDisplayPipeline& pipeline) { return double{pipeline.DpiScale()}; });
-}
+auto dpi_of(const CRhinoViewport& viewport) -> std::expected<double, Refusal> { return present(viewport.DisplayPipeline(), Refusal::Missing).transform(display::dpi_of); }
 
 auto port_of(const CRhinoViewport& viewport, ON_2iPoint window) -> ON_2dPoint {
     viewport.ClientToScreenPort(window);
@@ -160,7 +158,7 @@ auto port_of(const CRhinoViewport& viewport, ON_2iPoint window) -> ON_2dPoint {
 
 auto modifiers_of(NSEvent* event) -> std::uint32_t { return static_cast<std::uint32_t>(event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask); }
 
-auto pressure_of(NSEvent* event) -> std::optional<double> { return event.type == NSEventTypeLeftMouseDragged ? std::optional{double{event.pressure}} : std::nullopt; }
+auto pressure_of(NSEvent* event) -> std::optional<double> { return event.type == NSEventTypeLeftMouseDragged ? std::optional{static_cast<double>(event.pressure)} : std::nullopt; }
 
 auto pointer_through(const CRhinoViewport& viewport, ON_2dPoint screen, std::optional<ON_3dPoint> point, std::optional<const CRhinoGetPoint&> getter, NSEvent* event, display::Clock::time_point now)
     -> std::expected<Pointer, Refusal> {
@@ -267,7 +265,7 @@ auto tag(CRhinoDisplayPipeline& pipeline, const Capture& capture, const display:
     }
     const display::Look look = display::look_of(reader, now);
     const RasmRhinoStyle& row = look.row;
-    const double dpi = pipeline.DpiScale();
+    const double dpi = display::dpi_of(pipeline);
     const ON_3dPoint at = screen * capture.at;
     const display::Run run = display::measure(capture.name, reader.rows().fonts[row.font], look.font_size * dpi, row.tracking * dpi, row.flags);
     display::label(pipeline, run, display::anchor_of(run, ON_2dPoint{at.x + (look.extent * dpi), at.y}, 0.0, row, dpi), look, false);
@@ -495,7 +493,7 @@ auto change_of(const display::List& list, std::uint32_t part, std::optional<CRhi
             return Change{.components = motion.components, .factor = 1.0 + event.magnification, .offset = 0.0};
         }
         const bool away = view && plane_of(motion.plane).transform([&view](const ON_Plane& plane) { return plane.zaxis * view->ActiveViewport().VP().CameraZ() < 0.0; }).value_or(false);
-        return Change{.components = motion.components, .factor = 1.0, .offset = (away ? -1.0 : 1.0) * ON_RadiansFromDegrees(event.rotation)};
+        return Change{.components = motion.components, .factor = 1.0, .offset = (away ? -1.0 : 1.0) * ON_RadiansFromDegrees(static_cast<double>(event.rotation))};
     });
 }
 

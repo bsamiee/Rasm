@@ -205,7 +205,7 @@ consteval auto operator""_deg(unsigned long long degrees) noexcept -> Radians { 
 - Standard suffixes enter through `using namespace std::literals;` inside a function: `sv` for `std::string_view`, `ms` and `s` for durations
 - Integer literals take `UZ` for a `std::size_t` and `Z` for its signed counterpart where a size meets them in a comparison or a fold seed
 - Suffixes are uppercase (`0UZ`, `0.5F`, `4U`), as `readability-uppercase-literal-suffix` reports a lowercase one
-- `float` code takes `F` literals, as a `double` literal computes in `double` and narrows its result (`-Wconversion`)
+- `float` code takes `F` literals, as a `double` literal promotes its operand (`-Wdouble-promotion`) and narrows its result (`-Wconversion`)
 - Text literals are plain `"..."` in UTF-8, as `u8"..."` is a `char8_t` array no `std::string_view` or `char` function accepts
 - Digit separators group digits (`1'000'000`, `0xEDB8'8320U`)
 
