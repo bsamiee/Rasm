@@ -7,14 +7,12 @@ import { type Anchor, caching, hashable, joined, projected, required, templated,
 import { line } from '@rasm/nx/runtime';
 import { imported } from '@rasm/nx/worker';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
-import { Array, Cause, Effect, FileSystem, flow, Option, type PlatformError, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Option, Record, Result, Schema, Struct } from 'effect';
 import { MANIFEST } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Resolved = ReturnType<typeof resolved>;
-type Program = Resolved & { readonly ignored: readonly string[]; readonly folder: string; readonly installed: readonly string[] };
-type Solution = Result.Result.Success<Effect.Success<ReturnType<typeof solved>>[number][1]>;
+type Program = Effect.Success<ReturnType<ReturnType<typeof completed>>>;
 interface Entry {
     readonly file: string;
     readonly parsed: ParsedCommandLine;
@@ -42,6 +40,37 @@ const included = (from: string, raw: unknown): readonly string[] =>
     });
 
 const referenced = ({ projectReferences = [] }: ParsedCommandLine) => projectReferences.map(({ path: at }) => (extname(at) === '.json' ? at : join(at, CONFIG)));
+
+const resolved = (workspaceRoot: string, { entry, members, external, absent }: Readonly<Record<'members' | 'external', readonly Entry[]>> & { readonly entry: Entry; readonly absent: readonly string[] }) => {
+    const local = (at: string) => normalizePath(relative(workspaceRoot, at));
+    const holding = [entry, ...members].filter(({ parsed }) => parsed.fileNames.length > 0);
+    const declared = new Set<string>(external.flatMap(({ parsed }) => parsed.fileNames).filter((at) => !/\.(?:d\.[cm]?ts|json)$/u.test(at)));
+    const checked = entry.parsed.fileNames.length > 0 || (Array.isReadonlyArrayEmpty(holding) && Array.isReadonlyArrayEmpty(entry.parsed.projectReferences ?? [])) ? [entry] : holding;
+    const placed = holding.map(({ file, loaded, buildInfo, parsed: { options } }) => {
+        const offset = options.outDir === undefined || options.rootDir === undefined ? '.' : relative(options.rootDir, dirname(file));
+        const base = join(options.outDir ?? dirname(file), inside('.')(offset) ? offset : '.');
+        const scripts = options.emitDeclarationOnly === true ? [] : [join(base, `**/*.{js,cjs,mjs,jsx}${options.sourceMap === true ? '{,.map}' : ''}`), ...(loaded.some((at) => extname(at) === '.json') ? [join(base, '**/*.json')] : [])];
+        const declarations = options.declaration === true || options.composite === true ? [join(options.declarationDir ?? base, `**/*.{d.ts,d.cts,d.mts}${options.declarationMap === true ? '{,.map}' : ''}`)] : [];
+        const emitted = options.noEmit === true ? [] : [...scripts, ...declarations].map(local);
+        const informed = buildInfo.map(local);
+        return { emitted, informed, cleared: Array.isReadonlyArrayEmpty(emitted) || [base, options.declarationDir ?? base].some((at) => inside(at)(dirname(file))) ? [] : [...emitted, ...informed] };
+    });
+    return {
+        absent: absent.map(local),
+        extended: [entry, ...members].flatMap(({ parsed: { raw } }) => Option.match(Schema.decodeUnknownOption(Raw)(raw), { onNone: () => [], onSome: (read) => Array.ensure(read.extends ?? []) })).filter((spec) => !isRelativePath(spec) && !isAbsolute(spec)),
+        included: [entry, ...members].flatMap(({ file, parsed: { raw } }) => included(local(dirname(file)), raw)),
+        commands: checked.map(({ file, parsed: { projectReferences = [] } }) => {
+            const named = relative(dirname(entry.file), file);
+            const built = projectReferences.length > 0;
+            return line(['tsc', ...(built ? ['--build'] : []), ...(named === CONFIG ? [] : [...(built ? [] : ['-p']), named])]);
+        }),
+        outputs: Array.dedupe(placed.flatMap(({ emitted }) => emitted)),
+        informed: Array.dedupe(placed.flatMap(({ informed }) => informed)),
+        cleared: Array.dedupe(placed.flatMap(({ cleared }) => cleared)),
+        chain: entry.chain.map(local).filter(hashable),
+        sources: Array.dedupe([...[entry, ...members, ...external].flatMap<string>(({ chain }) => chain), ...[entry, ...holding].flatMap(({ parsed, loaded }) => [...parsed.fileNames, ...loaded.filter((at) => !declared.has(at))])].map(local)).filter(within),
+    };
+};
 
 const solved = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, owners: ProjectRootMappings, configs: Array.NonEmptyReadonlyArray<string>) {
     const unopened = (cause: unknown) => new Cause.UnknownError(cause, `${compiler}/sync opens no snapshot of ${workspaceRoot}`);
@@ -72,74 +101,21 @@ const solved = Effect.fnUntraced(function* (workspaceRoot: string, compiler: str
         Option.map(Option.fromNullishOr(snapshot.getConfiguredProject(file)), (project): readonly [string, Entry] => [file, { file, parsed: project.parsedCommandLine, chain: project.program.getConfigFileNames(), loaded: project.program.getSourceFileNames(), buildInfo: informed(project.parsedCommandLine) }] as const);
     const opened = new Map(yield* Effect.try({ try: () => Array.getSomes(files.map(configured)), catch: unopened }));
     const members = (listed: readonly string[]) => Array.getSomes(listed.map((file) => Option.fromUndefinedOr(opened.get(file))));
-    return reads.map(([config, read]) => [config, Result.map(read, ({ entry, owned, external }) => ({ config, entry: opened.get(entry.file) ?? entry, members: members(owned), external: members(external), absent: Array.difference([...owned, ...external], [...opened.keys()]) }))] as const);
+    return reads.map(([config, read]) => [config, Result.map(read, ({ entry, owned, external }) => resolved(workspaceRoot, { entry: opened.get(entry.file) ?? entry, members: members(owned), external: members(external), absent: Array.difference([...owned, ...external], [...opened.keys()]) }))] as const);
 }, Effect.scoped);
 
-const resolved = (workspaceRoot: string, { config, entry, members, external, absent }: Solution) => {
-    const folder = join(workspaceRoot, dirname(config));
-    const local = (at: string) => normalizePath(relative(workspaceRoot, at));
-    const holding = [entry, ...members].filter(({ parsed }) => parsed.fileNames.length > 0);
-    const declared = new Set<string>(external.flatMap(({ parsed }) => parsed.fileNames).filter((at) => !/\.(?:d\.[cm]?ts|json)$/u.test(at)));
-    const checked = entry.parsed.fileNames.length > 0 || (Array.isReadonlyArrayEmpty(holding) && Array.isReadonlyArrayEmpty(entry.parsed.projectReferences ?? [])) ? [entry] : holding;
-    const placed = holding.map(({ file, loaded, buildInfo, parsed: { options } }) => {
-        const offset = options.outDir === undefined || options.rootDir === undefined ? '.' : relative(options.rootDir, dirname(file));
-        const base = join(options.outDir ?? dirname(file), inside('.')(offset) ? offset : '.');
-        const scripts = options.emitDeclarationOnly === true ? [] : [join(base, `**/*.{js,cjs,mjs,jsx}${options.sourceMap === true ? '{,.map}' : ''}`), ...(loaded.some((at) => extname(at) === '.json') ? [join(base, '**/*.json')] : [])];
-        const declarations = options.declaration === true || options.composite === true ? [join(options.declarationDir ?? base, `**/*.{d.ts,d.cts,d.mts}${options.declarationMap === true ? '{,.map}' : ''}`)] : [];
-        const emitted = options.noEmit === true ? [] : [...scripts, ...declarations].map(local);
-        const informed = buildInfo.map(local);
-        return { emitted, informed, cleared: Array.isReadonlyArrayEmpty(emitted) || [base, options.declarationDir ?? base].some((at) => inside(at)(dirname(file))) ? [] : [...emitted, ...informed] };
-    });
-    return {
-        absent: absent.map(local),
-        included: [entry, ...members].flatMap(({ file, parsed: { raw } }) => included(local(dirname(file)), raw)),
-        commands: checked.map(({ file, parsed: { projectReferences = [] } }) => {
-            const named = relative(folder, file);
-            const built = projectReferences.length > 0;
-            return line(['tsc', ...(built ? ['--build'] : []), ...(named === CONFIG ? [] : [...(built ? [] : ['-p']), named])]);
-        }),
-        outputs: Array.dedupe(placed.flatMap(({ emitted }) => emitted)),
-        informed: Array.dedupe(placed.flatMap(({ informed }) => informed)),
-        cleared: Array.dedupe(placed.flatMap(({ cleared }) => cleared)),
-        chain: entry.chain.map(local).filter(hashable),
-        sources: Array.dedupe([...[entry, ...members, ...external].flatMap<string>(({ chain }) => chain), ...[entry, ...holding].flatMap(({ parsed, loaded }) => [...parsed.fileNames, ...loaded.filter((at) => !declared.has(at))])].map(local)).filter(within),
-    };
-};
-
-const linked = Effect.fnUntraced(function* (workspaceRoot: string, catalogs: ReturnType<typeof getCatalogManager>, config: string, parsed: readonly ParsedCommandLine[]) {
-    const manifest = join(workspaceRoot, dirname(config), MANIFEST);
-    const declared = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(manifest)).pipe(
-        Effect.flatMap(Schema.decodeEffect(Declared)),
-        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed<typeof Declared.Type>({})),
-    );
-    const local = Object.values(declared)
-        .flatMap((fields) => Record.collect(fields, (name, spec) => [name, catalogs?.isCatalogReference(spec) === true ? catalogs.resolveCatalogReference(workspaceRoot, name, spec) : spec] as const))
-        .filter(([, spec]) => spec?.startsWith('workspace:') === true);
-    const extended = parsed.flatMap(({ raw }) => Option.match(Schema.decodeUnknownOption(Raw)(raw), { onNone: () => [], onSome: (read) => Array.ensure(read.extends ?? []) })).filter((spec) => !isRelativePath(spec) && !isAbsolute(spec));
-    return (yield* required([...local.map(([name]) => [name, manifest] as const), ...extended.map((spec) => [spec, join(workspaceRoot, config)] as const)])).installed;
-});
-
-const completed = Effect.fnUntraced(function* (workspaceRoot: string, catalogs: ReturnType<typeof getCatalogManager>, tracked: ReadonlySet<string>, config: string, { entry, members }: Solution, value: Resolved) {
-    const installed = yield* linked(workspaceRoot, catalogs, config, [entry, ...members].map(Struct.get('parsed')));
-    return { ...value, installed, folder: dirname(config), ignored: value.sources.filter((at) => !tracked.has(at)) };
-});
-
-const reading = (workspaceRoot: string, compiler: string, owners: ProjectRootMappings) =>
-    Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>) {
-        const programs = (yield* solved(workspaceRoot, compiler, owners, missed)).map(([config, solution]) => ({ config, program: Result.map(solution, (held) => ({ held, value: resolved(workspaceRoot, held) })) }));
-        const sources = Array.dedupe(Array.getSuccesses(programs.map(Struct.get('program'))).flatMap(({ value }) => value.sources));
-        const tracked = new Set(yield* globbed(workspaceRoot, sources));
-        const catalogs = getCatalogManager(workspaceRoot);
-        const results = yield* Effect.forEach(
-            programs,
-            ({ config, program }): Effect.Effect<Result.Result<Program, Cause.UnknownError>, PlatformError.PlatformError | Schema.SchemaError, FileSystem.FileSystem> =>
-                Result.match(program, {
-                    onFailure: flow(Result.fail, Effect.succeed),
-                    onSuccess: ({ held, value }) => Effect.map(completed(workspaceRoot, catalogs, tracked, config, held, value), Result.succeed),
-                }),
-            { concurrency: 'unbounded' },
+const completed = (workspaceRoot: string, catalogs: ReturnType<typeof getCatalogManager>, tracked: ReadonlySet<string>, config: string) =>
+    Effect.fnUntraced(function* ({ extended, ...value }: ReturnType<typeof resolved>) {
+        const manifest = join(workspaceRoot, dirname(config), MANIFEST);
+        const declared = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(manifest)).pipe(
+            Effect.flatMap(Schema.decodeEffect(Declared)),
+            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed<typeof Declared.Type>({})),
         );
-        return new Map(Array.zip(programs.map(Struct.get('config')), results));
+        const local = Object.values(declared)
+            .flatMap((fields) => Record.collect(fields, (name, spec) => [name, catalogs?.isCatalogReference(spec) === true ? catalogs.resolveCatalogReference(workspaceRoot, name, spec) : spec] as const))
+            .filter(([, spec]) => spec?.startsWith('workspace:') === true);
+        const { installed } = yield* required([...local.map(([name]) => [name, manifest] as const), ...extended.map((spec) => [spec, join(workspaceRoot, config)] as const)]);
+        return { ...value, installed, folder: dirname(config), ignored: value.sources.filter((at) => !tracked.has(at)) };
     });
 
 const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, options: unknown, roots: ReadonlySet<string>, files: readonly string[]) {
@@ -152,9 +128,21 @@ const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler:
             return [...Array.fromNullishOr(hashFile(join(workspaceRoot, folder, MANIFEST))), ...listed, ...ignored.flatMap((at) => [at, ...Array.fromNullishOr(hashFile(join(workspaceRoot, at)))])];
         }),
     });
+    const read = Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>) {
+        const programs = yield* solved(workspaceRoot, compiler, new Map([...roots].map((root) => [root, root] as const)), missed);
+        const tracked = new Set(yield* globbed(workspaceRoot, Array.dedupe(Array.getSuccesses(programs.map(([, program]) => program)).flatMap(Struct.get('sources')))));
+        const catalogs = getCatalogManager(workspaceRoot);
+        const results = yield* Effect.forEach(programs, ([config, program]) => program.pipe(Effect.fromResult, Effect.flatMap(completed(workspaceRoot, catalogs, tracked, config)), Effect.result), { concurrency: 'unbounded' });
+        return new Map(
+            Array.zip(
+                programs.map(([config]) => config),
+                results,
+            ),
+        );
+    });
     return yield* pass.recallAll(
         files.filter((file) => basename(file) === CONFIG),
-        reading(workspaceRoot, compiler, new Map([...roots].map((root) => [root, root] as const))),
+        read,
     );
 });
 
