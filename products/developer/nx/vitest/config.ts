@@ -10,7 +10,7 @@ import type { Vite } from 'vitest/node';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Loaded = Schema.Struct({
+const Config = Schema.Struct({
     suite: Schema.Struct({
         attachmentsDir: Schema.String,
         reports: Schema.Array(Schema.String),
@@ -25,13 +25,11 @@ const Loaded = Schema.Struct({
 const read = Effect.fnUntraced(function* ({ workspaceRoot, holds, load }: Workspace, file: string, outputPath: string | undefined) {
     const entry = join(workspaceRoot, file);
     const local = (at: string) => normalizePath(relative(workspaceRoot, at));
-    const {
-        reply: { suite },
-        loaded: depended,
-    } = yield* load(file, entry, Loaded);
+    const { reply, loaded } = yield* load(file, entry, Config);
+    const { suite } = reply;
     if (suite === undefined) {
         const { installed } = yield* required([['vite', entry]]);
-        return { suites: [], installed, sources: depended };
+        return { suites: [], installed, sources: loaded };
     }
     const projects = yield* Effect.forEach(suite.listed || holds(dirname(file)) ? suite.projects : [], ({ base, ...project }) => {
         const home = posix.join(local(base), '.');
@@ -40,7 +38,7 @@ const read = Effect.fnUntraced(function* ({ workspaceRoot, holds, load }: Worksp
         return Effect.map(owner, (root) => ({ ...project, root, home, folders, setup: project.setup.map(local).filter(within) }));
     });
     const vite = yield* imported<typeof Vite>('vite', entry);
-    const imports = yield* parsed(vite.parseSync, workspaceRoot, depended);
+    const imports = yield* parsed(vite.parseSync, workspaceRoot, loaded);
     const { installed } = yield* required([['vitest', entry], ['vite', entry], ...imports]);
     const grouped = Array.groupBy(projects, Struct.get('root'));
     const shared = Record.size(grouped) === 1 ? [...(outputPath === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [];
@@ -49,7 +47,7 @@ const read = Effect.fnUntraced(function* ({ workspaceRoot, holds, load }: Worksp
     const suites = yield* Effect.forEach(
         Record.toEntries(grouped),
         Effect.fnUntraced(function* ([root, group]) {
-            const held = new Set(depended.filter((at) => (findProjectForPath(at, roots) ?? root) === root));
+            const held = new Set(loaded.filter((at) => (findProjectForPath(at, roots) ?? root) === root));
             const { packages } = yield* required([['vitest', entry], ...imports.filter(([, from]) => held.has(local(from)))]);
             const setup = Array.dedupe(group.flatMap(Struct.get('setup')));
             const homes = group.map(Struct.get('home')).filter((home) => home !== root && within(home));
@@ -71,7 +69,7 @@ const read = Effect.fnUntraced(function* ({ workspaceRoot, holds, load }: Worksp
     return {
         suites,
         installed,
-        sources: Array.dedupe([...depended, 'pnpm-workspace.yaml', 'lerna.json', ...workspaces, ...manifests]),
+        sources: Array.dedupe([...loaded, 'pnpm-workspace.yaml', 'lerna.json', ...workspaces, ...manifests]),
     };
 });
 

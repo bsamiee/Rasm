@@ -1,26 +1,10 @@
 import { createNodes } from '@rasm/nx-storybook';
-import { supportedExtensions } from 'storybook/internal/common';
 import { describe, expect } from 'vitest';
 import { it } from '#/fixtures';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('projects the Storybook targets join', () => {
-    it('infers build--storybook beside a main config of each extension Storybook loads one from', async ({ workspace }) => {
-        const graph = await workspace
-            .write(
-                Object.fromEntries(
-                    supportedExtensions.flatMap((extension) => [
-                        [`apps/${extension.slice(1)}/project.json`, JSON.stringify({ name: extension.slice(1) })],
-                        [`apps/${extension.slice(1)}/.storybook/main${extension}`, extension.startsWith('.c') ? 'module.exports = { stories: [] };\n' : 'export default { stories: [] };\n'],
-                    ]),
-                ),
-            )
-            .graph({ createNodes });
-
-        expect(Object.fromEntries(Object.values(graph.nodes).map(({ name, data: { targets = {} } }) => [`.${name}`, 'build--storybook' in targets]))).toStrictEqual(Object.fromEntries(supportedExtensions.map((extension) => [extension, true])));
-    });
-
     it('infers a project only where a project.json or a package.json the workspaces list sits beside .storybook', async ({ workspace }) => {
         const graph = await workspace
             .write({

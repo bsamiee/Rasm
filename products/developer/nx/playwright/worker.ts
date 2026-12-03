@@ -1,9 +1,9 @@
 import { createRequire } from 'node:module';
 import { isAbsolute, resolve, sep } from 'node:path';
 import process from 'node:process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { getCallSites } from 'node:util';
-import { answer } from '@rasm/nx/worker';
+import { answer, imported } from '@rasm/nx/worker';
 import { Array, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -35,13 +35,13 @@ const Loader = Schema.Struct({
         buildProjectsClosure: Schema.declare((input: unknown): input is (projects: readonly (typeof Project.Type)[]) => ReadonlyMap<typeof Project.Type, unknown> => Predicate.isFunction(input)),
     }),
 });
-const Reported = Schema.Struct({ outputFile: Schema.optionalKey(Schema.String), outputDir: Schema.optionalKey(Schema.String), outputFolder: Schema.optionalKey(Schema.String) });
+const ReporterOptions = Schema.Struct({ outputFile: Schema.optionalKey(Schema.String), outputDir: Schema.optionalKey(Schema.String), outputFolder: Schema.optionalKey(Schema.String) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-await answer(Schema.Tuple([Schema.String, Schema.Boolean]), function* ([entry, routed]) {
-    const playwright = createRequire(createRequire(entry).resolve('@playwright/test'));
-    const modules = yield* Effect.forEach(['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'], (at) => Effect.promise((): Promise<unknown> => import(pathToFileURL(playwright.resolve(at)).href)));
+await answer(Schema.Struct({ entry: Schema.String, outputPath: Schema.optional(Schema.String) }), function* ({ entry, outputPath }) {
+    const playwright = createRequire(entry).resolve('@playwright/test');
+    const modules = yield* Effect.forEach(['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'], (at) => imported<unknown>(at, playwright));
     const { configLoader, resolveReporterOutputPath, projectUtils } = yield* Schema.decodeUnknownEffect(Loader)(Object.assign({}, ...modules));
     const environment = new Set<string | symbol>();
     const noted = (key: string | symbol) => {
@@ -66,9 +66,9 @@ await answer(Schema.Tuple([Schema.String, Schema.Boolean]), function* ([entry, r
     const walked = new Map<string, unknown>();
     const found = yield* Effect.forEach(projects, (project) => Effect.promise(() => projectUtils.collectFilesForProject(project, walked)));
     const reports = config.reporter.map(([name, options]) => {
-        const { outputFile, outputFolder, outputDir = outputFolder } = Option.getOrElse(Schema.decodeUnknownOption(Reported)(options), () => Reported.make({}));
+        const { outputFile, outputFolder, outputDir = outputFolder } = Option.getOrElse(Schema.decodeUnknownOption(ReporterOptions)(options), () => ReporterOptions.make({}));
         const preset = Record.get(REPORTS, name);
-        const routes = routed && Option.isSome(preset);
+        const routes = outputPath !== undefined && Option.isSome(preset);
         const folder = Option.map(Option.firstSomeOf([preset, Option.fromUndefinedOr(outputDir)]), (fallback) => resolveReporterOutputPath(fallback, configDir, outputDir));
         return { name, routes, written: Option.toArray(Option.firstSomeOf([Option.map(Option.fromUndefinedOr(outputFile), (at) => resolve(configDir, at)), routes ? Option.none() : folder])) };
     });

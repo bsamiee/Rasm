@@ -13,7 +13,7 @@ const NX = /(?:^|\s)nx(?:@\S+)?\s/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Loaded = Schema.Struct({
+const Config = Schema.Struct({
     environment: Schema.Array(Schema.String),
     scripts: Schema.Array(Schema.String),
     routes: Schema.Array(Schema.String),
@@ -25,14 +25,14 @@ const Target = Schema.Struct({ project: Schema.String, target: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* ({ workspaceRoot, load }: Workspace, file: string, routed: boolean) {
+const read = Effect.fnUntraced(function* ({ workspaceRoot, load }: Workspace, file: string, outputPath: string | undefined) {
     const entry = join(workspaceRoot, file);
     const local = (at: string) => normalizePath(relative(workspaceRoot, at));
     const {
         reply: { environment, scripts, routes, reported, commands, suites },
         loaded,
         imports,
-    } = yield* load(file, [entry, routed], Loaded);
+    } = yield* load(file, { entry, outputPath }, Config);
     const { packages, installed } = yield* required([['@playwright/test', entry], ...imports]);
     const [tasks, unparsed] = Array.partition(commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(RUN.exec(command)?.groups), () => command));
     const unread = unparsed.filter((command) => NX.test(command));

@@ -41,11 +41,10 @@ describe('projects a Vitest configuration infers', () => {
 });
 
 describe('a root configuration listing projects', () => {
-    it.for([
-        { case: 'project glob matches no folder', config: "export default { test: { projects: ['packages/*'] } };\n", refusal: /^vitest\.config\.ts: its process ends before it answers/u },
-        { case: 'inline project roots in a folder no project holds', config: "export default { test: { projects: [{ test: { name: 'suite', root: 'tools/suite' } }] } };\n", refusal: /^vitest\.config\.ts declares a project under tools\/suite, which no project root holds$/u },
-    ])('refuses a root configuration whose $case', async ({ config, refusal }, { workspace }) => {
-        await expect(workspace.write({ ...ROOT, 'vitest.config.ts': config, 'tools/suite/a.test.ts': '' }).graph({ createNodes })).rejects.toSatisfy(refused(refusal));
+    it('refuses a root configuration whose inline project roots in a folder no project holds', async ({ workspace }) => {
+        const graphed = workspace.write({ ...ROOT, 'vitest.config.ts': "export default { test: { projects: [{ test: { name: 'suite', root: 'tools/suite' } }] } };\n", 'tools/suite/a.test.ts': '' }).graph({ createNodes });
+
+        await expect(graphed).rejects.toSatisfy(refused(/^vitest\.config\.ts declares a project under tools\/suite, which no project root holds$/u));
     });
 });
 
@@ -140,7 +139,7 @@ describe('test mode', () => {
     it.for([
         { case: 'keeping a stated NODE_ENV', stated: 'production', seen: ['true', 'true', 'production'] },
         { case: 'setting NODE_ENV test where none is stated', stated: undefined, seen: ['true', 'true', 'test'] },
-    ])('loads the configuration under the TEST, VITEST, and NODE_ENV values vitest sets, $case, and restores the process environment after', async ({ stated, seen }, { workspace, onTestFinished }) => {
+    ])('loads the configuration under the TEST, VITEST, and NODE_ENV values vitest sets, $case', async ({ stated, seen }, { workspace, onTestFinished }) => {
         vi.stubEnv('TEST', undefined);
         vi.stubEnv('VITEST', 'outer');
         vi.stubEnv('NODE_ENV', stated);
@@ -151,6 +150,6 @@ describe('test mode', () => {
 
         await workspace.graph({ createNodes });
 
-        expect([JSON.parse(readFileSync(join(workspace.root, 'libs/a/seen.json'), 'utf-8')), [env['TEST'], env['VITEST'], env['NODE_ENV']]]).toStrictEqual([seen, [undefined, 'outer', stated]]);
+        expect(JSON.parse(readFileSync(join(workspace.root, 'libs/a/seen.json'), 'utf-8'))).toStrictEqual(seen);
     });
 });

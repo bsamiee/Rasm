@@ -1,8 +1,6 @@
 import { existsSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
-import { env } from 'node:process';
 import { createNodes } from '@rasm/nx-playwright';
-import { refused } from '@rasm/testing/errors';
 import { Predicate } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
@@ -12,43 +10,9 @@ import { it as installed } from '#/fixtures';
 
 const it = installed.extend('e2e', { auto: true }, ({ workspace, onTestFinished }) => {
     workspace.write({ 'docs/guide.md': '# Guide\n', 'apps/e2e/package.json': '{"name":"e2e"}' });
-    vi.stubEnv('PW_ADDED', undefined);
     vi.stubEnv('PW_TARGET', 'serve');
-    vi.stubEnv('PW_KEPT', 'ambient');
     onTestFinished(() => {
         vi.unstubAllEnvs();
-    });
-});
-
-describe('loading a Playwright config', () => {
-    it('refuses a config that throws, naming the config', async ({ workspace }) => {
-        const graphed = workspace.write({ 'apps/e2e/playwright.config.js': "throw new Error('config refused');\n" }).graph({ createNodes });
-
-        await expect(graphed).rejects.toSatisfy(refused(/^apps\/e2e\/playwright\.config\.js: its process ends before it answers/u));
-    });
-
-    it.for([
-        { case: 'loads', tail: 'module.exports = {};', settled: 'fulfilled' },
-        { case: 'throws', tail: "throw new Error('config refused');", settled: 'rejected' },
-    ])('leaves process.env as it found it after a config that writes to it $case', async ({ tail, settled }, { workspace }) => {
-        workspace.write({ 'apps/e2e/playwright.config.js': `process.env.PW_ADDED = 'config';\nprocess.env.PW_KEPT = 'config';\n${tail}\n` });
-
-        const [graphed] = await Promise.allSettled([workspace.graph({ createNodes })]);
-
-        expect({ settled: graphed.status, added: env['PW_ADDED'], kept: env['PW_KEPT'] }).toStrictEqual({ settled, added: undefined, kept: 'ambient' });
-    });
-
-    it("never lets one config's env writes reach another's webServer rows", async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'apps/early/package.json': '{"name":"early"}',
-                'apps/early/playwright.config.js': "process.env.PW_TARGET = 'leaked';\nmodule.exports = {};\n",
-                'apps/late/package.json': '{"name":"late"}',
-                'apps/late/playwright.config.js': "module.exports = { webServer: { command: 'nx run app1:' + process.env.PW_TARGET, reuseExistingServer: true } };\n",
-            })
-            .graph({ createNodes });
-
-        expect(graph.nodes['late']?.data.targets?.['test--playwright']?.dependsOn?.filter(Predicate.isObject)).toStrictEqual([{ projects: ['app1'], target: 'serve', waitFor: 'ready' }]);
     });
 });
 

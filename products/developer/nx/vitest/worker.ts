@@ -3,14 +3,14 @@ import process from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { retryOnRequireEsmRace } from '@nx/devkit/internal';
 import { answer, imported } from '@rasm/nx/worker';
-import { Array, Cause, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { configDefaults } from 'vitest/config';
 import type { resolveConfig, Vite } from 'vitest/node';
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Reported = Schema.Struct({ outputFile: Schema.OptionFromOptionalKey(Schema.String), outputDir: Schema.OptionFromOptionalKey(Schema.String) });
+const ReporterOptions = Schema.Struct({ outputFile: Schema.OptionFromOptionalKey(Schema.String), outputDir: Schema.OptionFromOptionalKey(Schema.String) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -19,27 +19,25 @@ await answer(Schema.String, function* (entry) {
     const folder = dirname(entry);
     if (parse(entry).name === 'vite.config') {
         const vite = yield* imported<typeof Vite>('vite', entry);
-        const plain = yield* Effect.tryPromise({ try: () => retryOnRequireEsmRace(() => vite.resolveConfig({ configFile: entry, root: folder, logLevel: 'silent' }, 'serve', 'test')), catch: (cause) => new Cause.UnknownError(cause, `${entry} does not load for vite serve`) });
+        const plain = yield* Effect.promise(() => retryOnRequireEsmRace(() => vite.resolveConfig({ configFile: entry, root: folder, logLevel: 'silent' }, 'serve', 'test')));
         if (!Object.hasOwn(plain, 'test')) {
             return { loaded: plain.configFileDependencies };
         }
     }
     const [runner, defaults] = yield* Effect.all([imported<{ readonly resolveConfig: typeof resolveConfig }>('vitest/node', entry), imported<{ readonly configDefaults: typeof configDefaults }>('vitest/config', entry)]);
-    const config = yield* Effect.tryPromise({
-        try: () =>
-            retryOnRequireEsmRace(() =>
-                runner.resolveConfig(
-                    { config: entry, watch: false },
-                    { logLevel: 'silent', plugins: [{ name: plugin.name, enforce: 'pre', config: { order: 'pre', handler: ({ root: base, test }) => ({ root: resolve(folder, base ?? '.'), ...(test?.root !== undefined && { test: { root: resolve(folder, test.root) } }) }) } }] },
-                ),
+    const config = yield* Effect.promise(() =>
+        retryOnRequireEsmRace(() =>
+            runner.resolveConfig(
+                { config: entry, watch: false },
+                { logLevel: 'silent', plugins: [{ name: plugin.name, enforce: 'pre', config: { order: 'pre', handler: ({ root: base, test }) => ({ root: resolve(folder, base ?? '.'), ...(test?.root !== undefined && { test: { root: resolve(folder, test.root) } }) }) } }] },
             ),
-        catch: (cause) => new Cause.UnknownError(cause, `${entry} does not load as a Vitest config`),
-    });
+        ),
+    );
     const { root, attachmentsDir, outputFile, reporters, forceRerunTriggers, projects: listed, resolvedProjects } = config.test;
     const declared = resolvedProjects.filter(({ inline, viteConfig: { configFile } }) => inline === true || configFile === undefined || normalizePath(configFile) === normalizePath(entry));
     const parents = new Map(declared.filter(({ hidden }) => hidden === true).map(({ viteConfig, projectConfig }) => [viteConfig, projectConfig.name] as const));
     const keyed: Readonly<Record<string, string>> = Predicate.isObject(outputFile) ? outputFile : {};
-    const entries = reporters.map((reporter) => (Array.isArray(reporter) ? reporter : [reporter, {}])).map(([named, options]) => [named, Schema.decodeUnknownOption(Reported)(options)] as const);
+    const entries = reporters.map((reporter) => (Array.isArray(reporter) ? reporter : [reporter, {}])).map(([named, options]) => [named, Schema.decodeUnknownOption(ReporterOptions)(options)] as const);
     return {
         loaded: [...config.configFileDependencies, ...declared.flatMap(({ viteConfig }) => viteConfig.configFileDependencies)],
         suite: {

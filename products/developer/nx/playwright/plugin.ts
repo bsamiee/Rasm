@@ -20,11 +20,11 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
         configs,
         Effect.fnUntraced(function* (file) {
             const home = posix.dirname(file);
-            const { loaded, scanned, packages, environment, servers, reported, routes, suites } = yield* pass.recall(file, read(workspace, file, outputPath !== undefined));
+            const { loaded, scanned, packages, environment, servers, reported, routes, suites } = yield* pass.recall(file, read(workspace, file, outputPath));
             const to = posix.relative(home, outputPath ?? home);
-            const routed = outputPath === undefined ? [] : ['test-results', ...routes].map((leaf) => posix.join(outputPath, leaf));
-            const unrouted = (under: string, folders: readonly string[]) => matchOutputPaths(Array.map([under, ...routed.map((at) => `!${at}`)], String.replaceAll('{projectName}', '{*,*/*}')), [...folders]);
-            const packed = suites.filter(({ found, outputDir }) => found && outputPath !== undefined && unrouted(outputPath, [outputDir]).includes(true));
+            const folders = outputPath === undefined ? [] : ['test-results', ...routes].map((leaf) => posix.join(outputPath, leaf));
+            const apart = (under: string) => (at: string) => matchOutputPaths(Array.map([under, ...folders.map((folder) => `!${folder}`)], String.replaceAll('{projectName}', '{*,*/*}')), [at]).includes(true);
+            const packed = suites.filter(({ found, outputDir }) => found && outputPath !== undefined && apart(outputPath)(outputDir));
             const reached = new Set(packed.flatMap(Struct.get('closure')));
             const tested = packed.length > 0 ? suites.filter(({ name, default: selectable, found }) => selectable && found && !reached.has(name)) : suites;
             const test = (chosen: typeof suites, ...flags: readonly string[]) => `playwright test --forbid-only {args} ${line([...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags])}`.trimEnd();
@@ -47,7 +47,7 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
                         command: test(tested, ...(outputPath === undefined ? [] : [`--output=${posix.join(to, 'test-results')}`])),
                         options: { cwd: home, ...(routes.length > 0 && { env: Record.fromIterableWith(routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]) }) },
                         ...needs,
-                        outputs: Array.dedupe([...routed, ...(outputPath === undefined ? tested.map(({ outputDir }) => outputDir) : []), ...reported.filter((at) => unrouted('**', [at]).includes(true))]).map((at) => posix.join('{workspaceRoot}', at)),
+                        outputs: Array.dedupe([...folders, ...(outputPath === undefined ? tested.map(({ outputDir }) => outputDir) : []), ...reported.filter(apart('**'))]).map((at) => posix.join('{workspaceRoot}', at)),
                         metadata: {
                             description:
                                 'Runs with playwright test every Playwright project of the config that a run without --project selects and pack--playwright does not run, with the projects each depends on and its teardown, after the Vite build of each project the suite depends on and once the Nx task each reused webServer row runs is ready',

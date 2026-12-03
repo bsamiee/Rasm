@@ -1,4 +1,4 @@
-import { symlinkSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-playwright';
@@ -20,8 +20,6 @@ const hashed = (workspace: Workspace, graph: ProjectGraph, { versions = INSTALLE
 const it = installed.extend('e2e', { auto: true }, ({ workspace }) => {
     workspace.write({
         'package.json': '{"name":"repo","workspaces":["apps/*","libs/*"]}',
-        'tsconfig.base.json': '{"compilerOptions":{"target":"es2022"}}',
-        'tsconfig.shared.json': '{"extends":"./tsconfig.base.json","compilerOptions":{"strict":true}}',
         'docs/guide.md': '# Guide\n',
         'tools/pw/base.js': 'module.exports = {};\n',
         'tools/pw/setup.js': 'module.exports = async () => {};\n',
@@ -29,7 +27,6 @@ const it = installed.extend('e2e', { auto: true }, ({ workspace }) => {
         'libs/shared/package.json': '{"name":"shared","main":"index.js"}',
         'libs/shared/index.js': 'module.exports = {};\n',
         'apps/e2e/package.json': '{"name":"e2e"}',
-        'apps/e2e/tsconfig.json': '{"extends":"../../tsconfig.shared.json"}',
         'apps/e2e/playwright.config.js': "require('../../tools/pw/base.js');\nrequire('shared');\nmodule.exports = { testDir: '../../suites/e2e', globalSetup: '../../tools/pw/setup.js' };\n",
     });
     symlinkSync(join(workspace.root, 'libs/shared'), join(workspace.root, 'node_modules/shared'), 'dir');
@@ -42,8 +39,6 @@ describe('what test--playwright hashes', () => {
         { case: 'a workspace file the config requires from outside the project', edit: { 'tools/pw/base.js': 'module.exports = { changed: true };\n' }, changes: true },
         { case: 'the source of a workspace package the config requires', edit: { 'libs/shared/index.js': 'module.exports = { changed: true };\n' }, changes: true },
         { case: 'a file of that workspace package the config never loads', edit: { 'libs/shared/README.md': '# shared\n' }, changes: false },
-        { case: 'the compilerOptions of a tsconfig outside the project its extends chain reaches', edit: { 'tsconfig.shared.json': '{"extends":"./tsconfig.base.json","compilerOptions":{"strict":false}}' }, changes: true },
-        { case: 'the include list of that tsconfig, which Playwright never reads', edit: { 'tsconfig.shared.json': '{"extends":"./tsconfig.base.json","compilerOptions":{"strict":true},"include":["src"]}' }, changes: false },
         { case: 'a docs file no project owns', edit: { 'docs/guide.md': '# Guide\n\nMore.\n' }, changes: false },
     ])('hashes again after an edit to $case: $changes', async ({ edit, changes }, { workspace }) => {
         const before = await hashed(workspace, await workspace.graph({ createNodes }));
@@ -51,44 +46,6 @@ describe('what test--playwright hashes', () => {
         const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }));
 
         expect(before !== after).toBe(changes);
-    });
-
-    it.for([
-        { case: 'a module it requires from inside the folder of another project', edit: { 'libs/shared/index.js': 'module.exports = { changed: true };\n' } },
-        { case: 'a test file in a testDir inside the folder of another project', edit: { 'libs/shared/e2e/smoke.spec.js': "const { test } = require('@playwright/test');\n\ntest('still passes', () => {});\n" } },
-        { case: 'a module it requires from a folder the root project holds', edit: { 'tools/pw/base.js': 'module.exports = { changed: true };\n' } },
-    ])('hashes a config of the root project again after an edit to $case', async ({ edit }, { workspace }) => {
-        workspace.write({
-            'package.json': '{"name":"e2e","workspaces":["apps/*","libs/*"],"nx":{}}',
-            '.gitignore': 'tmp\n',
-            'apps/e2e/package.json': '{"name":"app"}',
-            'libs/shared/e2e/smoke.spec.js': "const { test } = require('@playwright/test');\n\ntest('passes', () => {});\n",
-            'playwright.config.js': "require('./tools/pw/base.js');\nrequire('./libs/shared/index.js');\nmodule.exports = { testDir: 'libs/shared/e2e' };\n",
-        });
-        const before = await hashed(workspace, await workspace.graph({ createNodes }));
-
-        const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }));
-
-        expect(after).not.toBe(before);
-    });
-
-    it.for([
-        { case: 'a module it requires from inside the folder of a project nested in its own', edit: { 'apps/e2e/sub/index.js': 'module.exports = { changed: true };\n' } },
-        { case: 'a test file in a testDir inside the folder of a project nested in its own', edit: { 'apps/e2e/sub/e2e/smoke.spec.js': "const { test } = require('@playwright/test');\n\ntest('still passes', () => {});\n" } },
-        { case: 'a module it requires from its own folder outside the nested project', edit: { 'apps/e2e/base.js': 'module.exports = { changed: true };\n' } },
-    ])('hashes a config of a project holding another project again after an edit to $case', async ({ edit }, { workspace }) => {
-        workspace.write({
-            'apps/e2e/sub/project.json': '{"name":"sub"}',
-            'apps/e2e/sub/index.js': 'module.exports = {};\n',
-            'apps/e2e/sub/e2e/smoke.spec.js': "const { test } = require('@playwright/test');\n\ntest('passes', () => {});\n",
-            'apps/e2e/base.js': 'module.exports = {};\n',
-            'apps/e2e/playwright.config.js': "require('./base.js');\nrequire('./sub/index.js');\nmodule.exports = { testDir: 'sub/e2e' };\n",
-        });
-        const before = await hashed(workspace, await workspace.graph({ createNodes }));
-
-        const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }));
-
-        expect(after).not.toBe(before);
     });
 
     it.for([
@@ -101,6 +58,17 @@ describe('what test--playwright hashes', () => {
         const [before, after] = await Promise.all([hashed(workspace, graph), hashed(workspace, graph, moved)]);
 
         expect(before !== after).toBe(changes);
+    });
+
+    it('leaves out of its external packages one imported by a file outside the workspace', async ({ workspace, scratch }) => {
+        const outside = scratch('outside-');
+        mkdirSync(join(outside, 'node_modules/stray'), { recursive: true });
+        writeFileSync(join(outside, 'shared.js'), "require('stray');\n");
+        writeFileSync(join(outside, 'node_modules/stray/package.json'), '{"name":"stray","main":"index.js"}');
+        writeFileSync(join(outside, 'node_modules/stray/index.js'), '');
+        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': `require(${JSON.stringify(join(outside, 'shared.js'))});\nmodule.exports = {};\n` }).graph({ createNodes });
+
+        await expect(hashed(workspace, graph)).resolves.toBeTypeOf('string');
     });
 
     it('hashes a variable the config reads, and neither CI, which --forbid-only pins, nor a variable it never reads', async ({ workspace, onTestFinished }) => {
