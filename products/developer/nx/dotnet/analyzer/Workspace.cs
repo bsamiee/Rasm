@@ -40,7 +40,6 @@ internal sealed record Node(
     ImmutableArray<Reference> References,
     ImmutableArray<string> Inputs,
     ImmutableArray<string> Loaded,
-    ImmutableArray<string> Catalogs,
     ImmutableArray<string> Bases,
     ImmutableArray<Package> Packages,
     ImmutableArray<string> Locks,
@@ -298,7 +297,6 @@ internal static partial class Workspace {
                     .Distinct()
                     .Order(StringComparer.Ordinal)],
                 [.. Held(imports).Append(held.Loaded).Distinct().Order(StringComparer.Ordinal)],
-                [.. catalogs.Map(at => Relative(root, at)).Filter(static relative => !relative.StartsWith("..", StringComparison.Ordinal))],
                 [.. bases.Map(at => Relative(root, at)).Distinct()],
                 [.. locks
                     .Bind(static locked => toSeq(PackagesLockFileFormat.Read(locked).Targets))

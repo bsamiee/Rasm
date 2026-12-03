@@ -35,7 +35,6 @@ class Node extends Schema.Opaque<Node>()(
         references: Schema.Array(Schema.Struct({ root: Schema.String, declared: Schema.String, linked: Schema.Boolean.annotate({ description: 'Whether the reference loads the output assembly of its project, false where ReferenceOutputAssembly is false and the reference orders a build or packs an output alone' }) })),
         inputs: Schema.Array(Schema.String),
         loaded: Schema.Array(Schema.String),
-        catalogs: Schema.Array(Schema.String),
         bases: Schema.Array(Schema.String),
         packages: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, hash: Schema.String, direct: Schema.Boolean, dependencies: Schema.Array(Schema.String) })),
         locks: Schema.Array(Schema.String),
