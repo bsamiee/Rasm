@@ -1,14 +1,13 @@
-import { basename, dirname, join, posix, relative } from 'node:path';
+import { basename, join, posix, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { type CreateDependencies, type CreateNodes, createNodesFromFiles, DependencyType, detectPackageManager, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, readJsonFile } from '@nx/devkit';
-import { createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getCatalogManager, getLockFileName, hashFile, hashObject, isRelativePath } from '@nx/devkit/internal';
+import { type CreateNodesResult, DependencyType, detectPackageManager, hashArray, normalizePath, type RawProjectGraphDependency, readJsonFile } from '@nx/devkit';
+import { getCatalogManager, getLockFileName, hashFile, isRelativePath } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
-import { anchored, caching, inferring, Root, tagged } from '@rasm/nx/inference';
-import { run } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, FileSystem, Function, Match, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { caching, infer } from '@rasm/nx/inference';
+import { Array, Cause, Effect, FileSystem, flow, Function, Match, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import npa from 'npm-package-arg';
-import { compiled, CONFIG, Declared, programmed } from '#/programs';
-import { installed, MANIFEST, tarball, worker, workspace } from '#/workspace';
+import { CONFIG, Declared, inferProgram, readPrograms } from '#/programs';
+import { inferTarball, inferWorker, inferWorkspace, installed, MANIFEST, readWorker } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,7 +19,6 @@ interface Oxlintrc {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PROJECT = 'project.json';
 const OXLINT = { files: '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}', configs: ['.oxlintrc.json', '.oxlintrc.jsonc', 'oxlint.config.ts', 'oxlint.config.mts'], backends: ['tsrs', 'oxlint-tsgolint'] } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -99,73 +97,60 @@ const oxlinted = Effect.fnUntraced(function* (workspaceRoot: string, roots: read
     };
 });
 
-const nodes = inferring(Options, run, function* (files, settings, context) {
-    const { workspaceRoot } = context;
-    const listed = new Set(files);
-    const anchor = anchored(workspaceRoot);
-    const base = join(workspaceRoot, MANIFEST);
-    const held = new Set(Array.dedupe(files.map(dirname)).filter(Predicate.and((root: string) => root !== '.', anchor.holds)));
-    const workers = yield* globbed(workspaceRoot, ['**/cloudflare.config.ts']);
-    const nested = [...files, ...workers].filter((file) => file === MANIFEST || (file === CONFIG && listed.has(MANIFEST)) || held.has(dirname(file)));
-    const manager = detectPackageManager(workspaceRoot);
-    const packaged = tarball(manager, settings.outputPath, tagged(context.nxJsonConfiguration), anchor);
-    const synced = Option.isSome(installed('@nx/js', base));
-    const configured = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[] }>({ name: 'typescript-cloudflare.hash', modules: [import.meta.resolve('#/workspace')], options: settings });
-    const programs = yield* programmed(workspaceRoot, settings.compiler, settings, held, nested);
-    const linters = Array.filterMap([...programs], ([config, program]) => (Result.isSuccess(program) && Array.isReadonlyArrayNonEmpty(program.success.commands) ? Result.succeed(dirname(config)) : Result.failVoid));
-    const oxlint = yield* Effect.transposeOption(Option.as(installed('oxlint', base), oxlinted(workspaceRoot, linters)));
-    const read = Effect.fnUntraced(function* (file: string) {
-        const root = dirname(file);
-        const lint = Option.map(oxlint, Function.apply(root));
-        const branch = yield* Match.value({ file, name: basename(file) }).pipe(
-            Match.when({ file: MANIFEST }, () => Effect.asSome(workspace(anchor, manager, settings))),
-            Match.when({ name: PROJECT }, () => Effect.succeedNone),
-            Match.when({ name: CONFIG }, () => Effect.fromNullishOr(programs.get(file)).pipe(Effect.flatMap(Effect.fromResult), Effect.map(compiled(root, [settings.compiler, ...settings.patches], synced, anchor, lint)))),
-            Match.when({ file: (at) => workers.includes(at) }, () => Effect.transposeOption(Option.as(installed('cf', join(workspaceRoot, file)), worker(anchor, file, configured.recall)))),
-            Match.orElse(() => packaged(root)),
-        );
-        return { projects: Record.getSomes({ [root]: branch }) };
-    });
-    return yield* Effect.promise(() => createNodesFromFiles((file) => run(Effect.provideService(read(file), Root, workspaceRoot)), nested, settings, context));
-});
-
-const aliased = Effect.fnUntraced(function* (workspaceRoot: string, projects: Record<string, ProjectConfiguration>) {
+const readAliases = Effect.fnUntraced(function* (workspaceRoot: string, manifests: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
-    const pass = yield* caching<{ readonly sources: readonly string[]; readonly edges: RawProjectGraphDependency[] }>({ name: 'typescript-aliases.hash', modules: [import.meta.url] });
-    const roots = createProjectRootMappingsFromProjectConfigurations(projects);
-    const linked = (source: string, root: string, sourceFile: string) => (name: string) =>
-        fs.realPath(join(workspaceRoot, root, 'node_modules', name)).pipe(
-            Effect.map((real) => {
-                const at = normalizePath(relative(workspaceRoot, real));
-                const target = findProjectForPath(at, roots);
-                return target !== null && target !== name && projects[target]?.root === at ? Result.succeed<RawProjectGraphDependency>({ source, target, type: DependencyType.static, sourceFile }) : Result.failVoid;
-            }),
-            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
-        );
-    const read = Effect.forEach(
-        Record.toEntries(projects),
-        ([source, { root }]) =>
-            fs.readFileString(join(workspaceRoot, root, MANIFEST)).pipe(
-                Effect.flatMap(Schema.decodeEffect(Declared)),
-                Effect.map((declared) => Array.dedupe(Object.values(declared).flatMap(Record.keys))),
-                Effect.flatMap((names) => Effect.filterMapEffect(names, linked(source, root, posix.join(root, MANIFEST)))),
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([])),
+    const read = yield* Effect.forEach(manifests, (file) => Effect.map(fs.readFileString(join(workspaceRoot, file)), (text) => ({ file, ...Option.getOrUndefined(Schema.decodeOption(Declared)(text)) })), { concurrency: 'unbounded' });
+    const names = new Map(read.map(({ file, name }) => [posix.dirname(file), name] as const));
+    const declared = read.flatMap(({ file, dependencies, devDependencies, optionalDependencies, peerDependencies }) => Struct.keys({ ...dependencies, ...devDependencies, ...optionalDependencies, ...peerDependencies }).map((name) => ({ file, name })));
+    return yield* Effect.filterMapEffect(
+        declared,
+        ({ file, name }) =>
+            fs.realPath(join(workspaceRoot, posix.dirname(file), 'node_modules', name)).pipe(
+                Effect.map((real) => normalizePath(relative(workspaceRoot, real))),
+                Effect.map((target) => (names.has(target) && names.get(target) !== name ? Result.succeed<RawProjectGraphDependency>({ source: posix.dirname(file), target, type: DependencyType.static, sourceFile: file }) : Result.failVoid)),
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
             ),
         { concurrency: 'unbounded' },
     );
-    const manifests = Record.collect(projects, (_, { root }) => posix.join(root, MANIFEST));
-    const sources = [getLockFileName(detectPackageManager(workspaceRoot)), ...(getCatalogManager(workspaceRoot)?.getCatalogDefinitionFilePaths() ?? []), ...manifests];
-    return (yield* pass.recall(
-        hashObject(Record.map(projects, Struct.get('root'))),
-        Effect.map(read, (edges) => ({ sources, edges: edges.flat() })),
-    )).edges;
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createNodes: CreateNodes = [`**/{${CONFIG},${MANIFEST},${PROJECT}}`, nodes];
-
-const createDependencies: CreateDependencies = (_, { projects, workspaceRoot }) => run(aliased(workspaceRoot, projects).pipe(Effect.provideService(Root, workspaceRoot)));
+const { createNodes, createDependencies } = infer(import.meta.url, `**/{${CONFIG},${MANIFEST},project.json}`, Options, function* (files, settings, workspace) {
+    const { workspaceRoot, exec } = workspace;
+    const listed = new Set(files);
+    const base = join(workspaceRoot, MANIFEST);
+    const held = new Set(Array.dedupe(files.map(posix.dirname)).filter((root) => root !== '.' && workspace.holds(root)));
+    const workers = yield* globbed(workspaceRoot, ['**/cloudflare.config.ts']);
+    const nested = [...files, ...workers].filter((file) => basename(file) !== 'project.json' && (file === MANIFEST || (file === CONFIG && listed.has(MANIFEST)) || held.has(posix.dirname(file))));
+    const manifests = nested.filter((file) => basename(file) === MANIFEST);
+    const manager = detectPackageManager(workspaceRoot);
+    const aliases = yield* caching<{ readonly sources: readonly string[]; readonly edges: RawProjectGraphDependency[] }>({ name: 'typescript-aliases.hash', modules: [import.meta.url] });
+    const { edges } = yield* aliases.recall(
+        hashArray(manifests),
+        Effect.map(readAliases(workspaceRoot, manifests), (found) => ({ sources: [getLockFileName(manager), ...(getCatalogManager(workspaceRoot)?.getCatalogDefinitionFilePaths() ?? []), ...manifests], edges: found })),
+    );
+    yield* workspace.link(() => edges);
+    const configured = yield* caching<Effect.Success<ReturnType<typeof readWorker>>>({ name: 'typescript-cloudflare.hash', modules: [import.meta.resolve('#/workspace')] });
+    const programs = yield* readPrograms(workspaceRoot, settings.compiler, settings, held, nested);
+    const linters = Array.filterMap([...programs], ([config, program]) => (Result.isSuccess(program) && Array.isReadonlyArrayNonEmpty(program.success.commands) ? Result.succeed(posix.dirname(config)) : Result.failVoid));
+    const oxlint = yield* Effect.transposeOption(Option.as(installed('oxlint', base), oxlinted(workspaceRoot, linters)));
+    const compile = inferProgram([settings.compiler, ...settings.patches], Option.isSome(installed('@nx/js', base)), exec);
+    const pack = inferTarball(manager, settings.outputPath, workspaceRoot, exec);
+    return yield* workspace.forEach(
+        nested,
+        Effect.fnUntraced(function* (file) {
+            const root = posix.dirname(file);
+            const project = yield* Match.value({ file, name: basename(file) }).pipe(
+                Match.when({ file: MANIFEST }, () => Effect.asSome(inferWorkspace(workspaceRoot, exec, manager, settings))),
+                Match.when({ name: CONFIG }, () => Effect.fromNullishOr(programs.get(file)).pipe(Effect.flatMap(Effect.fromResult), Effect.map(compile(root, Option.map(oxlint, Function.apply(root)))))),
+                Match.when({ name: MANIFEST }, () => pack(root)),
+                Match.orElse(() => Effect.transposeOption(Option.as(installed('cf', join(workspaceRoot, file)), Effect.map(configured.recall(file, readWorker(workspaceRoot, file)), flow(Struct.get('sources'), inferWorker(workspaceRoot, exec, file)))))),
+            );
+            return { projects: Record.getSomes<string, NonNullable<CreateNodesResult['projects']>[string]>({ [root]: project }) };
+        }),
+    );
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

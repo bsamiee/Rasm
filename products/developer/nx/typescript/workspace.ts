@@ -2,18 +2,15 @@ import { createRequire, findPackageJSON } from 'node:module';
 import { dirname, join, posix, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { loadConfig } from '@cloudflare/config';
-import { normalizePath, type PackageManager, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
+import { normalizePath, type PackageManager, type TargetConfiguration } from '@nx/devkit';
 import { getCatalogManager, getLockFileName } from '@nx/devkit/internal';
 import { within } from '@rasm/nx/files';
-import { type Anchor, caching, executors, type Pass, projected, templated, type Verbs } from '@rasm/nx/inference';
+import { caching } from '@rasm/nx/inference';
 import { line, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, Record, Schema, UndefinedOr } from 'effect';
-import collection from '#/executors.json' with { type: 'json' };
-import plugin from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const EXECUTORS = executors(plugin.name, collection.executors);
 const MANIFEST = 'package.json';
 const MANAGERS = {
     npm: { argv: ['npm', 'pack'], to: (at: string) => ['--pack-destination', at], lock: ['install', 'dedupe'], prune: ['cache', 'verify'] },
@@ -34,7 +31,7 @@ const Scanned = Schema.fromJsonString(Schema.Struct({ pattern: Schema.NullOr(Sch
 
 const installed = (name: string, base: string) => Option.fromUndefinedOr(UndefinedOr.liftThrowable(findPackageJSON)(name, base));
 
-const tarball = (manager: PackageManager, outputPath: string | undefined, released: readonly string[], anchor: Anchor) => {
+const inferTarball = (manager: PackageManager, outputPath: string | undefined, workspaceRoot: string, exec: string) => {
     const { argv, to } = MANAGERS[manager];
     const packing = {
         dependsOn: ['codegen--*', 'build--*'],
@@ -43,51 +40,43 @@ const tarball = (manager: PackageManager, outputPath: string | undefined, releas
             'default',
             '^{projectRoot}/package.json',
             ...Array.match(
-                (getCatalogManager(anchor.workspaceRoot)?.getCatalogDefinitionFilePaths() ?? []).filter((file) => file !== MANIFEST),
+                (getCatalogManager(workspaceRoot)?.getCatalogDefinitionFilePaths() ?? []).filter((file) => file !== MANIFEST),
                 { onEmpty: () => [{ json: posix.join('{workspaceRoot}', MANIFEST), fields: ['workspaces'] }], onNonEmpty: (files) => files.map((file) => posix.join('{workspaceRoot}', file)) },
             ),
             { dependentTasksOutputFiles: '**/*' },
         ],
     } satisfies TargetConfiguration;
     return Effect.fnUntraced(function* (root: string) {
-        const { version, private: unpublished, os } = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(join(anchor.workspaceRoot, root, MANIFEST))).pipe(Effect.flatMap(Schema.decodeEffect(Manifest)));
-        const verbs: Verbs = {
-            pack: {
-                [manager]: {
-                    executor: 'nx:run-commands',
-                    options: {
-                        commands: UndefinedOr.match(outputPath, {
-                            onUndefined: () => [line(argv)],
-                            onDefined: (folder) => [{ command: line(['node', '--eval', 'fs.mkdirSync(process.argv[1], { recursive: true })', posix.relative(root, folder)]), forwardAllArgs: false }, line([...argv, ...to(posix.relative(root, folder))])],
-                        }),
-                        cwd: root,
-                        parallel: false,
-                    },
-                    ...packing,
-                    inputs: [...packing.inputs, { externalDependencies: [] }],
-                    outputs: [templated(root)(posix.join(outputPath ?? root, '*.tgz'))],
-                    metadata: { description: `Packs the package into one tarball named for it with ${argv.join(' ')}`, help: { command: `${argv.join(' ')} --help`, example: { args: ['--json'] } } },
+        const { version, private: unpublished, os } = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, root, MANIFEST))).pipe(Effect.flatMap(Schema.decodeEffect(Manifest)));
+        const tags = os.filter((system) => !system.startsWith('!')).map((system) => `os:${system}`);
+        const published = !unpublished && Option.isSome(installed('publint', join(workspaceRoot, root, MANIFEST)));
+        const targets: Readonly<Record<string, TargetConfiguration>> = {
+            [`pack--${manager}`]: {
+                executor: 'nx:run-commands',
+                options: {
+                    commands: UndefinedOr.match(outputPath, {
+                        onUndefined: () => [line(argv)],
+                        onDefined: (folder) => [{ command: line(['node', '--eval', 'fs.mkdirSync(process.argv[1], { recursive: true })', posix.relative(root, folder)]), forwardAllArgs: false }, line([...argv, ...to(posix.relative(root, folder))])],
+                    }),
+                    cwd: root,
+                    parallel: false,
                 },
+                ...packing,
+                outputs: [posix.join('{workspaceRoot}', outputPath ?? root, '*.tgz')],
+                metadata: { description: `Packs the package into one tarball named for it with ${argv.join(' ')}`, help: { command: `${argv.join(' ')} --help`, example: { args: ['--json'] } } },
             },
-            ...(!unpublished &&
-                Option.isSome(installed('publint', join(anchor.workspaceRoot, root, MANIFEST))) && {
-                    check: {
-                        publint: {
-                            command: 'publint --strict',
-                            options: { cwd: root },
-                            ...packing,
-                            inputs: [...packing.inputs, { externalDependencies: ['publint'] }],
-                            metadata: { description: 'Lints the tarball the package manager packs for npm publish against its package.json with publint, warnings failing through --strict', help: { command: `${anchor.exec} publint run --help`, example: { args: ['--level', 'warning'] } } },
-                        },
-                    },
-                }),
-            attach: { gh: { dependsOn: [`pack--${manager}`] } },
+            ...(published && {
+                'check--publint': {
+                    command: 'publint --strict',
+                    options: { cwd: root },
+                    ...packing,
+                    inputs: [...packing.inputs, { externalDependencies: ['publint'] }],
+                    metadata: { description: 'Lints the tarball the package manager packs for npm publish against its package.json with publint, warnings failing through --strict', help: { command: `${exec} publint run --help`, example: { args: ['--level', 'warning'] } } },
+                },
+            }),
+            'attach--gh': { dependsOn: [`pack--${manager}`] },
         };
-        const systems = os.filter((system) => !system.startsWith('!')).map((system) => `os:${system}`);
-        return UndefinedOr.match(version, {
-            onUndefined: () => Option.map(Option.liftPredicate(systems, Array.isReadonlyArrayNonEmpty), (tags): ProjectConfiguration => ({ root, tags: [...tags] })),
-            onDefined: () => Option.some(projected(root, 'npm', verbs, anchor, { tags: [...released, ...systems] })),
-        });
+        return Option.liftPredicate({ tags, ...(version !== undefined && { release: {}, metadata: { technologies: ['npm'] }, targets }) }, () => version !== undefined || tags.length > 0);
     });
 };
 
@@ -100,9 +89,8 @@ const plugins = Effect.fnUntraced(function* (options: unknown, manifest: string)
     return (yield* pass.recall(manifest, read)).configs;
 });
 
-const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageManager, options: { readonly knipConfig?: string; readonly supported: Readonly<Record<string, unknown>> }) {
+const inferWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, exec: string, manager: PackageManager, options: { readonly knipConfig?: string; readonly supported: Readonly<Record<string, unknown>> }) {
     const { knipConfig, supported } = options;
-    const { workspaceRoot } = anchor;
     const base = join(workspaceRoot, MANIFEST);
     const { jscpd } = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(base)).pipe(Effect.flatMap(Schema.decodeEffect(Manifest)));
     const { lock, prune } = MANAGERS[manager];
@@ -122,78 +110,65 @@ const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageM
     const checks = Record.getSomes<string, TargetConfiguration>({
         jscpd: Option.zipWith(configured, current, (config, { pattern, ignore }) => ({
             command: 'jscpd .',
-            inputs: [posix.join('{workspaceRoot}', pattern ?? '**/*'), ...ignore.map((glob) => `!${posix.join('{workspaceRoot}', glob)}`), posix.join('{workspaceRoot}', config), { runtime: 'jscpd --version' }, { externalDependencies: [] }],
+            inputs: [posix.join('{workspaceRoot}', pattern ?? '**/*'), ...ignore.map((glob) => `!${posix.join('{workspaceRoot}', glob)}`), posix.join('{workspaceRoot}', config), { runtime: 'jscpd --version' }],
             metadata: { description: `Reports code duplicated across the workspace files ${config} selects with jscpd`, help: { command: 'jscpd --help', example: { args: ['--changed'] } } },
         })),
         knip: Option.map(plugged, (configs) => ({
             command: knip,
             inputs: [posix.join('{workspaceRoot}', '**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}'), ...configs, posix.join('{workspaceRoot}', getLockFileName(manager)), { externalDependencies: ['knip'] }],
-            metadata: { description: `Reports unused files, exports, and dependencies of every workspace package with ${knip}`, help: { command: `${anchor.exec} knip --help`, example: { args: ['--production'] } } },
+            metadata: { description: `Reports unused files, exports, and dependencies of every workspace package with ${knip}`, help: { command: `${exec} knip --help`, example: { args: ['--production'] } } },
         })),
     });
-    return projected(
-        '.',
-        manager,
-        {
-            upgrade: {
-                [manager]: {
-                    executor: EXECUTORS.upgrade,
-                    options: { supported, lock: lock.map((step) => [manager, step]) },
-                    inputs: [{ externalDependencies: [] }],
-                    metadata: { description: `Moves every exact version of the catalogs and package manifests to the newest dist-tag head published since, then installs and deduplicates the lockfile with ${manager}`, help: { command: `${anchor.exec} nx run --help`, example: { options: { dryRun: true } } } },
+    return {
+        metadata: { technologies: [manager] },
+        targets: {
+            [`upgrade--${manager}`]: {
+                options: { supported, lock: lock.map((step) => [manager, step]) },
+                metadata: { description: `Moves every exact version of the catalogs and package manifests to the newest dist-tag head published since, then installs and deduplicates the lockfile with ${manager}`, help: { command: `${exec} nx run --help`, example: { options: { dryRun: true } } } },
+            },
+            [`clean--${manager}`]: {
+                configurations: { cache: { commands: [[manager, ...prune]] } },
+                metadata: {
+                    description: `Under configuration cache, removes the packages of the store or cache of ${manager} that no file of a project links with ${manager} ${prune.join(' ')}, every package where installs clone files in place of linking them`,
+                    help: { command: `${manager} ${prune.join(' ')} --help`, example: { args: [] } },
                 },
             },
-            clean: {
-                [manager]: {
-                    configurations: { cache: { commands: [[manager, ...prune]] } },
-                    metadata: {
-                        description: `Under configuration cache, removes the packages of the store or cache of ${manager} that no file of a project links with ${manager} ${prune.join(' ')}, every package where installs clone files in place of linking them`,
-                        help: { command: `${manager} ${prune.join(' ')} --help`, example: { args: [] } },
-                    },
-                },
-            },
-            check: Record.map(checks, (target, tool): TargetConfiguration => ({ cache: true, ...target, metadata: { technologies: [tool], ...target.metadata } })),
+            ...Record.mapEntries(checks, (target, tool): [string, TargetConfiguration] => [`check--${tool}`, { cache: true, ...target, metadata: { technologies: [tool], ...target.metadata } }]),
         },
-        anchor,
-    );
+    };
 });
 
-const worker = Effect.fnUntraced(function* (anchor: Anchor, file: string, recall: Pass<{ readonly sources: readonly string[]; readonly installed: readonly string[] }>['recall']) {
+const readWorker = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
     const fs = yield* FileSystem.FileSystem;
-    const root = dirname(file);
-    const at = join(anchor.workspaceRoot, file);
+    const at = join(workspaceRoot, file);
     const unresolved = (cause: unknown) => new Cause.UnknownError(cause, `${file} resolves no @cloudflare/config through cf`);
-    const read = Effect.gen(function* () {
-        const configured = yield* Effect.try({ try: () => findPackageJSON('@cloudflare/config', pathToFileURL(createRequire(at).resolve('cf/package.json'))), catch: unresolved }).pipe(Effect.flatMap(Effect.fromNullishOr));
-        const { exports } = yield* fs.readFileString(configured).pipe(Effect.flatMap(Schema.decodeEffect(Exported)));
-        const cloudflare = yield* Effect.tryPromise({ try: (): Promise<{ readonly loadConfig: typeof loadConfig }> => import(pathToFileURL(join(dirname(configured), exports['.'].import)).href), catch: unresolved });
-        const { dependencies } = yield* Effect.tryPromise({ try: () => cloudflare.loadConfig(at), catch: (cause) => new Cause.UnknownError(cause, `${file} does not load as a Cloudflare config`) });
-        return { sources: Array.dedupe([file, ...[...dependencies].map((dependency) => normalizePath(relative(anchor.workspaceRoot, dependency)))]).filter(within), installed: [...Option.toArray(installed('cf', at)), configured] };
-    });
-    const { sources } = yield* recall(file, read);
-    const typed = Option.isSome(installed('@cloudflare/workers-types', at));
-    return projected(
-        root,
-        'cloudflare',
-        {
-            typegen: {
-                cf: {
-                    command: typed ? 'cf workers types --include-runtime=false' : 'cf workers types',
-                    options: { cwd: root },
-                    cache: true,
-                    inputs: [...Array.cartesianWith(['{workspaceRoot}'], sources, posix.join), { externalDependencies: ['cf'] }],
-                    outputs: ['{projectRoot}/.cloudflare/types'],
-                    metadata: {
-                        description: typed ? `Generates the Worker binding types from ${posix.basename(file)} with cf workers types, runtime types coming from @cloudflare/workers-types` : `Generates the Worker binding and runtime types from ${posix.basename(file)} with cf workers types`,
-                        help: { command: `${anchor.exec} cf workers types --help`, example: { args: ['--mode', 'production'] } },
-                    },
+    const configured = yield* Effect.try({ try: () => findPackageJSON('@cloudflare/config', pathToFileURL(createRequire(at).resolve('cf/package.json'))), catch: unresolved }).pipe(Effect.flatMap(Effect.fromNullishOr));
+    const { exports } = yield* fs.readFileString(configured).pipe(Effect.flatMap(Schema.decodeEffect(Exported)));
+    const cloudflare = yield* Effect.tryPromise({ try: (): Promise<{ readonly loadConfig: typeof loadConfig }> => import(pathToFileURL(join(dirname(configured), exports['.'].import)).href), catch: unresolved });
+    const { dependencies } = yield* Effect.tryPromise({ try: () => cloudflare.loadConfig(at), catch: (cause) => new Cause.UnknownError(cause, `${file} does not load as a Cloudflare config`) });
+    return { sources: Array.dedupe([file, ...[...dependencies].map((dependency) => normalizePath(relative(workspaceRoot, dependency)))]).filter(within), installed: [...Option.toArray(installed('cf', at)), configured] };
+});
+
+const inferWorker = (workspaceRoot: string, exec: string, file: string) => (sources: readonly string[]) => {
+    const typed = Option.isSome(installed('@cloudflare/workers-types', join(workspaceRoot, file)));
+    return {
+        metadata: { technologies: ['cloudflare'] },
+        targets: {
+            'typegen--cf': {
+                command: typed ? 'cf workers types --include-runtime=false' : 'cf workers types',
+                options: { cwd: posix.dirname(file) },
+                cache: true,
+                inputs: [...Array.cartesianWith(['{workspaceRoot}'], sources, posix.join), { externalDependencies: ['cf'] }],
+                outputs: ['{projectRoot}/.cloudflare/types'],
+                metadata: {
+                    description: typed ? `Generates the Worker binding types from ${posix.basename(file)} with cf workers types, runtime types coming from @cloudflare/workers-types` : `Generates the Worker binding and runtime types from ${posix.basename(file)} with cf workers types`,
+                    help: { command: `${exec} cf workers types --help`, example: { args: ['--mode', 'production'] } },
                 },
             },
         },
-        anchor,
-    );
-});
+    };
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { installed, MANIFEST, tarball, worker, workspace };
+export { inferTarball, inferWorker, inferWorkspace, installed, MANIFEST, readWorker };
