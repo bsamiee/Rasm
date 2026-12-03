@@ -306,8 +306,8 @@ public sealed class NullForgivingAnalyzer : DiagnosticAnalyzer {
             start.RegisterSyntaxNodeAction(static analysis => {
                 if (analysis.Node is not PostfixUnaryExpressionSyntax { Operand: var operand } forgiven) return;
                 ISymbol? target = forgiven.Parent switch {
-                    AssignmentExpressionSyntax { Left: var left } assignment when assignment.Right == forgiven =>
-                        analysis.SemanticModel.GetSymbolInfo(left, analysis.CancellationToken).Symbol is IParameterSymbol { RefKind: RefKind.Out } parameter ? parameter.ContainingSymbol : null,
+                    AssignmentExpressionSyntax { Left: var left } assignment when assignment.Right == forgiven
+                        && analysis.SemanticModel.GetSymbolInfo(left, analysis.CancellationToken).Symbol is IParameterSymbol { RefKind: RefKind.Out, ContainingSymbol: var owner } => owner,
                     ReturnStatementSyntax or ArrowExpressionClauseSyntax => analysis.SemanticModel.GetEnclosingSymbol(forgiven.SpanStart, analysis.CancellationToken),
                     _ => null,
                 };

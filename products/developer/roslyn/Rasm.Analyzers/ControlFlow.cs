@@ -297,7 +297,7 @@ internal sealed class ControlFlow {
                 BasicBlock block = Graph.Blocks[ordinal];
                 bool Closed(ControlFlowBranch branch) =>
                     block is { ConditionKind: not ControlFlowConditionKind.None, BranchValue: { } condition }
-                    && StatesByBlock[ordinal].All(state => guards(new Value(condition, (this, state)), branch.IsConditionalSuccessor == block.ConditionKind is ControlFlowConditionKind.WhenTrue));
+                    && StatesByBlock[ordinal].All(state => guards(new Value(condition, (this, state)), branch.IsConditionalSuccessor == (block.ConditionKind is ControlFlowConditionKind.WhenTrue)));
                 return (new[] { block.FallThroughSuccessor, block.ConditionalSuccessor }.OfType<ControlFlowBranch>()
                         .Where(branch => !Closed(branch)).Select(static branch => branch.Destination).OfType<BasicBlock>().Select(static destination => destination.Ordinal)
                         .Concat(from region in Trace<ControlFlowRegion, ControlFlowRegion>([block.EnclosingRegion], static region => (region.EnclosingRegion is { } outer ? [outer] : [], [region]), depthFirst: false, token)

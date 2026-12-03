@@ -156,11 +156,13 @@ public sealed class MacGuardAnalyzer : DiagnosticAnalyzer {
                 (Same(mark.AttributeClass, supported) || Same(mark.AttributeClass, unsupported))
                 && mark.ConstructorArguments is { Length: 1 } arguments && arguments[0].Value is string platform && platform.StartsWith("macos", StringComparison.OrdinalIgnoreCase) == Same(mark.AttributeClass, unsupported);
             bool Excludes(ControlFlow.Value condition, bool holds, CancellationToken token) =>
-                ControlFlow.Trace<(ControlFlow.Value Test, bool Holds), bool>([(condition, holds)], current =>
-                    current.Test.Operation is IUnaryOperation { OperatorKind: UnaryOperatorKind.Not } negated ? ([(current.Test.With(negated.Operand), !current.Holds)], [])
-                    : Target(current.Test.Operation) is { } test ? ([], [Among(test, current.Holds ? others : mac)])
-                    : flow.Sources(current.Test, token) is var sources && sources.All(static source => source.HasValue) ? (sources.Select(source => (source.Value, current.Holds)), [])
-                    : ([], [false]), depthFirst: false, token).All(static excluded => excluded);
+                ControlFlow.Trace<(ControlFlow.Value Test, bool Holds), bool>([(condition, holds)], current => (current.Test.Operation, Target(current.Test.Operation), current.Holds) switch {
+                    (IUnaryOperation { OperatorKind: UnaryOperatorKind.Not } negated, _, _) => ([(current.Test.With(negated.Operand), !current.Holds)], []),
+                    (_, { } test, true) => ([], [Among(test, others)]),
+                    (_, { } test, false) => ([], [Among(test, mac)]),
+                    _ when flow.Sources(current.Test, token) is var sources && sources.All(static source => source.HasValue) => (sources.Select(source => (source.Value, current.Holds)), []),
+                    _ => ([], [false]),
+                }, depthFirst: false, token).All(static excluded => excluded);
             Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference, OperationKind.SimpleAssignment], (operation, analysis) =>
                 (operation is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var written }, Value.ConstantValue: { HasValue: true, Value: false } } ? written : Target(operation)) is { } member
                 && broken.FirstOrDefault(row => Same(member, row.Member)) is { Member: not null } row
