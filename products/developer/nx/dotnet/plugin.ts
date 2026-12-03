@@ -2,16 +2,16 @@ import { hash } from 'node:crypto';
 import { basename, dirname, extname, format, join, parse, posix, relative, resolve } from 'node:path';
 import { env, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { type CreateNodesResultArray, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type ProjectGraphExternalNode, type RawProjectGraphDependency, readJsonFile } from '@nx/devkit';
-import { globWithWorkspaceContext, isCI, type PackageJson } from '@nx/devkit/internal';
+import { type CreateNodesResultArray, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type ProjectGraphExternalNode, type RawProjectGraphDependency, readJsonFile, type TargetConfiguration } from '@nx/devkit';
+import { globWithWorkspaceContext, isCI, type PackageJson, quoteShellArg } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
 import { spawn } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Duration, Effect, Equal, FileSystem, Function, Graph, Option, Record, Schema, Stream, String, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Duration, Effect, Equal, FileSystem, Function, Graph, Option, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { isContainedRelativePath } from 'nx/src/utils/path';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import which from 'which';
-import { Node, targets } from '#/targets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -24,6 +24,39 @@ const SOURCE = format({ dir: dirname(dirname(ANALYZER)), name: parse(ANALYZER).n
 const SUMS = format({ dir: dirname(ANALYZER), name: parse(ANALYZER).name, ext: '.sha256' });
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+const Mode = Schema.Struct({ configuration: Schema.String, outputs: Schema.Array(Schema.String), published: Schema.Array(Schema.String), documents: Schema.Array(Schema.String), packed: Schema.String });
+class Node extends Schema.Opaque<Node>()(
+    Schema.Struct({
+        file: Schema.String,
+        name: Schema.String,
+        language: Schema.String,
+        platform: Schema.String,
+        frameworks: Schema.Array(Schema.String),
+        test: Schema.Boolean,
+        packable: Schema.Boolean,
+        publishable: Schema.Boolean,
+        pushed: Schema.Boolean,
+        versioned: Schema.Boolean,
+        evaluated: Mode,
+        declared: Schema.Array(Mode),
+        references: Schema.Array(Schema.Struct({ root: Schema.String, declared: Schema.String, linked: Schema.Boolean })),
+        inputs: Schema.Array(Schema.String),
+        loaded: Schema.Array(Schema.String),
+        bases: Schema.Array(Schema.String),
+        packages: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, hash: Schema.String, direct: Schema.Boolean, dependencies: Schema.Array(Schema.String) })),
+        locks: Schema.Array(Schema.String),
+        restored: Schema.Array(Schema.String),
+        results: Schema.Array(Schema.String),
+        platforms: Schema.Array(Schema.String),
+        implicit: Schema.Array(Schema.String),
+        tags: Schema.Array(Schema.String),
+        environment: Schema.Array(Schema.String),
+        runtime: Schema.Array(Schema.String),
+        external: Schema.Array(Schema.String),
+        releases: Schema.NullOr(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })),
+    }),
+) {}
 
 const Report = Schema.fromJsonString(
     Schema.Struct({
@@ -105,6 +138,96 @@ const findDependencies = (nodes: readonly Node[], projects: Readonly<Record<stri
         ];
     });
 
+const metadata = (verb: string, description: string) => ({ description, help: { command: `dotnet ${verb} --help`, example: { args: ['--verbosity', 'detailed'] } } });
+
+const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option<string>): Record<string, TargetConfiguration> => {
+    const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
+    const root = dirname(node.file);
+    const project = posix.join('{projectRoot}', basename(node.file));
+    const verb = node.publishable ? 'publish' : 'build';
+    const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [
+        ...rows,
+        ...node.bases.filter((base) => root !== '.' && ancestorDirectories(base).includes(root)).map((base) => `!${posix.join('{projectRoot}', posix.relative(root, base), '**')}`),
+        { runtime: 'dotnet --version' },
+        ...node.environment.map((name) => ({ env: name })),
+        ...node.runtime.map((runtime) => ({ runtime })),
+        ...files.map((input) => posix.join('{workspaceRoot}', input)),
+        ...Option.toArray(paths).map((at) => ({ runtime: `git hash-object --no-filters --stdin-paths < ${quoteShellArg(at)}` })),
+    ];
+    const configure = (options: (mode: Node['evaluated']) => object) => ({ options: options(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), options(mode)] as const) });
+    const compile = (sources: string, run: (mode: Node['evaluated']) => object) => ({ executor: 'build', ...configure((mode) => ({ project, ...run(mode) })), cache: true, inputs: readInputs(inputs, sources, '^default', 'platform') });
+    const restyle = (...commands: readonly (readonly string[])[]) => ({ executor: 'format', options: { project, commands, ...(node.frameworks.length > 1 && { frameworks: node.frameworks }) }, dependsOn: ['build--dotnet'], inputs: readInputs(inputs, 'default', '^default') });
+    return {
+        'build--dotnet': {
+            ...compile('default', ({ configuration, outputs, published, documents }) => {
+                const modes = closure.map((each) => ({ ...each, configuration: (each.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? each.evaluated).configuration }));
+                return {
+                    command: [verb, '--configuration', configuration],
+                    outputs: [...outputs, ...published, ...documents],
+                    solution: modes.every((mode) => mode.configuration === configuration) ? {} : Record.fromIterableWith(modes, (mode) => [mode.file, `${mode.configuration}|${mode.platform}`] as const),
+                };
+            }),
+            dependsOn: ['^build--dotnet', ...(node.implicit.length > 0 ? [{ projects: [...node.implicit], target: 'build--*' }] : [])],
+            metadata: metadata(verb, `${node.publishable ? 'Builds and publishes' : 'Builds'} ${node.name} and its references in one MSBuild run with dotnet ${verb}, in configuration ${node.evaluated.configuration} unless the run names another the project declares`),
+        },
+        'check--dotnet-build': {
+            executor: 'nx:noop',
+            dependsOn: ['build--dotnet'],
+            inputs: readInputs(inputs, 'default', '^default', 'platform'),
+            metadata: metadata('build', `Checks ${node.name} through the compile of build--dotnet, which fails on each compiler error, every warning included under TreatWarningsAsErrors`),
+        },
+        'check--dotnet-format': {
+            ...restyle(['format', 'style', '--verify-no-changes']),
+            cache: true,
+            metadata: metadata('format', `Fails on each IDE code style finding of warning severity or higher in ${node.name}, those no code fix resolves included, with dotnet format style --verify-no-changes run once per target framework, as no build runs IDE rules`),
+        },
+        'fix--dotnet-format': {
+            ...restyle(['format', 'style'], ['format', 'analyzers']),
+            parallelism: false,
+            metadata: metadata('format', `Applies the code style and analyzer fixes of ${node.name} with dotnet format style and analyzers, one task at a time, as concurrent runs editing a source file two projects compile keep the edits of one run alone`),
+        },
+        ...(node.test && {
+            'test--dotnet': {
+                executor: 'nx:run-commands',
+                ...configure(({ configuration }) => ({
+                    parallel: false,
+                    cwd: '{projectRoot}',
+                    commands: [
+                        { command: ['dotnet', 'restore', '--no-dependencies', `-p:Configuration=${configuration}`], forwardAllArgs: false },
+                        ...node.results.map((at) => ({ command: ['node', '--eval', "fs.globSync('**/*.trx', { cwd: process.argv[1] }).forEach((at) => fs.rmSync(path.join(process.argv[1], at)))", posix.relative(root, at)], forwardAllArgs: false })),
+                        ['dotnet', 'test', '--no-build', '--configuration', configuration],
+                    ],
+                })),
+                dependsOn: ['build--dotnet'],
+                cache: true,
+                inputs: readInputs(node.loaded, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, 'platform'),
+                outputs: [...node.results.map((at) => posix.join('{workspaceRoot}', at)), posix.join('{projectRoot}', '{options.results-directory}')],
+                metadata: metadata(
+                    'test',
+                    `Tests the build build--dotnet wrote for ${node.name} with dotnet test --no-build, after a locked restore of the project alone that fetches only packages the machine lacks and writes no lock file and after removing the TRX reports of the last run, which the test platform warns on overwriting, keeping its dumps, crash reports, and logs, cached under the binaries the builds wrote and the files loading the project reads, as sources and compiler settings reach the tests through those binaries alone`,
+                ),
+            },
+        }),
+        ...(node.packable && {
+            'pack--dotnet': {
+                ...compile('{projectRoot}/**/*', ({ configuration, packed }) => ({ command: ['pack', '--no-build', '-restore', '--configuration', configuration], outputs: [posix.join(packed, '*.nupkg')] })),
+                dependsOn: ['build--dotnet'],
+                metadata: metadata('pack', `Packs the build build--dotnet wrote for ${node.name} into its PackageOutputPath with dotnet pack --no-build, which compiles nothing`),
+            },
+            ...(node.pushed && {
+                'nx-release-publish': {
+                    options: { publish: ['dotnet', 'nuget', 'push', '--skip-duplicate'], credential: 'NUGET_API_KEY', flag: '--api-key' },
+                    dependsOn: ['pack--dotnet'],
+                    metadata: {
+                        description: `Pushes the package pack--dotnet wrote for ${node.name} to the default push source NuGet resolves under the key NUGET_API_KEY holds with dotnet nuget push --skip-duplicate, and names NUGET_API_KEY and pushes nothing where it is unset`,
+                        help: { command: 'dotnet nuget push --help', example: { options: { dryRun: true } } },
+                    },
+                },
+            }),
+        }),
+    };
+};
+
 const locateStdinPaths = (workspaceRoot: string, { file }: Node) => join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'dotnet-external', `${hashArray([file])}.txt`);
 
 const defineProjects = (nodes: readonly Node[], workspaceRoot: string) => {
@@ -124,7 +247,7 @@ const defineProjects = (nodes: readonly Node[], workspaceRoot: string) => {
         const project = {
             name: node.name,
             metadata: { technologies: ['dotnet', node.language] },
-            targets: targets({ ...node, inputs: Array.dedupe(closure.flatMap(({ inputs }) => inputs)) }, closure, paths),
+            targets: inferTargets(node, closure, paths),
             ...(node.versioned && { release: { version: { versionActionsOptions: { manifest: basename(node.file), releases: reach(unreleased, index).flatMap(({ releases }) => Array.fromNullishOr(releases)) } } } }),
             ...(node.tags.length > 0 && { tags: [...node.tags] }),
         };

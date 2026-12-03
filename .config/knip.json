@@ -6,8 +6,7 @@
     "ignoreDependencies": ["@effect/language-service", "adobe", "claude-code", "indesign-uxp-types"],
     "ignoreExportsUsedInFile": true,
     "ignoreIssues": {
-        "package.json": ["dependencies", "devDependencies", "optionalPeerDependencies"],
-        "products/developer/nx/apple/targets.ts": ["unresolved"]
+        "package.json": ["dependencies", "devDependencies", "optionalPeerDependencies"]
     },
     "wrangler": {
         "entry": ["cloudflare.config.ts"]

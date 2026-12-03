@@ -15,7 +15,6 @@ import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import generated from '#/generators.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 import type { swiftPackages } from '#/swift-package';
-import { INPUTS, workspacePath } from '#/targets';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -159,7 +158,13 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
     const results = (count: number) => (outputPath === undefined ? {} : { outputs: Array.makeBy(count, (index) => `{options.results.${index}}`) });
     const paths = [...container.inputs, lock, ...Array.fromNullishOr(seed), ...(workspace ? [join(built, 'contents.xcworkspacedata')] : [])];
     const buildFiles = container.buildFiles.filter(isContainedRelativePath).flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]);
-    const read = ['{projectRoot}/**/*', ...paths.filter(isContainedRelativePath).map(workspacePath), ...packages.flatMap(Struct.get('read')), ...buildFiles.flatMap((output) => [join('{workspaceRoot}', output), { dependentTasksOutputFiles: output }]), { runtime: 'xcodebuild -version' }, ...INPUTS];
+    const read = [
+        '{projectRoot}/**/*',
+        ...paths.filter(isContainedRelativePath).map((at) => join('{workspaceRoot}', escapeGlob(at))),
+        ...packages.flatMap(Struct.get('read')),
+        ...buildFiles.flatMap((output) => [join('{workspaceRoot}', output), { dependentTasksOutputFiles: output }]),
+        { runtime: 'xcodebuild -version' },
+    ];
     const ran = { executor: 'run', cache: true, parallelism: false, inputs: read, ...(schemes.some((scheme) => scheme.containers.every(isPackage)) && { syncGenerators: Struct.keys(generated.generators).map((generator) => `${plugin.name}:${generator}`) }) };
     const targets: Record<string, TargetConfiguration> = {
         ...(schemes.length > 0 && {

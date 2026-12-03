@@ -6,7 +6,6 @@ import { spawn } from '@rasm/nx/runtime';
 import { Array, Config, Effect, FileSystem, Glob, Graph, Option, Result, Schema, SemVer } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import which from 'which';
-import { INPUTS, workspacePath } from '#/targets';
 import type { Container } from '#/xcode-project';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -29,6 +28,8 @@ const SwiftPackage = Schema.Struct({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const workspacePath = (at: string) => join('{workspaceRoot}', escapeGlob(at));
 
 const describe = (file: string, { described, dumped, ...bins }: typeof SwiftPackage.Type, published: readonly string[], bundled: readonly string[], builder: Container | undefined) => {
     const folder = dirname(file);
@@ -89,22 +90,20 @@ const relate = (workspaceRoot: string, packages: readonly ReturnType<typeof desc
 };
 
 const packageParts = ({ file, folder, name, root, title, built, products, published, targets, requirements, ...bins }: ReturnType<typeof describe>, read: readonly string[], outputPath: string | undefined) => {
-    const inputs = [...read, join(workspacePath(folder), 'Package.resolved'), ...INPUTS];
+    const inputs = [...read, join(workspacePath(folder), 'Package.resolved')];
     const whole = Array.isReadonlyArrayNonEmpty(products) && products.every(({ type }) => 'executable' in type) && targets.every(({ resources = [] }) => resources.length === 0);
     const listOutputs = (bin: string) => (whole ? products.map((product) => workspacePath(join(bin, product.name))) : []);
     const suite = targets.find(({ type }) => type === 'test');
     const pinned = ['--package-path', folder, '--force-resolved-versions', '--disable-index-store'];
     const build = ['swift', 'build', ...pinned];
     const release = [...build, '--configuration', 'release'];
-    const released = listOutputs(bins.release);
     const work: Record<string, TargetConfiguration> = {
         'build--swift-build': {
             executor: 'run',
             cache: true,
             inputs,
             options: { runs: [build], outputs: listOutputs(bins.debug) },
-            outputs: released.map((_, index) => `{options.outputs.${index}}`),
-            configurations: { release: { runs: [release], outputs: released } },
+            configurations: { release: { runs: [release], outputs: listOutputs(bins.release) } },
             ...(products.some((product) => published.some((entry) => Glob.match(Glob.make(entry), relative(folder, join(bins.release, product.name))))) && { defaultConfiguration: 'release' }),
             metadata: {
                 description: `Builds ${title} with swift build, in release under the release configuration, restoring its products from the cache where they are executables alone`,

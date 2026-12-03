@@ -1,11 +1,43 @@
 import { posix } from 'node:path';
 import { env } from 'node:process';
 import { hashObject } from '@nx/devkit/internal';
-import { infer } from '@rasm/nx/inference';
-import { Array, Effect, Order, Record, String, Struct } from 'effect';
+import { infer, type Workspace } from '@rasm/nx/inference';
+import { Array, Effect, Order, Record, Result, Schema, String, Struct } from 'effect';
 import { matchOutputPaths } from 'nx/src/native';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
-import { read } from '#/config';
+import plugin from '#/package.json' with { type: 'json' };
+import type { evaluate } from '#/worker';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const NX_RUN = /^(?:(?:npx|yarn|bunx?|bun x|pnpm(?: exec)?|pnpx) )?nx (?:run (?<project>[^\s:]+):(?<target>[^\s:]+)|(?<target>\S+) (?<project>[^\s:]+))$/u;
+const NX_COMMAND = /(?:^|\s)nx(?:@\S+)?\s/u;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Target = Schema.Struct({ project: Schema.String, target: Schema.String });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const read = Effect.fnUntraced(function* ({ options: { outputPath }, load, relativize, findPackages }: Workspace, file: string) {
+    const { environment, scripts, routes, reported, commands, suites, loaded } = yield* load<typeof evaluate>(file, { outputPath });
+    const { packages, installed } = findPackages(file, ['@playwright/test'], loaded);
+    const [tasks, unparsed] = Array.partition(commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(NX_RUN.exec(command)?.groups), () => command));
+    return {
+        packages,
+        installed,
+        environment,
+        loaded: [...loaded, ...scripts.map(relativize)],
+        scanned: Array.dedupe(suites.map(({ testDir }) => posix.join(relativize(testDir), '**/*'))).filter(isContainedRelativePath),
+        servers: Array.dedupe(tasks),
+        reported: Array.dedupe(reported.map(relativize)),
+        suites: suites.map((suite) => ({ ...Struct.omit(suite, ['testDir']), outputDir: relativize(suite.outputDir) })),
+        routes,
+        warnings: unparsed.filter((command) => NX_COMMAND.test(command)).map((command) => `${plugin.name} reads no Nx task from webServer command "${command}" in ${file}, so test--playwright waits on no server task`),
+        sources: loaded,
+    };
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

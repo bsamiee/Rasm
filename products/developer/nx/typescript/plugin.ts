@@ -367,7 +367,6 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                             metadata: { description: 'Lints the tarball the package manager packs for npm publish against its package.json with publint, warnings failing through --strict', help: { command: `${exec} publint run --help`, example: { args: ['--level', 'warning'] } } },
                         },
                     }),
-                'attach--gh': { dependsOn: [`pack--${manager}`] },
             };
             const tags = (manifest.os ?? []).filter((system) => !system.startsWith('!')).map((system) => `os:${system}`);
             return [file, { projects: { [root]: { tags, ...(manifest.version !== undefined && { release: {}, metadata: { technologies: ['npm'] }, targets }) } } }] as const;

@@ -36,17 +36,13 @@ const pruneExclusions = (inputs: NonNullable<TargetConfiguration['inputs']>) => 
 const assemble = ([root, group]: readonly [string, Array.NonEmptyReadonlyArray<ReturnType<typeof xcodePart>>]): CreateNodesResultArray[number] => {
     const [{ name, file }] = group;
     const [manifest] = group.flatMap((part) => Array.fromNullishOr(part.manifest));
-    const stated = group.flatMap((part) => {
-        const attach = { dependsOn: ['pack--ditto'], inputs: [{ dependentTasksOutputFiles: '**/*.{dmg,zip}' }] };
-        const targets: Record<string, TargetConfiguration> = part.manifest === undefined ? part.targets : { ...part.targets, 'attach--gh': attach };
-        return Record.collect(targets, (target, row) => ({ target, row: mergeTargetConfigurations(row, { metadata: { technologies: [part.technology] } }) }));
-    });
+    const stated = group.flatMap(({ technology, targets }) => Record.collect(targets, (target, row) => ({ target, row: mergeTargetConfigurations(row, { metadata: { technologies: [technology] } }) })));
     const targets = Record.map(Array.groupBy(stated, Struct.get('target')), (rows) => {
         const { inputs, ...merged } = rows.reduce<TargetConfiguration>((held, { row }) => mergeTargetConfigurations(row, held, undefined, undefined, undefined, false), {});
-        return inputs === undefined ? merged : { ...merged, inputs: pruneExclusions(inputs) };
+        return inputs === undefined ? merged : { ...merged, inputs: [...pruneExclusions(inputs), { runtime: 'swift -print-target-info | plutil -extract compilerVersion raw - && xcrun --show-sdk-build-version' }, 'platform'] };
     });
     const release = manifest === undefined ? {} : { release: { version: { versionActionsOptions: { manifest } } } };
-    return [file, { projects: { [root]: { name, metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))) }, tags: [`os:${platform}`], ...release, targets } } }];
+    return [file, { projects: { [root]: { name, metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))) }, tags: [`os:${platform}`], ...release, targets: { ...targets, ...(manifest !== undefined && { 'attach--gh': { inputs: [{ dependentTasksOutputFiles: '**/*.{dmg,zip}' }] } }) } } } }];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

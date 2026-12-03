@@ -6,10 +6,6 @@ import { Array, Cause, Effect, FileSystem, Function, Option, Predicate, Record, 
 import { Ini, Toml } from 'effect/encoding';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Workspace = Effect.Success<ReturnType<typeof readWorkspace>>;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'pyproject.toml';
@@ -136,4 +132,4 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, lock: 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { MANIFEST, PYTEST, readWorkspace, type Workspace };
+export { MANIFEST, PYTEST, readWorkspace };

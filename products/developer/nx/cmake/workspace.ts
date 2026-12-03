@@ -10,10 +10,6 @@ import { isContainedRelativePath } from 'nx/src/utils/path';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { BacktraceGraph, decode, readReply } from '#/file-api';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Entry = Effect.Success<ReturnType<typeof evaluate>>;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'CMakeLists.txt';
@@ -212,4 +208,4 @@ const evaluate = Effect.fnUntraced(function* (workspaceRoot: string, file: strin
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Entry, evaluate, findVersion, MANIFEST };
+export { evaluate, findVersion, MANIFEST };

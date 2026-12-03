@@ -249,7 +249,12 @@ const quoteCommands = Struct.evolve({ command: quoteCommand, commands: Array.map
 
 const completeProject =
     ({ exec, nxJsonConfiguration }: Workspace, findModules: ReturnType<typeof findExecutorModules>, { name: owner, exports }: PackageJson, executors: Readonly<Record<string, { readonly executor: string; readonly description: string }>>) =>
-    ({ targets: inferred = {}, release, ...project }: NonNullable<CreateNodesResult['projects']>[string]) => {
+    ({ targets: declared = {}, release, ...project }: NonNullable<CreateNodesResult['projects']>[string]) => {
+        const attached: typeof declared = release !== undefined && Record.keys(declared).some((name) => name.startsWith('pack--')) ? { 'attach--gh': { dependsOn: ['pack--*'], ...declared['attach--gh'] } } : {};
+        const inferred = Record.map({ ...declared, ...attached }, (target): TargetConfiguration => {
+            const listed = [target.options, ...Record.values<string, unknown>(target.configurations ?? {})].flatMap((held: unknown) => (Predicate.hasProperty(held, 'outputs') && Array.isArray(held.outputs) ? held.outputs.map((_, index) => `{options.outputs.${index}}`) : []));
+            return { ...(listed.length > 0 && { outputs: Array.dedupe(listed) }), ...target };
+        });
         const writers = Record.keys(Record.filter(inferred, ({ outputs = [] }, name) => name.includes('--') && outputs.length > 0));
         const tools = Array.dedupe(writers.map((target) => target.slice(target.indexOf('--') + '--'.length)));
         const [technology = tools[0]] = project.metadata?.technologies ?? [];

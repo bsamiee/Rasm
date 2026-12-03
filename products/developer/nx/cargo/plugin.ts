@@ -95,7 +95,6 @@ const crateProject = (workspace: CargoWorkspace, { name, root, version, publish,
                 { ...selected, commands: [{ args: ['build', ...COMPILER_FLAGS] }], outputs: outputs('debug') },
                 {
                     ...(workspace.artifacts.length > 0 && { cache: true }),
-                    outputs: outputs('debug').map((_, index) => `{options.outputs.${index}}`),
                     configurations: Record.fromIterableWith(['release', ...profiles], (profile) => [profile, { commands: [{ args: ['build', ...COMPILER_FLAGS, '--profile', profile] }], outputs: outputs(profile) }]),
                 },
             ),
@@ -150,7 +149,6 @@ const crateProject = (workspace: CargoWorkspace, { name, root, version, publish,
                 { cwd, packages: { ...packages, [name]: root }, process: name, commands: [{ args: ['package', '--no-verify', '--locked'] }] },
                 { cache: true, outputs: packed },
             ),
-            'attach--gh': { dependsOn: ['pack--cargo'] },
         }),
         ...(versioned &&
             publish?.length !== 0 && {
