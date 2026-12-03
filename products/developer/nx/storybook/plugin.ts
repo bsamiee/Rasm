@@ -49,7 +49,7 @@ const targets = (root: string, { packages, linked, globs, sources }: Resolved, c
                 continuous: true,
                 readyWhen: { signal: true },
                 inputs,
-                options: { staticFilePath: written },
+                options: { staticFilePath: written, watch: false },
                 metadata: { description: `Serves the static Storybook build--storybook writes with ${web.name}:file-server`, help: { command: `${exec} nx run --help`, example: { options: { port: 4400 } } } },
             },
         },
