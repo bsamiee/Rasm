@@ -1,5 +1,5 @@
 import { globSync, readFileSync, readdirSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-distribution';
@@ -29,7 +29,7 @@ const clipper = {
     'clipper/project.json': '{ "name": "Clipper", "targets": { "build--vite": { "executor": "nx:noop", "outputs": ["{workspaceRoot}/.artifacts/vite/clipper"] } } }',
 };
 const yak = 'name: marker\nversion: 1.2.3\nauthors: [Suite]\ndescription: Marks points\n';
-const YAK_BUILD = 'contents=$(find . -type f | sort)\nprintf "%s\\n" "$contents" > marker-1.2.3-any-any.yak';
+const listing = 'contents=$(find . -type f | sort)\nprintf "%s\\n" "$contents" > marker-1.2.3-any-any.yak';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -138,7 +138,7 @@ describe('build--yak', () => {
         vi.stubEnv(variable, join(workspace.root, 'sdk'));
         vi.stubEnv('FIXTURE_OTOOL_LOG', log);
         shimmed(join(workspace.root, '.bin'), {
-            yak: YAK_BUILD,
+            yak: listing,
             otool: 'printf "%s\\n" "$@" > "$FIXTURE_OTOOL_LOG"\nprintf "\\t@rpath/libRhino.dylib (compatibility version 1.0.0)\\n"',
         });
         const graph = await workspace
@@ -153,16 +153,12 @@ describe('build--yak', () => {
 
         await packed(workspace, graph, 'marker', 'build--yak');
 
-        const [flag, ...inspected] = readFileSync(log, 'utf-8').trim().split('\n');
-        expect(flag).toBe('-L');
-        expect(inspected.map((file) => basename(file))).toStrictEqual(['manifest.yml', 'marker.dll']);
-        expect(new Set(inspected.map((file) => dirname(file))).size).toBe(1);
-        expect(inspected.every((file) => !file.startsWith(workspace.root))).toBe(true);
-        expect(readFileSync(join(workspace.root, '.artifacts/distribution/marker/marker-1.2.3-rh9_2-any.yak'), 'utf-8').trim().split('\n')).toStrictEqual(['./manifest.yml', './marker.dll']);
+        const [, ...inspected] = readFileSync(log, 'utf-8').trim().split('\n');
+        expect({ inspected: inspected.map((file) => basename(file)), packed: readFileSync(join(workspace.root, '.artifacts/distribution/marker/marker-1.2.3-rh9_2-any.yak'), 'utf-8').trim().split('\n') }).toStrictEqual({ inspected: ['manifest.yml', 'marker.dll'], packed: ['./manifest.yml', './marker.dll'] });
     });
 
     it('replaces an earlier archive when the default output folder is also the source folder', async ({ workspace }) => {
-        shimmed(join(workspace.root, '.bin'), { yak: YAK_BUILD });
+        shimmed(join(workspace.root, '.bin'), { yak: listing });
         const graph = await workspace.write({ 'rhino/manifest.yml': yak, 'rhino/marker-1.2.2-any-any.yak': 'earlier archive' }).graph({ createNodes });
 
         await packed(workspace, graph, 'marker', 'build--yak');

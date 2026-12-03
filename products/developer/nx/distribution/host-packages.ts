@@ -351,17 +351,16 @@ const HOSTS: readonly Host[] = [
             executor: 'package',
             command: 'yak build',
             help: 'yak build --help',
-            pack: Effect.fnUntraced(function* (found, file, words) {
+            pack: Effect.fnUntraced(function* ({ at, os, names, sdks }, file, words) {
                 const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
                 const stage = yield* fs.makeTempDirectoryScoped();
                 const flags = pipe(
-                    Option.liftPredicate(found.os, Predicate.isTupleOf(1)),
+                    Option.liftPredicate(os, Predicate.isTupleOf(1)),
                     Option.flatMap(([system]) => Record.get(YAK, system)),
                     Option.toArray,
                     Array.flatMap((named) => ['--platform', named]),
                 );
-                const files = yield* copied(found, stage);
-                const wanted = yield* required(found.sdks, files);
+                const wanted = yield* required(sdks, yield* copied({ at, names }, stage));
                 yield* spawned(['yak', 'build', ...flags, ...words], { cwd: stage });
                 yield* Effect.forEach(
                     (yield* fs.readDirectory(stage)).filter((name) => path.extname(name) === '.yak'),
