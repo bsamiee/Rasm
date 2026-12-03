@@ -15,10 +15,6 @@
         "executors/*/schema.json"
     ],
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts",
-        "#/*.json": "./*.json"
-    },
     "exports": {
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
@@ -26,10 +22,6 @@
         "./package.json": "./package.json"
     },
     "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js",
-            "#/*.json": "./*.json"
-        },
         "exports": {
             ".": "./dist/plugin.js",
             "./executors.json": "./executors.json",
