@@ -79,7 +79,6 @@ typedef enum RasmRhinoRenderingInfo {
     RasmRhinoRenderingInfoDithering,
     RasmRhinoRenderingInfoCustomReflectiveEnvironment,
     RasmRhinoRenderingInfoRhinoSettings,
-    RasmRhinoRenderingInfoRenderChannels,
     RasmRhinoRenderingInfoBackgroundEnvironment,
     RasmRhinoRenderingInfoCustomSkylightEnvironment,
     RasmRhinoRenderingInfoGammaLinearWorkflow,

@@ -68,7 +68,6 @@ constexpr auto rendering_infos = Correspondence{
     Row{.encoded = RasmRhinoRenderingInfoDithering, .decoded = CRhRdkEventWatcher::ri_dithering},
     Row{.encoded = RasmRhinoRenderingInfoCustomReflectiveEnvironment, .decoded = CRhRdkEventWatcher::ri_custom_reflective_env},
     Row{.encoded = RasmRhinoRenderingInfoRhinoSettings, .decoded = CRhRdkEventWatcher::ri_rhino_settings},
-    Row{.encoded = RasmRhinoRenderingInfoRenderChannels, .decoded = CRhRdkEventWatcher::ri_render_channels},
     Row{.encoded = RasmRhinoRenderingInfoBackgroundEnvironment, .decoded = CRhRdkEventWatcher::ri_background_env},
     Row{.encoded = RasmRhinoRenderingInfoCustomSkylightEnvironment, .decoded = CRhRdkEventWatcher::ri_custom_skylight_env},
     Row{.encoded = RasmRhinoRenderingInfoGammaLinearWorkflow, .decoded = CRhRdkEventWatcher::ri_gamma_linear_workflow},
