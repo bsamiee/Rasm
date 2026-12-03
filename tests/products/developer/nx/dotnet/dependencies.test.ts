@@ -38,6 +38,12 @@ describe('project references', () => {
         );
     });
 
+    it('links an NxImplicitDependency item to the project it names where another project sits in a folder of that name', async ({ workspace }) => {
+        const graph = await workspace.write({ 'apps/App/App.csproj': project([]).replace('<ItemGroup>', '<ItemGroup>\n    <NxImplicitDependency Include="Core" />'), 'Core/Shell.csproj': project([]), 'libs/Core/Core.csproj': project([]) }).graph({ createNodes, createDependencies });
+
+        expect(graph.dependencies['App']).toStrictEqual([{ source: 'App', target: 'Core', type: 'implicit' }]);
+    });
+
     it('infers both projects of a ProjectReference cycle with an edge each way', async ({ workspace }) => {
         const graph = await workspace.write({ 'a/a.csproj': project(['../b/b.csproj']), 'b/b.csproj': project(['../a/a.csproj']) }).graph({ createNodes, createDependencies });
 

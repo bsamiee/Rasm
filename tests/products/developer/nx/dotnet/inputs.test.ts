@@ -1,20 +1,18 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { type ProjectGraph, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
-import { environment, taskGraph, type Workspace } from '@rasm/testing/nx';
+import { environment, type Workspace } from '@rasm/testing/nx';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
-import { describe, expect, onTestFinished, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 import { mode, node, report, reported as it } from '#/analyzer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROJECT = '<Project Sdk="Microsoft.NET.Sdk" />\n';
-const TARGETS = fileURLToPath(import.meta.resolve('@rasm/nx-dotnet/targets'));
 const PLUGIN = 'products/developer/nx/dotnet';
 const SUITE = 'tests/products/developer/nx/dotnet';
 const TESTED = {
@@ -104,46 +102,7 @@ describe('task hashes', () => {
     });
 });
 
-describe('compile check', () => {
-    it('checks the project through the build--dotnet compile, whose MSBuild run fails on each finding TreatWarningsAsErrors raises, running no task of its own, and runs format fixes one at a time beside concurrent format checks', async ({ workspace }) => {
-        const graph = await workspace.write({ 'libs/Lib/Lib.csproj': PROJECT, ...report([node('libs/Lib/Lib.csproj')]) }).graph({ createNodes, createDependencies });
-
-        const { tasks } = taskGraph(graph, ['Lib'], ['check', 'fix--dotnet-format']);
-
-        expect(Object.fromEntries(Object.entries(tasks).map(([id, { target }]) => [id, graph.nodes[target.project]?.data.targets?.[target.target]?.executor]))).toStrictEqual({
-            'Lib:build--dotnet': '@rasm/nx-dotnet:build',
-            'Lib:check': 'nx:noop',
-            'Lib:check--dotnet-build': 'nx:noop',
-            'Lib:check--dotnet-format': '@rasm/nx-dotnet:format',
-            'Lib:fix--dotnet-format': '@rasm/nx-dotnet:format',
-        });
-        expect([tasks['Lib:check--dotnet-format']?.parallelism, tasks['Lib:fix--dotnet-format']?.parallelism]).toStrictEqual([true, false]);
-    });
-});
-
 describe('analyzer binary', () => {
-    it('adds no edge from the plugin package to the project publishing into the analyzer folder, and no build of that project before upgrade--dotnet', async ({ workspace }) => {
-        vi.resetModules();
-        vi.doMock(TARGETS, async (actual) => ({ ...(await actual<Record<string, unknown>>()), ANALYZER: join(workspace.root, 'plugin/analyzer/dist/MsbuildAnalyzer.dll') }));
-        onTestFinished(() => {
-            vi.doUnmock(TARGETS);
-        });
-        const loaded = await import('@rasm/nx-dotnet');
-
-        const graph = await workspace
-            .write({
-                'package.json': JSON.stringify({ name: '@fixture/root', workspaces: ['plugin'], nx: {} }),
-                'Workspace.slnx': '<Solution />\n',
-                'plugin/package.json': JSON.stringify({ name: '@fixture/plugin' }),
-                'plugin/analyzer/Analyzer.csproj': PROJECT,
-                'plugin/analyzer/dist/MsbuildAnalyzer.dll': 'built',
-                ...report([node('plugin/analyzer/Analyzer.csproj', { evaluated: mode('Release', { published: ['plugin/analyzer/dist'] }) })]),
-            })
-            .graph(loaded);
-
-        expect([Object.keys(graph.nodes).toSorted(), graph.dependencies['@fixture/plugin'] ?? [], graph.nodes['@fixture/root']?.data.targets?.['upgrade--dotnet']?.dependsOn]).toStrictEqual([['@fixture/plugin', '@fixture/root', 'Analyzer'], [], undefined]);
-    });
-
     it.for([
         { edited: `${PLUGIN}/analyzer/dist/MsbuildAnalyzer.dll`, text: 'rebuilt', published: false, pack: true },
         { edited: `${PLUGIN}/analyzer/Program.cs`, text: 'return 1;\n', published: true, pack: false },

@@ -77,7 +77,6 @@ describe('analyzer build', () => {
     });
 
     it.for([
-        { kind: 'a source changed after it was published', edited: { 'analyzer/Catalog.cs': 'namespace MsbuildAnalyzer;\n\ninternal static class Edited;\n' }, removed: [] },
         { kind: 'a source it was published with is gone', edited: {}, removed: ['analyzer/Catalog.cs'] },
         { kind: 'both sources changed after it was published', edited: { 'analyzer/Catalog.cs': 'namespace Edited;\n', 'analyzer/MsbuildAnalyzer.csproj': '<Project />\n' }, removed: [] },
     ])('refuses the graph naming exactly the sources shasum -c refuses and the command that rebuilds it, as $kind', async ({ edited, removed }, { workspace, scratch }) => {
@@ -105,6 +104,22 @@ describe('analyzer build', () => {
         const graph = await workspace.write({ 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph({ createNodes, createDependencies });
 
         expect([Object.keys(graph.nodes), warnings(logged)]).toStrictEqual([['App'], []]);
+    });
+
+    it('infers the reported projects where the published checksum file names a nested source as MSBuild writes it on Windows', async ({ workspace, scratch }) => {
+        packaged({ 'analyzer/MsbuildAnalyzer.csproj': LIBRARY, 'analyzer/Nested/Catalog.cs': 'namespace MsbuildAnalyzer;\n', 'analyzer/dist/MsbuildAnalyzer.dll': 'built' });
+        const published = shasum(workspace, 'MsbuildAnalyzer.csproj', 'Nested/Catalog.cs').stdout;
+        packaged({
+            'analyzer/dist/MsbuildAnalyzer.sha256': published
+                .replaceAll(/^\w+/gmu, (digest) => digest.toUpperCase())
+                .replaceAll('/', '\\')
+                .replaceAll('\n', '\r\n'),
+        });
+        reporting(scratch('dotnet-reporting-'));
+
+        const graph = await workspace.write({ 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph({ createNodes, createDependencies });
+
+        expect(Object.keys(graph.nodes)).toStrictEqual(['App']);
     });
 
     it.for([

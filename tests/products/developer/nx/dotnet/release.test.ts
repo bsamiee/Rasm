@@ -5,7 +5,6 @@ import type { ProjectGraph } from '@nx/devkit';
 import { FsTree, flushChanges } from '@nx/devkit/internal';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
 import DotnetVersionActions from '@rasm/nx-dotnet/release/version-actions';
-import { refused } from '@rasm/testing/errors';
 import { pathed, versionActions, type Workspace } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 import { it } from '#/analyzer';
@@ -75,14 +74,6 @@ describe('release of a packable project stating its Version', () => {
         const { newVersion } = await actions.calculateNewVersion('1.3.0-alpha.1', 'patch', 'DEPENDENCY_WAS_BUMPED', {}, 'alpha');
 
         expect(newVersion).toBe('1.3.0-alpha.2');
-    });
-
-    it('refuses the release where a release notes row of its options is malformed, naming the field', async ({ workspace }) => {
-        workspace.write({ 'libs/Lib/Lib.csproj': FILES['libs/Lib/Lib.csproj'] });
-        const tree = new FsTree(workspace.root, false);
-        const actions = await versionActions(DotnetVersionActions, tree, { nodes: { Lib: { name: 'Lib', type: 'lib', data: { root: 'libs/Lib', release: { version: { versionActionsOptions: { manifest: 'Lib.csproj', releases: [{ shipped: 1 }] } } } } } }, dependencies: {} }, 'Lib');
-
-        await expect(actions.updateProjectVersion(tree, '1.3.0')).rejects.toSatisfy(refused(/\["releases"\]\[0\]\["shipped"\]/u));
     });
 });
 

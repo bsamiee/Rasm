@@ -4,11 +4,11 @@ import { versionActions } from '@rasm/nx/versioning';
 import ast from '@xml-tools/ast';
 import xml, { type DocumentCstNode } from '@xml-tools/parser';
 import { Array, Cause, Effect, flow, identity, Option, Result, Schema, SemVer, String, Struct } from 'effect';
-import { Tracking } from '#/targets';
+import { Node } from '#/targets';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({ releases: Schema.Array(Tracking) });
+const Options = Schema.Struct({ releases: Schema.Array(Node.fields.releases.members[0]) });
 const Found = Schema.fromJsonString(Schema.Struct({ searchResult: Schema.Array(Schema.Struct({ packages: Schema.Array(Schema.Struct({ version: Schema.String })) })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -27,7 +27,7 @@ const locate = Effect.fnUntraced(function* (text: string, at: string) {
     return yield* Effect.fromOption(stated, () => new Cause.NoSuchElementError(`${at} states no Version property, which nx release reads and writes in the project file`));
 });
 
-const ship = Effect.fnUntraced(function* (tree: Tree, version: string, files: typeof Tracking.Type) {
+const moveRules = Effect.fnUntraced(function* (tree: Tree, version: string, files: NonNullable<Node['releases']>) {
     const [recorded, pending, release] = yield* Effect.all([Effect.fromNullishOr(tree.read(files.shipped, 'utf-8')), Effect.fromNullishOr(tree.read(files.unshipped, 'utf-8')), Effect.mapError(Effect.fromResult(SemVer.parse(version)), (cause) => new Cause.UnknownError(cause, `${version} is no semantic version`))]);
     const [rows, comments] = Array.partition(
         pending.split('\n'),
@@ -66,7 +66,7 @@ class DotnetVersionActions extends versionActions({
     }
 
     override updateProjectVersion(tree: Tree, newVersion: string) {
-        const moved = Effect.flatMap(Schema.decodeUnknownEffect(Options)(this.finalConfigForProject.versionActionsOptions), ({ releases }) => Effect.forEach(releases, (files) => ship(tree, newVersion, files)));
+        const moved = Effect.flatMap(Schema.decodeUnknownEffect(Options)(this.finalConfigForProject.versionActionsOptions), ({ releases }) => Effect.forEach(releases, (files) => moveRules(tree, newVersion, files)));
         return Promise.all([super.updateProjectVersion(tree, newVersion), run(moved)]).then(([logs, notes]) => [...logs, ...notes.flat()]);
     }
 }

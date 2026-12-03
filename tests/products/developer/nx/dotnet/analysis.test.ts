@@ -135,11 +135,14 @@ describe('analyzer process', () => {
         expect([Object.keys(graph.nodes).toSorted(), logged.mock.calls.filter((call) => call.join(' ').includes('No MSBuild project of the workspace enters the graph')).length]).toStrictEqual([['@fixture/web'], 1]);
     });
 
-    it('refuses an analyzer running past NX_DOTNET_PROJECT_GRAPH_TIMEOUT seconds, naming the variable', async ({ workspace, scratch }) => {
+    it('refuses an analyzer running past NX_DOTNET_PROJECT_GRAPH_TIMEOUT seconds, naming the variable and no file, as one analysis reads them all', async ({ workspace, scratch }) => {
         vi.stubEnv('NX_DOTNET_PROJECT_GRAPH_TIMEOUT', '1');
         pathed(scratch('dotnet-hanging-'), { dotnet: 'exec /bin/sleep 20' });
 
-        await expect(workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph({ createNodes, createDependencies })).rejects.toSatisfy(refused(/ran past 1s, set NX_DOTNET_PROJECT_GRAPH_TIMEOUT to a higher count of seconds$/u));
+        const graph = workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph({ createNodes, createDependencies });
+
+        await expect(graph).rejects.toSatisfy(refused(/ran past 1s, set NX_DOTNET_PROJECT_GRAPH_TIMEOUT to a higher count of seconds$/u));
+        await expect(graph).rejects.toHaveProperty(['errors', 0, 'errors', 0, 0], null);
     });
 
     it('refuses a report it cannot decode, naming the command that builds the analyzer', async ({ workspace, scratch }) => {

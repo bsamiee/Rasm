@@ -13,7 +13,6 @@ const ANALYZER = fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnaly
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Tracking = Schema.Struct({ shipped: Schema.String, unshipped: Schema.String });
 const Mode = Schema.Struct({ configuration: Schema.String, outputs: Schema.Array(Schema.String), published: Schema.Array(Schema.String), documents: Schema.Array(Schema.String), packed: Schema.String });
 class Node extends Schema.Opaque<Node>()(
     Schema.Struct({
@@ -43,7 +42,7 @@ class Node extends Schema.Opaque<Node>()(
         environment: Schema.Array(Schema.String),
         runtime: Schema.Array(Schema.String),
         external: Schema.Array(Schema.String),
-        releases: Schema.NullOr(Tracking),
+        releases: Schema.NullOr(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })),
     }),
 ) {}
 
@@ -115,7 +114,7 @@ const targets = (node: Node, closure: readonly Node[], listed: Option.Option<str
                     cwd: '{projectRoot}',
                     commands: [
                         { command: line(['dotnet', 'restore', '--no-dependencies', `-p:Configuration=${configuration}`]), forwardAllArgs: false },
-                        ...node.results.map((at) => ({ command: line(['node', '--eval', `const d = process.argv[1]; fs.existsSync(d) && fs.globSync('**/*.trx', { cwd: d }).forEach((f) => fs.rmSync(path.join(d, f)))`, posix.relative(root, at)]), forwardAllArgs: false })),
+                        ...node.results.map((at) => ({ command: line(['node', '--eval', "fs.globSync('**/*.trx', { cwd: process.argv[1] }).forEach((at) => fs.rmSync(path.join(process.argv[1], at)))", posix.relative(root, at)]), forwardAllArgs: false })),
                         line(['dotnet', 'test', '--no-build', '--configuration', configuration]),
                     ],
                 })),
@@ -153,4 +152,4 @@ const targets = (node: Node, closure: readonly Node[], listed: Option.Option<str
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ANALYZER, Node, targets, Tracking };
+export { ANALYZER, Node, targets };
