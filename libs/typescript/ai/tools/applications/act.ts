@@ -1,6 +1,6 @@
 import { Call, Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
-import { Act as Wire } from '@rasm/macos-automation/act';
+import { Action } from '@rasm/macos-automation/action';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
@@ -12,7 +12,7 @@ import { Handle } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { Array, ByteSize, Cause, Duration, Effect, Equal, Formatter, Function, Match, Number, Option, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import type { Tool } from 'effect/ai';
-import { Address } from '#/address';
+import { InterfaceIndex } from '#/interface-index';
 import { Outline } from '#/outline';
 import { Target } from '#/target';
 import { Tools } from '#/tools';
@@ -21,8 +21,8 @@ import { View } from '#/view';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Current = Effect.Success<typeof Target.current>;
-type Sample = (typeof Wire.Input.Type)['pointer'];
-type Delivered = (typeof Wire.Outcome.Type)['outcomes'][number];
+type Sample = (typeof Action.Input.Type)['pointer'];
+type Delivered = (typeof Action.Outcome.Type)['outcomes'][number];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -57,17 +57,17 @@ const echo = (written: Record.ReadonlyRecord<string, Schema.Json>): readonly str
     Record.collect(written, (key, value) =>
         Match.value({ key, value }).pipe(
             Match.when({ value: (held: Schema.Json) => Array.isArray(held) && Array.isReadonlyArrayEmpty(held) }, Array.empty<string>),
-            Match.when({ key: Match.is('to', 'range'), value: Match.string }, ({ value: text }) => [key, `text of ${Report.format.count(text.length, Outline.nouns.character)}`]),
+            Match.when({ key: Match.is('to', 'range'), value: Match.string }, ({ value: text }) => [key, `text of ${Report.format.count(text.length, Outline.noun('character'))}`]),
             Match.orElse(() => [key, formatJson(value)]),
         ),
     ).flat();
-const aim = Wire.Step.match({
+const aim = Action.Step.match({
     key: ({ at }) => Option.fromUndefinedOr(at),
     pointer: ({ pointer }) => Option.liftPredicate(pointer, Predicate.isNumber),
     press: ({ at }) => Option.some(at),
     hold: () => Option.none<number>(),
 });
-const locate = ({ element, containers }: Parameters<typeof Address.open>[1]) => (element._tag === 'control' ? Option.some({ container: Array.lastNonEmpty<{ readonly locator: string }>(containers).locator, control: element.locator }) : Option.none());
+const locate = ({ element, containers }: Parameters<typeof InterfaceIndex.open>[1]) => (element._tag === 'control' ? Option.some({ container: Array.lastNonEmpty<{ readonly locator: string }>(containers).locator, control: element.locator }) : Option.none());
 const place = (at: number | Sample, windows: readonly number[]) => ({ at, windows });
 const ends = (outcome: Delivered) => Result.isFailure(outcome) || outcome.success.proof === 'exit';
 const remedies = (application: string): Partial<Record.ReadonlyRecord<typeof ApplicationFailure.Reason.Type, Call>> => ({
@@ -81,20 +81,20 @@ const unread =
     ({ message }: Error) =>
         new Row({ head: [subject], value: 'unread', facts: [message] });
 const read = Effect.fnUntraced(function* (target: Current) {
-    const held = yield* Address.lastOf(target.live.instance);
-    return yield* Option.match(held, { onNone: () => Address.read(target), onSome: (last) => Effect.succeed(last) });
+    const held = yield* InterfaceIndex.lastOf(target.live.instance);
+    return yield* Option.match(held, { onNone: () => InterfaceIndex.read(target), onSome: (last) => Effect.succeed(last) });
 });
 const resolve = (target: Current, state: Instance['state'], { number, step, label }: { readonly number: number; readonly step: typeof Step.Type; readonly label: readonly string[] }) => {
     const { instance } = target.live;
     const plain = { number, label, opener: false, proving: Option.none<Omit<Parameters<InterfaceMap['prove']>[0], 'outcome'>>(), operation: Option.none<Parameters<Source['operate']>[0]>() };
-    const entry = (sent: typeof Wire.Step.Type, stated: Partial<typeof plain> = {}) => ({ ...plain, ...stated, step: sent });
+    const entry = (sent: typeof Action.Step.Type, stated: Partial<typeof plain> = {}) => ({ ...plain, ...stated, step: sent });
     const approach = Effect.fnUntraced(function* (at: string) {
-        const node = yield* Address.reach(target, at);
+        const node = yield* InterfaceIndex.reach(target, at);
         const held = yield* read(target);
-        const openers = yield* Effect.fromResult(Address.open(held, node));
-        const [ref, ...refs] = yield* Effect.forEach(Array.prepend(openers, node), (each) => Address.intern(instance, each), { concurrency: 'unbounded' });
+        const openers = yield* Effect.fromResult(InterfaceIndex.open(held, node));
+        const [ref, ...refs] = yield* Effect.forEach(Array.prepend(openers, node), (each) => InterfaceIndex.intern(instance, each), { concurrency: 'unbounded' });
         const opening = Array.zipWith(openers, refs, (opener, from) =>
-            entry(Wire.Step.cases.press.make({ at: from }), { opener: true, label: ['at', ...Option.toArray(Option.firstSomeOf([opener.token, opener.path])), 'to reach', at], proving: Option.map(locate(opener), (found) => ({ at: found, from: 'accessibility' as const })) }),
+            entry(Action.Step.cases.press.make({ at: from }), { opener: true, label: ['at', ...Option.toArray(Option.firstSomeOf([opener.token, opener.path])), 'to reach', at], proving: Option.map(locate(opener), (found) => ({ at: found, from: 'accessibility' as const })) }),
         );
         return { node, held, ref, opening };
     });
@@ -102,7 +102,7 @@ const resolve = (target: Current, state: Instance['state'], { number, step, labe
         hold: (held) => Effect.succeed([entry(held)]),
         key: ({ at, ...keyed }) => Effect.map(Effect.forEach(Array.fromNullishOr(at), approach), (aimed) => [...aimed.flatMap(({ opening }) => opening), entry({ ...keyed, ...Option.getOrUndefined(Option.map(Array.head(aimed), ({ ref }) => ({ at: ref }))) })]),
         pointer: Effect.fnUntraced(function* ({ in: within, _tag, ...pointing }: typeof Step.cases.pointer.Type) {
-            const [viewed, found] = yield* Effect.all([Handle.use((handle) => handle.get(View.Viewed)), Effect.forEach(Array.fromNullishOr(within), (at) => Address.reach(target, at))]);
+            const [viewed, found] = yield* Effect.all([Handle.use((handle) => handle.get(View.CapturedFrames)), Effect.forEach(Array.fromNullishOr(within), (at) => InterfaceIndex.reach(target, at))]);
             const point = View.point(viewed, { instance, state, window: Array.head(found) });
             const sample = ([x, y, ...pen]: Sample) => Result.map(point([x, y]), (pixel) => place([...pixel.at, ...pen], pixel.windows));
             const [first, ...rest] = yield* Effect.forEach(
@@ -111,7 +111,7 @@ const resolve = (target: Current, state: Instance['state'], { number, step, labe
                 { concurrency: 'unbounded' },
             );
             const held = yield* read(target);
-            const regions = Address.list(held).flatMap(({ element }) => Option.toArray(Option.all({ ref: Option.some(element.ref), locator: Address.route(held, element.ref), frame: Option.fromUndefinedOr(element._tag === 'control' && element.kind === 'region' ? element.frame : undefined) })));
+            const regions = InterfaceIndex.list(held).flatMap(({ element }) => Option.toArray(Option.all({ ref: Option.some(element.ref), locator: InterfaceIndex.route(held, element.ref), frame: Option.fromUndefinedOr(element._tag === 'control' && element.kind === 'region' ? element.frame : undefined) })));
             const canvas = Array.findFirst(regions, ({ ref, frame: [[left, top], [width, height]] }) => (Predicate.isNumber(first.at) ? ref === first.at : first.at[0] >= left && first.at[0] < left + width && first.at[1] >= top && first.at[1] < top + height));
             const pointer = Option.match(canvas, { onNone: () => first.at, onSome: ({ frame: [[left, top], [width, height]] }): number | Sample => (Predicate.isNumber(first.at) ? [left + width / 2, top + height / 2] : first.at) });
             const path = rest.map((each) => each.at);
@@ -125,7 +125,7 @@ const resolve = (target: Current, state: Instance['state'], { number, step, labe
             const implicit = pressed.action === undefined;
             const learned = Option.filter(locate(node), () => implicit);
             const last = Option.flatMap(learned, (at) => held.map.route(at));
-            const passed = Option.filter(last, Schema.is(Wire.Step.cases.press.fields.from.schema));
+            const passed = Option.filter(last, Schema.is(Action.Step.cases.press.fields.from.schema));
             const to = Option.map(Option.liftPredicate(pressed.to, Schema.is(Element.Value)), (value) => ({ to: value }));
             return [
                 ...opening,
@@ -134,7 +134,7 @@ const resolve = (target: Current, state: Instance['state'], { number, step, labe
                     {
                         proving: Option.map(learned, (found) => ({ at: found, from: Option.getOrElse(passed, () => 'accessibility' as const) })),
                         operation: Option.map(
-                            Option.filter(Address.route(held, ref), () => implicit),
+                            Option.filter(InterfaceIndex.route(held, ref), () => implicit),
                             (locator) => ({ _tag: pressed._tag, locator, ...Option.getOrUndefined(to) }),
                         ),
                     },
@@ -144,7 +144,7 @@ const resolve = (target: Current, state: Instance['state'], { number, step, labe
     });
 };
 const send = Effect.fnUntraced(function* (target: Current, state: Instance['state'], entries: Array.NonEmptyReadonlyArray<Effect.Success<ReturnType<typeof resolve>>[number]>, record: boolean) {
-    const [server, side, linked] = yield* Effect.all([AutomationClient, View.Side, Address.Source]);
+    const [server, side, linked] = yield* Effect.all([AutomationClient, View.Side, InterfaceIndex.Source]);
     const { operation, step } = Array.headNonEmpty(entries);
     const drawn = yield* Effect.transposeOption(Option.map(operation, (payload) => Effect.result(Effect.flatMap(linked(target.row), Option.match({ onNone: () => new Cause.NoSuchElementError(`linked source of ${target.row.name}`), onSome: (from) => from.operate(payload) })))));
     const source = Option.filter(Option.firstSomeOf([Option.map(View.front(state), (number): Capture['source'] => ({ _tag: 'windows', numbers: [number] })), Option.map(aim(step), (ref): Capture['source'] => ({ _tag: 'element', ref }))]), () => record);
@@ -153,7 +153,7 @@ const send = Effect.fnUntraced(function* (target: Current, state: Instance['stat
         Effect.succeed(Option.match(drawn, { onNone: Function.constTrue, onSome: (answer) => Result.isFailure(answer) && step._tag === 'pointer' })),
     );
     const outcomes: readonly Delivered[] = Option.match(acted, {
-        onNone: () => Option.toArray(drawn).map(Result.map((route) => ({ proof: 'answer' as const, ...(Wire.Route.guards.source(route) ? { route } : {}), tried: [], popUps: [] }))),
+        onNone: () => Option.toArray(drawn).map(Result.map((route) => ({ proof: 'answer' as const, ...(Action.Route.guards.source(route) ? { route } : {}), tried: [], popUps: [] }))),
         onSome: (held) => held.outcomes,
     });
     const frames = Option.map(
@@ -185,7 +185,7 @@ const round = (target: Current, record: boolean) =>
         const more = Option.liftPredicate(next, () => Array.isReadonlyArrayNonEmpty(left) && Array.isReadonlyArrayEmpty(refused) && !ran.some(({ outcomes }) => outcomes.some(ends)));
         return [[...ran.map((each) => Result.succeed(each)), ...refused], more] as const;
     });
-const reportUsage = ({ usage, load }: NonNullable<(typeof Wire.Outcome.Type)['diagnosis']>) => [
+const reportUsage = ({ usage, load }: NonNullable<(typeof Action.Outcome.Type)['diagnosis']>) => [
     Result.match(usage, {
         onFailure: unread('usage'),
         onSuccess: ({ cause, duration, end, ...spent }) => {
@@ -208,17 +208,17 @@ const reportUsage = ({ usage, load }: NonNullable<(typeof Wire.Outcome.Type)['di
             new Row({ head: ['load'], facts: [...Array.fromNullishOr(processorIdle).map((idle) => `processor idle: ${Report.format.percent(idle)}`), ...Record.collect(Record.filter({ swapins, swapouts }, Number.isGreaterThan(0)), (key, pages) => `${key}: ${Report.format.count(pages)}`)] }),
     }),
 ];
-const line = ({ shown, numbered, remedies: offered }: { readonly shown: Address; readonly numbered: boolean; readonly remedies: ReturnType<typeof remedies> }, { number, label }: { readonly number: number; readonly label: readonly string[] }, outcome: Delivered, sent: Option.Option<typeof Wire.Step.Type>) => {
+const line = ({ shown, numbered, remedies: offered }: { readonly shown: InterfaceIndex; readonly numbered: boolean; readonly remedies: ReturnType<typeof remedies> }, { number, label }: { readonly number: number; readonly label: readonly string[] }, outcome: Delivered, sent: Option.Option<typeof Action.Step.Type>) => {
     const head = numbered ? [`${number}.`, ...label] : label;
-    const name = (ref: number) => Option.match(Address.get(shown, ref), { onNone: Array.empty<string>, onSome: (node) => [...Option.toArray(node.token), ...Option.toArray(Option.map(node.name, Format.quoted))] });
+    const name = (ref: number) => Option.match(InterfaceIndex.get(shown, ref), { onNone: Array.empty<string>, onSome: (node) => [...Option.toArray(node.token), ...Option.toArray(Option.map(node.name, Format.quoted))] });
     return Result.match(outcome, {
         onFailure: (failure) => {
             const known = Option.liftPredicate(failure, Schema.is(ApplicationFailure));
             const call = Option.flatMap(known, ({ reason }) => Option.fromUndefinedOr(offered[reason]));
             return new Row({ head, value: Option.isSome(sent) ? 'failed' : 'not run', facts: [failure.message], ...Option.getOrUndefined(Option.map(call, (held) => ({ call: held }))) });
         },
-        onSuccess: ({ proof, evidence, resolved, surface, route, presentation, popUps, scrolled, restored }) => {
-            const pointing = Option.filter(sent, Wire.Step.isAnyOf(['pointer']));
+        onSuccess: ({ proof, evidence, resolved, surface, route, activation, popUps, scrolled, restored }) => {
+            const pointing = Option.filter(sent, Action.Step.isAnyOf(['pointer']));
             const wheel = Option.exists(pointing, ({ by }) => by !== undefined);
             const aimed = Option.flatMap(sent, aim);
             const proved = Array.fromNullishOr(evidence?.ref).filter((ref) => !Option.contains(aimed, ref));
@@ -227,14 +227,14 @@ const line = ({ shown, numbered, remedies: offered }: { readonly shown: Address;
                 Match.when({ proof: 'posting', hover: true }, Array.empty<string>),
                 Match.orElse(() => [PROOFS[proof], ...[...Array.fromNullishOr(surface), ...proved].flatMap(name)]),
             );
-            const drawn = Wire.Route.match({
+            const drawn = Action.Route.match({
                 source: ({ member, approximated }) => [`drawn by ${member}`, ...(Array.isReadonlyArrayEmpty(approximated) ? [] : [`without ${Report.format.list(approximated)}`])],
                 process: () => ['posted to application'],
                 window: () => ['posted to window'],
                 focused: () => ['posted to focused window'],
                 system: () => ['posted through system'],
             });
-            const accessible = (proof === 'answer' || proof === 'change') && (resolved !== undefined || Option.exists(Option.filter(sent, Wire.Step.isAnyOf(['press'])), ({ to, range }) => to === undefined && range === undefined));
+            const accessible = (proof === 'answer' || proof === 'change') && (resolved !== undefined || Option.exists(Option.filter(sent, Action.Step.isAnyOf(['press'])), ({ to, range }) => to === undefined && range === undefined));
             const closed = Record.filter({ closed: Array.countBy(popUps, (each) => each.closed), 'left open': Array.countBy(popUps, (each) => !each.closed) }, Number.isGreaterThan(0));
             return new Row({
                 head,
@@ -242,14 +242,14 @@ const line = ({ shown, numbered, remedies: offered }: { readonly shown: Address;
                 facts: [
                     ...Array.fromNullishOr(scrolled).flatMap((held) => Outline.scroll(held, wheel)),
                     ...Option.match(Option.fromUndefinedOr(route), { onNone: () => (accessible ? ['via Accessibility'] : []), onSome: drawn }),
-                    ...Array.fromNullishOr(presentation).flatMap(
-                        Instance.Presentation.match({
-                            behind: () => ['opened behind'],
-                            forward: () => ['application in front'],
+                    ...Array.fromNullishOr(activation).flatMap(
+                        Instance.ActivationState.match({
+                            background: () => ['opened behind'],
+                            foreground: () => ['application in front'],
                             restored: ({ back }) => ['brought forward', back ? 'focus restored' : 'focus restoration refused'],
                         }),
                     ),
-                    ...Record.collect(closed, (left, amount) => `${Report.format.count(amount, Outline.nouns.popUp)} ${left}`),
+                    ...Record.collect(closed, (left, amount) => `${Report.format.count(amount, Outline.noun('popUp'))} ${left}`),
                     ...Array.fromNullishOr(restored).map(({ message }) => message),
                 ],
             });
@@ -277,7 +277,7 @@ const Act = {
         const answering = Instance.State.matchOrElse(state, { running: ({ status }) => status._tag === 'responding' }, Function.constFalse);
         const unanswered = delivered.some(({ proof }) => proof === 'unanswered');
         const touched = new Set([...ran.flatMap(({ step }) => Option.toArray(aim(step))), ...delivered.flatMap(({ resolved, evidence }) => [...Array.fromNullishOr(resolved?.ref), ...Array.fromNullishOr(evidence?.ref)])]);
-        const after = yield* Effect.result(Effect.when(Address.read(target), Effect.succeed(Array.isReadonlyArrayNonEmpty(delivered) && answering)));
+        const after = yield* Effect.result(Effect.when(InterfaceIndex.read(target), Effect.succeed(Array.isReadonlyArrayNonEmpty(delivered) && answering)));
         const now = Result.getSuccess(after).pipe(
             Option.flatten,
             Option.getOrElse(() => before),

@@ -6,27 +6,27 @@ import { Element } from '@rasm/macos-automation/element';
 import { Event } from '@rasm/macos-automation/event';
 import { Handles } from '@rasm/mcp/server';
 import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Option, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
-import { Address } from '#/address';
+import { InterfaceIndex } from '#/interface-index';
 import { Outline } from '#/outline';
 import { Target } from '#/target';
 import { Tools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Standing = HashMap.HashMap<
+type TrackedInstances = HashMap.HashMap<
     Instance['instance'],
     {
         readonly name: Option.Option<string>;
         readonly url: Option.Option<URL>;
-        readonly unresponsive: Option.Option<(typeof Event.Changed.Type)['at']>;
-        readonly secure: readonly (typeof Event.Changed.fields.change.cases.asking.Type)[];
+        readonly unresponsive: Option.Option<(typeof Event.InstanceEvent.Type)['at']>;
+        readonly secure: readonly (typeof Event.InstanceEvent.fields.change.cases.prompting.Type)[];
     }
 >;
-interface Occurrence {
+interface NoticeInput {
     readonly instance: Instance['instance'];
-    readonly changed: Option.Option<typeof Event.Changed.Type>;
-    readonly before: Standing;
-    readonly after: Standing;
+    readonly changed: Option.Option<typeof Event.InstanceEvent.Type>;
+    readonly before: TrackedInstances;
+    readonly after: TrackedInstances;
     readonly targets: readonly Target[];
 }
 
@@ -38,34 +38,34 @@ const WINDOWED = Schema.is(Element.cases.container.fields.kind.pick(['window', '
 
 const notify = (push: boolean, lines: readonly Row[], { key, ...rest }: { readonly key?: string; readonly row?: ReturnType<typeof Handles.RowChange.Shown | typeof Handles.RowChange.Cleared>; readonly state?: Context.Context<never> } = {}) =>
     Option.some({ ...rest, ...(Array.isReadonlyArrayNonEmpty(lines) ? { notice: { text: Report.text(new Report({ rows: lines })), push, ...UndefinedOr.match(key, { onUndefined: () => ({}), onDefined: (held) => ({ key: held }) }) } } : {}) });
-const observe = (standing: Standing, { changed, targets }: Pick<Occurrence, 'changed' | 'targets'>): readonly [Standing, readonly Occurrence[]] => {
-    const write = (held: Standing, instance: Instance['instance'], change: (each: HashMap.HashMap.Value<Standing>) => HashMap.HashMap.Value<Standing>) =>
+const observe = (tracked: TrackedInstances, { changed, targets }: Pick<NoticeInput, 'changed' | 'targets'>): readonly [TrackedInstances, readonly NoticeInput[]] => {
+    const write = (held: TrackedInstances, instance: Instance['instance'], change: (each: HashMap.HashMap.Value<TrackedInstances>) => HashMap.HashMap.Value<TrackedInstances>) =>
         HashMap.modifyAt(held, instance, (found) => Option.some(change(Option.getOrElse(found, () => ({ name: Option.none(), url: Option.none(), unresponsive: Option.none(), secure: [] })))));
     return Option.match(changed, {
         onNone: () =>
             [
-                standing,
-                Iterator.from(HashMap.keys(HashMap.filter(standing, ({ secure }) => Array.isReadonlyArrayNonEmpty(secure))))
-                    .map((instance) => ({ instance, changed, before: standing, after: standing, targets }))
+                tracked,
+                Iterator.from(HashMap.keys(HashMap.filter(tracked, ({ secure }) => Array.isReadonlyArrayNonEmpty(secure))))
+                    .map((instance) => ({ instance, changed, before: tracked, after: tracked, targets }))
                     .toArray(),
             ] as const,
         onSome: ({ instance, at, change }) => {
-            const after = Event.Changed.fields.change.matchOrElse(
+            const after = Event.InstanceEvent.fields.change.matchOrElse(
                 change,
                 {
-                    started: ({ name, identifier, url }) => write(standing, instance, (each) => ({ ...each, name: Option.orElse(Option.fromUndefinedOr(name ?? identifier), () => each.name), url: Option.orElse(Option.fromUndefinedOr(url), () => each.url) })),
-                    asking: (asked) => (asked.secure === undefined ? standing : write(standing, instance, (each) => ({ ...each, secure: [...each.secure.filter(({ container }) => container !== asked.container), asked] }))),
-                    closed: ({ container }) => HashMap.modify(standing, instance, (each) => ({ ...each, secure: each.secure.filter((asked) => asked.container !== container) })),
-                    status: ({ status }) => write(standing, instance, (each) => ({ ...each, unresponsive: Instance.State.Status.isAnyOf(['unresponsive'])(status) ? Option.orElse(each.unresponsive, () => Option.some(at)) : Option.none() })),
-                    exited: ({ termination }) => (termination.reportPending === true ? HashMap.modify(standing, instance, (each) => ({ ...each, unresponsive: Option.none(), secure: [] })) : HashMap.remove(standing, instance)),
+                    started: ({ name, identifier, url }) => write(tracked, instance, (each) => ({ ...each, name: Option.orElse(Option.fromUndefinedOr(name ?? identifier), () => each.name), url: Option.orElse(Option.fromUndefinedOr(url), () => each.url) })),
+                    prompting: (prompted) => (prompted.secure === undefined ? tracked : write(tracked, instance, (each) => ({ ...each, secure: [...each.secure.filter(({ container }) => container !== prompted.container), prompted] }))),
+                    closed: ({ container }) => HashMap.modify(tracked, instance, (each) => ({ ...each, secure: each.secure.filter((prompted) => prompted.container !== container) })),
+                    status: ({ status }) => write(tracked, instance, (each) => ({ ...each, unresponsive: Instance.State.Status.isAnyOf(['unresponsive'])(status) ? Option.orElse(each.unresponsive, () => Option.some(at)) : Option.none() })),
+                    exited: ({ termination }) => (termination.reportPending === true ? HashMap.modify(tracked, instance, (each) => ({ ...each, unresponsive: Option.none(), secure: [] })) : HashMap.remove(tracked, instance)),
                 },
-                () => standing,
+                () => tracked,
             );
-            return [after, [{ instance, changed, before: standing, after, targets }]] as const;
+            return [after, [{ instance, changed, before: tracked, after, targets }]] as const;
         },
     });
 };
-const route = ({ instance, changed, before, after, targets }: Occurrence, state: Context.Context<never>) => {
+const route = ({ instance, changed, before, after, targets }: NoticeInput, state: Context.Context<never>) => {
     const target = Context.get(state, Target);
     const known = Option.flatMap(
         Option.orElse(HashMap.get(after, instance), () => HashMap.get(before, instance)),
@@ -76,43 +76,43 @@ const route = ({ instance, changed, before, after, targets }: Occurrence, state:
     const named = (each: Instance['instance']) => Option.flatMap(HashMap.get(before, each), Struct.get('name'));
     const application = Option.getOrElse(named(instance), () => instance);
     const stalled = Option.flatMap(HashMap.get(before, instance), Struct.get('unresponsive'));
-    const held = Option.filter(Context.get(state, Address.Last), (read) => read.instance === instance);
+    const held = Option.filter(Context.get(state, InterfaceIndex.Last), (read) => read.instance === instance);
     const stated = (container: number, sequence: number) => Option.exists(held, ({ reads }) => Option.exists(HashMap.get(reads, container), (read) => sequence <= read.sequence));
-    const head = ({ _tag, kind, container, title }: Extract<(typeof Event.Changed.Type)['change'], { readonly container: number }>) => [application, _tag, ...Outline.caption(kind, container, title)];
-    const ask = (asked: HashMap.HashMap.Value<Standing>['secure'][number]) => {
-        const roles = Record.fromEntries(Record.collect(Record.getSomes({ default: Option.fromUndefinedOr(asked.default), cancel: Option.fromUndefinedOr(asked.cancel) }), (role, ref) => [`${ref}`, role] as const));
-        const answers = asked.answers.map(({ ref, label }) => [...Array.fromNullishOr(label).map(Format.quoted), Address.refer('action', ref), ...Option.toArray(Record.get(roles, `${ref}`)).map((role) => `(${role})`)].join(' '));
-        const field = Array.fromNullishOr(asked.secure).flatMap(({ ref, label }) => [['secure', Address.refer('text', ref), ...Array.fromNullishOr(label).map(Format.quoted)].join(' '), 'person fills field']);
-        const answer = Option.map(Option.fromUndefinedOr(asked.default), (ref) => Call.of(Tools.act, { steps: [{ at: Address.refer('action', ref) }] }));
-        const read = Call.of(Tools.inspect, { in: Address.refer(asked.kind, asked.container) });
+    const head = ({ _tag, kind, container, title }: Extract<(typeof Event.InstanceEvent.Type)['change'], { readonly container: number }>) => [application, _tag, ...Outline.caption(kind, container, title)];
+    const ask = (prompted: HashMap.HashMap.Value<TrackedInstances>['secure'][number]) => {
+        const roles = Record.fromEntries(Record.collect(Record.getSomes({ default: Option.fromUndefinedOr(prompted.default), cancel: Option.fromUndefinedOr(prompted.cancel) }), (role, ref) => [`${ref}`, role] as const));
+        const answers = prompted.answers.map(({ ref, label }) => [...Array.fromNullishOr(label).map(Format.quoted), InterfaceIndex.refer('action', ref), ...Option.toArray(Record.get(roles, `${ref}`)).map((role) => `(${role})`)].join(' '));
+        const field = Array.fromNullishOr(prompted.secure).flatMap(({ ref, label }) => [['secure', InterfaceIndex.refer('text', ref), ...Array.fromNullishOr(label).map(Format.quoted)].join(' '), 'person fills field']);
+        const answer = Option.map(Option.fromUndefinedOr(prompted.default), (ref) => Call.of(Tools.act, { steps: [{ at: InterfaceIndex.refer('action', ref) }] }));
+        const read = Call.of(Tools.inspect, { in: InterfaceIndex.refer(prompted.kind, prompted.container) });
         return new Row({
-            head: head(asked),
-            ...Array.match(asked.text, { onEmpty: () => ({}), onNonEmpty: (lines) => ({ value: Format.quoted(lines.join(' ')) }) }),
-            facts: [...answers, ...field, ...Array.fromNullishOr(asked.presentation).flatMap(Instance.Presentation.matchOrElse({ forward: ({ _tag }) => [_tag] }, Array.empty<string>))],
-            ...(asked.secure === undefined ? { call: target.targets(instance) ? Option.getOrElse(answer, () => read) : Target.open(application) } : {}),
+            head: head(prompted),
+            ...Array.match(prompted.text, { onEmpty: () => ({}), onNonEmpty: (lines) => ({ value: Format.quoted(lines.join(' ')) }) }),
+            facts: [...answers, ...field, ...Array.fromNullishOr(prompted.activation).flatMap(Instance.ActivationState.matchOrElse({ foreground: ({ _tag }) => [_tag] }, Array.empty<string>))],
+            ...(prompted.secure === undefined ? { call: target.targets(instance) ? Option.getOrElse(answer, () => read) : Target.open(application) } : {}),
         });
     };
     const prompt = Option.flatMap(HashMap.get(after, instance), ({ secure }) => Array.last(secure));
-    const row = Option.match(attached ? prompt : Option.none(), { onNone: () => ({ row: Handles.RowChange.Cleared({ key: instance }) }), onSome: (asked) => ({ row: Handles.RowChange.Shown({ row: { key: instance, text: Report.text(new Report({ rows: [ask(asked)] })) } }) }) });
+    const row = Option.match(attached ? prompt : Option.none(), { onNone: () => ({ row: Handles.RowChange.Cleared({ key: instance }) }), onSome: (prompted) => ({ row: Handles.RowChange.Shown({ row: { key: instance, text: Report.text(new Report({ rows: [ask(prompted)] })) } }) }) });
     const told = Option.filter(changed, () => attached);
     return Option.match(told, {
         onNone: () => (Option.isNone(changed) ? notify(false, [], row) : Option.none()),
         onSome: ({ sequence, at, change }) =>
-            Event.Changed.fields.change.matchOrElse(
+            Event.InstanceEvent.fields.change.matchOrElse(
                 change,
                 {
                     opened: (opening) => (narrated && WINDOWED(opening.kind) && !stated(opening.container, sequence) ? notify(false, [new Row({ head: head(opening) })]) : Option.none()),
                     closed: (closing) => {
                         const drives = ({ holds }: Target) => holds.some((hold) => Option.exists(named(hold.instance), (name) => name === closing.front));
                         const fronted = Array.fromNullishOr(closing.front).flatMap((front) => [`front ${Format.quoted(front)}`, ...(Array.countBy(targets, drives) > (drives(target) ? 1 : 0) ? ['front taken by another agent'] : [])]);
-                        const left = Option.match(held, { onNone: () => state, onSome: (read) => Context.add(state, Address.Last, Option.some(Address.close(read, sequence, closing.container, [`${closing._tag} ${DateTime.formatIso(at)}`, ...fronted]))) });
+                        const left = Option.match(held, { onNone: () => state, onSome: (read) => Context.add(state, InterfaceIndex.Last, Option.some(InterfaceIndex.close(read, sequence, closing.container, [`${closing._tag} ${DateTime.formatIso(at)}`, ...fronted]))) });
                         const shown = narrated && (WINDOWED(closing.kind) || closing.front !== undefined) && !stated(closing.container, sequence);
                         return notify(false, shown ? [new Row({ head: head(closing), facts: fronted })] : [], { ...row, state: left });
                     },
-                    asking: (asked) => notify(true, [ask(asked)], row),
+                    prompting: (prompted) => notify(true, [ask(prompted)], row),
                     consenting: ({ _tag, granted }) =>
                         UndefinedOr.match(granted, {
-                            onUndefined: () => notify(true, [new Row({ head: [application, _tag], facts: ['awaits person'] })], { row: Handles.RowChange.Shown({ row: { key: instance, text: `${application}: Automation consent waits` } }) }),
+                            onUndefined: () => notify(true, [new Row({ head: [application, _tag], facts: ['awaits person'] })], { row: Handles.RowChange.Shown({ row: { key: instance, text: `${application}: awaiting Automation consent` } }) }),
                             onDefined: (answered) => notify(true, [new Row({ head: [application, _tag], facts: [answered ? 'granted' : 'denied'] })], { row: Handles.RowChange.Cleared({ key: instance }) }),
                         }),
                     hidden: ({ _tag, hidden }) => (!narrated || targets.some(({ holds }) => holds.some((hold) => hold._tag === 'Launching' && hold.instance === instance)) ? Option.none() : notify(false, [new Row({ head: [application, _tag], value: `${hidden}` })])),
@@ -138,6 +138,7 @@ const route = ({ instance, changed, before, after, targets }: Occurrence, state:
             ),
     });
 };
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Notices = {
@@ -145,14 +146,14 @@ const Notices = {
         Effect.gen(function* () {
             const [server, served] = yield* Effect.all([AutomationClient, Handles]);
             const stream = Stream.merge(
-                Stream.map(server.changes, (changed): { readonly changed: Occurrence['changed']; readonly targets?: Occurrence['targets'] } => ({ changed: Option.some(changed) })),
-                Stream.map(Stream.changes(served.states(Target)), (targets) => ({ changed: Option.none<typeof Event.Changed.Type>(), targets })),
+                Stream.map(server.changes, (changed): { readonly changed: NoticeInput['changed']; readonly targets?: NoticeInput['targets'] } => ({ changed: Option.some(changed) })),
+                Stream.map(Stream.changes(served.states(Target)), (targets) => ({ changed: Option.none<typeof Event.InstanceEvent.Type>(), targets })),
             ).pipe(
                 Stream.mapAccum(
-                    (): { readonly standing: Standing; readonly targets: Occurrence['targets'] } => ({ standing: HashMap.empty(), targets: [] }),
+                    (): { readonly tracked: TrackedInstances; readonly targets: NoticeInput['targets'] } => ({ tracked: HashMap.empty(), targets: [] }),
                     (held, { changed, targets = held.targets }) => {
-                        const [standing, found] = observe(held.standing, { changed, targets });
-                        return [{ standing, targets }, found] as const;
+                        const [tracked, found] = observe(held.tracked, { changed, targets });
+                        return [{ tracked, targets }, found] as const;
                     },
                 ),
             );

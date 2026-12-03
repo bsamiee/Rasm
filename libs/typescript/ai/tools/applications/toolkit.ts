@@ -4,11 +4,11 @@ import { type Handle, Handles } from '@rasm/mcp/server';
 import { Context, Effect, Layer, Option } from 'effect';
 import { Toolkit } from 'effect/ai';
 import { Act } from '#/act';
-import { Address } from '#/address';
 import { Applications } from '#/applications';
 import { Diagnostics } from '#/diagnostics';
 import { ExecuteScript } from '#/execute-script';
 import { Inspect } from '#/inspect';
+import { InterfaceIndex } from '#/interface-index';
 import { Notices } from '#/notices';
 import { Target } from '#/target';
 import { Tools } from '#/tools';
@@ -16,7 +16,7 @@ import { View } from '#/view';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SEAMS = { script: ExecuteScript.Script, render: View.Render, logs: Diagnostics.Logs, source: Address.Source } as const;
+const SEAMS = { script: ExecuteScript.Script, render: View.Render, logs: Diagnostics.Logs, source: InterfaceIndex.Source } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

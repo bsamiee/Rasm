@@ -4,7 +4,7 @@ import type { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
-import { InterfaceDescription, type Source as DescriptionSource } from '@rasm/macos-automation/interface/description';
+import { InterfaceDescription, type Source } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Handle } from '@rasm/mcp/server';
 import { Unmatched } from '@rasm/search/unmatched';
@@ -21,9 +21,9 @@ type Node = { readonly token: Option.Option<string>; readonly name: Option.Optio
     | { readonly live: false; readonly element: Remembered; readonly containers: Array.NonEmptyReadonlyArray<Extract<Remembered, { readonly _tag: 'container' }>> }
 );
 type Current = Effect.Success<typeof Target.current>;
-interface Address {
+interface InterfaceIndex {
     readonly instance: Instance['instance'];
-    readonly model: typeof Element.Model.Type;
+    readonly tree: typeof Element.InterfaceTree.Type;
     readonly map: InterfaceMap;
     readonly reads: HashMap.HashMap<typeof Element.Ref.Type, { readonly sequence: number; readonly whole: boolean }>;
     readonly left: HashMap.HashMap<typeof Element.Ref.Type, { readonly node: Extract<Node, { readonly live: true }>; readonly gone: Option.Option<readonly string[]> }>;
@@ -35,12 +35,12 @@ interface Address {
 const SEPARATOR = ' > ';
 const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
 const REFERENCE = /^@\p{L}(?<ref>\p{Nd}+)$/u;
-const APPLICATION = Element.Scope.cases.application.make({});
+const APPLICATION = Element.ReadScope.cases.application.make({});
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Last = Context.Reference<Option.Option<Address>>('@rasm/application-tools/address/Last', { defaultValue: Option.none });
-const Source = Context.Reference<(row: Current['row']) => Effect.Effect<Option.Option<Pick<DescriptionSource<Error>, 'describe' | 'operate'>>, Error>>('@rasm/application-tools/address/Source', { defaultValue: () => () => Effect.succeedNone });
+const Last = Context.Reference<Option.Option<InterfaceIndex>>('@rasm/application-tools/interface-index/Last', { defaultValue: Option.none });
+const HostSource = Context.Reference<(row: Current['row']) => Effect.Effect<Option.Option<Pick<Source<Error>, 'describe' | 'operate'>>, Error>>('@rasm/application-tools/interface-index/Source', { defaultValue: () => () => Effect.succeedNone });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -59,29 +59,29 @@ const trace = (above: readonly string[], name: Option.Option<string>) => ({ abov
 const parse = (at: string) => Option.map(Option.fromNullishOr(REFERENCE.exec(at)?.groups?.['ref']), Number);
 const measure = (values: readonly number[], by: string) => values.map((each) => Report.format.count(each)).join(by);
 const refer = (kind: string, ref: typeof Element.Ref.Type) => `@${kind.charAt(0)}${ref}`;
-const formatFact =
+const formatValue =
     (kind: (typeof Element.cases.control.Type)['kind']) =>
-    (value: typeof Element.Fact.Type | typeof Element.Value.Type): string =>
+    (value: typeof Element.AttributeValue.Type | typeof Element.Value.Type): string =>
         Match.value(value).pipe(
-            Match.when(Match.boolean, (on) => formatFact(kind)({ _tag: 'bool', value: on })),
-            Match.when(Match.number, (amount) => formatFact(kind)({ _tag: Number.isInteger(amount) ? 'integer' : 'real', value: amount })),
-            Match.when(Match.string, (text) => formatFact(kind)({ _tag: 'text', value: text })),
+            Match.when(Match.boolean, (on) => formatValue(kind)({ _tag: 'bool', value: on })),
+            Match.when(Match.number, (amount) => formatValue(kind)({ _tag: Number.isInteger(amount) ? 'integer' : 'real', value: amount })),
+            Match.when(Match.string, (text) => formatValue(kind)({ _tag: 'text', value: text })),
             Match.tagsExhaustive({
-                bool: (fact) => (fact.value ? 'on' : 'off'),
-                integer: (fact) => (kind === 'toggle' ? ((['off', 'on', 'mixed'] as const)[fact.value] ?? `${fact.value}`) : `${fact.value}`),
-                real: (fact) => Report.format.count(fact.value),
-                text: (fact) => `"${fact.value}"`,
-                date: (fact) => fact.value,
-                url: (fact) => fact.value,
-                point: (fact) => measure(fact.value, ','),
-                size: (fact) => measure(fact.value, '×'),
-                rect: (fact) => `${measure(fact.value[0], ',')} ${measure(fact.value[1], '×')}`,
+                bool: (entry) => (entry.value ? 'on' : 'off'),
+                integer: (entry) => (kind === 'toggle' ? ((['off', 'on', 'mixed'] as const)[entry.value] ?? `${entry.value}`) : `${entry.value}`),
+                real: (entry) => Report.format.count(entry.value),
+                text: (entry) => `"${entry.value}"`,
+                date: (entry) => entry.value,
+                url: (entry) => entry.value,
+                point: (entry) => measure(entry.value, ','),
+                size: (entry) => measure(entry.value, '×'),
+                rect: (entry) => `${measure(entry.value[0], ',')} ${measure(entry.value[1], '×')}`,
                 color: ({ red, green, blue, alpha }) => `sRGB ${measure([red, green, blue, alpha], ' ')}`,
                 range: ({ location, length }) => `${location}+${length}`,
                 element: ({ id }) => `element ${id}`,
                 refused: ({ error }) => `unread, AXError ${error}`,
-                list: ({ values }) => `[${values.map(formatFact(kind)).join(', ')}]`,
-                record: ({ fields }) => `{${Record.collect(fields, (field, each) => `${field}: ${formatFact(kind)(each)}`).join(', ')}}`,
+                list: ({ values }) => `[${values.map(formatValue(kind)).join(', ')}]`,
+                record: ({ fields }) => `{${Record.collect(fields, (field, each) => `${field}: ${formatValue(kind)(each)}`).join(', ')}}`,
             }),
         );
 const segment = (text: string) =>
@@ -105,7 +105,7 @@ const flatten = (elements: readonly Element[], above: readonly string[], contain
     elements.flatMap((element) => {
         const { kind, named, value } = Element.match(element, {
             container: (held) => ({ kind: held.kind, named: held.title, value: Option.none<string>() }),
-            control: (held) => (held.kind === 'label' && Predicate.isTagged(held.value, 'text') ? { kind: held.kind, named: held.value.value, value: Option.none<string>() } : { kind: held.kind, named: held.label?.text, value: Option.map(Option.fromUndefinedOr(held.value), formatFact(held.kind)) }),
+            control: (held) => (held.kind === 'label' && Predicate.isTagged(held.value, 'text') ? { kind: held.kind, named: held.value.value, value: Option.none<string>() } : { kind: held.kind, named: held.label?.text, value: Option.map(Option.fromUndefinedOr(held.value), formatValue(held.kind)) }),
             option: (held) => ({ kind: held._tag, named: held.label, value: Option.none<string>() }),
         });
         const traced = trace(element._tag === 'control' ? [...above, ...Array.fromNullishOr(element.section)] : above, label(named));
@@ -113,8 +113,8 @@ const flatten = (elements: readonly Element[], above: readonly string[], contain
         const below = flatten(element.children, [...traced.above, ...Option.toArray(traced.name)], within);
         return Array.isReadonlyArrayNonEmpty(within) ? [{ ...traced, live: true as const, element, containers: within, token: Option.some(refer(kind, element.ref)), value }, ...below] : below;
     });
-const walk = Function.memoize((read: Address) => {
-    const shown = flatten(read.model.elements, [], []);
+const walk = Function.memoize((read: InterfaceIndex) => {
+    const shown = flatten(read.tree.elements, [], []);
     const carried = HashMap.toValues(read.left).flatMap(({ node, gone }) => (Option.isNone(gone) ? [node] : []));
     const pairs = [...carried, ...shown].map((node) => [node.element.ref, node] as const);
     const refs = new Set(pairs.map(([ref]) => ref));
@@ -122,7 +122,7 @@ const walk = Function.memoize((read: Address) => {
     const placed = [...shown, ...carried].flatMap((node) => (node.element._tag === 'option' ? [] : [{ at: node.element.locator, node }]));
     return { nodes: [...shown, ...carried], byRef: HashMap.fromIterable([...unread, ...pairs]), located: Record.map(Array.groupBy(placed, Struct.get('at')), Array.map(Struct.get('node'))) };
 });
-const remember = Function.memoize((read: Address) => {
+const remember = Function.memoize((read: InterfaceIndex) => {
     const { containers } = read.map;
     const { located } = walk(read);
     const lineage = (controls: Stored['controls'], at: Option.Option<string>, seen: HashSet.HashSet<string>): readonly string[] =>
@@ -149,7 +149,7 @@ const remember = Function.memoize((read: Address) => {
             { ...traced, live: false, element: container, containers: [container], token: traced.path, value: Option.none() },
             ...controls.map(([at, control]) => {
                 const named = trace([...traced.above, ...Option.toArray(title), ...lineage(entry.controls, control.parent, HashSet.make(at)), ...Option.toArray(control.section)], Option.flatMap(Option.map(control.label, Struct.get('text')), label));
-                return { ...named, live: false as const, element: { ...control, _tag: 'control' as const, locator: at }, containers: [container] as const, token: Option.zipRight(named.name, named.path), value: Option.map(control.value, formatFact(control.kind)) };
+                return { ...named, live: false as const, element: { ...control, _tag: 'control' as const, locator: at }, containers: [container] as const, token: Option.zipRight(named.name, named.path), value: Option.map(control.value, formatValue(control.kind)) };
             }),
         ];
     });
@@ -168,26 +168,26 @@ const remember = Function.memoize((read: Address) => {
         ),
     };
 });
-const get = (read: Address, ref: typeof Element.Ref.Type) => HashMap.get(walk(read).byRef, ref);
-const locate = (read: Address, locator: string): readonly Node[] => Option.getOrElse(Record.get(walk(read).located, locator), () => Option.toArray(Record.get(remember(read).located, locator)));
-const list = (read: Address) => walk(read).nodes;
-const recall = (read: Address, within?: string): readonly Node[] => (within === undefined ? remember(read).nodes : Option.getOrElse(Record.get(remember(read).under, within), Array.empty<Node>));
-const route = (read: Address, ref: typeof Element.Ref.Type) => Record.get(read.routes, `${ref}`);
-const narrow = (read: Address, elements: readonly Element[]): Address => ({ ...read, model: { ...read.model, elements }, left: HashMap.empty() });
+const get = (read: InterfaceIndex, ref: typeof Element.Ref.Type) => HashMap.get(walk(read).byRef, ref);
+const locate = (read: InterfaceIndex, locator: string): readonly Node[] => Option.getOrElse(Record.get(walk(read).located, locator), () => Option.toArray(Record.get(remember(read).located, locator)));
+const list = (read: InterfaceIndex) => walk(read).nodes;
+const recall = (read: InterfaceIndex, within?: string): readonly Node[] => (within === undefined ? remember(read).nodes : Option.getOrElse(Record.get(remember(read).under, within), Array.empty<Node>));
+const route = (read: InterfaceIndex, ref: typeof Element.Ref.Type) => Record.get(read.routes, `${ref}`);
+const narrow = (read: InterfaceIndex, elements: readonly Element[]): InterfaceIndex => ({ ...read, tree: { ...read.tree, elements }, left: HashMap.empty() });
 const intern = (instance: Instance['instance'], node: Node) =>
     node.live ? Effect.succeed(node.element.ref) : AutomationClient.use((server) => server.intern({ instance, locators: [node.element.locator] })).pipe(Effect.flatMap((refs) => Effect.fromOption(Array.head(refs), () => new Cause.NoSuchElementError(`locator ${node.element.locator}: no reference interned`))));
 const caption = (kind: Container['kind'], title: Option.Option<string>, ref: Option.Option<number>) => [...Option.toArray(Option.map(ref, (held) => refer(kind, held))), String.noCase()(kind), ...Option.toArray(Option.map(title, Format.quoted))].join(' ');
-const show = (read: Address, locator: string) =>
+const show = (read: InterfaceIndex, locator: string) =>
     Option.toArray(Record.get(walk(read).located, locator))
         .flat()
         .flatMap(({ element }) => (isContainer(element) ? [element] : []));
-const refuse = (read: Address, subject: string, locator: string, known: string) => {
+const refuse = (read: InterfaceIndex, subject: string, locator: string, known: string) => {
     const open = show(read, locator);
     const shut = HashMap.toValues(read.left).flatMap(({ node, gone }) => (Option.isSome(gone) && isContainer(node.element) && node.element.locator === locator ? [[caption(node.element.kind, label(node.element.title), Option.some(node.element.ref)), ...gone.value]] : []));
     const values = Array.match(open, { onEmpty: () => Option.getOrElse(Array.head(shut), () => [known]), onNonEmpty: (held) => held.map(({ kind, title, ref }) => caption(kind, label(title), Option.some(ref))) });
     return ApplicationFailure.of(Array.isReadonlyArrayEmpty(open) ? 'notOpen' : 'absent', subject, values);
 };
-const seek = (read: Address, at: string, recalled: Option.Option<ReturnType<typeof remember>>): Result.Result<Node, ApplicationFailure | Unmatched> => {
+const seek = (read: InterfaceIndex, at: string, recalled: Option.Option<ReturnType<typeof remember>>): Result.Result<Node, ApplicationFailure | Unmatched> => {
     const { nodes, byRef, located } = walk(read);
     const miss = (subject: string, candidates: readonly Node[]) => Result.fail(Unmatched.of({ subject, query: Option.some(at), candidates: candidates.map((each) => [...Option.toArray(each.token), ...(each.live ? Option.toArray(each.path) : [])].map(Format.quoted).join(' ')) }));
     return Option.match(parse(at), {
@@ -229,7 +229,7 @@ const seek = (read: Address, at: string, recalled: Option.Option<ReturnType<type
         },
     });
 };
-const find = (read: Address, query: string, kind: Option.Option<(typeof Element.cases.control.Type)['kind']>, among: readonly Node[] = [...walk(read).nodes, ...remember(read).nodes]) => {
+const find = (read: InterfaceIndex, query: string, kind: Option.Option<(typeof Element.cases.control.Type)['kind']>, among: readonly Node[] = [...walk(read).nodes, ...remember(read).nodes]) => {
     const { last, descends } = split(query);
     const kept = among.filter((each) => descends(each.above) && Option.match(kind, { onNone: () => Option.isSome(each.name) || Option.isSome(each.value), onSome: (wanted) => each.element._tag === 'control' && each.element.kind === wanted }));
     const ranked = Unmatched.rank(last, kept, (each) =>
@@ -243,7 +243,7 @@ const find = (read: Address, query: string, kind: Option.Option<(typeof Element.
     );
     return Array.sortWith(ranked, ({ live }) => live, Order.flip(Order.Boolean));
 };
-const open = (read: Address, wanted: Node): Result.Result<readonly Node[], ApplicationFailure | Unmatched> => {
+const open = (read: InterfaceIndex, wanted: Node): Result.Result<readonly Node[], ApplicationFailure | Unmatched> => {
     const holder = (node: Node) => (node.live ? Option.none() : Option.some(Array.lastNonEmpty(node.containers)));
     const links = Array.reverse(
         Array.unfold({ at: wanted, seen: HashSet.empty<string>() }, ({ at, seen }) =>
@@ -271,25 +271,19 @@ const open = (read: Address, wanted: Node): Result.Result<readonly Node[], Appli
         Match.orElse(() => Result.succeed([])),
     );
 };
-const resolve = (read: Address, at: string): ReturnType<typeof seek> => {
+const resolve = (read: InterfaceIndex, at: string): ReturnType<typeof seek> => {
     const either = () => Result.orElse(seek(read, at, Option.none()), () => seek(read, at, Option.some(remember(read))));
     const known = Option.isSome(parse(at)) ? Option.none<Node>() : Record.get(remember(read).paths, at);
     return Option.match(known, {
         onNone: either,
         onSome: (found) => {
             const live = walk(read).nodes.filter(({ path }) => Option.exists(path, (title) => Unmatched.named(title, at)));
-            if (Predicate.isTupleOf(live, 1)) {
-                return Result.succeed(live[0]);
-            }
-            if (found.live || !Option.contains(found.path, at) || Result.isSuccess(open(read, found))) {
-                return Result.succeed(found);
-            }
-            const reachable = remember(read).nodes.filter((node) => Option.contains(node.path, at) && Result.isSuccess(open(read, node)));
-            return Result.succeed(Predicate.isTupleOf(reachable, 1) ? reachable[0] : found);
+            const reachable = found.live || !Option.contains(found.path, at) || Result.isSuccess(open(read, found)) ? [] : remember(read).nodes.filter((node) => Option.contains(node.path, at) && Result.isSuccess(open(read, node)));
+            return Result.succeed(Option.getOrElse(Option.firstSomeOf([Option.map(Option.liftPredicate(live, Predicate.isTupleOf(1)), ([only]) => only), Option.map(Option.liftPredicate(reachable, Predicate.isTupleOf(1)), ([only]) => only)]), () => found));
         },
     });
 };
-const settle = (before: Address, stated: typeof Element.Model.Type, cause: typeof Element.Scope.Type | { readonly _tag: 'closed'; readonly ref: typeof Element.Ref.Type; readonly facts: readonly string[] }, map: InterfaceMap, routes: Address['routes']): Address => {
+const settle = (before: InterfaceIndex, stated: typeof Element.InterfaceTree.Type, cause: typeof Element.ReadScope.Type | { readonly _tag: 'closed'; readonly ref: typeof Element.Ref.Type; readonly facts: readonly string[] }, map: InterfaceMap, routes: InterfaceIndex['routes']): InterfaceIndex => {
     const { nodes, byRef } = walk(before);
     const [whole, facts, said] = [cause._tag === 'application', cause._tag === 'closed' ? cause.facts : [], flatten(stated.elements, [], [])];
     const newer = (ref: number) => Option.exists(HashMap.get(before.reads, ref), ({ sequence }) => sequence > stated.sequence);
@@ -297,7 +291,7 @@ const settle = (before: Address, stated: typeof Element.Model.Type, cause: typeo
     const held = (ref: number) => Option.flatMap(HashMap.get(byRef, ref), ({ element }) => (isContainer(element) && element.ref === ref ? Option.some(element) : Option.none()));
     const gone = ({ ref }: Container) => !HashMap.has(fresh, ref) && !newer(ref) && (cause._tag === 'closed' ? ref === cause.ref : whole && Option.exists(HashMap.get(before.reads, ref), (read) => read.whole));
     const host = cause._tag === 'menu' ? Option.map(HashMap.get(byRef, cause.ref), ({ containers }) => Array.lastNonEmpty(containers).ref) : Option.none<number>();
-    const [top, rooted] = [new Set(before.model.elements.map((root) => root.ref)), stated.elements.filter(isContainer).filter(({ ref }) => HashMap.has(fresh, ref))];
+    const [top, rooted] = [new Set(before.tree.elements.map((root) => root.ref)), stated.elements.filter(isContainer).filter(({ ref }) => HashMap.has(fresh, ref))];
     const roots = new Set(rooted.map(({ ref }) => ref));
     const adopt = (ref: number) => (Option.contains(host, ref) ? rooted.filter((root) => Option.isNone(held(root.ref))).map(graft) : []);
     const graft = (version: Container): Container => ({
@@ -321,17 +315,17 @@ const settle = (before: Address, stated: typeof Element.Model.Type, cause: typeo
     const versions = HashMap.toValues(fresh).map((version) => {
         const listed = (now.get(version.ref) ?? []).map(({ element }) => element);
         const refs = new Set(listed.map(({ ref }) => ref));
-        const unlisted = listed.reduce((count, each) => count + (each._tag === 'control' && each.kind === 'multi' ? (each.total ?? 0) : 0) - (each._tag === 'control' && each.kind === 'row' ? 1 : 0), 0);
+        const unlisted = listed.reduce((count, each) => count + (each._tag === 'control' && each.kind === 'collection' ? (each.total ?? 0) : 0) - (each._tag === 'control' && each.kind === 'row' ? 1 : 0), 0);
         return { version, short: version.truncated || unlisted > 0, lacking: (was.get(version.ref) ?? []).filter(({ element }) => !refs.has(element.ref)) };
     });
     const dropped = nodes.filter(({ containers }) => gone(Array.lastNonEmpty(containers)));
     const complete = new Set(versions.flatMap(({ version, short }) => (short ? [] : [version.locator])));
     const present = new Set(said.map(({ element }) => element.ref));
-    const pointer = whole && stated.sequence >= before.model.sequence ? stated.pointer : before.model.pointer;
+    const pointer = whole && stated.sequence >= before.tree.sequence ? stated.pointer : before.tree.pointer;
     const marks = [...HashMap.keys(fresh), ...dropped.flatMap(({ element }) => (isContainer(element) ? [element.ref] : []))].map((ref) => [ref, { sequence: stated.sequence, whole: whole || Option.exists(HashMap.get(before.reads, ref), (read) => read.whole) }] as const);
     return {
         instance: before.instance,
-        model: { sequence: Math.max(before.model.sequence, stated.sequence), elements: [...raised.map(graft), ...sift(before.model.elements)], ...(pointer === undefined ? {} : { pointer }) },
+        tree: { sequence: Math.max(before.tree.sequence, stated.sequence), elements: [...raised.map(graft), ...sift(before.tree.elements)], ...(pointer === undefined ? {} : { pointer }) },
         map,
         reads: HashMap.setMany(before.reads, marks),
         left: pipe(
@@ -345,24 +339,24 @@ const settle = (before: Address, stated: typeof Element.Model.Type, cause: typeo
         routes: { ...before.routes, ...routes },
     };
 };
-const close = (read: Address, sequence: number, ref: typeof Element.Ref.Type, facts: readonly string[]) => (HashMap.has(walk(read).byRef, ref) || HashMap.has(read.left, ref) ? settle(read, { sequence, elements: [] }, { _tag: 'closed', ref, facts }, read.map, {}) : read);
+const close = (read: InterfaceIndex, sequence: number, ref: typeof Element.Ref.Type, facts: readonly string[]) => (HashMap.has(walk(read).byRef, ref) || HashMap.has(read.left, ref) ? settle(read, { sequence, elements: [] }, { _tag: 'closed', ref, facts }, read.map, {}) : read);
 const lastOf = (instance: Instance['instance']) =>
     Effect.map(
         Handle.use((handle) => handle.get(Last)),
-        Option.filter((read: Address) => read.instance === instance),
+        Option.filter((read: InterfaceIndex) => read.instance === instance),
     );
-const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof Element.Scope.Type) {
-    const [server, maps, handle, source] = yield* Effect.all([AutomationClient, InterfaceMap.Store, Handle, Source]);
+const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof Element.ReadScope.Type) {
+    const [server, maps, handle, source] = yield* Effect.all([AutomationClient, InterfaceMap.Store, Handle, HostSource]);
     const [map, last, client] = yield* Effect.all([maps.use(live, Struct.get('present')), lastOf(live.instance), source(row)], { concurrency: 'unbounded' });
     const whole = scope._tag === 'application';
-    const within = Option.flatMap(Option.liftPredicate(scope, Element.Scope.isAnyOf(['container', 'menu', 'rows'])), ({ ref }) => Option.flatMap(last, (held) => route(held, ref)));
+    const within = Option.flatMap(Option.liftPredicate(scope, Element.ReadScope.isAnyOf(['container', 'menu', 'rows'])), ({ ref }) => Option.flatMap(last, (held) => route(held, ref)));
     const linked = Option.filter(client, () => whole || Option.isSome(within));
-    const scopes: readonly (typeof Element.Scope.Type)[] = [...(whole || Option.isNone(linked) ? [scope] : []), ...(whole ? [{ _tag: 'menus' as const }] : [])];
+    const scopes: readonly (typeof Element.ReadScope.Type)[] = [...(whole || Option.isNone(linked) ? [scope] : []), ...(whole ? [{ _tag: 'menus' as const }] : [])];
     const known = Option.getOrUndefined(Option.map(map.known, (verified) => ({ known: verified })));
-    const models = yield* Effect.forEach(scopes, (each) => server.model({ instance: live.instance, scope: each, ...(each._tag === 'application' ? known : {}) }), { concurrency: 'unbounded' });
-    const accessible = Option.getOrElse(Array.head(models), (): typeof Element.Model.Type => ({ sequence: Option.match(last, { onNone: () => 0, onSome: (held) => held.model.sequence }), elements: [] }));
+    const trees = yield* Effect.forEach(scopes, (each) => server.model({ instance: live.instance, scope: each, ...(each._tag === 'application' ? known : {}) }), { concurrency: 'unbounded' });
+    const accessible = Option.getOrElse(Array.head(trees), (): typeof Element.InterfaceTree.Type => ({ sequence: Option.match(last, { onNone: () => 0, onSome: (held) => held.tree.sequence }), elements: [] }));
     const described = yield* Effect.transposeOption(Option.map(linked, (from) => from.describe(Option.match(within, { onNone: () => ({}), onSome: (at) => ({ within: at }) }))));
-    const { model, routes } = yield* Option.match(described, {
+    const { model: composed, routes } = yield* Option.match(described, {
         onNone: () => Effect.succeed({ model: accessible, routes: {} }),
         onSome: (hosted) =>
             Effect.flatMap(
@@ -371,16 +365,16 @@ const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof 
             ),
     });
     yield* Effect.when(
-        maps.use(live, ({ sight }) => sight(model.pointer)),
+        maps.use(live, ({ sight }) => sight(composed.pointer)),
         Effect.succeed(whole),
     );
-    const menus = Array.drop(models, 1).flatMap(Struct.get('elements'));
-    const stated = { ...model, elements: Array.unionWith(model.elements, menus, (left, right) => left.ref === right.ref) };
-    const merge = (state: Option.Option<Address>) =>
+    const menus = Array.drop(trees, 1).flatMap(Struct.get('elements'));
+    const stated = { ...composed, elements: Array.unionWith(composed.elements, menus, (left, right) => left.ref === right.ref) };
+    const merge = (state: Option.Option<InterfaceIndex>) =>
         settle(
             Option.getOrElse(
                 Option.filter(state, (held) => held.instance === live.instance),
-                (): Address => ({ instance: live.instance, model: { sequence: 0, elements: [] }, map, reads: HashMap.empty(), left: HashMap.empty(), routes: {} }),
+                (): InterfaceIndex => ({ instance: live.instance, tree: { sequence: 0, elements: [] }, map, reads: HashMap.empty(), left: HashMap.empty(), routes: {} }),
             ),
             stated,
             scope,
@@ -393,20 +387,20 @@ const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof 
     });
     return { stated, held };
 });
-const read = (target: Current, scope: typeof Element.Scope.Type = APPLICATION) => Effect.map(scan(target, scope), ({ stated, held }) => (scope._tag === 'application' ? held : narrow(held, stated.elements)));
-const rows = (multi: Extract<Element, { readonly _tag: 'control' }>) => multi.children.filter((child) => child._tag === 'control' && child.kind === 'row').length;
+const read = (target: Current, scope: typeof Element.ReadScope.Type = APPLICATION) => Effect.map(scan(target, scope), ({ stated, held }) => (scope._tag === 'application' ? held : narrow(held, stated.elements)));
+const rows = (collection: Extract<Element, { readonly _tag: 'control' }>) => collection.children.filter((child) => child._tag === 'control' && child.kind === 'row').length;
 const fill = Effect.fnUntraced(function* (target: Current) {
     const held = yield* lastOf(target.live.instance);
     const lists = Option.toArray(held)
         .flatMap((last) => walk(last).nodes.filter(({ element }) => !HashMap.has(last.left, element.ref)))
-        .flatMap(({ element }) => (element._tag === 'control' && element.kind === 'multi' ? [{ multi: element, count: element.total ?? 0 }] : []))
-        .filter(({ multi, count }) => count > rows(multi));
+        .flatMap(({ element }) => (element._tag === 'control' && element.kind === 'collection' ? [{ collection: element, count: element.total ?? 0 }] : []))
+        .filter(({ collection, count }) => count > rows(collection));
     return yield* Effect.forEach(
         lists,
-        Effect.fnUntraced(function* ({ multi, count }) {
-            const page = yield* Effect.result(read(target, { _tag: 'rows', ref: multi.ref, from: 0, count }));
-            const fetched = Result.map(page, (now) => Option.match(get(now, multi.ref), { onNone: () => 0, onSome: ({ element }) => (element._tag === 'control' ? rows(element) : 0) }));
-            return { token: refer(multi.kind, multi.ref), count, read: fetched };
+        Effect.fnUntraced(function* ({ collection, count }) {
+            const page = yield* Effect.result(read(target, { _tag: 'rows', ref: collection.ref, from: 0, count }));
+            const fetched = Result.map(page, (now) => Option.match(get(now, collection.ref), { onNone: () => 0, onSome: ({ element }) => (element._tag === 'control' ? rows(element) : 0) }));
+            return { token: refer(collection.kind, collection.ref), count, read: fetched };
         }),
     );
 });
@@ -433,8 +427,8 @@ const reach = Effect.fnUntraced(function* (target: Current, at: string) {
     const filled = Option.filter(yield* Handle.use((handle) => handle.get(Last)), () => Option.exists(pages, Array.isReadonlyArrayNonEmpty));
     return yield* Effect.fromResult(Option.match(filled, { onNone: () => tried, onSome: (now) => resolve(now, at) }));
 });
-const Address = { Last, Source, lastOf, refer, formatFact, read, reach, fill, get, locate, list, recall, route, resolve, find, open, intern, narrow, close } as const;
+const InterfaceIndex = { Last, Source: HostSource, lastOf, refer, formatValue, read, reach, fill, get, locate, list, recall, route, resolve, find, open, intern, narrow, close } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Address };
+export { InterfaceIndex };
