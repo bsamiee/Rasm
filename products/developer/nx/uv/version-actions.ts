@@ -2,11 +2,11 @@ import { join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type ProjectGraph, type ProjectGraphProjectNode, type Tree } from '@nx/devkit';
 import { run, spawned } from '@rasm/nx/runtime';
-import { relocked } from '@rasm/nx/versioning';
+import { relocked, versionActions } from '@rasm/nx/versioning';
 import { clean, eq, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
 import { Array, Cause, Effect, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SemVer, Stream, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
-import { VersionActions } from 'nx/release';
+import type { VersionActions } from 'nx/release';
 import plugin from '#/package.json' with { type: 'json' };
 import { MANIFEST } from '#/workspace';
 
@@ -77,21 +77,12 @@ const read = (tree: Tree, node: ProjectGraphProjectNode | undefined) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-class UvVersionActions extends VersionActions {
-    override readonly validManifestFilenames = [MANIFEST];
-    override readonly excludeManifestsFromFormatting = true;
-
-    readCurrentVersionFromSourceManifest(tree: Tree) {
-        const manifestPath = joinPathFragments(this.projectGraphNode.data.root, MANIFEST);
-        return run(
-            read(tree, this.projectGraphNode).pipe(
-                Effect.flatMap(({ version }) => semver(version)),
-                Effect.map((currentVersion) => ({ currentVersion, manifestPath })),
-            ),
-        );
-    }
-
-    readCurrentVersionFromRegistry(tree: Tree) {
+class UvVersionActions extends versionActions({
+    manifest: MANIFEST,
+    read: (text) => Effect.flatMap(parse(text), ({ project: { version } }) => semver(version)),
+    write: (text, next) => Effect.map(Effect.all([parse(text), pep440(next)]), ([manifest, version]) => patch(text, { ...manifest, project: { ...manifest.project, version } })),
+}) {
+    override readCurrentVersionFromRegistry(tree: Tree) {
         return run(
             Effect.gen({ self: this }, function* () {
                 const { name } = yield* read(tree, this.projectGraphNode);
@@ -118,7 +109,7 @@ class UvVersionActions extends VersionActions {
         );
     }
 
-    readCurrentVersionOfDependency(tree: Tree, { nodes }: ProjectGraph, dependencyProjectName: string) {
+    override readCurrentVersionOfDependency(tree: Tree, { nodes }: ProjectGraph, dependencyProjectName: string) {
         return run(
             Effect.gen({ self: this }, function* () {
                 const [{ requirements }, dependency] = yield* Effect.all([read(tree, this.projectGraphNode), read(tree, nodes[dependencyProjectName])]);
@@ -128,17 +119,7 @@ class UvVersionActions extends VersionActions {
         );
     }
 
-    updateProjectVersion(tree: Tree, newVersion: string) {
-        const write = Effect.fnUntraced(function* ({ manifestPath }: VersionActions['manifestsToUpdate'][number]) {
-            const text = yield* Effect.fromNullishOr(tree.read(manifestPath, 'utf-8'));
-            const [manifest, version] = yield* Effect.all([parse(text), pep440(newVersion)]);
-            tree.write(manifestPath, patch(text, { ...manifest, project: { ...manifest.project, version } }));
-            return `New version ${version} written to manifest: ${manifestPath}`;
-        });
-        return run(Effect.forEach(this.manifestsToUpdate, write));
-    }
-
-    updateProjectDependencies(tree: Tree, { nodes }: ProjectGraph, dependenciesToUpdate: Record<string, string>) {
+    override updateProjectDependencies(tree: Tree, { nodes }: ProjectGraph, dependenciesToUpdate: Record<string, string>) {
         return run(
             Effect.gen({ self: this }, function* () {
                 const floors = new Map(yield* Effect.forEach(Record.toEntries(dependenciesToUpdate), ([dependency, version]) => Effect.all([Effect.map(read(tree, nodes[dependency]), Struct.get('name')), pep440(version)])));

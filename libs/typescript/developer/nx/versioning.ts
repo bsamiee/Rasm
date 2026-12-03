@@ -1,6 +1,6 @@
 import { dirname, join } from 'node:path';
 import type { NodeServices } from '@effect/platform-node/NodeServices';
-import { readCachedProjectGraph, type Tree } from '@nx/devkit';
+import { joinPathFragments, readCachedProjectGraph, type Tree } from '@nx/devkit';
 import { Array, DateTime, Effect, FileSystem, Option, Order, Predicate, Schema, SemVer, Struct } from 'effect';
 import { type AfterAllProjectsVersioned, VersionActions } from 'nx/release';
 import { run, spawned } from '#/runtime';
@@ -28,7 +28,7 @@ const versionActions = <E>({ read, write, manifest }: { readonly read: (text: st
         readCurrentVersionFromSourceManifest(tree: Tree) {
             return run(
                 Effect.gen({ self: this }, function* () {
-                    const { manifestPath } = yield* Effect.fromOption(Array.head(this.manifestsToUpdate));
+                    const manifestPath = joinPathFragments(this.projectGraphNode.data.root, yield* Effect.fromOption(Array.head(this.validManifestFilenames)));
                     const text = yield* Effect.fromNullishOr(tree.read(manifestPath, 'utf-8'));
                     return { currentVersion: yield* read(text, manifestPath), manifestPath };
                 }),
@@ -39,7 +39,7 @@ const versionActions = <E>({ read, write, manifest }: { readonly read: (text: st
             return Promise.resolve(null);
         }
 
-        override readCurrentVersionOfDependency() {
+        override readCurrentVersionOfDependency(..._: Parameters<VersionActions['readCurrentVersionOfDependency']>): ReturnType<VersionActions['readCurrentVersionOfDependency']> {
             return Promise.resolve({ currentVersion: null, dependencyCollection: null });
         }
 
@@ -52,7 +52,7 @@ const versionActions = <E>({ read, write, manifest }: { readonly read: (text: st
             return run(Effect.forEach(this.manifestsToUpdate, written));
         }
 
-        override updateProjectDependencies(): Promise<string[]> {
+        override updateProjectDependencies(..._: Parameters<VersionActions['updateProjectDependencies']>): ReturnType<VersionActions['updateProjectDependencies']> {
             return Promise.resolve([]);
         }
     };
