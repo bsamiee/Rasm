@@ -1,6 +1,7 @@
 import { existsSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { it, outputs } from '@rasm/testing/nx';
+import { Record } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
@@ -9,7 +10,7 @@ import { cmake, configuredGraph, presets, ran, tree } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const nested = Object.fromEntries(Object.entries({ ...tree, 'CMakePresets.json': presets({ default: { CMAKE_INSTALL_PREFIX: `\${sourceDir}/stage` }, release: { CMAKE_BUILD_TYPE: 'Release' } }) }).map(([file, text]) => [`nested/proj/${file}`, text]));
+const nested = Record.mapKeys({ ...tree, 'CMakePresets.json': presets({ default: { CMAKE_INSTALL_PREFIX: `\${sourceDir}/stage` }, release: { CMAKE_BUILD_TYPE: 'Release' } }) }, (file) => posix.join('nested/proj', file));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

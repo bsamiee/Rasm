@@ -1,4 +1,6 @@
+import { posix } from 'node:path';
 import { it, unportable } from '@rasm/testing/nx';
+import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { configuredGraph, presets, tree } from '#/fixtures';
 
@@ -9,7 +11,7 @@ vi.mock(import('node:path'), async (actual) => {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const nested = Object.fromEntries(Object.entries({ ...tree, 'CMakePresets.json': presets({ default: {} }) }).map(([file, text]) => [`nested/proj/${file}`, text]));
+const nested = Record.mapKeys({ ...tree, 'CMakePresets.json': presets({ default: {} }) }, (file) => posix.join('nested/proj', file));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
