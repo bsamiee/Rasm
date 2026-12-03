@@ -1,8 +1,11 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { execute } from '@rasm/nx/executors/clean';
+import { NxError } from '@rasm/nx/runtime';
+import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
+import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -70,6 +73,19 @@ describe('clean executor', () => {
         expect(['.artifacts/distribution/lib', '.artifacts/release/lib', '.artifacts'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['.artifacts']);
     });
 
+    it('attempts every removal and fails naming the task where one removal fails', async ({ workspace }) => {
+        const graph = await workspace.write(lib).graph({});
+        const packed = join(workspace.root, 'lib/packed');
+        chmodSync(packed, 0o500);
+
+        const cleaned = execute({ targets: ['pack', 'stage'], commands: [], cwd: '.', folders: [] }, workspace.context(graph, 'lib', 'clean')).finally(() => {
+            chmodSync(packed, 0o755);
+        });
+
+        await expect(cleaned).rejects.toSatisfy(refused(Schema.Struct({ ...NxError.fields, subject: Schema.Literal('lib:clean'), reason: Schema.TaggedStruct('Failed', { step: Schema.Literal('remove') }) })));
+        expect(['lib/packed/lib.tgz', 'lib/staged/built.txt'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib/packed/lib.tgz']);
+    });
+
     it('keeps the Nx data of the executor workspace until the post-task reset', async ({ workspace, onTestFinished }) => {
         const graph = await workspace.write({ ...lib, 'nested/cache/nx/workspace-data/project-graph.json': '{}', 'nested/cache/tool/dump.txt': 'temporary' }).graph({});
         const root = join(workspace.root, 'nested');
@@ -99,5 +115,22 @@ describe('clean executor', () => {
         await execute({ targets: [], commands: [[execPath, join(workspace.root, 'tools/record.mjs'), 'cleaned.txt', 'swept']], cwd: 'lib', folders: [] }, workspace.context(graph, 'lib', 'clean'));
 
         expect(readFileSync(join(workspace.root, 'lib/cleaned.txt'), 'utf-8')).toBe('swept');
+    });
+
+    it("appends the words after -- of the run to each of the tool's own clean commands", async ({ workspace }) => {
+        const graph = await workspace.write(lib).graph({});
+
+        await execute({ targets: [], commands: [[execPath, join(workspace.root, 'tools/record.mjs'), 'cleaned.txt', 'swept']], cwd: 'lib', folders: [], __unparsed__: ['--verbose', 'all'] }, workspace.context(graph, 'lib', 'clean'));
+
+        expect(readFileSync(join(workspace.root, 'lib/cleaned.txt'), 'utf-8')).toBe('swept\n--verbose\nall');
+    });
+
+    it("stops at the first of the tool's own clean commands that fails, before any removal", async ({ workspace }) => {
+        const graph = await workspace.write(lib).graph({});
+
+        const cleaned = execute({ targets: ['pack'], commands: [[execPath, '-e', 'process.exit(1)'], [execPath, join(workspace.root, 'tools/record.mjs'), 'cleaned.txt', 'swept']], cwd: 'lib', folders: [] }, workspace.context(graph, 'lib', 'clean'));
+
+        await expect(cleaned).rejects.toSatisfy(refused(Schema.Struct({ ...NxError.fields, reason: Schema.TaggedStruct('Exited', { code: Schema.Literal(1) }) })));
+        expect(['lib/cleaned.txt', 'lib/packed/lib.tgz'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib/packed/lib.tgz']);
     });
 });
