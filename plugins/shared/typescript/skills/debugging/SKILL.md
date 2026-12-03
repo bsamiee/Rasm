@@ -48,7 +48,7 @@ Launches take the entry as `program` and breakpoints in `.ts` sources:
 Running processes attach by `pid` with `wait_seconds` 3, answering `running` with row `child 1` once js-debug attached:
 - Requests sent before row `child 1` appears run past every breakpoint
 - Breakpoint rows of an attached process read `pending` until the line first runs
-- Processes under `--disable-sigusr1`, or beside another process holding their inspector port, open no inspector on attach, so they restart under `--inspect=127.0.0.1:<port>` and attach by `address`
+- PID attach finds the process's inspector. If activation fails, start Node with `--inspect=127.0.0.1:<free-port>` and attach by PID or address
 - Code that runs at startup starts under `--inspect-wait=127.0.0.1:<port>`, which holds the process until a client attaches, and the attach binds `breakpoints` before its first line
 - `websocket` `<webSocketDebuggerUrl>` attaches one target of the port's `/json/list`
 - Single executables attach by `pid`, or start under `NODE_OPTIONS=--inspect=127.0.0.1:<port>`
@@ -58,6 +58,7 @@ Running processes attach by `pid` with `wait_seconds` 3, answering `running` wit
 ## [05]-[STOPS]
 
 js-debug takes conditions, hit counts, and logpoints, and refuses function breakpoints:
+- Set logpoints in Node's type-stripped `.ts` files on launch. js-debug 1.140.1 can evaluate expressions twice if added after the file loads
 - Exception filters are `all` and `uncaught`, none armed by default: `exceptions: ["uncaught"]` stops on an uncaught throw or rejection, `["all"]` on every throw
 - Top-level throws of an ES module stop under `uncaught` as `Paused on promise rejection` inside `node:internal/modules/esm`, and under `all` at the throw
 - Snapshot locals hold the innermost block scope, and `read` `scopes` lists function, closure, module, and global scopes by ref

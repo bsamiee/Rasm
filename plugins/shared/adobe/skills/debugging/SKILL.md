@@ -40,13 +40,13 @@ Host gates beside the Illustrator rows of `adobe:coding`:
 
 ## [03]-[BROKER]
 
-Hosts take development loads from one broker on `127.0.0.1:14001` announced over Adobe's Vulcan bus as endpoint `UTDS` with payload `{"port":14001}`. UXP Developer Tool's service is one, and a plain Node broker announces itself through `VulcanAdapter` of `@adobe-fixed-uxp/uxp-devtools-helper`, calling `setServerDetails(true, '{"port":14001}')` once.
+Run `nx serve <project>` to start `@rasm/uxp/serve` for the built plug-in. Hosts take development loads from one broker on `127.0.0.1:14001` announced over Adobe's Vulcan bus as endpoint `UTDS` with payload `{"port":14001}`. The Nx broker announces itself through `VulcanAdapter` of `@adobe-fixed-uxp/uxp-devtools-helper` and calls `setServerDetails(true, '{"port":14001}')` once.
 
-Frames on `ws://127.0.0.1:14001/socket/app` carry `command`, `action`, and `requestId`, each answered by `{"command": "reply", "requestId": <n>}` with its fields or an `error`:
-- `{"command": "ready"}` when the host's socket opens, answered by `initRuntimeClient`
+Requests on `ws://127.0.0.1:14001/socket/app` carry `command`, `action`, and `requestId`. Replies carry `{"command": "reply", "requestId": <n>}` with result fields or an `error`:
+- Broker sends `{"command": "ready"}` when the host connects, and the host answers with `initRuntimeClient`
 - `App/info` answers `appId` (the manifest `host.app` value), `appName`, `appVersion`, `uxpVersion`, and `supportedFeatures`
 - `Plugin/load` with `"params": {"provider": {"type": "disk", "path": "<build>"}}` and `"breakOnStart": false` answers `pluginSessionId`
-- `Plugin/reload` and `Plugin/unload` take `pluginSessionId`, and `Plugin/validate` is never sent
+- `Plugin/reload` and `Plugin/unload` take `pluginSessionId`
 - CDP travels as `{"command": "CDT", "pluginSessionId": "<session>", "cdtMessage": "<CDP JSON>"}` both ways
 - Debuggers reach a session at `ws://127.0.0.1:14001/socket/cdt/<session>`, announced to the host by `Plugin/cdtConnected` and `Plugin/cdtDisconnected`
 
@@ -58,9 +58,9 @@ Broker rules:
 ## [04]-[UXP_SESSION]
 
 Sessions run in order:
-1. Start the broker, and read `<session>` from its `Plugin/load` answer, or from `webSocketDebuggerUrl` of its `/json/list`
-2. `session` `attach` with language `javascript`, `websocket` `ws://127.0.0.1:14001/socket/cdt/<session>`, breakpoints in the `.ts` sources, and `settings` `{"cwd": "<build>"}`, where js-debug resolves relative map sources
-3. Breakpoints read `bound` on their TypeScript line, and `pending` takes `Plugin/reload` of the session, or a rebuild a watching broker reloads
+1. After the plug-in loads, read its debugger URL from `nx serve` output or `webSocketDebuggerUrl` in the Nx broker's `/json/list`
+2. `session` `attach` with language `javascript`, `websocket` set to the debugger URL, breakpoints in the `.ts` sources, and `settings` `{"cwd": "<build>"}`, where js-debug resolves relative map sources
+3. Breakpoints read `bound` on their TypeScript line. Rebuild to reload a plug-in with `pending` breakpoints
 4. Trigger the code by its real entry: a menu command, a panel action, a tool call reaching the plug-in, or a host event
 5. `resume` `wait` answers a stop on the TypeScript line
 
@@ -78,10 +78,10 @@ Session facts:
 
 Development loads run new code with no relaunch, and installed plug-ins at the next host launch alone. Reloads run in order:
 1. Rebuild, then `rg -c '<changed text>' <build>/main.js` counts the changed source
-2. `Plugin/reload` of `<session>` runs new output in place, keeping its debugger and breakpoints
+2. Wait for `nx serve` to log a successful `Plugin/reload`. A reload can close the debugger session or return a new `pluginSessionId`
 3. Rerun the failing operation, and a stop on its fixed line shows its new value
 
-UXP scripts take a debugger where `App/info` lists `supportedFeatures.debugScripts` true, and elsewhere `execute_script` of server `atelier` answers their failure line:
+UXP scripts take a broker with script debugging where `App/info` lists `supportedFeatures.debugScripts` true. Elsewhere `execute_script` of server `atelier` answers their failure line:
 - `Plugin/runScript` takes `"params": {"provider": {"type": "disk", "path": "<folder>"}, "fileName": "<script>", "userArgs": []}` and `"breakOnStart": true`
 - Answers name a `pluginSessionId`, and `session` attaches to it with `stop_on_entry` true, so js-debug keeps the pause at line 1 (`Break on start`)
 - `resume` runs the script, and debuggers joining before its runtime exists get no CDP answers and no stop
@@ -111,7 +111,7 @@ Host facts beside the crash method of `tool:debugging`:
 
 - Breakpoint `pending` after a reload -> map sources fail from `cwd`: fix `<build>` or its map, never debug a copy elsewhere
 - Breakpoint `bound` and no stop after the trigger -> code not reached: read host logs, then move the breakpoint up its call path
-- Session `detached` after a reload -> attach again to the same `<session>`
+- Session `detached` or changed `pluginSessionId` after reload -> attach to current `webSocketDebuggerUrl` from the Nx broker's `/json/list`
 - Host crash during a stop -> keep its report, relaunch, and stop again reading named scalars alone
 - `require("<host>")` throwing in the plug-in console -> a host gate missing
 - `Plugin/load` answered with an `error` -> host refused the manifest, named in its UXP log

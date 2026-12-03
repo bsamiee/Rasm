@@ -62,7 +62,7 @@ Test binaries launch from the `binary-path` and `cwd` nextest listed, `args` `["
 - Tests reading nextest variables (setup scripts, `NEXTEST_*`) run under nextest's wrapper, as it lifts capture and time limits for one test:
 
 ```bash
-cargo nextest run --cargo-profile debug -p <package> -E 'test(=<test>)' --debugger "rust-lldb --batch -o 'breakpoint set -n rust_panic' -o run -o 'thread backtrace -c 30' -o 'frame variable' --"
+cargo nextest run --cargo-profile debug -p <package> -E 'test(=<test>)' --debugger "rust-lldb --batch -o 'breakpoint set -n rust_panic' -o run -o 'thread backtrace -c 30' --"
 ```
 
 `PASS` or `FAIL` there reports the debugger's exit, never the test's.
@@ -86,7 +86,8 @@ Objective-C exceptions abort a Rust program with `fatal runtime error: Rust cann
 
 Locals print through rustc's formatters: `size=<n>` for collections, `strong=<n>, weak=<n>` for `Rc` and `Arc`, `Some(<value>)` and `<Variant>(<fields>)` for enums. Reads past a summary take these calls:
 - `read` `value` opens one: `[<index>]` entries of a collection, child `value` of a smart pointer, `[raw]` its own layout
-- `evaluate` takes CodeLLDB's simple expressions: paths, fields, tuple fields (`note.0` inside `Some`), indexing (`names[1]`), arithmetic, comparisons
+- `evaluate` takes CodeLLDB's simple expressions: paths, fields, indexing (`names[1]`), arithmetic, comparisons
+- For `note = Some((3, 4))`, `read` `value` opens child `0` at each level and `evaluate` `/py $note[0][0]` returns `3`
 - Method calls answer `Syntax error`, members `Attribute '<name>' is not defined`, and `*<rc>` `<error: invalid value object>`
 - `/nat <expression>` runs LLDB's C++ evaluator over fields and casts, and Rust syntax beyond them fails
 - Breakpoint conditions and logpoint `{<expression>}` holes take simple expressions, and logpoint text arrives as `[console]` output

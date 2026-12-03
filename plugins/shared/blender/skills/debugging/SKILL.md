@@ -81,7 +81,7 @@ Arguments and their reasons:
 - Packages bundled inside an extension take their own mapping before the extension root, as the first matching root wins
 - `tracer: pure python` -> debugpy holds no compiled tracer for Blender's Python minor, install of [02] again
 
-Trigger from `execute_blender_code`, the timer returning at once:
+Trigger from `execute_blender_code` of the `blender` MCP server once its GUI connection in `blender:host` works. The timer returns at once:
 
 ```python
 import bpy

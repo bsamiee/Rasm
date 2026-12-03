@@ -9,7 +9,7 @@ Covers CPython programs under debugpy and CPython's own stack, fault, and profil
 
 ## [01]-[ENVIRONMENT]
 
-Interpreters a launch runs import `debugpy`, and `pytest` for test launches: projects list both in their development group (`uv add --dev debugpy pytest`), scripts list `debugpy` in their `dependencies`.
+Launches prefer `debugpy` in the program's Python environment. If it is absent, an installed `debugpy-adapter` can run the selected interpreter. Test launches still import `pytest` in that interpreter.
 
 Launch readings:
 - Launch output `No module named 'debugpy'` -> add `debugpy` to the named interpreter's environment

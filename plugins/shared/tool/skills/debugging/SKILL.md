@@ -5,7 +5,7 @@ description: "Use when a program misbehaves at runtime and its cause is unproven
 
 # [TOOL_DEBUGGING]
 
-Covers runtime defects of programs the `debugger` MCP server drives, and the evidence a hang or crash leaves on macOS.
+Derang runs as the Tool plugin's `debugger` MCP server. Use it to stop and inspect programs with runtime defects. Use macOS stack and crash reports when a program hangs or exits.
 
 - Use the `debugging` skill of the program's language or host for its launch forms, attach routes, and runtime stack tools
 - Use `code:test` for the test that keeps a fixed defect fixed
@@ -75,13 +75,15 @@ Answers lead with rows of what any session did since the previous call, then row
 
 ## [04]-[BREAKPOINTS]
 
+Give a source `file` and either `line` or `statement` when launching, attaching, or adding a line breakpoint. Call `breakpoints` with no edits to list states and armed exception filters.
+
 Breakpoint states and the next action:
 - `bound` -> adapter accepted the line, no proof that a loaded copy of the code runs it
 - `bound, moved to line <n>` -> asked line holds no code, and the stop comes at line `<n>`
 - `pending` -> module not loaded yet, reading `bound` once it loads
 - `failed` -> adapter refused the line, its message following
 
-`restart` keeps each breakpoint at its resolved line, so an edit that moves lines takes `detach` and a new `launch` by statement.
+`restart` reuses the requested line numbers, including those found by statement matching. Launch again by statement when an edit moves the code.
 
 ## [05]-[STOPS]
 

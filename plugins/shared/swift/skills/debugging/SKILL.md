@@ -51,7 +51,7 @@ One route per question:
 
 Executables launch from the build folder of `[01]`:
 - Apps launch by their executable, `<App>.app/Contents/MacOS/<App>`, built Debug
-- Swift's exception filters: `swift_throw`, `swift_catch`, `objc_throw`, `objc_catch`, `cpp_throw`, `cpp_catch`
+- `lldb-dap` advertises exception filters `swift_throw`, `swift_catch`, `objc_throw`, `objc_catch`, `cpp_throw`, `cpp_catch`
 
 ## [04]-[TESTS]
 
@@ -75,7 +75,8 @@ PLATFORM="$(xcrun --show-sdk-platform-path)"
 - Whole-bundle runs run XCTest cases first, then Swift Testing tests in parallel, and `-XCTest` selection runs no Swift Testing test
 - `--filter` matches the ids `swift test list` prints (`<Target>.<Suite>/<test>()`)
 - `$HELPER` launches take `env` `DYLD_FRAMEWORK_PATH` `$PLATFORM/Developer/Library/Frameworks` and `DYLD_LIBRARY_PATH` `$PLATFORM/Developer/usr/lib`
-- Either variable missing -> stop `Fatal error: Failed to open test bundle` naming `XCTest.framework`
+- Missing `DYLD_FRAMEWORK_PATH` -> `Fatal error: Failed to open test bundle` naming `XCTest.framework`
+- Missing `DYLD_LIBRARY_PATH` -> `Fatal error: Failed to open test bundle` naming `libXCTestSwiftSupport.dylib`
 
 Failure stops take `functions`:
 - `failureBreakpoint` stops on each failed Swift Testing expectation and `_XCTFailureBreakpoint` on each XCTest failure, above the test's frame
@@ -97,10 +98,9 @@ Reads at a stop, in order:
 
 Thrown errors stop through filter `swift_throw`:
 - Untyped throw -> frame 0 `swift_willThrow`, frame 1 the throwing line
-- `po $arg1` through `repl` at `swift_willThrow` prints an untyped error
 - Typed throw (`throws(E)`) -> frames 0 and 1 in runtime code, frame 2 the throwing line
 - First stops can come from a framework's own throws it catches -> read frames down to one with a path before the next `continue`
-- `swift_catch` stops where a `catch` receives an error
+- `swift_catch` can stay unresolved. Set a breakpoint on the first executable line in `catch` and print its error binding through `repl` (`po error`)
 
 Traps (`fatalError`, `precondition`, force unwrap, index out of range, overflow) stop with no breakpoint:
 - State reads `stopped, breakpoint, Fatal error: <message>`, or `exception, EXC_BREAKPOINT` for a trap with no message
