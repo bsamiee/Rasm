@@ -28,7 +28,7 @@ use tracing_subscriber::layer::Identity;
 use crate::adapter::Signing;
 use crate::adapter::{CODE, Diagnostics, Invocation, Language, NodeActivation, Unreachable};
 use crate::session::{Capability, Left, Stranded};
-use crate::tools::{Action, Catch, Derang, Edit, Evaluate, Lifecycle, Line, Point, RETENTION, Read, Resume, SessionId, Spec, Start, Subject};
+use crate::tools::{Action, Derang, Lifecycle, RETENTION, Read, Resume, SessionId, Subject};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,53 +39,12 @@ struct Arguments {
     folder: Utf8PathBuf,
 }
 
-#[derive(Debug, Clone)]
-enum Called {
-    Session(Lifecycle),
-    Breakpoints(Edit),
-    Resume(Resume),
-    Read(Read),
-    Evaluate(Evaluate),
-}
-
-impl Called {
-    const fn program(&self) -> Option<usize> {
-        match self {
-            Self::Resume(Resume { program, .. }) | Self::Read(Read { program, .. }) | Self::Evaluate(Evaluate { program, .. }) => *program,
-            Self::Session(_) | Self::Breakpoints(_) => None,
-        }
-    }
-
-    fn rearmed(&self, breakpoints: impl FnOnce(&[Spec]) -> Vec<Spec>, filters: impl FnOnce(&[Catch]) -> Vec<Catch>) -> Option<Self> {
-        match self {
-            Self::Breakpoints(edit) => Some(Self::Breakpoints(Edit { add: breakpoints(&edit.add), exceptions: edit.exceptions.as_deref().map(filters), ..edit.clone() })),
-            Self::Session(Lifecycle::Launch(start)) =>
-                Some(Self::Session(Lifecycle::Launch(Start { breakpoints: breakpoints(&start.breakpoints), exceptions: start.exceptions.as_deref().map(filters), ..start.clone() }))),
-            Self::Session(Lifecycle::Attach(start)) =>
-                Some(Self::Session(Lifecycle::Attach(Start { breakpoints: breakpoints(&start.breakpoints), exceptions: start.exceptions.as_deref().map(filters), ..start.clone() }))),
-            Self::Session(Lifecycle::List | Lifecycle::Restart { .. } | Lifecycle::Detach { .. }) | Self::Resume(_) | Self::Read(_) | Self::Evaluate(_) => None,
-        }
-    }
-}
-
-impl From<Called> for Call {
-    fn from(value: Called) -> Self {
-        match value {
-            Called::Session(lifecycle) => Self::new(Derang::session_tool_attr, &lifecycle),
-            Called::Breakpoints(edit) => Self::new(Derang::breakpoints_tool_attr, &edit),
-            Called::Resume(resume) => Self::new(Derang::resume_tool_attr, &resume),
-            Called::Read(read) => Self::new(Derang::read_tool_attr, &read),
-            Called::Evaluate(evaluate) => Self::new(Derang::evaluate_tool_attr, &evaluate),
-        }
-    }
-}
-
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 enum DerangError {
     #[error("session {session}")]
-    Session { session: SessionId, called: Box<Called>, source: Box<Self> },
+    Session { session: SessionId, program: Option<usize>, source: Box<Self> },
     #[error("held by session {holder}")]
     Held { holder: SessionId, source: Box<Self> },
     #[error("session")]
@@ -109,8 +68,6 @@ enum DerangError {
     #[error("pause stopped nothing in {} s", waited.as_secs())]
     Unpaused { waited: Duration },
     #[error(transparent)]
-    Retry(#[from] Retry),
-    #[error(transparent)]
     Fault(#[from] Fault),
     #[error(transparent)]
     File(#[from] io::Error),
@@ -125,7 +82,7 @@ enum DerangError {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum Retry {
+enum Fault {
     #[error("ref {reference} read under {frames} frames")]
     Shared { reference: u64, frames: usize },
     #[error("statement {statement} in {file}, lines {}", listed(lines))]
@@ -133,7 +90,7 @@ enum Retry {
     #[error("statement given for source name {name}, give line")]
     Named { name: String },
     #[error("source name {name} for {language}")]
-    Source { name: String, language: Language },
+    SourceName { name: String, language: Language },
     #[error("exception filters {}, declared {}", listed(unknown), listed(declared))]
     Filters { unknown: Vec<String>, declared: Vec<String> },
     #[error("scope {name}, scopes {}", listed(held))]
@@ -154,10 +111,6 @@ enum Retry {
     Inspector { pid: u32, limit: Duration, source: Elapsed },
     #[error("call cancelled")]
     Cancelled,
-}
-
-#[derive(Debug, thiserror::Error)]
-enum Fault {
     #[error("program {index} unknown")]
     Program { index: usize },
     #[error("adapter refused {command}{}", fmt::from_fn(|text| iter::chain(message, detail).dedup().try_for_each(|part| write!(text, ", {part}"))))]
@@ -247,107 +200,24 @@ enum Serving {
 }
 
 impl Remedy for DerangError {
-    fn next(&self) -> Option<Next> { self.remedy(None) }
-}
-
-impl DerangError {
-    fn remedy(&self, failed: Option<(SessionId, &Called)>) -> Option<Next> {
-        let called = match (self, failed) {
-            (Self::Session { session, called, source }, _) => return source.remedy(Some((*session, &**called))),
-            (Self::Retry(retry), _) => return retry.remedy(failed.map(|(_, called)| called)),
-            (Self::Held { holder, .. }, _) => Called::Session(Lifecycle::Detach { session: *holder, terminate: false }),
-            (Self::Handle(_), _) => Called::Session(Lifecycle::List),
-            (Self::Exited { .. } | Self::Failed { .. } | Self::Detached, Some((session, _))) => Called::Session(Lifecycle::Restart { session, .. }),
-            (Self::Thread | Self::Frame { .. } | Self::Unthrown, Some((session, called))) => Called::Read(Read { session, of: Subject::Frames { .. }, program: called.program() }),
-            (Self::Expired { .. }, Some((session, called))) => Called::Read(Read { session, of: Subject::Scopes { .. }, program: called.program() }),
-            (Self::Died { .. }, Some((session, called))) => Called::Read(Read { session, of: Subject::Output { since: 0 }, program: called.program() }),
-            (Self::Unpaused { .. }, Some((session, called))) => Called::Resume(Resume { action: Action::Wait, session, program: called.program(), .. }),
-            (
-                Self::Exited { .. } | Self::Failed { .. } | Self::Detached | Self::Thread | Self::Frame { .. } | Self::Unthrown | Self::Expired { .. } | Self::Died { .. } | Self::Unpaused { .. },
-                None,
-            )
-            | (Self::Fault(_) | Self::File(_) | Self::Path(_) | Self::Joined(_) | Self::Processes(_) | Self::Sockets(_), _) => return None,
+    fn next(&self) -> Option<Next> {
+        let (session, program, failed) = match self {
+            Self::Session { session, program, source } => (Some(*session), *program, &**source),
+            other => (None, None, other),
         };
-        Some(Next::Call(called.into()))
-    }
-}
-
-impl Retry {
-    fn remedy(&self, called: Option<&Called>) -> Option<Next> {
-        let retried = match self {
-            Self::Statement { statement, file, lines: [line, _, ..] } => called?.rearmed(
-                |specs| {
-                    specs
-                        .iter()
-                        .map(|spec| match spec {
-                            Spec { point: Point::Source { file: given, line: Line::Statement { statement: stated, near: None }, log }, .. }
-                                if stated.trim() == statement && Utf8Path::new(given) == file =>
-                                Spec { point: Point::Source { file: given.clone(), line: Line::Statement { statement: stated.clone(), near: Some(*line) }, log: log.clone() }, ..spec.clone() },
-                            Spec { point: Point::Source { line: Line::Number { .. } | Line::Statement { .. }, .. } | Point::Function { .. } | Point::Data { .. }, .. } => spec.clone(),
-                        })
-                        .collect()
-                },
-                <[Catch]>::to_vec,
-            ),
-            Self::Filters { unknown, .. } => called?.rearmed(<[Spec]>::to_vec, |filters| filters.iter().filter(|kept| !unknown.contains(&kept.filter)).cloned().collect()),
-            Self::Undeclared { capability } => {
-                let kept: fn(&Spec) -> Option<Spec> = match capability {
-                    Capability::Conditions => |spec| Some(Spec { condition: None, ..spec.clone() }),
-                    Capability::HitCounts => |spec| Some(Spec { hit: None, ..spec.clone() }),
-                    Capability::Logpoints => |spec| {
-                        Some(match &spec.point {
-                            Point::Source { file, line, .. } => Spec { point: Point::Source { file: file.clone(), line: line.clone(), log: None }, ..spec.clone() },
-                            Point::Function { .. } | Point::Data { .. } => spec.clone(),
-                        })
-                    },
-                    Capability::FunctionBreakpoints => |spec| (!matches!(spec.point, Point::Function { .. })).then(|| spec.clone()),
-                    Capability::DataBreakpoints => |spec| (!matches!(spec.point, Point::Data { .. })).then(|| spec.clone()),
-                    Capability::ExceptionConditions =>
-                        return called?.rearmed(<[Spec]>::to_vec, |filters| filters.iter().map(|held| Catch { condition: None, ..held.clone() }).collect()).map(Call::from).map(Next::Call),
-                    Capability::SetVariable
-                    | Capability::SetExpression
-                    | Capability::StepInTargets
-                    | Capability::GotoTargets
-                    | Capability::RestartFrame
-                    | Capability::LoadedSources
-                    | Capability::ClipboardContext
-                    | Capability::ExceptionInfo => return None,
-                };
-                called?.rearmed(|specs| specs.iter().filter_map(kept).collect(), <[Catch]>::to_vec)
-            }
-            Self::Scope { .. } => match called? {
-                Called::Read(Read { session, of: Subject::Scopes { thread, frame, .. }, program }) =>
-                    Some(Called::Read(Read { session: *session, of: Subject::Scopes { thread: *thread, frame: *frame, scope: None }, program: *program })),
-                Called::Read(Read {
-                    of:
-                        Subject::Frames { .. }
-                        | Subject::Value { .. }
-                        | Subject::Threads
-                        | Subject::Modules { .. }
-                        | Subject::Sources
-                        | Subject::Source { .. }
-                        | Subject::Exception { .. }
-                        | Subject::Output { .. },
-                    ..
-                })
-                | Called::Session(_)
-                | Called::Breakpoints(_)
-                | Called::Resume(_)
-                | Called::Evaluate(_) => None,
-            },
-            Self::Cancelled => called.cloned(),
-            Self::Language { .. } => return Some(Next::Retry),
-            Self::Statement { .. }
-            | Self::Shared { .. }
-            | Self::Target { .. }
-            | Self::Unmatched { .. }
-            | Self::Named { .. }
-            | Self::Source { .. }
-            | Self::Unsupported { .. }
-            | Self::Handshake { .. }
-            | Self::Inspector { .. } => None,
+        let lifecycle = |asked: Lifecycle| Call::new(Derang::session_tool_attr, &asked);
+        let read = |of: Subject| session.map(|session| Call::new(Derang::read_tool_attr, &Read { session, of, program }));
+        let call = match failed {
+            Self::Held { holder, .. } => Some(lifecycle(Lifecycle::Detach { session: *holder, terminate: false })),
+            Self::Handle(_) => Some(lifecycle(Lifecycle::List)),
+            Self::Exited { .. } | Self::Failed { .. } | Self::Detached => session.map(|session| lifecycle(Lifecycle::Restart { session, .. })),
+            Self::Thread | Self::Frame { .. } | Self::Unthrown => read(Subject::Frames { .. }),
+            Self::Expired { .. } => read(Subject::Scopes { .. }),
+            Self::Died { .. } => read(Subject::Output { since: 0 }),
+            Self::Unpaused { .. } => session.map(|session| Call::new(Derang::resume_tool_attr, &Resume { action: Action::Wait, session, program, .. })),
+            Self::Session { .. } | Self::Fault(_) | Self::File(_) | Self::Path(_) | Self::Joined(_) | Self::Processes(_) | Self::Sockets(_) => None,
         };
-        retried.map(Call::from).map(Next::Call)
+        call.map(Next::Call)
     }
 }
 

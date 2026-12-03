@@ -44,7 +44,7 @@ use tokio_util::task::TaskTracker;
 use crate::adapter::{Adapter, Feature, GRACE, Invocation, Language, Liveness, Reach, Target};
 use crate::dap::{Connection, Received};
 use crate::tools::{Attached, Catch, Opened, SessionId, Start};
-use crate::{DerangError, Fault, Retry};
+use crate::{DerangError, Fault};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -261,7 +261,7 @@ impl Place {
     fn of(language: Language, given: &str) -> Result<Self, DerangError> {
         match (given.starts_with('<') && given.ends_with('>'), language.profile().has(Feature::Named)) {
             (true, true) => Ok(Self::Named(given.to_owned())),
-            (true, false) => Err(Retry::Source { name: given.to_owned(), language }.into()),
+            (true, false) => Err(Fault::SourceName { name: given.to_owned(), language }.into()),
             (false, _) => Ok(Self::File(given.into())),
         }
     }
@@ -327,14 +327,14 @@ impl Debuggee {
     }
 
     fn needs(&self, wanted: impl IntoIterator<Item = Capability>) -> Result<(), DerangError> {
-        wanted.into_iter().find(|capability| !self.can(*capability)).map_or(Ok(()), |capability| Err(Retry::Undeclared { capability }.into()))
+        wanted.into_iter().find(|capability| !self.can(*capability)).map_or(Ok(()), |capability| Err(Fault::Undeclared { capability }.into()))
     }
 
     fn known(&self, stated: &[Catch]) -> Result<(), DerangError> {
         let declared = self.capabilities.exception_breakpoint_filters.iter().flatten().map(|held| held.filter.clone()).collect_vec();
         let unknown = stated.iter().map(|held| &held.filter).filter(|filter| !declared.contains(filter)).cloned().collect_vec();
         if !unknown.is_empty() {
-            return Err(Retry::Filters { unknown, declared }.into());
+            return Err(Fault::Filters { unknown, declared }.into());
         }
         self.needs(stated.iter().any(|held| held.condition.is_some()).then_some(Capability::ExceptionConditions))
     }
@@ -737,7 +737,7 @@ impl Core {
             waited = &mut initialized => waited.map(|_| false).map_err(died)?,
         };
         if answered {
-            time::timeout(HANDSHAKE, &mut initialized).await.map_err(|source| Retry::Handshake { limit: HANDSHAKE, source })?.map(drop).map_err(died)?;
+            time::timeout(HANDSHAKE, &mut initialized).await.map_err(|source| Fault::Handshake { limit: HANDSHAKE, source })?.map(drop).map_err(died)?;
         }
         if self.read(|held| held.phase.ended()) {
             return Ok(());
@@ -797,7 +797,7 @@ impl Session {
             core.handshake(core.connect().await?, request, configuration).await?;
             let mut states = core.state.subscribe();
             let running = time::timeout(HANDSHAKE, states.wait_for(|held| !matches!(held.phase, Phase::Starting))).await;
-            running.map_err(|source| Retry::Handshake { limit: HANDSHAKE, source })?.map(drop).map_err(|watch::error::RecvError { .. }| DerangError::Died { stranded: None, source: None })
+            running.map_err(|source| Fault::Handshake { limit: HANDSHAKE, source })?.map(drop).map_err(|watch::error::RecvError { .. }| DerangError::Died { stranded: None, source: None })
         };
         let failed = connected.await.map_err(Arc::new).err().or_else(|| {
             core.read(|held| match &held.phase {

@@ -56,7 +56,7 @@ use tokio::{task, time};
 
 use crate::session::Place;
 use crate::tools::{Attached, Launch, Launched, Opened, Start};
-use crate::{DerangError, Fault, Retry};
+use crate::{DerangError, Fault};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -654,7 +654,7 @@ impl Target {
             return Ok((websocket, None));
         }
         self.activate_inspector(environment).await?;
-        let opened = time::timeout(OPENED, self.opened_inspector(&client, &existing)).await.map_err(|source| Retry::Inspector { pid: self.pid, limit: OPENED, source })??;
+        let opened = time::timeout(OPENED, self.opened_inspector(&client, &existing)).await.map_err(|source| Fault::Inspector { pid: self.pid, limit: OPENED, source })??;
         Ok((opened, Some("setImmediate(() => process.getBuiltinModule('node:inspector').close())")))
     }
 
@@ -789,7 +789,7 @@ impl Adapter {
             (
                 language @ (Language::Javascript | Language::Python | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift | Language::Extendscript),
                 unlaunched @ (Launched::Module(_) | Launched::Test(_) | Launched::Url(_)),
-            ) => return Err(Retry::Unsupported { language, target: unlaunched.into() }.into()),
+            ) => return Err(Fault::Unsupported { language, target: unlaunched.into() }.into()),
         };
         let interpreter = match start.language {
             Language::Python => Some(environment.interpreter(python.as_deref(), program.as_deref()).await?),
@@ -865,7 +865,7 @@ impl Adapter {
             (
                 language @ (Language::Javascript | Language::Python | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift | Language::Extendscript),
                 unattached @ (Attached::Pid(_) | Attached::Address(_) | Attached::Websocket(_) | Attached::Specifier(_) | Attached::Wait(_) | Attached::Core { .. }),
-            ) => return Err(Retry::Unsupported { language, target: unattached.into() }.into()),
+            ) => return Err(Fault::Unsupported { language, target: unattached.into() }.into()),
         };
         let folders = iter::chain(binary.as_deref().and_then(Utf8Path::parent), [environment.folder.as_path()]);
         let root = pin!(stream::iter(folders).then(|base| holding(base, ".git")).try_filter_map(|found| ready(Ok(found)))).try_next().await?;

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::{Capability, Core, Debuggee, Phase, spelled, stops};
 use crate::adapter::{Feature, Liveness};
 use crate::tools::{Context, Derang, Evaluate, Every, Form, Read, Subject, Thread};
-use crate::{DerangError, Fault, Retry};
+use crate::{DerangError, Fault};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -117,7 +117,7 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
             let whole = debuggee.can(Capability::ClipboardContext).then_some(&whole as &(dyn Fn(&str) -> Call + Sync));
             let chosen = scopes.iter().filter(|held| scope.as_ref().is_none_or(|name| &held.name == name)).collect_vec();
             if let (Some(name), []) = (scope.as_ref(), chosen.as_slice()) {
-                return Err(Retry::Scope { name: name.clone(), held: scopes.iter().map(|held| held.name.clone()).collect() }.into());
+                return Err(Fault::Scope { name: name.clone(), held: scopes.iter().map(|held| held.name.clone()).collect() }.into());
             }
             let read = stream::iter(chosen).then(async |held| {
                 let reference = held.variables_reference;
@@ -254,7 +254,7 @@ pub(crate) async fn evaluate(session: &Core, Evaluate { expression, frame, threa
                         let held = variables(session, index, &debuggee, scope.variables_reference, None, None).await?;
                         Ok::<_, DerangError>(held.iter().any(|variable| variable.name == expression).then_some(scope.variables_reference))
                     });
-                    pin!(holding).try_next().await?.ok_or(Retry::Undeclared { capability: Capability::SetExpression })?
+                    pin!(holding).try_next().await?.ok_or(Fault::Undeclared { capability: Capability::SetExpression })?
                 }
                 (None, None) => return Err(DerangError::Thread),
             };
@@ -334,7 +334,7 @@ async fn rescoped(session: &Core, index: usize, debuggee: &Debuggee, reference: 
     let frame_id = match &frames.iter().copied().collect_vec() {
         [only] => *only,
         [] => return Err(DerangError::Expired { reference }),
-        [_, _, ..] => return Err(Retry::Shared { reference, frames: frames.len() }.into()),
+        [_, _, ..] => return Err(Fault::Shared { reference, frames: frames.len() }.into()),
     };
     scopes(session, index, debuggee, frame_id).await.map(drop)
 }

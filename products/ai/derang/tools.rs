@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::adapter::Language;
 use crate::session::breakpoints::{self, Registry};
 use crate::session::{Session, inspection, stops};
-use crate::{Called, DerangError, Retry};
+use crate::{DerangError, Fault};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ type Answer = Result<Report, ToolError<DerangError>>;
 pub(crate) trait Opening: DeserializeOwned + JsonSchema + Into<Opened> {
     fn seconds() -> u64;
 
-    fn implied(&self) -> Result<Language, Retry>;
+    fn implied(&self) -> Result<Language, Fault>;
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -202,11 +202,11 @@ pub(crate) struct Launch {
 impl Opening for Launch {
     fn seconds() -> u64 { 10 }
 
-    fn implied(&self) -> Result<Language, Retry> {
+    fn implied(&self) -> Result<Language, Fault> {
         match &self.program {
             Launched::Module(_) | Launched::Test(_) => Ok(Language::Python),
             Launched::Url(_) => Ok(Language::Javascript),
-            unnamed @ Launched::Program(_) => Err(Retry::Language { target: unnamed.into() }),
+            unnamed @ Launched::Program(_) => Err(Fault::Language { target: unnamed.into() }),
         }
     }
 }
@@ -239,11 +239,11 @@ pub(crate) enum Attached<P = u32> {
 impl Opening for Attached {
     fn seconds() -> u64 { 0 }
 
-    fn implied(&self) -> Result<Language, Retry> {
+    fn implied(&self) -> Result<Language, Fault> {
         match self {
             Self::Websocket(_) => Ok(Language::Javascript),
             Self::Specifier(_) => Ok(Language::Extendscript),
-            unnamed @ (Self::Pid(_) | Self::Address(_) | Self::Wait(_) | Self::Core { .. }) => Err(Retry::Language { target: unnamed.into() }),
+            unnamed @ (Self::Pid(_) | Self::Address(_) | Self::Wait(_) | Self::Core { .. }) => Err(Fault::Language { target: unnamed.into() }),
         }
     }
 }
@@ -278,8 +278,7 @@ pub(crate) enum Lifecycle {
     },
 }
 
-#[skip_serializing_none]
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct Edit {
     pub(crate) session: SessionId,
     #[serde(default)]
@@ -464,7 +463,6 @@ impl Derang {
         annotations(open_world_hint = false)
     )]
     async fn session(&self, Parameters(lifecycle): Parameters<Lifecycle>, Extension(progress): Extension<Progress>, cancelled: CancellationToken) -> Answer {
-        let called = Called::Session(lifecycle.clone());
         match lifecycle {
             Lifecycle::List => {
                 let listed = self.sessions.list();
@@ -474,14 +472,14 @@ impl Derang {
                 });
                 Ok(rows.chain(listed.is_empty().then(|| Row::new(["sessions"]).value("none"))).collect())
             }
-            Lifecycle::Launch(start) => self.start(SessionId::mint(), called, start.opened()?, None, &progress, &cancelled).await,
-            Lifecycle::Attach(start) => self.start(SessionId::mint(), called, start.opened()?, None, &progress, &cancelled).await,
+            Lifecycle::Launch(start) => self.start(SessionId::mint(), start.opened()?, None, &progress, &cancelled).await,
+            Lifecycle::Attach(start) => self.start(SessionId::mint(), start.opened()?, None, &progress, &cancelled).await,
             Lifecycle::Restart { session: id, wait_seconds } => {
                 let session = self.sessions.get(id).map_err(DerangError::from)?;
                 let kept = session.read(|held| held.registry.clone());
                 session.release(false).await;
                 let start = Start { wait_seconds: wait_seconds.unwrap_or(session.start.wait_seconds), ..session.start.clone() };
-                self.start(id, called, start, Some(kept), &progress, &cancelled).await
+                self.start(id, start, Some(kept), &progress, &cancelled).await
             }
             Lifecycle::Detach { session: id, terminate } => {
                 let session = self.sessions.get(id).map_err(DerangError::from)?;
@@ -500,9 +498,7 @@ impl Derang {
         ),
         annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
-    async fn breakpoints(&self, Parameters(edit): Parameters<Edit>) -> Answer {
-        self.within(edit.session, Called::Breakpoints(edit.clone()), async |session| breakpoints::edit(&session, edit).await).await
-    }
+    async fn breakpoints(&self, Parameters(edit): Parameters<Edit>) -> Answer { self.within(edit.session, None, async |session| breakpoints::edit(&session, edit).await).await }
 
     #[tool(
         description = concat!(
@@ -512,7 +508,7 @@ impl Derang {
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn resume(&self, Parameters(resume): Parameters<Resume>, Extension(progress): Extension<Progress>, cancelled: CancellationToken) -> Answer {
-        self.within(resume.session, Called::Resume(resume.clone()), async |session| stops::resume(&session, resume, &progress, &cancelled).await).await
+        self.within(resume.session, resume.program, async |session| stops::resume(&session, resume, &progress, &cancelled).await).await
     }
 
     #[tool(
@@ -522,20 +518,17 @@ impl Derang {
         ),
         annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
-    async fn read(&self, Parameters(read): Parameters<Read>) -> Answer { self.within(read.session, Called::Read(read.clone()), async |session| inspection::read(&session, read).await).await }
+    async fn read(&self, Parameters(read): Parameters<Read>) -> Answer { self.within(read.session, read.program, async |session| inspection::read(&session, read).await).await }
 
     #[tool(
         description = "Evaluate an expression in a frame, run a debugger console command, or set a variable or expression to value, and answer the result and what the program printed",
         annotations(open_world_hint = false)
     )]
     async fn evaluate(&self, Parameters(evaluate): Parameters<Evaluate>, cancelled: CancellationToken) -> Answer {
-        self.within(evaluate.session, Called::Evaluate(evaluate.clone()), async |session| {
-            cancelled.run_until_cancelled(inspection::evaluate(&session, evaluate)).await.unwrap_or(Err(Retry::Cancelled.into()))
-        })
-        .await
+        self.within(evaluate.session, evaluate.program, async |session| cancelled.run_until_cancelled(inspection::evaluate(&session, evaluate)).await.unwrap_or(Err(Fault::Cancelled.into()))).await
     }
 
-    async fn start(&self, id: SessionId, called: Called, start: Start<Opened>, kept: Option<Registry>, progress: &Progress, cancelled: &CancellationToken) -> Answer {
+    async fn start(&self, id: SessionId, start: Start<Opened>, kept: Option<Registry>, progress: &Progress, cancelled: &CancellationToken) -> Answer {
         let waited = Duration::from_secs(start.wait_seconds);
         let target = start.target.clone();
         let opened = async {
@@ -555,8 +548,8 @@ impl Derang {
                 }
             })
         };
-        let opened = cancelled.run_until_cancelled(opened).await.unwrap_or(Err(Retry::Cancelled.into()));
-        let (session, adapter) = opened.map_err(|source| DerangError::Session { session: id, called: Box::new(called), source: Box::new(source) })?;
+        let opened = cancelled.run_until_cancelled(opened).await.unwrap_or(Err(Fault::Cancelled.into()));
+        let (session, adapter) = opened.map_err(|source| DerangError::Session { session: id, program: None, source: Box::new(source) })?;
         self.sessions.hold(id, session.clone());
         stops::settle(&session, None, waited, progress, cancelled).await;
         let system = session.read(|held| held.system.clone());
@@ -568,10 +561,10 @@ impl Derang {
         Ok(opening.chain(stops::snapshot(&session).await).chain(rebound).collect())
     }
 
-    async fn within(&self, id: SessionId, called: Called, call: impl AsyncFnOnce(Session) -> Result<Vec<Row>, DerangError>) -> Answer {
+    async fn within(&self, id: SessionId, program: Option<usize>, call: impl AsyncFnOnce(Session) -> Result<Vec<Row>, DerangError>) -> Answer {
         let session = self.sessions.get(id).map_err(DerangError::from)?;
         let events = stops::notices(&session);
-        let rows = call(session).await.map_err(|source| DerangError::Session { session: id, called: Box::new(called), source: Box::new(source) })?;
+        let rows = call(session).await.map_err(|source| DerangError::Session { session: id, program, source: Box::new(source) })?;
         Ok(events.into_iter().chain(rows).collect())
     }
 }

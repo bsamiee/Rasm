@@ -25,7 +25,7 @@ use super::inspection::{self, Selected, Thrown, thrown_rows, variable};
 use super::{Capability, Cause, Core, Halt, Phase, Place, State, Stop, spelled};
 use crate::adapter::GRACE;
 use crate::tools::{Action, Context, Derang, Lifecycle, Location, Read, Resume, Subject, Thread};
-use crate::{DerangError, Fault, Retry};
+use crate::{DerangError, Fault};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -394,7 +394,7 @@ pub(crate) async fn resume(session: &Arc<Core>, Resume { action, thread, program
                     let frame_id = debuggee.frame(Some(thread_id), 0).await?.id;
                     let targets = debuggee.connection.request::<requests::StepInTargets>(StepInTargetsArguments { frame_id }).await?.targets;
                     let found = targets.iter().find(|target| target.label == *label).map(|target| target.id);
-                    Some(found.ok_or_else(|| Retry::Target { wanted: label.clone(), held: targets.into_iter().map(|target| target.label).collect() })?)
+                    Some(found.ok_or_else(|| Fault::Target { wanted: label.clone(), held: targets.into_iter().map(|target| target.label).collect() })?)
                 }
             };
             asking(None).request::<requests::StepIn>(StepInArguments { thread_id, single_thread: None, target_id, granularity: None }).await.map(|()| true)?
@@ -404,7 +404,7 @@ pub(crate) async fn resume(session: &Arc<Core>, Resume { action, thread, program
             debuggee.needs([Capability::GotoTargets])?;
             let source = Place::of(session.adapter.language, file)?.source();
             let targets = debuggee.connection.request::<requests::GotoTargets>(GotoTargetsArguments { source, line: u64::from(*line), column: None }).await?.targets;
-            let target_id = targets.first().map(|target| target.id).ok_or_else(|| Retry::Target { wanted: format!("{file}:{line}"), held: Vec::new() })?;
+            let target_id = targets.first().map(|target| target.id).ok_or_else(|| Fault::Target { wanted: format!("{file}:{line}"), held: Vec::new() })?;
             asking(None).request::<requests::Goto>(GotoArguments { thread_id, target_id }).await.map(|()| true)?
         }
         (Action::RestartFrame { frame }, Some(thread_id)) => {

@@ -17,7 +17,7 @@ use super::inspection::{self, Selected};
 use super::{Capability, Cause, Core, Debuggee, Place, Stage, spelled};
 use crate::adapter::Language;
 use crate::tools::{Catch, Edit, Line, Location, Point, Spec};
-use crate::{DerangError, Retry};
+use crate::{DerangError, Fault};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -88,7 +88,7 @@ impl Anchor {
             match (found.as_slice(), near) {
                 ([only], _) => Ok(*only),
                 ([first, _, ..], Some(near)) => Ok(found.iter().copied().min_by_key(|line| line.abs_diff(near)).unwrap_or(*first)),
-                ([], _) | ([_, _, ..], None) => Err(Retry::Statement { statement: wanted.to_owned(), file: file.to_owned(), lines: found }.into()),
+                ([], _) | ([_, _, ..], None) => Err(Fault::Statement { statement: wanted.to_owned(), file: file.to_owned(), lines: found }.into()),
             }
         };
         let (file, given) = match point {
@@ -101,7 +101,7 @@ impl Anchor {
             (Place::File(path), Line::Number { line }) if path.is_absolute() => fs_err::tokio::metadata(path).await.map(|_| *line)?,
             (Place::File(_) | Place::Named(_), Line::Number { line }) => *line,
             (Place::File(path), Line::Statement { statement, near }) => matched(&fs_err::tokio::read_to_string(path).await?, path, statement.trim(), *near)?,
-            (Place::Named(name), Line::Statement { .. }) => return Err(Retry::Named { name: name.clone() }.into()),
+            (Place::Named(name), Line::Statement { .. }) => return Err(Fault::Named { name: name.clone() }.into()),
         };
         Ok(Self::Line(place, number))
     }
@@ -261,7 +261,7 @@ pub(crate) async fn edit(session: &Arc<Core>, Edit { add, remove, exceptions, cl
     let (changes, followers) = session.read(|held| {
         let kept = held.registry.requested.iter().filter(|requested| !requested.until).collect_vec();
         let unmatched = removed.iter().find(|anchor| !kept.iter().any(|requested| requested.matches(anchor)));
-        unmatched.map_or(Ok(()), |anchor| Err(Retry::Unmatched { breakpoint: anchor.to_string(), held: kept.iter().map(|requested| requested.anchor.to_string()).collect() }))?;
+        unmatched.map_or(Ok(()), |anchor| Err(Fault::Unmatched { breakpoint: anchor.to_string(), held: kept.iter().map(|requested| requested.anchor.to_string()).collect() }))?;
         let affected = kept.iter().copied().filter(|requested| clear || removed.iter().any(|anchor| requested.matches(anchor))).chain(&added).collect_vec();
         let places = affected.iter().filter_map(|requested| requested.line().map(|(place, _)| place.clone())).unique().collect();
         let functions = affected.iter().any(|requested| matches!(requested.anchor, Anchor::Function(_)));
