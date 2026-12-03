@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url';
-import { credentialed, Dry, released } from '@rasm/nx/release';
-import { dried, executor, spawned, Words } from '@rasm/nx/runtime';
+import { credentialed, released } from '@rasm/nx/delivery';
+import { dried, Dry, executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Effect, Equal, Option, Path, Schema, SemVer, Struct } from 'effect';
 import { CRATES_IO, indexed } from '#/registry';
 import { Crate, variable } from '#/workspace';

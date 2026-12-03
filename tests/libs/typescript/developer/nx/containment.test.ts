@@ -1,4 +1,5 @@
-import { below, inside, child, templated, within } from '@rasm/nx/inference';
+import { below, child, inside, within } from '@rasm/nx/files';
+import { templated } from '@rasm/nx/inference';
 import { describe, expect, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

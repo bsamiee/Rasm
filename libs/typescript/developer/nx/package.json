@@ -22,10 +22,13 @@
         "#/*.json": "./*.json"
     },
     "exports": {
+        "./delivery": "./delivery.ts",
+        "./files": "./files.ts",
         "./inference": "./inference.ts",
+        "./installation": "./installation.ts",
         "./project-graph": "./project-graph.ts",
-        "./release": "./release.ts",
         "./runtime": "./runtime.ts",
+        "./versioning": "./versioning.ts",
         "./worker": "./worker.ts",
         "./executors.json": "./executors.json",
         "./generators.json": "./generators.json",
@@ -39,10 +42,13 @@
             "#/*.json": "./*.json"
         },
         "exports": {
+            "./delivery": "./dist/delivery.js",
+            "./files": "./dist/files.js",
             "./inference": "./dist/inference.js",
+            "./installation": "./dist/installation.js",
             "./project-graph": "./dist/project-graph.js",
-            "./release": "./dist/release.js",
             "./runtime": "./dist/runtime.js",
+            "./versioning": "./dist/versioning.js",
             "./worker": "./dist/worker.js",
             "./executors.json": "./executors.json",
             "./generators.json": "./generators.json",

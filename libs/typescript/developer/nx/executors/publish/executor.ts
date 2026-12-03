@@ -1,7 +1,7 @@
 import { Array, Effect, Option, pipe, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
-import { credentialed, Dry, forwarded, packaged, released } from '#/release';
-import { dried, executor, spawned, Words } from '#/runtime';
+import { credentialed, forwarded, packaged, released } from '#/delivery';
+import { dried, Dry, executor, spawned, Words } from '#/runtime';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

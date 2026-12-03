@@ -1,6 +1,8 @@
 import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
-import { above, aggregated, type Anchor, EXECUTORS, inside, joined, line, PLATFORM, type Stated, type Verbs } from '@rasm/nx/inference';
+import { above, inside } from '@rasm/nx/files';
+import { aggregated, type Anchor, EXECUTORS, joined, PLATFORM, type Stated, type Verbs } from '@rasm/nx/inference';
+import { line } from '@rasm/nx/runtime';
 import { Array, Glob, identity, Option, pipe, Record, Schema, UndefinedOr } from 'effect';
 import type { Member } from '#/workspace';
 

@@ -1,7 +1,8 @@
 import { join, posix, relative, resolve } from 'node:path';
 import { type CreateNodes, type CreateNodesResultArray, detectPackageManager, hashArray, normalizePath } from '@nx/devkit';
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
-import { aggregated, anchored, caching, executors, inferring, within } from '@rasm/nx/inference';
+import { within } from '@rasm/nx/files';
+import { aggregated, anchored, caching, executors, inferring } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Config, Effect, FileSystem, Filter, Option, Record, Schema, UndefinedOr } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
@@ -35,7 +36,9 @@ const Imaged = Schema.fromJsonString(
 
 const nodes = inferring(Options, run, function* (files, { clients, ...sizes }, { workspaceRoot }) {
     const [fs, anchor] = [yield* FileSystem.FileSystem, anchored(workspaceRoot)];
-    const sized = Object.entries(sizes).map(([flag, size]) => `--${flag} ${size} `).join('');
+    const sized = Object.entries(sizes)
+        .map(([flag, size]) => `--${flag} ${size} `)
+        .join('');
     const started = (forwarded: string) =>
         `mkdir -p "$COLIMA_HOME" && { colima status > /dev/null 2>&1 || { colima start --activate=false --ssh-config=false --mount none --port-forwarder grpc ${sized}--cpus "$(($(getconf _NPROCESSORS_ONLN) / 2))"${forwarded} && colima update && colima ssh -- sudo sh -c 'tune2fs -o discard "$(findmnt -nvo SOURCE -T /var/lib/docker)" && mount -o remount,discard /var/lib/docker'; }; }`;
     const engines = new Set(clients);
@@ -105,7 +108,10 @@ const nodes = inferring(Options, run, function* (files, { clients, ...sizes }, {
         Effect.fnUntraced(function* (file) {
             const { dependencies, devDependencies, nx } = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), Schema.decodeEffect(Imaged));
             const named = Record.keys({ ...dependencies, ...devDependencies });
-            const reached = Array.filterMap(named, Filter.try((name) => readModulePackageJson(name, [join(workspaceRoot, posix.dirname(file))])));
+            const reached = Array.filterMap(
+                named,
+                Filter.try((name) => readModulePackageJson(name, [join(workspaceRoot, posix.dirname(file))])),
+            );
             return { file, tagged: [...named, ...reached.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))].some((name) => engines.has(name)), imaged: !Record.isEmptyRecord(nx.metadata.docker.images) };
         }),
         { concurrency: 'unbounded' },

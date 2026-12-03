@@ -1,5 +1,5 @@
-import { credentialed, Dry, forwarded, released } from '@rasm/nx/release';
-import { dried, executor, Folder, Words } from '@rasm/nx/runtime';
+import { credentialed, forwarded, released } from '@rasm/nx/delivery';
+import { dried, Dry, executor, Folder, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Option, Schema, Struct } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import { built } from '#/host-packages';

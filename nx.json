@@ -98,6 +98,9 @@
             "projectsAffectedByDependencyUpdates": "auto"
         }
     },
+    "namedInputs": {
+        "default": ["{projectRoot}/**/*", "!{projectRoot}/README.md"]
+    },
     "targetDefaults": {
         "@nx/js:release-publish": {
             "executor": "@rasm/nx:publish",

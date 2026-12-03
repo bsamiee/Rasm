@@ -1,8 +1,9 @@
 import { dirname, posix } from 'node:path';
 import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import web from '@nx/web/package.json' with { type: 'json' };
-import { type Anchor, child, extended, inferringFiles, line, manifested, namedInput, type Pass, projected, templated, type Verbs } from '@rasm/nx/inference';
-import { run } from '@rasm/nx/runtime';
+import { child } from '@rasm/nx/files';
+import { type Anchor, extended, inferringFiles, manifested, namedInput, type Pass, projected, templated, type Verbs } from '@rasm/nx/inference';
+import { line, run } from '@rasm/nx/runtime';
 import { Array, Effect, Option, Predicate, Schema } from 'effect';
 import { supportedExtensions } from 'storybook/internal/common';
 import storybook from 'storybook/package.json' with { type: 'json' };

@@ -1,7 +1,7 @@
 import { hash } from 'node:crypto';
 import { patch } from '@decimalturn/toml-patch';
 import type { ExecutorContext } from '@nx/devkit';
-import { globbed } from '@rasm/nx/inference';
+import { globbed } from '@rasm/nx/files';
 import { executor, spawned, toml, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Option, Path, Record, Result, Schema, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';

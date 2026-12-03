@@ -1,8 +1,8 @@
 import { dirname, join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type ProjectGraph, type Tree } from '@nx/devkit';
-import { Locked, relocked, texted } from '@rasm/nx/release';
 import { run, spawned, toml } from '@rasm/nx/runtime';
+import { Locked, relocked, texted } from '@rasm/nx/versioning';
 import { clean, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
 import { Array, Cause, Effect, Function, Option, Predicate, Record, Schema, SemVer, Stream, String, Struct } from 'effect';
 import { VersionActions } from 'nx/release';

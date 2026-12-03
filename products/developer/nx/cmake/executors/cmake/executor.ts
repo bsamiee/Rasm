@@ -35,7 +35,9 @@ const Cmake = Schema.Struct({
             archives: Schema.String.annotate({ description: 'Folder the archives go to, relative to the workspace root, emptied before cpack runs' }),
         }),
     ).annotate({ description: 'Packs the built project with cpack' }),
-    fixes: Schema.optionalKey(Schema.Literal(true)).annotate({ description: `Builds the targets in a tree of their own under ${FIXES} of the build folder, its launchers taking findings as warnings and exporting fixes through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, then applies the fixes with clang-apply-replacements --format` }),
+    fixes: Schema.optionalKey(Schema.Literal(true)).annotate({
+        description: `Builds the targets in a tree of their own under ${FIXES} of the build folder, its launchers taking findings as warnings and exporting fixes through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, then applies the fixes with clang-apply-replacements --format`,
+    }),
     __unparsed__: Words,
 }).annotate({
     title: 'Cmake',

@@ -1,7 +1,9 @@
 import { posix, resolve } from 'node:path';
 import { type CreateNodesContext, DependencyType, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs } from '@nx/devkit/internal';
-import { above, type Anchor, below, EXECUTORS, executors, inside, line, PLATFORM, projected, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
+import { above, below, inside } from '@rasm/nx/files';
+import { type Anchor, EXECUTORS, executors, PLATFORM, projected, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
+import { line } from '@rasm/nx/runtime';
 import { Array, Option, Record, Schema, Struct } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
@@ -44,15 +46,7 @@ const edges = ({ configurations }: Entry) =>
 
 const varied = <R extends Row, A>(rows: readonly R[], each: (row: R) => A) => Option.map(Array.head(rows), (first) => ({ options: each(first), configurations: Record.fromIterableWith(rows, (row) => [row.configuration.name, each(row)] as const), defaultConfiguration: first.configuration.name }));
 
-const memberProject = (
-    { tree, presets, planned, configures, configurations }: Entry,
-    { name, root }: { readonly name: string | undefined; readonly root: string },
-    rows: readonly Row[],
-    { outputPath }: Options,
-    declared: Stated,
-    context: CreateNodesContext,
-    anchor: Anchor,
-): Option.Option<ProjectConfiguration> => {
+const memberProject = ({ tree, presets, planned, configures, configurations }: Entry, { name, root }: { readonly name: string | undefined; readonly root: string }, rows: readonly Row[], { outputPath }: Options, declared: Stated, context: CreateNodesContext, anchor: Anchor): Option.Option<ProjectConfiguration> => {
     const contained = rows.filter(({ configuration }) => inside('.')(configuration.folder));
     const building = preferred(contained.filter(({ member, configuration }) => Array.isReadonlyArrayEmpty(configuration.tidy) && (Array.isReadonlyArrayNonEmpty(member.targets) || Array.isReadonlyArrayNonEmpty(member.artifacts))));
     const configured = (row: Row) => ({ tree, configure: row.configuration.configure });

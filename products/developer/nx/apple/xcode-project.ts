@@ -1,7 +1,8 @@
 import { machine } from 'node:os';
 import { basename, dirname, extname, join, relative } from 'node:path';
 import type { TargetConfiguration } from '@nx/devkit';
-import { inside, type Verbs } from '@rasm/nx/inference';
+import { inside } from '@rasm/nx/files';
+import { type Verbs } from '@rasm/nx/inference';
 import { Array, Glob, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { Run } from '#/executors/run/executor';
 import { pruneExclusions, RESOLVED } from '#/swift-package';
@@ -186,7 +187,11 @@ const xcodeParts = (options: Options, file: string, container: Analyzed['contain
                         parallelism: false,
                         dependsOn: ['^build--*'],
                         inputs: read,
-                        options: { applications: Array.dedupe(archives.flatMap(({ bundles }) => bundles)), approved: archives.map(({ scheme, configuration }) => invoke('-showBuildSettings', scheme, [...generic, '-configuration', configuration, '-json'])), ...(options.outputPath !== undefined && { symbols: join(options.outputPath, 'dSYMs') }) },
+                        options: {
+                            applications: Array.dedupe(archives.flatMap(({ bundles }) => bundles)),
+                            approved: archives.map(({ scheme, configuration }) => invoke('-showBuildSettings', scheme, [...generic, '-configuration', configuration, '-json'])),
+                            ...(options.outputPath !== undefined && { symbols: join(options.outputPath, 'dSYMs') }),
+                        },
                         configurations: Record.map(debugged, (rows) => ({
                             runs: rows.map(({ scheme, extra }) => invoke('build', scheme, extra)),
                             built: rows.map(({ scheme, extra }) => invoke('-showBuildSettings', scheme, [...extra, '-json'])),

@@ -3,7 +3,7 @@ import { basename, delimiter, dirname, join, posix, relative, resolve } from 'no
 import { env } from 'node:process';
 import { hashArray, normalizePath } from '@nx/devkit';
 import { findProjectForPath } from '@nx/devkit/internal';
-import { inside } from '@rasm/nx/inference';
+import { inside } from '@rasm/nx/files';
 import { spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Function, Option, Order, Record, Result, Schema, SemVer, Stdio, String, Struct } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';

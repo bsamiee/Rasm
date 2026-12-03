@@ -1,7 +1,8 @@
 import { join, posix } from 'node:path';
 import { AggregateCreateNodesError, type CreateNodes, escapeGlob, type ProjectConfiguration } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
-import { above, anchored, caching, inferring, manifested, Named } from '@rasm/nx/inference';
+import { above } from '@rasm/nx/files';
+import { anchored, caching, inferring, manifested, Named } from '@rasm/nx/inference';
 import { NxError, run, spawned } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Option, Order, type Record, Schema, String, Struct } from 'effect';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';

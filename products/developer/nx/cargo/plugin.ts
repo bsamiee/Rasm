@@ -2,7 +2,8 @@ import { dirname, join, posix, relative, resolve } from 'node:path';
 import { arch, platform } from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
 import { getNamedInputs, hashObject, mergeTargetConfigurations } from '@nx/devkit/internal';
-import { type Anchor, anchored, caching, globbed, inferring, inside, linking, manifested } from '@rasm/nx/inference';
+import { globbed, inside } from '@rasm/nx/files';
+import { type Anchor, anchored, caching, inferring, linking, manifested } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Function, flow, identity, Option, Record, Schema, String, Struct } from 'effect';
 import { crateInputs, projectTargets, released } from '#/targets';
@@ -57,11 +58,7 @@ const createNodes: CreateNodes = [
         const pass = yield* caching<{ readonly sources: readonly string[]; readonly readings: readonly Reading[]; readonly failures: readonly [string, Error][] }>({
             name: 'cargo.hash',
             modules: [import.meta.resolve('#/workspace')],
-            extra: () =>
-                Effect.map(
-                    globbed(workspaceRoot, Array.cartesianWith(manifests.map(posix.dirname), LAYOUT, posix.join)),
-                    (laid) => [...laid, hashObject(stated), platform, arch],
-                ),
+            extra: () => Effect.map(globbed(workspaceRoot, Array.cartesianWith(manifests.map(posix.dirname), LAYOUT, posix.join)), (laid) => [...laid, hashObject(stated), platform, arch]),
             keep: ({ failures }) => failures.length === 0,
         });
         const { readings, failures } = yield* pass.recall(

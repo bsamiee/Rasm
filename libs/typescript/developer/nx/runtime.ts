@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Worker } from 'node:worker_threads';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type ProjectGraphProjectNode, type TaskGraph } from '@nx/devkit';
-import { killChildOnHostExit } from '@nx/devkit/internal';
+import { killChildOnHostExit, quoteShellArg } from '@nx/devkit/internal';
 import { Array, Cause, Config, ConfigProvider, Duration, Effect, Formatter, Layer, Logger, ManagedRuntime, Match, Option, type PlatformError, Predicate, References, Schema, Scope, type Sink, Stream, String, Struct, Tuple } from 'effect';
 import { Toml } from 'effect/encoding';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
@@ -13,6 +13,7 @@ import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Words = Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Words after -- of the run, appended after the configured arguments', $default: { $source: 'unparsed' }, hidden: true, 'x-priority': 'internal' });
+const Dry = Schema.Struct({ dryRun: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Prints each change and makes none, as NX_DRY_RUN=true does' }) });
 const Folder = Schema.Struct({
     variable: Schema.String.annotate({ description: 'Environment variable naming the folder' }),
     home: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Path segments under the user's home folder the tool reads where the variable is unset, an unset variable without them naming no folder" }),
@@ -83,6 +84,8 @@ const runtime = ManagedRuntime.make(Layer.mergeAll(hosted, Logger.layer([reporte
 
 const run = <A, E>(effect: Effect.Effect<A, E, NodeServices | Scope.Scope>) => runtime.runPromise(effect.pipe(Effect.mapError(legible), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv())));
 
+const line = (argv: readonly string[]) => argv.map(quoteShellArg).join(' ');
+
 const dried = (dryRun = false) => Effect.map(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false)), (stated) => dryRun || stated);
 
 const executor = <S extends Schema.Decoder<unknown>, A>(options: S, body: (stated: S['Type'], context: ExecutorContext, project: ProjectGraphProjectNode) => Effect.fn.Return<A, Error, NodeServices | Scope.Scope>) => {
@@ -140,4 +143,4 @@ const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batched, dried, executor, Folder, legible, located, NxError, request, run, spawned, toml, Words };
+export { batched, dried, Dry, executor, Folder, legible, line, located, NxError, request, run, spawned, toml, Words };

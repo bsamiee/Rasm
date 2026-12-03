@@ -1,6 +1,7 @@
 import { join, relative } from 'node:path';
 import { DependencyType, type RawProjectGraphDependency } from '@nx/devkit';
-import { inside, type Verbs } from '@rasm/nx/inference';
+import { inside } from '@rasm/nx/files';
+import { type Verbs } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
 import { Array, Effect, Glob, Graph, Option, Predicate, Record, Schema } from 'effect';
 import { ATTACH, EXECUTORS, INPUTS, type Options, type Part, PLUGIN, sequenced, SWIFTPM } from '#/targets';

@@ -1,4 +1,4 @@
-import { versionActions } from '@rasm/nx/release';
+import { versionActions } from '@rasm/nx/versioning';
 import { Effect, Struct } from 'effect';
 import { findVersion, MANIFEST, writeVersion } from '#/workspace';
 

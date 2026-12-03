@@ -1,6 +1,6 @@
 import type { Tree } from '@nx/devkit';
-import { texted, versionActions } from '@rasm/nx/release';
 import { run, spawned } from '@rasm/nx/runtime';
+import { texted, versionActions } from '@rasm/nx/versioning';
 import ast from '@xml-tools/ast';
 import xml, { type DocumentCstNode } from '@xml-tools/parser';
 import { Array, Cause, Effect, flow, identity, Option, Result, Schema, SemVer, String, Struct } from 'effect';

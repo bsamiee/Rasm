@@ -1,6 +1,5 @@
 import { join } from 'node:path';
-import { Dry } from '@rasm/nx/release';
-import { dried, executor, spawned } from '@rasm/nx/runtime';
+import { dried, Dry, executor, spawned } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Filter, Option, Order, Record, Schema, String } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { Imaged } from '#/plugin';

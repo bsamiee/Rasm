@@ -1,5 +1,5 @@
-import { Dry, newest } from '@rasm/nx/release';
-import { dried, executor, spawned } from '@rasm/nx/runtime';
+import { dried, Dry, executor, spawned } from '@rasm/nx/runtime';
+import { newest } from '@rasm/nx/versioning';
 import { Array, Effect, Match, Option, Path, Predicate, Record, Result, Schema, SemVer } from 'effect';
 import { CRATES_IO, indexed, listed } from '#/registry';
 import { decoded, MANIFEST, Manifest } from '#/workspace';

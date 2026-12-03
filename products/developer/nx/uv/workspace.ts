@@ -1,6 +1,6 @@
 import { basename, join, posix, relative } from 'node:path';
 import { escapeGlob, normalizePath } from '@nx/devkit';
-import { above, below, globbed } from '@rasm/nx/inference';
+import { above, below, globbed } from '@rasm/nx/files';
 import { toml } from '@rasm/nx/runtime';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Cause, Effect, FileSystem, Function, Graph, Option, Record, Result, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
@@ -170,7 +170,13 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
             python: project?.['requires-python'],
             floor: UndefinedOr.map(project?.['requires-python'], floor),
             published: packaged && project !== undefined && !(project.dynamic.includes('classifiers') || project.classifiers.some((classifier) => classifier.startsWith('Private ::'))),
-            linked: Array.dedupe(Array.getSomes(extended(member.id).flatMap((id) => resolution[id]?.dependencies ?? []).map(resolved)).map(Struct.get('root'))),
+            linked: Array.dedupe(
+                Array.getSomes(
+                    extended(member.id)
+                        .flatMap((id) => resolution[id]?.dependencies ?? [])
+                        .map(resolved),
+                ).map(Struct.get('root')),
+            ),
             checks: Option.toArray(Record.get(checks, member.root)).flat(),
         };
     });

@@ -1,7 +1,8 @@
 import { join, posix, relative } from 'node:path';
 import { normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, isRelativePath } from '@nx/devkit/internal';
-import { above, caching, listed, required } from '@rasm/nx/inference';
+import { above, listed } from '@rasm/nx/files';
+import { caching, required } from '@rasm/nx/inference';
 import { imported } from '@rasm/nx/worker';
 import { Array, Cause, Effect, Filter, Function, Option, Record, Result, Schema, Stream, Struct } from 'effect';
 import type { ESLint } from 'eslint';
@@ -88,11 +89,7 @@ const inspected = Effect.fnUntraced(function* (workspaceRoot: string, compiler: 
 const linted = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, exec: string, roots: readonly { readonly root: string; readonly scope: string }[], options: unknown) {
     const owners = new Map(roots.map(({ root }) => [root, root] as const));
     const scopes = new Map(roots.map(({ root, scope }) => [root, scope] as const));
-    const owned = (root: string) =>
-        Effect.map(
-            listed(workspaceRoot, scopes.get(root) ?? root),
-            (beneath) => beneath.filter((file) => (findProjectForPath(file, owners) ?? '.') === root),
-        );
+    const owned = (root: string) => Effect.map(listed(workspaceRoot, scopes.get(root) ?? root), (beneath) => beneath.filter((file) => (findProjectForPath(file, owners) ?? '.') === root));
     const pass = yield* caching<{ readonly root: string; readonly sources: readonly string[]; readonly installed: readonly string[]; readonly targets: readonly TargetConfiguration[]; readonly typed: boolean }>({ name: 'typescript-eslint.hash', modules: [import.meta.url], options, extra: ({ root }) => owned(root) });
     const row = (root: string) => Effect.map(owned(root), (files) => ({ root, scope: scopes.get(root) ?? root, owned: files }));
     const found = yield* pass.recallAll(roots.map(Struct.get('root')), (missed) => Effect.flatMap(Effect.forEach(missed, row, { concurrency: 'unbounded' }), (rows) => inspected(workspaceRoot, compiler, exec, rows)));

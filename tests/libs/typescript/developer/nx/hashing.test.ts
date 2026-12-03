@@ -14,11 +14,17 @@ const provider = {
     'package.json': '{ "name": "repo", "private": true, "workspaces": ["app", "tools/*"] }',
     'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }',
     'app/package.json': '{ "name": "app", "private": true }',
-    'tools/runner/package.json': '{ "name": "@fixture/runner", "dependencies": { "@fixture/shared": "workspace:*" } }',
-    'tools/runner/executors/run/executor.ts': 'export default async () => ({ success: true });\n',
-    'tools/shared/package.json': '{ "name": "@fixture/shared", "dependencies": { "@fixture/deep": "workspace:*" } }',
-    'tools/shared/index.ts': 'export const shared = 1;\n',
-    'tools/deep/package.json': '{ "name": "@fixture/deep" }',
+    'tools/runner/package.json': '{ "name": "@fixture/runner", "executors": "./executors.json", "imports": { "#/*": "./*.ts" }, "dependencies": { "@fixture/shared": "workspace:*" } }',
+    'tools/runner/executors.json': '{ "executors": { "run": { "implementation": "./dist/executors/run/executor", "schema": "./executors/run/schema.json" } } }',
+    'tools/runner/executors/run/schema.json': '{ "version": 2 }',
+    'tools/runner/executors/run/script.py': 'print(1)\n',
+    'tools/runner/executors/run/executor.ts': "import { shared } from '@fixture/shared';\nexport default async () => ({ success: shared > 0, late: await import('#/late') });\n",
+    'tools/runner/late.ts': 'export const late = 1;\n',
+    'tools/runner/plugin.ts': "import { shared } from '@fixture/shared';\nexport const name = shared;\n",
+    'tools/shared/package.json': '{ "name": "@fixture/shared", "exports": { ".": "./index.ts" }, "dependencies": { "@fixture/deep": "workspace:*" } }',
+    'tools/shared/index.ts': "export { deep as shared } from '@fixture/deep';\n",
+    'tools/shared/unread.ts': 'export const unread = 1;\n',
+    'tools/deep/package.json': '{ "name": "@fixture/deep", "exports": { ".": "./index.ts" } }',
     'tools/deep/index.ts': 'export const deep = 1;\n',
 };
 
@@ -60,15 +66,8 @@ const withContext = inferringFiles(Schema.Struct({}), run, { name: 'context.hash
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('executor package inputs', () => {
-    it.for([
-        { target: 'check--runner', file: 'tools/runner/executors/run/executor.ts', hashes: true },
-        { target: 'check--runner', file: 'tools/shared/index.ts', hashes: true },
-        { target: 'check--runner', file: 'tools/deep/index.ts', hashes: false },
-        { target: 'check', file: 'tools/runner/executors/run/executor.ts', hashes: true },
-        { target: 'nx-release-publish', file: 'tools/runner/executors/run/executor.ts', hashes: true },
-        { target: 'check--shell', file: 'tools/runner/executors/run/executor.ts', hashes: false },
-    ])('app:$target hashes $file ($hashes) where the executor package is a project of the workspace', async ({ target, file, hashes }, { workspace }) => {
+describe('executor inputs', () => {
+    it.for(['check--runner', 'check', 'nx-release-publish'])('app:%s hashes the modules its executor loads from every workspace package, and no other file of them', async (target, { workspace }) => {
         const graph = await workspace
             .write(provider)
             .install(...['runner', 'shared', 'deep'].map((tool) => pathToFileURL(join(workspace.root, 'tools', tool, 'package.json')).href))
@@ -76,7 +75,18 @@ describe('executor package inputs', () => {
 
         const { files } = await workspace.planned(graph, 'app', target, true);
 
-        expect(files.includes(file)).toBe(hashes);
+        expect(files.filter((file) => file.startsWith('tools/')).toSorted()).toStrictEqual(['tools/deep/index.ts', 'tools/runner/executors/run/executor.ts', 'tools/runner/executors/run/schema.json', 'tools/runner/executors/run/script.py', 'tools/runner/late.ts', 'tools/shared/index.ts']);
+    });
+
+    it('a target of another executor hashes none of them', async ({ workspace }) => {
+        const graph = await workspace
+            .write(provider)
+            .install(pathToFileURL(join(workspace.root, 'tools/runner/package.json')).href)
+            .graph(executing('@fixture/runner:run'));
+
+        const { files } = await workspace.planned(graph, 'app', 'check--shell', true);
+
+        expect(files.filter((file) => file.startsWith('tools/'))).toStrictEqual([]);
     });
 
     it.for([
@@ -168,6 +178,6 @@ describe('clean targets', () => {
     it('derives one clean target naming each target whose tool declares outputs, by verb then tool, under the technology where tools differ', () => {
         const targets = aggregated({ build: { tsc: { outputs: ['{projectRoot}/dist'] }, vite: {} }, test: { vitest: { outputs: [] } }, pack: { npm: { outputs: ['{projectRoot}/*.tgz'] } } }, {}, 'typescript', anchored(import.meta.dirname));
 
-        expect([targets['clean--typescript']?.options, targets['clean--typescript']?.metadata?.description]).toStrictEqual([{ targets: ['build--tsc', 'pack--npm'] }, 'Removes the outputs build--tsc and pack--npm declare']);
+        expect(targets['clean--typescript']?.options).toStrictEqual({ targets: ['build--tsc', 'pack--npm'] });
     });
 });

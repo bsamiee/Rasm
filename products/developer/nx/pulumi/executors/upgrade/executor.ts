@@ -1,6 +1,6 @@
 import { join } from 'node:path';
-import { Dry, newest } from '@rasm/nx/release';
-import { dried, executor } from '@rasm/nx/runtime';
+import { dried, Dry, executor } from '@rasm/nx/runtime';
+import { newest } from '@rasm/nx/versioning';
 import { Array, DateTime, Effect, FileSystem, flow, Option, Predicate, Record, Result, Schema, SemVer, Stream } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';

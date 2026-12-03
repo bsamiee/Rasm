@@ -8,7 +8,7 @@ import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { chdir, cwd, env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type TaskGraph, type Tree } from '@nx/devkit';
-import { below } from '@rasm/nx/inference';
+import { below } from '@rasm/nx/files';
 import { NxError } from '@rasm/nx/runtime';
 import { Array, Cause, DateTime, Duration, Effect, Option, Predicate, Record, Schema } from 'effect';
 import type { VersionActions } from 'nx/release';

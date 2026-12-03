@@ -2,11 +2,12 @@ import { join, posix, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { type CreateNodes, normalizePath, type PostTasksExecution, type PreTasksExecution } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
-import { reset } from '@rasm/nx/executors/clean';
-import { aggregated, type Anchor, anchored, EXECUTORS, globbed, inferring, inside, joined, line, manifested, type Verbs } from '@rasm/nx/inference';
-import { run } from '@rasm/nx/runtime';
+import { globbed, inside } from '@rasm/nx/files';
+import { aggregated, type Anchor, anchored, EXECUTORS, inferring, joined, manifested, type Verbs } from '@rasm/nx/inference';
+import { line, run } from '@rasm/nx/runtime';
 import { Array, Config, Duration, Effect, FileSystem, Formatter, Function, Option, pipe, Record, Schema, String } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
+import { resetHandler } from 'nx/src/command-line/reset/reset';
 import { withRunManyOptions } from 'nx/src/command-line/yargs-utils/shared-options';
 import { splitArgsIntoNxArgsAndOverrides } from 'nx/src/utils/command-line-utils';
 import yargs from 'yargs';
@@ -217,7 +218,7 @@ const postTasksExecution: PostTasksExecution = (_, context) =>
                     ({ task: { id }, status, code }) => Effect.sync(() => emitPluginWorkerLog('log', `::error title=${id.replaceAll(/[%\r\n:,]/gu, encodeURIComponent)}::${`${id} ended in ${status} with exit code ${code}`.replaceAll(/[%\r\n]/gu, encodeURIComponent)}`)),
                     { discard: true },
                 ).pipe(Effect.when(ANNOTATED)),
-                reset(context),
+                Effect.promise(() => resetHandler({})).pipe(Effect.when(Effect.succeed(Object.values(context.taskResults).some(({ status, task }) => status === 'success' && task.target.target === 'clean--nx' && task.target.configuration === 'cache')))),
             ],
             { discard: true },
         ),

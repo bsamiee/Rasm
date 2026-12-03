@@ -1,4 +1,4 @@
-import { versionActions } from '@rasm/nx/release';
+import { versionActions } from '@rasm/nx/versioning';
 import { Cause, Effect, Option } from 'effect';
 import { routed } from '#/host-packages';
 

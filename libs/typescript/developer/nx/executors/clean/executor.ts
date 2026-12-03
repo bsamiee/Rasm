@@ -1,12 +1,10 @@
 import { posix } from 'node:path';
-import { type ExecutorContext, getOutputsForTargetAndConfiguration, type PostTasksExecutionContext, readProjectsConfigurationFromProjectGraph, readTargetOptions } from '@nx/devkit';
-import { createTaskId, workspaceDataDirectory } from '@nx/devkit/internal';
+import { getOutputsForTargetAndConfiguration } from '@nx/devkit';
+import { createTaskId } from '@nx/devkit/internal';
 import { Array, Effect, FileSystem, Filter, Option, Order, Path, Record, Schema } from 'effect';
-import { resetHandler } from 'nx/src/command-line/reset/reset';
 import { getFilesForOutputsBatch } from 'nx/src/native';
-import { readProjectGraphCache } from 'nx/src/project-graph/nx-deps-cache';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
-import { above, based, below, EXECUTORS, globbed, inside } from '#/inference';
+import { above, based, below, globbed, inside } from '#/files';
 import { executor, Folder, located, NxError, spawned, Words } from '#/runtime';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -22,27 +20,6 @@ const Clean = Schema.Struct({
     title: 'Clean',
     description:
         "Runs the tool's own clean commands when given, stopping at the first that fails, then removes the outputs the named targets of the project declare and the matches of the named patterns, keeping any the workspace tracks as source, and empties the named folders, attempting every removal and failing with each one that failed",
-});
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const reset = Effect.fnUntraced(function* ({ workspaceRoot, nxJsonConfiguration, taskResults }: PostTasksExecutionContext) {
-    const succeeded = Object.values(taskResults)
-        .filter(({ status }) => status === 'success')
-        .map(({ task }) => task.target);
-    const graph = Option.flatMap(Option.liftPredicate(succeeded, Array.isReadonlyArrayNonEmpty), () => Option.fromNullishOr(readProjectGraphCache()?.projectGraph));
-    const cleaned = Option.match(graph, {
-        onNone: Array.empty<unknown>,
-        onSome: (projectGraph) => {
-            const context: ExecutorContext = { root: workspaceRoot, cwd: workspaceRoot, isVerbose: false, projectGraph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(projectGraph), nxJsonConfiguration };
-            return succeeded.filter(({ project, target }) => projectGraph.nodes[project]?.data.targets?.[target]?.executor === EXECUTORS.clean).map((target): unknown => readTargetOptions(target, context));
-        },
-    });
-    const named = yield* Effect.forEach(cleaned, (options) => Effect.flatMap(Schema.decodeUnknownEffect(Clean)(options), ({ folders }) => Effect.forEach(folders, located)));
-    yield* Effect.when(
-        Effect.promise(() => resetHandler({})),
-        Effect.succeed(Array.getSomes(named.flat()).some((folder) => inside(folder)(workspaceDataDirectory))),
-    );
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -91,4 +68,4 @@ const execute = executor(Clean, function* ({ targets, commands, cwd, folders, pa
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Clean, execute, reset };
+export { Clean, execute };

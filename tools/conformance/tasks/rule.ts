@@ -5,7 +5,8 @@ import { createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, readNxJson } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, findProjectForPath, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { Clean } from '@rasm/nx/executors/clean';
-import { above, based, below, EXECUTORS, inside } from '@rasm/nx/inference';
+import { above, based, below, inside } from '@rasm/nx/files';
+import { EXECUTORS } from '@rasm/nx/inference';
 import { Array, Config, ConfigProvider, Effect, Function, Graph, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { HashPlanInspector, HashPlanner } from 'nx/src/native';
 import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
@@ -119,7 +120,7 @@ export default createConformanceRule({
                             ([provider]) => Option.fromUndefinedOr(packages.get(provider)),
                             Option.filter(({ name }) => !reached.has(name)),
                             Option.toArray,
-                        ).map(({ name }) => ({ sourceProject: task.target.project, message: `${task.id} runs an executor of ${name} and hashes no file of ${name}, so its cached result outlives every change to that executor, name ${name} in the projects of one of its inputs` })),
+                        ).map(({ name }) => ({ sourceProject: task.target.project, message: `${task.id} runs an executor of ${name} and hashes no file of ${name}, so its cached result outlives every change to that executor, state the modules it loads in its inputs` })),
                     ),
                 ...texts.filter(({ text }) => machine.test(text)).map(({ project, at, text }) => ({ sourceProject: project, message: `${at} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
                 ...bases.filter(({ base }) => outside(base)).map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base} outside the workspace, which no other runner holds, write it under an ignored folder inside` })),

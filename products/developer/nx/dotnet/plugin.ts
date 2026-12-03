@@ -3,8 +3,9 @@ import { basename, dirname, extname, format, join, parse, posix, relative } from
 import { env, platform } from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, emitPluginWorkerLog, hashFile, isCI } from '@nx/devkit/internal';
-import { aggregated, type Anchor, anchored, caching, EXECUTORS, globbed, inferring, line, linking, manifested, Named, type Stated, within } from '@rasm/nx/inference';
-import { run, spawned } from '@rasm/nx/runtime';
+import { globbed, within } from '@rasm/nx/files';
+import { aggregated, type Anchor, anchored, caching, EXECUTORS, inferring, linking, manifested, Named, type Stated } from '@rasm/nx/inference';
+import { line, run, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Duration, Effect, Equivalence, FileSystem, Function, Graph, Option, type PlatformError, Record, Result, Schema, Stream, String, Struct, Tuple } from 'effect';
 import { CommandLine } from 'effect/process';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';

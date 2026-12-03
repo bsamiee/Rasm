@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { credentialed } from '@rasm/nx/release';
+import { credentialed } from '@rasm/nx/delivery';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, Path, Schema, Stream, Struct } from 'effect';
 import { commands } from '#/executors/run/executor';

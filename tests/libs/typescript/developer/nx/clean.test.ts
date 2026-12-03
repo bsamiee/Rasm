@@ -136,7 +136,18 @@ describe('clean executor', () => {
     it("stops at the first of the tool's own clean commands that fails, before any removal", async ({ workspace }) => {
         const graph = await workspace.write(lib).graph({});
 
-        const cleaned = execute({ targets: ['pack'], commands: [[execPath, '-e', 'process.exit(1)'], [execPath, join(workspace.root, 'tools/record.mjs'), 'cleaned.txt', 'swept']], cwd: 'lib', folders: [] }, workspace.context(graph, 'lib', 'clean'));
+        const cleaned = execute(
+            {
+                targets: ['pack'],
+                commands: [
+                    [execPath, '-e', 'process.exit(1)'],
+                    [execPath, join(workspace.root, 'tools/record.mjs'), 'cleaned.txt', 'swept'],
+                ],
+                cwd: 'lib',
+                folders: [],
+            },
+            workspace.context(graph, 'lib', 'clean'),
+        );
 
         await expect(cleaned).rejects.toSatisfy(refused(Schema.Struct({ ...NxError.fields, reason: Schema.TaggedStruct('Exited', { code: Schema.Literal(1) }) })));
         expect(['lib/cleaned.txt', 'lib/packed/lib.tgz'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib/packed/lib.tgz']);

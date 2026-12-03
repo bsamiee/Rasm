@@ -1,7 +1,7 @@
 import { createConformanceRule } from '@nx/conformance';
 import boundaries from '@nx/conformance/enforce-project-boundaries';
 import type { ProjectGraph, ProjectGraphProjectNode } from '@nx/devkit';
-import { below, inside } from '@rasm/nx/inference';
+import { below, inside } from '@rasm/nx/files';
 import { Array, Option, Order, Record } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------

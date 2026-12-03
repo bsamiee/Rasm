@@ -1,7 +1,7 @@
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { env } from 'node:process';
-import { inside } from '@rasm/nx/inference';
-import { installed } from '@rasm/nx/release';
+import { inside } from '@rasm/nx/files';
+import { installed } from '@rasm/nx/installation';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Config, Effect, FileSystem, Function, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';

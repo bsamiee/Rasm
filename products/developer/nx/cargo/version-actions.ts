@@ -1,7 +1,7 @@
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type ProjectGraph, type Tree } from '@nx/devkit';
-import { relocked, texted } from '@rasm/nx/release';
 import { run, toml } from '@rasm/nx/runtime';
+import { relocked, texted } from '@rasm/nx/versioning';
 import { Array, Cause, Effect, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { VersionActions } from 'nx/release';
 import { CRATES_IO, indexed, listed } from '#/registry';
