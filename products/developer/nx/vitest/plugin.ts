@@ -1,28 +1,27 @@
 import { basename, dirname, parse, posix } from 'node:path';
 import { env } from 'node:process';
-import { infer, PLATFORM } from '@rasm/nx/inference';
-import { Array, Effect, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { infer } from '@rasm/nx/inference';
+import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { read } from '#/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const { createNodes } = infer(import.meta.url, '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
-    const attachmentsDir = UndefinedOr.map(outputPath, (folder) => posix.join(folder, 'attachments'));
     const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({ modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')], extra: () => Effect.sync(() => Array.fromNullishOr(env['NODE_ENV'])) });
     return yield* workspace.forEach(
         files.filter((file) => parse(file).name === 'vitest.config' || !files.some((other) => dirname(other) === dirname(file) && parse(other).name === 'vitest.config')),
         Effect.fnUntraced(function* (file) {
-            const { suites } = yield* pass.recall(file, read(workspace.workspaceRoot, workspace.holds, file, outputPath, attachmentsDir));
+            const { suites } = yield* pass.recall(file, read(workspace, file, outputPath));
             const tested = yield* Effect.forEach(
                 suites,
-                Effect.fnUntraced(function* ({ root, projects, providers, folders, loaded, packages, outputs }) {
+                Effect.fnUntraced(function* ({ root, projects, providers, folders, loaded, globs, packages, outputs }) {
                     const target = {
                         ...(providers.length > 0 && { executor: 'browser' }),
-                        options: { config: file, projects, ...(attachmentsDir !== undefined && { attachmentsDir }) },
+                        options: { config: file, projects, ...(outputPath !== undefined && { attachmentsDir: posix.join(outputPath, 'attachments') }) },
                         dependsOn: ['codegen--*', '^codegen--*'],
                         cache: true,
-                        inputs: ['default', `^${workspace.input(root)}`, ...(yield* workspace.configInputs(root, loaded, folders)), PLATFORM, { env: 'NODE_ENV' }, { externalDependencies: Array.dedupe(['vitest', ...packages]) }, { dependentTasksOutputFiles: '**/*', transitive: true }],
+                        inputs: ['default', `^${workspace.input(root)}`, ...globs, ...(yield* workspace.configInputs(root, loaded, folders)), workspace.platform, { env: 'NODE_ENV' }, { externalDependencies: packages }, { dependentTasksOutputFiles: '**/*', transitive: true }],
                         outputs,
                         metadata: {
                             description: 'Runs every Vitest project of the suite with vitest run, a suite without a browser provider in one run with every other such suite of the configuration the same nx run tests, as a batch holds every other Nx task until it ends',

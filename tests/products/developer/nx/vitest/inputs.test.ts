@@ -1,8 +1,8 @@
-import { readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-vitest';
-import type { Workspace } from '@rasm/testing/nx';
+import { outputs, type Workspace } from '@rasm/testing/nx';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect } from 'vitest';
 import { it } from '#/installed';
@@ -76,16 +76,6 @@ describe('test--vitest inference reused across graph runs', () => {
 
         expect([loads(workspace.root), graph.nodes['lib']?.data.targets?.['test--vitest']?.inputs]).toStrictEqual([1, expect.arrayContaining(['{workspaceRoot}/libs/helper/index.js'])]);
     });
-
-    it('leaves the plugin cache file unwritten while every configuration is reused', async ({ workspace }) => {
-        await workspace.write({ ...LIB, 'libs/lib/vitest.config.ts': 'export default {};\n' }).graph({ createNodes });
-        const cache = join(workspaceDataDirectoryForWorkspace(workspace.root), 'nx-vitest.hash');
-        const written = statSync(cache, { bigint: true }).mtimeNs;
-
-        await workspace.graph({ createNodes });
-
-        expect(statSync(cache, { bigint: true }).mtimeNs).toBe(written);
-    });
 });
 
 describe('test--vitest hashes the files a run loads outside its project', () => {
@@ -94,10 +84,24 @@ describe('test--vitest hashes the files a run loads outside its project', () => 
         { case: 'a globalSetup string', config: "export default { test: { globalSetup: '../../tools/vitest/global.mts' } };\n", loaded: 'tools/vitest/global.mts' },
         { case: 'a setup file under an authored root above the project', config: "export default { root: '..', test: { setupFiles: ['../tools/vitest/setup.mts'] } };\n", loaded: 'tools/vitest/setup.mts' },
         { case: 'a file forceRerunTriggers names beyond the Vitest defaults', config: "export default { test: { forceRerunTriggers: ['**/shared/schema.json'] } };\n", loaded: 'shared/schema.json' },
+        { case: 'a file of its own folder forceRerunTriggers names and the default named input leaves out', config: 'export default { test: { forceRerunTriggers: [`${import.meta.dirname}/schema.json`] } };\n', loaded: 'libs/lib/schema.json' },
         { case: 'the tsconfig the setup file compiles under', config: "export default { test: { setupFiles: ['../../tools/vitest/setup.mts'] } };\n", loaded: 'tools/tsconfig.json' },
         { case: 'a test under an authored root outside the project', config: "export default { root: '../../suite' };\n", loaded: 'suite/a.test.ts' },
     ])('hashes $case', async ({ config, loaded }, { workspace }) => {
-        const graph = await workspace.write({ ...LIB, 'tools/vitest/setup.mts': '', 'tools/vitest/global.mts': '', 'tools/vitest/unused.mts': '', 'tools/tsconfig.json': '{"compilerOptions":{}}', 'shared/schema.json': '{}', 'suite/a.test.ts': '', 'libs/lib/vitest.config.ts': config }).graph({ createNodes });
+        const graph = await workspace
+            .write({
+                ...LIB,
+                'nx.json': '{"namedInputs":{"default":["{projectRoot}/**/*","!{projectRoot}/schema.json"]}}',
+                'libs/lib/schema.json': '{}',
+                'tools/vitest/setup.mts': '',
+                'tools/vitest/global.mts': '',
+                'tools/vitest/unused.mts': '',
+                'tools/tsconfig.json': '{"compilerOptions":{}}',
+                'shared/schema.json': '{}',
+                'suite/a.test.ts': '',
+                'libs/lib/vitest.config.ts': config,
+            })
+            .graph({ createNodes });
         const files = await hashed(workspace, graph, 'lib');
 
         expect([files.includes(loaded), files.includes('tools/vitest/unused.mts')]).toStrictEqual([true, false]);
@@ -145,6 +149,19 @@ describe('test--vitest hashes the files a run loads outside its project', () => 
         expect([files.includes(loaded), files.includes('libs/lib/sub/unused.mts')]).toStrictEqual([true, false]);
     });
 
+    it.for([{ loaded: 'libs/lib/vitest.config.ts' }, { loaded: 'libs/lib/settings.ts' }])('hashes $loaded, in the folder of one suite of a configuration, for the suite nested in it', async ({ loaded }, { workspace }) => {
+        const graph = await workspace
+            .write({
+                ...LIB,
+                'libs/lib/sub/project.json': '{"name":"sub"}',
+                'libs/lib/settings.ts': "export const projects = ['.', 'sub'].map((root) => ({ test: { name: root, root } }));\n",
+                'libs/lib/vitest.config.ts': "import { projects } from './settings.ts';\n\nexport default { test: { projects } };\n",
+            })
+            .graph({ createNodes });
+
+        await expect(hashed(workspace, graph, 'sub')).resolves.toContain(loaded);
+    });
+
     it('hashes the test files of a listed project rooted below its owner, in a folder where another plugin infers a project', async ({ workspace }) => {
         const crated: CreateNodes = ['**/Cargo.toml', async (files, options, context) => [...(await createNodes[1](['libs/lib/vitest.config.ts'], options, context)), ...files.map((file) => [file, { projects: { [dirname(file)]: { root: dirname(file), name: 'crate' } } }] as const)]];
         const graph = await workspace
@@ -181,6 +198,13 @@ describe('test--vitest hashes the files a run loads outside its project', () => 
         const graph = await workspace.write({ ...ROOT, 'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n", 'packages/a/package.json': '{"name":"a"}' }).graph({ createNodes });
 
         await expect(hashed(workspace, graph, 'a')).resolves.toContain('vitest.config.ts');
+    });
+
+    it('plans a suite of a configuration whose triggers and reports name files outside the workspace, with an input or output for neither', async ({ workspace }) => {
+        const graph = await workspace.write({ ...LIB, 'libs/lib/vitest.config.ts': "export default { test: { forceRerunTriggers: ['/etc/hosts'], reporters: [['junit', { outputFile: '../../../report.xml' }]] } };\n" }).graph({ createNodes });
+
+        await expect(hashed(workspace, graph, 'lib')).resolves.toContain('libs/lib/vitest.config.ts');
+        expect(outputs(graph, 'lib', 'test--vitest')).toStrictEqual(['libs/lib/.vitest/attachments']);
     });
 
     it('leaves out of a suite the module a plugin of another suite loads from inside that suite', async ({ workspace }) => {

@@ -10,13 +10,12 @@ import plugin from '#/package.json' with { type: 'json' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Task = Schema.Struct({ entry: Schema.String, attachmentsDir: Schema.optionalKey(Schema.String) });
 const Reported = Schema.Struct({ outputFile: Schema.OptionFromOptionalKey(Schema.String), outputDir: Schema.OptionFromOptionalKey(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const read = Effect.gen(function* () {
-    const { entry, ...stated } = yield* Schema.decodeUnknownEffect(Task)(workerData);
+    const entry = yield* Schema.decodeUnknownEffect(Schema.String)(workerData);
     const folder = dirname(entry);
     const loaded = yield* recorded;
     if (parse(entry).name === 'vite.config') {
@@ -31,7 +30,7 @@ const read = Effect.gen(function* () {
         try: () =>
             retryOnRequireEsmRace(() =>
                 runner.resolveConfig(
-                    { config: entry, watch: false, ...stated },
+                    { config: entry, watch: false },
                     { logLevel: 'silent', plugins: [{ name: plugin.name, enforce: 'pre', config: { order: 'pre', handler: ({ root: base, test }) => ({ root: resolve(folder, base ?? '.'), ...(test?.root !== undefined && { test: { root: resolve(folder, test.root) } }) }) } }] },
                 ),
             ),
@@ -46,10 +45,11 @@ const read = Effect.gen(function* () {
         loaded,
         dependencies: [entry, ...config.configFileDependencies, ...declared.flatMap(({ viteConfig }) => viteConfig.configFileDependencies)],
         suite: {
-            root,
             attachmentsDir,
             reports: entries.flatMap(([named, decoded]) =>
-                Array.getSomes([Option.firstSomeOf([Option.flatMap(decoded, Struct.get('outputFile')), Option.liftPredicate(outputFile, Predicate.isString), Option.flatMap(Option.liftPredicate(named, Predicate.isString), (key) => Record.get(keyed, key))]), Option.flatMap(decoded, Struct.get('outputDir'))]),
+                Array.getSomes([Option.firstSomeOf([Option.flatMap(decoded, Struct.get('outputFile')), Option.liftPredicate(outputFile, Predicate.isString), Option.flatMap(Option.liftPredicate(named, Predicate.isString), (key) => Record.get(keyed, key))]), Option.flatMap(decoded, Struct.get('outputDir'))]).map((at) =>
+                    resolve(root, at),
+                ),
             ),
             triggers: Array.difference(forceRerunTriggers, defaults.configDefaults.forceRerunTriggers),
             listed: Predicate.isNotNullish(listed),
