@@ -10,10 +10,6 @@ import { ACTIONS, MANIFEST, type Member, Target, type Workspace } from '#/worksp
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const EXECUTORS = executors(plugin.name, collection.executors);
-const DENIED = [
-    { tool: 'cargo-deny', checks: ['bans', 'licenses', 'sources'] },
-    { tool: 'cargo-deny-advisories', checks: ['advisories'] },
-] as const;
 const LOCKED = '--locked';
 const COMPILED = [LOCKED, '--keep-going', '--message-format', 'json-diagnostic-rendered-ansi'] as const;
 const SOURCES: NonNullable<TargetConfiguration['inputs']> = ['default', '^default', { externalDependencies: [] }];
@@ -53,34 +49,20 @@ const crateTargets = (workspace: Workspace, { crate, root, linted, strategies }:
     const outputs = (profile: string) => Option.toArray(workspace.placed).flatMap((artifacts) => products.map(({ folder, file }) => templated('.')(posix.join(artifacts, ...folder, profile, file))));
     const debug = outputs('debug');
     const profiles = ['release', ...workspace.profiles];
-    const built = (profile: readonly string[]) => Array.of({ args: Array.make('build', ...profile, ...COMPILED) });
-    const installed = (profile: readonly string[]) => Array.of({ args: Array.prependAll(['install', '--path', posix.relative(workspace.root, root) || '.', ...profile, ...COMPILED], workspace.toolchain) });
+    const install = Array.prependAll(['install', '--path', posix.relative(workspace.root, root) || '.', ...COMPILED], workspace.toolchain);
     const checked = Array.make([...kinds, ...COMPILED], ...strategies.map((name) => [...kinds, '--profile', name, ...COMPILED]));
-    const linting: Verbs =
-        workspace.libraries.length > 0
-            ? {
-                  check: {
-                      dylint: cargoTarget(
-                          'dylint',
-                          `Reports the Dylint findings of ${crate.name} with cargo dylint`,
-                          { ...selected, commands: Array.map(checked, (selection) => ({ args: Array.make('dylint', '--all', '--fail-on-no-libraries'), trailing: ['--', ...selection] })) },
-                          { cache: true, inputs: [...SOURCES, ...workspace.libraries, { env: 'DYLINT_RUSTFLAGS' }, version('dylint')] },
-                      ),
-                  },
-                  fix: { dylint: cargoTarget('dylint', `Applies the Dylint suggestions for ${crate.name} with cargo dylint --fix`, { ...selected, commands: [{ args: ['dylint', '--all', '--fail-on-no-libraries', '--fix'], trailing: ['--', '--allow-dirty', ...kinds, ...COMPILED] }] }, {}) },
-              }
-            : {};
-    return joined(linting, {
+    const linting = workspace.libraries.length > 0;
+    return {
         build: {
             ...(crate.targets.some(Target.own) && {
                 cargo: cargoTarget(
                     'build',
                     `Builds ${crate.name} with cargo build from the committed Cargo.lock`,
-                    { ...selected, commands: built([]), outputs: debug },
+                    { ...selected, commands: [{ args: ['build', ...COMPILED] }], outputs: debug },
                     {
                         ...(Option.isSome(workspace.placed) && { cache: true }),
                         outputs: debug.map((_, index) => `{options.outputs.${index}}`),
-                        configurations: Record.fromIterableWith(profiles, (profile) => [profile, { commands: built(['--profile', profile]), outputs: outputs(profile) }] as const),
+                        configurations: Record.fromIterableWith(profiles, (profile) => [profile, { commands: [{ args: ['build', ...COMPILED, '--profile', profile] }], outputs: outputs(profile) }] as const),
                     },
                 ),
             }),
@@ -104,10 +86,19 @@ const crateTargets = (workspace: Workspace, { crate, root, linted, strategies }:
             }),
         },
         check: {
+            ...(linting && {
+                dylint: cargoTarget(
+                    'dylint',
+                    `Reports the Dylint findings of ${crate.name} with cargo dylint`,
+                    { ...selected, commands: Array.map(checked, (selection) => ({ args: Array.make('dylint', '--all', '--fail-on-no-libraries'), trailing: ['--', ...selection] })) },
+                    { cache: true, inputs: [...SOURCES, ...workspace.libraries, { env: 'DYLINT_RUSTFLAGS' }, version('dylint')] },
+                ),
+            }),
             rustdoc: cargoTarget('doc', `Reports the rustdoc lint findings of ${crate.name} under every feature with cargo doc --no-deps --all-features`, { ...selected, commands: [{ args: ['doc', '--no-deps', '--all-features', ...COMPILED] }] }, { cache: true }),
             clippy: cargoTarget('clippy', `Reports the clippy findings of ${crate.name} with cargo clippy`, { ...selected, commands: Array.map(checked, (selection) => ({ args: Array.make('clippy', ...selection) })) }, { cache: true, inputs: [...SOURCES, ...linted, { env: 'CLIPPY_CONF_DIR' }] }),
         },
         fix: {
+            ...(linting && { dylint: cargoTarget('dylint', `Applies the Dylint suggestions for ${crate.name} with cargo dylint --fix`, { ...selected, commands: [{ args: ['dylint', '--all', '--fail-on-no-libraries', '--fix'], trailing: ['--', '--allow-dirty', ...kinds, ...COMPILED] }] }, {}) }),
             clippy: cargoTarget('clippy --fix', `Applies the clippy suggestions for ${crate.name} with cargo clippy --fix`, { ...selected, commands: [{ args: ['clippy', '--fix', '--allow-dirty', ...kinds, ...COMPILED] }] }, {}),
         },
         install: {
@@ -116,57 +107,40 @@ const crateTargets = (workspace: Workspace, { crate, root, linted, strategies }:
                     cargo: cargoTarget(
                         'install',
                         `Installs the binaries of ${crate.name} into Cargo's install root with cargo install --path, building in the workspace target folder, in release unless a configuration names a profile`,
-                        { cwd: workspace.root, commands: installed([]) },
-                        Array.match(workspace.profiles, { onEmpty: () => ({}), onNonEmpty: (named) => ({ configurations: Record.fromIterableWith(named, (profile) => [profile, { commands: installed(['--profile', profile]) }] as const) }) }),
+                        { cwd: workspace.root, commands: [{ args: install }] },
+                        { configurations: Record.fromIterableWith(workspace.profiles, (profile) => [profile, { commands: [{ args: [...install, '--profile', profile] }] }] as const) },
                     ),
                 }),
         },
-    });
+    };
 };
 
 const workspaceTargets = (workspace: Workspace): Verbs => {
     const graph = [...[...Array.dedupe([...workspace.members.map((member) => member.manifest), posix.join(workspace.root, MANIFEST)]), workspace.lock].map(templated('.')), ...workspace.configs];
-    const check = Record.fromIterableWith(
-        Option.toArray(workspace.deny).flatMap((files) => DENIED.map((row) => ({ ...row, files }))),
-        ({ tool, files, checks }): readonly [string, TargetConfiguration] => [
-            tool,
-            {
-                cache: true,
-                executor: 'nx:run-commands',
-                options: { cwd: workspace.root, command: ['cargo', 'deny', LOCKED, '--workspace', 'check', '--deny', 'warnings', ...checks] },
-                inputs: [...graph, ...files.map(templated('.')), version('deny'), { externalDependencies: [] }],
-                metadata: { description: `Reports the cargo-deny ${checks.join(', ')} findings of the workspace graph with cargo deny check, failing on any warning, outside the Cargo batch as it reads the whole graph once`, help: { command: 'cargo deny check --help', example: { args: ['--show-stats'] } } },
-            },
-        ],
-    );
-    const sheared = Array.match(workspace.sheared ? workspace.members : [], {
-        onEmpty: () => ({ check: {}, fix: {} }),
-        onNonEmpty: (members) => {
-            const shear = ['cargo', 'shear', LOCKED, '--deny-warnings', ...members.flatMap(({ crate }) => ['--package', crate.name])];
-            const help = { command: 'cargo shear --help', example: { args: ['--expand'] } };
-            const read = [...graph, ...members.map(({ root }) => templated('.')(posix.join(root, '**/*.rs'))), version('shear'), { externalDependencies: [] }];
-            return {
-                check: {
-                    'cargo-shear': {
-                        cache: true,
-                        executor: 'nx:run-commands',
-                        options: { cwd: workspace.root, command: shear },
-                        inputs: read,
-                        metadata: { description: 'Reports the dependencies no source of a workspace member names and the source files no module tree links, with cargo shear over every member, failing on any warning', help },
-                    },
-                },
-                fix: { 'cargo-shear': { executor: 'nx:run-commands', options: { cwd: workspace.root, command: [...shear, '--fix'] }, inputs: read, metadata: { description: 'Removes the dependencies no source of a workspace member names with cargo shear --fix over every member', help } } },
-            };
-        },
+    const deny = (files: readonly string[]) =>
+        Record.map({ 'cargo-deny': ['bans', 'licenses', 'sources'], 'cargo-deny-advisories': ['advisories'] }, (checks) => ({
+            cache: true,
+            executor: 'nx:run-commands',
+            options: { cwd: workspace.root, command: ['cargo', 'deny', LOCKED, '--workspace', 'check', '--deny', 'warnings', ...checks] },
+            inputs: [...graph, ...files.map(templated('.')), version('deny'), { externalDependencies: [] }],
+            metadata: { description: `Reports the cargo-deny ${checks.join(', ')} findings of the workspace graph with cargo deny check, failing on any warning, outside the Cargo batch as it reads the whole graph once`, help: { command: 'cargo deny check --help', example: { args: ['--show-stats'] } } },
+        }));
+    const shear = (suffix: readonly string[], description: string) => ({
+        executor: 'nx:run-commands',
+        options: { cwd: workspace.root, command: ['cargo', 'shear', LOCKED, '--deny-warnings', ...workspace.members.flatMap(({ crate }) => ['--package', crate.name]), ...suffix] },
+        inputs: [...graph, ...workspace.members.map(({ root }) => templated('.')(posix.join(root, '**/*.rs'))), version('shear'), { externalDependencies: [] }],
+        metadata: { description, help: { command: 'cargo shear --help', example: { args: ['--expand'] } } },
     });
     return {
-        check: { ...check, ...sheared.check },
-        fix: sheared.fix,
+        check: {
+            ...Option.getOrUndefined(Option.map(workspace.deny, deny)),
+            ...(workspace.sheared && { 'cargo-shear': { cache: true, ...shear([], 'Reports the dependencies no source of a workspace member names and the source files no module tree links, with cargo shear over every member, failing on any warning') } }),
+        },
+        fix: { ...(workspace.sheared && { 'cargo-shear': shear(['--fix'], 'Removes the dependencies no source of a workspace member names with cargo shear --fix over every member') }) },
         upgrade: {
             cargo: {
                 executor: EXECUTORS.upgrade,
                 inputs: [...graph, { externalDependencies: [] }],
-                options: { cwd: workspace.root },
                 metadata: { description: 'Moves every dependency requirement to its newest release, prereleases above a stable line included, with cargo upgrade, then the lock with cargo update', help: { command: 'cargo upgrade --help', example: { options: { dryRun: true } } } },
             },
         },

@@ -40,7 +40,7 @@ const it = workspaced.extend('tagged', ({ workspace }) => async (release: object
     workspace.write({ ...crates, ...written, '.gitignore': '.bin\n*.txt\n', 'nx.json': JSON.stringify({ release }) }).committed(...tags);
     const graph = await workspace.graph(cargo);
     shimmed(join(workspace.root, '.bin'), { cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
-    vi.stubGlobal('fetch', (url: string | URL) => Promise.resolve(String(url) === 'https://index.crates.io/3/a/app' ? new Response('{"name":"app","vers":"0.2.0","yanked":false,"pubtime":"2026-01-01T00:00:00Z"}\n', { status }) : new Response(null, { status: 404 })));
+    vi.stubGlobal('fetch', (url: string | URL) => Promise.resolve(String(url) === 'https://index.crates.io/3/a/app' ? new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status }) : new Response(null, { status: 404 })));
     vi.stubEnv('CARGO_REGISTRY_TOKEN', 'token');
     await workspace.execute(publish, graph, 'app', 'nx-release-publish');
     return existsSync(join(workspace.root, 'cargo.txt')) ? readFileSync(join(workspace.root, 'cargo.txt'), 'utf-8').replaceAll(workspace.root, '<root>').trim().split('\n') : [];

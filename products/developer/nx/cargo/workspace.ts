@@ -3,7 +3,7 @@ import { normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
 import { templated } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Graph, Option, Predicate, pipe, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Graph, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import plugin from '#/package.json' with { type: 'json' };
@@ -17,21 +17,12 @@ type Member = Workspace['members'][number];
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'Cargo.toml';
-const LOCK = 'Cargo.lock';
 const CRATE = 'nx_cargo';
 const ACTIONS = `${plugin.name}/release/version-actions`;
 const SETTINGS = ['.cargo/config.toml', '.cargo/config'] as const;
 const TOOLCHAIN = ['rust-toolchain.toml', 'rust-toolchain'] as const;
 const CONFIG = [...SETTINGS, ...TOOLCHAIN] as const;
 const CLIPPY = ['.clippy.toml', 'clippy.toml'] as const;
-const PROFILES = ['dev', 'release', 'test', 'bench'] as const;
-const COMPILER = ['RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'RUSTDOC', 'RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'RUSTDOCFLAGS', 'CARGO_ENCODED_RUSTDOCFLAGS', 'RUSTUP_TOOLCHAIN'] as const;
-const KEYS = {
-    BUILD: ['TARGET', 'RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'RUSTDOC', 'RUSTFLAGS', 'RUSTDOCFLAGS'],
-    TARGET: ['LINKER', 'RUNNER', 'RUSTFLAGS', 'RUSTDOCFLAGS'],
-    PROFILE: ['INHERITS', 'OPT_LEVEL', 'DEBUG', 'SPLIT_DEBUGINFO', 'STRIP', 'DEBUG_ASSERTIONS', 'OVERFLOW_CHECKS', 'LTO', 'PANIC', 'CODEGEN_UNITS', 'RPATH', 'TRIM_PATHS', 'CODEGEN_BACKEND', 'RUSTFLAGS'],
-    RESOLVER: ['FEATURE_UNIFICATION', 'LOCKFILE_PATH'],
-} as const;
 const NEXTEST = '.config/nextest.toml';
 const DENY = Record.map({ config: 'deny', exceptions: 'deny.exceptions' }, (stem) => [`${stem}.toml`, `.${stem}.toml`, `.cargo/${stem}.toml`, `.config/${stem}.toml`]);
 
@@ -59,15 +50,13 @@ const Package = Schema.Struct({
             nx: Schema.optionalKey(
                 Schema.Struct({
                     implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-                    tags: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Project tags of [package.metadata.nx] joined to the inferred tags, as Nx joins the tags of a package.json nx field' }),
+                    tags: Schema.String.pipe(Schema.Array, Schema.optionalKey),
                     targets: Schema.optionalKey(
                         Schema.Record(
                             Schema.String,
                             Schema.declare((row: unknown): row is TargetConfiguration => Predicate.isObject(row)),
                         ),
-                    ).annotate({
-                        description: 'Target rows of [package.metadata.nx.targets], merged over the inferred targets as Nx merges the nx field of a package.json, a package.json or project.json beside the crate merging over them',
-                    }),
+                    ),
                 }),
             ),
         }),
@@ -81,7 +70,7 @@ const Metadata = Schema.fromJsonString(
         metadata: Schema.NullOr(Schema.Struct({ 'cargo-shear': Schema.optionalKey(Schema.Unknown), dylint: Schema.optionalKey(Schema.Struct({ libraries: Schema.Array(Schema.Struct({ path: Schema.optionalKey(Schema.String) })) })) })),
     }),
 );
-const Unification = Schema.Literals(['selected', 'workspace', 'package']).annotate({ description: 'Cargo resolver.feature-unification: features unify over the packages one invocation selects, over every workspace member, or per package' });
+const Unification = Schema.Literals(['selected', 'workspace', 'package']);
 const Dependencies = Schema.optionalKey(
     Schema.Record(
         Schema.String,
@@ -102,9 +91,6 @@ const Settings = Schema.Struct({
     unstable: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     build: Schema.Struct({ target: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     resolver: Schema.Struct({ 'feature-unification': Schema.optionalKey(Unification), 'lockfile-path': Schema.optionalKey(Schema.String) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-}).annotate({
-    description:
-        'The [env], [unstable], [build], and [resolver] tables of a Cargo configuration file, an [env] table row merging field by field across layers and yielding to the process environment unless force = true, an [env] value with relative = true, a build.target spec file, and a resolver.lockfile-path resolving against the folder holding its .cargo folder',
 });
 const Environment = Config.all({
     exported: Config.option(Config.String('CARGO_BUILD_TARGET')),
@@ -129,33 +115,22 @@ const decoded = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
         Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)),
     );
 
-const pinned = (cwd: string, toolchains: readonly string[]) =>
-    Array.isReadonlyArrayNonEmpty(toolchains)
-        ? spawned(['rustup', 'show', 'active-toolchain'], { cwd }).pipe(
-              Effect.map((stdout) => pipe(stdout, String.trim, String.split(' '), Array.take(1))),
-              Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),
-          )
-        : Effect.succeed(Array.empty<string>());
-
 const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: string, files: ReadonlySet<string>) {
     const metadata = yield* Effect.flatMap(spawned(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: join(workspaceRoot, posix.dirname(manifest)) }), Schema.decodeEffect(Metadata));
     const root = normalizePath(relative(workspaceRoot, metadata.workspace_root)) || '.';
     const types = Array.difference(Array.dedupe(metadata.packages.flatMap(({ targets }) => targets.flatMap((target) => target.crate_types))), ['lib', 'rlib']);
     const settings = nearest(files, root, SETTINGS);
+    const pinned = Effect.forEach(Array.take(nearest(files, root, TOOLCHAIN), 1), () => Effect.map(spawned(['rustup', 'show', 'active-toolchain'], { cwd: metadata.workspace_root }), (stdout) => `+${Array.headNonEmpty(String.split(stdout, ' '))}`)).pipe(
+        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),
+    );
     const [{ profile, workspace }, host, toolchain, layers, { exported, resolving, gated, directed, relocated }] = yield* Effect.all(
-        [
-            decoded(Manifest, join(metadata.workspace_root, MANIFEST)),
-            Effect.map(spawned(['rustc', '--print', 'host-tuple'], { cwd: metadata.workspace_root }), String.trim),
-            pinned(metadata.workspace_root, nearest(files, root, TOOLCHAIN)),
-            Effect.forEach(settings, (file) => decoded(Settings, join(workspaceRoot, file)), { concurrency: 'unbounded' }),
-            Environment,
-        ],
+        [decoded(Manifest, join(metadata.workspace_root, MANIFEST)), Effect.map(spawned(['rustc', '--print', 'host-tuple'], { cwd: metadata.workspace_root }), String.trim), pinned, Effect.forEach(settings, (file) => decoded(Settings, join(workspaceRoot, file)), { concurrency: 'unbounded' }), Environment],
         { concurrency: 'unbounded' },
     );
     const stated = Array.findFirst(Array.zip(settings, layers), ([file, { resolver }]) => Option.map(Option.fromUndefinedOr(resolver['lockfile-path']), (at) => resolve(workspaceRoot, posix.dirname(posix.dirname(file)), at)));
     const lock = Option.map(relocated, (at) => resolve(metadata.workspace_root, at)).pipe(
         Option.orElse(() => stated),
-        Option.getOrElse(() => join(metadata.workspace_root, LOCK)),
+        Option.getOrElse(() => join(metadata.workspace_root, 'Cargo.lock')),
     );
     const enabled = Option.orElse(gated, () => Array.findFirst(layers, ({ unstable }) => Record.get(unstable, 'feature-unification'))).pipe(Option.contains<unknown>(true));
     const configured = Array.findFirst(Array.zip(settings, layers), ([file, layer]) => Option.map(Option.fromUndefinedOr(layer.build.target), (targets) => ({ targets: Array.ensure(targets), from: join(workspaceRoot, posix.dirname(posix.dirname(file))) })));
@@ -210,6 +185,7 @@ const variable = (key: string) => key.toUpperCase().replaceAll(/[-.]/gu, '_');
 const resolved = (workspaceRoot: string, { metadata, profile, inheritable, host, toolchain, configs, lock, clippy, unstable, unification, layouts }: Reading, files: ReadonlySet<string>, panicking: ReadonlySet<string>) => {
     const within = (at: string) => normalizePath(relative(workspaceRoot, at)) || '.';
     const root = within(metadata.workspace_root);
+    const rustc = ['RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'RUSTDOC', 'RUSTFLAGS', 'RUSTDOCFLAGS'] as const;
     const profiles = Record.keys(Record.filter(profile, ({ inherits }) => inherits !== undefined));
     const strategy = (name: string): string => profile[name]?.panic ?? UndefinedOr.map(profile[name]?.inherits, strategy) ?? 'unwind';
     const strategies = Array.dedupeWith(['release', ...profiles], (left, right) => strategy(left) === strategy(right)).filter((name) => strategy(name) !== strategy('dev'));
@@ -242,19 +218,21 @@ const resolved = (workspaceRoot: string, { metadata, profile, inheritable, host,
         sheared: [metadata.metadata, ...metadata.packages.map(Struct.get('metadata'))].some((held) => held?.['cargo-shear'] !== undefined),
         configs: configs.map(templated('.')),
         lock,
-        toolchain: toolchain.map((name) => `+${name}`),
+        toolchain,
         unification,
         unstable,
         unified: unification === 'workspace' ? crates.map(({ manifest }) => templated('.')(manifest)) : [],
         compiler: [
-            ...COMPILER,
+            'RUSTUP_TOOLCHAIN',
+            ...rustc,
             ...(
                 [
-                    [['BUILD'], KEYS.BUILD],
-                    [Array.dedupe([host, ...layouts.flatMap(({ folder }) => folder)]).map((triple) => `TARGET_${variable(triple)}`), KEYS.TARGET],
-                    [[...PROFILES, ...profiles].map((name) => `PROFILE_${variable(name)}`), KEYS.PROFILE],
+                    [['BUILD'], ['TARGET', ...rustc]],
+                    [['ENCODED'], ['RUSTFLAGS', 'RUSTDOCFLAGS']],
+                    [Array.dedupe([host, ...layouts.flatMap(({ folder }) => folder)]).map((triple) => `TARGET_${variable(triple)}`), ['LINKER', 'RUNNER', 'RUSTFLAGS', 'RUSTDOCFLAGS']],
+                    [['dev', 'release', 'test', 'bench', ...profiles].map((name) => `PROFILE_${variable(name)}`), ['INHERITS', 'OPT_LEVEL', 'DEBUG', 'SPLIT_DEBUGINFO', 'STRIP', 'DEBUG_ASSERTIONS', 'OVERFLOW_CHECKS', 'LTO', 'PANIC', 'CODEGEN_UNITS', 'RPATH', 'TRIM_PATHS', 'CODEGEN_BACKEND', 'RUSTFLAGS']],
                     [['UNSTABLE'], unstable.map(variable)],
-                    [['RESOLVER'], KEYS.RESOLVER],
+                    [['RESOLVER'], ['FEATURE_UNIFICATION', 'LOCKFILE_PATH']],
                 ] as const
             ).flatMap(([scopes, keys]) => Array.cartesianWith(scopes, keys, (scope, key) => `CARGO_${scope}_${key}`)),
         ],

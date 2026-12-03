@@ -5,7 +5,7 @@ import { relocked } from '@rasm/nx/versioning';
 import { Array, Cause, Effect, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { VersionActions } from 'nx/release';
-import { CRATES_IO, indexed, listed } from '#/registry';
+import { CRATES_IO, indexed } from '#/registry';
 import { ACTIONS, MANIFEST, Manifest } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -107,8 +107,8 @@ class CargoVersionActions extends VersionActions {
                 const { manifest, registry = CRATES_IO.name } = yield* this.stated;
                 const { manifest: held } = yield* read(tree, manifest);
                 const crate = yield* Effect.mapError(Effect.fromNullishOr(held.package?.name), () => new Cause.NoSuchElementError(`${manifest} states no package`));
-                const newest = listed(yield* indexed(crate, { registry, cwd: tree.root }));
-                return Option.getOrNull(Option.map(newest, (version) => ({ currentVersion: SemVer.format(version), logText: `the ${registry} index` })));
+                const newest = Array.findFirst(yield* indexed(crate, { registry, cwd: tree.root }), ({ yanked }) => !yanked);
+                return Option.getOrNull(Option.map(newest, ({ version }) => ({ currentVersion: SemVer.format(version), logText: `the ${registry} index` })));
             }),
         );
     }
