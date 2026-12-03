@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
-import { aggregated, type Anchor, anchored, executors, inferring, linking, manifested, namedInput, tagged, templated, type Verbs } from '@rasm/nx/inference';
+import { aggregated, type Anchor, anchored, executors, inferring, linking, namedInput, tagged, templated, type Verbs } from '@rasm/nx/inference';
 import { Folder, line, run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Function, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -66,8 +66,8 @@ const read = Effect.fnUntraced(function* (manifests: readonly string[], anchor: 
         Effect.fnUntraced(
             function* ({ file, host, fields }) {
                 const root = posix.join(file, posix.relative(host.manifest, '.'));
-                const [lock, { stated }] = yield* Effect.all([Effect.findFirst(Array.cartesianWith(ancestorDirectories(posix.join(root, '*')), Array.fromNullishOr(host.build?.lock), posix.join), (at) => fs.exists(join(workspaceRoot, at))), manifested(workspaceRoot, root)]);
-                return { file, root, named: namedInput(root, context), fields, host, stated, dependents: dependents[root] ?? [], lock };
+                const lock = yield* Effect.findFirst(Array.cartesianWith(ancestorDirectories(posix.join(root, '*')), Array.fromNullishOr(host.build?.lock), posix.join), (at) => fs.exists(join(workspaceRoot, at)));
+                return { file, root, named: namedInput(root, context), fields, host, dependents: dependents[root] ?? [], lock };
             },
             (effect, { file }) => Effect.mapError(effect, (error): [string, Error] => [file, error]),
         ),
@@ -197,7 +197,7 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
             tags: [...(Option.isSome(released) ? release : []), ...platforms.map((os) => `os:${os}`), ...(item.host.hosted === true ? [`host:${technology}`] : [])],
             ...Array.match(standalone ? linked : [], { onEmpty: () => ({}), onNonEmpty: (implicitDependencies) => ({ implicitDependencies }) }),
             ...Option.getOrUndefined(Option.map(released, () => ({ release: { version: { versionActions: `${plugin.name}/release/version-actions`, versionActionsOptions: { manifest } } } }))),
-            targets: aggregated(verbs, item.stated, technology, anchor, Record.getSomes({ 'nx-release-publish': published })),
+            targets: aggregated(verbs, technology, anchor, Record.getSomes({ 'nx-release-publish': published })),
         };
         return [item.file, { projects: { [item.root]: configuration } }] as const;
     });

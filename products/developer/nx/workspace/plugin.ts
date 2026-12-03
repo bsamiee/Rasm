@@ -1,15 +1,16 @@
 import { join, posix, relative, resolve } from 'node:path';
 import process from 'node:process';
-import { type CreateNodes, normalizePath, type PostTasksExecution, type PreTasksExecution } from '@nx/devkit';
+import { type CreateNodes, createNodesFromFiles, normalizePath, type ProjectConfiguration, readJsonFile, type PostTasksExecution, type PreTasksExecution } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
-import { aggregated, type Anchor, anchored, EXECUTORS, inferring, joined, manifested, type Verbs } from '@rasm/nx/inference';
+import { aggregated, aggregates, type Anchor, anchored, EXECUTORS, inferring, joined, type Verbs } from '@rasm/nx/inference';
 import { line, run } from '@rasm/nx/runtime';
 import { Array, Config, Duration, Effect, FileSystem, Formatter, Function, Option, pipe, Record, Schema, String } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 import { resetHandler } from 'nx/src/command-line/reset/reset';
 import { withRunManyOptions } from 'nx/src/command-line/yargs-utils/shared-options';
 import { splitArgsIntoNxArgsAndOverrides } from 'nx/src/utils/command-line-utils';
+import type { PackageJson } from 'nx/src/utils/package-json';
 import yargs from 'yargs';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -162,15 +163,24 @@ const workspace = Effect.fnUntraced(function* (files: readonly string[], anchor:
     );
     const held = yield* Effect.filter([ROOT(environments), ['.github/workflows', ACTIONS], ...Option.toArray(Option.map(pixi, PIXI))] as const, ([at]) => fs.exists(join(anchor.workspaceRoot, at)));
     const verbs = held.reduce<Verbs>((all, [, more]) => joined(all, more), {});
-    return yield* Effect.forEach(Record.isEmptyRecord(verbs) ? [] : files, (file) => Effect.map(manifested(anchor.workspaceRoot, '.'), ({ stated }) => [file, { projects: { '.': { root: '.', targets: aggregated(verbs, stated, 'mise', anchor) } } }] as const));
+    return files.filter((file) => file === 'package.json' && !Record.isEmptyRecord(verbs)).map((file) => [file, { projects: { '.': { targets: aggregated(verbs, 'mise', anchor) } } }] as const);
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const createNodes: CreateNodes = [
-    'package.json',
-    inferring(Options, run, function* (files, _settings, context) {
-        return yield* workspace(files, anchored(context.workspaceRoot));
+    '**/{package,project}.json',
+    inferring(Options, run, function* (files, settings, context) {
+        const { workspaceRoot } = context;
+        const anchor = anchored(workspaceRoot);
+        const own = yield* workspace(files, anchor);
+        const stated = (file: string) => (posix.basename(file) === 'project.json' ? readJsonFile<ProjectConfiguration>(join(workspaceRoot, file)).targets : readJsonFile<PackageJson>(join(workspaceRoot, file)).nx?.targets);
+        const overridden = (file: string) => {
+            const targets = aggregates(stated(file) ?? {});
+            return Record.isEmptyRecord(targets) ? {} : { projects: { [posix.dirname(file)]: { targets } } };
+        };
+        const held = files.filter((file) => anchor.holds(posix.dirname(file)));
+        return [...(yield* Effect.promise(() => createNodesFromFiles(overridden, held, settings, context))), ...own];
     }),
 ];
 

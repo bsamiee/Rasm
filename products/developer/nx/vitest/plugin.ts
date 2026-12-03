@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, join, posix } from 'node:path';
 import type { CreateNodes, CreateNodesContext, TargetConfiguration } from '@nx/devkit';
 import { getDaemonClientEnvGeneration } from '@nx/devkit/internal';
-import { type Anchor, executors, extended, inferringFiles, manifested, namedInput, type Pass, PLATFORM, projected, templated } from '@rasm/nx/inference';
+import { type Anchor, executors, extended, inferringFiles, namedInput, type Pass, PLATFORM, projected, templated } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Glob, Option, Record, Schema } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -40,7 +40,6 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
     const projects = yield* Effect.forEach(
         suites,
         Effect.fnUntraced(function* ({ root, projects: selected, setup: declared, providers, written, loaded: configs, packages }) {
-            const { stated } = yield* manifested(context.workspaceRoot, root);
             const setup = declared.filter((at) => existsSync(join(context.workspaceRoot, at)));
             const chain = yield* extended(anchor, root, [root, ...setup.map(dirname)]);
             const outside = Array.dedupe([...configs, ...setup]).map((at) => posix.join('{workspaceRoot}', at));
@@ -59,10 +58,10 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
                     },
                 },
             } satisfies Record<string, TargetConfiguration>;
-            return projected(root, 'vitest', { test, clean: cleared(root) }, stated, anchor, { ...(providers.length > 0 && { tags: ['host:browser'] }), metadata: { technologies: ['vitest', ...providers] } });
+            return projected(root, 'vitest', { test, clean: cleared(root) }, anchor, { ...(providers.length > 0 && { tags: ['host:browser'] }), metadata: { technologies: ['vitest', ...providers] } });
         }),
     );
-    const housed = yield* Effect.forEach(Option.toArray(homeless), (root) => Effect.map(manifested(context.workspaceRoot, root), ({ stated }) => projected(root, 'vitest', { clean: cleared(root) }, stated, anchor)));
+    const housed = Option.toArray(homeless).map((root) => projected(root, 'vitest', { clean: cleared(root) }, anchor));
     return { projects: Record.fromIterableBy([...projects, ...housed], ({ root }) => root) };
 });
 

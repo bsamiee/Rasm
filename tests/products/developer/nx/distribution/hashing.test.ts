@@ -33,17 +33,6 @@ describe('task hashes', () => {
         { project: 'com.example.panel', target: 'build--uxp', edited: { 'panel/main.spec.js': 'main();\n' }, changes: false },
         { project: 'com.example.panel', target: 'build--uxp', base: { 'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }' }, edited: { 'panel/main.spec.js': 'main();\n' }, changes: true },
         { project: 'marker_tools', target: 'build--blender', edited: { 'uv.lock': 'version = 2\n' }, changes: true },
-        {
-            project: 'marker',
-            target: 'build',
-            base: {
-                'package.json': '{ "name": "repo", "private": true, "workspaces": ["rhino"] }',
-                'rhino/manifest.yml': 'name: marker\nversion: 1.2.3\nauthors: [Suite]\ndescription: Marks points\n',
-                'rhino/package.json': '{ "name": "marker", "nx": { "targets": { "build--yak": { "inputs": ["default", "{workspaceRoot}/docs/notes.md"] } } } }',
-            },
-            edited: { 'docs/notes.md': 'Other notes\n' },
-            changes: true,
-        },
         { project: 'Game', target: 'build--unreal', edited: { 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 1 }\n' }, changes: true },
         { project: 'Marker', target: 'build--unreal', edited: { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine2", "Description": "Game", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n' }, changes: true },
         { project: 'Marker', target: 'build--unreal', edited: { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Description": "Shooter", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n' }, changes: false },

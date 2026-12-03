@@ -4,7 +4,7 @@ import { env, platform } from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, emitPluginWorkerLog, hashFile, isCI } from '@nx/devkit/internal';
 import { globbed, within } from '@rasm/nx/files';
-import { aggregated, type Anchor, anchored, caching, EXECUTORS, inferring, linking, manifested, Named, type Stated } from '@rasm/nx/inference';
+import { aggregated, type Anchor, anchored, caching, EXECUTORS, inferring, linking, Named } from '@rasm/nx/inference';
 import { line, run, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Duration, Effect, Equivalence, FileSystem, Function, Graph, Option, type PlatformError, Record, Result, Schema, Stream, String, Struct, Tuple } from 'effect';
 import { CommandLine } from 'effect/process';
@@ -125,7 +125,7 @@ const solution = (closure: readonly Node[]) => (configuration: string) => {
     return assigned.every(([, held]) => held === configuration) ? {} : Record.fromIterableWith(assigned, ([file, held, pair]) => [file, `${held}|${pair}`] as const);
 };
 
-const projected = (nodes: readonly Node[], manifests: readonly Stated[], anchor: Anchor) => {
+const projected = (nodes: readonly Node[], anchor: Anchor) => {
     const placed = Record.fromEntries(nodes.map((node, index) => [dirname(node.file), { index, released: releasable(node) }] as const));
     const referenced = Graph.fromSnapshot({
         type: 'directed',
@@ -137,7 +137,7 @@ const projected = (nodes: readonly Node[], manifests: readonly Stated[], anchor:
     });
     const reached = (graph: typeof referenced, node: Node): readonly Node[] => graph.pipe(Graph.dfs({ start: Option.toArray(Option.map(Record.get(placed, dirname(node.file)), Struct.get('index'))) }), Graph.values, Array.fromIterable);
     const carried = (node: Node) => reached(unreleased, node).flatMap(({ releases }) => Array.fromNullishOr(releases));
-    return Array.zip(nodes, manifests).map(([node, manifest]): [string, CreateNodesResult] => {
+    return nodes.map((node): [string, CreateNodesResult] => {
         const closure = reached(referenced, node);
         const tags = [...(releasable(node) ? ['release'] : []), ...Option.match(limited(node), { onNone: () => [], onSome: (supported) => supported.map((held) => `os:${held}`) }), ...node.tags];
         const listed = Option.liftPredicate(relative(anchor.workspaceRoot, listing(anchor.workspaceRoot, node)), () => node.external.length > 0);
@@ -145,7 +145,7 @@ const projected = (nodes: readonly Node[], manifests: readonly Stated[], anchor:
             root: dirname(node.file),
             name: node.name,
             metadata: { technologies: ['dotnet', node.language] },
-            targets: aggregated(targets({ ...node, inputs: Array.dedupe(closure.flatMap(({ inputs }) => inputs)), test: node.test && hosted(node) }, solution(closure), listed), manifest, 'dotnet', anchor, publishing(node)),
+            targets: aggregated(targets({ ...node, inputs: Array.dedupe(closure.flatMap(({ inputs }) => inputs)), test: node.test && hosted(node) }, solution(closure), listed), 'dotnet', anchor, publishing(node)),
             ...(releasable(node) && { release: { version: { versionActions: `${plugin.name}/release/version-actions`, versionActionsOptions: { manifest: basename(node.file), releases: Array.dedupeWith(carried(node), Equivalence.mapInput(Equivalence.String, Struct.get('unshipped'))) } } } }),
             ...(tags.length > 0 && { tags }),
         };
@@ -200,13 +200,12 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
         },
         { discard: true },
     );
-    const manifests = yield* Effect.forEach(report.nodes, (node) => Effect.map(manifested(workspaceRoot, dirname(node.file)), Struct.get('stated')), { concurrency: 'unbounded' });
     const anchor = anchored(workspaceRoot);
     const solutions = yield* Effect.forEach(
         Record.toEntries(report.solutions),
         Effect.fnUntraced(function* ([file, { members, inputs, upgrade: feeds }]: readonly [string, Report['solutions'][string]]) {
             const root = dirname(file);
-            const { stated, manifest } = yield* manifested(workspaceRoot, root);
+            const named = yield* Effect.isSuccess(Effect.flatMap(fs.readFileString(join(workspaceRoot, root, 'package.json')), Schema.decodeEffect(Named)));
             const declared = Array.dedupe([file, ...inputs, ...members.filter(within)]).map((at) => posix.join('{workspaceRoot}', at));
             const moved = ['dotnet', relative(join(workspaceRoot, root), ANALYZER), 'upgrade', basename(file)] as const;
             const locked = ['dotnet', 'restore', basename(file), '--force-evaluate', '-p:RestoreLockedMode=false'] as const;
@@ -241,9 +240,9 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
                     projects: {
                         [root]: {
                             root,
-                            ...(Schema.is(Named.to)(manifest) ? {} : { name: basename(file, extname(file)) }),
+                            ...(!named && { name: basename(file, extname(file)) }),
                             metadata: { technologies: ['dotnet'] },
-                            targets: aggregated({ upgrade: { dotnet: upgrade }, check: { 'dotnet-restore': restore }, clean: { nuget: clean } }, stated, 'dotnet', anchor),
+                            targets: aggregated({ upgrade: { dotnet: upgrade }, check: { 'dotnet-restore': restore }, clean: { nuget: clean } }, 'dotnet', anchor),
                         },
                     },
                 },
@@ -251,7 +250,7 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
         }),
         { concurrency: 'unbounded' },
     );
-    const results = [...projected(report.nodes, manifests, anchor), ...solutions];
+    const results = [...projected(report.nodes, anchor), ...solutions];
     const failures = [...read.pipe(Result.getFailure, Option.toArray).map((error): [null, Error] => [null, error]), ...report.failures.map(({ file, message }): [string, Error] => [file, new Cause.UnknownError(file, message)])];
     return yield* failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError(failures, results));
 });

@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesResult, escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { globbed } from '@rasm/nx/files';
-import { aggregated, anchored, executors, inferring, manifested, namedInput, type Verbs } from '@rasm/nx/inference';
+import { aggregated, anchored, executors, inferring, namedInput, type Verbs } from '@rasm/nx/inference';
 import { line, run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Option, Predicate, pipe, Record, Schema, String } from 'effect';
 import { exports as resolved } from 'resolve.exports';
@@ -116,8 +116,7 @@ const nodes = inferring(Schema.Struct({}), run, function* (files, _settings, con
             return Option.map(runs, (program) => ({ ...program, root, file }));
         }),
     );
-    const manifests = yield* Effect.forEach(selected, ({ root }) => manifested(context.workspaceRoot, root), { concurrency: 'unbounded' });
-    const results = Array.zipWith(selected, manifests, ({ root, file, program, entry, folder, hosts, sdks, pinned }, { stated: held }): readonly [string, CreateNodesResult] => {
+    const results = selected.map(({ root, file, program, entry, folder, hosts, sdks, pinned }): readonly [string, CreateNodesResult] => {
         const [named, ran, hosted] = [namedInput(root, context), namedInput(folder, context), root !== folder];
         const buildTargetName = hosted ? Option.getOrUndefined(hosts)?.buildTargetName : undefined;
         const projects = [`directory:${escapeGlob(folder)}`];
@@ -188,7 +187,7 @@ const nodes = inferring(Schema.Struct({}), run, function* (files, _settings, con
                 },
             };
         });
-        return [file, { projects: { [root]: { root, metadata: { technologies: ['pulumi'] }, targets: aggregated({ ...(hosted ? {} : { clean: { pulumi: CLEAN }, ...packaged }), ...verbs }, held, 'pulumi', anchor) } } }];
+        return [file, { projects: { [root]: { root, metadata: { technologies: ['pulumi'] }, targets: aggregated({ ...(hosted ? {} : { clean: { pulumi: CLEAN }, ...packaged }), ...verbs }, 'pulumi', anchor) } } }];
     });
     return yield* failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError(failures, results));
 });

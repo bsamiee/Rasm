@@ -1,7 +1,7 @@
 import { join, posix } from 'node:path';
 import { AggregateCreateNodesError, type CreateNodes, escapeGlob, type ProjectConfiguration } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
-import { anchored, caching, inferring, manifested, Named } from '@rasm/nx/inference';
+import { anchored, caching, inferring, Named } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Option, Order, type Record, Schema, String, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -54,8 +54,8 @@ const createNodes: CreateNodes = [
         const [roots, anchor] = [new Set(members.map(({ root }) => root)), anchored(context.workspaceRoot)];
         const owners = members.filter(({ root, workspace }) => root === workspace).map(Struct.get('root'));
         const pruning = Option.map(Option.liftPredicate(owners, Array.isArrayNonEmpty), Array.min(Order.mapInput(Order.Number, (root: string) => ancestorDirectories(posix.join(root, LOCK)).length)));
-        const manifests = yield* Effect.forEach(members, ({ root }) => manifested(context.workspaceRoot, root), { concurrency: 'unbounded' });
-        const results = Array.zipWith(members, manifests, (member, { stated, manifest }): [string, { readonly projects: Record<string, ProjectConfiguration> }] => {
+        const unnamed = yield* Effect.filter(members, ({ root, listed: own }) => (own ? Effect.succeed(false) : Effect.isSuccess(Effect.flatMap(fs.readFileString(join(context.workspaceRoot, root, 'package.json')), Schema.decodeEffect(Named)))));
+        const results = members.map((member): [string, { readonly projects: Record<string, ProjectConfiguration> }] => {
             const checks = member.checks.filter((check) => Array.isReadonlyArrayNonEmpty(Array.intersection(check.patterns, held)));
             return [
                 member.lock,
@@ -63,11 +63,11 @@ const createNodes: CreateNodes = [
                     projects: {
                         [member.root]: {
                             root: member.root,
-                            ...((member.listed || !Schema.is(Named.to)(manifest)) && { name: member.name }),
+                            ...(!unnamed.includes(member) && { name: member.name }),
                             metadata: { technologies: ['python'] },
                             ...(member.packaged && { tags: ['release'], release: { version: { versionActions: `${plugin.name}/release/version-actions`, versionActionsOptions: { lock: member.lock } } } }),
                             implicitDependencies: member.linked.filter((root) => root !== member.root && roots.has(root)).map((root) => `directory:${escapeGlob(root)}`),
-                            targets: targets({ ...member, checks }, settings, stated, anchor, Option.contains(pruning, member.root)),
+                            targets: targets({ ...member, checks }, settings, anchor, Option.contains(pruning, member.root)),
                         },
                     },
                 },

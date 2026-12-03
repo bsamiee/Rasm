@@ -3,7 +3,7 @@ import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve 
 import { normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getCatalogManager, hashFile, isRelativePath, type ProjectRootMappings } from '@nx/devkit/internal';
 import { based, globbed, inside, within } from '@rasm/nx/files';
-import { type Anchor, caching, hashable, joined, projected, required, type Stated, templated, type Verbs } from '@rasm/nx/inference';
+import { type Anchor, caching, hashable, joined, projected, required, templated, type Verbs } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
 import { imported } from '@rasm/nx/worker';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
@@ -170,7 +170,7 @@ const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler:
 });
 
 const compiled =
-    (root: string, stated: Stated, packages: readonly string[], synced: boolean, anchor: Anchor, lint: Option.Option<Lint>) =>
+    (root: string, packages: readonly string[], synced: boolean, anchor: Anchor, lint: Option.Option<Lint>) =>
     ({ commands, outputs, informed, cleared, sources, ignored }: Program): Option.Option<ProjectConfiguration> => {
         const token = templated(root);
         const unlisted = new Set(Array.cartesianWith(['{workspaceRoot}'], ignored, posix.join));
@@ -230,7 +230,7 @@ const compiled =
                 },
             }),
         });
-        return Option.as(Option.liftPredicate(commands, Array.isReadonlyArrayNonEmpty), projected(root, 'typescript', joined(verbs, oxlint), stated, anchor));
+        return Option.as(Option.liftPredicate(commands, Array.isReadonlyArrayNonEmpty), projected(root, 'typescript', joined(verbs, oxlint), anchor));
     };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

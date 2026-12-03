@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
-import { aggregated, type Anchor, EXECUTORS, joined, PLATFORM, type Stated, type Verbs } from '@rasm/nx/inference';
+import { aggregated, type Anchor, EXECUTORS, joined, PLATFORM, type Verbs } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
 import { Array, Glob, identity, Option, pipe, Record, Schema, UndefinedOr } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -116,7 +116,7 @@ class Options extends Schema.Opaque<Options>()(Schema.Struct({ outputPath: Schem
 
 const flagged = (flag: string, value: string | undefined): readonly string[] => (value === undefined ? [] : [flag, value]);
 
-const targets = (member: Member, { outputPath, environmentPath }: Options, manifest: Stated, anchor: Anchor, pruning: boolean): Record<string, TargetConfiguration> => {
+const targets = (member: Member, { outputPath, environmentPath }: Options, anchor: Anchor, pruning: boolean): Record<string, TargetConfiguration> => {
     const distributions = Option.fromUndefinedOr(outputPath);
     const folder = Option.getOrElse(distributions, () => posix.join(member.workspace, 'dist'));
     const environed = Option.fromUndefinedOr(environmentPath);
@@ -265,7 +265,7 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
         },
         attach: { ...(member.packaged && { gh: { dependsOn: ['build--uv'] } }) },
     };
-    return aggregated(verbs, manifest, 'python', anchor, {
+    return aggregated(verbs, 'python', anchor, {
         ...(member.published && {
             'nx-release-publish': {
                 executor: EXECUTORS.publish,

@@ -3,7 +3,7 @@ import process from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, DependencyType, getOutputsForTargetAndConfiguration, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
 import { combineGlobPatterns, emitPluginWorkerLog, hashFile } from '@nx/devkit/internal';
 import { globbed, inside, within } from '@rasm/nx/files';
-import { aggregated, anchored, caching, inferring, joined, linking, manifested } from '@rasm/nx/inference';
+import { aggregated, anchored, caching, inferring, joined, linking } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, FileSystem, Function, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
@@ -286,18 +286,8 @@ const createNodes: CreateNodes = [
         const built = Record.collect(graph.buildFiles, (root, held) => held.map((at) => ({ source: root, at }))).flat();
         yield* link(workspaceRoot, ({ projects }) => Array.match(built, { onEmpty: () => graph.edges, onNonEmpty: (held) => [...graph.edges, ...produced(projects, held)] }));
         const anchor = anchored(workspaceRoot);
-        const [placed, unread] = yield* Effect.partition(
-            graph.projects,
-            ({ file, technology, project, tools }) =>
-                Effect.mapBoth(manifested(workspaceRoot, project.root), {
-                    onFailure: (error): [string, Error] => [file, error],
-                    onSuccess: ({ stated }) => ({ file, project: { ...project, targets: aggregated(tools, stated, technology, anchor, project.targets) } }),
-                }),
-            { concurrency: 'unbounded' },
-        );
-        const results = Record.collect(Array.groupBy(placed, Struct.get('file')), (file, group) => [file, { projects: Record.fromIterableWith(group, ({ project }) => [project.root, project] as const) }] as const);
-        const failures = [...graph.failures, ...unread];
-        return yield* failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError(failures, results));
+        const results = Record.collect(Array.groupBy(graph.projects, Struct.get('file')), (file, group) => [file, { projects: Record.fromIterableWith(group, ({ technology, project, tools }) => [project.root, { ...project, targets: aggregated(tools, technology, anchor, project.targets) }] as const) }] as const);
+        return yield* graph.failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError(graph.failures, results));
     }),
 ];
 

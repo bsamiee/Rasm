@@ -1,9 +1,9 @@
 import { dirname, join, posix, relative, resolve } from 'node:path';
 import { arch, platform } from 'node:process';
-import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
+import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResultArray, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
 import { getNamedInputs, hashObject, mergeTargetConfigurations } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
-import { type Anchor, anchored, caching, inferring, linking, manifested } from '@rasm/nx/inference';
+import { aggregates, type Anchor, anchored, caching, inferring, linking } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Function, flow, identity, Option, Record, Schema, String, Struct } from 'effect';
 import { crateInputs, projectTargets, released } from '#/targets';
@@ -17,15 +17,13 @@ const PANICKING = /\bpanic\s*=\s*"/u;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const inferred = Effect.fnUntraced(function* (context: CreateNodesContext, anchor: Anchor, workspace: Workspace) {
+const inferred = (context: CreateNodesContext, anchor: Anchor, workspace: Workspace): CreateNodesResultArray[number] => {
     const roots = [...new Map<string, Option.Option<Member>>([[workspace.root, Option.none()], ...workspace.members.map((member) => [member.root, Option.some(member)] as const)])];
-    const manifests = yield* Effect.forEach(roots, ([root]) => Effect.transposeOption(Option.liftPredicate(Effect.map(manifested(context.workspaceRoot, root), Struct.get('stated')), () => anchor.holds(root))));
-    const present = Array.zip(roots, manifests).filter(([[, member], stated]) => Option.isSome(member) || Option.isSome(stated));
-    const projects = Record.fromIterableWith(present, ([[root, member], manifest]): [string, ProjectConfiguration] => {
+    const present = roots.filter(([root, member]) => Option.isSome(member) || anchor.holds(root));
+    const projects = Record.fromIterableWith(present, ([root, member]): [string, ProjectConfiguration] => {
         const declared = Option.flatMapNullishOr(member, (held) => held.crate.metadata?.nx?.targets).pipe(Option.getOrElse(Record.empty));
-        const stated = Record.union(declared, Option.getOrElse(manifest, Record.empty), (own, written) => mergeTargetConfigurations(written, own));
         const delivery = Option.map(member, (held) => released(held, workspace));
-        const targets = Record.union(projectTargets(workspace, member, stated, anchor, Option.match(delivery, { onNone: () => ({}), onSome: Struct.get('targets') })), declared, (derived, own) => mergeTargetConfigurations(own, derived));
+        const targets = Record.union(projectTargets(workspace, member, anchor, Option.match(delivery, { onNone: () => ({}), onSome: Struct.get('targets') })), { ...aggregates(declared), ...declared }, (derived, own) => mergeTargetConfigurations(own, derived));
         const crate = Option.zipWith(member, delivery, (held, shipped) => {
             const { default: sources } = getNamedInputs(resolve(context.workspaceRoot, root), context);
             const { implicitDependencies: implicit, tags = [] } = held.crate.metadata?.nx ?? {};
@@ -40,8 +38,8 @@ const inferred = Effect.fnUntraced(function* (context: CreateNodesContext, ancho
         });
         return [root, { root, metadata: { technologies: ['rust'] }, targets, ...Option.getOrUndefined(crate) }];
     });
-    return [posix.join(workspace.root, MANIFEST), { projects }] as const;
-});
+    return [posix.join(workspace.root, MANIFEST), { projects }];
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -86,7 +84,7 @@ const createNodes: CreateNodes = [
         const located = new Map(members.map((member) => [dirname(member.crate.manifest_path), member] as const));
         const required = members.flatMap((member) => member.pathDependencies.map((dependency) => ({ member, ...dependency })));
         yield* link(workspaceRoot, Function.constant(Array.getSomes(required.map(({ member, path, sourceFile }) => Option.map(Option.fromUndefinedOr(located.get(path)), (linked): RawProjectGraphDependency => ({ source: member.root, target: linked.root, type: DependencyType.static, sourceFile }))))));
-        const results = yield* Effect.forEach(resolutions, (workspace) => inferred(context, anchor, workspace));
+        const results = resolutions.map((workspace) => inferred(context, anchor, workspace));
         return yield* failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError([...failures], results));
     }),
 ];

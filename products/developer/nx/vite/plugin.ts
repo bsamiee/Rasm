@@ -2,7 +2,7 @@ import { join, posix } from 'node:path';
 import process from 'node:process';
 import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, getReadyCheckReadyWhen, hashFile, hashObject } from '@nx/devkit/internal';
-import { type Anchor, extended, inferringFiles, manifested, namedInput, type Pass, projected, templated } from '@rasm/nx/inference';
+import { type Anchor, extended, inferringFiles, namedInput, type Pass, projected, templated } from '@rasm/nx/inference';
 import { line, run } from '@rasm/nx/runtime';
 import { Array, Effect, Glob, Option, Record, Schema, UndefinedOr } from 'effect';
 import { read } from '#/config';
@@ -17,7 +17,6 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
     const root = posix.dirname(file);
     const outDir = UndefinedOr.map(outputPath, (folder) => posix.relative(root, folder));
     const { built, signals, loaded, packages, env, cache } = yield* pass.recall(file, read(context.workspaceRoot, file, outDir));
-    const { stated } = yield* manifested(context.workspaceRoot, root);
     const named = namedInput(root, context);
     const needs = {
         options: { cwd: root },
@@ -66,7 +65,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
             onSome: (at) => ({ vite: { configurations: { cache: { patterns: [Glob.escape(at)] } }, metadata: { description: `Under configuration cache, removes ${at}, the cacheDir Vite writes its dependency pre-bundling to` } } }),
         }),
     };
-    return { projects: { [root]: projected(root, 'vite', verbs, stated, anchor, built === undefined ? {} : { projectType: built.type }) } };
+    return { projects: { [root]: projected(root, 'vite', verbs, anchor, built === undefined ? {} : { projectType: built.type }) } };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

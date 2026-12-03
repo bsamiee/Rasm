@@ -170,7 +170,7 @@ const workspaceTargets = (workspace: Workspace): Verbs => {
     };
 };
 
-const projectTargets = (workspace: Workspace, member: Option.Option<Member>, stated: Readonly<Record<string, Pick<TargetConfiguration, 'inputs'>>>, anchor: Anchor, published: Readonly<Record<string, TargetConfiguration>>): Record<string, TargetConfiguration> => {
+const projectTargets = (workspace: Workspace, member: Option.Option<Member>, anchor: Anchor, published: Readonly<Record<string, TargetConfiguration>>): Record<string, TargetConfiguration> => {
     const nested = Option.filter(member, ({ root }) => root !== workspace.root);
     const shipped = Option.filter(member, ({ versioned, packable }) => versioned && packable);
     const packed = Option.zipWith(shipped, workspace.placed, ({ crate, packages }, artifacts) =>
@@ -213,7 +213,6 @@ const projectTargets = (workspace: Workspace, member: Option.Option<Member>, sta
                 },
             },
         },
-        stated,
         'rust',
         anchor,
         published,

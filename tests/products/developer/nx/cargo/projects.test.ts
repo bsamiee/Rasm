@@ -63,20 +63,6 @@ describe('inferred projects', () => {
 
         expect([before, after].map(({ projectGraph }) => projectGraph.dependencies['cli']?.map(Struct.get('target')).toSorted())).toStrictEqual([['core_kit'], ['replacement']]);
     });
-
-    it('hashes in check each input a package.json target row states for a tool target of the crate', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...crates,
-                'package.json': '{ "name": "repo", "private": true, "workspaces": ["crates/*"] }',
-                '.config/nextest.toml': '[profile.default]\nfail-fast = false\n',
-                'deny.toml': '[bans]\nmultiple-versions = "deny"\n',
-                'crates/cli/package.json': '{ "name": "cli", "nx": { "targets": { "check--clippy": { "inputs": ["default", "{projectRoot}/lints/**/*"] } } } }',
-            })
-            .graph(cargo);
-
-        expect(graph.nodes['cli']?.data.targets?.['check']?.inputs).toContain('{projectRoot}/lints/**/*');
-    });
 });
 
 describe('task hashes', () => {

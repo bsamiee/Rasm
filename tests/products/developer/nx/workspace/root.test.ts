@@ -50,6 +50,21 @@ describe('workspace root', () => {
     });
 });
 
+describe('override rows', () => {
+    it.for([
+        { case: 'the nx field of a package.json', file: 'lib/package.json', stated: { name: 'lib', nx: { targets: { 'check--tsc': { inputs: ['...', '{projectRoot}/stated/**'] } } } } },
+        { case: 'a project.json', file: 'lib/project.json', stated: { name: 'lib', targets: { 'check--tsc': { inputs: ['...', '{projectRoot}/stated/**'] } } } },
+    ])('hash into the verb target of their project where $case states them', async ({ file, stated }, { workspace }) => {
+        const held = { ...repository, 'package.json': '{ "name": "repo", "private": true, "workspaces": ["lib"] }', 'lib/stated/one.txt': 'one\n' };
+        const graph = await workspace.write({ ...held, [file]: JSON.stringify(stated) }).graph({ createNodes });
+        const before = await workspace.hashed(graph, 'lib', 'check');
+
+        const after = await workspace.hashed(await workspace.write({ 'lib/stated/one.txt': 'two\n' }).graph({ createNodes }), 'lib', 'check');
+
+        expect([graph.nodes['lib']?.data.targets?.['check']?.dependsOn, before === after]).toStrictEqual([[{ target: 'check--*', params: 'forward' }], false]);
+    });
+});
+
 describe('task hashes', () => {
     it.for([
         { project: 'repo', target: 'upgrade--jactionlint', edited: { '.github/workflows/ci.yml': 'on: [push, pull_request]\n' }, changes: true },

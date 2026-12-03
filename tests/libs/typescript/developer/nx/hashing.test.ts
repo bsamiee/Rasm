@@ -40,7 +40,7 @@ const executing = (executor: string): { readonly createNodes: CreateNodes } => (
                     projects: {
                         app: {
                             root: 'app',
-                            targets: aggregated({ check: { runner: { executor, inputs: ['default'] }, shell: { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] } } }, {}, 'fixture', anchored(context.workspaceRoot), { 'nx-release-publish': { executor, inputs: ['default'] } }),
+                            targets: aggregated({ check: { runner: { executor, inputs: ['default'] }, shell: { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] } } }, 'fixture', anchored(context.workspaceRoot), { 'nx-release-publish': { executor, inputs: ['default'] } }),
                         },
                     },
                 },
@@ -159,16 +159,11 @@ describe('inference context', () => {
 });
 
 describe('aggregate targets', () => {
-    it("gives each verb one target running its tool targets with the run's parameters forwarded and hashing what Nx hashes for each, the inputs a manifest states included", () => {
-        const targets = aggregated(
-            { check: { tsc: { inputs: ['production', { externalDependencies: ['typescript'] }] }, eslint: {} }, build: { tsc: { inputs: ['default', { dependentTasksOutputFiles: '**/*.d.ts' }] } } },
-            { 'check--tsc': { inputs: ['production', '{workspaceRoot}/tsconfig.base.json'] }, 'check--custom': { inputs: ['{projectRoot}/custom/**'] } },
-            'typescript',
-            anchored(import.meta.dirname),
-        );
+    it("gives each verb one target running its tool targets with the run's parameters forwarded and hashing what Nx hashes for each", () => {
+        const targets = aggregated({ check: { tsc: { inputs: ['production', { externalDependencies: ['typescript'] }] }, oxlint: { command: 'oxlint' } }, build: { tsc: { inputs: ['default', { dependentTasksOutputFiles: '**/*.d.ts' }] } } }, 'typescript', anchored(import.meta.dirname));
 
         expect([targets['check'], targets['build']]).toStrictEqual([
-            { dependsOn: [{ target: 'check--*', params: 'forward' }], inputs: ['...', 'production', '{workspaceRoot}/tsconfig.base.json', 'default', '^default', '{projectRoot}/custom/**'] },
+            { dependsOn: [{ target: 'check--*', params: 'forward' }], inputs: ['...', 'production', { externalDependencies: ['typescript'] }, 'default', '^default'] },
             { dependsOn: [{ target: 'build--*', params: 'forward' }], inputs: ['...', 'default', { dependentTasksOutputFiles: '**/*.d.ts', transitive: true }] },
         ]);
     });
@@ -176,7 +171,7 @@ describe('aggregate targets', () => {
 
 describe('clean targets', () => {
     it('derives one clean target naming each target whose tool declares outputs, by verb then tool, under the technology where tools differ', () => {
-        const targets = aggregated({ build: { tsc: { outputs: ['{projectRoot}/dist'] }, vite: {} }, test: { vitest: { outputs: [] } }, pack: { npm: { outputs: ['{projectRoot}/*.tgz'] } } }, {}, 'typescript', anchored(import.meta.dirname));
+        const targets = aggregated({ build: { tsc: { outputs: ['{projectRoot}/dist'] }, vite: {} }, test: { vitest: { outputs: [] } }, pack: { npm: { outputs: ['{projectRoot}/*.tgz'] } } }, 'typescript', anchored(import.meta.dirname));
 
         expect(targets['clean--typescript']?.options).toStrictEqual({ targets: ['build--tsc', 'pack--npm'] });
     });

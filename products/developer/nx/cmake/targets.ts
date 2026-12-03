@@ -2,7 +2,7 @@ import { posix, resolve } from 'node:path';
 import { type CreateNodesContext, DependencyType, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/files';
-import { type Anchor, EXECUTORS, executors, PLATFORM, projected, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
+import { type Anchor, EXECUTORS, executors, PLATFORM, projected, tagged, templated, type Verbs } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
 import { Array, Option, Record, Schema, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -64,7 +64,7 @@ const listed = (entry: Entry) =>
         .filter((rows) => rows.some(({ member }) => member.hasAbstractTargets) || Object.values(tasked(entry, Array.headNonEmpty(rows).member.root, rows)).some(Array.isReadonlyArrayNonEmpty<unknown>))
         .map((rows) => Array.headNonEmpty(rows).member.root);
 
-const memberProject = (entry: Entry, { name, root }: { readonly name: string | undefined; readonly root: string }, rows: readonly Row[], { outputPath }: Options, declared: Stated, context: CreateNodesContext, anchor: Anchor): Option.Option<ProjectConfiguration> => {
+const memberProject = (entry: Entry, { name, root }: { readonly name: string | undefined; readonly root: string }, rows: readonly Row[], { outputPath }: Options, context: CreateNodesContext, anchor: Anchor): Option.Option<ProjectConfiguration> => {
     const { tree, presets, planned, configures, configurations } = entry;
     const { building, linted, tested, manifests } = tasked(entry, root, rows);
     const configured = (row: Row) => ({ tree, configure: row.configuration.configure });
@@ -226,7 +226,7 @@ const memberProject = (entry: Entry, { name, root }: { readonly name: string | u
     const released = packing.some(({ member }) => member.versioned);
     const files = Array.dedupe([...presets, ...rows.flatMap(({ configuration }) => configuration.shared), ...rows.flatMap(({ member }) => member.inputs)]).filter((file) => !inside(root)(file));
     return Option.liftPredicate(
-        projected(root, 'cmake', tools, declared, anchor, {
+        projected(root, 'cmake', tools, anchor, {
             ...(name !== undefined && { name }),
             tags: [...(Array.isReadonlyArrayNonEmpty([...building, ...linted]) ? ['technology:cmake'] : []), ...(released ? tagged(context.nxJsonConfiguration) : [])],
             ...(released && { release: { version: { versionActions: `${plugin.name}/release/version-actions` } } }),

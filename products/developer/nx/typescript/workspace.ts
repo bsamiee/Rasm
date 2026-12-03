@@ -5,7 +5,7 @@ import type { loadConfig } from '@cloudflare/config';
 import { normalizePath, type PackageManager, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
 import { getCatalogManager, getLockFileName } from '@nx/devkit/internal';
 import { within } from '@rasm/nx/files';
-import { type Anchor, caching, executors, manifested, type Pass, projected, type Stated, templated, type Verbs } from '@rasm/nx/inference';
+import { type Anchor, caching, executors, type Pass, projected, templated, type Verbs } from '@rasm/nx/inference';
 import { line, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, Record, Schema, UndefinedOr } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
@@ -25,7 +25,7 @@ const MANAGERS = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Manifest = Schema.Struct({ version: Schema.optionalKey(Schema.String), private: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))), os: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))), jscpd: Schema.optionalKey(Schema.Unknown) });
+const Manifest = Schema.fromJsonString(Schema.Struct({ version: Schema.optionalKey(Schema.String), private: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))), os: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))), jscpd: Schema.optionalKey(Schema.Unknown) }));
 const Exported = Schema.fromJsonString(Schema.Struct({ exports: Schema.Struct({ '.': Schema.Struct({ import: Schema.String }) }) }));
 const Plugged = Schema.Struct({ Plugins: Schema.Record(Schema.String, Schema.Struct({ config: Schema.optionalKey(Schema.Unknown), isRootOnly: Schema.optionalKey(Schema.Boolean) })) });
 const Globs = Schema.Array(Schema.String);
@@ -40,13 +40,6 @@ const Supported = Schema.Record(
 const Scanned = Schema.fromJsonString(Schema.Struct({ pattern: Schema.NullOr(Schema.String), ignore: Schema.Array(Schema.String) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const loaded = (workspaceRoot: string, root: string) =>
-    manifested(workspaceRoot, root).pipe(
-        Effect.flatMap(({ stated, manifest }) => Effect.map(Schema.decodeEffect(Manifest)(manifest), (decoded) => ({ manifest: decoded, stated }))),
-        Effect.result,
-        Effect.map((result) => [root, result] as const),
-    );
 
 const installed = (name: string, base: string) => Option.fromUndefinedOr(UndefinedOr.liftThrowable(findPackageJSON)(name, base));
 
@@ -66,38 +59,39 @@ const tarball = (manager: PackageManager, outputPath: string | undefined, releas
             { dependentTasksOutputFiles: '**/*' },
         ],
     } satisfies TargetConfiguration;
-    return ({ manifest: { version, private: unpublished, os }, stated }: { readonly manifest: typeof Manifest.Type; readonly stated: Stated }, root: string) => {
-        const verbs: Verbs = {
-            pack: {
-                [manager]: {
-                    executor: EXECUTORS.pack,
-                    options: UndefinedOr.match(outputPath, { onUndefined: () => ({ argv }), onDefined: (at) => ({ argv: [...argv, ...to(posix.relative(root, at))], outputPath: at }) }),
-                    ...packing,
-                    inputs: [...packing.inputs, { externalDependencies: [] }],
-                    outputs: [templated(root)(posix.join(outputPath ?? root, '*.tgz'))],
-                    metadata: { description: `Packs the package into one tarball named for it with ${argv.join(' ')}`, help: { command: `${argv.join(' ')} --help`, example: { args: ['--json'] } } },
-                },
-            },
-            ...(!unpublished &&
-                Option.isSome(installed('publint', join(anchor.workspaceRoot, root, MANIFEST))) && {
-                    check: {
-                        publint: {
-                            command: 'publint --strict',
-                            options: { cwd: root },
-                            ...packing,
-                            inputs: [...packing.inputs, { externalDependencies: ['publint'] }],
-                            metadata: { description: 'Lints the tarball the package manager packs for npm publish against its package.json with publint, warnings failing through --strict', help: { command: `${anchor.exec} publint run --help`, example: { args: ['--level', 'warning'] } } },
-                        },
+    return (root: string) =>
+        ({ version, private: unpublished, os }: typeof Manifest.Type) => {
+            const verbs: Verbs = {
+                pack: {
+                    [manager]: {
+                        executor: EXECUTORS.pack,
+                        options: UndefinedOr.match(outputPath, { onUndefined: () => ({ argv }), onDefined: (at) => ({ argv: [...argv, ...to(posix.relative(root, at))], outputPath: at }) }),
+                        ...packing,
+                        inputs: [...packing.inputs, { externalDependencies: [] }],
+                        outputs: [templated(root)(posix.join(outputPath ?? root, '*.tgz'))],
+                        metadata: { description: `Packs the package into one tarball named for it with ${argv.join(' ')}`, help: { command: `${argv.join(' ')} --help`, example: { args: ['--json'] } } },
                     },
-                }),
-            attach: { gh: { dependsOn: [packed] } },
+                },
+                ...(!unpublished &&
+                    Option.isSome(installed('publint', join(anchor.workspaceRoot, root, MANIFEST))) && {
+                        check: {
+                            publint: {
+                                command: 'publint --strict',
+                                options: { cwd: root },
+                                ...packing,
+                                inputs: [...packing.inputs, { externalDependencies: ['publint'] }],
+                                metadata: { description: 'Lints the tarball the package manager packs for npm publish against its package.json with publint, warnings failing through --strict', help: { command: `${anchor.exec} publint run --help`, example: { args: ['--level', 'warning'] } } },
+                            },
+                        },
+                    }),
+                attach: { gh: { dependsOn: [packed] } },
+            };
+            const systems = os.filter((system) => !system.startsWith('!')).map((system) => `os:${system}`);
+            return UndefinedOr.match(version, {
+                onUndefined: () => Option.map(Option.liftPredicate(systems, Array.isReadonlyArrayNonEmpty), (tags): ProjectConfiguration => ({ root, tags: [...tags] })),
+                onDefined: () => Option.some(projected(root, 'npm', verbs, anchor, { tags: [...released, ...systems] })),
+            });
         };
-        const systems = os.filter((system) => !system.startsWith('!')).map((system) => `os:${system}`);
-        return UndefinedOr.match(version, {
-            onUndefined: () => Option.map(Option.liftPredicate(systems, Array.isReadonlyArrayNonEmpty), (tags): ProjectConfiguration => ({ root, tags: [...tags] })),
-            onDefined: () => Option.some(projected(root, 'npm', verbs, stated, anchor, { tags: [...released, ...systems] })),
-        });
-    };
 };
 
 const plugins = Effect.fnUntraced(function* (options: unknown, manifest: string) {
@@ -109,66 +103,67 @@ const plugins = Effect.fnUntraced(function* (options: unknown, manifest: string)
     return (yield* pass.recall(manifest, read)).configs;
 });
 
-const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageManager, { knipConfig, supported }: { readonly knipConfig?: string; readonly supported: typeof Supported.Type }, options: unknown, { manifest: { jscpd }, stated }: { readonly manifest: typeof Manifest.Type; readonly stated: Stated }) {
-    const { workspaceRoot } = anchor;
-    const base = join(workspaceRoot, MANIFEST);
-    const { prune } = MANAGERS[manager];
-    const pruned = [[manager, ...prune]];
-    const lock = getLockFileName(manager);
-    const knip = line(['knip', ...(UndefinedOr.map(knipConfig, (at) => ['--config', at]) ?? [])]);
-    const configured = Option.orElse(yield* Effect.findFirst(['.jscpd.json', '.config/jscpd.json', '.config/.jscpd.json'], (at) => FileSystem.FileSystem.use((fs) => fs.exists(join(workspaceRoot, at)))), () => Option.liftPredicate(MANIFEST, () => jscpd !== undefined));
-    const current = yield* Effect.gen(function* () {
-        const config = yield* Effect.fromOption(configured);
-        const pass = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[] } & typeof Scanned.Type>({ name: 'typescript-jscpd.hash', modules: [import.meta.url], options });
-        const scanned = Effect.map(spawned(['jscpd', '--debug', '.'], { cwd: workspaceRoot }).pipe(Effect.flatMap(Schema.decodeEffect(Scanned))), (read) => ({
-            sources: [config],
-            installed: Option.toArray(installed('jscpd', base)),
-            ...read,
-        }));
-        return yield* pass.recall(config, scanned);
-    }).pipe(Effect.catchNoSuchElement);
-    const plugged = yield* Effect.transposeOption(Option.map(installed('knip', base), (manifest) => plugins(options, manifest)));
-    const checks = Record.getSomes<string, TargetConfiguration>({
-        jscpd: Option.zipWith(configured, current, (config, { pattern, ignore }) => ({
-            command: 'jscpd .',
-            inputs: [posix.join('{workspaceRoot}', pattern ?? '**/*'), ...ignore.map((glob) => `!${posix.join('{workspaceRoot}', glob)}`), posix.join('{workspaceRoot}', config), { runtime: 'jscpd --version' }, { externalDependencies: [] }],
-            metadata: { description: `Reports code duplicated across the workspace files ${config} selects with jscpd`, help: { command: 'jscpd --help', example: { args: ['--changed'] } } },
-        })),
-        knip: Option.map(plugged, (configs) => ({
-            command: knip,
-            inputs: [posix.join('{workspaceRoot}', '**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}'), ...configs, posix.join('{workspaceRoot}', lock), { externalDependencies: ['knip'] }],
-            metadata: { description: `Reports unused files, exports, and dependencies of every workspace package with ${knip}`, help: { command: `${anchor.exec} knip --help`, example: { args: ['--production'] } } },
-        })),
-    });
-    return projected(
-        '.',
-        manager,
-        {
-            upgrade: {
-                [manager]: {
-                    executor: EXECUTORS.upgrade,
-                    options: { supported },
-                    inputs: [{ externalDependencies: [] }],
-                    metadata: { description: `Moves every exact version of the catalogs and package manifests to the newest dist-tag head published since, then installs and deduplicates the lockfile with ${manager}`, help: { command: `${anchor.exec} nx run --help`, example: { options: { dryRun: true } } } },
-                },
-            },
-            clean: {
-                [manager]: {
-                    configurations: { cache: { commands: pruned } },
-                    metadata: {
-                        description: `Under configuration cache, removes the packages of the store or cache of ${manager} that no file of a project links with ${manager} ${prune.join(' ')}, every package where installs clone files in place of linking them`,
-                        help: { command: `${manager} ${prune.join(' ')} --help`, example: { args: [] } },
+const workspace = (anchor: Anchor, manager: PackageManager, options: { readonly knipConfig?: string; readonly supported: typeof Supported.Type }) =>
+    Effect.fnUntraced(function* ({ jscpd }: typeof Manifest.Type) {
+        const { knipConfig, supported } = options;
+        const { workspaceRoot } = anchor;
+        const base = join(workspaceRoot, MANIFEST);
+        const { prune } = MANAGERS[manager];
+        const pruned = [[manager, ...prune]];
+        const lock = getLockFileName(manager);
+        const knip = line(['knip', ...(UndefinedOr.map(knipConfig, (at) => ['--config', at]) ?? [])]);
+        const configured = Option.orElse(yield* Effect.findFirst(['.jscpd.json', '.config/jscpd.json', '.config/.jscpd.json'], (at) => FileSystem.FileSystem.use((fs) => fs.exists(join(workspaceRoot, at)))), () => Option.liftPredicate(MANIFEST, () => jscpd !== undefined));
+        const current = yield* Effect.gen(function* () {
+            const config = yield* Effect.fromOption(configured);
+            const pass = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[] } & typeof Scanned.Type>({ name: 'typescript-jscpd.hash', modules: [import.meta.url], options });
+            const scanned = Effect.map(spawned(['jscpd', '--debug', '.'], { cwd: workspaceRoot }).pipe(Effect.flatMap(Schema.decodeEffect(Scanned))), (read) => ({
+                sources: [config],
+                installed: Option.toArray(installed('jscpd', base)),
+                ...read,
+            }));
+            return yield* pass.recall(config, scanned);
+        }).pipe(Effect.catchNoSuchElement);
+        const plugged = yield* Effect.transposeOption(Option.map(installed('knip', base), (manifest) => plugins(options, manifest)));
+        const checks = Record.getSomes<string, TargetConfiguration>({
+            jscpd: Option.zipWith(configured, current, (config, { pattern, ignore }) => ({
+                command: 'jscpd .',
+                inputs: [posix.join('{workspaceRoot}', pattern ?? '**/*'), ...ignore.map((glob) => `!${posix.join('{workspaceRoot}', glob)}`), posix.join('{workspaceRoot}', config), { runtime: 'jscpd --version' }, { externalDependencies: [] }],
+                metadata: { description: `Reports code duplicated across the workspace files ${config} selects with jscpd`, help: { command: 'jscpd --help', example: { args: ['--changed'] } } },
+            })),
+            knip: Option.map(plugged, (configs) => ({
+                command: knip,
+                inputs: [posix.join('{workspaceRoot}', '**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}'), ...configs, posix.join('{workspaceRoot}', lock), { externalDependencies: ['knip'] }],
+                metadata: { description: `Reports unused files, exports, and dependencies of every workspace package with ${knip}`, help: { command: `${anchor.exec} knip --help`, example: { args: ['--production'] } } },
+            })),
+        });
+        return projected(
+            '.',
+            manager,
+            {
+                upgrade: {
+                    [manager]: {
+                        executor: EXECUTORS.upgrade,
+                        options: { supported },
+                        inputs: [{ externalDependencies: [] }],
+                        metadata: { description: `Moves every exact version of the catalogs and package manifests to the newest dist-tag head published since, then installs and deduplicates the lockfile with ${manager}`, help: { command: `${anchor.exec} nx run --help`, example: { options: { dryRun: true } } } },
                     },
                 },
+                clean: {
+                    [manager]: {
+                        configurations: { cache: { commands: pruned } },
+                        metadata: {
+                            description: `Under configuration cache, removes the packages of the store or cache of ${manager} that no file of a project links with ${manager} ${prune.join(' ')}, every package where installs clone files in place of linking them`,
+                            help: { command: `${manager} ${prune.join(' ')} --help`, example: { args: [] } },
+                        },
+                    },
+                },
+                check: Record.map(checks, (target, tool): TargetConfiguration => ({ options: { cwd: '.' }, cache: true, ...target, metadata: { technologies: [tool], ...target.metadata } })),
             },
-            check: Record.map(checks, (target, tool): TargetConfiguration => ({ options: { cwd: '.' }, cache: true, ...target, metadata: { technologies: [tool], ...target.metadata } })),
-        },
-        stated,
-        anchor,
-    );
-});
+            anchor,
+        );
+    });
 
-const worker = Effect.fnUntraced(function* (anchor: Anchor, stated: Stated, file: string, recall: Pass<{ readonly sources: readonly string[]; readonly installed: readonly string[] }>['recall']) {
+const worker = Effect.fnUntraced(function* (anchor: Anchor, file: string, recall: Pass<{ readonly sources: readonly string[]; readonly installed: readonly string[] }>['recall']) {
     const fs = yield* FileSystem.FileSystem;
     const root = dirname(file);
     const at = join(anchor.workspaceRoot, file);
@@ -200,11 +195,10 @@ const worker = Effect.fnUntraced(function* (anchor: Anchor, stated: Stated, file
                 },
             },
         },
-        stated,
         anchor,
     );
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { CLOUDFLARE, installed, loaded, MANAGERS, MANIFEST, Supported, tarball, worker, workspace };
+export { CLOUDFLARE, installed, MANAGERS, MANIFEST, Manifest, Supported, tarball, worker, workspace };

@@ -22,7 +22,7 @@ import {
 } from '@nx/devkit';
 import { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getNamedInputs, hashFile, hashObject, mergeTargetConfigurations, type PackageJson, PluginCache, parseExecutor, readModulePackageJson } from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache } from '@nx/js/internal';
-import { Array, Cause, Clock, Context, Effect, Equal, FileSystem, Function, flow, identity, MutableRef, Option, Predicate, Record, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
+import { Array, Clock, Context, Effect, Equal, FileSystem, Function, flow, identity, MutableRef, Option, Predicate, Record, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
 import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
 import { findImports } from 'nx/src/native';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
@@ -36,7 +36,6 @@ import plugin from '#/package.json' with { type: 'json' };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Verbs = Readonly<Record<string, Readonly<Record<string, TargetConfiguration>>>>;
-type Stated = typeof Stated.Type;
 type Anchor = ReturnType<typeof anchored>;
 interface Read {
     readonly sources: readonly string[];
@@ -51,19 +50,10 @@ const PLATFORM = { runtime: 'node -p process.platform+process.arch' } as const;
 const EXEC: Readonly<Record<PackageManager, string>> = { npm: 'npx', pnpm: 'pnpm exec', yarn: 'yarn', bun: 'bun' };
 const executors = <K extends string>(name: string, executed: Readonly<Record<K, unknown>>): Readonly<Record<K, string>> => Record.map(executed, (_, executor) => `${name}:${executor}`);
 const EXECUTORS = executors(plugin.name, collection.executors);
-const SEPARATOR = '--';
 const CONFIG = 'tsconfig.json';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Input = Schema.declare((input: unknown): input is NonNullable<TargetConfiguration['inputs']>[number] => Predicate.isString(input) || Predicate.isObject(input));
-const Stated = Schema.Record(Schema.String, Schema.Struct({ inputs: Input.pipe(Schema.Array, Schema.mutable, Schema.optionalKey) })).annotate({
-    description: "The target rows of a project's package.json nx field or project.json, whose inputs Nx merges over the inferred targets after every plugin",
-});
-const Overrides = Schema.Struct({ targets: Schema.optionalKey(Stated), nx: Schema.optionalKey(Schema.Struct({ targets: Schema.optionalKey(Stated) })) }).annotate({
-    description: 'The nx.targets of a package.json and the targets of a project.json, which Nx merges over the inferred targets in that order',
-});
-const Parsed = Schema.fromJsonString(Schema.JsonObject);
 const Named = Schema.fromJsonString(Schema.Struct({ name: Schema.String })).annotate({ description: 'The name field of a package.json' });
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -235,19 +225,6 @@ const inferringFiles = <S extends Schema.Decoder<unknown>, C extends Read, R>(
         return yield* Effect.promise(() => createNodesFromFiles((file) => entered(Effect.provideService(infer(file, pass, settings, context, anchor, selected), Root, context.workspaceRoot)), selected, settings, context));
     });
 
-const manifested = Effect.fnUntraced(function* (workspaceRoot: string, root: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const read = (file: string) =>
-        fs.readFileString(join(workspaceRoot, root, file)).pipe(
-            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('{}')),
-            Effect.flatMap(Schema.decodeEffect(Parsed)),
-            Effect.flatMap((json) => Effect.map(Schema.decodeEffect(Overrides)(json), (overrides) => ({ json, overrides }))),
-            Effect.catchTag('SchemaError', (cause) => new Cause.UnknownError(cause, `${posix.join(root, file)} states targets Nx cannot read`)),
-        );
-    const [manifest, project] = yield* Effect.all([read('package.json'), read('project.json')], { concurrency: 'unbounded' });
-    return { stated: Record.union(manifest.overrides.nx?.targets ?? {}, project.overrides.targets ?? {}, (fromPackage, fromProject) => mergeTargetConfigurations(fromProject, fromPackage)), manifest: manifest.json };
-});
-
 const parsed = Effect.fnUntraced(function* (parse: Parse, workspaceRoot: string, files: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
     const read = yield* Effect.forEach(files, (at) => Effect.map(fs.readFileString(join(workspaceRoot, at)), (text) => [parse(at, text).module.staticImports, join(workspaceRoot, at)] as const), { concurrency: 'unbounded' });
@@ -264,7 +241,7 @@ const required = Effect.fnUntraced(function* (imports: readonly (readonly [speci
 });
 
 const filled = (verbs: Verbs, technology: string, exec: string): Verbs => {
-    const written = Record.collect(verbs, (verb, tools) => Record.keys(Record.filter(tools, ({ outputs = [] }) => outputs.length > 0)).map((tool) => ({ tool, name: `${verb}${SEPARATOR}${tool}` }))).flat();
+    const written = Record.collect(verbs, (verb, tools) => Record.keys(Record.filter(tools, ({ outputs = [] }) => outputs.length > 0)).map((tool) => ({ tool, name: `${verb}--${tool}` }))).flat();
     const removed = written.map(Struct.get('name'));
     const owners = Array.dedupe(written.map(Struct.get('tool')));
     const stated = verbs['clean'] ?? {};
@@ -287,36 +264,27 @@ const filled = (verbs: Verbs, technology: string, exec: string): Verbs => {
     };
 };
 
-const aggregated = (verbs: Verbs, stated: Stated, technology: string, anchor: Anchor, own: Readonly<Record<string, TargetConfiguration>> = {}): Record<string, TargetConfiguration> => {
-    const unstated = ['default', '^default'];
-    const provided = (target: TargetConfiguration): TargetConfiguration => {
-        const modules = UndefinedOr.match(target.executor, { onUndefined: Array.empty<string>, onDefined: anchor.executed });
-        return Array.isReadonlyArrayNonEmpty(modules) ? { ...target, inputs: [...(target.inputs ?? unstated), ...modules] } : target;
-    };
-    const rows = Record.collect(filled(verbs, technology, anchor.exec), (verb, tools) =>
-        Record.collect(Record.map(tools, provided), (tool, target) => ({
-            verb,
-            name: `${verb}${SEPARATOR}${tool}`,
-            target: { ...target, metadata: { technologies: [technology], ...target.metadata } },
-            inputs: mergeTargetConfigurations(stated[`${verb}${SEPARATOR}${tool}`] ?? {}, { ...target, inputs: target.inputs ?? unstated }).inputs ?? [],
-        })),
-    ).flat();
-    const inferred = new Set(rows.map(Struct.get('name')));
-    const declared = Array.filterMap(Record.toEntries(stated), ([name, { inputs = unstated }]) => {
-        const [verb = '', ...tool] = name.split(SEPARATOR);
-        return Array.isReadonlyArrayNonEmpty(tool) && !inferred.has(name) ? Result.succeed({ verb, inputs }) : Result.failVoid;
-    });
-    return {
-        ...Record.map(Array.groupBy([...rows, ...declared], Struct.get('verb')), (members, verb): TargetConfiguration => ({
-            dependsOn: [{ target: `${verb}${SEPARATOR}*`, params: 'forward' }],
-            inputs: ['...', ...Array.dedupe(members.flatMap(Struct.get('inputs')).map((entry) => (Predicate.hasProperty(entry, 'dependentTasksOutputFiles') ? { ...entry, transitive: true } : entry)))],
-        })),
-        ...Record.fromIterableWith(rows, ({ name, target }) => [name, target] as const),
-        ...Record.map(own, provided),
-    };
+const aggregates = (targets: Readonly<Record<string, TargetConfiguration>>): Record<string, TargetConfiguration> => {
+    const rows = Record.toEntries(targets).filter(([name, { executor, command, inputs }]) => name.includes('--') && (inputs ?? executor ?? command) !== undefined);
+    return Record.map(
+        Array.groupBy(rows, ([name]) => name.slice(0, name.indexOf('--'))),
+        (members, verb) => ({
+            dependsOn: [{ target: `${verb}--*`, params: 'forward' }],
+            inputs: Array.dedupe(['...', ...members.flatMap(([, { inputs = ['default', '^default'] }]) => inputs).map((entry) => (Predicate.hasProperty(entry, 'dependentTasksOutputFiles') ? { ...entry, transitive: true } : entry))]),
+        }),
+    );
 };
 
-const projected = (root: string, technology: string, verbs: Verbs, stated: Stated, anchor: Anchor, extra: Partial<ProjectConfiguration> = {}) => ({ root, metadata: { technologies: [technology] }, ...extra, targets: aggregated(verbs, stated, technology, anchor) }) satisfies ProjectConfiguration;
+const aggregated = (verbs: Verbs, technology: string, anchor: Anchor, own: Readonly<Record<string, TargetConfiguration>> = {}): Record<string, TargetConfiguration> => {
+    const provided = (target: TargetConfiguration): TargetConfiguration => {
+        const modules = UndefinedOr.match(target.executor, { onUndefined: Array.empty<string>, onDefined: anchor.executed });
+        return Array.isReadonlyArrayNonEmpty(modules) ? { ...target, inputs: [...(target.inputs ?? ['default', '^default']), ...modules] } : target;
+    };
+    const targets = Record.fromEntries(Record.collect(filled(verbs, technology, anchor.exec), (verb, tools) => Record.collect(tools, (tool, target): [string, TargetConfiguration] => [`${verb}--${tool}`, { ...provided(target), metadata: { technologies: [technology], ...target.metadata } }])).flat());
+    return { ...aggregates(targets), ...targets, ...Record.map(own, provided) };
+};
+
+const projected = (root: string, technology: string, verbs: Verbs, anchor: Anchor, extra: Partial<ProjectConfiguration> = {}) => ({ root, metadata: { technologies: [technology] }, ...extra, targets: aggregated(verbs, technology, anchor) }) satisfies ProjectConfiguration;
 
 const linking = () => {
     const held = new Map<string, (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]>();
@@ -342,4 +310,4 @@ const linking = () => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { aggregated, type Anchor, anchored, caching, EXECUTORS, executors, extended, hashable, inferring, inferringFiles, joined, linking, manifested, Named, namedInput, parsed, type Pass, PLATFORM, projected, required, Root, Stated, tagged, templated, type Verbs };
+export { aggregated, aggregates, type Anchor, anchored, caching, EXECUTORS, executors, extended, hashable, inferring, inferringFiles, joined, linking, Named, namedInput, parsed, type Pass, PLATFORM, projected, required, Root, tagged, templated, type Verbs };

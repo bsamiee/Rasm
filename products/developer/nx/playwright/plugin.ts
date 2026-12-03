@@ -3,7 +3,7 @@ import { env } from 'node:process';
 import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, hashObject, quoteShellArg } from '@nx/devkit/internal';
 import { globbed } from '@rasm/nx/files';
-import { type Anchor, extended, inferringFiles, manifested, namedInput, type Pass, PLATFORM, projected, templated } from '@rasm/nx/inference';
+import { type Anchor, extended, inferringFiles, namedInput, type Pass, PLATFORM, projected, templated } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Option, Order, Record, Schema, Struct } from 'effect';
 import { matchOutputPaths } from 'nx/src/native';
@@ -98,8 +98,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
               },
           }
         : {};
-    const { stated } = yield* manifested(context.workspaceRoot, home);
-    return { projects: { [home]: projected(home, 'playwright', { test, pack, clean }, stated, anchor, { tags: ['host:browser'] }) } };
+    return { projects: { [home]: projected(home, 'playwright', { test, pack, clean }, anchor, { tags: ['host:browser'] }) } };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

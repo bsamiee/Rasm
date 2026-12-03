@@ -99,7 +99,7 @@ const nodes = inferring(Options, run, function* (files, { clients, ...sizes }, {
     const served = Option.map(folder(yield* Config.option(Config.String('CACHE_DIR')), ENGINE), (root) => ({ root, verbs: service }));
     const engine = Option.map(
         Option.orElse(backed, () => served),
-        ({ root, verbs }) => [MANIFEST, { projects: { [root]: { root, name: ENGINE, targets: aggregated(verbs, {}, ENGINE, anchor) } } }] as const,
+        ({ root, verbs }) => [MANIFEST, { projects: { [root]: { root, name: ENGINE, targets: aggregated(verbs, ENGINE, anchor) } } }] as const,
     );
     const sources = files.filter((file) => anchor.holds(posix.dirname(file)));
     const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: readonly { readonly file: string; readonly tagged: boolean; readonly imaged: boolean }[] }>({ name: 'docker.hash', modules: [import.meta.url], options: clients });
@@ -131,7 +131,7 @@ const nodes = inferring(Options, run, function* (files, { clients, ...sizes }, {
         ...Option.toArray(engine),
         ...read
             .filter(({ tagged, imaged }) => tagged || imaged)
-            .map(({ file, tagged, imaged }): CreateNodesResultArray[number] => [file, { projects: { [posix.dirname(file)]: { root: posix.dirname(file), ...(tagged && { tags: ['host:docker'] }), ...(imaged && { targets: aggregated({ upgrade }, {}, ENGINE, anchor) }) } } }]),
+            .map(({ file, tagged, imaged }): CreateNodesResultArray[number] => [file, { projects: { [posix.dirname(file)]: { root: posix.dirname(file), ...(tagged && { tags: ['host:docker'] }), ...(imaged && { targets: aggregated({ upgrade }, ENGINE, anchor) }) } } }]),
     ];
 });
 

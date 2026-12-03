@@ -1,7 +1,7 @@
 import { basename, dirname, join, posix, relative, resolve } from 'node:path';
-import { normalizePath } from '@nx/devkit';
+import { normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
-import { Stated, templated } from '@rasm/nx/inference';
+import { templated } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Graph, Option, Predicate, pipe, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
@@ -60,7 +60,12 @@ const Package = Schema.Struct({
                 Schema.Struct({
                     implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey),
                     tags: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Project tags of [package.metadata.nx] joined to the inferred tags, as Nx joins the tags of a package.json nx field' }),
-                    targets: Schema.optionalKey(Stated).annotate({
+                    targets: Schema.optionalKey(
+                        Schema.Record(
+                            Schema.String,
+                            Schema.declare((row: unknown): row is TargetConfiguration => Predicate.isObject(row)),
+                        ),
+                    ).annotate({
                         description: 'Target rows of [package.metadata.nx.targets], merged over the inferred targets as Nx merges the nx field of a package.json, a package.json or project.json beside the crate merging over them',
                     }),
                 }),

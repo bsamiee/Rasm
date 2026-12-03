@@ -1,7 +1,7 @@
 import { dirname, posix } from 'node:path';
 import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import web from '@nx/web/package.json' with { type: 'json' };
-import { type Anchor, extended, inferringFiles, manifested, namedInput, type Pass, projected, templated, type Verbs } from '@rasm/nx/inference';
+import { type Anchor, extended, inferringFiles, namedInput, type Pass, projected, templated, type Verbs } from '@rasm/nx/inference';
 import { line, run } from '@rasm/nx/runtime';
 import { Array, Effect, Option, Schema } from 'effect';
 import { supportedExtensions } from 'storybook/internal/common';
@@ -69,9 +69,8 @@ const targets = (root: string, { packages, linked, globs, sources }: Resolved, c
 const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>, { outputPath }: typeof Options.Type, context: CreateNodesContext, anchor: Anchor) {
     const root = dirname(dirname(file));
     const resolved = yield* pass.recall(file, read(context.workspaceRoot, file));
-    const { stated } = yield* manifested(context.workspaceRoot, root);
     const chain = yield* extended(anchor, root);
-    return { projects: { [root]: projected(root, storybook.name, targets(root, resolved, chain, namedInput(root, context) === 'production', Option.fromUndefinedOr(outputPath), anchor.exec), stated, anchor) } };
+    return { projects: { [root]: projected(root, storybook.name, targets(root, resolved, chain, namedInput(root, context) === 'production', Option.fromUndefinedOr(outputPath), anchor.exec), anchor) } };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
