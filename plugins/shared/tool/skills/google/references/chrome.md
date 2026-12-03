@@ -27,7 +27,7 @@ Page commands take `pageId` from `list_pages`, which lists every page the daemon
 - Chrome Web Store pages take `click` on Add to Chrome, and the owner answers Chrome's Add extension dialog
 - `install_extension` loads an unpacked build folder and prints its id, and `list_extensions` lists unpacked extensions alone
 - `reload_extension` reinstalls an unpacked extension from its folder and closes its open pages, and `uninstall_extension` removes it
-- Chrome removes an extension `install_extension` or `reload_extension` installed at its next start
+- Chrome removes an extension `install_extension` or `reload_extension` installed at its next start, unless `chrome.runtime.reload()` ran on a page of the extension after it
 
 ## [03]-[CHROME_PAGES]
 
