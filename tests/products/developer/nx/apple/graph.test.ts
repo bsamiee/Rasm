@@ -85,11 +85,8 @@ const it = nx
         const calls = () => (existsSync(join(folder, 'calls.log')) ? readFileSync(join(folder, 'calls.log'), 'utf-8').split('\n').filter(Boolean) : []);
         return { shim, calls, described: () => calls().filter((call) => call.startsWith('package ') && call.includes(' describe ')) };
     })
-    .extend('warned', ({}, { onCleanup }) => {
+    .extend('warned', ({}) => {
         const warned = vi.spyOn(console, 'warn').mockReturnValue(undefined);
-        onCleanup(() => {
-            warned.mockRestore();
-        });
         return () =>
             warned.mock.calls
                 .flat()

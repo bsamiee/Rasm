@@ -101,9 +101,8 @@ describe('test--playwright dependencies on webServer tasks', () => {
         expect(graph.nodes['e2e']?.data.targets?.['pack--playwright']?.dependsOn?.filter(Predicate.isObject)).toStrictEqual([{ projects: ['app1'], target: 'serve', waitFor: 'ready' }]);
     });
 
-    it('warns, naming the command and config, about a reused row whose nx command names no task or a configuration dependsOn cannot state', async ({ workspace, onTestFinished }) => {
+    it('warns, naming the command and config, about a reused row whose nx command names no task or a configuration dependsOn cannot state', async ({ workspace }) => {
         const warn = vi.spyOn(console, 'warn').mockReturnValue(undefined);
-        onTestFinished(() => warn.mockRestore());
         const graph = await workspace
             .write(
                 projects({

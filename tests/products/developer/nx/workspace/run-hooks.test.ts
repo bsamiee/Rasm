@@ -34,7 +34,6 @@ const it = test
         });
         vi.stubEnv(token, 'held-token');
         onCleanup(() => {
-            warn.mockRestore();
             vi.unstubAllEnvs();
         });
         return warn;
@@ -148,11 +147,8 @@ describe('failed tasks after a run', () => {
     it.for([
         { on: 'true', printed: ['::error title=b%3Atest--vitest::b:test--vitest ended in failure with exit code 1', '::error title=c%3Aserve--vite::c:serve--vite ended in stopped with exit code 130'] },
         { on: 'false', printed: [] },
-    ])('prints an error workflow command per failed or stopped task where GITHUB_ACTIONS is $on', async ({ on, printed }, { onTestFinished }) => {
+    ])('prints an error workflow command per failed or stopped task where GITHUB_ACTIONS is $on', async ({ on, printed }) => {
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
-        onTestFinished(() => {
-            log.mockRestore();
-        });
         vi.stubEnv('GITHUB_ACTIONS', on);
 
         await postTasksExecution(

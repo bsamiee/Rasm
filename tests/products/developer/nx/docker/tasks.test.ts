@@ -130,9 +130,6 @@ describe('engine edges', () => {
         });
         const graph = await workspace.graph({ createNodes });
         const written = vi.spyOn(stderr, 'write');
-        onTestFinished(() => {
-            written.mockRestore();
-        });
 
         const { dependencies } = taskGraph(graph, ['containers', 'stack', 'unrelated'], ['test--vitest', 'install--pulumi']);
 

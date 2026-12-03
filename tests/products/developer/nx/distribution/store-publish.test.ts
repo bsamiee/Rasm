@@ -12,12 +12,8 @@ const clipper = { 'clipper/manifest.json': '{ "manifest_version": 3, "name": "Cl
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = workspaced
-    .extend('log', { auto: true }, ({}, { onCleanup }) => {
-        const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
-        onCleanup(() => log.mockRestore());
-        return log;
-    })
-    .extend('fetched', { scope: 'file' }, ({}, { onCleanup }) => {
+    .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
+    .extend('store', ({}) => {
         const [asked, answers] = [new Array<string>(), new Map<string, Response>()];
         vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
             const request = new Request(input, init);
@@ -25,14 +21,6 @@ const it = workspaced
             asked.push([said, request.headers.get('authorization') ?? '', said.includes('upload') ? '' : body].join(' ').trim());
             return answers.get(said)?.clone() ?? Response.json({ error: `${said} is unknown` }, { status: 404 });
         });
-        onCleanup(() => {
-            vi.unstubAllGlobals();
-        });
-        return { asked, answers };
-    })
-    .extend('store', ({ fetched: { asked, answers } }) => {
-        asked.splice(0);
-        answers.clear();
         return { asked: () => [...asked], answer: (said: string, response: Response) => answers.set(said, response) };
     })
     .extend('credentials', { scope: 'file', auto: true }, ({}, { onCleanup }) => {

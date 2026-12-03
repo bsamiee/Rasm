@@ -25,7 +25,6 @@ describe('run install', () => {
         const [log, child] = [vi.spyOn(console, 'log').mockReturnValue(undefined), spawn(launched, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' })];
         onTestFinished(() => {
             child.kill();
-            log.mockRestore();
         });
         await once(child, 'spawn');
 

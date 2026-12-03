@@ -31,11 +31,7 @@ const registry = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = workspaced
-    .extend('log', { auto: true }, ({}, { onCleanup }) => {
-        const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
-        onCleanup(() => log.mockRestore());
-        return log;
-    })
+    .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('released', ({ workspace }) => async (files: Readonly<Record<string, string>>, tags: readonly string[], release?: object, lookup = `printf '%s' '${JSON.stringify(HELD)}'`) => {
         const git = (...args: readonly string[]) => execFileSync(...workspace.spawned('git', ['-c', 'user.name=Suite', '-c', 'user.email=suite@example.com', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args]));
         shimmed(join(workspace.root, '.bin'), { gh: String.raw`[ "$1 $2" = 'api graphql' ] && { ${lookup}; exit; }; printf '%s\n' "$@" > "$(dirname "$0")/../gh.txt"` });

@@ -84,10 +84,9 @@ describe('uv workspace metadata', () => {
         expect([before, after].map((graph) => 'install--uv' in (graph.nodes['library']?.data.targets ?? {}))).toStrictEqual([false, true]);
     });
 
-    it('keeps every member a project, warns once, and leaves the lock check failing once a member is added without uv lock', async ({ workspace, onTestFinished }) => {
+    it('keeps every member a project, warns once, and leaves the lock check failing once a member is added without uv lock', async ({ workspace }) => {
         locked(workspace.write(ROOTED), '.');
         const warned = vi.spyOn(console, 'warn').mockReturnValue(undefined);
-        onTestFinished(() => warned.mockRestore());
 
         const graph = await workspace.write(UNLOCKED).graph({ createNodes });
         const checked = await workspace.run(graph, 'root', 'check--uv');

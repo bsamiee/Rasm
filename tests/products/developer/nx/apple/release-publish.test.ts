@@ -26,11 +26,7 @@ const relay = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = workspaced
-    .extend('log', { auto: true }, ({}, { onCleanup }) => {
-        const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
-        onCleanup(() => log.mockRestore());
-        return log;
-    })
+    .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('tagged', ({ workspace }) => (files: Readonly<Record<string, string>>, tags: readonly string[]) => {
         const git = (...args: readonly string[]) => execFileSync(...workspace.spawned('git', ['-c', 'user.name=Suite', '-c', 'user.email=suite@example.com', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args]));
         workspace.write(files);

@@ -28,18 +28,16 @@ const it = nx
     .extend('spawned', ({ onTestFinished }) => {
         const processes = getBuiltinModule('node:child_process');
         const [fork, served, built] = [processes.fork, Array.of<ChildProcess>(), Array.of<string>()];
-        const forked = vi.spyOn(processes, 'fork').mockImplementation((...args: Parameters<typeof fork>) => {
+        vi.spyOn(processes, 'fork').mockImplementation((...args: Parameters<typeof fork>) => {
             const child = fork(...args);
             served.push(child);
             return child;
         });
-        const ran = vi.spyOn(processes, 'execFileSync').mockImplementation((file: string, args?: readonly string[]) => {
+        vi.spyOn(processes, 'execFileSync').mockImplementation((file: string, args?: readonly string[]) => {
             built.push([file, ...(args ?? [])].join(' '));
             throw new Error('preview--storybook runs a build of its own');
         });
         onTestFinished(() => {
-            forked.mockRestore();
-            ran.mockRestore();
             served.forEach((child) => {
                 child.kill();
             });
