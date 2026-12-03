@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
-import path from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
 import { fork } from 'css-tree';
-import postcss, { type Root } from 'postcss';
+import { parse, type Root } from 'postcss';
 import stylelint, { type Config, type PostcssResult, type Rule } from 'stylelint';
 import recess from 'stylelint-config-recess-order/groups';
 
@@ -30,9 +30,9 @@ const colorFunctions = named('color-function', 'Type')
 
 const isolated = (root: Root) => root.some((node) => node.type === 'rule' && node.selectors.some((selector) => /^:host\b/iu.test(selector)));
 const layered = (root: Root, result: PostcssResult) => [root, ...result.stylelint.referenceRoots].some((sheet) => sheet.some((node) => node.type === 'atrule' && /^layer$/iu.test(node.name)));
-const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: import.meta.dirname, encoding: 'utf8' }).trim();
+const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: import.meta.dirname, encoding: 'utf-8' }).trim();
 const listed = (flags: readonly string[]) =>
-    execFileSync('git', ['ls-files', '-z', ...flags, '--', '*.css'], { cwd: top, encoding: 'utf8' })
+    execFileSync('git', ['ls-files', '-z', ...flags, '--', '*.css'], { cwd: top, encoding: 'utf-8' })
         .split('\0')
         .filter(Boolean);
 const deleted = new Set(listed(['--deleted']));
@@ -40,8 +40,8 @@ const documents = Object.values(
     Object.groupBy(
         listed(['--cached', '--others', '--exclude-standard'])
             .filter((file) => !deleted.has(file))
-            .map((file) => path.join(top, file))
-            .filter((file) => !isolated(postcss.parse(readFileSync(file, 'utf8')))),
+            .map((file) => join(top, file))
+            .filter((file) => !isolated(parse(readFileSync(file, 'utf-8')))),
         (file) => findPackageJSON(pathToFileURL(file)) ?? top,
     ),
 ).map((files = []) => ({ files, referenceFiles: files }));
@@ -88,7 +88,7 @@ export default {
         'color-no-hex': true,
         'comment-pattern': String.raw`^--- \[[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*\](?: -+(?<=^.{84}))?$`,
         'csstools/use-nesting': 'always',
-        'declaration-property-value-disallowed-list': { '/^transition/': [/(?<![\w-])all(?![\w-])/], '/^(?!--)/': [/(?:^|[\s(,])-(?!-)[a-z]+-/i] },
+        'declaration-property-value-disallowed-list': { '/^transition/': [/(?<![\w-])all(?![\w-])/u], '/^(?!--)/': [/(?:^|[\s(,])-(?!-)[a-z]+-/iu] },
         'defensive-css/no-accidental-hover': true,
         'defensive-css/no-list-style-none': true,
         'defensive-css/no-unsafe-clamp-font-size': true,
