@@ -1,8 +1,8 @@
 import { fileURLToPath } from 'node:url';
-import { Dry, packaged, released } from '@rasm/nx/release';
+import { credentialed, Dry, packaged, released } from '@rasm/nx/release';
 import { dried, executor, spawned, Words } from '@rasm/nx/runtime';
 import cf from 'cf/package.json' with { type: 'json' };
-import { Array, Cause, Config, Effect, FileSystem, Function, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Function, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
 import { APPCAST, NOTARY } from '#/targets';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -33,7 +33,7 @@ const fed = Effect.fnUntraced(function* (root: string, archive: string, files: r
         return yield* Effect.logWarning(`Skipped the Sparkle feed of ${archive}: no disk image sits beside it, which pack--ditto writes where ${NOTARY.key}, ${NOTARY.keyId}, and ${NOTARY.issuer} are set`);
     }
     const names = Array.map(images, (image) => path.basename(image));
-    const held = yield* Effect.all(Record.map(APPCAST, (variable) => Effect.map(Config.option(Config.String(variable)), Result.fromOption(Function.constant(variable)))));
+    const held = yield* Effect.all(Record.map(APPCAST, (variable) => Effect.map(credentialed(variable), Result.fromOption(Function.constant(variable)))));
     const signed = Effect.fnUntraced(function* ({ key, bucket }: { readonly key: string; readonly bucket: string }) {
         if (dry) {
             return yield* Effect.logInfo(`Would publish the Sparkle feed of ${names.join(', ')} for ${tag} through generate_appcast and cf r2 objects put`);

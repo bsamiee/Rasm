@@ -1,5 +1,6 @@
+import { credentialed } from '@rasm/nx/release';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Effect, FileSystem, Option, Path, Redacted, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Option, Path, Schema, Stream, Struct } from 'effect';
 import { commands } from '#/executors/run/executor';
 import { NOTARY, SIGNED, SWIFTPM } from '#/targets';
 
@@ -31,8 +32,8 @@ const execute = executor(Package, function* ({ exports, products, __unparsed__: 
     const applications = yield* Effect.forEach(exports, ({ archive }) => Effect.flatMap(spawned(['plutil', '-extract', 'ApplicationProperties', 'json', '-o', '-', path.join(archive, 'Info.plist')], { cwd: context.root }), Schema.decodeEffect(Application)));
     const staging = yield* fs.makeTempDirectoryScoped();
     const [settings, key] = [path.join(staging, 'ExportOptions.plist'), path.join(staging, 'AuthKey.p8')];
-    const notary = yield* Config.option(Config.all([Config.Redacted(NOTARY.key), Config.String(NOTARY.keyId), Config.String(NOTARY.issuer)]));
-    yield* Effect.transposeOption(Option.map(notary, ([secret]) => Effect.all([spawned(['plutil', '-convert', 'xml1', '-o', settings, '-'], { cwd: context.root, stdin: Stream.encodeText(Stream.make('{"method":"developer-id"}')) }), fs.writeFileString(key, Redacted.value(secret), { mode: 0o600 })])));
+    const notary = Option.all(yield* Effect.all([credentialed(NOTARY.key), credentialed(NOTARY.keyId), credentialed(NOTARY.issuer)]));
+    yield* Effect.transposeOption(Option.map(notary, ([secret]) => Effect.all([spawned(['plutil', '-convert', 'xml1', '-o', settings, '-'], { cwd: context.root, stdin: Stream.encodeText(Stream.make('{"method":"developer-id"}')) }), fs.writeFileString(key, secret, { mode: 0o600 })])));
     const archived = Array.zip(exports, applications).flatMap(([{ archive, folder }, { ApplicationPath }]): readonly (readonly [string, ...string[]])[] => {
         const [bundle, name] = [path.basename(ApplicationPath), path.basename(ApplicationPath, path.extname(ApplicationPath))];
         const [volume, image, zip] = [path.join(staging, name), path.join(folder, `${name}.dmg`), path.join(folder, `${name}.zip`)];
