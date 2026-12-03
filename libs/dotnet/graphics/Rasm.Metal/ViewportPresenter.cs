@@ -49,15 +49,17 @@ public sealed class ViewportPresenter : IDisposable {
 
     // --- [DRAWING]
 
-    public unsafe Fin<Unit> Draw(IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source, float opacity = 1f, bool flipY = false) =>
+    public Fin<Unit> Draw(IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source, float opacity = 1f, bool flipY = false) =>
         PipelineCache.Cached(pipelines, target, () => CreatePipeline(target)).Map(held => {
             using Lifetime<IMTLRenderPipelineState> pipeline = held;
             PresentUniforms uniforms = new(opacity, flipY ? 1u : 0u);
             encoder.SetRenderPipelineState(pipeline.Value);
-            encoder.SetVertexBytes((nint)(&uniforms), (nuint)sizeof(PresentUniforms), 0);
             encoder.SetFragmentTexture(source, 0);
             encoder.SetFragmentSamplerState(sampler, 0);
-            encoder.SetFragmentBytes((nint)(&uniforms), (nuint)sizeof(PresentUniforms), 0);
+            unsafe {
+                encoder.SetVertexBytes((nint)(&uniforms), (nuint)sizeof(PresentUniforms), 0);
+                encoder.SetFragmentBytes((nint)(&uniforms), (nuint)sizeof(PresentUniforms), 0);
+            }
             encoder.DrawPrimitives(MTLPrimitiveType.Triangle, 0, 3);
             return unit;
         });

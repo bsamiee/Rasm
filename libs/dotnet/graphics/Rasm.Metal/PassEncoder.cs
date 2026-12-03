@@ -600,14 +600,14 @@ internal sealed class CommandScope {
             BinaryPrimitives.WriteUInt64LittleEndian(bytes.Span[offset..], image.Texture.GpuResourceId.Impl);
         fixed (byte* start = bytes.Span) {
             nint address = (nint)start;
-            if (length <= 4096)
-                return EncodePieces(name, pipeline, pieces, destination, textures, handles, pass => pass.SetBytes(address, (nuint)length, 0));
-            return Optional(Encoder.Device.CreateBuffer(address, (nuint)length, MTLResourceOptions.StorageModeShared))
-                .ToFin(Fault.Of(MetalReason.Refused, length))
-                .Map(arguments => {
-                    using (arguments)
-                        return EncodePieces(name, pipeline, pieces, destination, textures, handles, pass => pass.SetBuffer(arguments, 0, 0));
-                });
+            return length <= 4096
+                ? EncodePieces(name, pipeline, pieces, destination, textures, handles, pass => pass.SetBytes(address, (nuint)length, 0))
+                : Optional(Encoder.Device.CreateBuffer(address, (nuint)length, MTLResourceOptions.StorageModeShared))
+                    .ToFin(Fault.Of(MetalReason.Refused, length))
+                    .Map(arguments => {
+                        using (arguments)
+                            return EncodePieces(name, pipeline, pieces, destination, textures, handles, pass => pass.SetBuffer(arguments, 0, 0));
+                    });
         }
     }
 

@@ -8,7 +8,6 @@ using CommunityToolkit.HighPerformance.Buffers;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal;
 
 namespace Rasm.Metal.Pipelines;
 

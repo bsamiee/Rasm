@@ -4,7 +4,6 @@ using AppKit;
 using CoreGraphics;
 using CoreImage;
 using Foundation;
-using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
