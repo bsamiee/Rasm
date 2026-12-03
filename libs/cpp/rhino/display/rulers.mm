@@ -16,6 +16,7 @@
 #include "rhino/display/lists.h"
 #include "rhino/display/lists.hpp"
 #include "rhino/runtime/decoding.hpp"
+#include "rhino/runtime/interop.hpp"
 
 namespace rasm::rhino::display {
 
@@ -37,6 +38,12 @@ struct Track {
     bool by_length;
     bool logarithmic;
     bool closed;
+};
+
+struct Sight {
+    ON_Interval range;
+    double before;
+    double length;
 };
 
 struct RulerFrame {
@@ -137,6 +144,10 @@ auto parameters_of(const Track& track, std::span<const double> values) -> std::v
     return parameters;
 }
 
+auto stations_of(const ON_Interval& range) {
+    return std::views::indices(cull_chords + 1U) | std::views::transform([range](std::size_t chord) { return range.ParameterAt(static_cast<double>(chord) / static_cast<double>(cull_chords)); });
+}
+
 auto points_at(const Track& track, std::span<const double> parameters) -> std::vector<ON_3dPoint> {
     const ON_Curve& curve = track.curve;
     return parameters | std::views::transform([&curve](double parameter) { return std::isfinite(parameter) ? curve.PointAt(parameter) : ON_3dPoint::UnsetPoint; }) | std::ranges::to<std::vector>();
@@ -177,18 +188,25 @@ auto projected_length(const View& view, std::span<const ON_3dPoint> points) -> d
     });
 }
 
-auto visible_of(std::span<const ON_3dPoint> points, const CRhinoDisplayPipeline& pipeline) -> std::optional<ON_Interval> {
+auto sight_of(std::span<const ON_3dPoint> points, const View& view, const CRhinoDisplayPipeline& pipeline) -> std::optional<Sight> {
     const std::size_t chords = points.size() - 1U;
     const auto every = std::views::indices(chords);
+    const auto fraction = [chords](std::size_t chord) { return static_cast<double>(chord) / static_cast<double>(chords); };
     const auto seen = [&](std::size_t chord) {
-        ON_BoundingBox box;
-        return points[chord].IsValid() && points[chord + 1U].IsValid() && box.Set(points[chord], false) && box.Set(points[chord + 1U], true) && pipeline.IsVisible(box);
+        const ON_Line line{points[chord], points[chord + 1U]};
+        return line.from.IsValid() && line.to.IsValid() && pipeline.IsVisible(line.BoundingBox());
     };
     const auto first = std::ranges::find_if(every, seen);
-    const auto last = std::ranges::find_if(every | std::views::reverse, seen);
-    return first == every.end() ? std::nullopt
-                                : std::optional{ON_Interval{static_cast<double>(*first == 0U ? std::size_t{0} : *first - 1U) / static_cast<double>(chords),
-                                                            static_cast<double>(std::min(*last + 2U, chords)) / static_cast<double>(chords)}};
+    if (first == every.end()) {
+        return std::nullopt;
+    }
+    const std::size_t from = *first - std::min<std::size_t>(*first, 1U);
+    const std::size_t to = std::min(*std::ranges::find_if(every | std::views::reverse, seen) + 2U, chords);
+    return Sight{
+        .range = ON_Interval{fraction(from), fraction(to)},
+        .before = projected_length(view, points.first(from + 1U)),
+        .length = projected_length(view, points.subspan(from, to - from + 1U)),
+    };
 }
 
 // --- [STROKES]
@@ -233,14 +251,12 @@ auto append_stroke(const View& view, std::span<const ON_3dPoint> polyline, doubl
 
 auto dash(const View& view, const CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, double on, double off, std::vector<ON_Line>& lines) -> void {
     const ON_Interval domain = curve.Domain();
-    const std::vector<ON_3dPoint> chords = std::views::indices(cull_chords + 1U)
-                                           | std::views::transform([&](std::size_t chord) { return curve.PointAt(domain.ParameterAt(static_cast<double>(chord) / static_cast<double>(cull_chords))); })
-                                           | std::ranges::to<std::vector>();
-    const std::optional<ON_Interval> seen = visible_of(chords, pipeline);
+    const std::optional<Sight> seen =
+        sight_of(stations_of(domain) | std::views::transform([&curve](double parameter) { return curve.PointAt(parameter); }) | std::ranges::to<std::vector>(), view, pipeline);
     if (!seen) {
         return;
     }
-    ON_Interval drawn = domain.ParameterAt(*seen);
+    ON_Interval drawn = domain.ParameterAt(seen->range);
     const double pixel =
         std::ranges::min(std::array{0.0, 0.5, 1.0} | std::views::transform([&](double fraction) {
                              const ON_3dPoint point = curve.PointAt(drawn.ParameterAt(fraction));
@@ -248,13 +264,7 @@ auto dash(const View& view, const CRhinoDisplayPipeline& pipeline, const ON_Curv
                          }));
     ON_PolylineCurve polyline;
     if (std::isfinite(pixel) && RhinoConvertCurveToPolyline(curve, 0, 0, std::numbers::pi / 90.0, 0.0, 0.0, 0.25 * pixel, 0.0, 0.0, polyline, true, &drawn)) {
-        const auto skipped = static_cast<std::size_t>(std::lround(seen->Min() * static_cast<double>(cull_chords)));
-        append_stroke(view,
-                      elements_of(polyline.m_pline.Array(), polyline.m_pline.UnsignedCount()).value_or(std::span<const ON_3dPoint>{}),
-                      on,
-                      off,
-                      projected_length(view, std::span{chords}.first(skipped + 1U)),
-                      lines);
+        append_stroke(view, elements_of(polyline.m_pline.Array(), polyline.m_pline.UnsignedCount()).value_or(std::span<const ON_3dPoint>{}), on, off, seen->before, lines);
     }
 }
 
@@ -485,13 +495,8 @@ auto rule(const Reader& reader, const RasmRhinoRuler& ruler, const CRhinoDisplay
     const RasmRhinoStyle& lettering = style_of(reader, ruler.label_style);
     const double drawn_from = value(ruler.drawn_from);
     const double drawn_to = value(ruler.drawn_to);
-    const std::array<double, 5> read{
-        value(rail.from),
-        value(rail.to),
-        drawn_from,
-        drawn_to,
-        value(std::span{lettering.states}[static_cast<std::size_t>(reader.placement().state)].font_size) * evaluation.dpi,
-    };
+    const double height = value(std::span{lettering.states}[static_cast<std::size_t>(reader.placement().state)].font_size) * evaluation.dpi;
+    const std::array<double, 5> read{value(rail.from), value(rail.to), drawn_from, drawn_to, height};
     ON_SHA1 sha1;
     sha1.AccumulateUnsigned64(reader.list().defined);
     accumulate(sha1, evaluation, view);
@@ -518,15 +523,10 @@ auto rule(const Reader& reader, const RasmRhinoRuler& ruler, const CRhinoDisplay
         return;
     }
     const ON_Interval drawn{std::min(drawn_from, drawn_to), std::max(drawn_from, drawn_to)};
-    const std::vector<double> chord_values = std::views::indices(cull_chords + 1U)
-                                             | std::views::transform([&drawn](std::size_t chord) { return drawn.ParameterAt(static_cast<double>(chord) / static_cast<double>(cull_chords)); })
-                                             | std::ranges::to<std::vector>();
-    const std::vector<ON_3dPoint> chords = points_at(*track, parameters_of(*track, chord_values));
-    const std::optional<ON_Interval> seen = visible_of(chords, pipeline);
+    const std::optional<Sight> seen = sight_of(points_at(*track, parameters_of(*track, stations_of(drawn) | std::ranges::to<std::vector>())), view, pipeline);
     if (!seen) {
         return;
     }
-    const auto lead = static_cast<std::size_t>(std::lround(seen->Min() * static_cast<double>(cull_chords)));
     const RulerContext context{
         .list = reader.list(),
         .track = *track,
@@ -535,12 +535,12 @@ auto rule(const Reader& reader, const RasmRhinoRuler& ruler, const CRhinoDisplay
         .font = rows.fonts[lettering.font].get(),
         .plane = has_flag(ruler.flags, RasmRhinoRulerFlagBitsFacesPlane) ? std::optional{frame_of(ruler.plane)} : std::nullopt,
         .drawn = drawn,
-        .visible = drawn.ParameterAt(*seen),
-        .height = read[4],
+        .visible = drawn.ParameterAt(seen->range),
+        .height = height,
         .tracking = static_cast<double>(lettering.tracking) * evaluation.dpi,
         .gap = static_cast<double>(lettering.gap) * evaluation.dpi,
         .spacing = static_cast<double>(ruler.spacing) * evaluation.dpi,
-        .length = projected_length(view, std::span{chords}.subspan(lead, static_cast<std::size_t>(std::lround(seen->Max() * static_cast<double>(cull_chords))) - lead + 1U)),
+        .length = seen->length,
         .dpi = evaluation.dpi,
         .flags = lettering.flags,
     };

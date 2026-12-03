@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <flat_set>
 #include <format>
 #include <functional>
 #include <optional>
@@ -48,16 +49,15 @@ auto places_of(double value, int deepest, std::invocable<int> auto place) -> int
     return found == places.end() ? std::max(deepest, 0) : *found;
 }
 
-auto arc_digits_of(ON_DimStyle::angle_format display, double step) -> int {
-    switch (display) {
+auto angle_unit_of(const RasmRhinoFormat& format) -> ON::AngleUnitSystem {
+    switch (ON_DimStyle::AngleFormatFromUnsigned(format.angle)) {
     case ON_DimStyle::angle_format::DecimalDegrees:
-        return places_of(step * ON_RADIANS_TO_DEGREES, 6, decimal(10.0));
     case ON_DimStyle::angle_format::DegMinSec:
-        return places_of(step * ON_RADIANS_TO_DEGREES, 6, sexagesimal);
+        return ON::AngleUnitSystem::Degrees;
     case ON_DimStyle::angle_format::Radians:
-        return places_of(step, 6, decimal(10.0));
+        return ON::AngleUnitSystem::Radians;
     case ON_DimStyle::angle_format::Grads:
-        return places_of(step * 200.0 / ON_PI, 6, decimal(10.0));
+        return ON::AngleUnitSystem::Gradians;
     }
     unreachable_enumerator();
 }
@@ -68,8 +68,10 @@ auto digits_of(const RasmRhinoFormat& shown, double step, std::optional<const CR
         const ON::OBSOLETE_DistanceDisplayMode display = units_of(document).DistanceDisplayMode();
         return places_of(step, 7, decimal(shown.dimension <= 1 && display != ON::OBSOLETE_DistanceDisplayMode::Decimal ? 2.0 : 10.0));
     }
-    case RasmRhinoFormatKindAngle:
-        return arc_digits_of(ON_DimStyle::AngleFormatFromUnsigned(shown.angle), step);
+    case RasmRhinoFormatKindAngle: {
+        const double turned = step * ON::AngleUnitScale(ON::AngleUnitSystem::Radians, angle_unit_of(shown));
+        return ON_DimStyle::AngleFormatFromUnsigned(shown.angle) == ON_DimStyle::angle_format::DegMinSec ? places_of(turned, 6, sexagesimal) : places_of(turned, 6, decimal(10.0));
+    }
     case RasmRhinoFormatKindNumber:
         return places_of(step * shown.factor, 7, decimal(10.0));
     case RasmRhinoFormatKindSplit:
@@ -161,19 +163,6 @@ auto angle_text(ON_DimStyle::angle_format display, int digits, double value, std
     return text;
 }
 
-auto angle_unit_of(const RasmRhinoFormat& format) -> ON::AngleUnitSystem {
-    switch (ON_DimStyle::AngleFormatFromUnsigned(format.angle)) {
-    case ON_DimStyle::angle_format::DecimalDegrees:
-    case ON_DimStyle::angle_format::DegMinSec:
-        return ON::AngleUnitSystem::Degrees;
-    case ON_DimStyle::angle_format::Radians:
-        return ON::AngleUnitSystem::Radians;
-    case ON_DimStyle::angle_format::Grads:
-        return ON::AngleUnitSystem::Gradians;
-    }
-    unreachable_enumerator();
-}
-
 // --- [SPLITS]
 
 auto split_text(const List& list, const RasmRhinoFormat& shown, double value) -> ON_wString {
@@ -187,11 +176,7 @@ auto split_text(const List& list, const RasmRhinoFormat& shown, double value) ->
         parts[index] = std::fmod(leading, pieces[index].radix);
         leading = std::floor(leading / pieces[index].radix);
     }
-    ON_wString text;
-    if (value < 0.0 && whole > 0.0) {
-        text += static_cast<wchar_t>(ON_UnicodeCodePoint::ON_HyphenMinus);
-    }
-    text += std::format(L"{:.{}f}", leading, pieces.empty() ? places : 0).c_str();
+    ON_wString text{std::format(L"{:.{}f}", std::copysign(leading, whole > 0.0 ? value : 1.0), pieces.empty() ? places : 0).c_str()};
     for (const auto [index, piece, part] : std::views::zip(std::views::indices(pieces.size()), pieces, parts)) {
         const int decimals = index + 1U == pieces.size() ? places : 0;
         text += text_of(list.rows, piece.separator);
@@ -220,7 +205,7 @@ auto split_value(const List& list, const RasmRhinoFormat& format, const ON_wStri
     if (!separated) {
         return number_value(text, settings);
     }
-    return decode_each(std::span<const ON_wString>{*separated}, [&settings](const ON_wString& segment) { return number_value(segment, settings); })
+    return decode_each(*separated, [&settings](const ON_wString& segment) { return number_value(segment, settings); })
         .and_then([&pieces, &text](std::vector<double> numbers) -> std::expected<double, ParseError> {
             const bool negative = text[0] == static_cast<wchar_t>(ON_UnicodeCodePoint::ON_HyphenMinus);
             const double magnitude = std::ranges::fold_left(std::views::zip(pieces, numbers | std::views::drop(1)), std::fabs(numbers.front()), [](double held, const auto& pair) {
@@ -264,19 +249,19 @@ auto turn_of(const List& list, const RasmRhinoMotion& motion) -> double {
 
 auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> document) -> ON_wString {
     const List& list = reader.list();
-    const std::optional<std::uint32_t> pressed = list.interaction.pressed.transform([](const Press& press) { return press.part; });
+    const std::optional<std::uint32_t> pressed = list.interaction.held();
     if (!pressed || list.rows.parts[*pressed].group != reader.row().group || list.rows.parts[*pressed].input.kind != RasmRhinoInputKindHold) {
         return ON_wString{};
     }
     const std::span<const RasmRhinoMotion> motions = slice(list.rows.motions, list.rows.drags[list.rows.parts[*pressed].input.drag].motions);
-    std::vector<std::uint32_t> held = motions | std::views::filter(std::not_fn(turns)) | std::views::transform([](const RasmRhinoMotion& motion) { return indices_of(motion.components); })
-                                      | std::views::join | std::ranges::to<std::vector>();
-    std::ranges::sort(held);
-    held.erase(std::ranges::unique(held).begin(), held.end());
+    const auto held = motions | std::views::filter(std::not_fn(turns)) | std::views::transform([](const RasmRhinoMotion& motion) { return indices_of(motion.components); }) | std::views::join
+                      | std::ranges::to<std::flat_set<std::uint32_t>>();
     const auto moved = [&list](std::uint32_t component) { return list.values[component].current - list.values[component].initial; };
-    const std::vector<std::uint32_t> changed =
+    std::vector<std::uint32_t> listed =
         held | std::views::filter([&list](std::uint32_t component) { return !equal(list.values[component].current, list.values[component].initial); }) | std::ranges::to<std::vector>();
-    const std::span<const std::uint32_t> listed = changed.empty() ? std::span<const std::uint32_t>{held}.first(std::min<std::size_t>(held.size(), 1U)) : std::span<const std::uint32_t>{changed};
+    if (listed.empty()) {
+        listed.append_range(held | std::views::take(1));
+    }
     ON_wString text;
     const auto add = [&text](double by, const ON_wString& shown) {
         text += text.IsEmpty() ? L"Δ " : L", ";
