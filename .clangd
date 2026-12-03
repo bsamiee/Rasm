@@ -7,6 +7,8 @@ CompileFlags:
 Diagnostics:
     Suppress: [function-effects]
     MissingIncludes: Strict
+    ClangTidy:
+        FastCheckFilter: None
 ---
 If:
     PathMatch: libs/cpp/rhino/.*
