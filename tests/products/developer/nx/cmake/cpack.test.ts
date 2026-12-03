@@ -2,14 +2,14 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { it, outputs, taskGraph } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
-import { configuredGraph, presets, ran, tree } from '#/fixtures';
+import { cmake, configuredGraph, presets, ran, tree } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const packaged = (configurePreset: string) => ({
+const archive = { name: 'archive', configurePreset: 'default', generators: ['TGZ'] };
+const packaged = {
     ...tree,
     'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
-    'CMakePresets.json': presets({ default: {} }, { packagePresets: [{ name: 'archive', configurePreset, generators: ['TGZ'] }] }),
     'libs/tool/CMakeLists.txt': [
         tree['libs/tool/CMakeLists.txt'],
         `set(CPACK_PACKAGE_NAME \${PROJECT_NAME})`,
@@ -20,13 +20,16 @@ const packaged = (configurePreset: string) => ({
         'include(CPack)',
         '',
     ].join('\n'),
-});
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 describe('release of a packaged project', () => {
-    it('releases a project whose folder holds CPack configuration and whose project() states VERSION, attaching after it packs', async ({ workspace }) => {
-        const graph = await configuredGraph(workspace.write(packaged('default')));
+    it.for([
+        { case: 'names its configure preset', packagePresets: [archive] },
+        { case: 'inherits its configure preset from a hidden package preset', packagePresets: [{ name: 'base', hidden: true, configurePreset: 'default' }, { name: 'archive', inherits: 'base', generators: ['TGZ'] }] },
+    ])('releases a project whose folder holds CPack configuration and whose project() states VERSION, attaching after it packs, where the package preset $case', async ({ packagePresets }, { workspace }) => {
+        const graph = await configuredGraph(workspace.write({ ...packaged, 'CMakePresets.json': presets({ default: {} }, { packagePresets }) }));
 
         const { tasks } = taskGraph(graph, ['fixture_tool'], ['attach']);
 
@@ -36,6 +39,14 @@ describe('release of a packaged project', () => {
             ['fixture_tool:attach', 'fixture_tool:attach--gh', 'fixture_tool:pack--cpack:default'],
             false,
         ]);
+    });
+
+    it('stops releasing a packaged project on the next graph once its project() drops VERSION', async ({ workspace }) => {
+        await configuredGraph(workspace.write({ ...packaged, 'CMakePresets.json': presets({ default: {} }, { packagePresets: [archive] }) }));
+
+        const graph = await workspace.write({ 'libs/tool/CMakeLists.txt': packaged['libs/tool/CMakeLists.txt'].replace('project(fixture_tool VERSION 0.1.0 LANGUAGES CXX)', 'project(fixture_tool LANGUAGES CXX)') }).graph(cmake);
+
+        expect([graph.nodes['fixture_tool']?.data.tags, graph.nodes['fixture_tool']?.data.release, 'pack--cpack' in (graph.nodes['fixture_tool']?.data.targets ?? {})]).toStrictEqual([['technology:cmake'], undefined, true]);
     });
 
     it('packs no project where the package preset names a configure preset no configuration takes', async ({ workspace }) => {
@@ -48,7 +59,7 @@ describe('release of a packaged project', () => {
             workflowPresets: [{ name: 'default', steps: [{ type: 'configure', name: 'default' }] }],
             packagePresets: [{ name: 'archive', configurePreset: 'elsewhere', generators: ['TGZ'] }],
         };
-        const graph = await configuredGraph(workspace.write({ ...packaged('elsewhere'), 'CMakePresets.json': JSON.stringify(elsewhere) }));
+        const graph = await configuredGraph(workspace.write({ ...packaged, 'CMakePresets.json': JSON.stringify(elsewhere) }));
 
         expect(['pack--cpack' in (graph.nodes['fixture_tool']?.data.targets ?? {}), graph.nodes['fixture_tool']?.data.tags]).toStrictEqual([false, ['technology:cmake']]);
     });
@@ -59,7 +70,7 @@ describe('pack--cpack', () => {
         { case: 'packages in the project build folder without outputPath', options: {}, folder: 'build/default/libs/tool/packages' },
         { case: '<outputPath>/cpack with outputPath', options: { outputPath: '.artifacts/cmake/{projectName}' }, folder: '.artifacts/cmake/fixture_tool/cpack' },
     ])('builds the project and writes its archive to $case, the folder it declares', async ({ options, folder }, { workspace }) => {
-        const graph = await configuredGraph(workspace.write(packaged('default')), options);
+        const graph = await configuredGraph(workspace.write({ ...packaged, 'CMakePresets.json': presets({ default: {} }, { packagePresets: [archive] }) }), options);
 
         const { success } = await ran(workspace, graph, 'fixture_tool', 'pack--cpack');
 
