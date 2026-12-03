@@ -410,11 +410,8 @@ rasm_rhino_gumball_frame_read(uint32_t document, const RasmRhinoUuid* _Nullable 
                      *frame);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_gumball_drag(uint32_t document,
-                                                   const RasmRhinoGumballAppearance* appearance,
-                                                   const RasmRhinoUuid* _Nullable objects,
-                                                   size_t object_count,
-                                                   RasmRhinoGumballDrag* drag) noexcept {
+extern "C" RasmRhinoStatus
+rasm_rhino_gumball_drag(uint32_t document, const RasmRhinoGumballAppearance* appearance, const RasmRhinoUuid* _Nullable objects, size_t object_count, RasmRhinoGumballDrag* drag) noexcept {
     return status_of(document_of(document).and_then([appearance, objects, object_count, drag](CRhinoDoc& held) {
         return build_from(std::bind_front(drag_gumball, std::ref(held)),
                           appearance_of(*appearance),

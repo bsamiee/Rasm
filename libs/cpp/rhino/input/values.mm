@@ -178,15 +178,15 @@ auto placement_of(const display::List& list, display::Evaluation& evaluation, st
 
 auto outer_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, std::span<const double> values) -> ON_Xform {
     const display::Rows& rows = list.rows;
-    return product_of(
-        list,
-        evaluation,
-        part,
-        display::slice(rows.motions, rows.parts[part].motions) | std::views::filter([&](const RasmRhinoMotion& motion) {
-            return std::ranges::none_of(drag_slice(rows, part, rows.motions, &RasmRhinoDrag::motions), [&](const RasmRhinoMotion& held) { return display::same(rows, motion, held); })
-                   && std::ranges::none_of(display::indices_of(motion.components), [&](std::uint32_t component) { return std::ranges::binary_search(rows.facts[part].writes, component); });
-        }),
-        values);
+    return product_of(list,
+                      evaluation,
+                      part,
+                      display::slice(rows.motions, rows.parts[part].motions) | std::views::filter([&](const RasmRhinoMotion& motion) {
+                          return std::ranges::none_of(drag_slice(rows, part, rows.motions, &RasmRhinoDrag::motions), [&](const RasmRhinoMotion& held) { return display::same(rows, motion, held); })
+                                 && std::ranges::none_of(display::indices_of(motion.components),
+                                                         [&](std::uint32_t component) { return std::ranges::binary_search(rows.facts[part].writes, component); });
+                      }),
+                      values);
 }
 
 // --- [CONSTRAINTS]

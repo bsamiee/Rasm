@@ -964,18 +964,17 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
     case RasmRhinoPrimitiveKindShape:
         draw_cache(list, evaluation, primitive, built, look, view, pipeline);
         return;
-    case RasmRhinoPrimitiveKindLabel: {
-        const auto accepted = [primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.verdict == Verdict::Accepted; };
-        const bool grounded = std::ranges::any_of(slice(evaluation.built, list.rows.parts[part].primitives), [](const PrimitiveCache& held) { return held.fill.has_value(); });
-        for (const Candidate& candidate : evaluation.candidates | std::views::filter(accepted)) {
-            if (grounded) {
+    case RasmRhinoPrimitiveKindLabel:
+        for (const Candidate& candidate : evaluation.candidates | std::views::filter([primitive](const Candidate& held) {
+                                              return held.claim == Claim::Label && held.primitive == primitive && held.verdict == Verdict::Accepted;
+                                          })) {
+            if (std::ranges::any_of(slice(evaluation.built, list.rows.parts[part].primitives), [](const PrimitiveCache& held) { return held.fill.has_value(); })) {
                 write(pipeline, built.runs[candidate.run], candidate.at, candidate.angle, look);
             } else {
                 label(pipeline, built.runs[candidate.run], candidate, look, list.interaction.focused == part);
             }
         }
         return;
-    }
     case RasmRhinoPrimitiveKindImage:
         if (const CRhinoDisplayEngine* const engine = pipeline.Engine(); engine != nullptr) {
             const ON_3dPoint at = engine->WorldToScreen(true) * place_of(list, evaluation, part, row.data.image.at, Source::Current);

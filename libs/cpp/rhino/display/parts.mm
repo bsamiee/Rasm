@@ -1091,16 +1091,8 @@ auto draw_part(List& list,
     const auto seated = [&](const ON_Xform& prefix, const ON_Xform& device, const View& seen) {
         const ON_Xform placed = prefix * evaluation.placements[index].sized;
         if (primary && list.interaction.pressed.transform([](const Press& press) { return press.part; }) == index && row.ghosted_opacity > 0.0F) {
-            draw_primitives(list,
-                            state,
-                            evaluation,
-                            pipeline,
-                            seen,
-                            index,
-                            prefix * part_frame_of(list, evaluation, view, index, Source::Initial).sized,
-                            fade(look, row.ghosted_opacity),
-                            Source::Initial,
-                            batch);
+            draw_primitives(
+                list, state, evaluation, pipeline, seen, index, prefix * part_frame_of(list, evaluation, view, index, Source::Initial).sized, fade(look, row.ghosted_opacity), Source::Initial, batch);
         }
         if (primary && list.interaction.focused == index) {
             draw_primitives(list, state, evaluation, pipeline, seen, index, placed, look_with(list, evaluation, index, part.style, RasmRhinoStyleStateFocused, now), Source::Current, batch);
@@ -1132,12 +1124,14 @@ auto in_front(CRhinoDisplayPipeline& pipeline, bool covers, std::invocable auto 
     pipeline.PushDepthTesting(false);
     pipeline.PushDepthWriting(covers);
     pipeline.SetDepthMode(DM_ALWAYS_IN_FRONT);
-    const boost::scope::scope_exit restored{[&pipeline, mode, clipping] noexcept {
-        pipeline.SetDepthMode(mode);
-        pipeline.PopDepthWriting();
-        pipeline.PopDepthTesting();
-        static_cast<void>(pipeline.EnableClippingPlanes(clipping));
-    }};
+    const boost::scope::scope_exit restored{
+        [&pipeline, mode, clipping] noexcept {
+            pipeline.SetDepthMode(mode);
+            pipeline.PopDepthWriting();
+            pipeline.PopDepthTesting();
+            static_cast<void>(pipeline.EnableClippingPlanes(clipping));
+        },
+    };
     std::invoke(drawn);
 }
 

@@ -25,9 +25,7 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto units_of(std::optional<const CRhinoDoc&> document) -> ON_3dmUnitsAndTolerances {
-    return document ? document->Properties().ModelUnitsAndTolerances() : ON_3dmUnitsAndTolerances::Millimeters;
-}
+auto units_of(std::optional<const CRhinoDoc&> document) -> ON_3dmUnitsAndTolerances { return document ? document->Properties().ModelUnitsAndTolerances() : ON_3dmUnitsAndTolerances::Millimeters; }
 
 auto dimstyle_of(std::optional<const CRhinoDoc&> document) -> const ON_DimStyle& {
     return document ? static_cast<const ON_DimStyle&>(document->m_dimstyle_table.CurrentDimStyle()) : ON_DimStyle::Default;
