@@ -37,10 +37,7 @@ const ACTIONS: Verbs = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({ remoteCacheTimeout: Schema.optionalKey(Schema.DurationFromString) }).annotate({
-    description:
-        'remoteCacheTimeout: longest wait, as a number and a unit (5 seconds), for the answer to the one read each nx run no task started sends the remote cache server before its tasks, where neither --skip-nx-cache, --skip-remote-cache, nor their NX_SKIP_* and NX_DISABLE_* variables keep the run off that cache, a read answered other than 200 or 404, refused, or unanswered that long printing one warning and emptying NX_SELF_HOSTED_REMOTE_CACHE_SERVER for that run, absent waits without bound',
-});
+const Options = Schema.Struct({ remoteCacheTimeout: Schema.optionalKey(Schema.DurationFromString) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
