@@ -1,8 +1,8 @@
 import { posix } from 'node:path';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesResult, escapeGlob, type TargetConfiguration } from '@nx/devkit';
-import { getFilesInDirectoryUsingContext, quoteShellArg } from '@nx/devkit/internal';
-import { aggregated, anchored, executors, globbed, inferring, line, manifested, namedInput, type Verbs } from '@rasm/nx/inference';
-import { NxError, run } from '@rasm/nx/runtime';
+import { quoteShellArg } from '@nx/devkit/internal';
+import { aggregated, anchored, executors, globbed, inferring, line, listed, manifested, namedInput, type Verbs } from '@rasm/nx/inference';
+import { run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Option, Predicate, pipe, Record, Schema, String } from 'effect';
 import { exports as resolved } from 'resolve.exports';
 import collection from '#/executors.json' with { type: 'json' };
@@ -92,7 +92,7 @@ const nodes = inferring(Schema.Struct({}), run, function* (files, _settings, con
             .flat()
             .flatMap((name) => Array.fromNullishOr(packages[name]?.folder)),
     ]);
-    const tracked = new Set((yield* Effect.forEach(folders, (folder) => Effect.tryPromise({ try: () => getFilesInDirectoryUsingContext(context.workspaceRoot, folder), catch: NxError.of({ _tag: 'Failed', step: 'list' }, folder) }), { concurrency: 'unbounded' })).flat());
+    const tracked = new Set((yield* Effect.forEach(folders, (folder) => listed(context.workspaceRoot, folder), { concurrency: 'unbounded' })).flat());
     const exported = (name: string) =>
         Array.fromNullishOr(packages[name]).flatMap(({ folder, manifest: { exports, main } }) => {
             const entry = Option.liftThrowable((subpath: string) => resolved({ name, exports }, subpath) ?? []);

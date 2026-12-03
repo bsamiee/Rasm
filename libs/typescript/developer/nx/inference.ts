@@ -28,6 +28,7 @@ import {
     buildPackageJsonWorkspacesMatcher,
     createProjectRootMappingsFromProjectConfigurations,
     findProjectForPath,
+    getFilesInDirectoryUsingContext,
     getNamedInputs,
     globWithWorkspaceContext,
     hashFile,
@@ -188,7 +189,7 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
         (opened) => Effect.sync(() => opened.writeToDisk()).pipe(Effect.when(Effect.sync(() => MutableRef.get(stored) && steady() === reading))),
     );
     const slot = (key: string) => hashArray([root, digest, key]);
-    const listed = (key: string) => (loaded ? (cache.get(slot(key)) ?? []) : []);
+    const cached = (key: string) => (loaded ? (cache.get(slot(key)) ?? []) : []);
     const sourced = (entries: readonly C[]) =>
         Array.match(
             entries.filter(({ sources }) => Array.isReadonlyArrayNonEmpty(sources)),
@@ -198,7 +199,7 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
             },
         );
     const stamp = (hashed: ReadonlyMap<C, string>) => (entry: C) => Effect.map(extra(entry, root), (more) => hashArray([hashed.get(entry) ?? hashArray([]), ...(entry.installed ?? []).flatMap((at) => [at, ...Array.fromNullishOr(hashFile(at))]), ...more]));
-    const held = (hashed: ReadonlyMap<C, string>) => (key: string) => Effect.findFirst(listed(key), (entry) => Effect.map(stamp(hashed)(entry), Equal.equals(entry.stamp)));
+    const held = (hashed: ReadonlyMap<C, string>) => (key: string) => Effect.findFirst(cached(key), (entry) => Effect.map(stamp(hashed)(entry), Equal.equals(entry.stamp)));
     const store = (key: string) =>
         Effect.fnUntraced(function* (read: C) {
             const entry = { ...read, stamp: yield* Effect.flatMap(sourced([read]), (hashed) => stamp(hashed)(read)) };
@@ -213,9 +214,9 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
         });
     const sorted = ([key, entry]: readonly [string, Option.Option<C & { readonly stamp: string }>]) => Option.match(entry, { onNone: () => Result.fail(key), onSome: (hit) => Result.succeed([key, Result.succeed(hit)] as const) });
     const renewed = <F>([key, result]: readonly [string, Result.Result<C, F>]): Effect.Effect<Result.Result<C & { readonly stamp: string }, F>, X> => Result.match(result, { onFailure: (failure) => Effect.succeed(Result.fail(failure)), onSuccess: flow(store(key), Effect.map(Result.succeed)) });
-    const recall = <E, R>(key: string, fresh: Effect.Effect<C, E, R>) => sourced(listed(key)).pipe(Effect.flatMap((hashed) => held(hashed)(key)), Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(fresh, store(key)) })));
+    const recall = <E, R>(key: string, fresh: Effect.Effect<C, E, R>) => sourced(cached(key)).pipe(Effect.flatMap((hashed) => held(hashed)(key)), Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(fresh, store(key)) })));
     const recallAll = Effect.fnUntraced(function* <F, E, R>(keys: readonly string[], fresh: (missed: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<ReadonlyMap<string, Result.Result<C, F>>, E, R>) {
-        const hashed = yield* sourced(keys.flatMap(listed));
+        const hashed = yield* sourced(keys.flatMap(cached));
         const found = yield* Effect.forEach(keys, held(hashed), { concurrency: 'unbounded' });
         const [kept, missed] = Array.partition(Array.zip(keys, found), sorted);
         const read = yield* Array.match(missed, { onEmpty: () => Effect.succeed(new Map<string, Result.Result<C, F>>()), onNonEmpty: fresh });
@@ -260,6 +261,7 @@ const manifested = Effect.fnUntraced(function* (workspaceRoot: string, root: str
 });
 
 const globbed = (root: string, patterns: readonly string[], exclude: readonly string[] = []) => Effect.tryPromise({ try: () => globWithWorkspaceContext(root, [...patterns], [...exclude]), catch: NxError.of({ _tag: 'Failed', step: 'glob' }, root) });
+const listed = (root: string, folder: string) => Effect.tryPromise({ try: () => getFilesInDirectoryUsingContext(root, folder), catch: NxError.of({ _tag: 'Failed', step: 'list' }, folder) });
 
 const parsed = Effect.fnUntraced(function* (parse: Parse, workspaceRoot: string, files: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
@@ -398,6 +400,7 @@ export {
     inside,
     joined,
     line,
+    listed,
     linking,
     manifested,
     Named,

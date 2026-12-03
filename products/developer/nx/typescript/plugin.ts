@@ -60,7 +60,7 @@ const oxlinted = Effect.fnUntraced(function* (workspaceRoot: string, roots: read
             [OXLINT.files],
             nested.map((root) => posix.join(root, '**')),
         ),
-    ]);
+    ], { concurrency: 'unbounded' });
     const parsed = (config: string) => {
         const at = join(workspaceRoot, config);
         const unparsed = (cause: unknown) => new Cause.UnknownError(cause, `${config} does not parse as an oxlint configuration`);

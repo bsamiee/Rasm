@@ -1,8 +1,7 @@
 import { join, posix, relative } from 'node:path';
 import { normalizePath, type TargetConfiguration } from '@nx/devkit';
-import { findProjectForPath, getFilesInDirectoryUsingContext, isRelativePath } from '@nx/devkit/internal';
-import { above, caching, required } from '@rasm/nx/inference';
-import { NxError } from '@rasm/nx/runtime';
+import { findProjectForPath, isRelativePath } from '@nx/devkit/internal';
+import { above, caching, listed, required } from '@rasm/nx/inference';
 import { imported } from '@rasm/nx/worker';
 import { Array, Cause, Effect, Filter, Function, Option, Record, Result, Schema, Stream, Struct } from 'effect';
 import type { ESLint } from 'eslint';
@@ -91,7 +90,7 @@ const linted = Effect.fnUntraced(function* (workspaceRoot: string, compiler: str
     const scopes = new Map(roots.map(({ root, scope }) => [root, scope] as const));
     const owned = (root: string) =>
         Effect.map(
-            Effect.tryPromise({ try: () => getFilesInDirectoryUsingContext(workspaceRoot, scopes.get(root) ?? root), catch: NxError.of({ _tag: 'Failed', step: 'list' }, scopes.get(root) ?? root) }),
+            listed(workspaceRoot, scopes.get(root) ?? root),
             (beneath) => beneath.filter((file) => (findProjectForPath(file, owners) ?? '.') === root),
         );
     const pass = yield* caching<{ readonly root: string; readonly sources: readonly string[]; readonly installed: readonly string[]; readonly targets: readonly TargetConfiguration[]; readonly typed: boolean }>({ name: 'typescript-eslint.hash', modules: [import.meta.url], options, extra: ({ root }) => owned(root) });
