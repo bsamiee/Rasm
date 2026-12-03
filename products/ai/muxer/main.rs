@@ -6,44 +6,40 @@ use core::time::Duration;
 use std::collections::BTreeMap;
 use std::error::Report;
 use std::io;
+use std::path::PathBuf;
 use std::process::{self, ExitCode};
 use std::sync::Arc;
-use std::sync::nonpoison::Mutex;
 
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::response::{IntoResponse as _, Json};
 use axum::routing::get;
-use backon::ExponentialBuilder;
 use clap::Parser;
 use futures::{StreamExt as _, stream};
 use http::Method;
 use http::uri::Authority;
 use jiff::Timestamp;
 use jiff::fmt::friendly::{SpanParser, SpanPrinter};
-use moka::Entry;
 use moka::future::Cache;
-use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
+use nonempty_collections::NEVec;
 use opentelemetry::global;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_cli::{CommandError, CommandOperation, Invocation};
 use rasm_http::HttpError;
-use rasm_mcp::Connection;
 use rasm_telemetry::metrics;
 use rasm_telemetry::process::Program;
-use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
-use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Serialize;
 use tokio::runtime::Builder;
-use tokio::time::Instant;
+use tokio::sync::Notify;
+use tokio::time;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tracing::Instrument as _;
 use tracing_subscriber::layer::Identity;
 
-use self::command::{Binary, Command, DIRECTORY, Launch};
-use self::proxy::{IdleTimeout, Liveness, Policy, Proxy, Relay, Status};
+use self::command::{Binary, Command, DIRECTORY};
+use self::proxy::{IdleTimeout, Proxy, Status};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -72,30 +68,18 @@ struct Cli {
     idle: Option<Duration>,
 }
 
-#[derive(derive_more::Debug)]
-struct Instance {
-    proxy: Proxy,
-    #[debug(skip)]
-    http: StreamableHttpService<Connection<Relay>, LocalSessionManager>,
-    launch: Arc<Mutex<Launch>>,
-}
-
 #[derive(Debug, Serialize)]
-struct Snapshot<'listed> {
+struct Snapshot {
     pid: u32,
     started: Timestamp,
     memory: Option<u64>,
-    servers: Vec<Server<'listed>>,
+    servers: Vec<Server>,
 }
 
 #[derive(Debug, Serialize)]
-struct Server<'listed> {
-    #[serde(flatten)]
-    command: &'listed Command,
+struct Server {
     #[serde(flatten)]
     status: Status,
-    #[serde(flatten)]
-    launch: Launch,
     memory: Option<u64>,
 }
 
@@ -106,7 +90,7 @@ enum MuxerError {
     #[error(transparent)]
     Entry(#[from] CommandError),
     #[error(transparent)]
-    Http(HttpError<io::Error>),
+    Http(#[from] HttpError),
     #[error("platform names no home folder")]
     Home,
 }
@@ -121,170 +105,97 @@ impl From<MuxerError> for sysexits::ExitCode {
     }
 }
 
-impl From<MuxerError> for NEVec<MuxerError> {
-    fn from(value: MuxerError) -> Self { Self::new(value) }
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(derive_more::Debug)]
 struct Daemon {
     bound: SocketAddr,
-    policy: Policy,
+    home: PathBuf,
+    idle: IdleTimeout,
     build: Binary,
     started: Timestamp,
-    instances: Cache<Command, Arc<Instance>>,
-    #[debug(skip)]
+    proxies: Cache<Command, Arc<Proxy>>,
     memory: Option<Box<dyn Fn() -> BTreeMap<u32, u64> + Send + Sync>>,
-    checked: Mutex<Instant>,
-    superseded: CancellationToken,
+    requested: Notify,
+    stopping: CancellationToken,
     tasks: TaskTracker,
 }
 
 impl Daemon {
-    async fn instance(&self, command: &Command) -> Entry<Command, Arc<Instance>> {
-        let created = async {
-            let proxy = Proxy::new(Policy { root: command.directory.clone(), ..self.policy.clone() }).await;
-            let launch = Arc::<Mutex<Launch>>::default();
-            let span = tracing::info_span!(parent: None, "server", program = %command.program.display(), directory = %command.directory.display());
-            let server = command.clone();
-            let record = Arc::clone(&launch);
-            drop(self.tasks.spawn(proxy.clone().run(move |stop| server.clone().start(Arc::clone(&record), stop)).instrument(span)));
-            let http = proxy.http(self.bound, StreamableHttpServerConfig::default());
-            Arc::new(Instance { proxy, http, launch })
-        };
-        let entry = self.instances.entry_by_ref(command).or_insert_with(created).await;
-        if self.tasks.is_closed() {
-            let proxy = entry.value().proxy.clone();
-            drop(self.tasks.spawn(async move { proxy.stop().await }));
-        }
-        entry
-    }
-
-    fn check(self: &Arc<Self>) {
-        const CHECK: Duration = Duration::from_secs(5);
-        let due = self.checked.with_mut(|checked| {
-            let due = checked.elapsed() >= CHECK;
-            if due {
-                *checked = Instant::now();
-            }
-            due
-        });
-        if due {
-            drop(self.tasks.spawn(Arc::clone(self).sweep()));
-        }
-    }
-
-    async fn sweep(self: Arc<Self>) {
-        let servers = stream::iter(self.instances.iter()).for_each_concurrent(None, async |(command, instance)| {
-            let Launch { binary: Some(held), search, .. } = instance.launch.get_cloned() else { return };
-            match command.locate(search).await {
-                Ok(found) if found != held => {
-                    tracing::info!(program = %command.program.display(), "server program resolves to another file, server replaced");
-                    instance.proxy.replace();
-                }
-                Ok(_) => {}
-                Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), program = %command.program.display(), "server program unread"),
-            }
-        });
-        let ((), current) = tokio::join!(servers, Binary::read(self.build.path.clone()));
-        match current {
-            Ok(current) if current != self.build => {
-                tracing::info!("executable replaced, exiting for the service manager to start the new build");
-                self.superseded.cancel();
-            }
-            Ok(_) => {}
-            Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "executable unread"),
-        }
-    }
-}
-
-impl rasm_http::Service for Daemon {
-    type Error = io::Error;
-
-    fn router(self: Arc<Self>, stopping: CancellationToken) -> Router {
-        let snapshot = async |State(Routes { daemon, .. }): State<Routes>| {
-            let instances = BTreeMap::from_iter(daemon.instances.iter());
+    fn router(self: Arc<Self>, closing: CancellationToken) -> Router {
+        let snapshot = async |State(daemon): State<Arc<Self>>| {
             let readings = daemon.memory.as_ref().map_or_default(|read| read());
             let memory = |pid: Option<u32>| pid.and_then(|pid| readings.get(&pid).copied());
-            let servers = instances.iter().map(|(command, instance)| {
-                let launch = instance.launch.get_cloned();
-                let resident = memory(launch.pid);
-                Server { command, status: instance.proxy.status(), launch, memory: resident }
+            let servers = BTreeMap::from_iter(daemon.proxies.iter()).into_values().map(|proxy| {
+                let status = proxy.status();
+                let memory = memory(status.launch.pid);
+                Server { status, memory }
             });
             let own = process::id();
             Json(Snapshot { pid: own, started: daemon.started, memory: memory(Some(own)), servers: servers.collect() }).into_response()
         };
-        let forward = async |State(Routes { daemon, stopping: closing }): State<Routes>, command: Command, request: Request| {
-            let entry = daemon.instance(&command).await;
-            let instance = entry.value();
-            daemon.check();
+        let forward = async move |State(daemon): State<Arc<Self>>, command: Command, request: Request| {
+            let created = async {
+                let span = tracing::info_span!(parent: None, "server", program = %command.program.display(), directory = %command.directory.display());
+                let proxy = Proxy::new(command.clone(), daemon.idle, daemon.bound, daemon.stopping.child_token()).await;
+                drop(daemon.tasks.spawn(Arc::clone(&proxy).run().instrument(span)));
+                proxy
+            };
+            let entry = daemon.proxies.entry_by_ref(&command).or_insert_with(created).await;
+            let proxy = entry.value();
+            daemon.requested.notify_one();
             let method = request.method().clone();
-            let response = instance.http.handle(request).await.map(Body::new);
-            if entry.is_fresh() && response.status().is_client_error() && instance.proxy.status().starts == 0 {
-                daemon.instances.invalidate(&command).await;
-                instance.proxy.stop().await;
+            let response = proxy.http.handle(request).await.map(Body::new);
+            if entry.is_fresh() && response.status().is_client_error() && proxy.status().starts == 0 {
+                daemon.proxies.invalidate(&command).await;
+                proxy.stopping.cancel();
             }
             match method {
                 Method::GET => response.map(|stream| Body::from_stream(stream.into_data_stream().take_until(closing.cancelled_owned()))),
                 _ => response,
             }
         };
-        Router::new().route("/", get(snapshot)).fallback(forward).with_state(Routes { daemon: self, stopping })
+        Router::new().route("/", get(snapshot)).fallback(forward).with_state(self)
     }
 
-    async fn lifetime(&self, stopping: CancellationToken) -> io::Result<()> {
-        tokio::select! {
-            () = stopping.cancelled() => {}
-            () = self.superseded.cancelled() => {}
+    async fn superseded(&self) {
+        const CHECK: Duration = Duration::from_secs(5);
+        loop {
+            self.requested.notified().await;
+            let servers = stream::iter(self.proxies.iter()).for_each_concurrent(None, async |(_, proxy)| proxy.refresh().await);
+            let ((), current) = tokio::join!(servers, Binary::read(self.build.path.clone()));
+            match current {
+                Ok(current) if current != self.build => {
+                    return tracing::info!("executable replaced, exiting for the service manager to start the new build");
+                }
+                Ok(_) => {}
+                Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "executable unread"),
+            }
+            time::sleep(CHECK).await;
         }
-        Ok(())
     }
-
-    async fn drain(&self) -> io::Result<()> {
-        self.tasks.close();
-        stream::iter(self.instances.iter()).for_each_concurrent(None, async |(_, instance)| instance.proxy.stop().await).await;
-        self.tasks.wait().await;
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone)]
-struct Routes {
-    daemon: Arc<Daemon>,
-    stopping: CancellationToken,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn run(invocation: Invocation<Cli>) -> Result<(), NEVec<MuxerError>> {
-    const BACKLOG: u32 = 1024;
+async fn run(invocation: Invocation<Cli>) -> Result<(), MuxerError> {
     const GRACE: Duration = Duration::from_secs(10);
     let Invocation { args: Cli { listen, idle }, executable, .. } = invocation;
-    let build = Binary::read(executable).await.map_err(|source| MuxerError::Entry(CommandError::Io { operation: CommandOperation::Executable, source }))?;
+    let build = Binary::read(executable).await.map_err(|source| CommandError::Io { operation: CommandOperation::Executable, source })?;
     let home = dirs::home_dir().ok_or(MuxerError::Home)?;
-    let signals = rasm_cli::signals().map_err(MuxerError::Entry)?;
-    let wrap = |errors: NEVec<HttpError<io::Error>>| errors.into_nonempty_iter().map(MuxerError::Http).collect::<NEVec<_>>();
-    let listeners = rasm_http::bind::<io::Error>(listen, PORT, BACKLOG).await.map_err(wrap)?;
-    let instances = Cache::<Command, Arc<Instance>>::builder().build();
+    let signals = rasm_cli::signals()?;
+    let listeners = rasm_http::bind(listen, PORT).await?;
+    let proxies = Cache::<Command, Arc<Proxy>>::builder().build();
     let pids = {
-        let instances = instances.clone();
-        move || Vec::from_iter(instances.iter().filter_map(|(_, instance)| instance.launch.lock().pid).chain([process::id()]))
+        let proxies = proxies.clone();
+        move || Vec::from_iter(proxies.iter().filter_map(|(_, proxy)| proxy.status().launch.pid).chain([process::id()]))
     };
     let daemon = Arc::new(Daemon {
         bound: listeners.first().0,
-        policy: Policy {
-            client: rasm_mcp::implementation!(),
-            root: home,
-            restart: ExponentialBuilder::new().with_min_delay(Duration::from_secs(1)).with_max_delay(Duration::from_mins(5)).without_max_times(),
-            handshake: Duration::from_secs(30),
-            liveness: Liveness { quiet: Duration::from_mins(2), grace: Duration::from_mins(1) },
-            idle: idle.map_or(IDLE, |idle| IdleTimeout { ratio: 0, floor: idle, ceiling: idle }),
-            silence: Duration::from_secs(30),
-        },
+        home,
+        idle: idle.map_or(IDLE, |idle| IdleTimeout { ratio: 0, floor: idle, ceiling: idle }),
         build,
         started: Timestamp::now(),
-        instances,
+        proxies,
         memory: match metrics::process(&*global::meter_provider(), pids) {
             Ok(read) => Some(Box::new(read)),
             Err(error) => {
@@ -292,12 +203,16 @@ async fn run(invocation: Invocation<Cli>) -> Result<(), NEVec<MuxerError>> {
                 None
             }
         },
-        checked: Mutex::new(Instant::now()),
-        superseded: CancellationToken::new(),
+        requested: Notify::new(),
+        stopping: CancellationToken::new(),
         tasks: TaskTracker::new(),
     });
-    let accepted = async |router, stopping| rasm_http::accept(listeners.into_iter().map(|(_, listener)| listener), router, stopping).await;
-    rasm_http::serve(daemon, accepted, signals, GRACE).await.map_err(wrap)
+    let drain = async {
+        daemon.stopping.cancel();
+        daemon.tasks.close();
+        daemon.tasks.wait().await;
+    };
+    Ok(rasm_http::serve(listeners, |closing| Arc::clone(&daemon).router(closing), daemon.superseded(), drain, signals, GRACE).await?)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -311,6 +226,6 @@ fn main() -> ExitCode {
         io::stderr,
         Identity::new(),
         |_: &Cli| Builder::new_multi_thread(),
-        run,
+        async |invocation| run(invocation).await.map_err(NEVec::new),
     )
 }

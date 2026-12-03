@@ -1,42 +1,40 @@
+use core::error::Error;
 use core::net::SocketAddr;
-use core::pin::pin;
 use core::time::Duration;
-use core::{fmt, future, mem};
+use core::{fmt, mem};
 use std::collections::BTreeSet;
 use std::error::Report;
-use std::hash::RandomState;
-use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::nonpoison::Mutex;
 
 use backon::{BackoffBuilder as _, ExponentialBuilder};
-use futures::future::{Either, select};
+use futures::future::{OptionFuture, join3};
 use itertools::Itertools as _;
 use nonempty_collections::NEVec;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_mcp::{Connection, Hub, Next, Remedy, resync};
 use rmcp::handler::client::progress::ProgressDispatcher;
-use rmcp::model::{ClientRequest, ErrorCode, Implementation, PingRequest, ProtocolVersion, ServerNotification, ServerPeerInfo, SubscribeRequestParams, SubscriptionFilter};
-use rmcp::service::{ClientInitializeError, ClientLifecycleMode, PeerRequestOptions, RunningService, serve_client_with_lifecycle_and_ct};
+use rmcp::model::{ErrorCode, GetMeta as _, NotificationMetaObject, PingRequest, ProtocolVersion, ServerNotification, ServerPeerInfo, SubscribeRequestParams, SubscriptionFilter};
+use rmcp::service::{ClientInitializeError, ClientLifecycleMode, PeerRequestOptions, SubscriptionEnd, serve_client_with_lifecycle_and_ct};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{Peer, RoleClient, RoleServer, ServiceError};
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, broadcast, watch};
 use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
-use tokio_util::task::AbortOnDropHandle;
-use tracing::Instrument as _;
 
-use self::relay::follow;
+use self::relay::Relay;
 use self::upstream::Upstream;
+use crate::command::{Command, GRACE, Launch, LaunchError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Serialize, derive_more::Display, derive_more::Error)]
 #[display(rename_all = "kebab-case")]
 #[serde(rename_all = "kebab-case")]
-pub(crate) enum RouteRefusal {
+enum RouteRefusal {
     Idle,
     CallerAmbiguous,
     InputRequired,
@@ -45,38 +43,16 @@ pub(crate) enum RouteRefusal {
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Liveness {
-    pub(crate) quiet: Duration,
-    pub(crate) grace: Duration,
-}
-
-#[derive(Debug, Clone, Copy)]
 pub(crate) struct IdleTimeout {
     pub(crate) ratio: u32,
     pub(crate) floor: Duration,
     pub(crate) ceiling: Duration,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct Policy {
-    pub(crate) client: Implementation,
-    pub(crate) root: PathBuf,
-    pub(crate) restart: ExponentialBuilder,
-    pub(crate) handshake: Duration,
-    pub(crate) liveness: Liveness,
-    pub(crate) idle: IdleTimeout,
-    pub(crate) silence: Duration,
-}
-
-#[derive(Debug)]
-pub(crate) struct Link<R, W, C> {
-    pub(crate) reader: R,
-    pub(crate) writer: W,
-    pub(crate) closed: C,
-}
-
 #[derive(Debug, Serialize)]
 pub(crate) struct Status {
+    #[serde(flatten)]
+    command: Command,
     phase: Phase,
     protocol: Option<ProtocolVersion>,
     pub(crate) starts: u32,
@@ -84,6 +60,8 @@ pub(crate) struct Status {
     cause: Option<NEVec<Cause>>,
     cost: Option<Duration>,
     calls: usize,
+    #[serde(flatten)]
+    pub(crate) launch: Launch,
 }
 
 #[derive(Debug, strum::EnumDiscriminants)]
@@ -91,7 +69,7 @@ pub(crate) struct Status {
 enum Server {
     Idle { cause: Option<NEVec<Cause>> },
     Starting,
-    Up { peer: Peer<RoleClient>, replacing: bool },
+    Up { replacing: bool },
     Down { cause: NEVec<Cause> },
     Stopped,
 }
@@ -100,23 +78,47 @@ enum Server {
 struct Caller {
     peer: Peer<RoleServer>,
     initialized: bool,
-    key: u64,
+    key: (String, Option<String>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Uplink {
     peer: Peer<RoleClient>,
     info: Arc<ServerPeerInfo>,
+    cost: Duration,
     start: u32,
 }
 
 impl Uplink {
     #[expect(deprecated, reason = "servers opened with initialize take resources/subscribe, which rmcp deprecates for subscriptions/listen")]
-    async fn watch(&self, uri: &str, notifier: &broadcast::Sender<ServerNotification>) -> Result<(), ServiceError> {
+    async fn follow(&self, notifier: &broadcast::Sender<ServerNotification>, filter: &SubscriptionFilter) -> Result<(), ServiceError> {
+        let fan = |mut notification: ServerNotification| {
+            *notification.get_meta_mut() = NotificationMetaObject::default();
+            let (Ok(_) | Err(broadcast::error::SendError(_))) = notifier.send(notification);
+        };
+        let filter = filter.supported_by(&self.info.capabilities);
+        resync(&filter, []).for_each(fan);
         if self.info.protocol_version.has_initialize() {
-            self.peer.subscribe(SubscribeRequestParams::new(uri)).await
-        } else {
-            follow(&self.peer, notifier, SubscriptionFilter::builder().resource_subscription(uri).build()).await
+            for uri in filter.resource_subscriptions.into_iter().flatten() {
+                self.peer.subscribe(SubscribeRequestParams::new(uri)).await?;
+            }
+            return Ok(());
+        }
+        if filter == SubscriptionFilter::default() {
+            return Ok(());
+        }
+        let mut subscription = self.peer.listen(filter).await?;
+        loop {
+            while let Some(notification) = subscription.next().await? {
+                fan(notification);
+            }
+            let Some(SubscriptionEnd::Lagged { .. }) = subscription.end() else {
+                tracing::debug!(end = ?subscription.end(), "server subscription ended");
+                return Ok(());
+            };
+            subscription = self.peer.listen(subscription.acknowledged().clone()).await?;
+            let acknowledged = subscription.acknowledged();
+            resync(acknowledged, acknowledged.resource_subscriptions.iter().flatten().cloned()).for_each(fan);
         }
     }
 }
@@ -124,51 +126,17 @@ impl Uplink {
 #[derive(Debug)]
 struct State {
     server: Server,
-    info: Option<Arc<ServerPeerInfo>>,
-    cost: Option<Duration>,
+    uplink: Option<Uplink>,
     starts: u32,
     failures: usize,
     calls: Vec<Arc<Caller>>,
+    responsive: BTreeSet<(String, Option<String>)>,
     touched: Instant,
     heard: Instant,
 }
 
 impl State {
-    fn uplink(&self) -> Option<Uplink> {
-        match (&self.server, &self.info) {
-            (Server::Up { peer, .. }, Some(info)) => Some(Uplink { peer: peer.clone(), info: Arc::clone(info), start: self.starts }),
-            (Server::Idle { .. } | Server::Starting | Server::Up { .. } | Server::Down { .. } | Server::Stopped, _) => None,
-        }
-    }
-
-    const fn serves(&self, start: u32) -> bool { matches!(self.server, Server::Up { .. }) && self.starts == start }
-
-    fn retirement(&self, period: Duration) -> Option<Instant> {
-        match (&self.server, &self.calls) {
-            (Server::Up { replacing: true, .. }, []) => Some(self.touched),
-            (Server::Up { replacing: false, .. }, []) => self.touched.checked_add(period),
-            (Server::Idle { .. } | Server::Starting | Server::Up { .. } | Server::Down { .. } | Server::Stopped, _) => None,
-        }
-    }
-
-    fn admit(&mut self, caller: &Arc<Caller>) -> Option<Uplink> {
-        let uplink = self.uplink()?;
-        self.calls.push(Arc::clone(caller));
-        Some(uplink)
-    }
-
-    fn release(&mut self, caller: &Arc<Caller>) {
-        self.calls.retain(|held| !Arc::ptr_eq(held, caller));
-        self.touched = Instant::now();
-    }
-
-    fn retire(&mut self, period: Duration) -> bool {
-        let due = self.retirement(period).is_some_and(|at| at <= Instant::now());
-        if due {
-            self.server = Server::Idle { cause: None };
-        }
-        due
-    }
+    fn serving(&self) -> Option<&Uplink> { self.uplink.as_ref().filter(|_| matches!(self.server, Server::Up { .. })) }
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -182,16 +150,27 @@ impl State {
         lines.iter().try_for_each(|line| write!(formatter, "\n  {line}"))
     }
 }))]
-pub(crate) struct Exit {
-    pub(crate) status: Box<str>,
-    pub(crate) stderr: Vec<Box<str>>,
+struct Exit {
+    status: Box<str>,
+    stderr: Vec<Box<str>>,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum HandshakeError {
+    #[error(transparent)]
+    Elapsed(#[from] time::error::Elapsed),
+    #[error(transparent)]
+    Refused(#[from] Box<ClientInitializeError>),
 }
 
 #[derive(Debug, Clone, Serialize, thiserror::Error)]
 #[serde(tag = "_tag")]
-pub(crate) enum Cause {
-    #[error("handshake refused: {reason}")]
-    Handshake { reason: Box<str> },
+enum Cause {
+    #[error("handshake refused: {}", Report::new(reason))]
+    Handshake {
+        #[serde(serialize_with = "reported")]
+        reason: Arc<HandshakeError>,
+    },
     #[error("unresponsive")]
     Unresponsive,
     #[error(transparent)]
@@ -200,263 +179,239 @@ pub(crate) enum Cause {
 
 #[derive(Debug, Serialize, thiserror::Error)]
 #[serde(tag = "_tag")]
-pub(crate) enum ProxyError {
+enum ProxyError {
     #[error("server down{}: {}", if *sent { ", call sent" } else { "" }, cause.iter().format(", "))]
     Down { cause: NEVec<Cause>, sent: bool },
     #[error("server connection lost")]
     Lost,
     #[error("{method} unrouted: {reason}")]
     Unrouted { method: String, reason: RouteRefusal },
-    #[error("{} is no absolute directory", root.display())]
-    Root { root: PathBuf },
 }
 
 impl Remedy for ProxyError {
     fn next(&self) -> Option<Next> {
         match self {
             Self::Down { .. } | Self::Lost | Self::Unrouted { reason: RouteRefusal::CallerAmbiguous, .. } => Some(Next::Retry),
-            Self::Unrouted { reason: RouteRefusal::Idle | RouteRefusal::InputRequired, .. } | Self::Root { .. } => None,
+            Self::Unrouted { reason: RouteRefusal::Idle | RouteRefusal::InputRequired, .. } => None,
         }
     }
 
     fn code(&self) -> ErrorCode {
         match self {
             Self::Unrouted { .. } => ErrorCode::METHOD_NOT_FOUND,
-            Self::Down { .. } | Self::Lost | Self::Root { .. } => ErrorCode::INTERNAL_ERROR,
+            Self::Down { .. } | Self::Lost => ErrorCode::INTERNAL_ERROR,
         }
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
-pub(crate) struct Proxy(Arc<Hub<Relay>>);
+pub(crate) struct Proxy {
+    hub: Arc<Hub<Relay>>,
+    pub(crate) http: StreamableHttpService<Connection<Relay>, LocalSessionManager>,
+    pub(crate) stopping: CancellationToken,
+}
 
 impl Proxy {
     // --- [LIFECYCLE]
 
-    pub(crate) async fn new(policy: Policy) -> Self {
+    pub(crate) async fn new(command: Command, idle: IdleTimeout, bound: SocketAddr, stopping: CancellationToken) -> Arc<Self> {
         let now = Instant::now();
-        let state = State { server: Server::Idle { cause: None }, info: None, cost: None, starts: 0, failures: 0, calls: Vec::new(), touched: now, heard: now };
-        let build = async |notifier| {
-            Ok::<_, !>(Relay {
-                policy,
-                state: watch::Sender::new(state),
-                demand: Notify::new(),
-                stopping: CancellationToken::new(),
-                progress: ProgressDispatcher::new(),
-                notifier,
-                hasher: RandomState::new(),
-            })
-        };
-        Self(Hub::new(build).await.into_ok())
+        let state = State { server: Server::Idle { cause: None }, uplink: None, starts: 0, failures: 0, calls: Vec::new(), responsive: BTreeSet::new(), touched: now, heard: now };
+        let build =
+            async |notifier| Ok::<_, !>(Relay { command, idle, launch: Mutex::default(), state: watch::Sender::new(state), demand: Notify::new(), progress: ProgressDispatcher::new(), notifier });
+        let hub = Hub::new(build).await.into_ok();
+        let http = hub.http(bound, Arc::default(), StreamableHttpServerConfig::default());
+        Arc::new(Self { hub, http, stopping })
     }
 
     #[must_use]
     pub(crate) fn status(&self) -> Status {
-        let held = self.0.service().state.borrow();
+        let relay = self.hub.service();
+        let held = relay.state.borrow();
         let cause = match &held.server {
             Server::Idle { cause } => cause.clone(),
             Server::Down { cause } => Some(cause.clone()),
             Server::Starting | Server::Up { .. } | Server::Stopped => None,
         };
-        let protocol = held.info.as_ref().map(|info| info.protocol_version.clone());
-        Status { phase: Phase::from(&held.server), protocol, starts: held.starts, failures: held.failures, cause, cost: held.cost, calls: held.calls.len() }
+        Status {
+            command: relay.command.clone(),
+            phase: Phase::from(&held.server),
+            protocol: held.uplink.as_ref().map(|uplink| uplink.info.protocol_version.clone()),
+            starts: held.starts,
+            failures: held.failures,
+            cause,
+            cost: held.uplink.as_ref().map(|uplink| uplink.cost),
+            calls: held.calls.len(),
+            launch: relay.launch.get_cloned(),
+        }
     }
 
-    #[must_use]
-    pub(crate) fn http(&self, bound: SocketAddr, config: StreamableHttpServerConfig) -> StreamableHttpService<Connection<Relay>, LocalSessionManager> { self.0.http(bound, Arc::default(), config) }
-
-    pub(crate) fn replace(&self) {
-        self.0.service().state.send_if_modified(|held| match &mut held.server {
-            Server::Up { replacing, .. } => !mem::replace(replacing, true),
-            Server::Idle { .. } | Server::Starting | Server::Down { .. } | Server::Stopped => false,
-        });
+    pub(crate) async fn refresh(&self) {
+        let relay = self.hub.service();
+        let Launch { binary: Some(binary), search, .. } = relay.launch.get_cloned() else { return };
+        match relay.command.locate(search).await {
+            Ok(found) => {
+                let replaced = found != binary
+                    && relay.state.send_if_modified(|held| match &mut held.server {
+                        Server::Up { replacing } => !mem::replace(replacing, true),
+                        Server::Idle { .. } | Server::Starting | Server::Down { .. } | Server::Stopped => false,
+                    });
+                if replaced {
+                    tracing::info!(program = %relay.command.program.display(), "server program resolves to another file, server replaced");
+                }
+            }
+            Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), program = %relay.command.program.display(), "server program unread"),
+        }
     }
 
-    pub(crate) async fn stop(&self) {
-        self.0.service().stopping.cancel();
-        self.0.drain().await;
-    }
-
-    pub(crate) async fn run<F, A, R, W, C>(self, mut connect: F)
-    where
-        F: FnMut(CancellationToken) -> A + Send,
-        A: Future<Output = Result<Link<R, W, C>, Exit>> + Send,
-        R: AsyncRead + Send + Unpin + 'static,
-        W: AsyncWrite + Send + Unpin + 'static,
-        C: Future<Output = Exit> + Send + Unpin,
-    {
-        let relay = self.0.service();
-        let mut responsive = BTreeSet::new();
-        while relay.stopping.run_until_cancelled(relay.demand.notified()).await.is_some() {
-            if let Err(cause) = self.serve(&mut connect, &mut responsive).await {
-                self.back_off(cause).await;
+    pub(crate) async fn run(self: Arc<Self>) {
+        const RESTART: ExponentialBuilder = ExponentialBuilder::new().with_min_delay(Duration::from_secs(1)).with_max_delay(Duration::from_mins(5)).without_max_times();
+        let relay = self.hub.service();
+        while self.stopping.run_until_cancelled(relay.demand.notified()).await.is_some() {
+            let Err(cause) = self.serve().await else { continue };
+            if self.stopping.is_cancelled() {
+                break;
+            }
+            let failures = relay.state.borrow().failures;
+            let delay = RESTART.build().nth(failures).unwrap_or_default();
+            tracing::debug!({ EXCEPTION_MESSAGE } = %cause.iter().format(", "), failures, ?delay, "server down");
+            relay.state.send_modify(|held| {
+                held.server = Server::Down { cause: cause.clone() };
+                held.failures = failures.saturating_add(1);
+            });
+            if self.stopping.run_until_cancelled(time::sleep(delay)).await.is_some() {
+                relay.state.send_modify(|held| held.server = Server::Idle { cause: Some(cause) });
             }
         }
         relay.state.send_modify(|held| held.server = Server::Stopped);
+        self.hub.drain().await;
     }
 
-    async fn serve<F, A, R, W, C>(&self, connect: &mut F, responsive: &mut BTreeSet<u64>) -> Result<(), NEVec<Cause>>
-    where
-        F: FnMut(CancellationToken) -> A + Send,
-        A: Future<Output = Result<Link<R, W, C>, Exit>> + Send,
-        R: AsyncRead + Send + Unpin + 'static,
-        W: AsyncWrite + Send + Unpin + 'static,
-        C: Future<Output = Exit> + Send + Unpin,
-    {
-        let relay = self.0.service();
-        let started = Instant::now();
+    async fn serve(&self) -> Result<(), NEVec<Cause>> {
+        const BUFFER: usize = 256 << 10;
+        const TAIL: usize = 8;
+        const LINE: u64 = 4 << 10;
+        let relay = self.hub.service();
+        let (started, stop) = (Instant::now(), self.stopping.child_token());
         relay.state.send_modify(|held| {
             held.server = Server::Starting;
             held.starts = held.starts.saturating_add(1);
         });
-        let restarted = relay.state.borrow().starts > 1;
-        let Some(linked) = relay.stopping.run_until_cancelled(self.link(connect)).await else { return Ok(()) };
-        let (running, info, mut closed) = linked?;
-        let (peer, cost) = (running.peer().clone(), started.elapsed());
-        let filter = SubscriptionFilter::builder().tools_list_changed().prompts_list_changed().resources_list_changed().build().supported_by(&info.capabilities);
-        self.publish(&peer, &info, cost, restarted.then_some(&filter));
-        let _following = (!info.protocol_version.has_initialize() && filter != SubscriptionFilter::default()).then(|| self.listen(&peer, filter));
-        tracing::debug!(protocol = %info.protocol_version, ?cost, "server linked");
-        let ended = tokio::select! {
-            biased;
-            () = relay.stopping.cancelled() => Ok(()),
-            exit = &mut closed => Err(NEVec::new(Cause::Exited(exit))),
-            quit = running.waiting() => {
-                tracing::debug!(?quit, "server link ended");
-                Err(NEVec::new(Cause::Exited((&mut closed).await)))
-            }
-            () = self.retire(cost) => Ok(()),
-            () = self.probe(&peer, responsive) => Err(NEVec::from((Cause::Unresponsive, vec![Cause::Exited((&mut closed).await)]))),
+        let Some(prepared) = stop.run_until_cancelled(relay.command.prepare(&relay.launch)).await else { return Ok(()) };
+        let spawned = try bikeshed Result<_, LaunchError> { rasm_process::spawn(prepared?, BUFFER, GRACE)? };
+        let (mut child, reader, writer) = spawned.map_err(|error| NEVec::new(Cause::Exited(Exit { status: Report::new(&error).to_string().into(), stderr: Vec::new() })))?;
+        relay.launch.with_mut(|held| held.pid = child.id());
+        let (mut ended, mut tail, stderr) = (Err(None), Vec::new(), child.stderr().take());
+        let session = async {
+            let _ended = stop.drop_guard_ref();
+            ended = self.session(started, stop.clone(), (reader, writer)).await;
         };
-        if ended.is_ok() {
-            let exit = closed.await;
-            tracing::debug!(exit = %Report::new(&exit), "server stopped");
-        }
-        ended
+        let lines = stderr.map(|stderr| {
+            rasm_process::lines(stderr, LINE, |line| {
+                tracing::debug!(line, "server stderr");
+                tail.push(Box::from(line));
+                tail.drain(..tail.len().saturating_sub(TAIL));
+            })
+        });
+        let lists = SubscriptionFilter::builder().tools_list_changed().prompts_list_changed().resources_list_changed().build();
+        let attached = Box::pin(join3(session, OptionFuture::from(lines), stop.run_until_cancelled(relay.follow(lists))));
+        let reaped = rasm_process::reap(child, GRACE, stop.cancelled(), attached).await;
+        relay.launch.with_mut(|held| held.pid = None);
+        let status = reaped.map_or_else(|error| Report::new(&error).to_string(), |(status, _)| status.to_string());
+        let exit = Exit { status: status.into(), stderr: tail };
+        tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&exit), "server stopped");
+        ended.map_err(|fault| match fault {
+            None => NEVec::new(Cause::Exited(exit)),
+            Some(fault) => NEVec::from((fault, vec![Cause::Exited(exit)])),
+        })
     }
 
-    async fn link<F, A, R, W, C>(&self, connect: &mut F) -> Result<(RunningService<RoleClient, Upstream>, Arc<ServerPeerInfo>, C), NEVec<Cause>>
-    where
-        F: FnMut(CancellationToken) -> A + Send,
-        A: Future<Output = Result<Link<R, W, C>, Exit>> + Send,
-        R: AsyncRead + Send + Unpin + 'static,
-        W: AsyncWrite + Send + Unpin + 'static,
-        C: Future<Output = Exit> + Send + Unpin,
-    {
-        let stop = CancellationToken::new();
-        let Link { reader, writer, mut closed } = connect(stop.clone()).await.map_err(|exit| NEVec::new(Cause::Exited(exit)))?;
+    async fn session(&self, started: Instant, stop: CancellationToken, streams: (impl AsyncRead + Send + Unpin + 'static, impl AsyncWrite + Send + Unpin + 'static)) -> Result<(), Option<Cause>> {
+        const HANDSHAKE: Duration = Duration::from_secs(30);
+        let relay = self.hub.service();
         let lifecycle =
             ClientLifecycleMode::Auto { preferred_versions: Vec::from_iter(ProtocolVersion::KNOWN_VERSIONS.iter().rev().cloned()), legacy_version: Some(ProtocolVersion::LATEST_WITH_INITIALIZE) };
-        let handshake = time::timeout(self.0.service().policy.handshake, serve_client_with_lifecycle_and_ct(Upstream(Arc::clone(&self.0)), (reader, writer), lifecycle, stop.clone()));
-        let refused = match select(pin!(handshake), &mut closed).await {
-            Either::Left((Ok(Ok(running)), _)) => match running.peer_info() {
-                Some(info) => return Ok((running, info, closed)),
-                None => Report::new(&ClientInitializeError::ExpectedInitResult(None)).to_string(),
-            },
-            Either::Left((Ok(Err(error)), _)) => Report::new(&error).to_string(),
-            Either::Left((Err(elapsed), _)) => Report::new(&elapsed).to_string(),
-            Either::Right((exit, _)) => return Err(NEVec::new(Cause::Exited(exit))),
+        let opened = try bikeshed Result<_, HandshakeError> {
+            let running = time::timeout(HANDSHAKE, serve_client_with_lifecycle_and_ct(Upstream(Arc::clone(&self.hub)), streams, lifecycle, stop)).await?.map_err(Box::new)?;
+            let info = running.peer_info().ok_or_else(|| Box::new(ClientInitializeError::ExpectedInitResult(None)))?;
+            (running, info)
         };
-        stop.cancel();
-        Err(NEVec::from((Cause::Handshake { reason: refused.into() }, vec![Cause::Exited(closed.await)])))
-    }
-
-    fn publish(&self, peer: &Peer<RoleClient>, info: &Arc<ServerPeerInfo>, cost: Duration, resynced: Option<&SubscriptionFilter>) {
-        let relay = self.0.service();
+        let (running, info) = opened.map_err(|reason| Cause::Handshake { reason: Arc::new(reason) })?;
+        let (peer, cost) = (running.peer().clone(), started.elapsed());
+        tracing::debug!(protocol = %info.protocol_version, ?cost, "server linked");
         relay.state.send_modify(|held| {
-            held.server = Server::Up { peer: peer.clone(), replacing: false };
-            held.info = Some(Arc::clone(info));
-            held.cost = Some(cost);
+            held.server = Server::Up { replacing: false };
+            held.uplink = Some(Uplink { peer: peer.clone(), info, cost, start: held.starts });
             held.touched = Instant::now();
-            held.heard = Instant::now();
+            held.heard = held.touched;
         });
-        resynced.into_iter().flat_map(|filter| resync(filter, [])).for_each(|notice| {
-            let (Ok(_) | Err(broadcast::error::SendError(_))) = relay.notifier.send(notice);
-        });
-    }
-
-    fn listen(&self, peer: &Peer<RoleClient>, filter: SubscriptionFilter) -> AbortOnDropHandle<()> {
-        let (peer, notifier) = (peer.clone(), self.0.service().notifier.clone());
-        let follower = async move { follow(&peer, &notifier, filter).await.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "server subscription failed")) };
-        AbortOnDropHandle::new(tokio::spawn(follower.in_current_span()))
-    }
-
-    async fn back_off(&self, cause: NEVec<Cause>) {
-        let relay = self.0.service();
-        let failures = relay.state.borrow().failures.saturating_add(1);
-        let delay = relay.policy.restart.build().take(failures).last().unwrap_or_default();
-        tracing::debug!({ EXCEPTION_MESSAGE } = %cause.iter().format(", "), failures, ?delay, "server down");
-        relay.state.send_modify(|held| {
-            held.failures = failures;
-            held.server = Server::Down { cause: cause.clone() };
-        });
-        if relay.stopping.run_until_cancelled(time::sleep(delay)).await.is_some() {
-            relay.state.send_modify(|held| held.server = Server::Idle { cause: Some(cause) });
+        tokio::select! {
+            biased;
+            quit = running.waiting() => {
+                tracing::debug!(?quit, "server link ended");
+                Err(None)
+            }
+            Ok(()) = self.retire(cost) => Ok(()),
+            Ok(()) = self.probe(&peer) => Err(Some(Cause::Unresponsive)),
         }
     }
 
     // --- [CONDITIONS]
 
-    async fn retire(&self, cost: Duration) {
-        let relay = self.0.service();
-        let IdleTimeout { ratio, floor, ceiling } = relay.policy.idle;
+    async fn retire(&self, cost: Duration) -> Result<(), watch::error::RecvError> {
+        let relay = self.hub.service();
+        let IdleTimeout { ratio, floor, ceiling } = relay.idle;
         let period = cost.saturating_mul(ratio).clamp(floor, ceiling);
         let mut state = relay.state.subscribe();
         loop {
-            let due = state.borrow_and_update().retirement(period);
+            let mut due = None;
+            let retired = relay.state.send_if_modified(|held| {
+                due = match (&held.server, &held.calls) {
+                    (Server::Up { replacing: true }, []) => Some(held.touched),
+                    (Server::Up { replacing: false }, []) => held.touched.checked_add(period),
+                    (Server::Idle { .. } | Server::Starting | Server::Up { .. } | Server::Down { .. } | Server::Stopped, _) => None,
+                };
+                match due {
+                    Some(at) if at <= Instant::now() => held.server = Server::Idle { cause: None },
+                    Some(_) | None => return false,
+                }
+                true
+            });
+            if retired {
+                return Ok(());
+            }
             tokio::select! {
-                () = time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
-                    if relay.state.send_if_modified(|held| held.retire(period)) {
-                        return;
-                    }
-                }
-                changed = state.changed() => {
-                    if let Err(watch::error::RecvError { .. }) = changed {
-                        return future::pending().await;
-                    }
-                }
+                Some(()) = OptionFuture::from(due.map(time::sleep_until)) => {}
+                changed = state.changed() => changed?,
             }
         }
     }
 
-    async fn probe(&self, peer: &Peer<RoleClient>, responsive: &mut BTreeSet<u64>) {
-        let relay = self.0.service();
-        let Liveness { quiet, grace } = relay.policy.liveness;
+    async fn probe(&self, peer: &Peer<RoleClient>) -> Result<(), watch::error::RecvError> {
+        const QUIET: Duration = Duration::from_mins(2);
+        const PING: Duration = Duration::from_mins(1);
+        let relay = self.hub.service();
         let mut state = relay.state.subscribe();
         loop {
-            let waited = state.wait_for(|held| !held.calls.is_empty()).await.map(|held| held.heard);
-            let due = match waited {
-                Ok(heard) => heard.checked_add(quiet).map(|silent| (heard, silent)),
-                Err(watch::error::RecvError { .. }) => None,
-            };
-            let Some((heard, silent)) = due else { return future::pending().await };
-            tokio::select! {
-                () = time::sleep_until(silent) => {}
-                changed = state.changed() => {
-                    if let Err(watch::error::RecvError { .. }) = changed {
-                        return future::pending().await;
-                    }
-                    continue;
+            let (silence, waiting) = state.wait_for(|held| !held.calls.is_empty()).await.map(|held| (held.heard.elapsed(), BTreeSet::from_iter(held.calls.iter().map(|caller| caller.key.clone()))))?;
+            let left = QUIET.saturating_sub(silence);
+            if !left.is_zero() {
+                tokio::select! {
+                    () = time::sleep(left) => {}
+                    changed = state.changed() => changed?,
                 }
-            }
-            let (waiting, latest) = {
-                let held = state.borrow();
-                (BTreeSet::from_iter(held.calls.iter().map(|caller| caller.key)), held.heard)
-            };
-            if waiting.is_empty() || latest > heard {
                 continue;
             }
-            let pinged = async { peer.send_request_with_option(ClientRequest::PingRequest(PingRequest::default()), PeerRequestOptions::with_timeout(grace)).await?.await_response().await };
+            let pinged = async { peer.send_request_with_option(PingRequest::default().into(), PeerRequestOptions::with_timeout(PING)).await?.await_response().await };
             match pinged.await {
-                Ok(_) | Err(ServiceError::McpError(_)) => {
-                    responsive.extend(waiting);
-                    relay.hear();
-                }
-                Err(unanswered) if waiting.is_subset(responsive) => {
+                Ok(_) | Err(ServiceError::McpError(_)) => relay.state.send_modify(|held| {
+                    held.responsive.extend(waiting);
+                    held.heard = Instant::now();
+                }),
+                Err(unanswered) if waiting.is_subset(&relay.state.borrow().responsive) => {
                     tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&unanswered), "server probe unanswered, server halted");
-                    return;
+                    return Ok(());
                 }
                 Err(unanswered) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&unanswered), "server probe unanswered"),
             }
@@ -464,11 +419,17 @@ impl Proxy {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn reported<E, S>(error: &E, serializer: S) -> Result<S::Ok, S::Error>
+where
+    E: Error,
+    S: Serializer,
+{
+    serializer.collect_str(&Report::new(error))
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod relay;
 mod upstream;
-
-// --- [EXPORTS] -------------------------------------------------------------------------
-
-pub(crate) use relay::Relay;

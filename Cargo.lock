@@ -2703,13 +2703,12 @@ dependencies = [
  "clap",
  "dap-types",
  "derive_more",
+ "dirs 7.0.0",
  "fs-err",
  "futures",
- "gimli",
  "itertools 0.15.0",
  "jiff 1.1.0",
  "json-patch",
- "md-5",
  "memchr",
  "netstat2",
  "nix",
@@ -2738,6 +2737,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
+ "tokio-tungstenite",
  "tokio-util",
  "tracing",
  "tracing-subscriber",
@@ -4469,15 +4469,6 @@ checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
 dependencies = [
  "color_quant",
  "weezl 0.1.12",
-]
-
-[[package]]
-name = "gimli"
-version = "0.34.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
-dependencies = [
- "stable_deref_trait",
 ]
 
 [[package]]
@@ -10277,17 +10268,14 @@ dependencies = [
  "derive_more",
  "futures",
  "http",
- "itertools 0.15.0",
  "jiff 1.1.0",
  "nonempty-collections",
  "opentelemetry-semantic-conventions",
- "socket2",
  "sysexits",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "tracing",
- "validated",
 ]
 
 [[package]]
@@ -10626,9 +10614,7 @@ name = "rasm-process"
 version = "0.1.0"
 dependencies = [
  "derive_more",
- "itertools 0.15.0",
  "nix",
- "nonempty-collections",
  "opentelemetry-semantic-conventions",
  "process-wrap",
  "rustix",
@@ -13443,6 +13429,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio-tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "17a073bfed563fa236697a068031408a93cd9522e08abf9933ead3e73411bd71"
+dependencies = [
+ "futures-util",
+ "log",
+ "tokio",
+ "tungstenite",
+]
+
+[[package]]
 name = "tokio-util"
 version = "0.7.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13943,6 +13941,22 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.10.4",
+ "sha1",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

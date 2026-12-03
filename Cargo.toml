@@ -51,7 +51,7 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 process-wrap          = { version = "11.0.0", features = ["tokio1"] }                       # Child processes in groups and job objects that die with their owner
 rustix                = { version = "1.1.6", features = ["fs", "process"] }                 # Typed POSIX calls returning errno values where std stops
 sd-notify             = "0.5.0"                                                             # Readiness and watchdog signals to systemd
-socket2               = "0.6.5"                                                             # Socket options tokio sockets lack, IPv6-only binding
+socket2               = "0.6.5"                                                             # Socket options tokio sockets lack
 which                 = "8.0.6"                                                             # Executables resolved against a given PATH and working directory
 windows               = "0.101.0"                                                           # Win32 process creation flags whose bits process-wrap wrappers take, and the environment block of a logon
 stacksafe             = "1.0.3"                                                             # Stack growth for recursive operations over nested values
@@ -291,6 +291,7 @@ reqwest            = { version = "0.13.5", features = ["json", "stream", "gzip",
 reqwest-middleware = { version = "0.5.2", features = ["json", "rustls"] }                                                                                                                                       # Middleware chain around HTTP clients
 reqwest-tracing    = "0.7.1"                                                                                                                                                                                    # Client request spans with semantic-convention attributes
 sfv                = "0.16.1"                                                                                                                                                                                   # HTTP structured field values
+tokio-tungstenite  = { version = "0.30.0", default-features = false }                                                                                                                                           # WebSocket clients and servers over Tokio streams
 tower              = { version = "0.5.3", features = ["util", "timeout", "limit", "load-shed"] }                                                                                                                # Service and layer composition with timeouts, limits, and load shedding
 tower-http         = { version = "0.7.1", features = ["trace"] }                                                                                                                                                # Request tracing layers on served routes
 url                = { version = "2.5.9", features = ["serde"] }                                                                                                                                                # WHATWG URLs parsed at boundaries

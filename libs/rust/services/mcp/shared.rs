@@ -97,7 +97,7 @@ where S: HubService
         let attached = |attachment| move |source| StdioError::Attachment { attachment, source };
         #[cfg(unix)]
         rasm_process::detach().map_err(attached(Attachment::Terminal))?;
-        let streams = rasm_process::standard(None).map_err(attached(Attachment::Streams))?;
+        let streams = rasm_process::standard().map_err(attached(Attachment::Streams))?;
         let running = Box::pin(rmcp::ServiceExt::serve(self.connection(), streams)).await.map_err(|source| StdioError::Initialize { source: Box::new(source) })?;
         tokio::select! {
             () = stop => (),

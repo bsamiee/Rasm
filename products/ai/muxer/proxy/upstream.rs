@@ -24,13 +24,13 @@ impl Service<RoleClient> for Upstream {
         let method = match &request {
             ServerRequest::PingRequest(_) => return Ok(ClientResult::empty(())),
             ServerRequest::ListRootsRequest(_) => {
-                let root = Url::from_directory_path(&relay.policy.root).map_err(|()| ErrorData::from(ToolError(ProxyError::Root { root: relay.policy.root.clone() })))?;
-                return Ok(ListRootsResult::new(vec![Root::new(root)]).into());
+                let roots = Url::from_directory_path(&relay.command.directory).into_iter().map(Root::new);
+                return Ok(ListRootsResult::new(roots.collect()).into());
             }
             ServerRequest::CreateMessageRequest(asked) => asked.method.as_str(),
             ServerRequest::ElicitRequest(asked) => asked.method.as_str(),
             ServerRequest::CustomRequest(asked) => asked.method.as_str(),
-            _ => "request",
+            _ => return Err(refuse(ServiceError::UnexpectedResponse)),
         };
         let routed = match &relay.state.borrow().calls {
             [caller] if caller.initialized => Ok(caller.peer.clone()),
@@ -40,14 +40,11 @@ impl Service<RoleClient> for Upstream {
         };
         let caller = routed.map_err(|reason| ErrorData::from(ToolError(ProxyError::Unrouted { method: method.to_owned(), reason })))?;
         let mut asked = caller.send_cancellable_request(request, PeerRequestOptions::no_options()).await.map_err(refuse)?;
-        let received = tokio::select! {
-            received = &mut asked.rx => received,
-            () = context.ct.cancelled() => return asked.cancel(None).await.map_err(refuse).and(Err(refuse(ServiceError::Cancelled { reason: None }))),
-        };
-        match received {
-            Ok(answer) => answer.map_err(refuse),
-            Err(oneshot::error::RecvError { .. }) => Err(refuse(ServiceError::TransportClosed)),
+        tokio::select! {
+            received = &mut asked.rx => received.map_err(|oneshot::error::RecvError { .. }| ServiceError::TransportClosed).flatten(),
+            () = context.ct.cancelled() => asked.cancel(None).await.and(Err(ServiceError::Cancelled { reason: None })),
         }
+        .map_err(refuse)
     }
 
     async fn handle_notification(&self, notification: ServerNotification, _: NotificationContext<RoleClient>) -> Result<(), ErrorData> {
@@ -69,6 +66,6 @@ impl Service<RoleClient> for Upstream {
 
     fn get_info(&self) -> ClientConfig {
         let capabilities = ClientCapabilities::builder().enable_roots().enable_sampling().enable_elicitation().build();
-        ClientConfig::new(capabilities, self.0.service().policy.client.clone())
+        ClientConfig::new(capabilities, rasm_mcp::implementation!())
     }
 }

@@ -1,13 +1,12 @@
-use core::error::Error;
 use core::future::ready;
 use core::iter;
-use core::pin::Pin;
 use core::str::Utf8Error;
 use core::time::Duration;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::error::Report;
 use std::ffi::OsString;
 use std::fs::Metadata;
+use std::io;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;
 #[cfg(windows)]
@@ -16,29 +15,24 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
-use std::{io, panic};
 
 use axum::extract::FromRequestParts;
 use axum::response::{IntoResponse, Response};
-use futures::future::OptionFuture;
 use http::header::ToStrError;
 use http::request::Parts;
 use http::{HeaderName, StatusCode};
 use jiff::Timestamp;
 use percent_encoding::percent_decode_str;
-use rasm_process::{Input, Output, ProcessError, Streams};
+use rasm_process::ProcessError;
 use serde::Serialize;
-use tokio::sync::oneshot;
 use tokio::task;
-use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
 
-use crate::Routes;
-use crate::proxy::{Exit, Link};
+use crate::Daemon;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 pub(crate) const DIRECTORY: HeaderName = HeaderName::from_static("mcp-muxer-directory");
+pub(crate) const GRACE: Duration = Duration::from_millis(500);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -84,10 +78,10 @@ pub(crate) struct Command {
     pub(crate) environment: BTreeMap<String, String>,
 }
 
-impl FromRequestParts<Routes> for Command {
+impl FromRequestParts<Arc<Daemon>> for Command {
     type Rejection = RequestError;
 
-    fn from_request_parts(parts: &mut Parts, state: &Routes) -> impl Future<Output = Result<Self, RequestError>> + Send {
+    fn from_request_parts(parts: &mut Parts, state: &Arc<Daemon>) -> impl Future<Output = Result<Self, RequestError>> + Send {
         ready(try bikeshed Result<Self, RequestError> {
             let mut segments = parts
                 .uri
@@ -99,7 +93,7 @@ impl FromRequestParts<Routes> for Command {
             let arguments = segments.collect::<Result<Vec<_>, _>>()?;
             let environment = parts.uri.query().map_or_default(|query| form_urlencoded::parse(query.as_bytes()).into_owned().collect());
             let directory = match parts.headers.get(DIRECTORY).map(|value| (value.to_str().map(Path::new), value)) {
-                None => Ok(state.daemon.policy.root.clone()),
+                None => Ok(state.home.clone()),
                 Some((Ok(path), _)) if path.is_absolute() => Ok(path.to_owned()),
                 Some((Ok(_) | Err(ToStrError { .. }), value)) => Err(RequestError::Directory { value: String::from_utf8_lossy(value.as_bytes()).into_owned() }),
             }?;
@@ -112,20 +106,15 @@ impl Command {
     pub(crate) async fn locate(&self, search: Option<OsString>) -> Result<Binary, LaunchError> {
         let (program, directory) = (self.program.clone(), self.directory.clone());
         let located = task::spawn_blocking(move || {
-            let path = which::which_in(&program, search, directory).map_err(|source| LaunchError::Missing { program: program.clone(), source })?;
-            fs_err::metadata(&path).and_then(|metadata| Binary::new(path, &metadata)).map_err(|source| LaunchError::Program { program, source })
+            let path = which::which_in(&program, search, directory).map_err(|source| LaunchError::Missing { program, source })?;
+            Ok(fs_err::metadata(&path).and_then(|metadata| Binary::new(path, &metadata))?)
         });
-        located.await.unwrap_or_else(|error| panic::resume_unwind(error.into_panic()))
+        located.await.map_err(io::Error::from)?
     }
 
-    pub(crate) async fn start(self, launch: Arc<Mutex<Launch>>, stop: CancellationToken) -> Result<Link<Output, Input, Pin<Box<impl Future<Output = Exit> + Send>>>, Exit> {
+    pub(crate) async fn prepare(&self, launch: &Mutex<Launch>) -> Result<tokio::process::Command, LaunchError> {
         const LOGIN: Duration = Duration::from_secs(10);
-        const GRACE: Duration = Duration::from_millis(500);
-        const BUFFER: usize = 256 << 10;
-        const TAIL: usize = 8;
-        const LINE: u64 = 4 << 10;
-        let report = |error: &dyn Error| Exit { status: Report::new(error).to_string().into(), stderr: Vec::new() };
-        let login = rasm_process::login(&self.directory, Instant::now().checked_add(LOGIN), GRACE, &stop).await.map_err(|error| report(&error))?;
+        let login = rasm_process::login(&self.directory, LOGIN, GRACE).await?;
         let environment = Vec::from_iter(iter::chain(login, self.environment.iter().map(|(name, value)| (OsString::from(name), OsString::from(value)))));
         let search = environment
             .iter()
@@ -138,30 +127,9 @@ impl Command {
             .map(|(_, value)| value.clone());
         let binary = self.locate(search.clone()).await;
         launch.set(Launch { binary: binary.as_ref().ok().cloned(), pid: None, search });
-        let binary = binary.map_err(|error| report(&error))?;
-        let mut child = tokio::process::Command::new(binary.path);
+        let mut child = tokio::process::Command::new(binary?.path);
         child.args(&self.arguments).current_dir(&self.directory).env_clear().envs(environment).stderr(Stdio::piped());
-        let (sender, receiver) = oneshot::channel();
-        let mut run = Box::pin(async move {
-            let mut tail = VecDeque::new();
-            let attach = async |Streams { id, stdin, stdout, stderr }: Streams| {
-                launch.with_mut(|held| held.pid = Some(id.get()));
-                let pair = stdout.zip(stdin).ok_or(io::ErrorKind::BrokenPipe)?;
-                sender.send(pair).map_err(|(_, _)| io::ErrorKind::BrokenPipe)?;
-                tail = OptionFuture::from(stderr.map(|stderr| rasm_process::tail(stderr, TAIL, LINE, |line| tracing::debug!(line, "server stderr")))).await.unwrap_or_default();
-                Ok(())
-            };
-            let status = match rasm_process::run(child, Some(BUFFER), None, GRACE, &stop, attach).await {
-                Ok(status) | Err(ProcessError { process: Some((_, Some(status))), .. }) => status.to_string(),
-                Err(error) => Report::new(&error).to_string(),
-            };
-            launch.with_mut(|held| held.pid = None);
-            Exit { status: status.into(), stderr: Vec::from_iter(tail.into_iter().map(String::into_boxed_str)) }
-        });
-        tokio::select! {
-            Ok((reader, writer)) = receiver => Ok(Link { reader, writer, closed: run }),
-            exit = &mut run => Err(exit),
-        }
+        Ok(child)
     }
 }
 
@@ -185,6 +153,8 @@ impl IntoResponse for RequestError {
 pub(crate) enum LaunchError {
     #[error("cannot find {} on PATH", program.display())]
     Missing { program: PathBuf, source: which::Error },
-    #[error("cannot read program {}", program.display())]
-    Program { program: PathBuf, source: io::Error },
+    #[error(transparent)]
+    Program(#[from] io::Error),
+    #[error(transparent)]
+    Process(#[from] ProcessError),
 }
