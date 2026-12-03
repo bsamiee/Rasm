@@ -4,10 +4,5 @@
         "lib": ["esnext", "dom"],
         "types": ["chrome", "node"]
     },
-    "include": ["**/*", "package.json"],
-    "references": [
-        {
-            "path": "../../../libs/typescript/developer/vite"
-        }
-    ]
+    "include": ["**/*", "package.json"]
 }

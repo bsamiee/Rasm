@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import mezrab from '@rasm/mezrab/package.json' with { type: 'json' };
 import { type Extension, hosted, media } from '@rasm/testing/playwright';
 import { Effect } from 'effect';
 import { isolate, STUB } from '#/fixtures';
@@ -17,7 +18,7 @@ const shareable = (stage: { readonly page: Page; readonly extension: Extension }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-media([
+media(mezrab.config.brand, [
     { name: 'copy', shows: 'status', after: shareable, url: JOURNAL.url, body: `${JOURNAL.head}<article>${JOURNAL.lede}<p>The Persian mezrab still names that small striking tool, held between thumb and finger and drawn across the course in one motion.</p></article>` },
     {
         name: 'copy-dark',

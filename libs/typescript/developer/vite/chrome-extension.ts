@@ -79,4 +79,4 @@ const chrome = (directory: string): UserConfigFnPromise =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Brand, chrome };
+export { chrome };

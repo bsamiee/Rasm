@@ -6,7 +6,6 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { getOutputsForTargetAndConfiguration, readCachedProjectGraph, readJsonFile, workspaceRoot } from '@nx/devkit';
 import { interpolate, readNxJsonFromDisk } from '@nx/devkit/internal';
 import { type BrowserContext, chromium, defineConfig, expect, type Page, test, type TestInfo, type Worker } from '@playwright/test';
-import { Brand } from '@rasm/vite/chrome-extension';
 import { Array, Cause, Duration, Effect, FileSystem, Function, Option, Predicate, Record, Schema, type Scope, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -135,8 +134,7 @@ const branded = Effect.fnUntraced(function* ({ folder, root }: { readonly folder
     const manifest = yield* Effect.flatMap(fs.readFileString(join(folder, 'manifest.json')), Schema.decodeUnknownEffect(Unpacked));
     const messages = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(manifest.default_locale), (locale) => Effect.flatMap(fs.readFileString(join(folder, '_locales', locale, 'messages.json')), Schema.decodeUnknownEffect(Messages))));
     const named = Option.flatMap(Option.fromNullishOr(/^__MSG_(?<key>\w+)__$/u.exec(manifest.name)?.groups?.['key']), (key) => Option.flatMap(messages, Record.get(key)));
-    const { config } = yield* Effect.flatMap(fs.readFileString(join(root, 'package.json')), Schema.decodeUnknownEffect(Brand));
-    return { name: Option.match(named, { onNone: () => manifest.name, onSome: ({ message }) => message }), mark: hosted(pathToFileURL(join(root, 'icons', 'mark.svg')).href), color: config.brand };
+    return { name: Option.match(named, { onNone: () => manifest.name, onSome: ({ message }) => message }), mark: hosted(pathToFileURL(join(root, 'icons', 'mark.svg')).href) };
 });
 
 const moving = (element: Element) => element.getAnimations({ subtree: true }).filter((animation) => animation instanceof CSSTransition).length;
@@ -175,14 +173,18 @@ const scene = Effect.fnUntraced(function* ({ name, url, body, colorScheme, shows
     yield* Effect.promise(() => page.screenshot({ path: join(info.project.outputDir, `screenshot-${index + 1}-${name}.png`), scale: 'device' }));
 });
 
-const tile = Effect.fnUntraced(function* ({ name, width, height, axis, gap, mark, type }: (typeof TILES)[number], { context, built, deviceScaleFactor }: { readonly context: BrowserContext; readonly built: { readonly folder: string; readonly root: string }; readonly deviceScaleFactor: number }, info: TestInfo) {
+const tile = Effect.fnUntraced(function* (
+    { name, width, height, axis, gap, mark, type }: (typeof TILES)[number],
+    { context, built, color, deviceScaleFactor }: { readonly context: BrowserContext; readonly color: string; readonly built: { readonly folder: string; readonly root: string }; readonly deviceScaleFactor: number },
+    info: TestInfo,
+) {
     yield* Effect.promise(() => files(context));
     const brand = yield* branded(built);
     const page = yield* Effect.acquireDisposable(Effect.promise(() => context.newPage()));
     yield* Effect.promise(() => page.setViewportSize({ width: width / deviceScaleFactor, height: height / deviceScaleFactor }));
     yield* Effect.promise(() =>
         page.setContent(
-            `<!doctype html><html lang="en"><link rel="stylesheet" href="${hosted(import.meta.resolve('@fontsource-variable/google-sans-flex'))}"><style>:root { color-scheme: light; background: ${brand.color}; color: white; font: 650 ${type / deviceScaleFactor}px / 1.1 'Google Sans Flex Variable' } body { display: flex; flex-direction: ${axis}; gap: ${gap / deviceScaleFactor}px; align-items: center; justify-content: center; block-size: 100vh; margin: 0 } svg { display: block; block-size: ${mark / deviceScaleFactor}px; aspect-ratio: var(--ratio); background: white; mask: url("${brand.mark}") center / contain no-repeat } h1 { margin: 0; font: inherit; letter-spacing: -0.02em }</style><svg aria-hidden="true"></svg><h1></h1>`,
+            `<!doctype html><html lang="en"><link rel="stylesheet" href="${hosted(import.meta.resolve('@fontsource-variable/google-sans-flex'))}"><style>:root { color-scheme: light; background: ${color}; color: white; font: 650 ${type / deviceScaleFactor}px / 1.1 'Google Sans Flex Variable' } body { display: flex; flex-direction: ${axis}; gap: ${gap / deviceScaleFactor}px; align-items: center; justify-content: center; block-size: 100vh; margin: 0 } svg { display: block; block-size: ${mark / deviceScaleFactor}px; aspect-ratio: var(--ratio); background: white; mask: url("${brand.mark}") center / contain no-repeat } h1 { margin: 0; font: inherit; letter-spacing: -0.02em }</style><svg aria-hidden="true"></svg><h1></h1>`,
         ),
     );
     yield* Effect.promise(() => page.evaluate(themed, brand.mark));
@@ -271,9 +273,9 @@ const loaded = test.extend<{ readonly extension: Extension }, { readonly built: 
     extension: ({ context }, use) => Effect.runPromise(Effect.flatMap(attached(context), (extension) => Effect.promise(() => use(extension)))),
 });
 
-const media = (scenes: Array.NonEmptyReadonlyArray<Scene>) => {
+const media = (color: string, scenes: Array.NonEmptyReadonlyArray<Scene>) => {
     scenes.forEach((row, index) => loaded(`captures screenshot ${index + 1}, ${row.name}, at ${row.url}`, ({ page, context, extension, deviceScaleFactor }, info) => Effect.runPromise(scene(row, index, { page, context, extension, deviceScaleFactor: deviceScaleFactor ?? 1 }, info))));
-    TILES.forEach((row) => loaded(`draws the ${row.width}x${row.height} ${row.name} from the icon and name of the built manifest`, ({ context, built, deviceScaleFactor }, info) => tile(row, { context, built, deviceScaleFactor: deviceScaleFactor ?? 1 }, info).pipe(Effect.provide(layer), Effect.runPromise)));
+    TILES.forEach((row) => loaded(`draws the ${row.width}x${row.height} ${row.name} from the icon and name of the built manifest`, ({ context, built, deviceScaleFactor }, info) => tile(row, { context, built, color, deviceScaleFactor: deviceScaleFactor ?? 1 }, info).pipe(Effect.provide(layer), Effect.runPromise)));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
