@@ -28,7 +28,7 @@ describe('projects a Vitest configuration infers', () => {
     ])('runs vitest over the config of $case', async ({ files, config }, { workspace }) => {
         const graph = await workspace.write({ ...ROOT, ...files }).graph({ createNodes });
 
-        expect(graph.nodes['a']?.data.targets?.['test--vitest']?.options).toStrictEqual({ config, projects: [] });
+        expect(graph.nodes['a']?.data.targets?.['test--vitest']?.options).toStrictEqual({ config, projects: [''] });
     });
 
     it.for([
@@ -151,8 +151,8 @@ describe('test mode', () => {
         const test = await workspace.graph({ createNodes });
 
         expect([production.nodes['a']?.data.targets?.['test--vitest']?.options, test.nodes['b']?.data.targets?.['test--vitest']?.options]).toStrictEqual([
-            { config: 'vitest.config.ts', projects: [] },
-            { config: 'vitest.config.ts', projects: [] },
+            { config: 'vitest.config.ts', projects: ['a'] },
+            { config: 'vitest.config.ts', projects: ['b'] },
         ]);
     });
 

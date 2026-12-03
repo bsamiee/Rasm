@@ -3,130 +3,90 @@ import { once } from 'node:events';
 import { availableParallelism } from 'node:os';
 import { dirname, relative, resolve } from 'node:path';
 import process from 'node:process';
-import { normalizePath } from '@nx/devkit';
-import { type BatchExecutorTaskResult, findProjectForPath, hashObject } from '@nx/devkit/internal';
+import { findProjectForPath, hashObject } from '@nx/devkit/internal';
 import { batched, request, Words } from '@rasm/nx/runtime';
 import { imported } from '@rasm/nx/worker';
-import { Array, Cause, Clock, Effect, Exit, Formatter, Function, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
-import type { CliOptions, parseCLI, TestModule, TestsNotFoundError, Vitest } from 'vitest/node';
-import { primed } from '#/config';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Planned = (typeof Grouped.Type)['group'][number];
+import { Array, Cause, Clock, Effect, Exit, Formatter, Predicate, Record, Schema, Stream, Struct } from 'effect';
+import type { CliOptions, parseCLI, TestsNotFoundError, Vitest } from 'vitest/node';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Test extends Schema.Opaque<Test>()(
-    Schema.Struct({
-        config: Schema.String.annotate({ description: 'Vitest configuration file the run loads, relative to the workspace root, whose folder the run starts from' }),
-        projects: Schema.Array(Schema.String).annotate({ description: 'Vitest projects the task runs, passed as --project, every project the configuration resolves where empty' }),
-        attachmentsDir: Schema.optionalKey(Schema.String).annotate({ description: "Folder the task's projects write attachments to, relative to the workspace root, the run's attachmentsDir where the task runs alone" }),
-        __unparsed__: Words,
-    }).annotate({
-        title: 'Test',
-        description: "Runs vitest run once in a child process over projects of tasks sharing a configuration and its options, with one Vite server and one worker pool the configuration's maxWorkers sizes, and decides each task from test modules of its own projects",
-    }),
-) {}
-const Traced = Schema.Struct({ VITEST_TEST_PATH: Schema.String });
-const Grouped = Schema.Struct({ root: Schema.String, group: Schema.NonEmptyArray(Schema.Struct({ task: Schema.String, options: Test, home: Schema.String })) });
-const Settled = Schema.Array(Schema.Struct({ task: Schema.String, result: Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, startTime: Schema.optionalKey(Schema.Finite), endTime: Schema.optionalKey(Schema.Finite) }) }));
+const Options = Schema.Struct({
+    config: Schema.String.annotate({ description: 'Vitest configuration file the run loads, relative to the workspace root, whose folder the run starts from' }),
+    projects: Schema.Array(Schema.String).annotate({ description: 'Vitest projects the task runs, passed as --project' }),
+    attachmentsDir: Schema.optionalKey(Schema.String).annotate({ description: "Folder the task's projects write attachments to, relative to the workspace root, the run's attachmentsDir where the task runs alone" }),
+    __unparsed__: Words,
+}).annotate({
+    title: 'Test',
+    description: "Runs vitest run once in a child process over projects of tasks sharing a configuration and its options, with one Vite server and one worker pool the configuration's maxWorkers sizes, and decides each task from test modules of its own projects",
+});
+const Run = Schema.Struct({ root: Schema.String, group: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, options: Options, project: Schema.Struct({ data: Schema.Struct({ root: Schema.String }) }) })) });
+const Outcome = Schema.toCodecJson(Schema.Exit(Schema.Array(Schema.Struct({ task: Schema.String, result: Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, startTime: Schema.optionalKey(Schema.Finite), endTime: Schema.optionalKey(Schema.Finite) }) })), Schema.ErrorInstance(), Schema.Defect()));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const reported = (module: TestModule) =>
-    [...module.children.allTests('failed')].flatMap((test) => {
-        const result = test.result();
-        return [`FAIL ${module.project.name} ${module.relativeModuleId} > ${test.fullName}`, ...(result.state === 'failed' ? result.errors.map(({ stack, message }) => stack ?? message) : [])];
-    });
-
-const tested = Effect.fnUntraced(function* (root: string, group: Array.NonEmptyReadonlyArray<Planned>) {
+const run = Effect.gen(function* () {
+    const [message] = yield* Effect.promise((): Promise<readonly unknown[]> => once(process, 'message'));
+    const { root, group } = yield* Schema.decodeUnknownEffect(Run)(message);
     const { config, attachmentsDir, __unparsed__: words } = Array.headNonEmpty(group).options;
     const entry = resolve(root, config);
     const node = yield* imported<{ readonly createVitest: (options: CliOptions) => Promise<Vitest>; readonly parseCLI: typeof parseCLI; readonly TestsNotFoundError: typeof TestsNotFoundError }>('vitest/node', entry);
-    const { filter, options: parsed } = node.parseCLI(['vitest', 'run', ...words]);
-    const stated: CliOptions = {
-        allowOnly: false,
-        update: 'none',
-        ...parsed,
-        config: entry,
-        watch: false,
-        project: group.some(({ options }) => options.projects.length === 0) ? [] : Array.dedupe(group.flatMap(({ options }) => options.projects)),
-        ...(attachmentsDir !== undefined && group.length === 1 && { attachmentsDir: resolve(root, attachmentsDir) }),
-    };
-    const vitest = yield* Effect.acquireRelease(Effect.tryPromise({ try: () => node.createVitest(stated), catch: (cause) => new Cause.UnknownError(cause, `${config} does not start Vitest`) }), (started) => Effect.promise(() => started.close()));
-    const homes = new Map(group.map(({ home, task }) => [home, task] as const));
-    const owner = Predicate.isTupleOf(group, 1) ? Function.constant(Option.some(group[0].task)) : (at: string) => Option.fromNullOr(findProjectForPath(normalizePath(relative(root, at)), homes));
-    const attachments = Record.fromIterableWith(group, ({ task, options }) => [task, options.attachmentsDir] as const);
+    const { filter, options } = node.parseCLI(['vitest', 'run', ...words]);
+    const alone = group.length === 1;
+    const stated: CliOptions = { allowOnly: false, update: 'none', ...options, config: entry, watch: false, project: group.flatMap((task) => task.options.projects), ...(alone && attachmentsDir !== undefined && { attachmentsDir: resolve(root, attachmentsDir) }) };
+    const vitest = yield* Effect.tryPromise({ try: () => node.createVitest(stated), catch: (cause) => new Cause.UnknownError(cause, `${config} does not start Vitest`) });
+    const homes = new Map(group.map(({ id, project }) => [alone ? '.' : project.data.root, id]));
+    const owner = (at: string) => findProjectForPath(relative(root, at), homes);
+    const owners = new Map(vitest.projects.map((project) => [project.name, owner(project.config.root)]));
     vitest.projects.forEach((project) => {
-        const held = Option.flatMapNullishOr(owner(project.config.root), (task) => attachments[task]);
-        Object.assign(project.config, Option.getOrUndefined(Option.map(held, (at) => ({ attachmentsDir: resolve(root, at) }))));
+        const folder = group.find(({ id }) => id === owners.get(project.name))?.options.attachmentsDir;
+        Object.assign(project.config, folder !== undefined && { attachmentsDir: resolve(root, folder) });
     });
-    const started = yield* Effect.exit(Effect.tryPromise({ try: () => vitest.start(filter), catch: (cause) => new Cause.UnknownError(cause, `vitest run over ${config} stops before it reports`) }));
-    const modules = vitest.state.getTestModules();
-    const unhandled = vitest.state.getUnhandledErrors().map((error) => ({ said: `unhandled error: ${Formatter.format(error)}`, by: Option.flatMap(Schema.decodeUnknownOption(Traced)(error), ({ VITEST_TEST_PATH }) => owner(VITEST_TEST_PATH)) }));
-    const [traced, stray] = Array.partition(unhandled, ({ said, by }) => Option.match(by, { onNone: () => Result.fail(said), onSome: (task) => Result.succeed({ task, said }) }));
-    const faulted = Array.groupBy(traced, Struct.get('task'));
-    const signalled = Option.filter(Option.fromNullishOr(process.exitCode), (code) => Number(code) !== 0 && Exit.isSuccess(started) && unhandled.length === 0 && modules.every((module) => module.ok()));
-    const broken = [
-        ...stray,
-        ...(Exit.isFailure(started) && !Option.exists(Cause.findErrorOption(started.cause), (error) => error.cause instanceof node.TestsNotFoundError) ? [`vitest run over ${config} stops before it reports: ${Cause.pretty(started.cause)}`] : []),
-        ...Option.toArray(Option.map(signalled, (code) => `vitest run over ${config} sets exit code ${code} with every test module passing, as a run-level check such as the import duration limit failed`)),
-    ];
-    const held = Array.groupBy(
-        modules.flatMap((module) => {
-            const { prepareDuration, environmentSetupDuration, setupDuration, collectDuration, duration } = module.diagnostic();
-            const span = Option.map(Option.fromUndefinedOr(vitest.state.idMap.get(module.id)?.result?.startTime), (begun) => [Math.round(begun - prepareDuration - environmentSetupDuration - setupDuration - collectDuration), Math.round(begun + duration)] as const);
-            return Option.toArray(Option.map(owner(module.project.config.root), (task) => ({ task, module, span })));
-        }),
-        Struct.get('task'),
+    yield* Effect.tryPromise({ try: () => vitest.start(filter), catch: (cause) => new Cause.UnknownError(cause, `vitest run over ${config} stops before it reports`) }).pipe(
+        Effect.catchIf(({ cause }) => cause instanceof node.TestsNotFoundError, Effect.succeed),
+        Effect.ensuring(Effect.promise(() => vitest.close())),
     );
-    return Array.map(group, ({ task }): BatchExecutorTaskResult => {
-        const own = (held[task] ?? []).map(Struct.get('module'));
-        const spans = (held[task] ?? []).flatMap(({ span }) => Option.toArray(span));
-        const faults = [...(faulted[task] ?? []).map(Struct.get('said')), ...broken];
-        const said = [...own.flatMap(reported), ...(own.length === 0 ? [`no test module of ${task} ran`] : []), ...faults];
-        const passed = own.length > 0 ? own.every((module) => module.ok()) : Predicate.isTruthy(vitest.config.passWithNoTests);
-        const timed = Array.match(spans, { onEmpty: () => ({}), onNonEmpty: (ran) => ({ startTime: Math.min(...ran.map(([from]) => from)), endTime: Math.max(...ran.map(([, to]) => to)) }) });
-        return { task, result: { success: passed && faults.length === 0, terminalOutput: said.join('\n'), ...timed } };
-    });
-}, Effect.scoped);
-
-const settled = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<Planned>, run: Effect.Effect<readonly BatchExecutorTaskResult[], Error>) {
-    const [startTime, outcome, endTime] = yield* Effect.all([Clock.currentTimeMillis, Effect.result(run), Clock.currentTimeMillis]);
-    return Result.match(outcome, {
-        onFailure: (error) => Array.map(group, ({ task }): BatchExecutorTaskResult => ({ task, result: { success: false, terminalOutput: Formatter.format(error), startTime, endTime } })),
-        onSuccess: Array.map(({ task, result }): BatchExecutorTaskResult => ({ task, result: { startTime, endTime, ...result } })),
+    const reports = [
+        ...[...vitest.state.idMap.values()].flatMap(({ file, fullName, result }) => (result?.state === 'fail' ? (result.errors ?? []) : []).map(({ stack, message: text }) => ({ by: owners.get(file.projectName ?? ''), said: `FAIL ${file.projectName} ${fullName}\n${stack ?? text}` }))),
+        ...(vitest.config.dangerouslyIgnoreUnhandledErrors ? [] : vitest.state.getUnhandledErrors()).map((error) => ({ by: Predicate.hasProperty(error, 'VITEST_TEST_PATH') && Predicate.isString(error.VITEST_TEST_PATH) ? owner(error.VITEST_TEST_PATH) : null, said: `unhandled error: ${Formatter.format(error)}` })),
+    ];
+    const exited = reports.length === 0 && Predicate.isTruthy(process.exitCode) ? [{ by: null, said: `vitest run over ${config} sets exit code ${process.exitCode} with no test failing, as a run-level check such as the import duration limit failed` }] : [];
+    return group.map(({ id }) => {
+        const own = vitest.state.getFiles().filter(({ projectName = '' }) => owners.get(projectName) === id);
+        const lines = [...(own.length > 0 || vitest.config.passWithNoTests ? [] : [`no test module of ${id} ran`]), ...[...reports, ...exited].filter(({ by }) => (by ?? id) === id).map(Struct.get('said'))];
+        const times = own.flatMap(({ result, prepareDuration = 0, environmentLoad = 0, setupDuration = 0, collectDuration = 0 }) => (result?.startTime === undefined ? [] : [result.startTime - prepareDuration - environmentLoad - setupDuration - collectDuration, result.startTime + (result.duration ?? 0)]));
+        return { task: id, result: { success: lines.length === 0 && own.every(({ result }) => result?.state !== 'fail'), terminalOutput: lines.join('\n'), ...(times.length > 0 && { startTime: Math.round(Math.min(...times)), endTime: Math.round(Math.max(...times)) }) } };
     });
 });
-
-const forked = (root: string, group: Array.NonEmptyReadonlyArray<Planned>) => {
-    const { config } = Array.headNonEmpty(group).options;
-    const started = Effect.tap(
-        Effect.sync(() => fork(import.meta.filename, { cwd: dirname(resolve(root, config)), env: primed(), serialization: 'advanced' })),
-        (child) => Effect.sync(() => child.send({ root, group })),
-    );
-    return settled(group, request(started, Settled, config));
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = batched(Test, (tasks, { root }) => {
-    const planned = tasks.map(({ id, options, project }) => ({ task: id, options, home: project.data.root }));
-    const groups = Record.values(Array.groupBy(planned, ({ options }) => hashObject(Struct.omit(options, ['projects', 'attachmentsDir']))));
-    return Stream.fromIterable(groups).pipe(
-        Stream.mapEffect((group) => forked(root, group), { concurrency: Math.max(availableParallelism() - 1, 1), unordered: true }),
-        Stream.flatMap(Stream.fromIterable),
-    );
-});
+const execute = batched(Options, (tasks, { root }) =>
+    Stream.fromIterable(Record.values(Array.groupBy(tasks, ({ options }) => hashObject(Struct.omit(options, ['projects', 'attachmentsDir']))))).pipe(
+        Stream.mapEffect(
+            Effect.fnUntraced(function* (group) {
+                const { config } = Array.headNonEmpty(group).options;
+                const start = Effect.sync(() => {
+                    const child = fork(import.meta.filename, { cwd: dirname(resolve(root, config)), env: { NODE_ENV: 'test', ...process.env, TEST: 'true', VITEST: 'true' } });
+                    child.send({ root, group });
+                    return child;
+                });
+                const [startTime, exit, endTime] = yield* Effect.all([Clock.currentTimeMillis, request(start, Outcome, config).pipe(Effect.flatten, Effect.exit), Clock.currentTimeMillis]);
+                const results = Exit.isSuccess(exit) ? exit.value : group.map(({ id }) => ({ task: id, result: { success: false, terminalOutput: exit.cause.pipe(Cause.squash, Formatter.format) } }));
+                return results.map(({ task, result }) => ({ task, result: { startTime, endTime, ...result } }));
+            }),
+            { concurrency: availableParallelism(), unordered: true },
+        ),
+        Stream.flattenIterable,
+    ),
+);
 
 if (import.meta.main) {
-    Effect.runFork(
-        Effect.promise((): Promise<readonly unknown[]> => once(process, 'message')).pipe(
-            Effect.flatMap(([message]) => Schema.decodeUnknownEffect(Grouped)(message)),
-            Effect.flatMap(({ root, group }) => settled(group, tested(root, group))),
-            Effect.flatMap((results) => Effect.sync(() => process.send?.(results, () => process.disconnect?.()))),
-        ),
+    run.pipe(
+        Effect.exit,
+        Effect.flatMap(Schema.encodeEffect(Outcome)),
+        Effect.flatMap((outcome) => Effect.sync(() => process.send?.(outcome))),
+        Effect.runFork,
     );
 }
 

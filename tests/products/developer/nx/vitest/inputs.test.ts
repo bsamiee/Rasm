@@ -58,7 +58,7 @@ describe('test--vitest inference reused across graph runs', () => {
 
         const graph = await workspace.write({ [LOADS]: '', 'packages/a/notes.md': '# a\n' }).graph({ createNodes });
 
-        expect([loads(workspace.root), graph.nodes['a']?.data.targets?.['test--vitest']?.options]).toStrictEqual([0, { config: 'vitest.config.ts', projects: [] }]);
+        expect([loads(workspace.root), graph.nodes['a']?.data.targets?.['test--vitest']?.options]).toStrictEqual([0, { config: 'vitest.config.ts', projects: ['a'] }]);
     });
 
     it('describes a configuration again after a source of a linked workspace package it imports changes', async ({ workspace }) => {

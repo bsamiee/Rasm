@@ -9,7 +9,7 @@
         },
         "projects": {
             "type": "array",
-            "description": "Vitest projects the task runs, passed as --project, every project the configuration resolves where empty",
+            "description": "Vitest projects the task runs, passed as --project",
             "items": {
                 "type": "string"
             }

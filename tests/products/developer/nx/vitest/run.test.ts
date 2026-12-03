@@ -81,20 +81,29 @@ describe('test--vitest runs', () => {
         await expect(workspace.execute(execute, graph, 'a', 'test--vitest')).resolves.toMatchObject({ success });
     });
 
-    it('fails a run whose import duration limit fails while every test passes', async ({ workspace }) => {
+    it.for([
+        { case: 'fails where an import duration limit fails', success: false, stray: '', test: '{ experimental: { importDurations: { failOnDanger: true, thresholds: { danger: 0 } } } }' },
+        { case: 'fails where a global teardown throws', success: false, stray: '', test: "{ globalSetup: './global.ts' }" },
+        { case: 'passes where the configuration ignores the unhandled errors', success: true, stray: "void Promise.reject(new Error('stray')); ", test: '{ dangerouslyIgnoreUnhandledErrors: true }' },
+    ])('$case while every test passes, as vitest run exits', async ({ test, stray, success }, { workspace }) => {
         const graph = await workspace
             .write({
                 ...ROOT,
                 'libs/a/package.json': '{"name":"a","type":"module"}',
-                'libs/a/vitest.config.ts': 'export default { test: { experimental: { importDurations: { failOnDanger: true, thresholds: { danger: 0 } } } } };\n',
+                'libs/a/vitest.config.ts': `export default { test: ${test} };\n`,
+                'libs/a/global.ts': "export const teardown = () => { throw new Error('torn'); };\n",
                 'libs/a/math.ts': 'export const double = (value: number) => value * 2;\n',
-                'libs/a/math.test.ts': "import { expect, test } from 'vitest';\nimport { double } from './math.ts';\n\ntest('doubles', () => expect(double(2)).toBe(4));\n",
+                'libs/a/math.test.ts': `import { expect, test } from 'vitest';\nimport { double } from './math.ts';\n\ntest('doubles', () => { ${stray}expect(double(2)).toBe(4); });\n`,
             })
             .graph({ createNodes });
 
-        const result = await workspace.execute(execute, graph, 'a', 'test--vitest');
+        await expect(workspace.execute(execute, graph, 'a', 'test--vitest')).resolves.toMatchObject({ success });
+    });
 
-        expect(result).toMatchObject({ success: false });
+    it('states the error a test file fails to load with', async ({ workspace }) => {
+        const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.test.ts': "throw new Error('absent fixture');\n" }).graph({ createNodes });
+
+        await expect(workspace.batch(execute, graph, ['a'], 'test--vitest')).resolves.toMatchObject({ 'a:test--vitest': { success: false, terminalOutput: expect.stringContaining('absent fixture') as unknown } });
     });
 
     it('prints the reason Vitest refuses to start a task run outside a batch', async ({ workspace }) => {
