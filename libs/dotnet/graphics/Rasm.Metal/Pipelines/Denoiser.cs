@@ -69,7 +69,7 @@ internal static unsafe class Denoiser {
         status switch {
             RasmMetalStatus.Done => unit,
             RasmMetalStatus.Cancelled => Errors.Cancelled,
-            RasmMetalStatus.Missing or RasmMetalStatus.Unsupported => Fault.Of(MetalReason.Missing, subject),
+            RasmMetalStatus.Unsupported => Fault.Of(MetalReason.Missing, subject),
             RasmMetalStatus.Declined or RasmMetalStatus.Invalid or RasmMetalStatus.OutOfMemory => Fault.Of(MetalReason.Refused, (status, subject)),
         };
 
@@ -118,10 +118,9 @@ internal static unsafe class Denoiser {
          from token in cancelToken
          from executed in IO.lift(() => {
              RasmMetalDenoiseRequest request = new() {
-                 color_buffer = (void*)shared.Handle,
+                 image_buffer = (void*)shared.Handle,
                  albedo_buffer = albedoBuffer.Case is IMTLBuffer heldAlbedo ? (void*)heldAlbedo.Handle : null,
                  normal_buffer = normalBuffer.Case is IMTLBuffer heldNormal ? (void*)heldNormal.Handle : null,
-                 output_buffer = (void*)shared.Handle,
                  width = (uint)extent.Width,
                  height = (uint)extent.Height,
                  kind = kind,

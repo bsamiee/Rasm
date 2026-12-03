@@ -46,10 +46,9 @@ typedef uint8_t (*RasmMetalProgressCallback)(void* _Nullable context, double pro
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct RasmMetalDenoiseRequest {
-    void* color_buffer;
+    void* image_buffer;
     void* _Nullable albedo_buffer;
     void* _Nullable normal_buffer;
-    void* output_buffer;
     RasmMetalProgressCallback _Nullable progress;
     void* _Nullable progress_context;
     uint32_t width;
@@ -57,7 +56,6 @@ typedef struct RasmMetalDenoiseRequest {
     RasmMetalDenoiseKind kind;
     RasmMetalDenoiseQuality quality;
     RasmMetalDenoiseFlags flags;
-    uint32_t reserved;
 } RasmMetalDenoiseRequest;
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -65,7 +63,6 @@ typedef struct RasmMetalDenoiseRequest {
 typedef enum RasmMetalStatus {
     RasmMetalStatusDone,
     RasmMetalStatusDeclined,
-    RasmMetalStatusMissing,
     RasmMetalStatusInvalid,
     RasmMetalStatusUnsupported,
     RasmMetalStatusOutOfMemory,
