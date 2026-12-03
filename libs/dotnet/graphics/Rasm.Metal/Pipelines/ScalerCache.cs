@@ -86,7 +86,7 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
             descriptor.ColorTextureFormat = key.ColorFormat;
             descriptor.OutputTextureFormat = key.OutputFormat;
             descriptor.ColorProcessingMode = key.Mode;
-            return Optional(descriptor.Create(device)).ToFin(Fault.Of(MetalReason.Refused, key)).Map(static scaler => new LockedScaler<IMTLFXSpatialScaler>(scaler));
+            return Locked(descriptor.Create(device), key);
         }
     }
 
@@ -106,7 +106,7 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
                 descriptor.ReactiveMaskTextureEnabled = true;
                 descriptor.ReactiveMaskTextureFormat = reactive;
             }
-            return Optional(descriptor.Create(device)).ToFin(Fault.Of(MetalReason.Refused, key)).Map(static scaler => new LockedScaler<IMTLFXTemporalScaler>(scaler));
+            return Locked(descriptor.Create(device), key);
         }
     }
 
@@ -143,8 +143,11 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
             descriptor.TransparencyOverlayTextureEnabled = true;
             descriptor.TransparencyOverlayTextureFormat = transparency;
         }
-        return Optional(descriptor.Create(device)).ToFin(Fault.Of(MetalReason.Refused, key)).Map(static scaler => new LockedScaler<IMTLFXTemporalDenoisedScaler>(scaler));
+        return Locked(descriptor.Create(device), key);
     }
+
+    private static Fin<LockedScaler<T>> Locked<T>(T? scaler, object key) where T : class, IDisposable =>
+        Optional(scaler).ToFin(Fault.Of(MetalReason.Refused, key)).Map(static created => new LockedScaler<T>(created));
 
     private static Fin<Unit> InRange(PixelExtent input, PixelExtent output, float min, float max) {
         float scaleX = (float)output.Width / input.Width;
