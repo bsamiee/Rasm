@@ -18,11 +18,14 @@ SpaceBeforeParens: Custom
 SpaceBeforeParensOptions: { AfterPlacementOperator: false }
 WrapNamespaceBodyWithEmptyLines: Always
 SeparateDefinitionBlocks: Always
-KeepEmptyLines: { AtStartOfBlock: false }
+KeepEmptyLines: { AtStartOfBlock: false, AtStartOfFile: false }
+RemoveEmptyLinesInUnwrappedLines: true
 
 # --- [WRAPPING]
 
+AlignEscapedNewlines: DontAlign
 AllowShortEnumsOnASingleLine: false
+BreakAfterAttributes: Never
 BreakBeforeBinaryOperators: NonAssignment
 BreakTemplateDeclarations: 'Yes'
 PackArguments: { BinPack: OnePerLine }
@@ -48,12 +51,12 @@ QualifierOrder: [friend, static, inline, constexpr, const, volatile, type]
 NumericLiteralCase: { ExponentLetter: Lower, HexDigit: Upper, Prefix: Lower, Suffix: Upper }
 RemoveSemicolon: true
 
-# --- [STATEMENT_MACROS]
+# --- [MACROS]
 
-StatementMacros: [GENERATED_BODY, UCLASS, UENUM, UFUNCTION, UINTERFACE, UPROPERTY, USTRUCT]
+AttributeMacros: [UCLASS, UENUM, UINTERFACE, USTRUCT]
+StatementMacros: [GENERATED_BODY, UFUNCTION, UPROPERTY]
 
 # --- [OBJECTIVE_C]
 
-ObjCBinPackProtocolList: Never
 ObjCBlockIndentWidth: 4
 ObjCSpaceAfterProperty: true
