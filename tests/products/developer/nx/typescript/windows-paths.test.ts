@@ -12,12 +12,10 @@ vi.mock(import('node:path'), async (actual) => {
 describe('inference under Windows path separators', () => {
     it('hands Nx posix roots, inputs, outputs, and working folders', async ({ workspace }) => {
         const graph = await workspace
-            .install(typescript, import.meta.resolve('eslint/package.json'), new URL('../package.json', import.meta.resolve('knip')).href)
+            .install(typescript, new URL('../package.json', import.meta.resolve('knip')).href)
             .write({
                 'package.json': '{"name":"root","workspaces":["libs/*"]}',
                 'package-lock.json': '',
-                'eslint.config.mjs': "import { files } from './tools/lint/files.mjs';\n\nexport default [{ files }];\n",
-                'tools/lint/files.mjs': "export const files = ['**/*.ts'];\n",
                 'tsconfig.base.json': '{"compilerOptions":{"strict":true}}',
                 'libs/shared/units.ts': 'export {};',
                 'libs/other/tsconfig.json': '{"files":[],"compilerOptions":{"composite":true}}',
@@ -28,6 +26,6 @@ describe('inference under Windows path separators', () => {
             })
             .graph({ createNodes }, { outputPath: '.artifacts/npm/{projectName}' });
 
-        expect([graph.nodes['lib']?.data.targets?.['build--tsc']?.inputs?.includes('{workspaceRoot}/libs/shared/units.ts'), 'pack--npm' in (graph.nodes['lib']?.data.targets ?? {}), 'check--eslint' in (graph.nodes['lib']?.data.targets ?? {}), unportable(graph)]).toStrictEqual([true, true, true, []]);
+        expect([graph.nodes['lib']?.data.targets?.['build--tsc']?.inputs?.includes('{workspaceRoot}/libs/shared/units.ts'), 'pack--npm' in (graph.nodes['lib']?.data.targets ?? {}), unportable(graph)]).toStrictEqual([true, true, []]);
     });
 });

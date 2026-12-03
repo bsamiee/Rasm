@@ -235,4 +235,4 @@ const compiled =
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { compiled, CONFIG, connected, Declared, type Lint, programmed };
+export { compiled, CONFIG, Declared, type Lint, programmed };

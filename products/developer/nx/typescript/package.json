@@ -50,7 +50,6 @@
         "@types/node": "catalog:",
         "@types/npm-package-arg": "catalog:",
         "@typescript/native": "catalog:",
-        "eslint": "catalog:",
         "nx": "catalog:"
     },
     "peerDependencies": {

@@ -1,13 +1,12 @@
 import { basename, dirname, join, posix, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { type CreateDependencies, type CreateNodes, createNodesFromFiles, DependencyType, detectPackageManager, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, readJsonFile } from '@nx/devkit';
-import { createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getCatalogManager, getLockFileName, hashFile, hashObject, isRelativePath, mergeTargetConfigurations } from '@nx/devkit/internal';
+import { createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getCatalogManager, getLockFileName, hashFile, hashObject, isRelativePath } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
-import { anchored, caching, inferring, projected, Root, tagged } from '@rasm/nx/inference';
+import { anchored, caching, inferring, Root, tagged } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Cause, Combiner, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Function, Match, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import npa from 'npm-package-arg';
-import { linted } from '#/eslint';
 import { compiled, CONFIG, Declared, type Lint, programmed } from '#/programs';
 import { CLOUDFLARE, installed, loaded, MANIFEST, Supported, tarball, worker, workspace } from '#/workspace';
 
@@ -42,8 +41,6 @@ const Options = Schema.Struct({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const merged = Option.makeReducer(Combiner.make<ProjectConfiguration>((prior, next) => ({ ...prior, ...next, targets: Record.union(prior.targets ?? {}, next.targets ?? {}, (base, target) => mergeTargetConfigurations(target, base)) })));
 
 const flattened = (read: Oxlintrc): readonly Oxlintrc[] => [read, ...(read.extends ?? []).flatMap((base) => (Predicate.isString(base) ? [] : flattened(base)))];
 
@@ -112,7 +109,6 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
     const held = new Set(Array.dedupe(files.map(dirname)).filter(Predicate.and((root: string) => root !== '.', anchor.holds)));
     const workers = yield* globbed(workspaceRoot, [`**/${CLOUDFLARE}`]);
     const nested = [...files, ...workers].filter((file) => file === MANIFEST || (file === CONFIG && listed.has(MANIFEST)) || held.has(dirname(file)));
-    const anchors = new Set(Object.values(Array.groupBy(nested, dirname)).map(Array.min(Order.String)));
     const manager = detectPackageManager(workspaceRoot);
     const packaged = tarball(manager, settings.outputPath, tagged(context.nxJsonConfiguration), anchor);
     const synced = Option.isSome(installed('@nx/js', base));
@@ -121,17 +117,10 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
     const programs = yield* programmed(workspaceRoot, settings.compiler, settings, held, nested);
     const linters = Array.filterMap([...programs], ([config, program]) => (Result.isSuccess(program) && Array.isReadonlyArrayNonEmpty(program.success.commands) ? Result.succeed(dirname(config)) : Result.failVoid));
     const oxlint = yield* Effect.when(oxlinted(workspaceRoot, linters), installed('oxlint', base).pipe(Option.isSome, Effect.succeed));
-    const standalone = yield* Effect.findFirst(listed.has(MANIFEST) ? ['src', 'lib'] : [], (at) => FileSystem.FileSystem.use((fs) => fs.exists(join(workspaceRoot, at))));
-    const lints = yield* linted(workspaceRoot, settings.compiler, anchor.exec, Option.isSome(installed('eslint', base)) ? [...[...held].map((root) => ({ root, scope: root })), ...Option.toArray(Option.map(standalone, (scope) => ({ root: '.', scope })))] : [], settings);
-    const chained = (root: string) => Array.fromOption(Option.flatMap(Option.fromUndefinedOr(programs.get(posix.join(root, CONFIG))), Option.getSuccess)).flatMap(({ chain }) => chain.flatMap((at) => (posix.dirname(at) === root ? [] : [posix.join('{workspaceRoot}', at)])));
     const read = Effect.fnUntraced(function* (file: string) {
         const root = dirname(file);
         const lint = Option.map(oxlint, Function.apply(root));
         const described = yield* looked(manifests, root);
-        const linting = Option.map(
-            Option.filter(Option.fromUndefinedOr(lints.get(root)), () => anchors.has(file) || root === '.'),
-            ({ target, typed }) => projected(root, 'eslint', { check: { eslint: { ...target, inputs: [...(target.inputs ?? []), ...(typed ? chained(root) : [])] } } }, described.stated, anchor),
-        );
         const branch = yield* Match.value({ file, name: basename(file) }).pipe(
             Match.when({ file: MANIFEST }, () => Effect.asSome(workspace(anchor, manager, settings, settings, described))),
             Match.when({ name: PROJECT }, () => Effect.succeedNone),
@@ -139,7 +128,7 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
             Match.when({ name: CLOUDFLARE }, () => Effect.when(worker(anchor, described.stated, file, configured.recall), installed('cf', join(workspaceRoot, file)).pipe(Option.isSome, Effect.succeed))),
             Match.orElse(() => Effect.succeed(packaged(described, root))),
         );
-        return { projects: Record.getSomes({ [root]: merged.combine(linting, branch) }) };
+        return { projects: Record.getSomes({ [root]: branch }) };
     });
     return yield* Effect.promise(() => createNodesFromFiles((file) => run(Effect.provideService(read(file), Root, workspaceRoot)), nested, settings, context));
 });
