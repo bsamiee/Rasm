@@ -127,8 +127,16 @@ describe('remote cache read before a run', () => {
         expect([requests, env[server], warned.mock.calls]).toStrictEqual([[], address, []]);
     });
 
-    it.for([{ flags: ['--', '--skip-nx-cache'] }, { flags: ['--skip-nx-cache', 'false'] }, { flags: ['--skip-nx-cache', '--skipNxCache=false'] }])('reads where the run arguments $flags leave the cache enabled', async ({ flags }, { cache, warned }) => {
+    it.for([
+        { case: '--skip-nx-cache after --', variables: {}, flags: ['--', '--skip-nx-cache'] },
+        { case: '--skip-nx-cache false', variables: {}, flags: ['--skip-nx-cache', 'false'] },
+        { case: '--skipNxCache=false after --skip-nx-cache', variables: {}, flags: ['--skip-nx-cache', '--skipNxCache=false'] },
+        { case: 'NX_SKIP_NX_CACHE=1', variables: { NX_SKIP_NX_CACHE: '1' }, flags: [] },
+    ])('reads where $case leaves the cache enabled', async ({ variables, flags }, { cache, warned }) => {
         const { requests } = await cache(Function.constant(Option.some(404)));
+        Object.entries(variables).forEach(([name, value]) => {
+            vi.stubEnv(name, value);
+        });
 
         await preTasksExecution({ remoteCacheTimeout: '10 seconds' }, { ...context, argv: [...context.argv, ...flags] });
 
