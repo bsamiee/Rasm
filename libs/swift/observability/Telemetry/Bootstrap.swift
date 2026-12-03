@@ -44,15 +44,44 @@ struct Positive: ExpressibleByConfigInt {
 }
 
 package struct ProgramIdentity: Sendable {
+    package static let current = Self()
+
     package let identifier: String
     package let version: String?
     package let logs: URL
+    package let state: URL
     package let settings: ConfigReader
     let stored: MutableInMemoryProvider
     let unrecognized: UnrecognizedSettings
 
-    package init(identifier: String, version: String?, logs: URL, settings: ConfigReader, stored: MutableInMemoryProvider, unrecognized: UnrecognizedSettings) {
-        (self.identifier, self.version, self.logs, self.settings, self.stored, self.unrecognized) = (identifier, version, logs, settings, stored, unrecognized)
+    private init() {
+        let identifier: String = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+        let segments: [Substring] = identifier.split(separator: ".")
+        let name: String = segments.last.map(String.init) ?? identifier
+        let stored = MutableInMemoryProvider(name: identifier, initialValues: [:])
+        let providers: [any ConfigProvider] = [EnvironmentVariablesProvider().prefixKeys(with: ConfigKey([name])), stored]
+        let unrecognized = UnrecognizedSettings(raw: ConfigReader(providers: providers))
+        let settings = ConfigReader(providers: providers, accessReporter: unrecognized)
+        let logs: URL =
+            settings.string(forKey: "output.dir").map { path in URL(filePath: path, directoryHint: .isDirectory).appending(components: name, "logs", directoryHint: .isDirectory) }
+            ?? URL.libraryDirectory.appending(components: "Logs", identifier, directoryHint: .isDirectory)
+        let state: URL =
+            settings.string(forKey: "state.dir").map { path in URL(filePath: path, directoryHint: .isDirectory) }
+            ?? URL.applicationSupportDirectory.appending(path: identifier, directoryHint: .isDirectory)
+        self.init(
+            identifier: identifier,
+            version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+            logs: logs,
+            state: state,
+            settings: settings,
+            stored: stored,
+            unrecognized: unrecognized,
+        )
+        stored.setValues(preferences.mapValues(Optional.some))
+    }
+
+    init(identifier: String, version: String?, logs: URL, state: URL, settings: ConfigReader, stored: MutableInMemoryProvider, unrecognized: UnrecognizedSettings) {
+        (self.identifier, self.version, self.logs, self.state, self.settings, self.stored, self.unrecognized) = (identifier, version, logs, state, settings, stored, unrecognized)
     }
 
     package var preferences: [AbsoluteConfigKey: ConfigValue] {

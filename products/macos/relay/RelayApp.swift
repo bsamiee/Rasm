@@ -1,6 +1,5 @@
 import AppKit
 import CasePathsCore
-import Launchd
 import Logging
 import Observation
 import Processes
@@ -57,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @ObservationIgnored private var running: Task<Void, Never>?
 
     override init() {
-        let telemetry = Program.current.identity.telemetry(scopes: [AppDelegate.self], age: .seconds(45 * 86_400))
+        let telemetry = ProgramIdentity.current.telemetry(scopes: [AppDelegate.self], age: .seconds(45 * 86_400))
         logger = Logger(label: String(reflecting: AppDelegate.self))
         services = ServiceGroup(services: [telemetry, MetricKitReports(to: logger)], logger: logger)
         super.init()
