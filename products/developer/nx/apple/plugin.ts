@@ -63,7 +63,7 @@ const analyze = Effect.fnUntraced(function* (
         );
         const read = yield* Effect.all(
             {
-                manifest: Effect.flatMap(spawned(['swift', 'package', '--package-path', root, '--experimental-skip-acquiring-lock', 'describe', '--type', 'json'], { cwd: workspaceRoot }), Schema.decodeEffect(Described)),
+                manifest: Described.read(workspaceRoot, root),
                 declared: Declared.read(workspaceRoot, root),
                 debug: shown('build', '--show-bin-path'),
                 release: shown('build', '--configuration', 'release', '--show-bin-path'),
