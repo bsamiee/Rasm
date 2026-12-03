@@ -109,7 +109,7 @@ const analyze = Effect.fnUntraced(function* (
     const local = (at: string) => Option.fromUndefinedOr(described.get(resolve(workspaceRoot, at)));
     const [reasons, errors] = Array.partition(Option.toArray(Option.flatMap(analysis, Result.getFailure)), (failure) => (Predicate.isString(failure) ? Result.succeed(failure) : Result.fail(failure)));
     const analyzed = Option.getOrElse(Option.flatMap(analysis, Result.getSuccess), () => Analyzed.make({ containers: [], failures: {} }));
-    const workspaces = analyzed.containers.filter((container) => basename(marker(container.path)) === 'contents.xcworkspacedata');
+    const workspaces = analyzed.containers.filter((container) => extname(container.path) === '.xcworkspace');
     const built = (at: string) => {
         const owners = workspaces.filter((workspace) => workspace.projects.includes(at));
         return Predicate.isTupleOf(owners, 1) ? owners[0].path : at;
