@@ -2,12 +2,11 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { it as workspaced } from '@rasm/testing/nx';
-import { Schema } from 'effect';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { version } = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ version: Schema.String })))(execFileSync('uv', ['self', 'version', '--output-format', 'json'], { encoding: 'utf-8' }));
+const version = execFileSync('uv', ['self', 'version', '--short'], { encoding: 'utf-8' }).trim();
 const BUILT = `\n[build-system]\nrequires = ["uv_build==${version}"]\nbuild-backend = "uv_build"\n`;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -34,7 +34,7 @@ describe('upgrade--docker', () => {
 
     it('prints each move under a dry run and writes nothing', async ({ workspace, log }) => {
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2') }).graph({ createNodes });
-        shimmed(join(workspace.root, '.bin'), { regctl: "printf '%s\\n' 17.2 17.3" });
+        shimmed(join(workspace.root, '.bin'), { regctl: String.raw`printf '%s\n' 17.2 17.3` });
 
         const { success } = await execute({ dryRun: true }, workspace.context(graph, 'stack', 'upgrade--docker'));
 

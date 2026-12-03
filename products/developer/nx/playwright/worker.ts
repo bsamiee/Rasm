@@ -15,6 +15,7 @@ const REPORTS: Readonly<Record<string, string>> = { html: 'playwright-report', b
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Task = Schema.Tuple([Schema.String, Schema.Boolean]);
+type Task = typeof Task.Encoded;
 const Server = Schema.Struct({
     command: Schema.optional(Schema.String),
     reuseExistingServer: Schema.optional(Schema.Boolean),
@@ -97,7 +98,7 @@ const read = Effect.fnUntraced(function* (entry: string, routed: boolean) {
                 .toArray(),
             found: Array.isReadonlyArrayNonEmpty(files),
         })),
-    } satisfies typeof Loaded.Encoded;
+    } satisfies Loaded;
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

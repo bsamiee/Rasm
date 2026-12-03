@@ -32,7 +32,7 @@ const planned = async (graph: ProjectGraph, target: string, projects: readonly s
     return { scheduled, inputs: await batchInputs(Cargo, graph, scheduled) };
 };
 
-const settled = async <A extends { readonly task: string; readonly result: unknown }>(results: AsyncIterable<A>) => Record.fromIterableWith(await Array.fromAsync(results), ({ task, result }) => [task, result] as const);
+const settled = async <R>(results: AsyncIterable<{ readonly task: string; readonly result: R }>) => Record.fromIterableWith(await Array.fromAsync(results), ({ task, result }): readonly [string, R] => [task, result]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -52,7 +52,7 @@ describe('cargo batch', () => {
         const results = await settled(batch(scheduled, inputs, {}, workspace.context(graph, 'app', 'build--cargo')));
 
         expect(Record.map(results, ({ success, status }) => ({ success, status }))).toStrictEqual({ 'two:build--cargo': { success: false, status: undefined }, 'app:build--cargo': { success: false, status: 'skipped' } });
-        expect([results['two:build--cargo']?.terminalOutput?.includes('absent_function'), existsSync(join(workspace.root, 'target/debug/app'))]).toStrictEqual([true, true]);
+        expect([results['two:build--cargo']?.terminalOutput.includes('absent_function'), existsSync(join(workspace.root, 'target/debug/app'))]).toStrictEqual([true, true]);
     });
 
     it('stamps each crate from the start of its command to the last message of its own package, the dependency ending before its dependent', async ({ workspace }) => {
@@ -95,7 +95,7 @@ describe('nextest batch', () => {
         const results = await settled(suites(scheduled, inputs, {}, workspace.context(graph, 'app', 'test--nextest')));
 
         expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'two:test--nextest': false, 'app:test--nextest': true });
-        expect([results['two:test--nextest']?.terminalOutput?.includes(said), results['app:test--nextest']?.terminalOutput?.includes(said)]).toStrictEqual([true, false]);
+        expect([results['two:test--nextest']?.terminalOutput.includes(said), results['app:test--nextest']?.terminalOutput.includes(said)]).toStrictEqual([true, false]);
     });
 
     it('stamps each crate from the start of its command to the suite event of its own package, which follows the run of its own test', async ({ workspace }) => {

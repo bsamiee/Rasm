@@ -110,10 +110,7 @@ const Uploaded = Schema.Struct({ uploadState: Upload });
 const References = Schema.Array(Schema.Struct({ name: Schema.String, enabled: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) }).pipe(Schema.encodeKeys({ name: 'Name', enabled: 'Enabled' }))).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 const Project = Schema.fromJsonString(Schema.Struct({ Plugins: References, AdditionalPluginDirectories: Schema.String.pipe(Schema.Array, Schema.optionalKey) }));
 const Linked = Schema.Record(Schema.String, Schema.Struct({ project: Schema.String, target: Schema.String, configuration: Schema.optionalKey(Schema.String) }));
-class Plugin extends Schema.Struct({ Version: Schema.optionalKey(Schema.Int), VersionName: Schema.optionalKey(Schema.String), Installed: Schema.optionalKey(Schema.Boolean), Plugins: References, nx: Schema.optionalKey(Schema.Struct({ packages: Linked })) }).pipe(
-    Schema.fromJsonString,
-    Schema.Opaque<Plugin>(),
-) {}
+class Plugin extends Schema.Struct({ Version: Schema.optionalKey(Schema.Int), VersionName: Schema.optionalKey(Schema.String), Installed: Schema.optionalKey(Schema.Boolean), Plugins: References, nx: Schema.optionalKey(Schema.Struct({ packages: Linked })) }).pipe(Schema.fromJsonString, Schema.Opaque<Plugin>()) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -252,16 +249,12 @@ const stated = (host: Host, at: string, text: string, file: string, names: reado
 
 const built = Effect.fnUntraced(function* (context: ExecutorContext, node: ProjectGraphProjectNode, sdks: readonly (typeof Folder.Type)[]) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const { project, target, outputs, files: listed } = yield* packaged(context);
+    const { project, target, outputs, files: packed } = yield* packaged(context);
     const placed = { sdks: Array.getSomes(yield* Effect.forEach(sdks, located)), os: Array.filterMap(node.data.tags ?? [], (tag) => Result.map(Schema.decodeUnknownResult(OsTag)(tag), ([, system]) => system)) };
-    const files = listed.map((file) => path.join(context.root, file));
+    const files = packed.map((file) => path.join(context.root, file));
     const rows = HOSTS.filter(({ technology }) => node.data.metadata?.technologies?.includes(technology) === true);
     const owners = createProjectRootMappings(context.projectGraph.nodes);
-    const sources = Array.isReadonlyArrayNonEmpty(outputs)
-        ? files
-        : (yield* listed(context.root, node.data.root))
-              .filter((file) => findProjectForPath(file, owners) === project)
-              .map((file) => path.join(context.root, file));
+    const sources = Array.isReadonlyArrayNonEmpty(outputs) ? files : (yield* listed(context.root, node.data.root)).filter((file) => findProjectForPath(file, owners) === project).map((file) => path.join(context.root, file));
     const packages = yield* Effect.filterMapEffect(
         Array.cartesian(files, rows).filter(([file, { archive }]) => archive !== undefined && file.endsWith(archive)),
         ([file, host]) => Effect.flatMap(entry(file, Glob.make(`{,*/}${host.manifest}`)), Option.match({ onNone: () => Effect.succeed(Result.failVoid), onSome: ({ at, text }) => stated(host, file, text, path.join(file, at), [], placed) })),
@@ -289,7 +282,7 @@ const HOSTS: readonly Host[] = [
                 Effect.flatMap(Schema.decodeUnknownEffect(Extension)),
                 Effect.mapBoth({
                     onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`),
-                    onSuccess: ({ id, version, platforms, build }) => Option.some({ name: id, version, ...UndefinedOr.match(build?.generated?.platforms ?? platforms, { onUndefined: () => ({}), onDefined: (listed) => ({ platforms: listed, foreign: !listed.includes(`${BLENDER[platform]}-${arch}`) }) }) }),
+                    onSuccess: ({ id, version, platforms, build }) => Option.some({ name: id, version, ...UndefinedOr.match(build?.generated?.platforms ?? platforms, { onUndefined: () => ({}), onDefined: (supported) => ({ platforms: supported, foreign: !supported.includes(`${BLENDER[platform]}-${arch}`) }) }) }),
                 }),
             ),
         write: (text, version, file) => Effect.map(toml(text, file), (document) => patch(text, { ...document, version })),
@@ -317,7 +310,7 @@ const HOSTS: readonly Host[] = [
                 HttpClient.get(`${store}/api/v1/extensions/`).pipe(
                     Effect.flatMap(HttpClientResponse.filterStatusOk),
                     Effect.flatMap(HttpClientResponse.schemaBodyJson(Listed)),
-                    Effect.map(({ data }) => data.some((listed) => listed.id === name && listed.version === version && Array.difference(platforms, listed.platforms ?? []).length === 0)),
+                    Effect.map(({ data }) => data.some((extension) => extension.id === name && extension.version === version && Array.difference(platforms, extension.platforms ?? []).length === 0)),
                 ),
             push: Effect.fnUntraced(function* ({ at, name }, store, token) {
                 const archive = yield* Effect.tryPromise({ try: () => openAsBlob(at), catch: (cause) => new Cause.UnknownError(cause, `${at} does not open`) });
@@ -403,13 +396,13 @@ const HOSTS: readonly Host[] = [
                 const manifest = yield* Effect.mapError(Schema.decodeEffect(UxpManifest.Package)(found.text), (cause) => new Cause.UnknownError(cause, `${found.at} holds no UXP manifest`));
                 const [{ target, registry, earlier }, plugin] = yield* Effect.all([UxpPackage.placement(manifest), fs.makeTempDirectoryScoped()]);
                 yield* copied(found, plugin);
-                const listed = yield* Effect.forEach(Option.toArray(registry), ({ file, text }) =>
+                const staged = yield* Effect.forEach(Option.toArray(registry), ({ file, text }) =>
                     Effect.map(
                         Effect.tap(fs.makeTempFileScoped(), (written) => fs.writeFileString(written, text)),
                         (written) => [written, file] as const,
                     ),
                 );
-                yield* installed([[plugin, target], ...listed]);
+                yield* installed([[plugin, target], ...staged]);
                 yield* Effect.forEach(earlier, (at) => fs.remove(at, { recursive: true, force: true }), { discard: true });
             }, Effect.scoped),
         },

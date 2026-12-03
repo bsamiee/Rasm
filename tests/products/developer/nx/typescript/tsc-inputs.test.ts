@@ -117,7 +117,8 @@ describe('check--tsc hashes the files tsc reads', () => {
         const graph = await graphed(workspace);
 
         const read = programs.flatMap((program) => listed(workspace, 'libs/lib', program));
-        const hashed = new Set((await workspace.planned(graph, 'lib', 'check--tsc')).files);
+        const plan = await workspace.planned(graph, 'lib', 'check--tsc');
+        const hashed = new Set(plan.files);
 
         expect(read.length).toBeGreaterThan(0);
         expect([...read, ...configs].filter((file) => !hashed.has(file))).toStrictEqual([]);
@@ -137,7 +138,8 @@ describe('check--tsc hashes the files tsc reads', () => {
         symlinkSync(outside, join(workspace.root, 'libs/lib/types/outside'), 'dir');
         const hashed = async () => {
             const graph = await graphed(workspace);
-            return { files: (await workspace.planned(graph, 'lib', 'check--tsc')).files, hash: await workspace.hashed(graph, 'lib', 'check--tsc') };
+            const { files } = await workspace.planned(graph, 'lib', 'check--tsc');
+            return { files, hash: await workspace.hashed(graph, 'lib', 'check--tsc') };
         };
 
         const before = await hashed();
@@ -161,7 +163,8 @@ describe('check--tsc hashes the files tsc reads', () => {
         const graph = await graphed(workspace);
 
         const built = [...compiled(workspace, '.', '--build', '--dry', '--verbose').matchAll(/^\s+\* (?<config>\S+)$/gmu)].map(({ groups }) => groups?.['config'] ?? '');
-        const hashed = new Set((await workspace.planned(graph, 'root', 'check--tsc')).files);
+        const { files } = await workspace.planned(graph, 'root', 'check--tsc');
+        const hashed = new Set(files);
 
         expect(built).toContain('libs/lib/tsconfig.json');
         expect(built.filter((config) => !hashed.has(config))).toStrictEqual([]);
@@ -226,7 +229,12 @@ describe('check--tsc hashes the files tsc reads', () => {
         workspace.install(typescript).write(LAYERED);
         const state = async (edited: Readonly<Record<string, string>>) => {
             compiled(workspace.write(edited), 'libs/up', '-b');
-            return { hash: await workspace.hashed(await graphed(workspace), 'down', 'check--tsc'), declarations: readFileSync(join(workspace.root, 'libs/up/dist/index.d.ts'), 'utf-8'), built: readFileSync(join(workspace.root, 'libs/up/dist/tsconfig.tsbuildinfo'), 'utf-8'), diagnostics: compiled(workspace, 'libs/down', '-p', 'tsconfig.json') };
+            return {
+                hash: await workspace.hashed(await graphed(workspace), 'down', 'check--tsc'),
+                declarations: readFileSync(join(workspace.root, 'libs/up/dist/index.d.ts'), 'utf-8'),
+                built: readFileSync(join(workspace.root, 'libs/up/dist/tsconfig.tsbuildinfo'), 'utf-8'),
+                diagnostics: compiled(workspace, 'libs/down', '-p', 'tsconfig.json'),
+            };
         };
         const before = await state({});
 

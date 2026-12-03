@@ -48,7 +48,7 @@ describe('root project', () => {
 
         const bare = await workspace.hashed(await workspace.graph({}), 'workspace', 'check--lint');
 
-        expect(await workspace.hashed(await workspace.graph({ createNodes }), 'workspace', 'check--lint')).toBe(bare);
+        await expect(workspace.hashed(await workspace.graph({ createNodes }), 'workspace', 'check--lint')).resolves.toBe(bare);
     });
 });
 
@@ -83,7 +83,8 @@ describe('engine project', () => {
         const graph = await workspace.write(HOSTED).graph({ createNodes });
         const context = workspace.context(graph, 'docker', 'install--docker');
 
-        const { code } = await (await runCommands({ ...readTargetOptions({ project: 'docker', target: 'install--docker' }, context), args: ['--verbose'] }, context)).getResults();
+        const commands = await runCommands({ ...readTargetOptions({ project: 'docker', target: 'install--docker' }, context), args: ['--verbose'] }, context);
+        const { code } = await commands.getResults();
 
         const carrying = readFileSync(join(home, 'commands'), 'utf-8')
             .trimEnd()
@@ -178,7 +179,7 @@ describe('engine edges', () => {
         const served = await workspace.hashed(await workspace.graph({ createNodes }), 'suite', 'test--vitest');
         homed(join(workspace.root, '.cache/colima'), join(workspace.root, '.cache'));
 
-        expect(await workspace.hashed(await workspace.graph({ createNodes }), 'suite', 'test--vitest')).toBe(served);
+        await expect(workspace.hashed(await workspace.graph({ createNodes }), 'suite', 'test--vitest')).resolves.toBe(served);
     });
 });
 

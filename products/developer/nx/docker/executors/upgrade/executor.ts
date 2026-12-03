@@ -40,10 +40,22 @@ const execute = executor(Upgrade, function* ({ dryRun }, context, { data: { root
     const [fs, dry] = yield* Effect.all([FileSystem.FileSystem, dried(dryRun)]);
     const file = join(root, 'package.json');
     const text = yield* fs.readFileString(join(context.root, file));
-    const images = (yield* Schema.decodeEffect(Imaged)(text)).nx.metadata.docker.images;
-    const pins = Array.filterMap(Record.toEntries(images), Filter.fromPredicateOption(([name, reference]) => Option.map(parsed(reference), (pin) => ({ name, ...pin }))));
+    const {
+        nx: {
+            metadata: {
+                docker: { images },
+            },
+        },
+    } = yield* Schema.decodeEffect(Imaged)(text);
+    const pins = Array.filterMap(
+        Record.toEntries(images),
+        Filter.fromPredicateOption(([name, reference]) => Option.map(parsed(reference), (pin) => ({ name, ...pin }))),
+    );
     const [listed, failures] = yield* Effect.partition(pins, (pin) => Effect.map(spawned(['regctl', 'tag', 'ls', pin.repository], { cwd: context.root }), (stdout) => ({ ...pin, tags: String.split(String.trim(stdout), '\n') })), { concurrency: 'unbounded' });
-    const moves = Array.filterMap(listed, Filter.fromPredicateOption(({ name, repository, current, tags }) => Option.map(newest(current, tags), (to) => ({ name, from: `${repository}:${current.tag}`, to: `${repository}:${to.tag}` }))));
+    const moves = Array.filterMap(
+        listed,
+        Filter.fromPredicateOption(({ name, repository, current, tags }) => Option.map(newest(current, tags), (to) => ({ name, from: `${repository}:${current.tag}`, to: `${repository}:${to.tag}` }))),
+    );
     yield* Effect.forEach(moves, ({ name, from, to }) => Effect.logInfo(`${name} ${from} -> ${to} in ${file}`), { discard: true });
     yield* Effect.forEach(failures, (failure) => Effect.logError(failure), { discard: true });
     const edits = moves.flatMap(({ name, to }) => modify(text, [...IMAGES, name], to, {}));

@@ -35,10 +35,18 @@ const Stamp = Schema.fromJsonString(Schema.Struct({ sources: Schema.Array(Schema
 
 const current = Effect.fnUntraced(function* (workspaceRoot: string, binary: string) {
     const stamp = `${binary}.hash`;
-    const named = yield* Option.match(yield* FileSystem.FileSystem.use((fs) => fs.readFileString(stamp)).pipe(Effect.flatMap(Schema.decodeEffect(Stamp)), Effect.asSome, Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone), Effect.catchTag('SchemaError', () => Effect.succeedNone)), {
-        onNone: () => Effect.succeed([relative(workspaceRoot, stamp)]),
-        onSome: (stated) => globbed(workspaceRoot, [...stated.sources]).pipe(Effect.map((found) => Array.union(found, Record.keys(stated.files)).filter((file) => stated.files[file] !== hashFile(join(workspaceRoot, file))))),
-    });
+    const named = yield* Option.match(
+        yield* FileSystem.FileSystem.use((fs) => fs.readFileString(stamp)).pipe(
+            Effect.flatMap(Schema.decodeEffect(Stamp)),
+            Effect.asSome,
+            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+            Effect.catchTag('SchemaError', () => Effect.succeedNone),
+        ),
+        {
+            onNone: () => Effect.succeed([relative(workspaceRoot, stamp)]),
+            onSome: (stated) => globbed(workspaceRoot, [...stated.sources]).pipe(Effect.map((found) => Array.union(found, Record.keys(stated.files)).filter((file) => stated.files[file] !== hashFile(join(workspaceRoot, file))))),
+        },
+    );
     return yield* Effect.when(new Cause.UnknownError(named, `the ${CORE} core predates ${named.join(', ')}, ${BUILDER} rebuilds it`), Effect.succeed(Array.isReadonlyArrayNonEmpty(named)));
 });
 
@@ -62,8 +70,8 @@ const assemble = Effect.fnUntraced(function* (
                 Schema.decodeEffect(Described)(read.manifest),
                 Schema.decodeEffect(Declared)(read.declared),
                 fs.readFileString(join(workspaceRoot, root, PACKAGED)).pipe(
+                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('{}')),
                     Effect.flatMap(Schema.decodeEffect(Shipped)),
-                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({ files: [] })),
                 ),
             ],
             { concurrency: 'unbounded' },
@@ -75,7 +83,15 @@ const assemble = Effect.fnUntraced(function* (
         const [plists, entitled] = yield* Effect.all([held(() => INFO), held((module) => `${module}${ENTITLEMENTS}`)], { concurrency: 'unbounded' });
         return { file, root, manifest, declared, bins: read.bins, shipped, plists, entitled } satisfies Package;
     });
-    const [packages, failed] = yield* Effect.partition([...printed], ([file, read]) => Effect.mapError(Effect.flatMap(Effect.fromResult(read), (held) => decoded(file, held)), (error): [string, Error] => [file, error]), { concurrency: 'unbounded' });
+    const [packages, failed] = yield* Effect.partition(
+        [...printed],
+        ([file, read]) =>
+            Effect.mapError(
+                Effect.flatMap(Effect.fromResult(read), (held) => decoded(file, held)),
+                (error): [string, Error] => [file, error],
+            ),
+        { concurrency: 'unbounded' },
+    );
     const [absent, unreadable] = Array.partition(failed, (failure) => (Cause.isNoSuchElementError(failure[1]) ? Result.succeed(failure) : Result.fail(failure)));
     const described = new Map(packages.map((swiftPackage) => [resolve(workspaceRoot, swiftPackage.root), swiftPackage] as const));
     const local = (at: string) => Option.fromUndefinedOr(described.get(resolve(workspaceRoot, at)));
@@ -87,7 +103,10 @@ const assemble = Effect.fnUntraced(function* (
         return Predicate.isTupleOf(owners, 1) ? owners[0].path : at;
     };
     const unread = [
-        ...Record.collect(Array.groupBy(absent, ([, error]) => error.message), (reason, group) => `No project is inferred from ${group.map(([file]) => file).join(', ')}: ${reason}`),
+        ...Record.collect(
+            Array.groupBy(absent, ([, error]) => error.message),
+            (reason, group) => `No project is inferred from ${group.map(([file]) => file).join(', ')}: ${reason}`,
+        ),
         ...reasons.map((reason) => `No Xcode target is inferred from ${containers.join(', ')}: ${reason}`),
     ];
     const broken: readonly [string, Error][] = [
@@ -116,7 +135,20 @@ const assemble = Effect.fnUntraced(function* (
     const xcode = new Map(
         analyzed.containers.map(
             (container) =>
-                [container, xcodeParts(options, marker(container.path), container, titled(container), Array.dedupe([...container.inputs.flatMap(templated), ...configured, ...linkedSources(container)]), built(container.path), located(container), packaged, relative(workspaceRoot, workspaceDataDirectoryForWorkspace(workspaceRoot)))] as const,
+                [
+                    container,
+                    xcodeParts(
+                        options,
+                        marker(container.path),
+                        container,
+                        titled(container),
+                        Array.dedupe([...container.inputs.flatMap(templated), ...configured, ...linkedSources(container)]),
+                        built(container.path),
+                        located(container),
+                        packaged,
+                        relative(workspaceRoot, workspaceDataDirectoryForWorkspace(workspaceRoot)),
+                    ),
+                ] as const,
         ),
     );
     const covered = new Map([...owning].flatMap(([swiftPackage, container]) => Array.fromNullishOr(xcode.get(container)).map((part) => [swiftPackage, part] as const)));
@@ -205,7 +237,11 @@ const createNodes: CreateNodes = [
                 keep: ({ report }) => Record.isEmptyRecord(report.failures),
             }),
         ]);
-        const probed = yield* Effect.cached(Effect.filterOrFail(Effect.option(spawned(['swift', '-print-target-info'], { cwd: workspaceRoot })), Option.isSome, () => new Cause.NoSuchElementError('swift is absent on this host')));
+        const probed = yield* spawned(['swift', '-print-target-info'], { cwd: workspaceRoot }).pipe(
+            Effect.option,
+            Effect.filterOrFail(Option.isSome, () => new Cause.NoSuchElementError('swift is absent on this host')),
+            Effect.cached,
+        );
         const read = (file: string) => {
             const root = dirname(file);
             const shown = (...argv: readonly string[]) => Effect.map(swift(workspaceRoot, root)('build', ...argv, '--show-bin-path'), (at) => relative(workspaceRoot, at.trim()));

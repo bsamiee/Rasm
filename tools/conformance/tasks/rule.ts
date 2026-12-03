@@ -100,19 +100,27 @@ export default createConformanceRule({
                         .filter((outer) => outer.owner !== inner.owner)
                         .map((outer) => ({ sourceProject: outer.project, message: `${outer.label} writes ${outer.base}, which holds ${inner.base} of ${inner.label}` })),
                 ),
-                ...Record.collect(Array.groupBy(bases.filter(({ owner }) => !removed.has(owner)), Struct.get('owner')), (owner, [{ project }]) => ({
-                    sourceProject: project,
-                    message: `${owner} is cached and declares outputs no ${EXECUTORS.clean} target of ${project} names in its targets, so no clean run removes them, name it in one`,
-                })),
-                ...inspected.flatMap(({ task, files }) =>
-                    pipe(
-                        getExecutorNameForTask(task, projectGraph),
-                        parseExecutor,
-                        ([provider]) => Option.fromUndefinedOr(packages.get(provider)),
-                        Option.filter(({ name }) => !files.some((file) => owners.get(file) === name)),
-                        Option.toArray,
-                    ).map(({ name }) => ({ sourceProject: task.target.project, message: `${task.id} runs an executor of ${name} and hashes no file of ${name}, so its cached result outlives every change to that executor, name ${name} in the projects of one of its inputs` })),
+                ...Record.collect(
+                    Array.groupBy(
+                        bases.filter(({ owner }) => !removed.has(owner)),
+                        Struct.get('owner'),
+                    ),
+                    (owner, [{ project }]) => ({
+                        sourceProject: project,
+                        message: `${owner} is cached and declares outputs no ${EXECUTORS.clean} target of ${project} names in its targets, so no clean run removes them, name it in one`,
+                    }),
                 ),
+                ...inspected
+                    .map(({ task, files }) => ({ task, reached: new Set(files.map((file) => owners.get(file))) }))
+                    .flatMap(({ task, reached }) =>
+                        pipe(
+                            getExecutorNameForTask(task, projectGraph),
+                            parseExecutor,
+                            ([provider]) => Option.fromUndefinedOr(packages.get(provider)),
+                            Option.filter(({ name }) => !reached.has(name)),
+                            Option.toArray,
+                        ).map(({ name }) => ({ sourceProject: task.target.project, message: `${task.id} runs an executor of ${name} and hashes no file of ${name}, so its cached result outlives every change to that executor, name ${name} in the projects of one of its inputs` })),
+                    ),
                 ...texts.filter(({ text }) => machine.test(text)).map(({ project, at, text }) => ({ sourceProject: project, message: `${at} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
                 ...bases.filter(({ base }) => outside(base)).map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base} outside the workspace, which no other runner holds, write it under an ignored folder inside` })),
                 ...cached.flatMap(({ node, target, id }) =>

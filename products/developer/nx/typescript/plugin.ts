@@ -25,11 +25,11 @@ const OXLINT = { files: '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}', configs: ['.oxli
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Plugins = Schema.NullOr(Schema.Array(Schema.Union([Schema.String, Schema.Struct({ specifier: Schema.String })])));
+const Plugins = Schema.Union([Schema.String, Schema.Struct({ specifier: Schema.String })]).pipe(Schema.Array, Schema.NullOr);
 const Oxlintrc = Schema.Struct({
-    extends: Schema.optionalKey(Schema.Array(Schema.Union([Schema.String, Schema.suspend((): Schema.Codec<Oxlintrc> => Oxlintrc)]))),
+    extends: Schema.Union([Schema.String, Schema.suspend((): Schema.Codec<Oxlintrc> => Oxlintrc)]).pipe(Schema.Array, Schema.optionalKey),
     jsPlugins: Schema.optionalKey(Plugins),
-    overrides: Schema.optionalKey(Schema.Array(Schema.Struct({ jsPlugins: Schema.optionalKey(Plugins) }))),
+    overrides: Schema.Struct({ jsPlugins: Schema.optionalKey(Plugins) }).pipe(Schema.Array, Schema.optionalKey),
 });
 
 const Options = Schema.Struct({
@@ -50,17 +50,20 @@ const looked = <A, E>(table: ReadonlyMap<string, Result.Result<A, E>>, at: strin
 
 const oxlinted = Effect.fnUntraced(function* (workspaceRoot: string, roots: readonly string[]) {
     const nested = roots.filter((root) => root !== '.');
-    const [configs, unowned] = yield* Effect.all([
-        globbed(
-            workspaceRoot,
-            OXLINT.configs.map((name) => posix.join('**', name)),
-        ),
-        globbed(
-            workspaceRoot,
-            [OXLINT.files],
-            nested.map((root) => posix.join(root, '**')),
-        ),
-    ], { concurrency: 'unbounded' });
+    const [configs, unowned] = yield* Effect.all(
+        [
+            globbed(
+                workspaceRoot,
+                OXLINT.configs.map((name) => posix.join('**', name)),
+            ),
+            globbed(
+                workspaceRoot,
+                [OXLINT.files],
+                nested.map((root) => posix.join(root, '**')),
+            ),
+        ],
+        { concurrency: 'unbounded' },
+    );
     const parsed = (config: string) => {
         const at = join(workspaceRoot, config);
         const unparsed = (cause: unknown) => new Cause.UnknownError(cause, `${config} does not parse as an oxlint configuration`);
@@ -72,10 +75,13 @@ const oxlinted = Effect.fnUntraced(function* (workspaceRoot: string, roots: read
               );
         return Effect.map(Effect.flatMap(exported, Schema.decodeUnknownEffect(Oxlintrc)), (read) => {
             const held = flattened(read);
-            const [local, named] = Array.partition(held.flatMap(({ jsPlugins, overrides = [] }) => [jsPlugins, ...overrides.map(Struct.get('jsPlugins'))]).flatMap((plugins) => plugins ?? []), (plugin) => {
-                const specifier = Predicate.isString(plugin) ? plugin : plugin.specifier;
-                return isRelativePath(specifier) ? Result.succeed(posix.join(posix.dirname(config), specifier)) : Result.fail(npa(specifier).name ?? specifier);
-            });
+            const [local, named] = Array.partition(
+                held.flatMap(({ jsPlugins, overrides = [] }) => [jsPlugins, ...overrides.map(Struct.get('jsPlugins'))]).flatMap((plugins) => plugins ?? []),
+                (plugin) => {
+                    const specifier = Predicate.isString(plugin) ? plugin : plugin.specifier;
+                    return isRelativePath(specifier) ? Result.succeed(posix.join(posix.dirname(config), specifier)) : Result.fail(npa(specifier).name ?? specifier);
+                },
+            );
             return { files: [config, ...local], named, bases: held.flatMap(({ extends: bases = [] }) => bases.filter(Predicate.isString)).map((base) => posix.join(posix.dirname(config), base)) };
         });
     };
@@ -113,7 +119,7 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
     const manifests = new Map(yield* Effect.forEach(Array.dedupe(nested.map(dirname)), (root) => loaded(workspaceRoot, root), { concurrency: 'unbounded' }));
     const programs = yield* programmed(workspaceRoot, settings.compiler, settings, held, nested);
     const linters = Array.filterMap([...programs], ([config, program]) => (Result.isSuccess(program) && Array.isReadonlyArrayNonEmpty(program.success.commands) ? Result.succeed(dirname(config)) : Result.failVoid));
-    const oxlint = yield* Effect.when(oxlinted(workspaceRoot, linters), Effect.succeed(Option.isSome(installed('oxlint', base))));
+    const oxlint = yield* Effect.when(oxlinted(workspaceRoot, linters), installed('oxlint', base).pipe(Option.isSome, Effect.succeed));
     const standalone = yield* Effect.findFirst(listed.has(MANIFEST) ? ['src', 'lib'] : [], (at) => FileSystem.FileSystem.use((fs) => fs.exists(join(workspaceRoot, at))));
     const lints = yield* linted(workspaceRoot, settings.compiler, anchor.exec, Option.isSome(installed('eslint', base)) ? [...[...held].map((root) => ({ root, scope: root })), ...Option.toArray(Option.map(standalone, (scope) => ({ root: '.', scope })))] : [], settings);
     const chained = (root: string) => Array.fromOption(Option.flatMap(Option.fromUndefinedOr(programs.get(posix.join(root, CONFIG))), Option.getSuccess)).flatMap(({ chain }) => Array.cartesianWith(['{workspaceRoot}'], chain.filter(Predicate.not(child(root))), posix.join));
@@ -129,7 +135,7 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
             Match.when({ file: MANIFEST }, () => Effect.asSome(workspace(anchor, manager, settings, settings, described))),
             Match.when({ name: PROJECT }, () => Effect.succeedNone),
             Match.when({ name: CONFIG }, () => Effect.map(looked(programs, file), compiled(root, described.stated, [settings.compiler, ...settings.patches], synced, anchor, lint))),
-            Match.when({ name: CLOUDFLARE }, () => Effect.when(worker(anchor, described.stated, file, configured.recall), Effect.succeed(Option.isSome(installed('cf', join(workspaceRoot, file)))))),
+            Match.when({ name: CLOUDFLARE }, () => Effect.when(worker(anchor, described.stated, file, configured.recall), installed('cf', join(workspaceRoot, file)).pipe(Option.isSome, Effect.succeed))),
             Match.orElse(() => Effect.succeed(packaged(described, root))),
         );
         return { projects: Record.getSomes({ [root]: merged.combine(linting, branch) }) };

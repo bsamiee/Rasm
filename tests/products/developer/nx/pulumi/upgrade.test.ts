@@ -39,9 +39,9 @@ const program = (pulumi: string) => `{\n  "name": "infra", "bin": "./stacks.mjs"
 const it = workspaced
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('upgraded', ({ workspace }) => async (pulumi: string, served: Readonly<Record<string, Response>>, options: typeof Upgrade.Type = {}) => {
-        vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+        vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
             const { url } = new Request(input, init);
-            return served[url]?.clone() ?? Response.json({ message: 'Not Found' }, { status: 404 });
+            return Promise.resolve(served[url]?.clone() ?? Response.json({ message: 'Not Found' }, { status: 404 }));
         });
         const graph = await workspace.write({ ...WORKSPACE, 'packages/infra/package.json': program(pulumi) }).graph({ createNodes });
         const { success } = await execute({ ...(await targetOptions(Upgrade, graph, 'infra', 'upgrade--pulumi')), ...options }, workspace.context(graph, 'infra', 'upgrade--pulumi'));

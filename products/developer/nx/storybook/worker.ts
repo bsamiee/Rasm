@@ -10,6 +10,7 @@ import type { Loaded } from '#/config';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Task = Schema.Tuple([Schema.String, Schema.String]);
+type Task = typeof Task.Encoded;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,7 +28,7 @@ const read = Effect.gen(function* () {
         staticPaths: Array.getSomes(mapped),
         staticFound: mapped.every(Option.isSome),
         loaded,
-    } satisfies typeof Loaded.Encoded;
+    } satisfies Loaded;
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

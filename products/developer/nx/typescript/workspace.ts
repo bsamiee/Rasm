@@ -42,7 +42,7 @@ const Scanned = Schema.fromJsonString(Schema.Struct({ pattern: Schema.NullOr(Sch
 
 const loaded = (workspaceRoot: string, root: string) =>
     manifested(workspaceRoot, root).pipe(
-        Effect.flatMap(({ stated, manifest }) => Effect.map(Schema.decodeUnknownEffect(Manifest)(manifest), (decoded) => ({ manifest: decoded, stated }))),
+        Effect.flatMap(({ stated, manifest }) => Effect.map(Schema.decodeEffect(Manifest)(manifest), (decoded) => ({ manifest: decoded, stated }))),
         Effect.result,
         Effect.map((result) => [root, result] as const),
     );

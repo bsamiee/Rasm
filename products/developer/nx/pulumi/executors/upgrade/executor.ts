@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { Dry, newest } from '@rasm/nx/release';
 import { dried, executor } from '@rasm/nx/runtime';
-import { Array, DateTime, Effect, FileSystem, Option, Predicate, Record, Result, Schema, SemVer, Stream } from 'effect';
+import { Array, DateTime, Effect, FileSystem, flow, Option, Predicate, Record, Result, Schema, SemVer, Stream } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
 import { ASSETS, Manifest, RELEASE, TABLE } from '#/plugin';
@@ -32,10 +32,8 @@ const versioned = (path: readonly (string | number)[]) => (to: { readonly versio
 
 const located = (url: string) => Option.flatMap(Option.fromNullishOr(RELEASE.exec(url)?.groups), ({ repository = '', tag = '', asset = '' }) => Option.map(Result.getSuccess(SemVer.parse(tag.replace(/^v/u, ''))), (current) => ({ repository, current, asset })));
 
-const relocated =
-    (path: readonly string[], current: SemVer.SemVer, asset: string) =>
-    (to: { readonly version: SemVer.SemVer; readonly assets: ReturnType<typeof digests> }) =>
-        Option.map(Record.get(to.assets, asset.replaceAll(SemVer.format(current), SemVer.format(to.version))), ({ url, digest }) => [[[...path, 'url'], url] as const, [[...path, 'digest'], digest] as const]);
+const relocated = (path: readonly string[], current: SemVer.SemVer, asset: string) => (to: { readonly version: SemVer.SemVer; readonly assets: ReturnType<typeof digests> }) =>
+    Option.map(Record.get(to.assets, asset.replaceAll(SemVer.format(current), SemVer.format(to.version))), ({ url, digest }) => [[[...path, 'url'], url] as const, [[...path, 'digest'], digest] as const]);
 
 const released = (repository: string) =>
     Stream.paginate(new URL(`${repository}/releases?per_page=100`, REPOSITORIES), (page) =>
@@ -80,16 +78,18 @@ const execute = executor(Upgrade, function* ({ dryRun }, context, { data: { root
                 Array.fromOption,
             ),
         ]).flat(),
-        ...Record.collect(nx?.metadata?.pulumi?.assets ?? {}, (name, { url }) => Option.map(located(url), ({ repository, current, asset }) => ({ name, subject: `github.com/${repository}`, current, writes: relocated([...assets, name], current, asset), listed: released(repository) }))).flatMap(
-            Array.fromOption,
-        ),
+        ...Record.collect(nx?.metadata?.pulumi?.assets ?? {}, (name, { url }) => Option.map(located(url), ({ repository, current, asset }) => ({ name, subject: `github.com/${repository}`, current, writes: relocated([...assets, name], current, asset), listed: released(repository) }))).flatMap(Array.fromOption),
     ];
-    const [found, failures] = yield* Effect.partition(Record.values(Array.groupBy(pins, ({ subject }) => subject)), (held) => Effect.map(Array.headNonEmpty(held).listed, (listed) => Array.getSomes(held.map((pin) => Option.map(newest(pin.current, listed.filter((entry) => Option.isSome(pin.writes(entry)))), (to) => ({ ...pin, to }))))), { concurrency: 'unbounded' }).pipe(Effect.provide(FetchHttpClient.layer));
-    const moves = found.flat();
+    const [listings, failures] = yield* Effect.partition(Record.toEntries(Record.fromIterableWith(pins, ({ subject, listed }) => [subject, listed])), ([subject, listed]) => Effect.map(listed, (releases) => [subject, releases] as const), { concurrency: 'unbounded' }).pipe(Effect.provide(FetchHttpClient.layer));
+    const releases = new Map(listings);
+    const moves = Array.getSomes(pins.map((pin) => Option.map(newest(pin.current, (releases.get(pin.subject) ?? []).filter(flow(pin.writes, Option.isSome))), (to) => ({ ...pin, to }))));
     yield* Effect.forEach(moves, ({ name, subject, current, to }) => Effect.logInfo(`${name} ${subject} ${SemVer.format(current)} -> ${SemVer.format(to.version)} (${to.origin}) in ${file}`), { discard: true });
     yield* Effect.forEach(failures, (failure) => Effect.logError(failure), { discard: true });
     const edits = moves.flatMap(({ writes, to }) => Option.getOrElse(writes(to), Array.empty));
-    const rewritten = applyEdits(text, edits.flatMap(([path, value]) => modify(text, [...path], value, {})));
+    const rewritten = applyEdits(
+        text,
+        edits.flatMap(([path, value]) => modify(text, [...path], value, {})),
+    );
     yield* Effect.when(fs.writeFileString(join(context.root, file), rewritten), Effect.succeed(Array.isReadonlyArrayNonEmpty(edits) && !dry));
     return { success: failures.length === 0 };
 });

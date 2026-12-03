@@ -57,7 +57,7 @@ class DotnetVersionActions extends versionActions({
         return run(
             Effect.map(listed, ({ searchResult }) => {
                 const versions = Array.getSuccesses(searchResult.flatMap(({ packages }) => packages.map(({ version }) => SemVer.parse(version))));
-                const highest = Option.map(Option.liftPredicate(versions, Array.isReadonlyArrayNonEmpty), Array.max(SemVer.Order));
+                const highest = Option.map(Option.liftPredicate(versions, Array.isArrayNonEmpty), Array.max(SemVer.Order));
                 return Option.getOrNull(Option.map(highest, (version) => ({ currentVersion: SemVer.format(version), logText: `dotnet ${search.join(' ')}` })));
             }),
         );

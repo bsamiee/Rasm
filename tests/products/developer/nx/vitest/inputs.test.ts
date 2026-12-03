@@ -25,7 +25,7 @@ const targets = (graph: ProjectGraph) => Object.fromEntries(Object.values(graph.
 
 const external = (graph: ProjectGraph): ProjectGraph => ({ ...graph, externalNodes: Object.fromEntries(['vitest', 'vite'].map((name) => [`npm:${name}`, { type: 'npm' as const, name: `npm:${name}`, data: { packageName: name, version: '5.0.0', hash: `${name}@5.0.0` } }])) });
 
-const hashed = async (workspace: Workspace, graph: ProjectGraph, project: string) => (await workspace.planned(external(graph), project, 'test--vitest')).files;
+const hashed = (workspace: Workspace, graph: ProjectGraph, project: string) => workspace.planned(external(graph), project, 'test--vitest').then(({ files }) => files);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

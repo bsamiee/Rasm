@@ -12,7 +12,7 @@ const ROOT = { 'package.json': '{"name":"root","type":"module","workspaces":["li
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashed = async (workspace: Workspace, graph: ProjectGraph, target: string, tool: string) => (await workspace.planned({ ...graph, externalNodes: { [`npm:${tool}`]: { type: 'npm', name: `npm:${tool}`, data: { packageName: tool, version: '6.0.0' } } } }, 'root', target)).files.toSorted();
+const hashed = (workspace: Workspace, graph: ProjectGraph, target: string, tool: string) => workspace.planned({ ...graph, externalNodes: { [`npm:${tool}`]: { type: 'npm', name: `npm:${tool}`, data: { packageName: tool, version: '6.0.0' } } } }, 'root', target).then(({ files }) => files.toSorted());
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

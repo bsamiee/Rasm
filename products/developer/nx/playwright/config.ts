@@ -26,6 +26,7 @@ const Loaded = Schema.Struct({
     commands: Schema.Array(Schema.String),
     suites: Schema.Array(Schema.Struct({ name: Schema.String, outputDir: Schema.String, testDir: Schema.String, default: Schema.Boolean, closure: Schema.Array(Schema.String), found: Schema.Boolean })),
 });
+type Loaded = typeof Loaded.Encoded;
 const Target = Schema.Struct({ project: Schema.String, target: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -33,7 +34,7 @@ const Target = Schema.Struct({ project: Schema.String, target: Schema.String });
 const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, routed: boolean) {
     const local = (at: string) => normalizePath(relative(workspaceRoot, at));
     const { edges, environment, scripts, routes, reported, commands, suites } = yield* request(
-        Effect.sync(() => new Worker(WORKER, { workerData: [join(workspaceRoot, file), routed] satisfies typeof Task.Encoded })),
+        Effect.sync(() => new Worker(WORKER, { workerData: [join(workspaceRoot, file), routed] satisfies Task })),
         Loaded,
         NxError.of({ _tag: 'Unloaded', tool: 'playwright' }, file),
     );

@@ -17,6 +17,7 @@ const Loaded = Schema.Struct({
     staticFound: Schema.Boolean,
     loaded: Schema.Array(Schema.Tuple([Schema.String, Schema.String, Schema.String])),
 });
+type Loaded = typeof Loaded.Encoded;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -28,7 +29,7 @@ const braced = (glob: string): string => {
 const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
     const main = join(workspaceRoot, file);
     const { named, stories, staticPaths, staticFound, loaded } = yield* request(
-        Effect.sync(() => new Worker(new URL(import.meta.resolve('#/worker')), { workerData: [main, workspaceRoot] satisfies typeof Task.Encoded })),
+        Effect.sync(() => new Worker(new URL(import.meta.resolve('#/worker')), { workerData: [main, workspaceRoot] satisfies Task })),
         Loaded,
         NxError.of({ _tag: 'Unloaded', tool: storybook.name }, file),
     );
@@ -39,10 +40,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
         packages: Array.dedupe([...framed, ...reached]),
         linked,
         installed: Array.dedupe([...tools, ...installed]),
-        globs: Array.dedupe([
-            ...stories.map(({ directory, files }) => posix.join(directory, braced(files))).filter(inside('.')),
-            ...staticPaths.map(normalizePath).filter(within).map(escapeGlob),
-        ]),
+        globs: Array.dedupe([...stories.map(({ directory, files }) => posix.join(directory, braced(files))).filter(inside('.')), ...staticPaths.map(normalizePath).filter(within).map(escapeGlob)]),
         staticFound,
         sources: Array.dedupe(Array.getSomes(loaded.map(([url]) => local(url)))).filter(within),
     };

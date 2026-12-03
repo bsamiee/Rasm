@@ -20,7 +20,7 @@ const Options = Schema.Struct({ workspace: Schema.String, registry: Schema.optio
 const read = Effect.fnUntraced(function* (tree: Tree, file: string) {
     const text = yield* texted(tree, file);
     const raw = yield* toml(text, file);
-    return { file, text, raw, manifest: yield* Schema.decodeUnknownEffect(Manifest)(raw) };
+    return { file, text, raw, manifest: yield* Schema.decodeEffect(Manifest)(raw) };
 });
 
 const versioned = Effect.fnUntraced(function* (tree: Tree, manifest: string, shared: string) {

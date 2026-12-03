@@ -91,7 +91,7 @@ const graphed = Effect.fnUntraced(function* <T>(root: string, { createNodes, cre
     resetWorkspaceContext();
     const bound: NxPlugin = {
         name: 'plugin-under-test',
-        ...(createNodes === undefined ? {} : { createNodes: [createNodes[0], (files, _, context) => createNodes[1](files, options, context)] }),
+        ...(createNodes === undefined ? {} : { createNodes: [createNodes[0], (matched, _, context) => createNodes[1](matched, options, context)] }),
         ...(createDependencies === undefined ? {} : { createDependencies: (_, context) => createDependencies(options, context) }),
     };
     const loaded = new LoadedNxPlugin(bound, { plugin: bound.name });
@@ -119,27 +119,27 @@ const tasked = (tasks: TaskGraph, project: string, target: string) =>
 const outputs = (graph: ProjectGraph, project: string, target: string, configuration?: string, overrides: Record.ReadonlyRecord<string, unknown> = {}) => tasked(taskGraph(graph, [project], [target], configuration, overrides), project, target).outputs;
 
 const targetOptions = <A>(schema: Schema.Decoder<A>, graph: ProjectGraph, project: string, target: string, configuration?: string) =>
-    Schema.decodeUnknownPromise(schema)(readTargetOptions({ project, target, ...(configuration === undefined ? {} : { configuration }) }, { root: workspaceRoot, cwd: workspaceRoot, isVerbose: false, projectGraph: graph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(graph), nxJsonConfiguration: readNxJson(workspaceRoot) }));
+    Schema.decodeUnknownPromise(schema)(
+        readTargetOptions({ project, target, ...(configuration === undefined ? {} : { configuration }) }, { root: workspaceRoot, cwd: workspaceRoot, isVerbose: false, projectGraph: graph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(graph), nxJsonConfiguration: readNxJson(workspaceRoot) }),
+    );
 
 const batchInputs = <A>(schema: Schema.Decoder<A>, graph: ProjectGraph, tasks: TaskGraph) => Effect.runPromise(Effect.all(Record.map(tasks.tasks, ({ target }) => Effect.promise(() => targetOptions(schema, graph, target.project, target.target, target.configuration)))));
 
-const versionActions = async <A extends VersionActions>(Actions: new (...args: ConstructorParameters<typeof VersionActions>) => A, tree: Tree, graph: ProjectGraph, project: string, release: NxJsonConfiguration['release'] = { projects: [project], projectsRelationship: 'independent' }) => {
-    const { error, nxReleaseConfig } = await createNxReleaseConfig(graph, {}, release);
-    const [node, [name, { docker: _docker, ...group }]] = Option.getOrThrowWith(
-        Option.all([Record.get(graph.nodes, project), Record.findFirst(nxReleaseConfig?.groups ?? {}, ({ projects }) => projects.includes(project))]),
-        () => new Cause.UnknownError(error, `${project} is no project of one release group`),
-    );
-    const actions = new Actions({ ...group, name, resolvedVersionPlans: false }, node, { ...group.version, versionActionsOptions: node.data.release?.version?.versionActionsOptions ?? group.version.versionActionsOptions, manifestRootsToUpdate: [], dockerOptions: {} });
-    await actions.init(tree);
-    return actions;
-};
+const versionActions = <A extends VersionActions>(Actions: new (...args: ConstructorParameters<typeof VersionActions>) => A, tree: Tree, graph: ProjectGraph, project: string, release?: NxJsonConfiguration['release']) =>
+    Effect.gen(function* () {
+        const { error, nxReleaseConfig } = yield* Effect.promise(() => createNxReleaseConfig(graph, {}, release ?? { projects: [project], projectsRelationship: 'independent' }));
+        const [node, [name, { docker: _docker, ...group }]] = yield* Effect.fromOption(Option.all([Record.get(graph.nodes, project), Record.findFirst(nxReleaseConfig?.groups ?? {}, ({ projects }) => projects.includes(project))]), () => new Cause.UnknownError(error, `${project} is no project of one release group`));
+        const actions = new Actions({ ...group, name, resolvedVersionPlans: false }, node, { ...group.version, versionActionsOptions: node.data.release?.version?.versionActionsOptions ?? group.version.versionActionsOptions, manifestRootsToUpdate: [], dockerOptions: {} });
+        yield* Effect.promise(() => actions.init(tree));
+        return actions;
+    }).pipe(Effect.runPromise);
 
 const listen = (port = 0, listener?: RequestListener) => {
     const server = createServer(listener).listen(port, '127.0.0.1');
-    const close = async () => {
+    const close = () => {
         const closed = server.listening ? server[Symbol.asyncDispose]() : Promise.resolve();
         server.closeAllConnections();
-        await closed;
+        return closed;
     };
     onTestFinished(close);
     return Effect.promise(() => once(server, 'listening')).pipe(
@@ -246,15 +246,20 @@ class Workspace {
 
     // --- [HASHING]
 
-    async hashed(graph: ProjectGraph, project: string, target: string, configuration?: string, variables: NodeJS.ProcessEnv = env) {
+    hashed(graph: ProjectGraph, project: string, target: string, configuration?: string, variables: NodeJS.ProcessEnv = env) {
         const tasks = taskGraph(graph, [project], [target], configuration);
-        return (await createTaskHasher(graph, readNxJson(this.root)).hashTask(tasked(tasks, project, target), tasks, variables)).value;
+        return Effect.promise(() => createTaskHasher(graph, readNxJson(this.root)).hashTask(tasked(tasks, project, target), tasks, variables)).pipe(
+            Effect.map(({ value }) => value),
+            Effect.runPromise,
+        );
     }
-    async planned(graph: ProjectGraph, project: string, target: string, excluded = false) {
+    planned(graph: ProjectGraph, project: string, target: string, excluded = false) {
         const inspector = new HashPlanInspector(graph, this.root);
-        await inspector.init();
         const { id } = tasked(taskGraph(graph, [project], [target]), project, target);
-        return Option.getOrThrowWith(Record.get(inspector.inspectTaskInputs({ project, target }, {}, {}, excluded), id), () => new Cause.NoSuchElementError(`${id} has no hash plan`));
+        return Effect.promise(() => inspector.init()).pipe(
+            Effect.flatMap(() => Effect.fromOption(Record.get(inspector.inspectTaskInputs({ project, target }, {}, {}, excluded), id), () => new Cause.NoSuchElementError(`${id} has no hash plan`))),
+            Effect.runPromise,
+        );
     }
 
     // --- [EXECUTION]

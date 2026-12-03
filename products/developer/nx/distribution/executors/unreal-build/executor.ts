@@ -88,7 +88,7 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
                 yield* fs.remove(prefix, { recursive: true, force: true });
                 const variables = { [INSTALL.variable]: each.root, [INSTALL.identity]: yield* extended };
                 const nx = (command: Array.NonEmptyReadonlyArray<string>) => spawned([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx.js')), ...command], { cwd: workspaceRoot, env: variables, stdout: 'inherit', stderr: 'inherit' });
-                yield* nx(['run-many', `--targets=${INSTALL.configure}`, ...Array.fromNullishOr(configuration).map((named) => `--configuration=${named}`)]);
+                yield* nx(['run-many', `--targets=${INSTALL.configure}`, ...(configuration === undefined ? [] : [`--configuration=${configuration}`])]);
                 yield* nx(['run', createTaskId(project, target, configuration), `--args=${INSTALL.argument} ${quoteShellArg(prefix)}`]);
                 yield* fs.writeFileString(path.join(prefix, '.gitignore'), '*\n');
             }),
@@ -109,9 +109,8 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
         const exited = yield* Effect.result(tool(path.join(each.binaries, 'UnrealEditor-Cmd'), [each.project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${report}`, `-abslog=${log}`], ['test']));
         const left = Array.difference(yield* crashes, before);
         const evidenced = (failure: unknown) => new Cause.UnknownError(failure, Array.match(left, { onEmpty: () => `${host} logged its ${name} automation run to ${log}`, onNonEmpty: (folders) => `${host} logged its ${name} automation run to ${log} and left crash folders ${folders.join(', ')}` }));
-        const { tests } = yield* Effect.mapError(
-            Effect.flatMap(fs.readFileString(path.join(report, 'index.json')), Schema.decodeEffect(Report)),
-            (unread) => evidenced(Result.match(exited, { onFailure: Function.identity, onSuccess: () => new Cause.UnknownError(unread, `${report} holds no automation test named ${name}`) })),
+        const { tests } = yield* Effect.mapError(Effect.flatMap(fs.readFileString(path.join(report, 'index.json')), Schema.decodeEffect(Report)), (unread) =>
+            evidenced(Result.match(exited, { onFailure: Function.identity, onSuccess: () => new Cause.UnknownError(unread, `${report} holds no automation test named ${name}`) })),
         );
         yield* Array.match(
             tests.filter(({ state }) => state !== 'Success'),

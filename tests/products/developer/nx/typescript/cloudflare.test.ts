@@ -36,7 +36,8 @@ describe('Worker binding type generation', () => {
 
         const { dependencies } = await loadConfig(join(workspace.root, 'apps/edge/cloudflare.config.ts'));
         const reported = [...dependencies].map((at) => relative(workspace.root, at)).filter((at) => !(at.startsWith('..') || at.includes('node_modules')));
-        const hashed = new Set((await workspace.planned({ ...graph, externalNodes: CF }, 'edge', 'typegen--cf')).files);
+        const { files } = await workspace.planned({ ...graph, externalNodes: CF }, 'edge', 'typegen--cf');
+        const hashed = new Set(files);
 
         expect(reported).toContain('shared/dates.ts');
         expect(reported.filter((at) => !hashed.has(at))).toStrictEqual([]);

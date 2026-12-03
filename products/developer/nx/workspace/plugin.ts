@@ -184,17 +184,24 @@ const preTasksExecution: PreTasksExecution = (options, { id, argv, nxJsonConfigu
                 ANNOTATED,
                 HttpClient.HttpClient,
             ]);
-            const { nxArgs } = splitArgsIntoNxArgsAndOverrides(withRunManyOptions(yargs(argv.slice(2))).help(false).parseSync(), 'run-one', { printWarnings: false }, nxJsonConfiguration);
+            const { nxArgs } = splitArgsIntoNxArgsAndOverrides(
+                withRunManyOptions(yargs(argv.slice(2)))
+                    .help(false)
+                    .parseSync(),
+                'run-one',
+                { printWarnings: false },
+                nxJsonConfiguration,
+            );
             const reader = client.pipe(
                 HttpClient.mapRequest(Option.match(token, { onNone: () => Function.identity<HttpClientRequest.HttpClientRequest>, onSome: (held) => HttpClientRequest.bearerToken(held) })),
                 HttpClient.filterStatus((status) => status === 200 || status === 404),
                 HttpClient.transformResponse(Effect.timeout(remoteCacheTimeout)),
             );
-            const url = yield* Effect.fromOption(Option.filter(server, (held) => String.isNonEmpty(held) && Option.isNone(nested) && !nxArgs.skipNxCache && !nxArgs.skipRemoteCache));
+            const url = yield* Effect.fromOption(Option.filter(server, (held) => String.isNonEmpty(held) && Option.isNone(nested) && nxArgs.skipNxCache !== true && nxArgs.skipRemoteCache !== true));
             yield* Effect.catch(reader.get(`${url}/v1/cache/${id}`, { accept: 'application/octet-stream' }), (error) =>
                 Effect.sync(() => {
                     const text = `Remote cache ${url} serves no read, so this run uses the local cache alone: ${Formatter.format(error)}`;
-                    process.env[SERVER] = '';
+                    Object.assign(process.env, { [SERVER]: '' });
                     emitPluginWorkerLog('warn', annotated ? `::warning title=Nx remote cache::${text}` : text);
                 }),
             );

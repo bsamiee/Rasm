@@ -101,9 +101,13 @@ const located = (workspaceRoot: string) => (base: string) => (at: string) => nor
 const decoded =
     <S extends Schema.Decoder<unknown>>(schema: S, subject: string) =>
     (text: string) =>
-        Effect.mapError(Schema.decodeUnknownEffect(schema)(text), (cause) => new Cause.UnknownError(cause, `${subject} holds no JSON in the form ${plugin.name} reads`));
+        Effect.mapError(Schema.decodeEffect(schema)(text), (cause) => new Cause.UnknownError(cause, `${subject} holds no JSON in the form ${plugin.name} reads`));
 
-const loaded = <S extends Schema.Decoder<unknown>>(schema: S, file: string) => Effect.flatMap(FileSystem.FileSystem.use((fs) => fs.readFileString(file)), decoded(schema, file));
+const loaded = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
+    Effect.flatMap(
+        FileSystem.FileSystem.use((fs) => fs.readFileString(file)),
+        decoded(schema, file),
+    );
 
 const included = (workspaceRoot: string, tree: string, file: string): Effect.Effect<readonly { readonly file: string; readonly text: string; readonly presets: typeof Presets.Type }[], Error, FileSystem.FileSystem> =>
     Effect.gen(function* () {
@@ -201,7 +205,11 @@ const configure = Effect.fnUntraced(function* (workspaceRoot: string, tree: stri
 });
 
 const overlaid = Effect.fnUntraced(function* (manifest: string) {
-    const read = <S extends Schema.Decoder<unknown>>(schema: S, file: string) => loaded(schema, join(manifest, file)).pipe(Effect.asSome, Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone));
+    const read = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
+        loaded(schema, join(manifest, file)).pipe(
+            Effect.asSome,
+            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+        );
     const [embedded, separate] = yield* Effect.all([read(Manifest, REGISTRY.manifest), read(Settings, REGISTRY.configuration)], { concurrency: 'unbounded' });
     return [...Option.toArray(Option.flatMapNullishOr(embedded, (stated) => stated['vcpkg-configuration']?.['overlay-ports'])), ...Option.toArray(Option.flatMapNullishOr(separate, Struct.get('overlay-ports')))].flat().map((at) => resolve(manifest, at));
 });
@@ -243,10 +251,7 @@ const ported = Effect.fnUntraced(function* ({ manifest, installed, triplet, over
     const owned = yield* Array.match(found, {
         onEmpty: () => Effect.succeed(Record.empty<string, { readonly owns: readonly string[] }>()),
         onNonEmpty: (ports) =>
-            spawned(['vcpkg', 'x-package-info', '--x-installed', '--x-json', '--x-wait-for-lock', `--x-install-root=${installed}`, ...ports.map(({ name }) => `${name}:${triplet}`)], { cwd }).pipe(
-                Effect.flatMap(decoded(Owned, `vcpkg x-package-info --x-install-root=${installed}`)),
-                Effect.map(Struct.get('results')),
-            ),
+            spawned(['vcpkg', 'x-package-info', '--x-installed', '--x-json', '--x-wait-for-lock', `--x-install-root=${installed}`, ...ports.map(({ name }) => `${name}:${triplet}`)], { cwd }).pipe(Effect.flatMap(decoded(Owned, `vcpkg x-package-info --x-install-root=${installed}`)), Effect.map(Struct.get('results'))),
     });
     return {
         installed,
@@ -278,15 +283,9 @@ const modeled = Effect.fnUntraced(function* (reply: string, kinds: typeof Kinds.
 });
 
 const replied = Effect.fnUntraced(function* ({ folder, reply, kinds }: { readonly folder: string; readonly reply: string; readonly kinds: typeof Kinds.Type }, cwd: string) {
-    const [model, files, { variable, tidy }, tests] = yield* Effect.all(
-        [
-            modeled(reply, kinds),
-            loaded(Inputs, join(reply, kinds['cmakeFiles-v1'].jsonFile)),
-            cached(reply, kinds),
-            Effect.flatMap(spawned(['ctest', '--test-dir', folder, '--show-only=json-v1'], { cwd }), decoded(Tests, `ctest --test-dir ${folder}`)),
-        ],
-        { concurrency: 'unbounded' },
-    );
+    const [model, files, { variable, tidy }, tests] = yield* Effect.all([modeled(reply, kinds), loaded(Inputs, join(reply, kinds['cmakeFiles-v1'].jsonFile)), cached(reply, kinds), Effect.flatMap(spawned(['ctest', '--test-dir', folder, '--show-only=json-v1'], { cwd }), decoded(Tests, `ctest --test-dir ${folder}`))], {
+        concurrency: 'unbounded',
+    });
     const tested = Array.dedupe(Array.getSomes(tests.tests.map(({ backtrace }) => traced(tests.backtraceGraph)(backtrace))).map(dirname));
     const manifest = variable('VCPKG_MANIFEST_DIR');
     const vcpkg = yield* Effect.transposeOption(Option.map(Option.all({ manifest, installed: variable('VCPKG_INSTALLED_DIR'), triplet: variable('VCPKG_TARGET_TRIPLET') }), (stated) => ported({ ...stated, overlays: Option.getOrElse(variable(OVERLAYS), () => '') }, cwd)));
@@ -431,11 +430,7 @@ const configured = Effect.fnUntraced(function* (workspaceRoot: string, plan: { r
     const members = Array.getSomes(scope.first.projects.map(member(scope, new Set(plan.test === undefined ? [] : reading.tested.map((at) => located(workspaceRoot)(at)('.'))))));
     const packed = new Set(yield* Effect.filter(members.map(Struct.get('directory')), (directory) => fs.exists(join(workspaceRoot, directory, 'CPackConfig.cmake')), { concurrency: 'unbounded' }));
     const versioned = new Set(
-        yield* Effect.filter(
-            members.filter(({ directory }) => packed.has(directory)).map(Struct.get('root')),
-            (root) => Effect.flatMap(fs.readFileString(join(workspaceRoot, root, MANIFEST)), (text) => Effect.isSuccess(findVersion(text, posix.join(root, MANIFEST)))),
-            { concurrency: 'unbounded' },
-        ),
+        yield* Effect.filter(members.filter(({ directory }) => packed.has(directory)).map(Struct.get('root')), (root) => Effect.flatMap(fs.readFileString(join(workspaceRoot, root, MANIFEST)), (text) => Effect.isSuccess(findVersion(text, posix.join(root, MANIFEST)))), { concurrency: 'unbounded' }),
     );
     const inputs = Array.dedupe(reading.files.inputs.filter(({ isGenerated, isCMake }) => isGenerated !== true && isCMake !== true).map(({ path }) => scope.source(path))).filter(scope.owned);
     const ports = Option.toArray(reading.vcpkg).flatMap(({ installed, ports: listed }) =>
@@ -480,8 +475,8 @@ const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: stri
     const shown = new Map((yield* spawned(['cmake', '--list-presets=all'], { cwd })).matchAll(SECTION).map(({ groups }) => [groups?.['kind'], new Set(groups?.['names']?.matchAll(LISTED).flatMap(({ groups: listed }) => Array.fromNullishOr(listed?.['name'])))] as const));
     const named = (kind: 'build' | 'test' | 'package', configurePreset: string) => {
         const stated = read.flatMap(({ presets }) => presets[kind] ?? []);
-        const configureOf = (preset: typeof Preset.Type): Option.Option<string> =>
-            Option.orElse(Option.fromUndefinedOr(preset.configurePreset), () => Array.findFirst(Array.ensure(preset.inherits ?? []), (parent) => Option.flatMap(Array.findFirst(stated, ({ name }) => name === parent), configureOf)));
+        const byName = new Map(stated.map((preset) => [preset.name, preset] as const));
+        const configureOf = (preset: typeof Preset.Type): Option.Option<string> => Option.orElse(Option.fromUndefinedOr(preset.configurePreset), () => Array.findFirst(Array.ensure(preset.inherits ?? []), (parent) => Option.flatMap(Option.fromUndefinedOr(byName.get(parent)), configureOf)));
         return Option.getOrUndefined(Array.findFirst(stated, (preset) => (shown.get(kind)?.has(preset.name) === true && Option.contains(configureOf(preset), configurePreset) ? Option.some(preset.name) : Option.none())));
     };
     const workflows = read.flatMap(({ presets }) => presets.workflow ?? []);
@@ -526,13 +521,15 @@ const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: stri
                 onNonEmpty: (unread) => [`${file} lists no projects of configure presets ${unread.join(', ')}, as no tree a configure recorded for them holds a File API reply; nx run-many -t typegen--cmake configures them`],
             }),
             ...readings.flatMap(({ preset, failed, reading }) =>
-                Option.toArray(Option.map(failed, (error) => `${file} preset ${preset} keeps the projects of its last successful configure, as the configure writing ${error} failed; nx run ${Array.headNonEmpty(reading.codemodel.configurations).projects[0]?.name ?? tree}:typegen--cmake configures it again and prints the failure`)),
+                Option.toArray(
+                    Option.map(failed, (error) => `${file} preset ${preset} keeps the projects of its last successful configure, as the configure writing ${error} failed; nx run ${Array.headNonEmpty(reading.codemodel.configurations).projects[0]?.name ?? tree}:typegen--cmake configures it again and prints the failure`),
+                ),
             ),
         ],
         sources: Array.dedupe([...tracked, manifest, ...configurations.flatMap(({ members }) => members.filter(Struct.get('packed')).map(({ root }) => posix.join(root, MANIFEST)))]),
         installed: Array.difference(Array.dedupe([user, ...local.map(Struct.get('file'))]), tracked).map((at) => join(workspaceRoot, at)),
         variables: Array.dedupe([...read.flatMap(({ text }) => [...text.matchAll(ENVIRONMENT)].flatMap(({ groups }) => Array.fromNullishOr(groups?.['name']))), ...(readings.some(({ reading }) => Option.isSome(reading.vcpkg)) ? [OVERLAYS] : [])]),
-        configurations: configurations.map((configuration) => ({ ...configuration, shared: configuration.inputs.filter((file) => (findProjectForPath(file, roots) ?? tree) === tree), owner: configuration.manifest === undefined ? undefined : findProjectForPath(configuration.manifest, roots) })),
+        configurations: configurations.map((configuration) => ({ ...configuration, shared: configuration.inputs.filter((input) => (findProjectForPath(input, roots) ?? tree) === tree), owner: configuration.manifest === undefined ? undefined : findProjectForPath(configuration.manifest, roots) })),
     };
 });
 

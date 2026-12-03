@@ -174,7 +174,7 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
     readonly name: string;
     readonly modules: readonly string[];
     readonly options?: unknown;
-    readonly extra?: (entry: C, root: string) => Effect.Effect<readonly string[], X>;
+    readonly extra?: (entry: C, root: string) => Effect.Effect<readonly string[], X | NxError>;
     readonly steady?: () => unknown;
     readonly keep?: (entry: C) => boolean;
     readonly depth?: number;
@@ -195,7 +195,18 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
             entries.filter(({ sources }) => Array.isReadonlyArrayNonEmpty(sources)),
             {
                 onEmpty: () => Effect.succeed(new Map<C, string>()),
-                onNonEmpty: (held) => Effect.map(Effect.tryPromise({ try: () => hashMultiGlobWithWorkspaceContext(root, held.map(({ sources }) => [...sources])), catch: NxError.of({ _tag: 'Failed', step: 'hash' }, root) }), (hashes) => new Map(Array.zip(held, hashes))),
+                onNonEmpty: (held) =>
+                    Effect.map(
+                        Effect.tryPromise({
+                            try: () =>
+                                hashMultiGlobWithWorkspaceContext(
+                                    root,
+                                    held.map(({ sources }) => [...sources]),
+                                ),
+                            catch: NxError.of({ _tag: 'Failed', step: 'hash' }, root),
+                        }),
+                        (hashes) => new Map(Array.zip(held, hashes)),
+                    ),
             },
         );
     const stamp = (hashed: ReadonlyMap<C, string>) => (entry: C) => Effect.map(extra(entry, root), (more) => hashArray([hashed.get(entry) ?? hashArray([]), ...(entry.installed ?? []).flatMap((at) => [at, ...Array.fromNullishOr(hashFile(at))]), ...more]));
@@ -213,8 +224,12 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
             return entry;
         });
     const sorted = ([key, entry]: readonly [string, Option.Option<C & { readonly stamp: string }>]) => Option.match(entry, { onNone: () => Result.fail(key), onSome: (hit) => Result.succeed([key, Result.succeed(hit)] as const) });
-    const renewed = <F>([key, result]: readonly [string, Result.Result<C, F>]): Effect.Effect<Result.Result<C & { readonly stamp: string }, F>, X> => Result.match(result, { onFailure: (failure) => Effect.succeed(Result.fail(failure)), onSuccess: flow(store(key), Effect.map(Result.succeed)) });
-    const recall = <E, R>(key: string, fresh: Effect.Effect<C, E, R>) => sourced(cached(key)).pipe(Effect.flatMap((hashed) => held(hashed)(key)), Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(fresh, store(key)) })));
+    const renewed = <F>([key, result]: readonly [string, Result.Result<C, F>]): Effect.Effect<Result.Result<C & { readonly stamp: string }, F>, X | NxError> => Result.match(result, { onFailure: (failure) => Effect.succeed(Result.fail(failure)), onSuccess: flow(store(key), Effect.map(Result.succeed)) });
+    const recall = <E, R>(key: string, fresh: Effect.Effect<C, E, R>) =>
+        sourced(cached(key)).pipe(
+            Effect.flatMap((hashed) => held(hashed)(key)),
+            Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(fresh, store(key)) })),
+        );
     const recallAll = Effect.fnUntraced(function* <F, E, R>(keys: readonly string[], fresh: (missed: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<ReadonlyMap<string, Result.Result<C, F>>, E, R>) {
         const hashed = yield* sourced(keys.flatMap(cached));
         const found = yield* Effect.forEach(keys, held(hashed), { concurrency: 'unbounded' });
@@ -253,7 +268,7 @@ const manifested = Effect.fnUntraced(function* (workspaceRoot: string, root: str
         fs.readFileString(join(workspaceRoot, root, file)).pipe(
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('{}')),
             Effect.flatMap(Schema.decodeEffect(Parsed)),
-            Effect.flatMap((json) => Effect.map(Schema.decodeUnknownEffect(Overrides)(json), (overrides) => ({ json, overrides }))),
+            Effect.flatMap((json) => Effect.map(Schema.decodeEffect(Overrides)(json), (overrides) => ({ json, overrides }))),
             Effect.catchTag('SchemaError', (cause) => new Cause.UnknownError(cause, `${posix.join(root, file)} states targets Nx cannot read`)),
         );
     const [manifest, project] = yield* Effect.all([read('package.json'), read('project.json')], { concurrency: 'unbounded' });
@@ -305,7 +320,7 @@ const filled = (verbs: Verbs, technology: string, exec: string): Verbs => {
             const files = Array.match(globs, { onEmpty: () => 'the files', onNonEmpty: (held) => `the files matching ${LISTED.format(held)}` });
             const writers = (row.dependsOn ?? []).map((entry: string | TargetDependencyConfig) =>
                 Match.value(entry).pipe(
-                    Match.when(Predicate.isString, identity),
+                    Match.when(Predicate.isString, (name) => name),
                     Match.when({ dependencies: true }, ({ target: name }) => `${name} of each dependency`),
                     Match.when({ projects: Match.defined }, ({ target: name, projects }) => `${name} of ${LISTED.format(Array.ensure(projects))}`),
                     Match.orElse(({ target: name }) => name),

@@ -13,6 +13,13 @@ import { MANIFEST } from '#/workspace';
 type Resolved = ReturnType<typeof resolved>;
 type Program = Resolved & { readonly ignored: readonly string[]; readonly folder: string; readonly installed: readonly string[] };
 type Solution = Result.Result.Success<Effect.Success<ReturnType<typeof solved>>[number][1]>;
+interface Entry {
+    readonly file: string;
+    readonly parsed: ParsedCommandLine;
+    readonly chain: readonly string[];
+    readonly loaded: readonly string[];
+    readonly buildInfo: readonly string[];
+}
 interface Lint {
     readonly paths: readonly string[];
     readonly nested: readonly string[];
@@ -68,12 +75,14 @@ const solved = Effect.fnUntraced(function* (workspaceRoot: string, compiler: str
         const owned = [...local].filter((at) => at !== file);
         const references = [...(Array.isReadonlyArrayEmpty(read.fileNames) ? [] : referenced(read)), ...owned.flatMap(linked)];
         const external = [...reached(references, linked, local)].filter((at) => !local.has(at));
-        return { entry: { file, parsed: read, chain: [file], loaded: read.fileNames, buildInfo: informed(read) }, owned, external };
+        const entry: Entry = { file, parsed: read, chain: [file], loaded: read.fileNames, buildInfo: informed(read) };
+        return { entry, owned, external };
     };
     const reads = configs.map((config) => [config, Result.try({ try: () => parsed(config), catch: (cause) => new Cause.UnknownError(cause, `${config} does not parse as a tsconfig`) })] as const);
     const files = yield* Effect.filter(Array.dedupe(Array.getSuccesses(reads.map(([, read]) => read)).flatMap(({ entry, owned, external }) => [entry.file, ...owned, ...external])), (at) => fs.exists(at));
     const snapshot = yield* Effect.acquireDisposable(Effect.try({ try: () => api.createSnapshot({ openProjects: files }), catch: unopened }));
-    const configured = (file: string) => Option.map(Option.fromNullishOr(snapshot.getConfiguredProject(file)), (project) => [file, { file, parsed: project.parsedCommandLine, chain: project.program.getConfigFileNames(), loaded: project.program.getSourceFileNames(), buildInfo: informed(project.parsedCommandLine) }] as const);
+    const configured = (file: string) =>
+        Option.map(Option.fromNullishOr(snapshot.getConfiguredProject(file)), (project): readonly [string, Entry] => [file, { file, parsed: project.parsedCommandLine, chain: project.program.getConfigFileNames(), loaded: project.program.getSourceFileNames(), buildInfo: informed(project.parsedCommandLine) }] as const);
     const opened = new Map(yield* Effect.try({ try: () => Array.getSomes(files.map(configured)), catch: unopened }));
     const members = (listed: readonly string[]) => Array.getSomes(listed.map((file) => Option.fromUndefinedOr(opened.get(file))));
     return reads.map(([config, read]) => [config, Result.map(read, ({ entry, owned, external }) => ({ config, entry: opened.get(entry.file) ?? entry, members: members(owned), external: members(external), absent: Array.difference([...owned, ...external], [...opened.keys()]) }))] as const);
@@ -83,7 +92,7 @@ const resolved = (workspaceRoot: string, { config, entry, members, external, abs
     const folder = join(workspaceRoot, dirname(config));
     const local = (at: string) => normalizePath(relative(workspaceRoot, at));
     const holding = [entry, ...members].filter(({ parsed }) => parsed.fileNames.length > 0);
-    const declared = new Set(external.flatMap(({ parsed }) => parsed.fileNames).filter((at) => !/\.(?:d\.[cm]?ts|json)$/u.test(at)));
+    const declared = new Set<string>(external.flatMap(({ parsed }) => parsed.fileNames).filter((at) => !/\.(?:d\.[cm]?ts|json)$/u.test(at)));
     const checked = entry.parsed.fileNames.length > 0 || (Array.isReadonlyArrayEmpty(holding) && Array.isReadonlyArrayEmpty(entry.parsed.projectReferences ?? [])) ? [entry] : holding;
     const placed = holding.map(({ file, loaded, buildInfo, parsed: { options } }) => {
         const offset = options.outDir === undefined || options.rootDir === undefined ? '.' : relative(options.rootDir, dirname(file));

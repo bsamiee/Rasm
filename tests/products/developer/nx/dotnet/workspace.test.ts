@@ -5,7 +5,7 @@ import type { ProjectGraph } from '@nx/devkit';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
 import { Build } from '@rasm/nx-dotnet/executors/build';
 import { outputs, unportable, type Workspace } from '@rasm/testing/nx';
-import { Option, Record, Schema, Struct } from 'effect';
+import { Effect, Option, Record, Schema, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 import { it as base } from '#/analyzer';
 
@@ -30,51 +30,53 @@ const Evaluated = Schema.fromJsonString(Schema.Struct({ Properties, Items: Schem
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const evaluated = (workspace: Workspace, project: string, configuration: string) =>
-    Schema.decodeSync(Evaluated)(execFileSync(...workspace.spawned('dotnet', ['msbuild', project, `-p:Configuration=${configuration}`, `-getProperty:${Struct.keys(Properties.fields).join(',')}`, '-getItem:ProjectReference'], { encoding: 'utf-8' })));
+    Effect.sync(() => execFileSync(...workspace.spawned('dotnet', ['msbuild', project, `-p:Configuration=${configuration}`, `-getProperty:${Struct.keys(Properties.fields).join(',')}`, '-getItem:ProjectReference'], { encoding: 'utf-8' }))).pipe(Effect.flatMap(Schema.decodeEffect(Evaluated)));
+
+const folders = (workspace: Workspace, configuration: string) => evaluated(workspace, 'apps/Tool/Tool.csproj', configuration).pipe(Effect.map(({ Properties: stated }) => new Set([stated.OutputPath, stated.PublishDir].map((folder) => posix.join('apps/Tool', folder.replaceAll('\\', '/')).replace(/\/$/u, '')))));
 
 const roles = (workspace: Workspace, graph: ProjectGraph) =>
-    PROJECTS.map((project) => {
-        const { Properties: stated, Items: items } = evaluated(workspace, project, 'Debug');
-        const name = stated.IsPackable === 'true' ? stated.PackageId : stated.MSBuildProjectName;
-        const targets = graph.nodes[name]?.data.targets ?? {};
-        return {
-            expected: {
-                name,
-                pack: stated.IsPackable === 'true',
-                test: stated.IsTestProject === 'true' && (stated.TargetPlatformIdentifier !== 'Windows' || platform === 'win32'),
-                verb: stated.IsPublishable === 'true' ? 'publish' : 'build',
-                windows: stated.TargetPlatformIdentifier === 'Windows',
-                references: new Set((items.ProjectReference ?? []).map(({ FullPath }) => posix.dirname(relative(workspace.root, FullPath)))),
-            },
-            inferred: {
-                name: graph.nodes[name]?.data.name,
-                pack: 'pack--dotnet' in targets,
-                test: 'test--dotnet' in targets,
-                verb: Option.getOrUndefined(Option.map(Schema.decodeUnknownOption(Build)(targets['build--dotnet']?.options), ({ command: [verb] }) => verb)),
-                windows: (graph.nodes[name]?.data.tags ?? []).includes('os:win32'),
-                references: new Set((graph.dependencies[name] ?? []).flatMap(({ target }) => [graph.nodes[target]?.data.root ?? target])),
-            },
-        };
-    });
+    Effect.forEach(
+        PROJECTS,
+        Effect.fnUntraced(function* (project) {
+            const { Properties: stated, Items: items } = yield* evaluated(workspace, project, 'Debug');
+            const name = stated.IsPackable === 'true' ? stated.PackageId : stated.MSBuildProjectName;
+            const targets = graph.nodes[name]?.data.targets ?? {};
+            return {
+                expected: {
+                    name,
+                    pack: stated.IsPackable === 'true',
+                    test: stated.IsTestProject === 'true' && (stated.TargetPlatformIdentifier !== 'Windows' || platform === 'win32'),
+                    verb: stated.IsPublishable === 'true' ? 'publish' : 'build',
+                    windows: stated.TargetPlatformIdentifier === 'Windows',
+                    references: new Set((items.ProjectReference ?? []).map(({ FullPath }) => posix.dirname(relative(workspace.root, FullPath)))),
+                },
+                inferred: {
+                    name: graph.nodes[name]?.data.name,
+                    pack: 'pack--dotnet' in targets,
+                    test: 'test--dotnet' in targets,
+                    verb: Option.getOrUndefined(Option.map(Schema.decodeUnknownOption(Build)(targets['build--dotnet']?.options), ({ command: [verb] }) => verb)),
+                    windows: (graph.nodes[name]?.data.tags ?? []).includes('os:win32'),
+                    references: new Set((graph.dependencies[name] ?? []).flatMap(({ target }) => [graph.nodes[target]?.data.root ?? target])),
+                },
+            };
+        }),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = base.extend('analyzed', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(FILES).graph({ createNodes, createDependencies }) }));
 
 describe('MsbuildAnalyzer evaluation of a workspace', () => {
-    it('gives each project the name, targets, tags, and edges MSBuild evaluates it to', ({ analyzed: { workspace, graph } }) => {
-        const compared = roles(workspace, graph);
+    it('gives each project the name, targets, tags, and edges MSBuild evaluates it to', async ({ analyzed: { workspace, graph } }) => {
+        const compared = await Effect.runPromise(roles(workspace, graph));
 
         expect(compared.map(({ inferred }) => inferred)).toStrictEqual(compared.map(({ expected }) => expected));
     });
 
-    it('declares as build--dotnet outputs the output and publish folders MSBuild evaluates for each configuration, leaving the intermediate folder to MSBuild as machine state', ({ analyzed: { workspace, graph } }) => {
-        const folders = (configuration: string) => {
-            const { Properties: stated } = evaluated(workspace, 'apps/Tool/Tool.csproj', configuration);
-            return [stated.OutputPath, stated.PublishDir].map((folder) => posix.join('apps/Tool', folder.replaceAll('\\', '/')).replace(/\/$/u, ''));
-        };
+    it('declares as build--dotnet outputs the output and publish folders MSBuild evaluates for each configuration, leaving the intermediate folder to MSBuild as machine state', async ({ analyzed: { workspace, graph } }) => {
+        const evaluations = await Effect.runPromise(Effect.all([folders(workspace, 'Debug'), folders(workspace, 'Release')]));
 
-        expect([new Set(outputs(graph, 'Tool', 'build--dotnet')), new Set(outputs(graph, 'Tool', 'build--dotnet', 'release'))]).toStrictEqual([new Set(folders('Debug')), new Set(folders('Release'))]);
+        expect([new Set(outputs(graph, 'Tool', 'build--dotnet')), new Set(outputs(graph, 'Tool', 'build--dotnet', 'release'))]).toStrictEqual(evaluations);
     });
 
     it('states every root, input, output, and working folder workspace-relative and posix, naming no folder of this machine', ({ analyzed: { graph, workspace } }) => {

@@ -10,7 +10,10 @@ import { describe, expect, it, vi } from 'vitest';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Files = ReadonlyMap<string, { readonly bytes: Uint8Array; readonly modified: number }>;
-type Environment = { readonly NX_WORKSPACE_DATA_DIRECTORY?: string; readonly NX_PROJECT_GRAPH_CACHE_DIRECTORY?: string };
+interface Environment {
+    readonly NX_WORKSPACE_DATA_DIRECTORY?: string;
+    readonly NX_PROJECT_GRAPH_CACHE_DIRECTORY?: string;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -118,9 +121,16 @@ const served = (files: Files) => {
 };
 
 const stubbed = <A, E, R>(environment: Environment, effect: Effect.Effect<A, E, R>) =>
-    Effect.acquireUseRelease(Effect.sync(() => vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', environment.NX_WORKSPACE_DATA_DIRECTORY).stubEnv('NX_PROJECT_GRAPH_CACHE_DIRECTORY', environment.NX_PROJECT_GRAPH_CACHE_DIRECTORY)), () => effect, () => Effect.sync(() => vi.unstubAllEnvs()));
+    Effect.acquireUseRelease(
+        Effect.sync(() => vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', environment.NX_WORKSPACE_DATA_DIRECTORY).stubEnv('NX_PROJECT_GRAPH_CACHE_DIRECTORY', environment.NX_PROJECT_GRAPH_CACHE_DIRECTORY)),
+        () => effect,
+        () => Effect.sync(() => vi.unstubAllEnvs()),
+    );
 
-const reader = (files: Files, environment = DATA) => (root: string) => stubbed(environment, tasks(root)).pipe(Effect.provideService(FileSystem.FileSystem, served(files)), Effect.provide(Path.layer));
+const reader =
+    (files: Files, environment = DATA) =>
+    (root: string) =>
+        stubbed(environment, tasks(root)).pipe(Effect.provideService(FileSystem.FileSystem, served(files)), Effect.provide(Path.layer));
 
 const graphOf = (graph: unknown, environment?: Environment, at = AT) => reader(new Map([[at, { bytes: encoded(graph), modified: 1 }]]), environment)(ROOT);
 
@@ -205,13 +215,20 @@ describe('task rows', () => {
 });
 
 describe('the cached graph', () => {
-    it('is read where Nx places its workspace data under each setting', async () => {
-        const settings: readonly Environment[] = [{ NX_WORKSPACE_DATA_DIRECTORY: '/elsewhere/data' }, { NX_WORKSPACE_DATA_DIRECTORY: 'cache/data' }, { NX_PROJECT_GRAPH_CACHE_DIRECTORY: 'legacy' }, { NX_WORKSPACE_DATA_DIRECTORY: 'first', NX_PROJECT_GRAPH_CACHE_DIRECTORY: 'second' }, {}];
-        const read = await Effect.runPromise(
-            Effect.forEach(settings, (environment) => stubbed(environment, Effect.sync(() => join(workspaceDataDirectoryForWorkspace(ROOT), 'project-graph.json'))).pipe(Effect.flatMap((at) => graphOf(mini, environment, at)), Effect.match({ onFailure: String, onSuccess: ({ tasks: rows }) => rows.has('site:lint') }))),
-        );
-        expect(Array.zip(settings, read)).toStrictEqual(settings.map((environment) => [environment, true]));
-    });
+    it.for<Environment>([{ NX_WORKSPACE_DATA_DIRECTORY: '/elsewhere/data' }, { NX_WORKSPACE_DATA_DIRECTORY: 'cache/data' }, { NX_PROJECT_GRAPH_CACHE_DIRECTORY: 'legacy' }, { NX_WORKSPACE_DATA_DIRECTORY: 'first', NX_PROJECT_GRAPH_CACHE_DIRECTORY: 'second' }, {}])(
+        'is read where Nx places its workspace data under %o',
+        async (environment) => {
+            const read = stubbed(
+                environment,
+                Effect.sync(() => join(workspaceDataDirectoryForWorkspace(ROOT), 'project-graph.json')),
+            ).pipe(
+                Effect.flatMap((at) => graphOf(mini, environment, at)),
+                Effect.map(({ tasks: rows }) => rows.has('site:lint')),
+            );
+
+            await expect(Effect.runPromise(read)).resolves.toBe(true);
+        },
+    );
 
     it('is read again exactly when its modification time or size changes, and a failed read is never kept', async () => {
         const whole = encoded(mini);
