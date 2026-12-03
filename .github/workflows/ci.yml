@@ -28,6 +28,7 @@ env:
     HK_LIBGIT2: 'false'
     NX_SKIP_NX_CACHE: ${{ inputs.uncached == true }}
     CARGO_INCREMENTAL: '0'
+    CARGO_UNSTABLE_MTIME_ON_USE: 'true'
     GH_TOKEN: ${{ github.token }}
     NX_SELF_HOSTED_REMOTE_CACHE_SERVER: ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
     NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: ${{ case(github.event_name == 'pull_request', secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN, secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN) }}
@@ -94,6 +95,7 @@ jobs:
                       saves: true
                       mise: ci,ci-no-uv
                       targets: check--clippy
+                      cargo: windows
                       exclude: '*,!tag:technology:rust,tag:os:*,!tag:os:win32'
                     - name: Browser
                       runner: ubuntu-26.04
@@ -204,9 +206,9 @@ jobs:
                       .cache/cargo
                       .artifacts/cargo/dylint
                       ~/.dylint_drivers
-                      ~/.local/share/mise/cargo/registry/index
-                      ~/.local/share/mise/cargo/registry/cache
-                      ~/.local/share/mise/cargo/git/db
+                      ${{ env.CARGO_HOME }}/registry/index
+                      ${{ env.CARGO_HOME }}/registry/cache
+                      ${{ env.CARGO_HOME }}/git/db
                   key: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
                   restore-keys: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
             - if: &rhino ${{ !cancelled() && matrix.host == 'tag:host:rhino' && steps.scope.outputs.affected == 'true' }}
@@ -236,6 +238,15 @@ jobs:
               env:
                   SANITIZERS: ${{ matrix.sanitizers }}
             - wait-all: true
+            - if: ${{ github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
+              run: |-
+                  for unit in .cache/cargo/*/build/*/*; do
+                      stale=true
+                      for file in "${unit}"/fingerprint/*; do
+                          [[ ! "${file}" -nt .git/HEAD ]] || stale=false
+                      done
+                      [[ "${stale}" == false ]] || rm -rf "${unit}"
+                  done
             - if: ${{ !cancelled() && github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
               uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
