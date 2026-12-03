@@ -102,7 +102,7 @@ const nodes = inferring(Options, run, function* (files, { clients, ...sizes }, {
         ({ root, verbs }) => [MANIFEST, { projects: { [root]: { root, name: ENGINE, targets: aggregated(verbs, ENGINE, anchor) } } }] as const,
     );
     const sources = files.filter((file) => anchor.holds(posix.dirname(file)));
-    const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: readonly { readonly file: string; readonly tagged: boolean; readonly imaged: boolean }[] }>({ name: 'docker.hash', modules: [import.meta.url], options: clients });
+    const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: readonly { readonly file: string; readonly tagged: boolean; readonly images: Readonly<Record<string, string>> }[] }>({ name: 'docker.hash', modules: [import.meta.url], options: clients });
     const reading = Effect.forEach(
         sources,
         Effect.fnUntraced(function* (file) {
@@ -112,26 +112,27 @@ const nodes = inferring(Options, run, function* (files, { clients, ...sizes }, {
                 named,
                 Filter.try((name) => readModulePackageJson(name, [join(workspaceRoot, posix.dirname(file))])),
             );
-            return { file, tagged: [...named, ...reached.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))].some((name) => engines.has(name)), imaged: !Record.isEmptyRecord(nx.metadata.docker.images) };
+            return { file, tagged: [...named, ...reached.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))].some((name) => engines.has(name)), images: nx.metadata.docker.images };
         }),
         { concurrency: 'unbounded' },
     );
     const { read } = yield* pass.recall(hashArray(sources), reading.pipe(Effect.map((held) => ({ sources: [getLockFileName(detectPackageManager(workspaceRoot)), ...sources], read: held }))));
     const upgrade = {
-        [ENGINE]: {
-            executor: EXECUTORS.upgrade,
-            inputs: [{ externalDependencies: [] }],
-            metadata: {
-                description: collection.executors.upgrade.description,
-                help: { command: 'regctl tag ls --help', example: { options: { dryRun: true } } },
-            },
+        executor: EXECUTORS.upgrade,
+        inputs: [{ externalDependencies: [] }],
+        metadata: {
+            description: collection.executors.upgrade.description,
+            help: { command: 'regctl tag ls --help', example: { options: { dryRun: true } } },
         },
     };
     return [
         ...Option.toArray(engine),
         ...read
-            .filter(({ tagged, imaged }) => tagged || imaged)
-            .map(({ file, tagged, imaged }): CreateNodesResultArray[number] => [file, { projects: { [posix.dirname(file)]: { root: posix.dirname(file), ...(tagged && { tags: ['host:docker'] }), ...(imaged && { targets: aggregated({ upgrade }, ENGINE, anchor) }) } } }]),
+            .filter(({ tagged, images }) => tagged || !Record.isEmptyRecord(images))
+            .map(({ file, tagged, images }): CreateNodesResultArray[number] => [
+                file,
+                { projects: { [posix.dirname(file)]: { root: posix.dirname(file), ...(tagged && { tags: ['host:docker'] }), ...(!Record.isEmptyRecord(images) && { targets: aggregated({ upgrade: { [ENGINE]: { ...upgrade, options: { images } } } }, ENGINE, anchor) }) } } },
+            ]),
     ];
 });
 
@@ -139,4 +140,4 @@ const createNodes: CreateNodes = [`**/${MANIFEST}`, nodes];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { createNodes, Imaged };
+export { createNodes };

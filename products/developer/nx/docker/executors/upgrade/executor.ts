@@ -1,65 +1,37 @@
 import { join } from 'node:path';
 import { Dry, executor, spawned } from '@rasm/nx/runtime';
-import { Array, Console, Effect, FileSystem, Filter, Option, Order, Record, Schema, String } from 'effect';
+import { Array, Console, Effect, FileSystem, flow, Number, Order, Record, Schema } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
-import { Imaged } from '#/plugin';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const IMAGES = ['nx', 'metadata', 'docker', 'images'] as const;
-const SHAPE = /^(?<lead>v?)(?<numbers>\d+(?:\.\d+)*)(?<tail>.*)$/u;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Upgrade = Dry.annotate({
-    title: 'Upgrade',
-    description: `Moves the tag of each image ${IMAGES.join('.')} of the project's package.json names to the newest tag regctl tag ls lists for its repository in the same form, the same leading v, count of version numbers, and text after them, rewriting each reference in place; under a dry run prints each move and writes nothing`,
-});
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const byNumbers = Order.mapInput(Order.Array(Order.Number), ({ numbers }: { readonly numbers: readonly number[] }) => numbers);
-
-const shaped = (tag: string) => Option.map(Option.fromNullishOr(SHAPE.exec(tag)?.groups), ({ lead = '', numbers = '', tail = '' }) => ({ tag, lead, tail, numbers: numbers.split('.').map(Number) }));
-
-const newest = (current: { readonly lead: string; readonly tail: string; readonly numbers: readonly number[] }, tags: readonly string[]) =>
-    Array.match(
-        Array.filterMap(tags, Filter.fromPredicateOption(shaped)).filter((other) => other.lead === current.lead && other.tail === current.tail && other.numbers.length === current.numbers.length && Order.isGreaterThan(byNumbers)(other, current)),
-        { onEmpty: Option.none, onNonEmpty: (newer) => Option.some(Array.max(newer, byNumbers)) },
-    );
-
-const parsed = (reference: string) => {
-    const at = reference.lastIndexOf(':');
-    return at > reference.lastIndexOf('/') ? Option.map(shaped(reference.slice(at + 1)), (current) => ({ repository: reference.slice(0, at), current })) : Option.none();
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Upgrade, function* ({ dryRun }, context) {
-    const fs = yield* FileSystem.FileSystem;
-    const file = join(context.project.data.root, 'package.json');
-    const text = yield* fs.readFileString(join(context.root, file));
-    const {
-        nx: {
-            metadata: {
-                docker: { images },
-            },
-        },
-    } = yield* Schema.decodeEffect(Imaged)(text);
-    const pins = Array.filterMap(
-        Record.toEntries(images),
-        Filter.fromPredicateOption(([name, reference]) => Option.map(parsed(reference), (pin) => ({ name, ...pin }))),
-    );
-    const [listed, failures] = yield* Effect.partition(pins, (pin) => Effect.map(spawned(['regctl', 'tag', 'ls', pin.repository], { cwd: context.root }), (stdout) => ({ ...pin, tags: String.split(String.trim(stdout), '\n') })), { concurrency: 'unbounded' });
-    const moves = Array.filterMap(
-        listed,
-        Filter.fromPredicateOption(({ name, repository, current, tags }) => Option.map(newest(current, tags), (to) => ({ name, from: `${repository}:${current.tag}`, to: `${repository}:${to.tag}` }))),
-    );
-    yield* Effect.forEach(moves, ({ name, from, to }) => Console.log(`${name} ${from} -> ${to} in ${file}`), { discard: true });
-    const edits = moves.flatMap(({ name, to }) => modify(text, [...IMAGES, name], to, {}));
-    yield* Effect.when(fs.writeFileString(join(context.root, file), applyEdits(text, edits)), Effect.succeed(Array.isReadonlyArrayNonEmpty(edits) && !dryRun));
-    yield* failures.length === 0 ? Effect.void : Effect.fail(failures);
-});
+const execute = executor(
+    Schema.Struct({ ...Dry.fields, images: Schema.Record(Schema.String, Schema.String).annotate({ description: 'Image reference each name of nx.metadata.docker.images holds' }) }).annotate({
+        title: 'Upgrade',
+        description:
+            "Moves the tag of each image nx.metadata.docker.images of the project's package.json names to the newest tag regctl tag ls lists for its repository in the same form, the same leading v, count of version numbers, and text after them, rewriting each reference in place; under a dry run prints each move and writes nothing",
+    }),
+    function* ({ dryRun, images }, { project, root }) {
+        const byNumbers = Order.make(flow(new Intl.Collator('en', { numeric: true }).compare, Number.sign));
+        const pins = Record.collect(images, (name, from) => Array.fromNullishOr(/^(?<repository>[^@]+):(?<version>v?\d+(?:\.\d+)*)(?<tail>[\w.-]*)$/u.exec(from)?.groups).map(({ repository = '', version = '', tail = '' }) => ({ name, from, repository, version, tail }))).flat();
+        const [listed, failures] = yield* Effect.partition(
+            pins,
+            Effect.fnUntraced(function* ({ name, from, repository, version, tail }) {
+                const tags = yield* spawned(['regctl', 'tag', 'ls', repository, '--include', `${version.replaceAll(/\d+/gu, '[0-9]+')}${tail}`.replaceAll('.', '[.]')], { cwd: root });
+                return { name, from, to: Array.max([from, ...tags.split('\n').map((tag) => `${repository}:${tag}`)], byNumbers) };
+            }),
+            { concurrency: 'unbounded' },
+        );
+        const moves = listed.filter(({ from, to }) => from !== to);
+        const file = join(project.data.root, 'package.json');
+        yield* Effect.forEach(moves, ({ name, from, to }) => Console.log(`${name} ${from} -> ${to} in ${file}`), { discard: true });
+        const fs = yield* FileSystem.FileSystem;
+        const text = yield* fs.readFileString(join(root, file));
+        const edits = moves.flatMap(({ name, to }) => modify(text, ['nx', 'metadata', 'docker', 'images', name], to, {}));
+        yield* dryRun || edits.length === 0 ? Effect.void : fs.writeFileString(join(root, file), applyEdits(text, edits));
+        yield* failures.length === 0 ? Effect.void : Effect.fail(failures);
+    },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
