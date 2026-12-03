@@ -30,6 +30,7 @@ const it = test
         const warn = vi.spyOn(console, 'warn').mockReturnValue(undefined);
         vi.stubEnv('NX_TASK_TARGET_PROJECT', undefined);
         vi.stubEnv('GITHUB_ACTIONS', undefined);
+        vi.stubEnv('NX_VERBOSE_LOGGING', undefined);
         uncached.forEach((name) => {
             vi.stubEnv(name, undefined);
         });

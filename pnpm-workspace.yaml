@@ -53,7 +53,6 @@ catalog:
     '@decimalturn/toml-patch': 3.3.3 # TOML edits keeping layout and comments
     '@plist/parse': 1.1.0 # Binary, XML, and OpenStep property-list parser
     '@types/yargs': 17.0.35
-    '@types/yargs-parser': 21.0.3
     ag-psd: 34.2.3 # Photoshop action descriptor reader for settings files
     acorn: 8.19.0 # JavaScript parser to ESTree syntax trees
     acorn-loose: 8.5.2 # Error-tolerant JavaScript parser to ESTree syntax trees
@@ -66,7 +65,7 @@ catalog:
     sh-syntax: 0.8.7 # mvdan/sh shell parser compiled to WebAssembly, typed syntax trees of POSIX, Bash, mksh, Bats, and Zsh
     ssh-config: 5.3.1 # OpenSSH client configuration parser and writer
     yaml: 3.0.0-2
-    yargs-parser: 22.0.0 # The command-line parser Nx reads its run options with
+    yargs: 19.0.0-alpha.0 # The command-line parser Nx registers its run options on
 
     # --- [MARKUP]
 

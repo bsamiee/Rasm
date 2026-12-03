@@ -7,14 +7,13 @@ import { aggregated, type Anchor, anchored, EXECUTORS, globbed, inferring, insid
 import { run } from '@rasm/nx/runtime';
 import { Array, Config, Duration, Effect, FileSystem, Formatter, Function, Option, pipe, Record, Schema, String } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
-import { defaultYargsParserConfiguration } from 'nx/src/command-line/yargs-utils/shared-options';
-import { type NxArgs, splitArgsIntoNxArgsAndOverrides } from 'nx/src/utils/command-line-utils';
-import Parser from 'yargs-parser';
+import { withRunManyOptions } from 'nx/src/command-line/yargs-utils/shared-options';
+import { splitArgsIntoNxArgsAndOverrides } from 'nx/src/utils/command-line-utils';
+import yargs from 'yargs';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SERVER = 'NX_SELF_HOSTED_REMOTE_CACHE_SERVER';
-const UNCACHED = { skipNxCache: 'disableNxCache', skipRemoteCache: 'disableRemoteCache' } as const satisfies Partial<Record<keyof NxArgs, string>>;
 const ANNOTATED = Config.withDefault(Config.Boolean('GITHUB_ACTIONS'), false);
 const MISE = '.config/mise.toml';
 const ACTIONS: Verbs = {
@@ -185,13 +184,13 @@ const preTasksExecution: PreTasksExecution = (options, { id, argv, nxJsonConfigu
                 ANNOTATED,
                 HttpClient.HttpClient,
             ]);
-            const { nxArgs } = splitArgsIntoNxArgsAndOverrides(Parser(argv.slice(2), { boolean: Record.keys(UNCACHED), alias: UNCACHED, configuration: defaultYargsParserConfiguration }), 'run-one', { printWarnings: false }, nxJsonConfiguration);
+            const { nxArgs } = splitArgsIntoNxArgsAndOverrides(withRunManyOptions(yargs(argv.slice(2))).help(false).parseSync(), 'run-one', { printWarnings: false }, nxJsonConfiguration);
             const reader = client.pipe(
                 HttpClient.mapRequest(Option.match(token, { onNone: () => Function.identity<HttpClientRequest.HttpClientRequest>, onSome: (held) => HttpClientRequest.bearerToken(held) })),
                 HttpClient.filterStatus((status) => status === 200 || status === 404),
                 HttpClient.transformResponse(Effect.timeout(remoteCacheTimeout)),
             );
-            const url = yield* Effect.fromOption(Option.filter(server, (held) => String.isNonEmpty(held) && Option.isNone(nested) && !Record.keys(UNCACHED).some((option) => nxArgs[option] === true)));
+            const url = yield* Effect.fromOption(Option.filter(server, (held) => String.isNonEmpty(held) && Option.isNone(nested) && !nxArgs.skipNxCache && !nxArgs.skipRemoteCache));
             yield* Effect.catch(reader.get(`${url}/v1/cache/${id}`, { accept: 'application/octet-stream' }), (error) =>
                 Effect.sync(() => {
                     const text = `Remote cache ${url} serves no read, so this run uses the local cache alone: ${Formatter.format(error)}`;
