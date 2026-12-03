@@ -3702,9 +3702,6 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.1.7(effect@4.1.7(patch_hash=f0fd39554e4f4ef6541062d62989fbd33b7bc70fb6dda6d09038bc222fcbbac3))(vitest@5.1.2)
-      '@nx/devkit':
-        specifier: 'catalog:'
-        version: 24.1.0(nx@24.1.0(@typescript/typescript6@6.0.2))
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -3858,9 +3855,6 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.1.0(nx@24.1.0(@typescript/typescript6@6.0.2))
-      '@nx/web':
-        specifier: 'catalog:'
-        version: 24.1.0(@babel/traverse@7.29.14(supports-color@10.2.2))(@nx/vite@24.1.0(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.1.0(@typescript/typescript6@6.0.2))(supports-color@10.2.2)(vite@8.4.0(@types/node@26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))(vitest@5.1.2))(@typescript/typescript6@6.0.2)(debug@4.4.3(supports-color@10.2.2))(nx@24.1.0(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/nx-storybook':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/storybook
