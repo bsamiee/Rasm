@@ -7,14 +7,14 @@ Data-last package steps take their element type from the value before them. Pipe
 ```ts
 const displayed = pipe(
     query,
-    Option.map((wanted) => Unmatched.rank(wanted, candidates)),
+    Option.map((wanted) => Query.rank(wanted, candidates, Array.of)),
     Option.filter(Array.isReadonlyArrayNonEmpty),
     Option.getOrElse(() => candidates),
     Array.take(limit),
 );
 ```
 
-`Unmatched.of` lists candidates a failed lookup names: `query` is an `Option` of the name a caller asked for and `Unmatched.rank` orders `candidates` by fuzzy match against it. An absent query or an empty ranking lists every candidate, and `Array.take` keeps the first `limit`:
+`query` is an `Option` of the name a failed lookup asked for, `Query.rank` keeps `candidates` with a name matching it, best match first, and `Array.of` returns each string as its only name. An absent query or an empty ranking lists every candidate, and `Array.take` keeps the first `limit`:
 - Package members and applied data-last forms (`Array.take(limit)`, `Schema.decodeOption(S)`) enter as steps by reference
 - Lambdas stand where a step joins a captured value with its input
 - `Array.map(candidates, flow(names, Array.headNonEmpty))` passes a caller's function composed with a package step by reference
@@ -37,7 +37,7 @@ const single: {
 );
 ```
 
-`Unmatched.matching` keeps candidates holding a name `Unmatched.named` equates with `query`. `single(profiles, 'preflight profile', Option.some(requested), (each) => [each.name])` runs data-first, `Effect.flatMap(single('tool', Option.some(id), (tool) => [tool.toString()]))` passes the data-last step, and both fail with an `Unmatched` naming candidates unless exactly one matches:
+`Unmatched.matching` keeps candidates holding a name `Query.Equivalence` equates with `query`. `single(profiles, 'preflight profile', Option.some(requested), (each) => [each.name])` runs data-first, `Effect.flatMap(single('tool', Option.some(id), (tool) => [tool.toString()]))` passes the data-last step, and both fail with an `Unmatched` naming candidates unless exactly one matches:
 - Annotations on the binding state both signatures, each with its own type parameters, and the body states the data-first parameters
 - Trailing optional parameters make arity ambiguous, a predicate in place of the arity (`(args) => Effect.isEffect(args[0])`) selecting the form
 - Callbacks receiving an element index take the applied form or a lambda, as an index argument counts toward the arity `dual` dispatches on
@@ -54,13 +54,13 @@ const words = (text: string) =>
         .filter(({ isWordLike }) => isWordLike === true)
         .map(({ segment }) => segment)
         .toArray();
-const holding = (segment: string) => {
-    const [wanted, same] = [words(segment), Array.makeEquivalence(Unmatched.named)];
-    return (name: string) => Array.window(words(name), wanted.length).some((run) => same(run, wanted));
+const holding = (step: string) => {
+    const wanted = words(step);
+    return flow(words, Array.window(wanted.length), Array.containsWith(Array.makeEquivalence(Query.Equivalence))(wanted));
 };
 ```
 
-`holding(segment)` splits one step of an interface path (`File > Save As`) into words once and returns a predicate testing whether a name holds that run of words under the collator `Unmatched.named` compares with. `const named = holding(segment)` before `items.filter((item) => Option.exists(item.name, named))` segments the step once however many items it tests:
+`holding(step)` splits one step of an interface path (`File > Save As`) into words and returns a predicate testing whether a name holds that run of words under `Query.Equivalence`, a collator comparison. `const named = holding(step)` before `items.filter((item) => Option.exists(item.name, named))` segments the step once however many items it tests:
 - Failures fixed arguments decide return at their application as `Option` or `Result` (`Digits.of(system)`), and the returned function stays total
 - Callers adjusting a built value (a host call's effect, emitted code) pass one step defaulting to `Function.identity`
 

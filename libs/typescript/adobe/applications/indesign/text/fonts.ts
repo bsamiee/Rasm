@@ -1,4 +1,5 @@
 import { HostError } from '@rasm/object-model/host-object';
+import { Query } from '@rasm/search/query';
 import { Unmatched } from '@rasm/search/unmatched';
 import { UxpHost } from '@rasm/uxp/plugin';
 import type { Document, FindChangeTextOption, FindTextPreference, Font } from 'adobe:indesign';
@@ -39,7 +40,7 @@ const fontRecord = Effect.fnUntraced(function* (face: Font) {
     const styled = yield* Effect.try({
         try: () =>
             Array.flatMap(open, (document) => [...document.allParagraphStyles, ...document.allCharacterStyles])
-                .filter(({ appliedFont, fontStyle }) => Predicate.isString(fontStyle) && Option.exists(Option.fromNullishOr(Predicate.isString(appliedFont) ? appliedFont : appliedFont?.fontFamily), (family) => Unmatched.named(`${family}\t${fontStyle}`, face.name)))
+                .filter(({ appliedFont, fontStyle }) => Predicate.isString(fontStyle) && Option.exists(Option.fromNullishOr(Predicate.isString(appliedFont) ? appliedFont : appliedFont?.fontFamily), (family) => Query.Equivalence(`${family}\t${fontStyle}`, face.name)))
                 .map((each) => each.toSpecifier()),
         catch: HostError.refused(`uses of ${face.name}`),
     });

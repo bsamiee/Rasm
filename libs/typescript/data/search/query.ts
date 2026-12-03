@@ -1,5 +1,5 @@
 import UFuzzy from '@leeoniya/ufuzzy';
-import { Array, Equivalence } from 'effect';
+import { Array, Equivalence, Struct } from 'effect';
 import { Digits } from '#/digits';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -20,18 +20,10 @@ const FUZZY = new UFuzzy({
 const folded = (text: string): string => Digits.fold(text.normalize('NFKD').replaceAll(/\p{M}/gu, ''));
 
 const rank = <A>(query: string, candidates: readonly A[], names: (candidate: A) => readonly string[]): readonly A[] => {
-    const haystack = candidates.flatMap((candidate) => names(candidate).map((name) => ({ candidate, name: folded(name) })));
-    const [matches, info, order] = FUZZY.search(
-        haystack.map(({ name }) => name),
-        folded(query),
-        0,
-        Number.POSITIVE_INFINITY,
-    );
-    if (matches === null) {
-        return candidates;
-    }
+    const haystack = candidates.flatMap((candidate, index) => names(candidate).map((name) => ({ entry: [index, candidate] as const, name: folded(name) })));
+    const [matches, info, order] = FUZZY.search(haystack.map(Struct.get('name')), folded(query), 0, Number.POSITIVE_INFINITY);
     const hits = info === null ? matches : order.map((position) => Array.getUnsafe(info.idx, position));
-    return [...new Set(hits.map((hit) => Array.getUnsafe(haystack, hit).candidate))];
+    return hits === null ? candidates : [...new Map(hits.map((hit) => Array.getUnsafe(haystack, hit).entry)).values()];
 };
 
 const Query = { rank, Equivalence: Equivalence.make((left: string, right: string) => COLLATOR.compare(left, right) === 0) };

@@ -16,9 +16,8 @@ import { Declaration } from '@rasm/object-model/declaration';
 import { readTypeScript } from '@rasm/object-model/typescript-declarations.node';
 import { source as photoshop } from '@rasm/photoshop/scripting/declarations.node';
 import { source as premierepro } from '@rasm/premierepro/scripting/declarations.node';
-import { Unmatched } from '@rasm/search/unmatched';
 import { UXP_HOSTS } from '@rasm/uxp/manifest';
-import { Array, Cause, Context, Duration, Effect, Exit, FileSystem, Layer, Option, Path, Record, Schema, Scope, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Exit, FileSystem, Layer, Option, Path, Record, Schema, Scope, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -101,11 +100,6 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
 
 const declarations = Effect.gen(function* () {
     const { index, definition } = yield* Declarations;
-    const names = (input: string, host: typeof Host.Type | undefined) =>
-        UndefinedOr.match(host, {
-            onUndefined: () => Effect.succeed(Array.empty<string>()),
-            onDefined: (given) => Effect.map(index(given), ({ classes, enumerations }) => [...Unmatched.rank(input, [...classes, ...enumerations])]),
-        });
     yield* registerResourceTemplate`object-model/${McpSchema.param('host', Host)}`({
         name: 'object-model',
         description: 'Class and enumeration names one host declares, read from its vendor declarations, installed omv.xml with the core classes of the ExtendScript Toolkit, scripting API manifest (Media Encoder lists internal classes too, as only its binary names the public set), or UXP reference pages',
@@ -119,7 +113,7 @@ const declarations = Effect.gen(function* () {
         description: 'One class with its fields and methods or one enumeration with its members, as its declared source states them, name in any case',
         schema: Declaration,
         changes: Stream.empty,
-        completion: { host: () => Effect.succeed([...Host.literals]), name: (input, { host }) => names(input, host) },
+        completion: { host: () => Effect.succeed([...Host.literals]), name: (_, { host }) => Effect.map(Effect.forEach(Array.fromNullishOr(host), index), (indexes) => indexes.flatMap(({ classes, enumerations }) => [...classes, ...enumerations])) },
         content: (_, host, name) => definition(host, name),
     });
 });

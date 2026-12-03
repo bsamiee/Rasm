@@ -1,7 +1,8 @@
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Query } from '@rasm/search/query';
 import { Unmatched } from '@rasm/search/unmatched';
-import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Layer, Match, Option, Predicate, Record, Ref, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Layer, Match, Option, Predicate, pipe, Record, Ref, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef } from 'effect';
 import { Installation } from '#/application/installation';
 import { Instance } from '#/application/instance';
 import { AutomationClient } from '#/client';
@@ -31,7 +32,7 @@ class ApplicationEntry extends Schema.Class<ApplicationEntry, { readonly brand: 
     drivenBy: Installation.fields.claim,
 }) {
     static readonly Offer = Schema.Struct(Struct.omit(ApplicationEntry.fields, ['drivenBy']));
-    static readonly names = (row: ApplicationEntry, query: string) => Array.containsWith(Unmatched.named)([row.name, row.identifier, row.url.href], query);
+    static readonly names = (row: ApplicationEntry, query: string) => Array.containsWith(Query.Equivalence)([row.name, row.identifier, row.url.href], query);
     static readonly byBundle = Function.memoize((rows: readonly ApplicationEntry[]) => Record.fromIterableBy(rows, (row) => row.url.href));
     static readonly instancesOf = (rows: readonly Instance[], holder: { readonly attaches: (instance: Instance) => boolean }) => (row: Pick<ApplicationEntry, 'url' | 'identifier'>) => {
         const [own, elsewhere] = Array.partition(Option.getOrElse(Record.get(byIdentifier(rows), row.identifier), Array.empty), (each) => (each.url.href === row.url.href ? Result.succeed(each) : Result.fail(each)));
@@ -39,13 +40,13 @@ class ApplicationEntry extends Schema.Class<ApplicationEntry, { readonly brand: 
         return { matched: Array.isReadonlyArrayNonEmpty(own) ? own : held, foreign };
     };
     static readonly lookup = Effect.fnUntraced(function* <E>(rows: readonly ApplicationEntry[], query: string, further: Effect.Effect<readonly ApplicationEntry[], E>) {
-        const named = (held: readonly ApplicationEntry[]) => held.filter((row) => ApplicationEntry.names(row, query) || Array.containsWith(Unmatched.named)([row.product, ...Option.toArray(row.bundleName)], query));
+        const named = (held: readonly ApplicationEntry[]) => held.filter((row) => ApplicationEntry.names(row, query) || Array.containsWith(Query.Equivalence)([row.product, ...Option.toArray(row.bundleName)], query));
         const listed = named(rows);
         const more = Array.isReadonlyArrayEmpty(listed) ? yield* further : [];
         const all = [...rows, ...more];
         const matched = Option.liftPredicate(listed, Array.isReadonlyArrayNonEmpty).pipe(
             Option.orElse(() => Option.liftPredicate(named(more), Array.isReadonlyArrayNonEmpty)),
-            Option.orElse(() => Option.liftPredicate(Array.intersection(all, Unmatched.rank(query, all, Struct.get('name'))), Array.isReadonlyArrayNonEmpty)),
+            Option.orElse(() => pipe(all, Array.intersection(Query.rank(query, all, (row) => [row.name])), Option.liftPredicate(Array.isArrayNonEmpty))),
         );
         const forms = Array.dedupeWith(
             Option.getOrElse(matched, Array.empty).map((row) =>

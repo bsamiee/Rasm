@@ -1,4 +1,4 @@
-import { Unmatched } from '@rasm/search/unmatched';
+import { Query } from '@rasm/search/query';
 import { Array, Context, Effect, Formatter, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaAST, SchemaIssue, type Stream, Struct, UndefinedOr } from 'effect';
 import { McpSchema, McpServer, Tool, Toolkit } from 'effect/ai';
 
@@ -46,7 +46,8 @@ const nearestForms = (query: string, ast: SchemaAST.AST) => {
         { name: String(name), form: String(name) },
         ...Array.filterMap(SchemaAST.isUnion(type) ? type.types : [type], (member) => (SchemaAST.isLiteral(member) ? Result.succeed({ name: String(member.literal), form: `${String(name)}:${Formatter.format(member.literal)}` }) : Result.failVoid)),
     ]);
-    return Array.match(Unmatched.rank(query, forms, Struct.get('name')), {
+    const nearest = Query.rank(query, forms, (form) => [form.name]);
+    return Array.match(nearest, {
         onEmpty: () => Array.match(declared, { onEmpty: () => 'not a parameter, this takes none', onNonEmpty: (each) => `not a parameter, the parameters here are ${LISTING.format(Array.map(each, ({ name }) => String(name)))}` }),
         onNonEmpty: (ranked) => `not a parameter, nearest ${LISTING.format(Array.map(Array.take(ranked, 3), Struct.get('form')))}`,
     });

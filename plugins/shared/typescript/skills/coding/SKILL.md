@@ -148,14 +148,14 @@ Data-first calls nested through their first argument become one pipe from the in
 const displayed = (query: Option.Option<string>, candidates: readonly string[], limit: number) =>
     pipe(
         query,
-        Option.map((wanted) => Unmatched.rank(wanted, candidates)),
+        Option.map((wanted) => Query.rank(wanted, candidates, Array.of)),
         Option.filter(Array.isReadonlyArrayNonEmpty),
         Option.getOrElse(() => candidates),
         Array.take(limit),
     );
 ```
 
-`Unmatched.rank` orders candidates by their match to the query, and `displayed` prints one level where `Array.take` around `Option.getOrElse` around `Option.filter` around `Option.map` printed a level per call.
+`Query.rank` keeps candidates with a name matching `wanted`, best first, and `Array.of` returns each string as its only name. `displayed` prints one level where `Array.take` around `Option.getOrElse` around `Option.filter` around `Option.map` printed a level per call.
 
 Forbidden forms take the rebuild in their row, each module imported from `effect`:
 
