@@ -118,11 +118,13 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
             guide: static guide => guide,
             image: static image => new PixelPass.Positional(new PixelPass.Data(image.Source), new PositionalOperation.Premultiply()),
             data: static data => data,
-            point: static point => point.Transform.Steps.IsEmpty ? Resolved(point.Input) : point,
+            point: static point => point.Transform.Steps.IsEmpty || point.Transform.Steps.ForAll(IsIdentity) ? Resolved(point.Input) : point,
             positional: static positional =>
-                positional.Operation is PositionalOperation.Unpremultiply && Resolved(positional.Input) is PixelPass.Positional { Operation: PositionalOperation.Premultiply } premultiplied
-                    ? Resolved(premultiplied.Input)
-                    : positional,
+                positional.Operation is PositionalOperation.EdgeSource { Source: EdgeSource.Color }
+                    ? Resolved(positional.Input)
+                    : positional.Operation is PositionalOperation.Unpremultiply && Resolved(positional.Input) is PixelPass.Positional { Operation: PositionalOperation.Premultiply } premultiplied
+                        ? Resolved(premultiplied.Input)
+                        : positional,
             filtered: static filtered => filtered,
             warped: static warped => warped,
             generated: static generated => generated,
@@ -138,6 +140,10 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
             sorted: static sorted => sorted.Order is SortOrder.Spans { Direction.Transposed: true } spans ? spans.Pass(sorted.Input) : sorted,
             denoised: static denoised => denoised,
             kernel: static kernel => kernel);
+
+    private static bool IsIdentity(ColorTransform transform) =>
+        transform is ColorTransform.Transfer { Function: Transfer.Linear }
+        || (transform is ColorTransform.Sequence sequence && sequence.Steps.ForAll(IsIdentity));
 
     private static Seq<Call> Straight(Seq<Call> steps) => Calls.Unpremultiply.Cons(steps).Add(Calls.Premultiply);
 

@@ -196,6 +196,7 @@
       "rasm.metal": {
         "type": "Project",
         "dependencies": {
+          "BitFaster.Caching": "[2.6.1, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
           "LanguageExt.Core": "[5.0.0-beta-78, )",
           "Rasm.Imaging": "[0.1.0-alpha.0, )",
@@ -273,6 +274,12 @@
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, 11.0.0)",
           "Thinktecture.Runtime.Extensions": "[10.6.0, )"
         }
+      },
+      "BitFaster.Caching": {
+        "type": "CentralTransitive",
+        "requested": "[2.6.1, )",
+        "resolved": "2.6.1",
+        "contentHash": "wFFvDHne7d0mzh70dnryCyCs2YhBG5xGOlKPtObLF7SmtNEqNz3RXKffOcrjpi0IcqrvRgsL/MtH5rU++uK17g=="
       },
       "BitMiracle.LibTiff.NET": {
         "type": "CentralTransitive",

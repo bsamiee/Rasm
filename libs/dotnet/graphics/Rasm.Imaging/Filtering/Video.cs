@@ -4,7 +4,6 @@ using System.Runtime.InteropServices;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using SixLabors.ImageSharp.PixelFormats;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Filtering;
@@ -71,7 +70,7 @@ public static class Video {
             from column in Gaussian.Kernel(lobe.Sigma.Y)
             select (PixelPass)new PixelPass.Filtered(input.Straight, new ImageFilter.Separable([.. row.Select(tap => tap * lobe.Weight)], column, WrapMode.Clamp))).As()
         from first in blurred.Head.ToFin(Fault.Of(ImagingReason.Empty, lobes))
-        select input.Recolored(blurred.Tail.Fold(first, static (sum, lobe) => BlendingMode.Normal.Composite(sum, lobe, 1f, [], PixelAlphaCompositionMode.Plus)));
+        select input.Recolored(blurred.Tail.Fold(first, static (sum, lobe) => BlendingMode.Normal.Composite(sum, lobe, 1f, [], AlphaComposition.Plus)));
 
     public static Fin<PixelPass> LineNoise(PixelPass signal, PixelExtent extent, int lines, double length, float lumaLevel, float chromaLevel, HashSeed seed) =>
         Gaussian.Kernel(length, 2d).Map(PixelPass (taps) => BlendingMode.Add.Composite(signal,

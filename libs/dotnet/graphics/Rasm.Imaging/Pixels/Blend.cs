@@ -1,8 +1,25 @@
 using System.Buffers.Binary;
 using Rasm.Imaging.Color;
-using SixLabors.ImageSharp.PixelFormats;
 
 namespace Rasm.Imaging.Pixels;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum AlphaComposition {
+    SrcOver = 0,
+    Src = 1,
+    SrcAtop = 2,
+    SrcIn = 3,
+    SrcOut = 4,
+    Dest = 5,
+    DestAtop = 6,
+    DestOver = 7,
+    DestIn = 8,
+    DestOut = 9,
+    Clear = 10,
+    Xor = 11,
+    Plus = 12,
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -62,14 +79,14 @@ public sealed partial class BlendingMode {
 
     // --- [BUILDERS]
 
-    public PixelPass.Composited Composite(PixelPass backdrop, PixelPass layer, float opacity, Seq<Mask> masks, PixelAlphaCompositionMode alpha = PixelAlphaCompositionMode.SrcOver) =>
+    public PixelPass.Composited Composite(PixelPass backdrop, PixelPass layer, float opacity, Seq<Mask> masks, AlphaComposition alpha = AlphaComposition.SrcOver) =>
         new(backdrop, layer, new Compositing(this, opacity, masks, alpha));
 
     public Option<PixelPass> Mixed(PixelPass input, PixelPass stage, float mix, Seq<Mask> masks) =>
         masks.Map(mask => mask with { Matte = mask.Matte | Some(input) }) switch {
             _ when mix is 0f => None,
             { IsEmpty: true } when this == Normal && mix is 1f => stage,
-            var keyed when this == Normal => Composite(Composite(input, input.Opaque, mix, keyed, PixelAlphaCompositionMode.DestOut), stage, mix, keyed, PixelAlphaCompositionMode.Plus),
+            var keyed when this == Normal => Composite(Composite(input, input.Opaque, mix, keyed, AlphaComposition.DestOut), stage, mix, keyed, AlphaComposition.Plus),
             var keyed => input.Recolored(Composite(input.Straight, stage.Straight, mix, keyed)),
         };
 }

@@ -120,4 +120,12 @@ inline auto sampled(const Texture texture, const float2 point, const SamplingCod
     }
     return sum / (total.x * total.y);
 }
+
+template <typename Texture>
+inline auto ramp_sample(const Texture table, const uint first, const uint count, const float offset, const float position) -> float4 {
+    const float texel = metal::clamp(position * (float(count) - 1.0F + 2.0F * offset) - offset, 0.0F, float(count - 1U));
+    const uint at = metal::min(uint(texel), metal::max(count, 2U) - 2U);
+    const uint next = metal::min(at + 1U, count - 1U);
+    return metal::mix(table.read(uint2(first + at, 0U)), table.read(uint2(first + next, 0U)), texel - float(at));
+}
 #endif

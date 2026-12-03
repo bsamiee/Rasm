@@ -129,8 +129,10 @@ internal static class Statistics {
         from rows in IO.lift(Fault.Unless(!region.IsEmpty, ImagingReason.Empty, region).Bind(_ => PixelExtent.Validated(Bounds.Width, region.Height)))
         from column in scope.Scratch(rows)
         from total in scope.Scratch(Bounds)
-        from across in scope.Encode(new MPSImageReduceRowSum(scope.Encoder.Device) { ClipRectSource = Clipped(region) }, values, column)
-        from down in scope.Encode(new MPSImageReduceColumnSum(scope.Encoder.Device) { ClipRectSource = Clipped(new Rectangle(0, 0, 1, region.Height)) }, column, total)
+        from rowSum in use(() => new MPSImageReduceRowSum(scope.Encoder.Device) { ClipRectSource = Clipped(region) })
+        from columnSum in use(() => new MPSImageReduceColumnSum(scope.Encoder.Device) { ClipRectSource = Clipped(new Rectangle(0, 0, 1, region.Height)) })
+        from across in scope.Encode(rowSum, values, column)
+        from down in scope.Encode(columnSum, column, total)
         select total;
 
     private static IO<Unit> Tabled(CommandScope scope, Seq<(MPSImage Values, Rectangle Region)> parts, MPSImage destination) =>
@@ -153,7 +155,7 @@ internal static class Statistics {
         (from values in target.Scratch
          from pair in target.Scope.Scratch(Bounds)
          from sampled in target.Scope.Dispatch(samples, values, [target.Source])
-         from bounded in target.Scope.Encode(new MPSImageStatisticsMinAndMax(target.Scope.Encoder.Device), values, pair)
+         from bounded in target.Scope.Encode(target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d)), values, pair)
          from written in target.Scope.Dispatch(new StatisticTexel { Reduced = reduction }, target.Destination, [pair])
          select written).Bracket();
 
@@ -255,18 +257,10 @@ internal static class Statistics {
     // --- [CLUSTERS]
 
     private static IO<Unit> Cluster(Target target, SampleRegion region, int count) =>
-        (from strip in IO.lift(PixelExtent.Validated(count, 1))
-         from colors in target.Scratch
-         from levels in target.Scratch
+        (from clustered in CoreImage.Filters.ClusterMeans(target.Scope, target.Source, target.Extent, region, count, stored: false)
          from labels in target.Scratch
-         from seeds in target.Scope.Scratch(strip)
-         from means in target.Scope.Scratch(strip)
-         from covered in target.Scope.Dispatch(new ColorSamples { Region = region }, colors, [target.Source])
-         from levelled in target.Scope.Dispatch(Luminance(region, None), levels, [target.Source])
-         from picked in target.Scope.Execute(new LevelPicks(target.Extent, count), [colors, levels], [seeds])
-         from clustered in CoreImage.Filters.Cluster(target.Scope, colors, target.Extent, seeds, count, means)
-         from labelled in target.Scope.Dispatch(new PaletteLabels(), labels, [colors, means], count)
-         from gathered in target.Scope.Execute(new ClusterMoments(target.Extent, count), [colors, labels], [target.Destination])
+         from labelled in target.Scope.Dispatch(new PaletteLabels(), labels, [clustered.Colors, clustered.Means], count)
+         from gathered in target.Scope.Execute(new ClusterMoments(target.Extent, count), [clustered.Colors, labels], [target.Destination])
          select gathered).Bracket();
 
     // --- [LIGHTING]

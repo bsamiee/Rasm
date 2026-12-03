@@ -70,8 +70,6 @@
 
 // --- [EDGE_SOURCES]
 
-[[stitchable]] auto edge_source_color(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return color; }
-
 [[stitchable]] auto edge_source_hue(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return edge_source_hue_applied(color); }
 
 [[stitchable]] auto edge_source_saturation(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(float3(hsv_saturation(color.rgb)), color.a); }

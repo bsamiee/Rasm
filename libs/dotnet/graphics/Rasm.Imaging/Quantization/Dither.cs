@@ -8,6 +8,7 @@ using Rasm.Imaging.Pixels;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing.Processors.Dithering;
+using SixLabors.ImageSharp.Processing.Processors.Quantization;
 
 namespace Rasm.Imaging.Quantization;
 
@@ -86,7 +87,10 @@ public sealed partial class Dither {
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record PaletteSource {
-    public sealed record Reduced(Option<int> Colors) : PaletteSource;
+    public sealed record Reduced(Option<int> Colors) : PaletteSource {
+        public int Count => int.Clamp(Colors.IfNone(QuantizerConstants.MaxColors), QuantizerConstants.MinColors, QuantizerConstants.MaxColors);
+    }
+
     public sealed record Mapped(PixelPass Lights) : PaletteSource;
 }
 

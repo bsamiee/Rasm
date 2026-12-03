@@ -46,6 +46,10 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
     </ItemGroup>
 
+    <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="BitFaster.Caching" />
+    </ItemGroup>
+
     <ItemGroup Label="Quantities">
         <PackageReference Include="UnitsNet" />
     </ItemGroup>
@@ -63,6 +67,10 @@
         <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
     </ItemGroup>
 
+    <ItemGroup Label="Global Usings">
+        <Using Include="Rasm.Metal.Shaders" />
+    </ItemGroup>
+
     <ItemGroup Label="Native Library">
         <_NativeModule Include="$(_NativeLibrary);$(_NativeLibrary)_core;$(_NativeLibrary)_device_metal" />
         <NativeAsset Include="@(_NativeModule->'$(RepositoryRoot).artifacts/cmake/xcode/$(_NativeInstalled)lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativePort)" />
@@ -71,7 +79,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Package Files">
-        <None Update="Shaders/*.h" Pack="true" PackagePath="%(Identity)" />
+        <None Update="Shaders/Shared/*.h" Pack="true" PackagePath="%(Identity)" />
         <None Include="$(RepositoryRoot).config/ClangSharp.targets" Pack="true" PackagePath="buildTransitive/ClangSharp.targets" />
     </ItemGroup>
 </Project>

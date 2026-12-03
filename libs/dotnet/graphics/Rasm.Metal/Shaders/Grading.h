@@ -1,8 +1,10 @@
 #pragma once
 
+#include <Sampling.h>
 #include <ShaderTypes.h>
-#include <Tone.h>
-#include <Transfers.h>
+
+#include "Tone.h"
+#include "Transfers.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -382,14 +384,6 @@ inline auto wheels_applied(const float3 color, const device WheelsParameters& pa
     return color * wheel_product(float4(parameters.Global))
            * (wheel_product(float4(parameters.Shadows)) * (1.0F - lifted) + wheel_product(float4(parameters.Midtones)) * lifted * (1.0F - raised)
               + wheel_product(float4(parameters.Highlights)) * lifted * raised);
-}
-
-template <typename Texture>
-inline auto ramp_sample(const Texture table, const uint first, const uint count, const float offset, const float position) -> float4 {
-    const float texel = metal::clamp(position * (float(count) - 1.0F + 2.0F * offset) - offset, 0.0F, float(count - 1U));
-    const uint at = metal::min(uint(texel), metal::max(count, 2U) - 2U);
-    const uint next = metal::min(at + 1U, count - 1U);
-    return metal::mix(table.read(uint2(first + at, 0U)), table.read(uint2(first + next, 0U)), texel - float(at));
 }
 
 inline auto ramp_applied(const float3 color, const device RampParameters& parameters) -> float3 {

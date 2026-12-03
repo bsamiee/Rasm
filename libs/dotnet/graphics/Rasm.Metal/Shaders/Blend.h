@@ -85,12 +85,6 @@ typedef struct MaskParameters {
 
 #ifdef __METAL_VERSION__
 
-// --- [ASSOCIATION]
-
-inline auto unassociated(const float4 stored) -> float4 { return stored.a > 0.0F && stored.a < 1.0F ? float4(stored.rgb / stored.a, stored.a) : stored; }
-
-inline auto associated(const float4 straight) -> float4 { return straight.a > 0.0F && straight.a < 1.0F ? float4(straight.rgb * straight.a, straight.a) : straight; }
-
 // --- [NONSEPARABLE]
 
 inline auto lum(const float3 color) -> float { return metal::dot(color, float3(0.3F, 0.59F, 0.11F)); }

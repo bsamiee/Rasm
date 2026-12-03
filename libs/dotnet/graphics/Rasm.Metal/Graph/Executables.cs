@@ -1,3 +1,5 @@
+using BitFaster.Caching;
+using BitFaster.Caching.Lru;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
@@ -24,18 +26,12 @@ internal abstract record GraphOperation {
     internal abstract Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds);
 }
 
-internal sealed class Executable(MPSGraphExecutable compiled, Seq<int> feeds, Seq<int> targets) : NSObject {
+internal sealed class Executable(MPSGraphExecutable compiled, Seq<int> feeds, Seq<int> targets) : IDisposable {
     internal MPSGraphExecutable Compiled { get; } = compiled;
     internal Seq<int> Feeds { get; } = feeds;
     internal Seq<int> Targets { get; } = targets;
-}
 
-internal sealed class OperationKey(GraphOperation operation) : NSObject {
-    private readonly GraphOperation operation = operation;
-
-    public override bool IsEqual(NSObject? anObject) => anObject is OperationKey other && other.operation == operation;
-
-    public override nuint GetNativeHash() => (uint)operation.GetHashCode();
+    public void Dispose() => Compiled.Dispose();
 }
 
 internal sealed record Margins(int Left, int Top, int Right, int Bottom) {
@@ -53,28 +49,12 @@ internal sealed record Padding(PixelExtent Input, PixelExtent Padded, Margins Ma
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class Executables(IMTLDevice device) : IDisposable {
-    private readonly NSCache cache = new();
-    private readonly Lock gate = new();
+    private readonly MPSGraphDevice target = MPSGraphDevice.Create(device);
+    private readonly IScopedCache<GraphOperation, Executable> cache = new ConcurrentLruBuilder<GraphOperation, Executable>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().Build();
 
     // --- [CACHE]
 
-    internal Fin<Executable> Cached(GraphOperation operation) {
-        OperationKey? key = new(operation);
-        try {
-            lock (gate) {
-                if (cache.ObjectForKey(key) is Executable held)
-                    return held;
-                Fin<Executable> compiled = Compile(operation);
-                if (compiled is Fin<Executable>.Succ { Value: var made }) {
-                    cache.SetObjectForKey(made, key);
-                    key = null;
-                }
-                return compiled;
-            }
-        } finally {
-            key?.Dispose();
-        }
-    }
+    internal Fin<Lifetime<Executable>> Cached(GraphOperation operation) => Programs.Cached(cache, operation, () => Compile(operation));
 
     // --- [COMPILATION]
 
@@ -82,9 +62,8 @@ internal sealed class Executables(IMTLDevice device) : IDisposable {
         using MPSGraph graph = MPSGraph.Create();
         Seq<MPSGraphTensor> feeds = operation.Feeds.Map(feed => graph.Placeholder(feed.Shape, MPSDataType.Float32, name: null)).Strict();
         Seq<MPSGraphTensor> targets = operation.Build(graph, feeds).Strict();
-        using MPSGraphDevice target = MPSGraphDevice.Create(device);
         using NSDictionary<MPSGraphTensor, MPSGraphShapedType> shapes = new([.. feeds], [.. operation.Feeds.Map(static feed => new MPSGraphShapedType(feed.Shape, MPSDataType.Float32))]);
-        using MPSGraphCompilationDescriptor descriptor = new() { OptimizationLevel = MPSGraphOptimization.Level0, WaitForCompilationCompletion = true };
+        using MPSGraphCompilationDescriptor descriptor = new() { OptimizationLevel = MPSGraphOptimization.Level1, WaitForCompilationCompletion = true };
         MPSGraphExecutable compiled = graph.Compile(target, shapes, [.. targets], targetOperations: null, descriptor);
         return (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
             .Apply((inputs, outputs) => new Executable(compiled, inputs, outputs)).As()
@@ -103,8 +82,8 @@ internal sealed class Executables(IMTLDevice device) : IDisposable {
     // --- [RELEASE]
 
     public void Dispose() {
-        lock (gate)
-            cache.Dispose();
+        cache.Clear();
+        target.Dispose();
     }
 }
 
@@ -120,10 +99,10 @@ internal static class Tensors {
                  (operation.Feeds.Count, operation.Targets.Count) == (feeds.Count, targets.Count), MetalReason.Mismatch, (operation.Feeds.Count, feeds.Count, operation.Targets.Count, targets.Count)))
              from _ in IO.lift((operation.Feeds.Zip(feeds) + operation.Targets.Zip(targets))
                  .Traverse(static entry => Fault.Unless(entry.First.Holds(entry.Second), MetalReason.Mismatch, (entry.First, entry.Second.PixelFormat, entry.Second.Width, entry.Second.Height))).As())
-             from executable in IO.lift(scope.Encoder.Executables.Cached(operation))
-             from inputs in Data(executable.Feeds.Map(at => feeds[at]))
-             from outputs in Data(executable.Targets.Map(at => targets[at]))
-             from results in use(() => executable.Compiled.Encode(scope.Buffer, [.. inputs], [.. outputs], executionDescriptor: null), static results => toSeq(results).Iter(static result => result.Dispose()))
+             from executable in use(IO.lift(() => scope.Encoder.Executables.Cached(operation)))
+             from inputs in Data(executable.Value.Feeds.Map(at => feeds[at]))
+             from outputs in Data(executable.Value.Targets.Map(at => targets[at]))
+             from results in use(() => executable.Value.Compiled.Encode(scope.Buffer, [.. inputs], [.. outputs], executionDescriptor: null), static results => toSeq(results).Iter(static result => result.Dispose()))
              select unit).Bracket();
     }
 

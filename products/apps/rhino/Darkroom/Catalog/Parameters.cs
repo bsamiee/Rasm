@@ -80,24 +80,6 @@ internal static class OptionalLengths {
     }
 }
 
-internal static class CameraWindows {
-    extension(Camera camera) {
-        public Option<(Vector4 Window, uint Parallel)> Window =>
-            camera.Lens.Switch(
-                rectilinear: static lens => Some((Placed(lens.Window), 0u)),
-                fitted: static _ => Option<(Vector4, uint)>.None,
-                orthographic: static lens => Some((Placed(lens.Window), 1u)),
-                equirectangular: static _ => Option<(Vector4, uint)>.None,
-                cylindrical: static _ => Option<(Vector4, uint)>.None,
-                equidistant: static _ => Option<(Vector4, uint)>.None,
-                equisolid: static _ => Option<(Vector4, uint)>.None,
-                stereographic: static _ => Option<(Vector4, uint)>.None,
-                panini: static _ => Option<(Vector4, uint)>.None);
-    }
-
-    private static Vector4 Placed(ViewWindow window) => new(window.Center, window.Size.X, window.Size.Y);
-}
-
 internal static class KernelTables {
     public static Fin<PixelPass> Data(Seq<Vector4> texels) => PixelFrame.Row(texels.AsSpan()).Map(static PixelPass (row) => new PixelPass.Data(new ImageSource.Frame(row)));
 }

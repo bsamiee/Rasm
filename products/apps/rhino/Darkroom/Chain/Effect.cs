@@ -37,6 +37,7 @@ internal sealed class DarkroomEffect : DefinedEffect<DarkroomEffect, ChainState>
         from encoder in PassEncoder.For(frame.Write.Device)
         from buffer in encoder.Encode(
             gamma.Map(PixelPass (compensated) => new PixelPass.Point(graph.Root, compensated.Decode)).IfNone(graph.Root),
-            new FrameTextures(frame.Read, frame.Write, guides.ToFrozenDictionary(static role => role, role => frame.Guides[role.Channel])), DarkroomPlugIn.Reported(Some(frame.Progress)))
+            new FrameTextures(frame.Read, frame.Write, guides.ToFrozenDictionary(static role => role, role => frame.Guides[role.Channel])),
+            DarkroomPlugIn.Reported(Some<IProgress<double>>(new Progress<double>(fraction => frame.Progress.Report((int)(fraction * frame.Extent.Height))))))
         select (IMTLCommandBuffer)buffer;
 }

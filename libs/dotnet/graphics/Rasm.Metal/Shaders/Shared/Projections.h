@@ -228,12 +228,6 @@ inline auto illumination(const ProjectionParameters lens, const float2 pixel) ->
     return {squared * squared, traced.HasValue};
 }
 
-inline auto world_ray(const CameraParameters camera, const float2 pixel) -> Optional<Ray> {
-    const metal::float4x4 placed = transform(camera.ViewToWorld);
-    const Optional<Ray> traced = ray(camera.Lens, window_of(camera.Lens), pixel);
-    return {{(placed * float4(traced.Value.Origin, 1.0F)).xyz, (placed * float4(traced.Value.Direction, 0.0F)).xyz}, traced.HasValue};
-}
-
 inline auto world_point(const CameraParameters camera, const float2 pixel, const float depth) -> float3 {
     return (transform(camera.ViewToWorld) * float4(projection_point(camera.Lens, pixel, depth), 1.0F)).xyz;
 }

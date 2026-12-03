@@ -8,7 +8,7 @@ namespace Rasm.Metal.Encoding;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Reporting(ActivitySource Activities, TimeProvider Time, Option<IProgress<int>> Progress);
+public sealed record Reporting(ActivitySource Activities, TimeProvider Time, Option<IProgress<double>> Progress);
 
 internal sealed record Stage(string Name, Option<UInt128> Node);
 
@@ -38,9 +38,9 @@ internal sealed class Timings {
 
     // --- [RECORDING]
 
-    internal Recording Begin(CommandSegments buffer, Reporting reporting, string name, int stages, int rows) {
+    internal Recording Begin(CommandSegments buffer, Reporting reporting, string name, int stages) {
         Option<Origin> origin = reporting.Activities.HasListeners() ? Some(Now(reporting)) : None;
-        Recording recording = new(this, buffer, reporting, name, stages, rows, origin, origin.Bind(_ => timestamps), reporting.Progress.Bind(_ => Optional(device.CreateSharedEvent())));
+        Recording recording = new(this, buffer, reporting, name, stages, origin, origin.Bind(_ => timestamps), reporting.Progress.Bind(_ => Optional(device.CreateSharedEvent())));
         buffer.Dropped += (_, _) => recording.Drop();
         return recording;
     }
@@ -52,7 +52,7 @@ internal sealed class Timings {
     }
 
     internal sealed class Recording(
-        Timings timings, CommandSegments buffer, Reporting reporting, string name, int stages, int rows, Option<Origin> origin, Option<IMTLCounterSet> counters, Option<IMTLSharedEvent> signal) {
+        Timings timings, CommandSegments buffer, Reporting reporting, string name, int stages, Option<Origin> origin, Option<IMTLCounterSet> counters, Option<IMTLSharedEvent> signal) {
         private Option<IMTLCounterSet> counters = counters;
         private Option<NSError> refusal;
         private Seq<IMTLCounterSampleBuffer> buffers = [];
@@ -74,7 +74,7 @@ internal sealed class Timings {
         internal Unit Signal(int node) =>
             ignore(from shared in signal
                    from progress in reporting.Progress
-                   select Signal(shared, progress, (ulong)(node + 1), (int)((long)rows * (node + 1) / stages)));
+                   select Signal(shared, progress, (ulong)(node + 1), (double)(node + 1) / stages));
 
         internal Unit Finish(Seq<Node> nodes, Action<IMTLCommandBuffer> completed) {
             (IMTLCommandBuffer first, Seq<Stage> passes, Seq<IMTLCounterSampleBuffer> samples, Option<NSError> refused) = (buffer.First, recorded, buffers, refusal);
@@ -128,10 +128,10 @@ internal sealed class Timings {
             return buffer.CreateComputeCommandEncoder(pass);
         }
 
-        private Unit Signal(IMTLSharedEvent shared, IProgress<int> progress, ulong value, int completedRows) {
+        private Unit Signal(IMTLSharedEvent shared, IProgress<double> progress, ulong value, double fraction) {
             shared.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) => {
                 if (!abandoned)
-                    progress.Report(completedRows);
+                    progress.Report(fraction);
             });
             buffer.EncodeSignal(shared, value);
             return unit;

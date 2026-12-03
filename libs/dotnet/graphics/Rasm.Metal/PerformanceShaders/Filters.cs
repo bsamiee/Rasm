@@ -76,19 +76,25 @@ internal static class Filters {
             convolution: static (target, convolution) => Convolve(target, convolution),
             box: static (target, box) =>
                 int.IsOddInteger(box.Width) && int.IsOddInteger(box.Height)
-                    ? Run(target, new MPSImageBox(target.Scope.Encoder.Device, (nuint)box.Width, (nuint)box.Height), MPSImageEdgeMode.Clamp, (long)box.Width * box.Height)
+                    ? use(() => new MPSImageBox(target.Scope.Encoder.Device, (nuint)box.Width, (nuint)box.Height))
+                        .Bind(kernel => Run(target, kernel, MPSImageEdgeMode.Clamp, (long)box.Width * box.Height)).Bracket()
                     : Convolve(target, new ImageFilter.Convolution(box.Width, box.Height, [.. Enumerable.Repeat(1f / (box.Width * box.Height), box.Width * box.Height)], WrapMode.Clamp)),
             integral: static (target, integral) =>
-                target.Scope.Encode(integral.Squares ? new MPSImageIntegralOfSquares(target.Scope.Encoder.Device) : new MPSImageIntegral(target.Scope.Encoder.Device), target.Source, target.Destination),
-            laplacian: static (target, _) => Run(target, new MPSImageLaplacian(target.Scope.Encoder.Device), MPSImageEdgeMode.Clamp, 1L),
+                target.Scope.Encode(
+                    integral.Squares
+                        ? target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Zero, static d => new MPSImageIntegralOfSquares(d))
+                        : target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Zero, static d => new MPSImageIntegral(d)),
+                    target.Source, target.Destination),
+            laplacian: static (target, _) => target.Scope.Encode(target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Clamp, static d => new MPSImageLaplacian(d)), target.Source, target.Destination),
             dilate: static (target, dilate) =>
-                from probe in IO.lift(Odd(dilate.Width, dilate.Height, dilate.Probe.AsSpan(), float.MaxValue))
-                from dilated in target.Scope.Encode(new MPSImageDilate(target.Scope.Encoder.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values), target.Source, target.Destination, (long)probe.Width * probe.Height)
-                select dilated,
+                (from probe in IO.lift(Odd(dilate.Width, dilate.Height, dilate.Probe.AsSpan(), float.MaxValue))
+                 from kernel in use(() => new MPSImageDilate(target.Scope.Encoder.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values))
+                 from dilated in target.Scope.Encode(kernel, target.Source, target.Destination, (long)probe.Width * probe.Height)
+                 select dilated).Bracket(),
             scale: Resample,
-            transpose: static (target, _) => target.Scope.Encode(new MPSImageTranspose(target.Scope.Encoder.Device), target.Source, target.Destination),
+            transpose: static (target, _) => target.Scope.Encode(target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Zero, static d => new MPSImageTranspose(d)), target.Source, target.Destination),
             cumulativeSum: static (target, sum) => Sorting.Accumulate(target.Scope, sum, target.Extent, target.Source, target.Destination),
-            rowMinimum: static (target, _) => target.Scope.Encode(new MPSImageReduceRowMin(target.Scope.Encoder.Device), target.Source, target.Destination),
+            rowMinimum: static (target, _) => target.Scope.Encode(target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Zero, static d => new MPSImageReduceRowMin(d)), target.Source, target.Destination),
             normalScores: static (target, scores) => Sorting.Score(target.Scope, scores, target.Extent, target.Source, target.Destination),
             bloom: Bloom,
             ghosts: Ghosts,
@@ -119,10 +125,10 @@ internal static class Filters {
             };
 
     private static IO<Unit> Convolve(Target target, ImageFilter.Convolution convolution) =>
-        from taps in IO.lift(Odd(convolution.Width, convolution.Height, convolution.Weights.AsSpan(), 0f))
-        from kernel in IO.lift(() => Weighted(target.Scope.Encoder.Device, taps.Width, taps.Height, taps.Values))
-        from convolved in Bordered(target, kernel, convolution.Border, (long)taps.Width * taps.Height)
-        select convolved;
+        (from taps in IO.lift(Odd(convolution.Width, convolution.Height, convolution.Weights.AsSpan(), 0f))
+         from kernel in use(() => Weighted(target.Scope.Encoder.Device, taps.Width, taps.Height, taps.Values))
+         from convolved in Bordered(target, kernel, convolution.Border, (long)taps.Width * taps.Height)
+         select convolved).Bracket();
 
     private static Fin<(int Width, int Height, float[] Values)> Odd(int width, int height, ReadOnlySpan<float> values, float fill) {
         if (width < 1 || height < 1 || (long)width * height != values.Length)
@@ -180,9 +186,9 @@ internal static class Filters {
     private static IO<Unit> Resample(Target target, ImageFilter.Scale scale) =>
         scale.Sampling.Switch((Target: target, scale.Extent),
             nearest: static state => Warp(state.Target, state.Extent, Sampling.Nearest),
-            linear: static state => Run(state.Target, new MPSImageBilinearScale(state.Target.Scope.Encoder.Device), MPSImageEdgeMode.Clamp, 1L),
+            linear: static state => state.Target.Scope.Encode(state.Target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Clamp, static d => new MPSImageBilinearScale(d)), state.Target.Source, state.Target.Destination),
             cubic: static state => Warp(state.Target, state.Extent, Sampling.Cubic),
-            lanczos: static state => Run(state.Target, new MPSImageLanczosScale(state.Target.Scope.Encoder.Device), MPSImageEdgeMode.Clamp, 1L));
+            lanczos: static state => state.Target.Scope.Encode(state.Target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Clamp, static d => new MPSImageLanczosScale(d)), state.Target.Source, state.Target.Destination));
 
     private static IO<Unit> Warp(Target target, PixelExtent extent, Sampling sampling) =>
         target.Dispatch(
@@ -238,10 +244,11 @@ internal static class Filters {
 
     private static IO<Unit> Clear(Target target) =>
         IO.lift(() => {
-            MTLRenderPassDescriptor pass = MTLRenderPassDescriptor.CreateRenderPassDescriptor();
+            using MTLRenderPassDescriptor pass = MTLRenderPassDescriptor.CreateRenderPassDescriptor();
             MTLRenderPassColorAttachmentDescriptor color = pass.ColorAttachments[0];
             (color.Texture, color.LoadAction, color.StoreAction, color.ClearColor) = (target.Destination.Texture, MTLLoadAction.Clear, MTLStoreAction.Store, new MTLClearColor(0d, 0d, 0d, 0d));
-            target.Scope.Buffer.CreateRenderCommandEncoder(pass).EndEncoding();
+            using IMTLRenderCommandEncoder encoder = target.Scope.Buffer.CreateRenderCommandEncoder(pass);
+            encoder.EndEncoding();
             return unit;
         });
 
@@ -253,7 +260,7 @@ internal static class Filters {
          from radii in gather.Smoothing > 0d ? Smooth(target, radius, gather.Smoothing) : IO.pure(radius)
          from strip in IO.lift(PixelExtent.Validated(2, 1))
          from extremes in target.Scope.Scratch(strip)
-         from bounded in target.Scope.Encode(new MPSImageStatisticsMinAndMax(target.Scope.Encoder.Device), radii, extremes)
+         from bounded in target.Scope.Encode(target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d)), radii, extremes)
          from across in IO.lift(Gaussian.Taps(gather.Cap * gather.Iris.Circumradius / gather.Iris.Squeeze))
          from down in IO.lift(Gaussian.Taps(gather.Cap * gather.Iris.Circumradius))
          from gathered in target.Dispatch(
@@ -307,10 +314,7 @@ internal static class Filters {
     private static IO<Unit> Quadrants(Target target, ImageFilter.KuwaharaQuadrants quadrants) =>
         (from reach in IO.lift(Fault.Unless(quadrants.Radius is >= 0d and < int.MaxValue, ImagingReason.Range, quadrants.Radius).Map(_ => (int)quadrants.Radius))
          from squares in target.Scratch
-         from squared in IO.lift(() => {
-             new MPSImageMultiply(target.Scope.Encoder.Device).EncodeToCommandBuffer(target.Scope.Buffer, target.Source, target.Source, squares);
-             return unit;
-         })
+         from squared in IO.lift(() => target.Scope.Encoder.MpsKernels.Multiply(target.Scope.Buffer, target.Source, target.Source, squares))
          from means in Box(target, reach)
          from spreads in Box(target with { Source = squares }, reach)
          from chosen in target.Dispatch(Parameters.Of(new KuwaharaQuadrantsParameters { Reach = reach }).Called(Calls.Named(quadrants)), [means, spreads])
@@ -322,15 +326,18 @@ internal static class Filters {
         from taps in IO.lift(Odd(reach + 1, 1, [.. Enumerable.Repeat(1f / (reach + 1), reach + 1)], 0f))
         from row in target.Scope.Scratch(wide)
         from mean in target.Scope.Scratch(grown)
-        from kernels in IO.lift(() => {
-            MPSImageConvolution across = Weighted(target.Scope.Encoder.Device, taps.Width, 1, taps.Values);
-            MPSImageConvolution down = Weighted(target.Scope.Encoder.Device, 1, taps.Width, taps.Values);
-            (across.EdgeMode, down.EdgeMode) = (MPSImageEdgeMode.Clamp, MPSImageEdgeMode.Clamp);
-            (across.Offset, down.Offset) = (new MPSOffset { X = (taps.Width / 2) - reach }, new MPSOffset { Y = (taps.Width / 2) - reach });
-            return (Across: across, Down: down);
+        from across in use(() => {
+            MPSImageConvolution kernel = Weighted(target.Scope.Encoder.Device, taps.Width, 1, taps.Values);
+            (kernel.EdgeMode, kernel.Offset) = (MPSImageEdgeMode.Clamp, new MPSOffset { X = (taps.Width / 2) - reach });
+            return kernel;
         })
-        from swept in target.Scope.Encode(kernels.Across, target.Source, row, taps.Width)
-        from climbed in target.Scope.Encode(kernels.Down, row, mean, taps.Width)
+        from down in use(() => {
+            MPSImageConvolution kernel = Weighted(target.Scope.Encoder.Device, 1, taps.Width, taps.Values);
+            (kernel.EdgeMode, kernel.Offset) = (MPSImageEdgeMode.Clamp, new MPSOffset { Y = (taps.Width / 2) - reach });
+            return kernel;
+        })
+        from swept in target.Scope.Encode(across, target.Source, row, taps.Width)
+        from climbed in target.Scope.Encode(down, row, mean, taps.Width)
         select mean;
 
     private static IO<Unit> Sectors(Target target, ImageFilter.KuwaharaSectors sectors) {
@@ -379,7 +386,8 @@ internal static class Filters {
          from seeds in target.Scope.Scratch(target.Extent, 1)
          from distances in target.Scope.Scratch(target.Extent, 1)
          from marked in target.Scope.Dispatch(new EdgeSeeds { Threshold = lines.Threshold }, seeds, [target.Source])
-         from measured in target.Scope.Encode(new MPSImageEuclideanDistanceTransform(target.Scope.Encoder.Device) { SearchLimitRadius = lines.Width / 2f }, seeds, distances)
+         from distanceKernel in use(() => new MPSImageEuclideanDistanceTransform(target.Scope.Encoder.Device) { SearchLimitRadius = lines.Width / 2f })
+         from measured in target.Scope.Encode(distanceKernel, seeds, distances)
          from drawn in target.Dispatch(Parameters.Of(new LinesParameters { Width = lines.Width, Floor = lines.Floor }).Called(Calls.Named(lines)), [distances, line, under])
          select drawn).Bracket();
 
@@ -400,7 +408,7 @@ internal static class Filters {
         from light in target.Scope.Image(Calls.Lit(paper))
         from sheet in target.Scratch
         from filled in IO.lift(() => {
-            MPSImageAdd covered = new(target.Scope.Encoder.Device) {
+            using MPSImageAdd covered = new(target.Scope.Encoder.Device) {
                 PrimaryScale = paper.Linear.W, SecondaryScale = 0f, PrimaryStrideInPixels = new MTLSize(0, 0, 0), SecondaryStrideInPixels = new MTLSize(0, 0, 0),
             };
             covered.EncodeToCommandBuffer(target.Scope.Buffer, light, light, sheet);

@@ -6,7 +6,6 @@ using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
-using SixLabors.ImageSharp.PixelFormats;
 using Riok.Mapperly.Abstractions;
 using TinyEXR;
 using Wacton.Unicolour;
@@ -267,7 +266,7 @@ public static class ShaderTypes {
 [Mapper]
 internal static partial class Enumerations {
     [MapEnum(EnumMappingStrategy.ByName)]
-    internal static partial PixelAlphaCompositionModeCode Code(this PixelAlphaCompositionMode value);
+    internal static partial PixelAlphaCompositionModeCode Code(this AlphaComposition value);
 
     [MapEnum(EnumMappingStrategy.ByName)]
     internal static partial LutInterpolationCode Code(this LutInterpolation value);

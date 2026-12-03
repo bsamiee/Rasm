@@ -70,10 +70,8 @@ internal static class EffectKinds {
         Name = nameof(GradientMapping), StatePath = ["Ramp"],
     };
 
-    private static EffectRow<float> Sharpen { get; } = 0f switch {
-        var amount => new(amount, (state, input, context) => state == amount ? None : Some(LocalContrast.Sharpened(input, state, context.Exposure, context.Working))) {
-            Name = nameof(Sharpen), StatePath = ["Sharpness"],
-        },
+    private static EffectRow<float> Sharpen { get; } = new(0f, static (state, input, context) => state is 0f ? None : Some(LocalContrast.Sharpened(input, state, context.Exposure, context.Working))) {
+        Name = nameof(Sharpen), StatePath = ["Sharpness"],
     };
 
     // --- [REGISTRATION]

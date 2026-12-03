@@ -9,7 +9,6 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
-using SixLabors.ImageSharp.PixelFormats;
 
 namespace Rasm.Imaging.Pixels;
 
@@ -38,7 +37,7 @@ public sealed partial class ChannelSource {
 
 public sealed record WarpSample(CoordinateMap Map, Vector4 Gains);
 
-public sealed record Compositing(BlendingMode Mode, float Opacity, Seq<Mask> Masks, PixelAlphaCompositionMode Alpha);
+public sealed record Compositing(BlendingMode Mode, float Opacity, Seq<Mask> Masks, AlphaComposition Alpha);
 
 public abstract record PixelKernel {
     public abstract string Entry { get; }

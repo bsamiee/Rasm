@@ -1,8 +1,8 @@
 #include <Fields.h>
-#include <Grading.h>
 #include <Hash.h>
 #include <Noise.h>
 #include <Projections.h>
+#include <Sampling.h>
 #include <ShaderTypes.h>
 
 #include "Atmosphere.h"

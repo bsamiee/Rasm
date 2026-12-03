@@ -1,7 +1,8 @@
 #pragma once
 
-#include <Grading.h>
 #include <ShaderTypes.h>
+
+#include "Grading.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

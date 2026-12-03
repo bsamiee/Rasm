@@ -81,6 +81,10 @@ inline auto transform(const packed_float3x2 matrix) -> metal::float3x2 { return 
 
 inline auto grid_position(const uint2 within, constant GridOrigin& origin) -> uint2 { return within + uint2(origin.X, origin.Y); }
 
+inline auto unassociated(const float4 stored) -> float4 { return stored.a > 0.0F && stored.a < 1.0F ? float4(stored.rgb / stored.a, stored.a) : stored; }
+
+inline auto associated(const float4 straight) -> float4 { return straight.a > 0.0F && straight.a < 1.0F ? float4(straight.rgb * straight.a, straight.a) : straight; }
+
 template <typename Parameters>
 inline auto parameters_of(const device uchar* const record) -> const device Parameters& {
     return *reinterpret_cast<const device Parameters*>(record + sizeof(StepHeader));

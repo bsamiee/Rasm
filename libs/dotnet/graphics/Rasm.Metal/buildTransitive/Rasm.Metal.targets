@@ -3,11 +3,14 @@
 
     <PropertyGroup Label="Metal">
         <_MetalShaders>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'Shaders'))</_MetalShaders>
+        <_MetalShared>$([MSBuild]::NormalizePath('$(_MetalShaders)', 'Shared'))</_MetalShared>
         <_MetalLibrary>$(IntermediateOutputPath)$(AssemblyName).metallib</_MetalLibrary>
         <_MetalVersion>xcrun -sdk macosx metal --version | head -n 1</_MetalVersion>
         <_MetalTypesProject>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)'))</_MetalTypesProject>
         <_MetalTypesPackage>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</_MetalTypesPackage>
         <_MetalTypesFace Condition="'$(_MetalTypesProject)' == '$(_MetalTypesPackage)'">true</_MetalTypesFace>
+        <_MetalIncludes Condition="'$(_MetalTypesFace)' == 'true'">-I "$(_MetalShaders)" -I "$(_MetalShared)"</_MetalIncludes>
+        <_MetalIncludes Condition="'$(_MetalTypesFace)' != 'true'">-I "$(_MetalShared)"</_MetalIncludes>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -15,7 +18,7 @@
     <ItemGroup Label="Metal" Condition="'$(EmbedMetalLibrary)' == 'true'">
         <MetalSource Include="**/*.metal" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'$(EnableDefaultItems)' == 'true'" />
         <Metal Remove="@(MetalSource)" />
-        <MetalHeader Include="$(_MetalShaders)/*.h;**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'@(MetalSource)' != ''" />
+        <MetalHeader Include="$(_MetalShared)/*.h;**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'@(MetalSource)' != ''" />
         <EmbeddedResource Include="$(_MetalLibrary)" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'@(MetalSource)' != ''" />
         <FileWrites Include="$(_MetalLibrary);$(IntermediateOutputPath)metal.inputs" Condition="'@(MetalSource)' != ''" />
         <NxRuntimeInput Include="$(_MetalVersion)" Condition="'@(MetalSource)' != ''" />
@@ -28,8 +31,9 @@
     </ItemGroup>
 
     <ItemGroup Label="Metal Types" Condition="'$(EmbedMetalLibrary)' == 'true' and '$(EnableDefaultItems)' == 'true'">
-        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalShaders)" Access="Public" Condition="'$(_MetalTypesFace)' == 'true'" />
-        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalShaders)" Using="Rasm.Metal" Condition="'$(_MetalTypesFace)' != 'true'" />
+        <BindingHeader Include="Shaders/Shared/*.h" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalShared)" Access="Public" Condition="'$(_MetalTypesFace)' == 'true'" />
+        <BindingHeader Include="Shaders/*.h" MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Shaders" IncludeDirectory="$(_MetalShared)" Access="Internal" Using="Rasm.Metal" Condition="'$(_MetalTypesFace)' == 'true'" />
+        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalShared)" Using="Rasm.Metal" Condition="'$(_MetalTypesFace)' != 'true'" />
     </ItemGroup>
 
     <ItemGroup Label="Metal Types" Condition="@(BindingHeader->AnyHaveMetadataValue('MethodClassName', 'MetalTypes'))">
@@ -39,6 +43,15 @@
         <BindingRemap Include="System.Numerics.Quaternion" Declaration="packed_quaternion" MethodClassName="MetalTypes" />
         <BindingRemap Include="System.Numerics.Matrix3x2" Declaration="packed_float3x2" MethodClassName="MetalTypes" />
         <BindingRemap Include="System.Numerics.Matrix4x4" Declaration="packed_float4x4" MethodClassName="MetalTypes" />
+    </ItemGroup>
+
+    <ItemGroup Label="Internal Metal Types" Condition="@(BindingHeader->AnyHaveMetadataValue('MethodClassName', 'InternalMetalTypes'))">
+        <BindingRemap Include="System.Numerics.Vector2" Declaration="packed_float2" MethodClassName="InternalMetalTypes" />
+        <BindingRemap Include="System.Numerics.Vector3" Declaration="packed_float3" MethodClassName="InternalMetalTypes" />
+        <BindingRemap Include="System.Numerics.Vector4" Declaration="packed_float4" MethodClassName="InternalMetalTypes" />
+        <BindingRemap Include="System.Numerics.Quaternion" Declaration="packed_quaternion" MethodClassName="InternalMetalTypes" />
+        <BindingRemap Include="System.Numerics.Matrix3x2" Declaration="packed_float3x2" MethodClassName="InternalMetalTypes" />
+        <BindingRemap Include="System.Numerics.Matrix4x4" Declaration="packed_float4x4" MethodClassName="InternalMetalTypes" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
@@ -53,7 +66,7 @@
     </Target>
 
     <Target Name="CompileMetal" BeforeTargets="CoreCompile" DependsOnTargets="ListMetalInputs" Condition="'@(MetalSource)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(MetalSource);@(MetalHeader);$(IntermediateOutputPath)metal.inputs;$(MSBuildThisFileFullPath);$(XcodeConfigFile)" Outputs="$(_MetalLibrary)">
-        <Exec Command="xcrun -sdk macosx metal -std=metal4.1 -mmacosx-version-min=$(SupportedOSPlatformVersion) -fmetal-math-mode=safe -fmetal-math-fp32-functions=precise -Werror -I &quot;$(_MetalShaders)&quot; @(MetalSource->'&quot;%(FullPath)&quot;', ' ') -o &quot;$(_MetalLibrary)&quot;" LogStandardErrorAsError="true" />
+        <Exec Command="xcrun -sdk macosx metal -std=metal4.1 -mmacosx-version-min=$(SupportedOSPlatformVersion) -fmetal-math-mode=safe -fmetal-math-fp32-functions=precise -Werror $(_MetalIncludes) @(MetalSource->'&quot;%(FullPath)&quot;', ' ') -o &quot;$(_MetalLibrary)&quot;" LogStandardErrorAsError="true" />
     </Target>
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->

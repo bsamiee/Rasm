@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Hash.h>
-#include <ShaderTypes.h>
 
 // --- [MODELS] --------------------------------------------------------------------------
 

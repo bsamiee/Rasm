@@ -64,7 +64,7 @@ internal sealed class TextureLease(Textures textures) {
     }
 }
 
-internal sealed class Textures(IMTLDevice device) {
+internal sealed class Textures(IMTLDevice device) : IDisposable {
     internal const int MaximumExtent = 16_384;
     private const MTLTextureUsage Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget;
 
@@ -124,6 +124,14 @@ internal sealed class Textures(IMTLDevice device) {
     private static void Emptied(IMTLTexture texture) {
         _ = texture.SetPurgeableState(MTLPurgeableState.Empty);
         texture.Dispose();
+    }
+
+    public void Dispose() {
+        lock (gate) {
+            foreach (CacheEntry entry in entries.Values)
+                Emptied(entry.Texture);
+            entries.Clear();
+        }
     }
 
     // --- [ALLOCATION]

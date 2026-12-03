@@ -4,6 +4,8 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using BitFaster.Caching;
+using BitFaster.Caching.Lru;
 using CommunityToolkit.HighPerformance;
 using CoreFoundation;
 using Foundation;
@@ -23,23 +25,23 @@ namespace Rasm.Metal.Encoding;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record Table {
+internal abstract partial record Table {
     public sealed record Pass(PixelPass Source) : Table;
     public sealed record Texels(ImmutableArray<Vector4> Values, int Width) : Table;
     public sealed record Lattice(Lut3D Values) : Table;
     public sealed record Curve(Lut1D Values) : Table;
 }
 
-public sealed record Binding(int Offset, Table Source);
+internal sealed record Binding(int Offset, Table Source);
 
-public sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
+internal sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
     internal static readonly int Span = Unsafe.SizeOf<StepHeader>();
 
-    public static Parameters Empty { get; } = new([], []);
+    internal static Parameters Empty { get; } = new([], []);
 
-    public static Parameters Of<T>(T value) where T : unmanaged => Of(_ => value);
+    internal static Parameters Of<T>(T value) where T : unmanaged => Of(_ => value);
 
-    public static Parameters Of<T>(Func<Func<Table, TableTexture>, T> written) where T : unmanaged {
+    internal static Parameters Of<T>(Func<Func<Table, TableTexture>, T> written) where T : unmanaged {
         Seq<Table> tables = [];
         T value = written(table => {
             tables = tables.Add(table);
@@ -52,14 +54,14 @@ public sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Binding
             .Map(slot => new Binding(slot.Offset, tables[(int)slot.Handle - 1])));
     }
 
-    public Parameters Record(Parameters content) =>
+    internal Parameters Record(Parameters content) =>
         (Aligned(Span), content.Aligned(Span)) switch {
             var (at, body) => new Parameters(
                 at.Bytes.AddRange(Of(new StepHeader { Stride = (uint)(Span + body.Bytes.Length) }).Bytes).AddRange(body.Bytes),
                 at.Bindings + body.Bindings.Map(binding => binding with { Offset = binding.Offset + at.Bytes.Length + Span })),
         };
 
-    public Call Called(string function) => new(typeof(Call).Assembly, function, Aligned(Span));
+    internal Call Called(string function) => new(typeof(Call).Assembly, function, Aligned(Span));
 
     private Parameters Aligned(int alignment) =>
         (Bytes.Length % alignment) switch { 0 => this, var over => this with { Bytes = Bytes.AddRange(new byte[alignment - over]) } };
@@ -83,32 +85,51 @@ public sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Binding
         };
 }
 
-public sealed record Call(Assembly Library, string Function, Parameters Parameters) {
-    public long Taps { get; init; } = 1L;
-    public Option<int> Wavefront { get; init; }
+internal sealed record Call(Assembly Library, string Function, Parameters Parameters) {
+    internal long Taps { get; init; } = 1L;
+    internal Option<int> Wavefront { get; init; }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class Programs(IMTLDevice device) {
+internal sealed class Programs(IMTLDevice device) : IDisposable {
     private const string ProgramKernel = "color_program";
     private const string RunFunction = "color_run";
     private const string StepFunction = "next_step";
+    private const int PipelineCapacity = 256;
 
     private readonly AtomHashMap<Assembly, Fin<IMTLLibrary>> libraries = AtomHashMap<Assembly, Fin<IMTLLibrary>>();
-    private readonly AtomHashMap<Seq<string>, Fin<IMTLComputePipelineState>> runs = AtomHashMap<Seq<string>, Fin<IMTLComputePipelineState>>();
-    private readonly AtomHashMap<(Assembly Library, string Entry), Fin<IMTLComputePipelineState>> kernels = AtomHashMap<(Assembly Library, string Entry), Fin<IMTLComputePipelineState>>();
+    private readonly IScopedCache<Seq<string>, IMTLComputePipelineState> runs =
+        new ConcurrentLruBuilder<Seq<string>, IMTLComputePipelineState>().WithCapacity(PipelineCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
+    private readonly IScopedCache<(Assembly Library, string Entry), IMTLComputePipelineState> kernels =
+        new ConcurrentLruBuilder<(Assembly Library, string Entry), IMTLComputePipelineState>().WithCapacity(PipelineCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
 
     // --- [PIPELINES]
 
-    public IO<IMTLComputePipelineState> Run(Seq<string> functions) => IO.lift(() => runs.FindOrAdd(functions, () => Stitched(functions)));
+    internal IO<Lifetime<IMTLComputePipelineState>> Run(Seq<string> functions) => use(IO.lift(() => Cached(runs, functions, () => Stitched(functions))));
 
-    public IO<IMTLComputePipelineState> Kernel(Assembly library, string entry) =>
-        IO.lift(() => kernels.FindOrAdd((library, entry), () =>
+    internal IO<Lifetime<IMTLComputePipelineState>> Kernel(Assembly library, string entry) =>
+        use(IO.lift(() => Cached(kernels, (library, entry), () =>
             from loaded in Library(library)
             from function in Function(loaded, entry)
             from pipeline in Refused(device.CreateComputePipelineState(function, out NSError error), error, entry)
-            select pipeline));
+            select pipeline)));
+
+    internal static Fin<Lifetime<T>> Cached<TKey, T>(IScopedCache<TKey, T> cache, TKey key, Func<Fin<T>> create) where TKey : notnull where T : IDisposable {
+        if (cache.ScopedTryGet(key, out Lifetime<T>? held) && held is not null)
+            return held;
+        held?.Dispose();
+        return create().Map(made => {
+            bool adopted = false;
+            Lifetime<T> lifetime = cache.ScopedGetOrAdd(key, _ => {
+                adopted = true;
+                return new Scoped<T>(made);
+            });
+            if (!adopted)
+                made.Dispose();
+            return lifetime;
+        });
+    }
 
     private Fin<IMTLComputePipelineState> Stitched(Seq<string> functions) =>
         from library in Library(typeof(Programs).Assembly)
@@ -163,11 +184,21 @@ internal sealed class Programs(IMTLDevice device) {
 
     private static Fin<T> Refused<T>(T? made, NSError? error, object subject) where T : class =>
         Optional(made).ToFin(Fault.Of(MetalReason.Refused, subject, inner: Optional(error).Map(static failed => Error.New(new NSErrorException(failed)))));
+
+    // --- [RELEASE]
+
+    public void Dispose() {
+        runs.Clear();
+        kernels.Clear();
+        foreach (Fin<IMTLLibrary> library in libraries.Values)
+            library.IfSucc(static loaded => loaded.Dispose());
+        libraries.Clear();
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Calls {
+internal static class Calls {
 
     // --- [ALPHA]
 
@@ -177,7 +208,7 @@ public static class Calls {
 
     // --- [COLOR]
 
-    public static Seq<Call> Color(ColorTransform transform, PixelPass input) =>
+    internal static Seq<Call> Color(ColorTransform transform, PixelPass input) =>
         transform.Switch(input,
             cube: static (_, cube) => [Parameters.Of(bind => new CubeParameters {
                 Interpolation = cube.Interpolation.Code(), Size = (uint)cube.Lattice.Size, DomainMinimum = cube.Lattice.DomainMinimum, DomainMaximum = cube.Lattice.DomainMaximum,
@@ -201,7 +232,7 @@ public static class Calls {
             cdl: static (_, cdl) => [Parameters.Of(new CdlParameters {
                 Forward = cdl.Style.Forward.Flag, Clamps = cdl.Style.Clamps.Flag, Slope = cdl.Slope, Offset = cdl.Offset, Power = cdl.Power, Saturation = cdl.Saturation, Luma = CdlStyle.Luma,
             }).Called(Named(cdl))],
-            transfer: static (_, transfer) => [Transferred(transfer.Function, transfer.Inverted).Called(Named(transfer, transfer.Function))],
+            transfer: static (_, transfer) => transfer.Function is Transfer.Linear ? [] : [Transferred(transfer.Function, transfer.Inverted).Called(Named(transfer, transfer.Function))],
             gamutCompression: static (_, compression) => [Parameters.Of(new GamutCompressionParameters {
                 Threshold = compression.Compression.Threshold, Limit = compression.Compression.Limit, Power = compression.Compression.Power, Inverted = compression.Inverted.Flag,
             }).Called(Named(compression))],
@@ -272,7 +303,7 @@ public static class Calls {
 
     // --- [POSITIONAL]
 
-    public static Call Positional(PositionalOperation operation) =>
+    internal static Call Positional(PositionalOperation operation) =>
         operation.Switch(
             pull: static pull => pull.Field.Switch(pull,
                 illumination: static (owner, illumination) => Parameters.Of(bind => new PullIlluminationParameters { Pull = Pulled(owner, bind), Lens = illumination.Lens.Parameters }),
@@ -330,20 +361,20 @@ public static class Calls {
 
     // --- [QUANTIZATION]
 
-    public static Call Uniform(QuantizationScheme.Uniform uniform) =>
+    internal static Call Uniform(QuantizationScheme.Uniform uniform) =>
         uniform.Method.Pattern.Match(
             Left: thresholds => Parameters.Of(bind => new UniformParameters { MaxCode = uniform.Levels.MaxCode, Amount = uniform.Amount, Dither = Thresholded(thresholds, bind) })
                 .Called(Named(uniform, thresholds)),
             Right: diffusion => Parameters.Of(bind => new UniformParameters { MaxCode = uniform.Levels.MaxCode, Amount = uniform.Amount, Dither = Diffused(diffusion, bind) })
                 .Called(Named(uniform, diffusion)) with { Taps = diffusion.Weights.Length, Wavefront = diffusion.Weights.Width });
 
-    public static Call Posterized(QuantizationScheme.Posterized posterized) =>
+    internal static Call Posterized(QuantizationScheme.Posterized posterized) =>
         Parameters.Of(bind => new PosterizedParameters {
             MaxCode = posterized.Levels.MaxCode, Amount = posterized.Amount, PreserveHue = posterized.PreserveHue, Cell = posterized.Cell,
             Thresholds = Thresholded(ThresholdMap.Bayer8, bind).Thresholds,
         }).Called(Named(posterized));
 
-    public static Option<Call> Palette(QuantizationScheme.Palette palette) =>
+    internal static Option<Call> Palette(QuantizationScheme.Palette palette) =>
         palette.Strength is 0f
             ? None
             : palette.Method.Pattern.Match(
@@ -356,7 +387,7 @@ public static class Calls {
 
     private const long JpegGenerationTaps = 576L;
 
-    public static Call Jpeg(QuantizationScheme.Jpeg jpeg) =>
+    internal static Call Jpeg(QuantizationScheme.Jpeg jpeg) =>
         Parameters.Of(new JpegParameters {
             Quality = jpeg.Codec.Quality, Color = jpeg.Codec.Color.Code, Generations = jpeg.Generations, HasCoded = jpeg.Coded.IsSome.Flag,
             Width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), Height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
@@ -364,7 +395,7 @@ public static class Calls {
 
     // --- [COMPOSITING]
 
-    public static Call Composited(PixelPass.Composited composited) =>
+    internal static Call Composited(PixelPass.Composited composited) =>
         composited.Compositing.Masks.Fold(
                 Parameters.Of(new CompositedParameters {
                     Mode = composited.Compositing.Mode.Code, Opacity = composited.Compositing.Opacity, Alpha = composited.Compositing.Alpha.Code(),
@@ -383,7 +414,7 @@ public static class Calls {
 
     // --- [WARPING]
 
-    public static Call Warped(PixelPass.Warped warped) =>
+    internal static Call Warped(PixelPass.Warped warped) =>
         warped.Samples.Fold(
                 Parameters.Of(new WarpedParameters { Samples = (uint)warped.Samples.Count }),
                 static (parameters, sample) => parameters.Record(Mapped(Parameters.Of(new WarpSampleParameters { Gains = sample.Gains }), sample.Map)))
@@ -453,7 +484,7 @@ public static class Calls {
 
     // --- [GENERATED]
 
-    public static Option<Call> Generated(ProceduralField field) =>
+    internal static Option<Call> Generated(ProceduralField field) =>
         field.Switch(
             normals: static normals => Parameters.Of(new NormalsParameters { Seed = normals.Seed.Parameters, HasLines = normals.Lines.IsSome.Flag, Lines = normals.Lines.IfNone(0) }).Called(Named(normals)),
             tiled: static tiled => Parameters.Of(bind => new TiledParameters {
@@ -495,7 +526,7 @@ public static class Calls {
     private const int AcesWraps = 3;
     private const int AcesRows = 3;
 
-    public static PixelPass Lit(SignalLight light) =>
+    internal static PixelPass Lit(SignalLight light) =>
         new PixelPass.Point(new PixelPass.Kernel(new PixelKernel<SignalColor>(new SignalColor { Color = new Vector4(light.Linear.AsVector3(), 1f) }), [], Texel), light.Encoding);
 
     internal static Seq<PixelPass> Lights(ImageFilter filter) =>

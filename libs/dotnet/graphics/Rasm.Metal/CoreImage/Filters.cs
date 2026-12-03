@@ -13,7 +13,6 @@ using Rasm.Imaging.Quantization;
 using Rasm.Metal.Encoding;
 using Rasm.Metal.Graph;
 using Rasm.Metal.PerformanceShaders;
-using SixLabors.ImageSharp.Processing.Processors.Quantization;
 
 namespace Rasm.Metal.CoreImage;
 
@@ -32,26 +31,30 @@ internal static class Filters {
     internal static IO<Unit> Palettized(CommandScope scope, QuantizationScheme.Palette palette, Option<Call> dither, MPSImage input, MPSImage destination) =>
         (from extent in input.Colored
          from entries in palette.Source.Switch((Scope: scope, Input: input, Extent: extent),
-             reduced: static (state, reduced) =>
-                 Reduce(state.Scope, state.Input, state.Extent, int.Clamp(reduced.Colors.IfNone(QuantizerConstants.MaxColors), QuantizerConstants.MinColors, QuantizerConstants.MaxColors)),
+             reduced: static (state, reduced) => Reduce(state.Scope, state.Input, state.Extent, reduced.Count),
              mapped: static (state, mapped) => state.Scope.Image(mapped.Lights))
          from written in dither.Match(
              Some: call => scope.Dispatch(call with { Taps = call.Taps + ((long)entries.Width * (long)entries.Height) }, destination, [input, entries]),
              None: () => Nearest(scope, input, entries, destination))
          select written).Bracket();
 
-    private static IO<MPSImage> Reduce(CommandScope scope, MPSImage input, PixelExtent extent, int count) =>
+    internal static IO<(MPSImage Colors, MPSImage Means)> ClusterMeans(CommandScope scope, MPSImage input, PixelExtent extent, SampleRegion region, int count, bool stored) =>
         from strip in IO.lift(PixelExtent.Validated(count, 1))
         from colors in scope.Scratch(extent)
         from levels in scope.Scratch(extent)
         from seeds in scope.Scratch(strip)
         from means in scope.Scratch(strip)
-        from entries in scope.Scratch(strip)
-        from covered in scope.Dispatch(new ColorSamples { Region = Statistics.Region(extent), Stored = true.Flag }, colors, [input])
-        from levelled in scope.Dispatch(Statistics.Luminance(Statistics.Region(extent), None) with { Stored = true.Flag }, levels, [input])
+        from covered in scope.Dispatch(new ColorSamples { Region = region, Stored = stored.Flag }, colors, [input])
+        from levelled in scope.Dispatch(Statistics.Luminance(region, None) with { Stored = stored.Flag }, levels, [input])
         from picked in scope.Execute(new LevelPicks(extent, count), [colors, levels], [seeds])
         from clustered in Cluster(scope, colors, extent, seeds, count, means)
-        from occupied in scope.Execute(new OccupiedMeans(count), [means], [entries])
+        select ((MPSImage)colors, (MPSImage)means);
+
+    private static IO<MPSImage> Reduce(CommandScope scope, MPSImage input, PixelExtent extent, int count) =>
+        from strip in IO.lift(PixelExtent.Validated(count, 1))
+        from clustered in ClusterMeans(scope, input, extent, Statistics.Region(extent), count, stored: true)
+        from entries in scope.Scratch(strip)
+        from occupied in scope.Execute(new OccupiedMeans(count), [clustered.Means], [entries])
         select (MPSImage)entries;
 
     private static IO<Unit> Nearest(CommandScope scope, MPSImage input, MPSImage entries, MPSImage destination) =>

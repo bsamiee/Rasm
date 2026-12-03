@@ -80,47 +80,75 @@ internal static unsafe class Denoise {
     internal static IO<Unit> Denoised(CommandScope scope, PixelPass.Denoised pass, MPSImage color, MPSImage destination) =>
         pass.Filter.Switch((Scope: scope, pass.Quality, Color: color, Destination: destination),
             beauty: static (state, beauty) =>
-                from unguided in IO.lift(Fault.Unless(beauty.Guides.IsNone, ImagingReason.Unsupported, nameof(DenoiseGuides.Albedo)))
-                from filtered in Filtered(state.Scope, new OidnFilter([.. "RT\0"u8], [.. "color\0"u8], [([.. "hdr\0"u8], true)]), state.Quality, state.Color, state.Destination)
+                from albedo in beauty.Guides.TraverseM(guides => state.Scope.Image(guides.Albedo)).As()
+                from normal in beauty.Guides.Bind(static guides => guides.Normal).TraverseM(normal => state.Scope.Image(normal)).As()
+                let parameters = beauty.Guides.Match<Seq<(ImmutableArray<byte>, bool)>>(
+                    Some: static guides => [([.. "hdr\0"u8], true), ([.. "cleanAux\0"u8], guides.Clean)],
+                    None: static () => [([.. "hdr\0"u8], true)])
+                from filtered in Filtered(state.Scope, new OidnFilter([.. "RT\0"u8], [.. "color\0"u8], parameters), state.Quality, state.Color, albedo, normal, state.Destination)
                 select filtered,
             lightmap: static (state, lightmap) =>
-                Filtered(state.Scope, new OidnFilter([.. "RTLightmap\0"u8], [.. "color\0"u8], [([.. "directional\0"u8], lightmap.Directional)]), state.Quality, state.Color, state.Destination),
-            albedo: static (_, albedo) => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, Calls.Named(albedo))),
-            normal: static (state, _) => Filtered(state.Scope, new OidnFilter([.. "RT\0"u8], [.. "normal\0"u8], []), state.Quality, state.Color, state.Destination));
+                Filtered(state.Scope, new OidnFilter([.. "RTLightmap\0"u8], [.. "color\0"u8], [([.. "directional\0"u8], lightmap.Directional)]), state.Quality, state.Color, None, None, state.Destination),
+            albedo: static (state, _) =>
+                Filtered(state.Scope, new OidnFilter([.. "RT\0"u8], [.. "albedo\0"u8], []), state.Quality, state.Color, None, None, state.Destination),
+            normal: static (state, _) =>
+                Filtered(state.Scope, new OidnFilter([.. "RT\0"u8], [.. "normal\0"u8], []), state.Quality, state.Color, None, None, state.Destination));
 
-    private static IO<Unit> Filtered(CommandScope scope, OidnFilter filter, DenoiseQuality quality, MPSImage source, MPSImage destination) =>
-        from extent in source.Colored
-        from written in destination.Colored
-        from matched in IO.lift(Fault.Unless(written == extent, MetalReason.Mismatch, (written, extent)))
-        from device in IO.lift(scope.Encoder.Oidn.Open())
-        let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
-        from shared in use(IO.lift(() => Optional(scope.Encoder.Device.CreateBuffer(row * (nuint)extent.Height, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, (extent.Width, extent.Height)))))
-        from stored in IO.lift(() => {
-            using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
-            blit.CopyFromTexture(source.Texture, 0, 0, new MTLOrigin(0, 0, 0), new MTLSize(extent.Width, extent.Height, 1), shared, 0, row, row * (nuint)extent.Height);
-            blit.EndEncoding();
-            scope.Buffer.CommitAndContinue();
-            return unit;
-        })
-        from token in cancelToken
-        from executed in IO.lift(Executed(device, filter, quality, extent, shared, token))
-        from loaded in IO.lift(() => {
-            using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
-            blit.CopyFromBuffer(shared, 0, row, row * (nuint)extent.Height, new MTLSize(extent.Width, extent.Height, 1), destination.Texture, 0, 0, new MTLOrigin(0, 0, 0));
-            blit.EndEncoding();
-            return unit;
-        })
-        select loaded;
+    private static IO<Unit> Filtered(CommandScope scope, OidnFilter filter, DenoiseQuality quality, MPSImage source, Option<MPSImage> albedo, Option<MPSImage> normal, MPSImage destination) =>
+        (from extent in source.Colored
+         from written in destination.Colored
+         from matched in IO.lift(Fault.Unless(written == extent, MetalReason.Mismatch, (written, extent)))
+         from albedoChecked in albedo.TraverseM(image => image.Colored.Bind(size => IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent))))).As()
+         from normalChecked in normal.TraverseM(image => image.Colored.Bind(size => IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent))))).As()
+         from device in IO.lift(scope.Encoder.Oidn.Open())
+         let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
+         let bytes = row * (nuint)extent.Height
+         from shared in PrivateBuffer(scope.Encoder.Device, bytes, extent)
+         from albedoBuffer in albedo.TraverseM(_ => PrivateBuffer(scope.Encoder.Device, bytes, extent)).As()
+         from normalBuffer in normal.TraverseM(_ => PrivateBuffer(scope.Encoder.Device, bytes, extent)).As()
+         from stored in IO.lift(() => {
+             using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
+             MTLSize size = new(extent.Width, extent.Height, 1);
+             blit.CopyFromTexture(source.Texture, 0, 0, new MTLOrigin(0, 0, 0), size, shared, 0, row, bytes);
+             ignore(from image in albedo from buffer in albedoBuffer select Copy(blit, image.Texture, size, buffer, row, bytes));
+             ignore(from image in normal from buffer in normalBuffer select Copy(blit, image.Texture, size, buffer, row, bytes));
+             blit.EndEncoding();
+             scope.Buffer.CommitAndContinue();
+             return unit;
+         })
+         from token in cancelToken
+         from executed in IO.lift(Executed(device, filter, quality, extent, shared, albedoBuffer, normalBuffer, token))
+         from loaded in IO.lift(() => {
+             using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
+             blit.CopyFromBuffer(shared, 0, row, bytes, new MTLSize(extent.Width, extent.Height, 1), destination.Texture, 0, 0, new MTLOrigin(0, 0, 0));
+             blit.EndEncoding();
+             return unit;
+         })
+         select loaded).Bracket();
 
-    private static Fin<Unit> Executed(nint device, OidnFilter stated, DenoiseQuality quality, PixelExtent extent, IMTLBuffer shared, CancellationToken token) {
+    private static IO<IMTLBuffer> PrivateBuffer(IMTLDevice device, nuint bytes, PixelExtent extent) =>
+        use(IO.lift(() => Optional(device.CreateBuffer(bytes, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, (extent.Width, extent.Height)))));
+
+    private static Unit Copy(IMTLBlitCommandEncoder blit, IMTLTexture texture, MTLSize size, IMTLBuffer buffer, nuint row, nuint bytes) {
+        blit.CopyFromTexture(texture, 0, 0, new MTLOrigin(0, 0, 0), size, buffer, 0, row, bytes);
+        return unit;
+    }
+
+    private static Fin<Unit> Executed(nint device, OidnFilter stated, DenoiseQuality quality, PixelExtent extent, IMTLBuffer shared, Option<IMTLBuffer> albedo, Option<IMTLBuffer> normal, CancellationToken token) {
         nuint pixel = (nuint)Unsafe.SizeOf<Vector4>();
         nuint width = (nuint)extent.Width;
         nuint height = (nuint)extent.Height;
         using GCHandle<object> monitor = new(token);
         OIDNBufferImpl* buffer = NativeMethods.oidnNewSharedBufferFromMetal((OIDNDeviceImpl*)device, (void*)shared.Handle);
-        fixed (byte* type = stated.Type.AsSpan(), image = stated.Image.AsSpan(), output = "output\0"u8, level = "quality\0"u8) {
+        OIDNBufferImpl* albedoBuffer = albedo.Case is IMTLBuffer heldAlbedo ? NativeMethods.oidnNewSharedBufferFromMetal((OIDNDeviceImpl*)device, (void*)heldAlbedo.Handle) : null;
+        OIDNBufferImpl* normalBuffer = normal.Case is IMTLBuffer heldNormal ? NativeMethods.oidnNewSharedBufferFromMetal((OIDNDeviceImpl*)device, (void*)heldNormal.Handle) : null;
+        fixed (byte* type = stated.Type.AsSpan(), image = stated.Image.AsSpan(), output = "output\0"u8, level = "quality\0"u8, albedoName = "albedo\0"u8, normalName = "normal\0"u8) {
             OIDNFilterImpl* filter = NativeMethods.oidnNewFilter((OIDNDeviceImpl*)device, (sbyte*)type);
             NativeMethods.oidnSetFilterImage(filter, (sbyte*)image, buffer, OIDNFormat.OIDN_FORMAT_FLOAT3, width, height, 0, pixel, width * pixel);
+            if (albedoBuffer is not null)
+                NativeMethods.oidnSetFilterImage(filter, (sbyte*)albedoName, albedoBuffer, OIDNFormat.OIDN_FORMAT_FLOAT3, width, height, 0, pixel, width * pixel);
+            if (normalBuffer is not null)
+                NativeMethods.oidnSetFilterImage(filter, (sbyte*)normalName, normalBuffer, OIDNFormat.OIDN_FORMAT_FLOAT3, width, height, 0, pixel, width * pixel);
             NativeMethods.oidnSetFilterImage(filter, (sbyte*)output, buffer, OIDNFormat.OIDN_FORMAT_FLOAT3, width, height, 0, pixel, width * pixel);
             foreach ((ImmutableArray<byte> name, bool value) in stated.Parameters) {
                 fixed (byte* parameter = name.AsSpan())
@@ -138,9 +166,15 @@ internal static unsafe class Denoise {
             Fin<Unit> status = Status(device);
             if (filter is not null)
                 NativeMethods.oidnReleaseFilter(filter);
+            if (normalBuffer is not null)
+                NativeMethods.oidnReleaseBuffer(normalBuffer);
+            if (albedoBuffer is not null)
+                NativeMethods.oidnReleaseBuffer(albedoBuffer);
             if (buffer is not null)
                 NativeMethods.oidnReleaseBuffer(buffer);
             GC.KeepAlive(shared);
+            GC.KeepAlive(albedo);
+            GC.KeepAlive(normal);
             return status;
         }
     }

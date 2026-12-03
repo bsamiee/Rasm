@@ -5,7 +5,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
-using SixLabors.ImageSharp.PixelFormats;
 
 namespace Rasm.Imaging.Filtering;
 
@@ -73,7 +72,7 @@ public static class Gaussian {
 public static class Glare {
     public static Fin<Option<PixelPass>> Spread(PixelPass input, float threshold, float knee, Func<PixelPass, Fin<PixelPass>> spread, BlendingMode mode, float weight, Seq<Mask> masks) =>
         spread(new PixelPass.Positional(input, new PositionalOperation.BrightPass(threshold, knee)))
-            .Map(light => mode.Mixed(input, BlendingMode.Normal.Composite(input, light.WithAlpha(input).Straight, 1f, [], PixelAlphaCompositionMode.SrcAtop), weight, masks));
+            .Map(light => mode.Mixed(input, BlendingMode.Normal.Composite(input, light.WithAlpha(input).Straight, 1f, [], AlphaComposition.SrcAtop), weight, masks));
 
     public static PixelPass Dirt(PixelPass light, PixelPass texture, float gain) =>
         BlendingMode.Multiply.Composite(light.Opaque, new PixelPass.Point(texture.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, []);

@@ -1,4 +1,3 @@
-#include <Blend.h>
 #include <Fields.h>
 #include <Hash.h>
 #include <Noise.h>

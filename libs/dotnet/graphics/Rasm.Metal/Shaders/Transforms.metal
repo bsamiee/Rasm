@@ -49,8 +49,6 @@
     return float4(exponent_applied(color.rgb, parameters_of<ExponentParameters>(step)), color.a);
 }
 
-[[stitchable]] auto transfer_linear(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return color; }
-
 [[stitchable]] auto transfer_gamma(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     return float4(transfer_gamma_applied(color.rgb, parameters_of<TransferGammaParameters>(step)), color.a);
 }
@@ -162,12 +160,17 @@
 [[kernel]] void color_program(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                               metal::texture2d<float, metal::access::read> input [[texture(1)]],
                               const device uchar* steps [[buffer(0)]],
-                              const uint2 position [[thread_position_in_grid]]) {
+                              constant GridOrigin& origin [[buffer(1)]],
+                              const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     output.write(color_run(input.read(position), position, uint2(output.get_width(), output.get_height()), steps), position);
 }
 
-[[kernel]] void signal_color(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant SignalColor& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
-    output.write(float4(parameters.Color), position);
+[[kernel]] void signal_color(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+                             constant SignalColor& parameters [[buffer(0)]],
+                             constant GridOrigin& origin [[buffer(1)]],
+                             const uint2 within [[thread_position_in_grid]]) {
+    output.write(float4(parameters.Color), grid_position(within, origin));
 }
 
 [[kernel]] void aces_tables(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device AcesTables& rendering [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {

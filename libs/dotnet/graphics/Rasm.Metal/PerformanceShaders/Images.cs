@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Drawing;
 using Metal;
 using MetalPerformanceShaders;
@@ -6,6 +7,58 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Encoding;
 
 namespace Rasm.Metal.PerformanceShaders;
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
+    private readonly Lock gate = new();
+    private readonly Dictionary<(Type Kind, MPSImageEdgeMode Edge), MPSKernel> kernels = [];
+
+    internal T Get<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create) where T : MPSKernel {
+        lock (gate) {
+            if (kernels.TryGetValue((typeof(T), edge), out MPSKernel? held))
+                return (T)held;
+            T made = create(device);
+            if (made is MPSUnaryImageKernel unary)
+                unary.EdgeMode = edge;
+            kernels[(typeof(T), edge)] = made;
+            return made;
+        }
+    }
+
+    internal Unit Encode(MPSUnaryImageKernel kernel, MPSCommandBuffer buffer, MPSImage source, MPSImage destination, Seq<MTLRegion> regions, long taps, Action<long> spend) {
+        lock (gate) {
+            MTLRegion priorClip = kernel.ClipRect;
+            MPSOffset priorOffset = kernel.Offset;
+            try {
+                foreach (MTLRegion region in regions) {
+                    spend(region.Size.Width * region.Size.Height * taps);
+                    if (regions.Count > 1)
+                        (kernel.ClipRect, kernel.Offset) = (region, new MPSOffset { X = priorOffset.X + region.Origin.X, Y = priorOffset.Y + region.Origin.Y, Z = priorOffset.Z });
+                    kernel.EncodeToCommandBuffer(buffer, source, destination);
+                }
+            } finally {
+                if (regions.Count > 1)
+                    (kernel.ClipRect, kernel.Offset) = (priorClip, priorOffset);
+            }
+        }
+        return unit;
+    }
+
+    internal Unit Multiply(MPSCommandBuffer buffer, MPSImage primary, MPSImage secondary, MPSImage destination) {
+        lock (gate)
+            Get(MPSImageEdgeMode.Zero, static d => new MPSImageMultiply(d)).EncodeToCommandBuffer(buffer, primary, secondary, destination);
+        return unit;
+    }
+
+    public void Dispose() {
+        lock (gate) {
+            foreach (MPSKernel kernel in kernels.Values)
+                kernel.Dispose();
+            kernels.Clear();
+        }
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,16 +99,7 @@ internal static class Images {
 
         internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long taps = 1L) =>
             from regions in IO.lift(CommandSegments.Regions(destination.Width, destination.Height, taps, new MTLSize(1, 1, 1)))
-            from encoded in IO.lift(() => {
-                MPSOffset offset = kernel.Offset;
-                foreach (MTLRegion region in regions) {
-                    ignore(scope.Buffer.Spent(region.Size.Width * region.Size.Height * taps));
-                    if (regions.Count > 1)
-                        (kernel.ClipRect, kernel.Offset) = (region, new MPSOffset { X = offset.X + region.Origin.X, Y = offset.Y + region.Origin.Y, Z = offset.Z });
-                    kernel.EncodeToCommandBuffer(scope.Buffer, source, destination);
-                }
-                return unit;
-            })
+            from encoded in IO.lift(() => scope.Encoder.MpsKernels.Encode(kernel, scope.Buffer, source, destination, regions, taps, spent => ignore(scope.Buffer.Spent(spent))))
             select encoded;
 
         internal IO<Unit> Copy(MPSImage source, MPSImage destination, Rectangle region, Point place) => scope.Copy(source, destination, region, place, 0);
