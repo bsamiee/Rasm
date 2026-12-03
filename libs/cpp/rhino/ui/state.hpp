@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -21,8 +22,6 @@ namespace rasm::rhino::ui {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-using FocusReason = CRhinoUserInterfaceObject::FocusReason;
-
 class Focusable {
 public:
     Focusable() = default;
@@ -30,9 +29,9 @@ public:
     Focusable(Focusable&&) = delete("focusable object is a UI object Rhino holds at its address");
     auto operator=(const Focusable&) -> Focusable& = delete("focusable object is a UI object Rhino holds at its address");
     auto operator=(Focusable&&) -> Focusable& = delete("focusable object is a UI object Rhino holds at its address");
-    virtual ~Focusable() = default;
+    virtual ~Focusable();
 
-    virtual auto enter(CRhinoDoc& document, bool forward, FocusReason reason, display::Clock::time_point now) -> bool = 0;
+    virtual auto enter(CRhinoDoc& document, bool forward, display::Clock::time_point now) -> bool = 0;
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -40,7 +39,7 @@ public:
 // --- [BINDINGS]
 
 struct Binding {
-    display::Clock::duration commit_delay;
+    std::chrono::duration<double> commit_delay;
     ON_UUID owner;
     unsigned int document;
     unsigned int viewport;
@@ -66,7 +65,7 @@ struct Child {
 
 struct Focus {
     Part part;
-    FocusReason reason;
+    CRhinoUserInterfaceObject::FocusReason reason;
 };
 
 struct PointerPosition {
@@ -115,7 +114,6 @@ struct Stepping {
     input::Hold held;
     CRhinoMouseEventArgs mouse;
     Timer commit{};
-    std::uint32_t component;
     double steps{};
 };
 
@@ -162,7 +160,7 @@ public:
 
     auto AcceptsKeyboardFocus() const -> bool override;
 
-    auto enter(CRhinoDoc& document, bool forward, FocusReason reason, display::Clock::time_point now) -> bool override;
+    auto enter(CRhinoDoc& document, bool forward, display::Clock::time_point now) -> bool override;
 
     virtual auto targets() const -> std::vector<Target> = 0;
 
@@ -178,7 +176,7 @@ private:
 
     auto step(const CRhinoMouseEventArgs& mouse, double delta, bool precise, display::Clock::time_point now) -> void;
 
-    auto take(CRhinoDoc& document, Part part, FocusReason reason, display::Clock::time_point now) -> void;
+    auto take(CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, display::Clock::time_point now) -> void;
 
     std::weak_ptr<Overlay> overlay_;
     std::optional<Part> hovered_;
@@ -187,8 +185,6 @@ private:
 extern template class DefinedUserInterfaceObject<CRhinoUserInterfaceObject>;
 
 extern template class DefinedUserInterfaceObject<CRhinoUserInterfaceLabel>;
-
-class Canvas;
 
 struct Panels;
 
@@ -214,7 +210,7 @@ public:
     std::weak_ptr<display::State> display;
     Binding binding;
     std::vector<RasmRhinoHandle> lists;
-    std::shared_ptr<Canvas> canvas;
+    std::shared_ptr<DefinedUserInterfaceObject<CRhinoUserInterfaceObject>> canvas;
     std::shared_ptr<Panels> panels;
     std::shared_ptr<CRhinoUserInterfaceTextBox> typed;
     Gesture gesture;
@@ -236,6 +232,8 @@ public:
     auto shows(const CRhinoViewport& viewport) const -> bool override;
 
     auto extends(const CRhinoViewport& viewport) const -> bool override;
+
+    auto redefined() -> void override;
 
 private:
     std::shared_ptr<Overlay> overlay_;
@@ -274,15 +272,13 @@ auto layout(Overlay& overlay) -> void;
 
 auto claims(const Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> bool;
 
-auto dismisses(const Overlay& overlay) -> bool;
-
-auto dismiss(Overlay& overlay, const CRhinoMouseEventArgs& mouse, display::Clock::time_point now) -> void;
+auto dismiss(Overlay& overlay, const CRhinoMouseEventArgs& mouse, display::Clock::time_point now) -> bool;
 
 auto enter_panels(const Overlay& overlay, CRhinoDoc& document, bool forward, display::Clock::time_point now) -> bool;
 
 // --- [CELLS]
 
-auto cell_of(const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, std::uint32_t cell) -> Child;
+auto cell_of(const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, std::uint32_t cell, RasmRhinoCellKind kind) -> Child;
 
 auto typed_entry_of(const std::shared_ptr<Overlay>& overlay, Part part, const ON_3dPoint& at, const ON_wString& readout) -> std::shared_ptr<CRhinoUserInterfaceTextBox>;
 

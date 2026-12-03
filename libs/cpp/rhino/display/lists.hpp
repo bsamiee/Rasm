@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -12,7 +13,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <tuple>
 
 #include "rhino/display/lists.h"
 #include "rhino/display/state.hpp"
@@ -41,8 +41,6 @@ enum class ParseError : std::uint8_t {
     DivideByZero,
     Overflow,
 };
-
-using DrawableClasses = std::tuple<ON_Curve, ON_Hatch, ON_PointCloud, ON_Mesh, ON_Brep, ON_Surface, ON_SubD, ON_Annotation, ON_TextDot, ON_Light, ON_NurbsCage>;
 
 using HostQuery = auto (Host::*)(const CRhinoViewport&) const -> bool;
 
@@ -142,6 +140,12 @@ inline auto fraction_of(ON_Interval range, bool logarithmic, double value) -> do
     return ON_Interval{scaled(range[0]), scaled(range[1])}.NormalizedParameterAt(scaled(value));
 }
 
+inline auto value_at(ON_Interval range, bool logarithmic, double fraction) -> std::optional<double> {
+    const auto scaled = [logarithmic](double value) { return logarithmic ? std::log(value) : value; };
+    const ON_Interval reach{scaled(range[0]), scaled(range[1])};
+    return std::isnormal(reach.Length()) ? std::optional{logarithmic ? std::exp(reach.ParameterAt(fraction)) : reach.ParameterAt(fraction)} : std::nullopt;
+}
+
 inline auto digest_of(const ON_SHA1& sha1) -> std::uint64_t {
     const ON_SHA1_Hash hash = sha1.Hash();
     std::array<std::uint8_t, sizeof(std::uint64_t)> head{};
@@ -164,6 +168,14 @@ constexpr auto slice(Pool& pool [[clang::lifetimebound]], RasmRhinoRange range) 
 
 inline auto frame_of(const RasmRhinoPlane& plane) -> ON_Plane {
     return ON_Plane{std::bit_cast<ON_3dPoint>(plane.origin), std::bit_cast<ON_3dVector>(plane.xaxis), std::bit_cast<ON_3dVector>(plane.yaxis)};
+}
+
+template <std::derived_from<ON_Geometry> Derived>
+auto cast(const Geometry& geometry [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Refusal> {
+    return geometry.visit(Overloaded{
+        [](const std::shared_ptr<const Derived>& held) { return std::expected<std::reference_wrapper<const Derived>, Refusal>{*held}; },
+        [](const auto&) -> std::expected<std::reference_wrapper<const Derived>, Refusal> { return std::unexpected{Refusal::Mismatched}; },
+    });
 }
 
 // --- [TEXT]
@@ -326,6 +338,6 @@ auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeli
 
 // --- [CONDUITS]
 
-auto extents_of(const std::shared_ptr<State>& state) -> std::unique_ptr<CRhinoDisplayConduit>;
+auto extents_of(State& state) -> std::unique_ptr<CRhinoDisplayConduit>;
 
 }

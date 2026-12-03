@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -26,7 +27,7 @@ auto straighten(const ON_Brep& brep, double tolerance) {
     return modify(std::unique_ptr<ON_Brep>{ON_Brep::New(brep)}, [tolerance](ON_Brep& straightened) { return RhinoStraightenBrep(straightened, tolerance) > 0; });
 }
 
-auto merge_cylindrical_faces(const ON_Brep& brep, std::int32_t face0, std::int32_t face1, double tolerance, double angle_tolerance) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
+auto merge_cylindrical_faces(std::int32_t face0, std::int32_t face1, const ON_Brep& brep, double tolerance, double angle_tolerance) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
     const ON_COMPONENT_INDEX first{ON_COMPONENT_INDEX::brep_face, face0};
     const ON_COMPONENT_INDEX second{ON_COMPONENT_INDEX::brep_face, face1};
     return brep.Face(first) == nullptr || brep.Face(second) == nullptr ? std::unexpected{Refusal::OutOfRange}
@@ -56,11 +57,7 @@ extern "C" RasmRhinoStatus rasm_rhino_modeling_brep_straighten(const void* brep,
 
 extern "C" RasmRhinoStatus
 rasm_rhino_modeling_cylindrical_faces_merge(const void* brep, int32_t face0, int32_t face1, double tolerance, double angle_tolerance, void* _Nullable* _Nonnull merged) noexcept {
-    return status_of(build_from([face0, face1](const ON_Brep& source, double distance, double angle) { return merge_cylindrical_faces(source, face0, face1, distance, angle); },
-                                geometry_of<ON_Brep>(brep),
-                                positive(tolerance),
-                                positive(angle_tolerance)),
-                     *merged);
+    return status_of(build_from(std::bind_front(merge_cylindrical_faces, face0, face1), geometry_of<ON_Brep>(brep), positive(tolerance), positive(angle_tolerance)), *merged);
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_modeling_topology_combine(const void* brep,

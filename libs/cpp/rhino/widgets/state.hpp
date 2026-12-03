@@ -47,7 +47,7 @@ private:
     std::reference_wrapper<const ON_ClassId> geometry_;
     std::reference_wrapper<const ON_ClassId> phantom_;
     std::deque<ON_wString> names_;
-    std::optional<ON_wString> command_;
+    std::optional<ON_wString> macro_;
     std::optional<PendingEdit> pending_edit_;
 };
 

@@ -16,9 +16,9 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "rhino/display/lists.hpp"
@@ -68,20 +68,23 @@ struct Reads {
     std::flat_set<std::uint32_t> components;
 };
 
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+Host::~Host() = default;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CHECKS]
+
+namespace {
 
 template <typename Value>
     requires std::is_trivially_copyable_v<Value> && (sizeof(Value) % sizeof(std::uint64_t) == 0U)
 constexpr auto identical(const Value& left, const Value& right) noexcept -> bool {
     using Words = std::array<std::uint64_t, sizeof(Value) / sizeof(std::uint64_t)>;
     return std::bit_cast<Words>(left) == std::bit_cast<Words>(right);
-}
-
-auto is_drawable(const ON_Geometry& geometry) -> bool {
-    return
-        []<typename... Class>(const ON_Geometry& held, std::type_identity<std::tuple<Class...>>) { return ((Class::Cast(&held) != nullptr) || ...); }(geometry, std::type_identity<DrawableClasses>{});
 }
 
 auto is_locked(const Rows& rows, const RasmRhinoInput& input) -> bool {
@@ -182,7 +185,7 @@ auto check(const Rows& rows, const RasmRhinoRail& rail) -> std::expected<void, R
     return all(within(rows.scalars.size(), rail.places, coordinates), flag_set_of<RasmRhinoRailFlagBits>(rail.flags)).and_then([&rows, &rail] {
         return rail.places.count != 0U
                    ? require(rail.places.count >= pair * coordinates && rail.degree >= 1, Refusal::Invalid)
-                   : within(rows.geometries.size(), rail.geometry).and_then([&rows, &rail] { return cast<ON_Curve>(*rows.geometries[rail.geometry]).transform([](const ON_Curve&) {}); });
+                   : within(rows.geometries.size(), rail.geometry).and_then([&rows, &rail] { return cast<ON_Curve>(rows.geometries[rail.geometry]).transform([](const ON_Curve&) {}); });
     });
 }
 
@@ -284,7 +287,9 @@ auto check(const Rows& rows, const RasmRhinoPrimitive& primitive) -> std::expect
     return either(rows.gradients.size(), primitive.fill, 1U).and_then([&rows, &primitive, &data] -> std::expected<void, Refusal> {
         switch (primitive.kind) {
         case RasmRhinoPrimitiveKindGeometry:
-            return within(rows.geometries.size(), data.geometry.geometry).and_then([&rows, &data] { return require(is_drawable(*rows.geometries[data.geometry.geometry]), Refusal::Unsupported); });
+            return within(rows.geometries.size(), data.geometry.geometry).and_then([&rows, &data] {
+                return require(!cast<ON_Viewport>(rows.geometries[data.geometry.geometry]).has_value(), Refusal::Unsupported);
+            });
         case RasmRhinoPrimitiveKindPoint:
         case RasmRhinoPrimitiveKindImage:
         case RasmRhinoPrimitiveKindObject:
@@ -318,9 +323,7 @@ auto check(const Rows& rows, const RasmRhinoPart& part) -> std::expected<void, R
                check_style(rows, part.readout_style),
                plane_of(part.frame),
                flag_set_of<RasmRhinoPartFlagBits>(part.flags),
-               enumerator_of(part.frame_kind))
-        .and_then(
-            [&rows, &part] { return part.projection.count == 0U ? std::expected<void, Refusal>{} : cast<ON_Viewport>(*rows.geometries[part.projection.first]).transform([](const ON_Viewport&) {}); });
+               enumerator_of(part.frame_kind));
 }
 
 auto check(const Rows& rows, const RasmRhinoCell& cell) -> std::expected<void, Refusal> {
@@ -456,25 +459,32 @@ auto copy_pools(const RasmRhinoDisplayList& list) -> std::expected<Rows, Refusal
         });
 }
 
-auto reuse(std::optional<const Rows&> prior, std::size_t index) -> std::expected<std::shared_ptr<const ON_Geometry>, Refusal> {
-    return prior && index < prior->geometries.size() ? std::expected<std::shared_ptr<const ON_Geometry>, Refusal>{prior->geometries[index]} : std::unexpected{Refusal::OutOfRange};
-}
-
-auto adopt(const ON_Geometry& source) -> std::expected<std::shared_ptr<const ON_Geometry>, Refusal> {
-    return require(ON_Point::Cast(&source) == nullptr, Refusal::Invalid).and_then([&source] {
-        std::unique_ptr<ON_Geometry> duplicate{source.Duplicate()};
-        return duplicate ? std::expected<std::shared_ptr<const ON_Geometry>, Refusal>{std::move(duplicate)} : std::unexpected{Refusal::Declined};
-    });
+template <typename... Class>
+auto adopt(const ON_Geometry& source, std::type_identity<std::variant<std::shared_ptr<const Class>...>>) -> std::expected<Geometry, Refusal> {
+    std::expected<Geometry, Refusal> adopted = std::unexpected{Refusal::Unsupported};
+    const auto take = [&source, &adopted]<typename Kind>(std::type_identity<Kind>) {
+        const Kind* const typed = Kind::Cast(&source);
+        if (typed != nullptr) {
+            std::unique_ptr<const Kind, std::default_delete<const ON_Object>> duplicate{typed->Duplicate()};
+            adopted = duplicate ? std::expected<Geometry, Refusal>{std::shared_ptr<const Kind>{std::move(duplicate)}} : std::unexpected{Refusal::Declined};
+        }
+        return typed != nullptr;
+    };
+    static_cast<void>((take(std::type_identity<Class>{}) || ...));
+    return adopted;
 }
 
 auto adopt_geometries(Rows rows, const RasmRhinoDisplayList& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
     return elements_of(list.geometries, list.geometry_count)
         .and_then([prior](std::span<const void* const> pointers) {
             const std::vector<std::size_t> indices = std::views::indices(pointers.size()) | std::ranges::to<std::vector>();
-            return decode_each(std::span<const std::size_t>{indices},
-                               [prior, pointers](std::size_t index) { return pointers[index] == nullptr ? reuse(prior, index) : adopt(*static_cast<const ON_Geometry*>(pointers[index])); });
+            return decode_each(std::span<const std::size_t>{indices}, [prior, pointers](std::size_t index) {
+                return pointers[index] != nullptr                  ? adopt(*static_cast<const ON_Geometry*>(pointers[index]), std::type_identity<Geometry>{})
+                       : prior && index < prior->geometries.size() ? std::expected<Geometry, Refusal>{prior->geometries[index]}
+                                                                   : std::unexpected{Refusal::OutOfRange};
+            });
         })
-        .transform([&rows](std::vector<std::shared_ptr<const ON_Geometry>> geometries) {
+        .transform([&rows](std::vector<Geometry> geometries) {
             rows.geometries = std::move(geometries);
             return std::move(rows);
         });
@@ -931,20 +941,31 @@ auto writes_of(const Rows& rows, const RasmRhinoInput& input) -> std::flat_set<s
 auto order_parts(Rows rows) -> std::expected<Rows, Refusal> {
     const std::vector<Reads> placements = rows.parts | std::views::transform(std::bind_front(placement_reads, std::cref(rows))) | std::ranges::to<std::vector>();
     const std::vector<Reads> drawings = rows.parts | std::views::transform(std::bind_front(drawing_reads, std::cref(rows))) | std::ranges::to<std::vector>();
-    return check_frames(rows, placements, drawings).and_then([&placements] { return order_of(placements); }).transform([&rows, &placements, &drawings](std::vector<std::uint32_t> order) {
+    return check_frames(rows, placements, drawings).and_then([&placements] { return order_of(placements); }).and_then([&rows, &placements, &drawings](std::vector<std::uint32_t> order) {
         const std::vector<std::vector<std::uint32_t>> reads = reads_of(placements, drawings, order);
-        rows.facts = std::views::zip(std::views::indices(static_cast<std::uint32_t>(rows.parts.size())), rows.parts, reads) | std::views::transform([&rows](const auto& row) {
-                         const auto& [index, part, read] = row;
-                         return PartFacts{
-                             .reads = read,
-                             .writes = writes_of(rows, part.input).extract(),
-                             .in_cell = std::ranges::any_of(rows.cells, [index](const RasmRhinoCell& cell) { return contains(cell.parts, index); }),
-                             .locked = is_locked(rows, part.input),
-                         };
-                     })
-                     | std::ranges::to<std::vector>();
+        const std::vector<std::uint32_t> indices = std::views::indices(static_cast<std::uint32_t>(rows.parts.size())) | std::ranges::to<std::vector>();
+        const std::flat_set<std::uint32_t> celled{std::from_range, rows.cells | std::views::transform([](const RasmRhinoCell& cell) { return indices_of(cell.parts); }) | std::views::join};
         rows.order = std::move(order);
-        return std::move(rows);
+        return decode_each(std::span<const std::uint32_t>{indices},
+                           [&rows, &reads, &celled](std::uint32_t index) {
+                               const RasmRhinoPart& part = rows.parts[index];
+                               return (part.projection.count == 0U
+                                           ? std::expected<std::optional<ON_Viewport>, Refusal>{}
+                                           : cast<ON_Viewport>(rows.geometries[part.projection.first]).transform([](const ON_Viewport& viewport) { return std::optional{viewport}; }))
+                                   .transform([&rows, &reads, &celled, &part, index](std::optional<ON_Viewport> projection) {
+                                       return PartFacts{
+                                           .reads = reads[index],
+                                           .writes = writes_of(rows, part.input).extract(),
+                                           .projection = std::move(projection),
+                                           .in_cell = celled.contains(index),
+                                           .locked = is_locked(rows, part.input),
+                                       };
+                                   });
+                           })
+            .transform([&rows](std::vector<PartFacts> facts) {
+                rows.facts = std::move(facts);
+                return std::move(rows);
+            });
     });
 }
 
@@ -1109,6 +1130,11 @@ auto define(List& list, Rows rows) -> void {
     list.pending.reset();
     list.revision += 1U;
     list.defined += 1U;
+    if (const std::shared_ptr<const State> state = list.state.lock()) {
+        for (const auto host : hosts_of(*state, list.handle)) {
+            host.value.get()->redefined();
+        }
+    }
 }
 
 auto access_of(const std::weak_ptr<State>& display, RasmRhinoHandle list) -> std::optional<ListAccess> {
@@ -1130,15 +1156,15 @@ extern "C" RasmRhinoStatus rasm_rhino_display_list_add(RasmRhinoSession* session
     const std::shared_ptr<State>& state = session->display;
     return status_of(decode(state->images, *list, std::nullopt)
                          .and_then([&state, callbacks](Rows rows) {
-                             return state->lists.add([&rows, callbacks](RasmRhinoHandle) {
-                                 std::shared_ptr<List> made = std::make_shared<List>(List{.registration = Registration{callbacks}});
+                             return state->lists.add([&rows, &state, callbacks](RasmRhinoHandle added) {
+                                 std::shared_ptr<List> made = std::make_shared<List>(List{.registration = Registration{callbacks}, .state = state, .handle = added});
                                  define(*made, std::move(rows));
                                  return made;
                              });
                          })
                          .transform([&state](RasmRhinoHandle added) {
                              if (!state->extents) {
-                                 state->extents = extents_of(state);
+                                 state->extents = extents_of(*state);
                              }
                              return added;
                          }),

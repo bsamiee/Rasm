@@ -16,9 +16,7 @@ typedef struct RasmRhinoRadiusSplineData {
 
 typedef struct RasmRhinoEdgeSliderPick {
     RasmRhinoPoint point;
-    double edge_length;
-    double offset;
-    uint8_t positive_direction;
+    double amount;
 } RasmRhinoEdgeSliderPick;
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -30,9 +28,7 @@ typedef struct RasmRhinoEdgeSlider RasmRhinoEdgeSlider;
 // --- [CURVES]
 
 __attribute__((nothrow)) RasmRhinoStatus
-rasm_rhino_modeling_radius_spline_make(RasmRhinoInterval domain, const RasmRhinoRadiusSplineData* _Nullable data, size_t count, uint8_t closed, void* _Nullable* _Nonnull spline);
-
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_modeling_curve_offset_normal(const void* surface, const void* curve, const void* heights, void* _Nullable* _Nonnull offset);
+rasm_rhino_modeling_curve_offset_normal(const void* surface, const void* curve, const RasmRhinoRadiusSplineData* _Nullable heights, size_t count, void* _Nullable* _Nonnull offset);
 
 // --- [SURFACES]
 
@@ -62,7 +58,8 @@ __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_modeling_edge_slider_create(
 
 __attribute__((nothrow)) void rasm_rhino_modeling_edge_slider_destroy(RasmRhinoEdgeSlider* slider);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_modeling_edge_slider_pick_read(const RasmRhinoEdgeSlider* slider, RasmRhinoPoint point, uint8_t across, RasmRhinoEdgeSliderPick* pick);
+__attribute__((nothrow)) RasmRhinoStatus
+rasm_rhino_modeling_edge_slider_pick_read(const RasmRhinoEdgeSlider* slider, RasmRhinoPoint point, uint8_t across, uint8_t absolute, RasmRhinoEdgeSliderPick* pick);
 
 __attribute__((nothrow)) RasmRhinoStatus
 rasm_rhino_modeling_edge_slider_slide(RasmRhinoEdgeSlider* slider, uint8_t across, uint8_t absolute, double amount, double smoothness, void* _Nullable* _Nonnull slid);

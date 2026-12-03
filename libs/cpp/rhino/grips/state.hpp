@@ -14,7 +14,7 @@ namespace rasm::rhino::grips {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-using Drop = std::function<std::unique_ptr<CRhinoObject>(const CRhinoObject& owner, display::List& list, std::vector<input::Hold> held, display::Clock::time_point now)>;
+using Drop = std::function<std::unique_ptr<CRhinoObject>(display::List& list, std::vector<input::Hold> held, display::Clock::time_point now)>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -44,7 +44,7 @@ public:
 
     auto add(GripOwner owner) -> void;
 
-    auto release(unsigned int document, const ON_UUID& object) noexcept -> void;
+    auto release(const GripOwner& owner) noexcept -> void;
 
 private:
     ON_UUID id_;

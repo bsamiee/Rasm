@@ -105,10 +105,8 @@ auto number_value(const ON_wString& text, const ON_ParseSettings& settings) -> s
 auto without(ON_wString text, ON_wString tail) -> ON_wString {
     text.TrimLeftAndRight();
     tail.TrimLeftAndRight();
-    if (!tail.IsEmpty() && text.Length() >= tail.Length() && ON_wString::EqualOrdinal(text.Right(tail.Length()), tail, false)) {
-        text = text.Left(text.Length() - tail.Length());
-        text.TrimRight();
-    }
+    text = text.RemoveSuffix(static_cast<const wchar_t*>(tail), ON_Locale::Ordinal, false);
+    text.TrimRight();
     return text;
 }
 
@@ -249,8 +247,7 @@ auto displacement_of(const List& list, std::optional<const CRhinoDoc&> document)
     std::vector<std::uint32_t> held =
         slice(list.rows.motions, drag.motions) | std::views::transform([](const RasmRhinoMotion& motion) { return indices_of(motion.components); }) | std::views::join | std::ranges::to<std::vector>();
     std::ranges::sort(held);
-    const auto [repeated, tail] = std::ranges::unique(held);
-    held.erase(repeated, tail);
+    held.erase(std::ranges::unique(held).begin(), held.end());
     const auto moved = [&list](std::uint32_t component) { return list.values[component].current - list.values[component].initial; };
     const std::vector<std::uint32_t> changed =
         held | std::views::filter([&list](std::uint32_t component) { return !equal(list.values[component].current, list.values[component].initial); }) | std::ranges::to<std::vector>();

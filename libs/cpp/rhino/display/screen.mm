@@ -7,6 +7,7 @@
 #include <functional>
 #include <initializer_list>
 #include <numeric>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string_view>
@@ -44,34 +45,28 @@ struct Band {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto measure_line(ON_wString text, const ON_Font& font, double scale, double spacing, double baseline) -> LineMetrics {
+auto measure_line(ON_wString text, const ON_Font& font, std::optional<int> tabular, double scale, double spacing, double baseline) -> LineMetrics {
     ON_TextBox box;
-    ON_TextBox listed;
     ON_SimpleArray<const ON_FontGlyph*> found;
-    const bool laid = !text.IsEmpty() && ON_FontGlyph::GetGlyphListBoundingBox(text.Array(), &font, true, 1.0, box) > 0 && box.IsSet();
-    const bool lined = laid && ON_FontGlyph::GetGlyphList(text.Array(), &font, ON_UnicodeCodePoint::ON_InvalidCodePoint, found, false, 1.0, listed) == 1;
+    const int lines = ON_FontGlyph::GetGlyphList(text.Array(), &font, ON_UnicodeCodePoint::ON_InvalidCodePoint, found, true, 1.0, box);
+    const bool laid = lines > 0 && box.IsSet();
     const std::span<const ON_FontGlyph* const> glyphs =
-        lined ? elements_of(found.Array(), found.UnsignedCount()).value_or(std::span<const ON_FontGlyph* const>{}) : std::span<const ON_FontGlyph* const>{};
-    const std::vector<int> numerals = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U) | std::views::filter([&font](ON__UINT32 point) { return font.CodePointGlyph(point) != nullptr; })
-                                      | std::views::transform([&font](ON__UINT32 point) { return font.CodePointGlyph(point)->GlyphBox().m_advance.i; }) | std::ranges::to<std::vector>();
-    const int tabular = numerals.empty() ? 0 : std::ranges::max(numerals);
-    const bool proportional = !numerals.empty() && std::ranges::min(numerals) != tabular;
-    const auto numeral = [proportional](const ON_FontGlyph* glyph) { return proportional && glyph->CodePoint() >= ON__UINT32{'0'} && glyph->CodePoint() <= ON__UINT32{'9'}; };
-    const bool placed = std::cmp_equal(glyphs.size(), text.Length()) && (std::fabs(spacing) > 0.0 || std::ranges::any_of(glyphs, numeral));
-    const std::vector<double> cells =
-        placed ? glyphs | std::views::transform([&](const ON_FontGlyph* glyph) { return scale * (numeral(glyph) ? tabular : glyph->GlyphBox().m_advance.i); }) | std::ranges::to<std::vector>()
-               : std::vector<double>{};
+        laid && lines == 1 ? elements_of(found.Array(), found.UnsignedCount()).value_or(std::span<const ON_FontGlyph* const>{}) : std::span<const ON_FontGlyph* const>{};
+    const auto numeral = [](const ON_FontGlyph* glyph) { return glyph->CodePoint() >= ON__UINT32{'0'} && glyph->CodePoint() <= ON__UINT32{'9'}; };
+    const auto width = [&tabular, &numeral](const ON_FontGlyph* glyph) { return numeral(glyph) ? tabular.value_or(glyph->GlyphBox().m_advance.i) : glyph->GlyphBox().m_advance.i; };
+    const std::span<const ON_FontGlyph* const> cells =
+        std::cmp_equal(glyphs.size(), text.Length()) && (std::fabs(spacing) > 0.0 || (tabular && std::ranges::any_of(glyphs, numeral))) ? glyphs : std::span<const ON_FontGlyph* const>{};
     std::vector<double> starts(cells.size());
-    std::exclusive_scan(cells.begin(), cells.end(), starts.begin(), 0.0);
+    std::transform_exclusive_scan(cells.begin(), cells.end(), starts.begin(), 0.0, std::plus{}, [scale, &width](const ON_FontGlyph* glyph) { return scale * width(glyph); });
     const double left = laid ? scale * box.m_bbmin.i : 0.0;
-    const double right = placed ? starts.back() + cells.back() + (static_cast<double>(cells.size() - 1U) * spacing) : laid ? scale * box.m_bbmax.i : 0.0;
+    const double right = !cells.empty() ? starts.back() + (scale * width(cells.back())) + (static_cast<double>(cells.size() - 1U) * spacing) : laid ? scale * box.m_bbmax.i : 0.0;
     return LineMetrics{
         .line =
             Line{
                 .text = std::move(text),
-                .positions = std::views::zip(std::views::indices(cells.size()), glyphs, starts) | std::views::transform([&](const auto& glyph) {
+                .positions = std::views::zip(std::views::indices(cells.size()), cells, starts) | std::views::transform([&](const auto& glyph) {
                                  const auto& [index, held, start] = glyph;
-                                 return ON_2dPoint{start + (static_cast<double>(index) * spacing) + (numeral(held) ? 0.5 * scale * (tabular - held->GlyphBox().m_advance.i) : 0.0), 0.0};
+                                 return ON_2dPoint{start + (static_cast<double>(index) * spacing) + (0.5 * scale * (width(held) - held->GlyphBox().m_advance.i)), 0.0};
                              })
                              | std::ranges::to<std::vector>(),
                 .origin = ON_2dVector{0.0, -baseline},
@@ -138,15 +133,23 @@ auto draw_nine_slice(CRhinoDisplayEngine& engine, Bitmap& bitmap, const ON_4iRec
 auto measure(ON_wString text, const ON_Font& font, double height, double tracking, RasmRhinoStyleFlags flags) -> Run {
     const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
     const double leading = scale * static_cast<double>(font.FontMetrics().LineSpace());
+    const std::vector<int> numerals = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U) | std::views::transform([&font](ON__UINT32 point) {
+                                          const ON_FontGlyph* const glyph = font.CodePointGlyph(point);
+                                          return glyph == nullptr ? std::nullopt : std::optional{glyph->GlyphBox().m_advance.i};
+                                      })
+                                      | std::views::join | std::ranges::to<std::vector>();
+    const std::optional<int> tabular = numerals.empty() || std::ranges::min(numerals) == std::ranges::max(numerals) ? std::nullopt : std::optional{std::ranges::max(numerals)};
     ON_wString cased = has_flag(flags, RasmRhinoStyleFlagBitsUppercase) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
-    for (const wchar_t* const breaking : {L"\r\n", L"\r", L"\u2028", L"\u2029"}) {
-        static_cast<void>(cased.Replace(breaking, L"\n"));
+    if (cased.FindOneOf(L"\r\u2028\u2029") >= 0) {
+        for (const wchar_t* const breaking : {L"\r\n", L"\r", L"\u2028", L"\u2029"}) {
+            static_cast<void>(cased.Replace(breaking, L"\n"));
+        }
     }
-    const std::wstring_view whole{cased.Array(), static_cast<std::size_t>(cased.Length())};
-    const std::vector<LineMetrics> measured =
+    const std::wstring_view whole{static_cast<const wchar_t*>(cased), static_cast<std::size_t>(cased.Length())};
+    std::vector<LineMetrics> measured =
         std::views::zip(std::views::iota(0UZ), whole | std::views::split(L'\n')) | std::views::transform([&](const auto& row) {
             const auto& [index, line] = row;
-            return measure_line(ON_wString{std::to_address(line.begin()), static_cast<int>(std::ranges::distance(line))}, font, scale, tracking, static_cast<double>(index) * leading);
+            return measure_line(ON_wString{std::to_address(line.begin()), static_cast<int>(std::ranges::distance(line))}, font, tabular, scale, tracking, static_cast<double>(index) * leading);
         })
         | std::ranges::to<std::vector>();
     const ON_BoundingBox box = std::ranges::fold_left(measured, ON_BoundingBox::EmptyBoundingBox, [](ON_BoundingBox held, const LineMetrics& line) {
@@ -155,7 +158,7 @@ auto measure(ON_wString text, const ON_Font& font, double height, double trackin
         return held;
     });
     return Run{
-        .lines = measured | std::views::transform(&LineMetrics::line) | std::ranges::to<std::vector>(),
+        .lines = measured | std::views::as_rvalue | std::views::transform(&LineMetrics::line) | std::ranges::to<std::vector>(),
         .font = font,
         .min = box.IsValid() ? ON_2dPoint{box.m_min} : ON_2dPoint::Origin,
         .max = box.IsValid() ? ON_2dPoint{box.m_max} : ON_2dPoint::Origin,

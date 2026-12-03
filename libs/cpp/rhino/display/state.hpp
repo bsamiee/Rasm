@@ -74,9 +74,23 @@ using Image = std::variant<Bitmap, Svg>;
 
 // --- [ROWS]
 
+using Geometry = std::variant<std::shared_ptr<const ON_Curve>,
+                              std::shared_ptr<const ON_Hatch>,
+                              std::shared_ptr<const ON_PointCloud>,
+                              std::shared_ptr<const ON_Mesh>,
+                              std::shared_ptr<const ON_Brep>,
+                              std::shared_ptr<const ON_Surface>,
+                              std::shared_ptr<const ON_SubD>,
+                              std::shared_ptr<const ON_Annotation>,
+                              std::shared_ptr<const ON_TextDot>,
+                              std::shared_ptr<const ON_Light>,
+                              std::shared_ptr<const ON_NurbsCage>,
+                              std::shared_ptr<const ON_Viewport>>;
+
 struct PartFacts {
     std::vector<std::uint32_t> reads;
     std::vector<std::uint32_t> writes;
+    std::optional<ON_Viewport> projection;
     bool in_cell;
     bool locked;
 };
@@ -105,7 +119,7 @@ struct Rows {
     std::vector<RasmRhinoRange> texts;
     std::vector<ON_UUID> objects;
     std::vector<std::reference_wrapper<const ON_Font>> fonts;
-    std::vector<std::shared_ptr<const ON_Geometry>> geometries;
+    std::vector<Geometry> geometries;
     std::flat_map<std::uint64_t, ON_wString> strings;
     std::vector<std::uint32_t> owners;
     std::vector<std::uint8_t> relative;
@@ -185,7 +199,8 @@ struct PrimitiveCache {
     std::vector<Stroke> strokes{};
     std::vector<Run> runs{};
     std::optional<ON_Hatch> fill{};
-    std::unique_ptr<ON_Geometry> body{};
+    std::unique_ptr<ON_Brep> form{};
+    std::unique_ptr<ON_Annotation, std::default_delete<ON_Object>> annotation{};
     CRhinoSubDDisplay subd{};
     std::optional<CDisplayPipelineMaterial> material{};
     CRhinoCacheHandle filled{};
@@ -269,11 +284,12 @@ class Host {
 public:
     explicit Host(RasmRhinoHandle list) noexcept
         : list_{list} {}
+
     Host(const Host&) = delete("host owns the SDK object drawing its list");
     Host(Host&&) = delete("host owns the SDK object drawing its list");
     auto operator=(const Host&) -> Host& = delete("host owns the SDK object drawing its list");
     auto operator=(Host&&) -> Host& = delete("host owns the SDK object drawing its list");
-    virtual ~Host() = default;
+    virtual ~Host();
 
     auto list() const noexcept -> RasmRhinoHandle { return list_; }
 
@@ -281,13 +297,19 @@ public:
 
     virtual auto extends(const CRhinoViewport& viewport) const -> bool = 0;
 
+    virtual auto redefined() -> void {}
+
 private:
     RasmRhinoHandle list_;
 };
 
+struct State;
+
 struct List {
     Rows rows{};
     Registration<RasmRhinoDisplayCallbacks> registration;
+    std::weak_ptr<State> state{};
+    RasmRhinoHandle handle{};
     std::vector<Value> values{};
     std::vector<Change> changes{};
     std::vector<MarkState> marked{};

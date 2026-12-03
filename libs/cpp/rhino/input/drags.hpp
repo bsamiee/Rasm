@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <flat_map>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -30,7 +31,7 @@ inline constexpr std::uint32_t hold_inputs = 1U << std::to_underlying(RasmRhinoI
 // --- [CONSTRAINTS]
 
 struct Geometric {
-    std::shared_ptr<const ON_Geometry> geometry;
+    display::Geometry geometry;
     double offset;
     int wire_density;
     int face;
@@ -63,7 +64,7 @@ struct Settings {
 struct Pointer {
     ON_3dPoint point;
     ON_Line ray;
-    ON_2dPoint pixel;
+    ON_2dPoint screen;
     std::optional<CRhinoSnapEvent> snap{};
     std::optional<double> typed{};
     std::optional<double> pressure;
@@ -109,17 +110,15 @@ private:
 struct Hold {
     Settings settings{};
     Lowering lowering;
-    std::vector<std::uint32_t> components;
+    std::flat_map<std::uint32_t, double> increments;
     std::vector<std::uint32_t> order{};
     std::vector<std::uint32_t> carried{};
-    std::vector<double> increments;
     std::optional<Capture> capture{};
     ON_3dPoint start{};
     ON_3dPoint sampled{};
     ON_3dPoint geared{};
     std::optional<std::uint32_t> part{};
     std::uint32_t document;
-    std::uint32_t modifiers{};
     bool clamped{};
 };
 
@@ -144,7 +143,7 @@ public:
     Subject(Subject&&) = delete("getter holds the subject by reference");
     auto operator=(const Subject&) -> Subject& = delete("getter holds the subject by reference");
     auto operator=(Subject&&) -> Subject& = delete("getter holds the subject by reference");
-    virtual ~Subject() = default;
+    virtual ~Subject();
 
     virtual auto on_press(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<const Settings&> = 0;
 
@@ -163,9 +162,9 @@ public:
 
     auto CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint& point, ON_Xform& xform) -> BOOL32 override;
 
-    auto OnMouseDown(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* pixel) -> void override;
+    auto OnMouseDown(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* window) -> void override;
 
-    auto OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* pixel) -> void override;
+    auto OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* window) -> void override;
 
     auto DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void override;
 
@@ -218,11 +217,7 @@ auto event_of(RasmRhinoDisplayEventKind kind, RasmRhinoObject object, const ON_3
 
 auto raise(const display::List& list, RasmRhinoDisplayEvent event) -> RasmRhinoStatus;
 
-auto notify(const display::List& list, RasmRhinoDisplayEvent event) -> void;
-
 auto drop(display::List& list, std::span<Hold> held, std::optional<void*&> replacement, display::Clock::time_point now) -> RasmRhinoStatus;
-
-auto drop(display::List& list, std::span<Hold> held, display::Clock::time_point now) -> void;
 
 auto cancel(display::List& list, Hold held, display::Clock::time_point now) -> void;
 

@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <bit>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -17,21 +16,19 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto make_radius_spline(const ON_Interval& domain, std::span<const RasmRhinoRadiusSplineData> data, bool closed) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
-    if (data.empty() || !std::in_range<int>(data.size())) {
+auto offset_normal(const ON_Surface& surface, const ON_NurbsCurve& curve, std::span<const RasmRhinoRadiusSplineData> heights) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
+    if (heights.empty() || !std::in_range<int>(heights.size())) {
         return std::unexpected{Refusal::OutOfRange};
     }
-    if (!domain.IsIncreasing() || !std::ranges::all_of(data, [](const RasmRhinoRadiusSplineData& entry) { return ON_IsValid(entry.t) && ON_IsValid(entry.distance); })
-        || std::ranges::adjacent_find(data, std::ranges::greater_equal{}, &RasmRhinoRadiusSplineData::t) != data.end()) {
+    if (!std::ranges::all_of(heights, [](const RasmRhinoRadiusSplineData& height) { return ON_IsValid(height.t) && ON_IsValid(height.distance); })
+        || std::ranges::adjacent_find(heights, std::ranges::greater_equal{}, &RasmRhinoRadiusSplineData::t) != heights.end()) {
         return std::unexpected{Refusal::Invalid};
     }
-    return adopt(std::unique_ptr<ON_Geometry>{
-        RhinoMakeRadiusSpline(domain, simple_array_of(data, [](const RasmRhinoRadiusSplineData& entry) { return MakeRadiusSplineData{.m_t = entry.t, .m_distance = entry.distance}; }), closed)});
-}
-
-auto offset_normal(const ON_Surface& surface, const ON_NurbsCurve& curve, const ON_NurbsCurve& heights) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
-    return curve.Dimension() != 3 || heights.Dimension() != 1 || heights.Domain() != curve.Domain() ? std::unexpected{Refusal::Mismatched}
-                                                                                                    : adopt(std::unique_ptr<ON_Geometry>{RhinoOffsetCurveNormal(&surface, &curve, &heights)});
+    const std::unique_ptr<const ON_NurbsCurve> spline{RhinoMakeRadiusSpline(
+        curve.Domain(), simple_array_of(heights, [](const RasmRhinoRadiusSplineData& height) { return MakeRadiusSplineData{.m_t = height.t, .m_distance = height.distance}; }), curve.IsClosed())};
+    return spline == nullptr                                              ? std::unexpected{Refusal::Declined}
+           : curve.Dimension() != 3 || spline->Domain() != curve.Domain() ? std::unexpected{Refusal::Mismatched}
+                                                                          : adopt(std::unique_ptr<ON_Geometry>{RhinoOffsetCurveNormal(&surface, &curve, spline.get())});
 }
 
 }
@@ -39,14 +36,8 @@ auto offset_normal(const ON_Surface& surface, const ON_NurbsCurve& curve, const 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" RasmRhinoStatus
-rasm_rhino_modeling_radius_spline_make(RasmRhinoInterval domain, const RasmRhinoRadiusSplineData* _Nullable data, size_t count, uint8_t closed, void* _Nullable* _Nonnull spline) noexcept {
-    return status_of(
-        elements_of(data, count).and_then([&domain, closed](std::span<const RasmRhinoRadiusSplineData> rows) { return make_radius_spline(std::bit_cast<ON_Interval>(domain), rows, closed != 0U); }),
-        *spline);
-}
-
-extern "C" RasmRhinoStatus rasm_rhino_modeling_curve_offset_normal(const void* surface, const void* curve, const void* heights, void* _Nullable* _Nonnull offset) noexcept {
-    return status_of(build_from(offset_normal, geometry_of<ON_Surface>(surface), geometry_of<ON_NurbsCurve>(curve), geometry_of<ON_NurbsCurve>(heights)), *offset);
+rasm_rhino_modeling_curve_offset_normal(const void* surface, const void* curve, const RasmRhinoRadiusSplineData* _Nullable heights, size_t count, void* _Nullable* _Nonnull offset) noexcept {
+    return status_of(build_from(offset_normal, geometry_of<ON_Surface>(surface), geometry_of<ON_NurbsCurve>(curve), elements_of(heights, count)), *offset);
 }
 
 }

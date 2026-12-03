@@ -30,6 +30,7 @@ target_sources(rasm-rhino PUBLIC FILE_SET HEADERS BASE_DIRS "${CMAKE_SOURCE_DIR}
 execute_process(COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/digest.cmake" OUTPUT_VARIABLE digest OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${interface_headers} digest.cmake)
 set_source_files_properties(runtime/library.mm PROPERTIES COMPILE_DEFINITIONS "RASM_RHINO_INTERFACE_DIGEST=0x${digest}ULL")
+set_source_files_properties(ui/objects.mm PROPERTIES COMPILE_DEFINITIONS "RASM_RHINO_INTERFACE_DIGEST_STRING=\"${digest}\"")
 target_compile_definitions(rasm-rhino INTERFACE "RASM_RHINO_INTERFACE_DIGEST=0x${digest}ULL")
 target_link_libraries(
     rasm-rhino

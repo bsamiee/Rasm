@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -76,19 +77,13 @@ auto create_slider(const ON_Geometry& geometry, std::span<const std::int32_t> ed
 
 // --- [SLIDING]
 
-auto read_pick(const RasmRhinoEdgeSlider& slider, const ON_3dPoint& point, bool across) -> std::expected<RasmRhinoEdgeSliderPick, Refusal> {
-    return slider.held.visit([&point, across](const auto& edge_slider) -> std::expected<RasmRhinoEdgeSliderPick, Refusal> {
-        bool positive_direction{};
-        double edge_length{};
-        double offset{};
-        const ON_3dPoint closest = edge_slider.slider->ClosestPickPoint(point, across, positive_direction, edge_length, offset);
-        return closest.IsValid() ? std::expected<RasmRhinoEdgeSliderPick, Refusal>{RasmRhinoEdgeSliderPick{
-                                       .point = std::bit_cast<RasmRhinoPoint>(closest),
-                                       .edge_length = edge_length,
-                                       .offset = offset,
-                                       .positive_direction = static_cast<std::uint8_t>(positive_direction),
-                                   }}
-                                 : std::unexpected{Refusal::Declined};
+auto read_pick(const RasmRhinoEdgeSlider& slider, bool across, bool absolute, const ON_3dPoint& point) -> std::expected<RasmRhinoEdgeSliderPick, Refusal> {
+    bool positive_direction{};
+    double edge_length{};
+    double offset{};
+    const ON_3dPoint closest = slider.held.visit([&](const auto& edge_slider) { return edge_slider.slider->ClosestPickPoint(point, across, positive_direction, edge_length, offset); });
+    return require(closest.IsValid() && (absolute || edge_length > 0.0), Refusal::Declined).transform([&] {
+        return RasmRhinoEdgeSliderPick{.point = std::bit_cast<RasmRhinoPoint>(closest), .amount = std::copysign(absolute ? offset : offset / edge_length, positive_direction ? 1.0 : -1.0)};
     });
 }
 
@@ -115,8 +110,9 @@ extern "C" RasmRhinoStatus rasm_rhino_modeling_edge_slider_create(const void* ge
 
 extern "C" void rasm_rhino_modeling_edge_slider_destroy(RasmRhinoEdgeSlider* slider) noexcept { const std::unique_ptr<RasmRhinoEdgeSlider> adopted{slider}; }
 
-extern "C" RasmRhinoStatus rasm_rhino_modeling_edge_slider_pick_read(const RasmRhinoEdgeSlider* slider, RasmRhinoPoint point, uint8_t across, RasmRhinoEdgeSliderPick* pick) noexcept {
-    return status_of(point_of(point).and_then([slider, across](const ON_3dPoint& at) { return read_pick(*slider, at, across != 0U); }), *pick);
+extern "C" RasmRhinoStatus
+rasm_rhino_modeling_edge_slider_pick_read(const RasmRhinoEdgeSlider* slider, RasmRhinoPoint point, uint8_t across, uint8_t absolute, RasmRhinoEdgeSliderPick* pick) noexcept {
+    return status_of(point_of(point).and_then(std::bind_front(read_pick, std::cref(*slider), across != 0U, absolute != 0U)), *pick);
 }
 
 extern "C" RasmRhinoStatus

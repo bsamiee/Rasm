@@ -11,8 +11,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <tuple>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -424,22 +422,6 @@ auto inside_fill(const CRhinoPickContext& context, const PrimitiveCache& built) 
 
 // --- [CLASSES]
 
-template <typename Result, typename Visit>
-auto dispatch(const ON_Geometry& geometry, Result otherwise, Visit apply) -> Result {
-    return []<typename... Class>(const ON_Geometry& held, Result fallback, Visit& visit, std::type_identity<std::tuple<Class...>>) {
-        std::optional<Result> found;
-        const auto take = [&]<typename Kind>(std::type_identity<Kind>) {
-            const Kind* const typed = Kind::Cast(&held);
-            if (typed != nullptr) {
-                found.emplace(std::invoke(visit, *typed));
-            }
-            return typed != nullptr;
-        };
-        static_cast<void>((take(std::type_identity<Class>{}) || ...));
-        return found ? *std::move(found) : std::move(fallback);
-    }(geometry, std::move(otherwise), apply, std::type_identity<DrawableClasses>{});
-}
-
 struct BuildVisit {
     std::reference_wrapper<const List> list;
     std::reference_wrapper<Evaluation> evaluation;
@@ -463,21 +445,15 @@ struct BuildVisit {
 
     auto operator()(const ON_Brep&) const -> PrimitiveCache { return build_shaded(nullptr, {}); }
 
-    auto operator()(const ON_Surface& surface) const -> PrimitiveCache { return build_shaded(std::unique_ptr<ON_Geometry>{surface.BrepForm()}, {}); }
+    auto operator()(const ON_Surface& surface) const -> PrimitiveCache { return build_shaded(std::unique_ptr<ON_Brep>{surface.BrepForm()}, {}); }
 
     auto operator()(const ON_SubD& subd) const -> PrimitiveCache { return build_shaded(nullptr, CRhinoSubDDisplay::Create(subd)); }
 
-    auto operator()(const ON_Annotation& annotation) const -> PrimitiveCache { return PrimitiveCache{.body = std::unique_ptr<ON_Geometry>{annotation.Duplicate()}}; }
+    auto operator()(const ON_Annotation& annotation) const -> PrimitiveCache { return PrimitiveCache{.annotation = decltype(PrimitiveCache::annotation){annotation.Duplicate()}}; }
 
-    auto operator()(const ON_PointCloud&) const -> PrimitiveCache { return PrimitiveCache{}; }
+    auto operator()(const auto&) const -> PrimitiveCache { return PrimitiveCache{}; }
 
-    auto operator()(const ON_TextDot&) const -> PrimitiveCache { return PrimitiveCache{}; }
-
-    auto operator()(const ON_Light&) const -> PrimitiveCache { return PrimitiveCache{}; }
-
-    auto operator()(const ON_NurbsCage&) const -> PrimitiveCache { return PrimitiveCache{}; }
-
-    auto build_shaded(std::unique_ptr<ON_Geometry> body, CRhinoSubDDisplay subd) const -> PrimitiveCache {
+    auto build_shaded(std::unique_ptr<ON_Brep> form, CRhinoSubDDisplay subd) const -> PrimitiveCache {
         const ON_wString& texture = text_of(list.get().rows, row.get().data.geometry.texture);
         ON_Material material;
         if (!texture.IsEmpty()) {
@@ -485,7 +461,7 @@ struct BuildVisit {
             material.SetDisableLighting(true);
             material.AddTexture(static_cast<const wchar_t*>(texture), ON_Texture::TYPE::bitmap_texture);
         }
-        return PrimitiveCache{.body = std::move(body), .subd = std::move(subd), .material = CDisplayPipelineMaterial{material}};
+        return PrimitiveCache{.form = std::move(form), .subd = std::move(subd), .material = CDisplayPipelineMaterial{material}};
     }
 };
 
@@ -498,18 +474,13 @@ struct DrawVisit {
     ON_Color ink;
     bool similar;
 
-    auto operator()(const ON_Curve&) const -> bool { return true; }
-
-    auto operator()(const ON_Hatch&) const -> bool { return true; }
-
-    auto operator()(const ON_PointCloud& cloud) const -> bool {
+    auto operator()(const ON_PointCloud& cloud) const -> void {
         if (const std::expected<ERhinoPointStyle, Refusal> style = point_styles.decode(look.get().row.get().point_style); style && visible(stroke)) {
             pipeline.get().DrawPointCloud(cloud, static_cast<float>(look.get().extent * look.get().dpi), *style, stroke, &built.get().wires);
         }
-        return true;
     }
 
-    auto operator()(const ON_Mesh& mesh) const -> bool {
+    auto operator()(const ON_Mesh& mesh) const -> void {
         if (shades()) {
             const std::array<const ON_Mesh*, 1> meshes{&mesh};
             const std::array<CRhinoCacheHandle*, 1> caches{&built.get().filled};
@@ -518,25 +489,24 @@ struct DrawVisit {
         if (visible(stroke)) {
             pipeline.get().DrawWireframeMesh(mesh, stroke, &built.get().wires);
         }
-        return true;
     }
 
-    auto operator()(const ON_Brep& brep) const -> bool {
+    auto operator()(const ON_Brep& brep) const -> void {
         if (shades()) {
             pipeline.get().DrawShadedBrep(&brep, &*built.get().material, &built.get().filled);
         }
         if (visible(stroke)) {
             pipeline.get().DrawBrep(&brep, stroke, 1, false, &built.get().wires);
         }
-        return true;
     }
 
-    auto operator()(const ON_Surface&) const -> bool {
-        const ON_Brep* const form = ON_Brep::Cast(built.get().body.get());
-        return form == nullptr || (*this)(*form);
+    auto operator()(const ON_Surface&) const -> void {
+        if (built.get().form) {
+            (*this)(*built.get().form);
+        }
     }
 
-    auto operator()(const ON_SubD&) const -> bool {
+    auto operator()(const ON_SubD&) const -> void {
         CRhinoSubDDisplayAttributes attributes;
         attributes.m_bDrawEdges = visible(stroke);
         attributes.m_bDrawSurface = shades();
@@ -544,32 +514,25 @@ struct DrawVisit {
         pipeline.get().PushObjectColor(stroke);
         pipeline.get().DrawSubD(built.get().subd, attributes);
         pipeline.get().PopObjectColor();
-        return true;
     }
 
-    auto operator()(const ON_Annotation&) const -> bool {
-        if (ON_Annotation* const copy = ON_Annotation::Cast(built.get().body.get()); copy != nullptr && visible(ink)) {
-            pipeline.get().DrawAnnotation(*copy, ink, nullptr, &built.get().filled);
+    auto operator()(const ON_Annotation&) const -> void {
+        if (built.get().annotation && visible(ink)) {
+            pipeline.get().DrawAnnotation(*built.get().annotation, ink, nullptr, &built.get().filled);
         }
-        return true;
     }
 
-    auto operator()(const ON_TextDot& dot) const -> bool {
-        pipeline.get().DrawDot(dot, fill, ink, stroke, &built.get().filled);
-        return true;
-    }
+    auto operator()(const ON_TextDot& dot) const -> void { pipeline.get().DrawDot(dot, fill, ink, stroke, &built.get().filled); }
 
-    auto operator()(const ON_Light& light) const -> bool {
-        pipeline.get().DrawLight(light, stroke);
-        return true;
-    }
+    auto operator()(const ON_Light& light) const -> void { pipeline.get().DrawLight(light, stroke); }
 
-    auto operator()(const ON_NurbsCage& cage) const -> bool {
+    auto operator()(const ON_NurbsCage& cage) const -> void {
         pipeline.get().PushObjectColor(stroke);
         pipeline.get().DrawNurbsCage(cage);
         pipeline.get().PopObjectColor();
-        return true;
     }
+
+    auto operator()(const auto&) const -> void {}
 
     auto shades() const -> bool {
         std::optional<CDisplayPipelineMaterial>& material = built.get().material;
@@ -586,10 +549,6 @@ struct DrawVisit {
 struct PickVisit {
     std::reference_wrapper<const CRhinoPickContext> context;
     std::reference_wrapper<const PrimitiveCache> built;
-
-    auto operator()(const ON_Curve&) const -> std::optional<double> { return std::nullopt; }
-
-    auto operator()(const ON_Hatch&) const -> std::optional<double> { return std::nullopt; }
 
     auto operator()(const ON_PointCloud& cloud) const -> std::optional<double> {
         int index = 0;
@@ -609,10 +568,7 @@ struct PickVisit {
             std::views::iota(0, brep.m_E.Count()), std::optional<double>{}, [this, &brep](std::optional<double> nearest, int edge) { return nearer(nearest, curve_hit(context, brep.m_E[edge])); });
     }
 
-    auto operator()(const ON_Surface&) const -> std::optional<double> {
-        const ON_Brep* const form = ON_Brep::Cast(built.get().body.get());
-        return form == nullptr ? std::nullopt : (*this)(*form);
-    }
+    auto operator()(const ON_Surface&) const -> std::optional<double> { return built.get().form ? (*this)(*built.get().form) : std::nullopt; }
 
     auto operator()(const ON_SubD& subd) const -> std::optional<double> {
         ON_SimpleArray<ON_SubDComponentPoint> points;
@@ -651,6 +607,8 @@ struct PickVisit {
             return to[axis] < counts[axis] && context.get().PickLine(ON_Line{vertex(from), vertex(to)}, &parameter, &depth, &distance) ? nearer(nearest, distance) : nearest;
         });
     }
+
+    auto operator()(const auto&) const -> std::optional<double> { return std::nullopt; }
 };
 
 // --- [BUILDS]
@@ -735,7 +693,7 @@ auto cache_of(const List& list, Evaluation& evaluation, std::uint32_t part, std:
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
-        return dispatch(*list.rows.geometries[row.data.geometry.geometry], PrimitiveCache{}, BuildVisit{.list = list, .evaluation = evaluation, .part = part, .row = row});
+        return list.rows.geometries[row.data.geometry.geometry].visit([&](const auto& held) { return BuildVisit{.list = list, .evaluation = evaluation, .part = part, .row = row}(*held); });
     case RasmRhinoPrimitiveKindSector:
         return build_sector(list, evaluation, part, row, source);
     case RasmRhinoPrimitiveKindPath:
@@ -951,19 +909,17 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
         draw_cache(list, evaluation, primitive, built, look, view, pipeline);
-        if (!dispatch(*list.rows.geometries[row.data.geometry.geometry],
-                      false,
-                      DrawVisit{
-                          .pipeline = pipeline,
-                          .built = built,
-                          .look = look,
-                          .fill = with_opacity(look.fill, look.opacity),
-                          .stroke = with_opacity(look.stroke, look.opacity),
-                          .ink = with_opacity(look.ink, look.opacity),
-                          .similar = pipeline.ModelTransform().IsSimilarity() != 0,
-                      })) {
-            verbose_abort("geometry outside the drawn classes");
-        }
+        list.rows.geometries[row.data.geometry.geometry].visit([&](const auto& held) {
+            DrawVisit{
+                .pipeline = pipeline,
+                .built = built,
+                .look = look,
+                .fill = with_opacity(look.fill, look.opacity),
+                .stroke = with_opacity(look.stroke, look.opacity),
+                .ink = with_opacity(look.ink, look.opacity),
+                .similar = pipeline.ModelTransform().IsSimilarity() != 0,
+            }(*held);
+        });
         return;
     case RasmRhinoPrimitiveKindPoint: {
         const std::array<ON_3dPoint, 1> point{place_of(list, evaluation, part, row.data.point, source)};
@@ -1037,25 +993,30 @@ auto bounds_of(const List& list, Evaluation& evaluation, std::uint32_t primitive
         held.Union(next);
         return held;
     };
-    const ON_BoundingBox drawn = std::ranges::fold_left(
-        built.strokes | std::views::transform([](const Stroke& stroke) { return stroke.curve->BoundingBox(); }), built.fill ? built.fill->BoundingBox() : ON_BoundingBox::EmptyBoundingBox, join);
-    const auto at = [&](const ON_3dPoint& point) { return join(drawn, ON_BoundingBox{point, point}); };
+    const auto drawn = [&built, &join](const ON_BoundingBox& stated) {
+        return std::ranges::fold_left(
+            built.strokes | std::views::transform([](const Stroke& stroke) { return stroke.curve->BoundingBox(); }), built.fill ? join(stated, built.fill->BoundingBox()) : stated, join);
+    };
+    const auto at = [&](const RasmRhinoPlace& place) {
+        const ON_3dPoint point = place_of(list, evaluation, part, place, Source::Current);
+        return drawn(ON_BoundingBox{point, point});
+    };
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
-        return join(drawn, list.rows.geometries[row.data.geometry.geometry]->BoundingBox());
+        return drawn(list.rows.geometries[row.data.geometry.geometry].visit([](const auto& held) { return held->BoundingBox(); }));
     case RasmRhinoPrimitiveKindPoint:
-        return at(place_of(list, evaluation, part, row.data.point, Source::Current));
+        return at(row.data.point);
     case RasmRhinoPrimitiveKindLabel:
-        return at(place_of(list, evaluation, part, row.data.label.at, Source::Current));
+        return at(row.data.label.at);
     case RasmRhinoPrimitiveKindImage:
-        return at(place_of(list, evaluation, part, row.data.image.at, Source::Current));
+        return at(row.data.image.at);
     case RasmRhinoPrimitiveKindObject:
-        return object_of(document_of(evaluation), row.data.object).transform([&](const CRhinoObject& object) { return join(drawn, object.BoundingBox()); }).value_or(drawn);
+        return drawn(object_of(document_of(evaluation), row.data.object).transform([](const CRhinoObject& object) { return object.BoundingBox(); }).value_or(ON_BoundingBox::EmptyBoundingBox));
     case RasmRhinoPrimitiveKindSector:
     case RasmRhinoPrimitiveKindPath:
     case RasmRhinoPrimitiveKindRuler:
     case RasmRhinoPrimitiveKindShape:
-        return drawn;
+        return drawn(ON_BoundingBox::EmptyBoundingBox);
     }
     unreachable_enumerator();
 }
@@ -1080,7 +1041,7 @@ auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primiti
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
         return picked([&](const CRhinoPickContext& held) {
-            return nearer(traced(held), dispatch(*list.rows.geometries[row.data.geometry.geometry], std::optional<double>{}, PickVisit{.context = held, .built = built}));
+            return nearer(traced(held), list.rows.geometries[row.data.geometry.geometry].visit([&](const auto& geometry) { return PickVisit{.context = held, .built = built}(*geometry); }));
         });
     case RasmRhinoPrimitiveKindPoint:
         return picked([&](const CRhinoPickContext& held) { return point_hit(held, place_of(list, evaluation, part, row.data.point, Source::Current)); });
@@ -1126,8 +1087,12 @@ auto snap(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     case RasmRhinoPrimitiveKindPoint:
         return snap_point(object, context, placed * place_of(list, evaluation, part, row.data.point, Source::Current), event);
     case RasmRhinoPrimitiveKindGeometry: {
-        const ON_Brep* const brep = ON_Brep::Cast(built.body ? built.body.get() : list.rows.geometries[row.data.geometry.geometry].get());
-        const bool edged = brep != nullptr && std::ranges::fold_left(std::views::iota(0, brep->m_E.Count()), false, [&](bool snapped, int edge) {
+        const std::optional<const ON_Brep&> brep = list.rows.geometries[row.data.geometry.geometry].visit(Overloaded{
+            [](const std::shared_ptr<const ON_Brep>& held) { return std::optional<const ON_Brep&>{*held}; },
+            [&built](const std::shared_ptr<const ON_Surface>&) { return built.form ? std::optional<const ON_Brep&>{*built.form} : std::nullopt; },
+            [](const auto&) { return std::optional<const ON_Brep&>{}; },
+        });
+        const bool edged = brep && std::ranges::fold_left(std::views::iota(0, brep->m_E.Count()), false, [&](bool snapped, int edge) {
                                return snap_curve(object, context, brep->m_E[edge], placed, event) || snapped;
                            });
         return traced() || edged;

@@ -1,9 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cstdint>
 #include <expected>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -111,9 +109,7 @@ public:
     // --- [CHANNELS]
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
-        const Clock::time_point now = Clock::now();
         const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
-        const std::shared_ptr<State> state = state_.lock();
         const auto draw_channel = std::ranges::find(draw_channels, channel, &DrawChannel::channel);
         if (viewport == nullptr || !shows(*viewport)) {
             return true;
@@ -122,9 +118,9 @@ public:
             m_pChannelAttrs->m_eLightingScheme = lighting_->scheme;
             m_pChannelAttrs->m_Lights = lighting_->lights;
         }
-        if (state != nullptr && draw_channel != draw_channels.end()) {
+        if (const std::shared_ptr<State> state = draw_channel == draw_channels.end() ? nullptr : state_.lock()) {
             if (const auto found = state->lists.find(list())) {
-                draw(*found->get(), *state, pipeline, Selection{.depth = draw_channel->depth}, now);
+                draw(*found->get(), *state, pipeline, Selection{.depth = draw_channel->depth}, Clock::now());
             }
         }
         return true;
@@ -135,25 +131,24 @@ class Extents final : public CRhinoDisplayConduit {
 public:
     // --- [LIFETIME]
 
-    explicit Extents(std::weak_ptr<State> state)
-        : CRhinoDisplayConduit{std::ranges::fold_left(bounds_channels, 0U, [](UINT channels, const BoundsChannel& row) { return channels | row.channel; })}, state_{std::move(state)} {
+    explicit Extents(State& state)
+        : CRhinoDisplayConduit{std::ranges::fold_left(bounds_channels, 0U, [](UINT channels, const BoundsChannel& row) { return channels | row.channel; })}, state_{state} {
         Enable();
     }
 
 private:
-    std::weak_ptr<State> state_;
+    State& state_;
 
 public:
     // --- [CHANNELS]
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
-        const Clock::time_point now = Clock::now();
-        const std::shared_ptr<State> state = state_.lock();
         const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
         const auto bounds_channel = std::ranges::find(bounds_channels, channel, &BoundsChannel::channel);
-        if (state != nullptr && viewport != nullptr && m_pChannelAttrs != nullptr && bounds_channel != bounds_channels.end()) {
-            m_pChannelAttrs->m_BoundingBox.Union(std::ranges::fold_left(state->lists.entries() | std::views::filter([&](const auto entry) {
-                                                                            return hosted(*state, entry.handle, *viewport, bounds_channel->shows);
+        if (viewport != nullptr && m_pChannelAttrs != nullptr && bounds_channel != bounds_channels.end()) {
+            const Clock::time_point now = Clock::now();
+            m_pChannelAttrs->m_BoundingBox.Union(std::ranges::fold_left(state_.lists.entries() | std::views::filter([&](const auto entry) {
+                                                                            return hosted(state_, entry.handle, *viewport, bounds_channel->shows);
                                                                         }) | std::views::transform([](const auto entry) -> List& { return *entry.value.get(); }),
                                                                         ON_BoundingBox::EmptyBoundingBox,
                                                                         [viewport, now](ON_BoundingBox joined, List& list) {
@@ -167,31 +162,12 @@ public:
     // --- [NOTIFICATIONS]
 
     auto NotifyConduit(EConduitNotifiers notification, CRhinoDisplayPipeline& pipeline) -> void override {
-        const std::shared_ptr<State> state = state_.lock();
-        const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
-        if (state != nullptr && viewport != nullptr && ends(notification)) {
-            for (const auto entry : state->lists.entries()) {
+        const CRhinoViewport* const viewport = notification == CN_PIPELINEDELETED ? pipeline.GetRhinoVP() : nullptr;
+        if (viewport != nullptr) {
+            for (const auto entry : state_.lists.entries()) {
                 std::erase_if(entry.value.get()->evaluations, [serial = viewport->RuntimeSerialNumber()](const Evaluation& evaluation) { return evaluation.viewport == serial; });
             }
         }
-    }
-
-private:
-    static constexpr auto ends(EConduitNotifiers notification) noexcept -> bool {
-        switch (notification) {
-        case CN_PIPELINEDELETED:
-            return true;
-        case CN_PIPELINEADDED:
-        case CN_PIPELINECLONED:
-        case CN_PIPELINEOPENED:
-        case CN_PIPELINECLOSED:
-        case CN_FRAMESIZECHANGED:
-        case CN_PROJECTIONCHANGED:
-        case CN_NESTEDPIPELINE_OPENED:
-        case CN_NESTEDPIPELINE_CLOSED:
-            return false;
-        }
-        return false;
     }
 };
 
@@ -233,7 +209,7 @@ auto conduit_of(const std::shared_ptr<State>& state, RasmRhinoHandle list, const
 
 }
 
-auto extents_of(const std::shared_ptr<State>& state) -> std::unique_ptr<CRhinoDisplayConduit> { return std::make_unique<Extents>(state); }
+auto extents_of(State& state) -> std::unique_ptr<CRhinoDisplayConduit> { return std::make_unique<Extents>(state); }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

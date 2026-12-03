@@ -10,20 +10,18 @@ RASM_RHINO_BEGIN
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum RasmRhinoFrameFlagBits {
-    RasmRhinoFrameFlagBitsObjectsShouldDrawWires = 1U << 0U,
-    RasmRhinoFrameFlagBitsObjectsShouldDrawShadedMeshes = 1U << 1U,
-    RasmRhinoFrameFlagBitsObjectsShouldDrawSilhouetteHighlights = 1U << 2U,
-    RasmRhinoFrameFlagBitsInHiddenLinePass = 1U << 3U,
-    RasmRhinoFrameFlagBitsSilhouetteAttrIsOn = 1U << 4U,
-    RasmRhinoFrameFlagBitsTechPreProcessingObjects = 1U << 5U,
-    RasmRhinoFrameFlagBitsTechPreProcessingVisibleMeshes = 1U << 6U,
-    RasmRhinoFrameFlagBitsTechDrawingHiddenLines = 1U << 7U,
-    RasmRhinoFrameFlagBitsTechDrawingNonTechObjects = 1U << 8U,
-    RasmRhinoFrameFlagBitsThickDisplayActive = 1U << 9U,
-    RasmRhinoFrameFlagBitsDisplayPrecisionErrorGreater = 1U << 10U,
+    RasmRhinoFrameFlagBitsThickDisplayActive = 1U << 0U,
+    RasmRhinoFrameFlagBitsDisplayPrecisionErrorGreater = 1U << 1U,
 } RasmRhinoFrameFlagBits;
 
 typedef uint32_t RasmRhinoFrameFlags;
+
+typedef enum RasmRhinoFramePushFlagBits {
+    RasmRhinoFramePushFlagBitsClearsDepth = 1U << 0U,
+    RasmRhinoFramePushFlagBitsSavesAttributes = 1U << 1U,
+} RasmRhinoFramePushFlagBits;
+
+typedef uint32_t RasmRhinoFramePushFlags;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -66,7 +64,7 @@ typedef struct RasmRhinoPriorFrame RasmRhinoPriorFrame;
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_frame_read(void* pipeline, double tolerance, RasmRhinoFrame* frame);
 
 __attribute__((nothrow)) RasmRhinoStatus
-rasm_rhino_display_frame_push(void* pipeline, const void* _Nullable projection, const void* _Nullable lights, uint8_t clears_depth, RasmRhinoPriorFrame* _Nullable* _Nonnull prior);
+rasm_rhino_display_frame_push(void* pipeline, const void* _Nullable projection, const void* _Nullable lights, RasmRhinoFramePushFlags flags, RasmRhinoPriorFrame* _Nullable* _Nonnull prior);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_frame_pop(void* pipeline, RasmRhinoPriorFrame* prior);
 

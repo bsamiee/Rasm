@@ -36,14 +36,13 @@ public:
     auto operator=(const DefinedPickFilter&) -> DefinedPickFilter& = delete("Rhino's pick filter list holds the address Register gave it");
     auto operator=(DefinedPickFilter&&) -> DefinedPickFilter& = delete("Rhino's pick filter list holds the address Register gave it");
 
-    ~DefinedPickFilter() override = default;
+    ~DefinedPickFilter() override;
 
     friend struct Retirement;
 
     // --- [PICKING]
 
     auto IsAcceptableCandidate(const CRhinoPickContext& context, const CRhinoObject* object, bool ignore_selection_state, bool ignore_layer_locking, bool ignore_layer_visibility) -> bool override {
-        const ProtectedRegion region;
         std::uint32_t accepted{};
         const bool answered = registration_ && object != nullptr
                               && registration_->ask(RasmRhinoPickFilterEvent{
@@ -61,6 +60,8 @@ public:
 private:
     std::optional<Registration<RasmRhinoPickFilterCallbacks>> registration_;
 };
+
+DefinedPickFilter::~DefinedPickFilter() = default;
 
 auto Retirement::operator()(DefinedPickFilter* filter) const noexcept -> void {
     filter->registration_.reset();
