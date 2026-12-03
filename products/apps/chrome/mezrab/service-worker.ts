@@ -3,8 +3,7 @@ import shareElsewhere from '@material-symbols/svg-400/outlined/share.svg';
 import shareWindows from '@material-symbols/svg-400/outlined/share_windows.svg';
 import { Cause, Duration, Effect, Option, Schema, Struct } from 'effect';
 import type messages from '#/_locales/en/messages.json';
-import { toast } from '#/toast';
-import stylesheet from '#/toast.css?inline';
+import { toast, zoom } from '#/toast?injection';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -36,18 +35,18 @@ browser.alarms.onAlarm.addListener(({ name }) => {
 });
 
 browser.tabs.onZoomChange.addListener(({ tabId, newZoomFactor }) => {
-    Effect.tryPromise({ try: () => browser.scripting.executeScript({ target: { tabId }, func: toast.zoomed, args: [newZoomFactor], injectImmediately: true }), catch: (cause) => new Cause.UnknownError(cause, `Tab ${tabId} grants no script access, so it shows no toast to rescale`) }).pipe(Effect.ignore, Effect.runFork);
+    Effect.tryPromise({ try: () => browser.scripting.executeScript({ target: { tabId }, func: zoom, args: [newZoomFactor], injectImmediately: true }), catch: (cause) => new Cause.UnknownError(cause, `Tab ${tabId} grants no script access, so it shows no toast to rescale`) }).pipe(Effect.ignore, Effect.runFork);
 });
 
 browser.action.onClicked.addListener(({ id: tabId = browser.tabs.TAB_ID_NONE, url }) => {
     Effect.gen(function* () {
         const link = yield* Effect.mapError(Effect.fromNullishOr(url), (cause) => CopyError.make({ reason: 'unreadable', tabId, cause }));
         yield* Effect.tryPromise({ try: () => navigator.clipboard.writeText(link), catch: (cause) => CopyError.make({ reason: 'uncopied', tabId, cause }) });
-        const [zoom, { os }] = yield* Effect.tryPromise({ try: () => Promise.all([browser.tabs.getZoom(tabId), browser.runtime.getPlatformInfo()]), catch: (cause) => CopyError.make({ reason: 'unconfirmed', tabId, cause }) });
+        const [factor, { os }] = yield* Effect.tryPromise({ try: () => Promise.all([browser.tabs.getZoom(tabId), browser.runtime.getPlatformInfo()]), catch: (cause) => CopyError.make({ reason: 'unconfirmed', tabId, cause }) });
         const web = Option.filter(Option.fromNullishOr(URL.parse(link)), ({ protocol }) => protocol === 'http:' || protocol === 'https:');
         const offered = Option.as(web, { share: { url: link, label: browser.i18n.getMessage('share'), glyph: GLYPHS[os] ?? shareElsewhere } });
         return yield* Effect.tryPromise({
-            try: () => browser.scripting.executeScript({ target: { tabId }, func: toast, args: [{ css: stylesheet, text: browser.i18n.getMessage('copied'), lang: browser.i18n.getUILanguage(), dir: browser.i18n.getMessage('@@bidi_dir'), zoom, ...Option.getOrUndefined(offered) }], injectImmediately: true }),
+            try: () => browser.scripting.executeScript({ target: { tabId }, func: toast, args: [{ text: browser.i18n.getMessage('copied'), lang: browser.i18n.getUILanguage(), dir: browser.i18n.getMessage('@@bidi_dir'), zoom: factor, ...Option.getOrUndefined(offered) }], injectImmediately: true }),
             catch: (cause) => CopyError.make({ reason: 'unconfirmed', tabId, cause }),
         }).pipe(Effect.filterOrFail(confirmed, (injected) => CopyError.make({ reason: 'unconfirmed', tabId, cause: injected })));
     }).pipe(Effect.tapError(Effect.logWarning), Effect.catch(marked), Effect.ignore({ log: 'Warn' }), Effect.runFork);

@@ -1,8 +1,6 @@
-:host {
-    all: initial !important;
-}
+/* --- [TOAST] ------------------------------------------------------------------------ */
 
-[popover] {
+:host > [popover] {
     --shade: light-dark(oklch(36.88% 0.0074 240.02deg), oklch(0% 0 0deg));
     --shadow-key: oklch(from var(--shade) l c h / 0.2);
     --shadow-ambient: oklch(from var(--shade) l c h / 0.1);
@@ -22,7 +20,6 @@
     color: transparent;
     white-space: nowrap;
     pointer-events: none;
-    zoom: calc(1 / var(--tab-zoom, 1));
     user-select: none;
     color-scheme: light dark;
     background: if(media(prefers-contrast: more): CanvasText; else: var(--fill));
@@ -179,6 +176,8 @@
         }
     }
 }
+
+/* --- [HOLD] ------------------------------------------------------------------------- */
 
 @keyframes hold {
     100% {
