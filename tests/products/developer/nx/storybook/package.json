@@ -3,6 +3,9 @@
     "private": true,
     "description": "@rasm/nx-storybook suites over projects, targets, and dev server readiness in temporary workspaces",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@nx/web": "catalog:",

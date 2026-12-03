@@ -3,9 +3,10 @@ import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-storybook';
 import { refused } from '@rasm/testing/errors';
-import { it as nx, type Workspace } from '@rasm/testing/nx';
+import type { Workspace } from '@rasm/testing/nx';
 import { Predicate, Record } from 'effect';
 import { describe, expect } from 'vitest';
+import { it as installed } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -18,11 +19,8 @@ const hashed = (workspace: Workspace, graph: ProjectGraph, target: string, versi
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
-    workspace.install(import.meta.resolve('@storybook/react-vite/package.json'));
+const it = installed.extend('site', { auto: true }, ({ workspace }) => {
     workspace.write({
-        'package.json': '{"name":"repo","workspaces":["apps/*","libs/*"]}',
-        'package-lock.json': '{}',
         'nx.json': '{"namedInputs":{"default":["{projectRoot}/**/*"],"production":["default","!{projectRoot}/**/*.stories.tsx","!{projectRoot}/.storybook/**/*"]}}',
         'tsconfig.base.json': '{"compilerOptions":{"target":"es2022"}}',
         'tsconfig.shared.json': '{"extends":"./tsconfig.base.json","compilerOptions":{"jsx":"react-jsx"}}',

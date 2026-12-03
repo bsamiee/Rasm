@@ -1,13 +1,9 @@
 import { createNodes } from '@rasm/nx-storybook';
-import { it as nx } from '@rasm/testing/nx';
 import { supportedExtensions } from 'storybook/internal/common';
 import { describe, expect } from 'vitest';
+import { it } from '#/fixtures';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
-    workspace.write({ 'package.json': '{"name":"repo","type":"module","workspaces":["apps/*"]}', 'package-lock.json': '{}' });
-});
 
 describe('projects the Storybook targets join', () => {
     it('infers build--storybook beside a main config of each extension Storybook loads one from', async ({ workspace }) => {

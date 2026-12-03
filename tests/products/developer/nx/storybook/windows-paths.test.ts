@@ -1,7 +1,8 @@
 import { createNodes } from '@rasm/nx-storybook';
-import { it as nx, unportable } from '@rasm/testing/nx';
+import { unportable } from '@rasm/testing/nx';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
+import { it as installed } from '#/fixtures';
 
 vi.mock(import('node:path'), async (actual) => {
     const { windows } = await import('@rasm/testing/path');
@@ -15,11 +16,8 @@ const Served = Schema.Struct({ staticFilePath: Schema.String });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
-    workspace.install(import.meta.resolve('storybook/package.json'), import.meta.resolve('@storybook/react-vite/package.json'), import.meta.resolve('react/package.json'), import.meta.resolve('react-dom/package.json'), import.meta.resolve('vite/package.json'));
+const it = installed.extend('site', { auto: true }, ({ workspace }) => {
     workspace.write({
-        'package.json': '{"name":"repo","workspaces":["apps/*"]}',
-        'package-lock.json': '{}',
         'nx.json': '{"namedInputs":{"default":["{projectRoot}/**/*"],"production":["default"]}}',
         'tsconfig.base.json': '{}',
         'tsconfig.shared.json': '{"extends":"./tsconfig.base.json"}',

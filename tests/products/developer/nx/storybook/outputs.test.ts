@@ -2,10 +2,11 @@ import type { ChildProcess } from 'node:child_process';
 import { getBuiltinModule } from 'node:process';
 import { runExecutor } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-storybook';
-import { listen, it as nx, outputs, taskGraph } from '@rasm/testing/nx';
+import { listen, outputs, taskGraph } from '@rasm/testing/nx';
 import { Effect, Schema } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { describe, expect, vi } from 'vitest';
+import { it as installed } from '#/fixtures';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,12 +14,9 @@ const Indexed = Schema.Struct({ entries: Schema.Record(Schema.String, Schema.Str
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx
-    .extend('modules', { auto: true }, ({ workspace }) => {
-        workspace.install(import.meta.resolve('storybook/package.json'), import.meta.resolve('@storybook/react-vite/package.json'), import.meta.resolve('react/package.json'), import.meta.resolve('react-dom/package.json'), import.meta.resolve('vite/package.json'));
+const it = installed
+    .extend('site', { auto: true }, ({ workspace }) => {
         workspace.write({
-            'package.json': '{"name":"repo","workspaces":["apps/*"]}',
-            'package-lock.json': '{}',
             'apps/site/package.json': '{"name":"site"}',
             'apps/site/label.stories.tsx': "export default { title: 'Label', component: () => 'label' };\n\nexport const Shown = {};\n",
             'apps/site/.storybook/main.ts':
