@@ -49,7 +49,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
                     options: { config: file, projects: selected, ...(outputPath !== undefined && { attachmentsDir: posix.join(outputPath, ATTACHMENTS) }) },
                     dependsOn: ['codegen--*', '^codegen--*'],
                     cache: true,
-                    inputs: ['default', `^${namedInput(root, context)}`, ...Object.values(outside), ...triggers, PLATFORM, { env: 'NODE_ENV' }, { externalDependencies: Array.dedupe(['vitest', ...packages]) }, { dependentTasksOutputFiles: '**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx}', transitive: true }],
+                    inputs: ['default', `^${namedInput(root, context)}`, ...Object.values(outside), ...triggers, PLATFORM, { env: 'NODE_ENV' }, { externalDependencies: Array.dedupe(['vitest', ...packages]) }, { dependentTasksOutputFiles: '**/*', transitive: true }],
                     outputs: Array.dedupe([...Array.fromNullishOr(outputPath), ...written, ...(suites.length === 1 ? shared : [])])
                         .filter((at, index, all) => !Array.remove(all, index).some(flow(contains, Function.apply(at))))
                         .map(templated(root)),
