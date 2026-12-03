@@ -147,13 +147,6 @@ inline auto value_at(ON_Interval range, bool logarithmic, double fraction) -> st
     return std::isnormal(reach.Length()) ? std::optional{logarithmic ? std::exp(reach.ParameterAt(fraction)) : reach.ParameterAt(fraction)} : std::nullopt;
 }
 
-inline auto digest_of(const ON_SHA1& sha1) -> std::uint64_t {
-    const ON_SHA1_Hash hash = sha1.Hash();
-    std::array<std::uint8_t, sizeof(std::uint64_t)> head{};
-    std::ranges::copy(std::span{hash.m_digest}.first<sizeof(std::uint64_t)>(), head.begin());
-    return std::bit_cast<std::uint64_t>(head);
-}
-
 // --- [ROWS]
 
 constexpr auto holds(std::size_t size, RasmRhinoRange range) noexcept -> bool { return range.first <= size && range.count <= size - range.first; }

@@ -621,7 +621,7 @@ auto evaluation_for(List& list, unsigned int viewport) -> Evaluation& {
     return found != list.evaluations.end() ? *found
                                            : list.evaluations.emplace_back(Evaluation{
                                                  .results = std::vector<double>(list.rows.operations.size()),
-                                                 .stamps = std::vector<std::optional<std::uint64_t>>(list.rows.operations.size()),
+                                                 .stamps = std::vector<std::uint64_t>(list.rows.operations.size()),
                                                  .stack = std::vector<double>(std::max(list.rows.stack, std::size_t{1})),
                                                  .placements = std::vector<Placement>(list.rows.parts.size()),
                                                  .cell_inverses = std::vector<ON_Xform>(list.rows.parts.size(), ON_Xform::IdentityTransformation),
@@ -660,9 +660,10 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
     if (is_animating(list, evaluation, now)) {
         sha1.AccumulateUnsigned64(static_cast<std::uint64_t>(now.time_since_epoch().count()));
     }
-    if (const std::uint64_t digest = digest_of(sha1); digest != evaluation.revision) {
-        const bool settled = evaluation.revision.has_value();
-        evaluation.revision = digest;
+    if (const ON_SHA1_Hash digest = sha1.Hash(); evaluation.revision == 0U || digest != evaluation.digest) {
+        const bool settled = evaluation.revision != 0U;
+        evaluation.digest = digest;
+        evaluation.revision += 1U;
         evaluation.screen = ON_Xform::DiagonalTransformation(1.0 / evaluation.dpi, 1.0 / evaluation.dpi, 1.0) * view.device;
         resolve(list, evaluation, view, now, settled);
         evaluation.at = now;
@@ -1398,7 +1399,7 @@ auto base_of(const List& list, const Evaluation& evaluation) -> List {
     };
     base.evaluations.push_back(Evaluation{
         .results = std::vector<double>(evaluation.results.size()),
-        .stamps = std::vector<std::optional<std::uint64_t>>(evaluation.stamps.size()),
+        .stamps = std::vector<std::uint64_t>(evaluation.stamps.size()),
         .stack = std::vector<double>(evaluation.stack.size()),
         .placements = evaluation.placements,
         .cell_inverses = evaluation.cell_inverses,

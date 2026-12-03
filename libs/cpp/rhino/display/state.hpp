@@ -206,7 +206,7 @@ struct PrimitiveCache {
     std::optional<CDisplayPipelineMaterial> material{};
     CRhinoCacheHandle filled{};
     CRhinoCacheHandle wires{};
-    std::optional<std::uint64_t> digest{};
+    std::optional<ON_SHA1_Hash> digest{};
 };
 
 struct Mark {
@@ -222,8 +222,8 @@ struct Marks {
     std::vector<Run> runs{};
     std::vector<Mark> labels{};
     std::vector<double> values{};
-    std::optional<std::uint64_t> digest{};
-    std::optional<std::uint64_t> dashed{};
+    std::optional<ON_SHA1_Hash> digest{};
+    std::optional<ON_SHA1_Hash> dashed{};
 };
 
 // --- [EVALUATIONS]
@@ -258,7 +258,7 @@ struct Candidate {
 
 struct Evaluation {
     std::vector<double> results;
-    std::vector<std::optional<std::uint64_t>> stamps;
+    std::vector<std::uint64_t> stamps;
     std::vector<double> stack;
     std::vector<Placement> placements;
     std::vector<ON_Xform> cell_inverses;
@@ -271,7 +271,8 @@ struct Evaluation {
     ON_Xform screen{};
     ON_SHA1_Hash projection{};
     Clock::time_point at{};
-    std::optional<std::uint64_t> revision{};
+    ON_SHA1_Hash digest{};
+    std::uint64_t revision{};
     double dpi{};
     double point_size{};
     unsigned int viewport;

@@ -165,7 +165,7 @@ auto object_of(std::optional<const CRhinoDoc&> document, const RasmRhinoUuid& id
 
 // --- [DIGESTS]
 
-auto cache_digest_of(const List& list, Evaluation& evaluation, std::uint32_t part, std::uint32_t primitive, Source source) -> std::uint64_t {
+auto cache_digest_of(const List& list, Evaluation& evaluation, std::uint32_t part, std::uint32_t primitive, Source source) -> ON_SHA1_Hash {
     const Rows& rows = list.rows;
     const RasmRhinoPrimitive& row = rows.primitives[primitive];
     ON_SHA1 sha1;
@@ -220,7 +220,7 @@ auto cache_digest_of(const List& list, Evaluation& evaluation, std::uint32_t par
         break;
     }
     }
-    return digest_of(sha1);
+    return sha1.Hash();
 }
 
 // --- [CURVES]
@@ -899,7 +899,7 @@ auto curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, Rasm
 
 auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, Source source, PrimitiveCache& built) -> void {
     const std::uint32_t part = list.rows.owners[primitive];
-    const std::uint64_t digest = cache_digest_of(list, evaluation, part, primitive, source);
+    const ON_SHA1_Hash digest = cache_digest_of(list, evaluation, part, primitive, source);
     if (built.digest != digest) {
         built = cache_of(list, evaluation, part, primitive, source);
         built.digest = digest;

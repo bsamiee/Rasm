@@ -266,13 +266,13 @@ auto dash_strokes(const List& list, const Evaluation& evaluation, std::uint32_t 
     }
     ON_SHA1 sha1;
     sha1.AccumulateUnsigned64(list.defined);
-    if (const std::optional<std::uint64_t>& built = evaluation.built[primitive].digest) {
-        sha1.AccumulateUnsigned64(*built);
+    if (const std::optional<ON_SHA1_Hash>& built = evaluation.built[primitive].digest) {
+        sha1.AccumulateSubHash(*built);
     }
     accumulate(sha1, evaluation, view);
     sha1.AccumulateDouble(on);
     sha1.AccumulateDouble(off);
-    if (const std::uint64_t digest = digest_of(sha1); digest != marks.dashed) {
+    if (const ON_SHA1_Hash digest = sha1.Hash(); digest != marks.dashed) {
         marks.dashes.clear();
         marks.dashed = digest;
         for (const Stroke& stroke : evaluation.built[primitive].strokes) {
@@ -504,7 +504,7 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
         sha1.AccumulateDouble(value(scalar));
     }
     sha1.AccumulateUnsigned32(view.document.transform([](const CRhinoDoc& document) { return document.RuntimeSerialNumber(); }).value_or(0U));
-    const std::uint64_t digest = digest_of(sha1);
+    const ON_SHA1_Hash digest = sha1.Hash();
     if (digest == marks.digest) {
         return;
     }
