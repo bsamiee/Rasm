@@ -19,7 +19,6 @@
             "test--vitest": {
                 "inputs": [
                     "...",
-                    "{workspaceRoot}/products/developer/nx/**/*",
                     "{workspaceRoot}/.github/workflows/release.yml"
                 ]
             }

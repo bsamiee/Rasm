@@ -194,5 +194,5 @@ Sources of run, job, and task times and cache hits:
 - Runs wait in a concurrency queue from their own `created_at` to the earliest `created_at` of their jobs
 - Manual runs of `CI` take input `uncached`, which runs each row's Nx tasks past the task cache
 - `NX_PERF_LOGGING=true` prints each task's time and graph creation times, and `NX_PROFILE=<file>` writes a trace of a run's tasks
-- `vitest bench workspace.bench.ts --reporter=verbose` in `tests/products/developer/nx/distribution` times graph creation and one task per ecosystem
+- `vitest bench workspace.bench.ts --reporter=verbose` in `tests/products/developer/nx/graph` times graph creation and one task per ecosystem
 - Task benchmarks time a cache restore, what every run pays, and a run past the cache over kept tool state, the least a change costs
