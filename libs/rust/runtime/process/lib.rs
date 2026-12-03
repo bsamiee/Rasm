@@ -21,7 +21,7 @@ use std::fs::File;
 use std::hash::RandomState;
 use std::io;
 #[cfg(unix)]
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd as _, OwnedFd};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt as _;
 #[cfg(unix)]
@@ -36,8 +36,12 @@ use std::process;
 use std::process::{ExitStatus, Stdio};
 
 use itertools::Itertools as _;
+#[cfg(unix)]
+use nix::fcntl::{self, OFlag};
 #[cfg(target_vendor = "apple")]
 use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
+#[cfg(unix)]
+use nix::sys::stat::Mode;
 #[cfg(unix)]
 use nix::unistd::{Uid, User};
 use nonempty_collections::NEVec;
@@ -188,6 +192,16 @@ impl Drop for Released {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#[cfg(unix)]
+pub fn detach() -> io::Result<()> {
+    nix::ioctl_none_bad!(tiocnotty, nix::libc::TIOCNOTTY);
+    match fcntl::open("/dev/tty", OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_CLOEXEC, Mode::empty()) {
+        Ok(terminal) => unsafe { tiocnotty(terminal.as_raw_fd()) }.map(drop).map_err(io::Error::from),
+        Err(nix::errno::Errno::ENXIO) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
 
 #[must_use]
 pub fn grouped(command: impl Into<CommandWrap>, grace: Duration) -> CommandWrap {

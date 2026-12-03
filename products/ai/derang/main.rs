@@ -43,6 +43,14 @@ enum Activation {
     Node,
 }
 
+#[derive(Debug, derive_more::Display)]
+enum Attachment {
+    #[display("controlling terminal unreleased")]
+    Terminal,
+    #[display("standard streams unattached")]
+    Streams,
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
@@ -180,10 +188,10 @@ enum Fault {
 enum Serving {
     #[error(transparent)]
     Signals(#[from] CommandError),
+    #[error("{attachment}")]
+    Attachment { attachment: Attachment, source: io::Error },
     #[error("tool router refused")]
     Router { source: McpError },
-    #[error("standard streams unattached")]
-    Streams { source: io::Error },
     #[error("MCP initialize failed")]
     Initialize { source: Box<ServerInitializeError> },
 }
@@ -213,7 +221,7 @@ impl From<Serving> for sysexits::ExitCode {
     fn from(value: Serving) -> Self {
         match value {
             Serving::Signals(source) => source.into(),
-            Serving::Streams { source } => source.into(),
+            Serving::Attachment { attachment: _, source } => source.into(),
             Serving::Router { source: _ } | Serving::Initialize { source: _ } => Self::Software,
         }
     }
@@ -237,6 +245,7 @@ fn main() -> ExitCode {
         Identity::new(),
         |_: &Arguments| Builder::new_multi_thread(),
         async |Invocation { args: Arguments { folder }, executable: _, styles: _, folders: _, filter: _, parent: _, settings: _, export: _ }| {
+            rasm_process::detach().map_err(|source| Serving::Attachment { attachment: Attachment::Terminal, source })?;
             let mut signals = rasm_cli::signals().map_err(Serving::from)?;
             let tracker = TaskTracker::new();
             let settings = Settings {
@@ -254,7 +263,7 @@ fn main() -> ExitCode {
             let identity = Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             let built = Shared::new(64, async |notifier| Router::new(identity, settings, notifier, async |routers| Derang::build(&routers, tracker.clone(), folder.clone())).await);
             let shared = built.await.map_err(|source| Serving::Router { source })?;
-            let streams = rasm_process::standard(None).map_err(|source| Serving::Streams { source })?;
+            let streams = rasm_process::standard(None).map_err(|source| Serving::Attachment { attachment: Attachment::Streams, source })?;
             let running = shared.connection().serve(streams).await.map_err(|source| Serving::Initialize { source: Box::new(source) })?;
             tokio::select! {
                 _ = signals.next() => (),
