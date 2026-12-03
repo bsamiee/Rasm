@@ -7,7 +7,7 @@ import { ApplicationFailure } from '#/failure';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Tool extends Omit<NonNullable<InterfaceControl['options']>[number], 'locator'> {
+interface Tool extends Omit<NonNullable<(typeof Control.Type)['options']>[number], 'locator'> {
     readonly id: string;
 }
 interface Toolbar<E, R, EC, RC> {
@@ -16,10 +16,10 @@ interface Toolbar<E, R, EC, RC> {
     readonly select: (id: string) => Effect.Effect<unknown, E, R>;
     readonly changes?: Stream.Stream<unknown, EC, RC>;
     readonly options?: {
-        readonly describe: (at: typeof Locator.Type) => Effect.Effect<readonly InterfaceControl[], E, R>;
+        readonly describe: (at: typeof Locator.Type) => Effect.Effect<readonly (typeof Control.Type)[], E, R>;
         readonly operate: (tool: string, path: Array.NonEmptyReadonlyArray<string>, to: (typeof Operation.cases.press.Type)['to']) => Effect.Effect<unknown, E, R>;
     };
-    readonly pointer?: Effect.Effect<Omit<InterfacePointer, 'tool' | 'shortcut' | 'help'>, E, R>;
+    readonly pointer?: Effect.Effect<Omit<typeof Pointer.Type, 'tool' | 'shortcut' | 'help'>, E, R>;
     readonly canvas?: {
         readonly view: Effect.Effect<Option.Option<{ readonly frame: typeof Element.Frame.Type; readonly transform: readonly [a: number, b: number, c: number, d: number, tx: number, ty: number] }>, E, R>;
         readonly apply: (input: typeof Action.Input.Type) => Effect.Effect<Omit<typeof Action.Route.cases.source.Type, '_tag'>, E | Unmatched, R>;
@@ -33,14 +33,14 @@ type Source<E = never, R = never, EP = never, RP = never> = {
     readonly [Request in RpcGroup.Rpcs<typeof InterfaceDescription.Rpcs> as Request['_tag']]: (payload: Rpc.Payload<Request>) => Effect.Effect<Rpc.Success<Request>, E, R>;
 } & {
     readonly roots: Effect.Effect<readonly (typeof Locator.Type)[], E, R>;
-    readonly pointer?: Stream.Stream<InterfacePointer, EP, RP>;
+    readonly pointer?: Stream.Stream<typeof Pointer.Type, EP, RP>;
 };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TOOLBAR: typeof Locator.Type = [['toolbar' satisfies InterfaceContainer['kind'], 'tool' satisfies keyof InterfacePointer]];
-const CHOICE = Array.append(TOOLBAR, ['choice' satisfies InterfaceControl['kind'], 'tool'] as const);
-const CANVAS = Array.append(TOOLBAR, ['region' satisfies InterfaceControl['kind'], 'canvas'] as const);
+const TOOLBAR: typeof Locator.Type = [['toolbar' satisfies (typeof Container.Type)['kind'], 'tool' satisfies keyof typeof Pointer.Type]];
+const CHOICE = Array.append(TOOLBAR, ['choice' satisfies (typeof Control.Type)['kind'], 'tool'] as const);
+const CANVAS = Array.append(TOOLBAR, ['region' satisfies (typeof Control.Type)['kind'], 'canvas'] as const);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -49,21 +49,18 @@ const Locator = Schema.Struct({ key: Schema.Struct({ identifier: Schema.Struct({
     Schema.NonEmptyArray,
     Schema.fromJsonString,
 );
-class InterfaceOption extends Schema.Opaque<InterfaceOption>()(Element.cases.option.mapFields((stated) => ({ ...Struct.omit(stated, ['_tag', 'ref', 'children']), locator: Locator }))) {}
-class InterfaceControl extends Schema.Opaque<InterfaceControl>()(
-    Element.cases.control.mapFields((fields) => ({
-        ...Struct.omit(fields, ['_tag', 'ref', 'positional', 'alternate', 'disclosedBy', 'children']),
-        locator: Locator,
-        opens: Schema.optionalKey(Locator),
-        options: InterfaceOption.pipe(Schema.Array, Schema.optionalKey),
-    })),
-) {}
-class InterfaceContainer extends Schema.Opaque<InterfaceContainer>()(Element.cases.container.mapFields((fields) => ({ ...Struct.pick(fields, ['kind', 'title']), locator: Locator, parent: Schema.optionalKey(Locator), controls: Schema.Array(InterfaceControl) }))) {}
-class InterfacePointer extends Schema.Opaque<InterfacePointer>()(Element.Pointer.mapFields(Struct.omit(['cursor', 'draggingFrame']))) {}
-const PointerJson = Schema.toCodecJson(InterfacePointer);
+const Control = Element.cases.control.mapFields((fields) => ({
+    ...Struct.omit(fields, ['_tag', 'ref', 'positional', 'alternate', 'disclosedBy', 'children']),
+    locator: Locator,
+    opens: Schema.optionalKey(Locator),
+    options: Element.cases.option.mapFields((stated) => ({ ...Struct.omit(stated, ['_tag', 'ref', 'children']), locator: Locator })).pipe(Schema.Array, Schema.optionalKey),
+}));
+const Container = Element.cases.container.mapFields((fields) => ({ ...Struct.pick(fields, ['kind', 'title']), locator: Locator, parent: Schema.optionalKey(Locator), controls: Schema.Array(Control) }));
+const Pointer = Element.Pointer.mapFields(Struct.omit(['cursor', 'draggingFrame']));
+const PointerJson = Schema.toCodecJson(Pointer);
 const Operation = Schema.TaggedUnion({ pointer: { locator: Locator, input: Action.Input }, press: { locator: Locator, to: Schema.optionalKey(Element.Value) } });
 class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly brand: unique symbol }>('InterfaceDescription')(
-    Schema.Struct({ containers: Schema.Array(InterfaceContainer), pointer: Schema.optionalKey(InterfacePointer) }).check(
+    Schema.Struct({ containers: Schema.Array(Container), pointer: Schema.optionalKey(Pointer) }).check(
         Schema.makeFilter(
             ({ containers }) => {
                 const held = locators(containers);
@@ -88,12 +85,12 @@ class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly
     // --- [SOURCES]
 
     static readonly tools = <E, R, EC = never, RC = never>({ current, listed, select, changes, options, pointer = Effect.succeed({}), canvas }: Toolbar<E, R, EC, RC>) => {
-        const state = Effect.map(Effect.all([current, pointer]), ([tool, held]) => ({ tool, pointer: { ...held, ...Struct.pick(tool, ['shortcut', 'help']), tool: tool.label } satisfies InterfacePointer }));
+        const state = Effect.map(Effect.all([current, pointer]), ([tool, held]) => ({ tool, pointer: { ...held, ...Struct.pick(tool, ['shortcut', 'help']), tool: tool.label } satisfies typeof Pointer.Type }));
         const description = Effect.gen(function* () {
             const [now, tools, viewed] = yield* Effect.all([state, Effect.transposeOption(Option.fromUndefinedOr(listed)), Effect.transposeOption(Option.map(Option.fromUndefinedOr(canvas), Struct.get('view')))]);
             const { tool } = now;
             const settings = yield* options?.describe(toolAt(tool.id)) ?? Effect.succeed([]);
-            const choice = InterfaceControl.make({
+            const choice = Control.make({
                 locator: CHOICE,
                 kind: 'choice',
                 label: { text: 'tool' },
@@ -101,7 +98,7 @@ class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly
                 selected: 'attribute',
                 ...Option.getOrUndefined(Option.map(tools, (each) => ({ options: Array.map(each, ({ id, ...facts }) => ({ ...facts, ...(id === tool.id ? Struct.omit(tool, ['id']) : {}), locator: toolAt(id) })) }))),
             });
-            const region = Option.map(Option.flatten(viewed), ({ frame }) => InterfaceControl.make({ locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame }));
+            const region = Option.map(Option.flatten(viewed), ({ frame }) => Control.make({ locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame }));
             return InterfaceDescription.make({ containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [choice, ...settings, ...Option.toArray(region)] }], pointer: now.pointer });
         });
         const take = (id: string) => Effect.flatMap(Effect.andThen(select(id), current), (taken) => (taken.id === id ? Effect.void : Unmatched.of({ subject: 'tool the host took', query: Option.some(id), candidates: [taken.id, taken.label] })));
@@ -129,7 +126,7 @@ class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly
             );
             yield* (input.button ?? 'left') === 'left' && input.by === undefined && input.edge === undefined && (input.count ?? 1) === 1
                 ? Effect.void
-                : new Cause.IllegalArgumentError(`a host source draws one whole left-button press or drag on its canvas, and the step is ${Formatter.format(Struct.pick(input, ['button', 'by', 'edge', 'count']))}`);
+                : new Cause.IllegalArgumentError(`host source draws left-button press or drag alone; received ${Formatter.format(Struct.pick(input, ['button', 'by', 'edge', 'count']))}`);
             const held = yield* Effect.fromOption(yield* view, () => new Cause.NoSuchElementError('canvas of the host source, which shows no document'));
             const [origin] = held.frame;
             const [left, top] = origin;
@@ -148,7 +145,7 @@ class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly
                 Match.when({ role: 'choice', path: Match.undefined, to: Match.string }, ({ to: named }) => Effect.flatMap(resolve(named), take)),
                 Match.when({ role: 'tool', path: Match.undefined, to: Match.undefined }, () => take(key)),
                 Match.when({ role: 'tool', path: Match.defined }, ({ path }) => configure(key, path, to)),
-                Match.orElse(() => new Cause.IllegalArgumentError(`the tool choice takes the name of a tool, a tool takes no value, and a tool option takes the value it holds, received ${typeof to} at ${role} ${key}`)),
+                Match.orElse(() => new Cause.IllegalArgumentError(`expected tool name for choice, no value for tool, or option value; received ${typeof to} at ${role} ${key}`)),
             );
         });
         const reading = Effect.result(Effect.map(state, ({ pointer: held }) => held));
@@ -224,10 +221,10 @@ class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly
                 onSome: ({ options = [], value }) => {
                     const idOf = ({ locator }: (typeof options)[number]) => Array.lastNonEmpty(locator)[1];
                     const byId = Record.fromIterableWith(options, (option) => [idOf(option), option] as const);
-                    const text = Option.fromUndefinedOr(value).pipe(Option.filterMap(Filter.tagged<NonNullable<InterfaceControl['value']>>()('text')), Option.map(Struct.get('value')));
+                    const text = Option.fromUndefinedOr(value).pipe(Option.filterMap(Filter.tagged<NonNullable<(typeof Control.Type)['value']>>()('text')), Option.map(Struct.get('value')));
                     const current = Option.flatMap(text, (label) => Array.findFirst(options, (option) => option.label === label));
                     const declared = Array.map(Array.dedupe([...Array.map(options, idOf), ...Array.flatten(toolbar)]), (id) => ({ ...complete(id, byId[id] ?? {}), locator: toolAt(id) }));
-                    const read: InterfacePointer = described.pointer ?? {};
+                    const read: typeof Pointer.Type = described.pointer ?? {};
                     const pointer = Option.match(Option.orElse(Option.map(current, idOf), Function.constant(text)), {
                         onNone: () => described.pointer,
                         onSome: (id) => ({ ...read, ...Struct.renameKeys(complete(id, Struct.renameKeys(Struct.pick(read, ['tool', 'shortcut', 'help']), { tool: 'label' })), { label: 'tool' }) }),
@@ -259,7 +256,7 @@ class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly
         const paired = Record.intersection(singles(Array.filter(description.containers, ({ parent }) => parent === undefined)), singles(containers(tree.elements)), ([stated], [held]) => [stated.locator, held] as const);
         const replaced = HashMap.fromIterable(Record.values(paired));
         const levels = HashSet.fromIterable(Array.map(description.containers, Struct.get('locator')));
-        const placeControl = Effect.fnUntraced(function* ({ locator, opens, options = [], ...stated }: InterfaceControl) {
+        const placeControl = Effect.fnUntraced(function* ({ locator, opens, options = [], ...stated }: typeof Control.Type) {
             return {
                 ...stated,
                 ...(yield* at(locator)),
@@ -269,7 +266,7 @@ class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly
                 children: yield* Effect.forEach(options, ({ locator: option, ...facts }) => Effect.map(at(option), Function.flow(Struct.pick(['ref']), Struct.assign({ ...facts, _tag: 'option' as const, children: [] })))),
             };
         });
-        const placeContainer = Effect.fnUntraced(function* ({ locator, parent, controls, ...stated }: InterfaceContainer) {
+        const placeContainer = Effect.fnUntraced(function* ({ locator, parent, controls, ...stated }: typeof Container.Type) {
             const swap = HashMap.get(replaced, locator);
             const under = Option.filter(Option.fromUndefinedOr(parent), (path) => HashSet.has(levels, path));
             const nest = yield* Effect.transposeOption(Option.map(under, at));
@@ -321,16 +318,16 @@ class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const same = Schema.toEquivalence(Locator);
-const samePointer = Schema.toEquivalence(InterfacePointer);
-const overlay = <A extends InterfacePointer>(under: A, over: InterfacePointer) => ({ ...(over.tool === undefined ? under : Struct.omit(under, ['tool', 'shortcut', 'help'])), ...over });
+const samePointer = Schema.toEquivalence(Pointer);
+const overlay = <A extends typeof Pointer.Type>(under: A, over: typeof Pointer.Type) => ({ ...(over.tool === undefined ? under : Struct.omit(under, ['tool', 'shortcut', 'help'])), ...over });
 const toolAt = (id: string) => Array.append(TOOLBAR, ['tool', id] as const);
 const singles = <A extends { readonly kind: string }>(held: readonly A[]) =>
     Record.filter(
         Array.groupBy(held, ({ kind }) => kind),
         Predicate.isTupleOf(1),
     );
-const locators = (containers: readonly InterfaceContainer[]): readonly (typeof Locator.Type)[] => Array.flatMap(containers, ({ locator, controls }) => [locator, ...Array.flatMap(controls, ({ locator: control, options = [] }) => [control, ...Array.map(options, Struct.get('locator'))])]);
+const locators = (containers: readonly (typeof Container.Type)[]): readonly (typeof Locator.Type)[] => Array.flatMap(containers, ({ locator, controls }) => [locator, ...Array.flatMap(controls, ({ locator: control, options = [] }) => [control, ...Array.map(options, Struct.get('locator'))])]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { InterfaceContainer, InterfaceControl, InterfaceDescription, InterfaceOption, InterfacePointer, type Source, type ToolDeclaration };
+export { InterfaceDescription, type Source, type ToolDeclaration };

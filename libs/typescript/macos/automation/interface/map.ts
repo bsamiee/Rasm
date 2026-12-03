@@ -7,13 +7,15 @@ import { Array, Context, Data, DateTime, Duration, Effect, Equal, Function, Hash
 import { SqlClient } from 'effect/sql';
 import { Action } from '#/action';
 import { Instance } from '#/application/instance';
+import { AutomationClient } from '#/client';
 import { Element } from '#/element';
 import { InterfaceDescription } from '#/interface/description';
-import { type ApplicationMapBody, applications, catalog, type ContainerMapEntry, containers } from '#/interface/map-relations';
-import { AutomationClient } from '#/rpc-client';
+import { applications, catalog, containers } from '#/interface/map-relations';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Application = typeof applications.schema.fields.body.Type;
+type Container = typeof containers.schema.fields.body.Type;
 type Watched = Pick<typeof Instance.Watched.Type, 'instance' | 'identifier' | 'language'>;
 type Change = Data.TaggedEnum<{
     Appeared: { readonly at: string };
@@ -30,7 +32,7 @@ const STATIC = Struct.keys(Struct.omit(Element.ControlDescriptor.fields, ['label
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Change = Data.taggedEnum<Change>();
-class InterfaceMap extends Data.Class<{ readonly application: ApplicationMapBody; readonly containers: Readonly<Record<string, ContainerMapEntry>> }> {
+class InterfaceMap extends Data.Class<{ readonly application: Application; readonly containers: Readonly<Record<string, Container>> }> {
     // --- [LOOKUPS]
 
     static readonly #known = Function.memoize(({ application, containers: held }: InterfaceMap) => {
@@ -119,9 +121,9 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationMapBody
         const builds = Array.take(Array.dedupe([...Option.toArray(build), ...this.application.builds]), LIMITS.builds);
         const application = Equal.equals(builds, this.application.builds) ? this.application : { ...this.application, builds };
         const entry = Record.get(this.containers, container);
-        const { controls: stored, container: last } = Option.getOrElse(entry, (): Pick<ContainerMapEntry, 'controls'> & { readonly container: Pick<ContainerMapEntry['container'], 'openers' | 'scopes'> } => ({ controls: {}, container: { openers: [], scopes: [] } }));
+        const { controls: stored, container: last } = Option.getOrElse(entry, (): Pick<Container, 'controls'> & { readonly container: Pick<Container['container'], 'openers' | 'scopes'> } => ({ controls: {}, container: { openers: [], scopes: [] } }));
         const cause: typeof read.opener = Option.exists(entry, (held) => !DateTime.isGreaterThan(opened, held.container.tally.epoch)) ? Option.none() : read.opener;
-        const sight = (tally: Option.Option<ContainerMapEntry['container']['tally']>) =>
+        const sight = (tally: Option.Option<Container['container']['tally']>) =>
             Option.match(tally, {
                 onNone: () => ({ seen: 1, missed: 0, first: read.at, last: read.at, epoch: opened, since: build, verified: build, persistent: false, unexplained: [] }),
                 onSome: (held) => ({ ...held, seen: held.seen + (DateTime.isGreaterThan(opened, held.epoch) ? 1 : 0), last: read.at, epoch: DateTime.max(held.epoch, opened), verified: build }),
@@ -193,7 +195,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationMapBody
                 ),
             ),
         }));
-        const kept: ContainerMapEntry = {
+        const kept: Container = {
             container: {
                 ...Struct.pick(read, ['kind', 'modal', 'layer', 'size', 'default', 'cancel', 'close']),
                 title: Option.map(read.title, hide),
@@ -247,7 +249,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationMapBody
         ];
     }
 
-    prove({ at, from, outcome }: { readonly at: typeof Element.Opener.Type; readonly from: typeof Action.Route.Kind.Type; readonly outcome: (typeof Action.BatchOutcome.Type)['outcomes'][number] }): InterfaceMap {
+    prove({ at, from, outcome }: { readonly at: typeof Element.Opener.Type; readonly from: typeof Action.Route.Kind.Type; readonly outcome: (typeof Action.Outcome.Type)['outcomes'][number] }): InterfaceMap {
         const build = Array.head(this.application.builds);
         const attempt = Result.match(outcome, {
             onSuccess: ({ proof, route, tried }) => (proof === 'unanswered' || proof === 'exit' || proof === 'standing' || proof === 'posting' ? Option.none() : Option.some({ passed: Option.some<typeof Action.Route.Kind.Type>(route?._tag ?? 'accessibility'), failed: tried.map(Struct.get('route')) })),

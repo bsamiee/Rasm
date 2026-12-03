@@ -1,5 +1,5 @@
 import { Predicate, Schema, Struct } from 'effect';
-import { Instance, UsageInterval } from '#/application/instance';
+import { Instance } from '#/application/instance';
 import { Capture } from '#/capture';
 import { Element } from '#/element';
 import { ApplicationFailure } from '#/failure';
@@ -42,7 +42,6 @@ const input = <Position extends Schema.Top>(position: Position) =>
         modifiers: Element.Shortcut.fields.modifiers,
         ...timing,
     }).check(pointed);
-class ActionInput extends Schema.Opaque<ActionInput>()(Sample.pipe(input)) {}
 const Kind = Schema.Literals(['source', 'accessibility', 'process', 'window', 'focused', 'system']);
 const Route = Object.assign(Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, process: { receiver: Schema.optionalKey(Schema.Int) }, window: { number: Element.WindowNumber }, focused: { number: Element.WindowNumber }, system: {} }), { Kind });
 const from = Schema.optionalKey(Kind.pick(['accessibility', 'process', 'window', 'focused', 'system']));
@@ -58,75 +57,62 @@ const Step = Schema.Union([
     }).check(ranged),
     Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Element.Modifier), hold: Milliseconds }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
-class ActionOutcome extends Schema.Opaque<ActionOutcome>()(
-    Schema.Struct({
-        proof: Schema.Literals(['answer', 'change', 'value', 'limit', 'posting', 'unanswered', 'exit', 'standing']),
-        route: Schema.optionalKey(Route),
-        tried: Schema.Array(Schema.Struct({ route: Kind, failure: ApplicationFailure.Stated })),
-        activation: Schema.optionalKey(Instance.ActivationState),
-        popUps: Schema.Array(Schema.Struct({ window: Element.WindowNumber, closed: Schema.Boolean })),
-        scrolled: Schema.optionalKey(Schema.Struct({ horizontal: Schema.optionalKey(Schema.Finite), vertical: Schema.optionalKey(Schema.Finite), rows: Schema.optionalKey(Schema.Int), showing: Schema.Array(Schema.Struct({ index: Schema.Int, label: Schema.optionalKey(Schema.String) })) })),
-        resolved: Schema.optionalKey(Schema.Struct({ ref: Element.Ref, effect: Schema.Literals(['pressed', 'selected', 'focused']) })),
-        evidence: Schema.optionalKey(Schema.Struct({ ref: Schema.optionalKey(Element.Ref), change: Schema.Literals(['value', 'selection', 'title', 'expanded', 'focused', 'opened', 'closed', 'window', 'drawn']) })),
-        surface: Schema.optionalKey(Element.Ref),
-        restored: Schema.optionalKey(ApplicationFailure.Stated),
-    }),
-) {}
-class PasteboardSnapshot extends Schema.Opaque<PasteboardSnapshot>()(
-    Schema.Struct({
-        locator: Element.Locator,
-        types: Schema.Array(Schema.String),
-        accessBehavior: Schema.Union([Schema.Literals(['default', 'ask', 'alwaysAllow', 'alwaysDeny']), Schema.Int]),
-        detectedPatterns: Schema.Array(Schema.String),
-        contentType: Schema.optionalKey(Schema.String),
-        content: Schema.optionalKey(Schema.TaggedUnion({ text: { value: Schema.String }, withheld: {}, concealed: {} })),
-    }),
-) {}
-class LogEntry extends Schema.Opaque<LogEntry>()(
-    Schema.Struct({
-        timestamp: Schema.DateTimeUtcFromString,
-        messageType: Schema.Literals(['Debug', 'Info', 'Default', 'Error', 'Fault']),
-        processID: Schema.Int,
-        processImagePath: Schema.String,
-        senderImagePath: Schema.String,
-        subsystem: Schema.String,
-        category: Schema.String,
-        eventMessage: Schema.String,
-    }),
-) {}
-class ActionRecord extends Schema.Opaque<ActionRecord>()(Schema.Struct({ ...Struct.pick(Capture.fields, ['source', 'longestSide']), ...Struct.pick(Capture.fields.mode.cases.recording.fields, ['keyFrameLimit']) })) {}
-class ActionDiagnosis extends Schema.Opaque<ActionDiagnosis>()(
-    Schema.Struct({
-        usage: ApplicationFailure.read(UsageInterval),
-        load: ApplicationFailure.read(Schema.Struct({ processorIdle: Schema.optionalKey(Schema.Finite), swapins: Schema.optionalKey(Schema.Finite), swapouts: Schema.optionalKey(Schema.Finite) })),
-        faults: ApplicationFailure.read(Schema.Array(Schema.Struct(Struct.pick(LogEntry.fields, ['messageType', 'subsystem', 'category', 'eventMessage'])))),
-    }),
-) {}
+const Delivery = Schema.Struct({
+    proof: Schema.Literals(['answer', 'change', 'value', 'limit', 'posting', 'unanswered', 'exit', 'standing']),
+    route: Schema.optionalKey(Route),
+    tried: Schema.Array(Schema.Struct({ route: Kind, failure: ApplicationFailure.Stated })),
+    activation: Schema.optionalKey(Instance.ActivationState),
+    popUps: Schema.Array(Schema.Struct({ window: Element.WindowNumber, closed: Schema.Boolean })),
+    scrolled: Schema.optionalKey(Schema.Struct({ horizontal: Schema.optionalKey(Schema.Finite), vertical: Schema.optionalKey(Schema.Finite), rows: Schema.optionalKey(Schema.Int), showing: Schema.Array(Schema.Struct({ index: Schema.Int, label: Schema.optionalKey(Schema.String) })) })),
+    resolved: Schema.optionalKey(Schema.Struct({ ref: Element.Ref, effect: Schema.Literals(['pressed', 'selected', 'focused']) })),
+    evidence: Schema.optionalKey(Schema.Struct({ ref: Schema.optionalKey(Element.Ref), change: Schema.Literals(['value', 'selection', 'title', 'expanded', 'focused', 'opened', 'closed', 'window', 'drawn']) })),
+    surface: Schema.optionalKey(Element.Ref),
+    restored: Schema.optionalKey(ApplicationFailure.Stated),
+});
+const Pasteboard = Schema.Struct({
+    locator: Element.Locator,
+    types: Schema.Array(Schema.String),
+    accessBehavior: Schema.Union([Schema.Literals(['default', 'ask', 'alwaysAllow', 'alwaysDeny']), Schema.Int]),
+    detectedPatterns: Schema.Array(Schema.String),
+    contentType: Schema.optionalKey(Schema.String),
+    content: Schema.optionalKey(Schema.TaggedUnion({ text: { value: Schema.String }, withheld: {}, concealed: {} })),
+});
+const LogEntry = Schema.Struct({
+    timestamp: Schema.DateTimeUtcFromString,
+    messageType: Schema.Literals(['Debug', 'Info', 'Default', 'Error', 'Fault']),
+    processID: Schema.Int,
+    processImagePath: Schema.String,
+    senderImagePath: Schema.String,
+    subsystem: Schema.String,
+    category: Schema.String,
+    eventMessage: Schema.String,
+});
 const Written = ApplicationFailure.read(Schema.Array(Schema.URL));
-class ActionBatchOutcome extends Schema.Opaque<ActionBatchOutcome>()(
-    Schema.Struct({
-        outcomes: Schema.Array(ApplicationFailure.read(ActionOutcome)),
-        state: Instance.State,
-        diagnosis: Schema.optionalKey(ActionDiagnosis),
-        written: Schema.optionalKey(Written),
-        pasteboard: Schema.optionalKey(ApplicationFailure.read(PasteboardSnapshot)),
-        frames: Schema.optionalKey(Capture.Frame.pipe(Schema.Array, ApplicationFailure.read)),
-        released: Schema.Array(ApplicationFailure.Stated),
-    }),
-) {}
 const Action = {
     Route,
     Step,
-    Input: ActionInput,
-    Outcome: ActionOutcome,
-    BatchOutcome: ActionBatchOutcome,
-    Diagnosis: ActionDiagnosis,
-    Pasteboard: PasteboardSnapshot,
+    Input: input(Sample),
+    Pasteboard,
     LogEntry,
     Written,
-    Record: ActionRecord,
+    Record: Schema.Struct({ ...Struct.pick(Capture.fields, ['source', 'longestSide']), ...Struct.pick(Capture.fields.mode.cases.recording.fields, ['keyFrameLimit']) }),
+    Outcome: Schema.Struct({
+        outcomes: Schema.Array(ApplicationFailure.read(Delivery)),
+        state: Instance.State,
+        diagnosis: Schema.optionalKey(
+            Schema.Struct({
+                usage: Instance.State.cases.running.fields.usage.schema,
+                load: ApplicationFailure.read(Schema.Struct({ processorIdle: Schema.optionalKey(Schema.Finite), swapins: Schema.optionalKey(Schema.Finite), swapouts: Schema.optionalKey(Schema.Finite) })),
+                faults: ApplicationFailure.read(Schema.Array(Schema.Struct(Struct.pick(LogEntry.fields, ['messageType', 'subsystem', 'category', 'eventMessage'])))),
+            }),
+        ),
+        written: Schema.optionalKey(Written),
+        pasteboard: Schema.optionalKey(ApplicationFailure.read(Pasteboard)),
+        frames: Schema.optionalKey(Capture.Frame.pipe(Schema.Array, ApplicationFailure.read)),
+        released: Schema.Array(ApplicationFailure.Stated),
+    }),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Action, ActionBatchOutcome, ActionDiagnosis, ActionInput, ActionOutcome, ActionRecord, LogEntry, PasteboardSnapshot };
+export { Action };
