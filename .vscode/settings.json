@@ -95,10 +95,6 @@
         "swiftlint.yml": "app.xcconfig, *.xctestplan, sparkle.xcconfig, swift-format.json, xcode.xcconfig"
     },
 
-    // --- [CLANGD] ----------------------------------------------------------------------
-
-    "clangd.arguments": ["--skip-preamble-build"],
-
     // --- [CMAKE] -----------------------------------------------------------------------
 
     "cmake.allowUnsupportedPresetsVersions": true,

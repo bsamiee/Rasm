@@ -18,9 +18,11 @@ CompileFlags:
 # --- [DIAGNOSTICS] ----------------------------------------------------------------------
 
 Diagnostics:
+    Suppress: [warn_func_effect_calls_func_without_effect, warn_unused_member_function]
     MissingIncludes: Strict
     Includes:
         AnalyzeAngledIncludes: true
+        IgnoreHeader: '/c\+\+/v1/__[a-z_]+/[^/]+\.h'
     ClangTidy:
         FastCheckFilter: None
 ---
