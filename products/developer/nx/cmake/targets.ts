@@ -87,7 +87,7 @@ const memberProject = (
             ),
         ),
     );
-    const tested = preferred(contained.flatMap((row) => Array.fromNullishOr(row.member.tested ? row.configuration.test : undefined).map((preset) => ({ ...row, preset }))));
+    const tested = contained.flatMap((row) => Array.fromNullishOr(row.member.tested ? row.configuration.test : undefined).map((preset) => ({ ...row, preset })));
     const tools: Verbs = {
         build: Record.getSomes({
             cmake: Option.map(
