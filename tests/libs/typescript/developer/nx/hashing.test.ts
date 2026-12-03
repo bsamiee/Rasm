@@ -40,10 +40,10 @@ const executing = (executor: string) => stating({ 'check--runner': { executor, i
 
 const reading = (sources: readonly string[], modules: readonly string[]) =>
     infer(import.meta.url, 'tool.lock', Schema.Struct({}), function* (files, _, { workspaceRoot, caching }) {
-        const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: string }>({ modules: modules.map((at) => join(workspaceRoot, at)) });
+        const pass = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[]; readonly read: string }>({ modules: modules.map((at) => join(workspaceRoot, at)) });
         const { read } = yield* pass.recall(
             'tool.lock',
-            Effect.sync(() => ({ sources, read: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') })),
+            Effect.sync(() => ({ sources, installed: [join(workspaceRoot, 'installed.json')], read: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') })),
         );
         return files.map((file) => [file, { projects: { lib: { root: 'lib', name: 'lib', metadata: { description: read } } } }]);
     });
@@ -98,7 +98,7 @@ describe('executor inputs', () => {
 });
 
 describe('cache passes', () => {
-    it.for(['shared', 'relative'] as const)('keeps cache entries for each Nx context root under a %s data directory', async (location, { workspace, onTestFinished }) => {
+    it.for(['shared', 'relative'] as const)('keeps cache entries for each Nx context root under a %s data directory, however often another root moves', async (location, { workspace, onTestFinished }) => {
         const [first, second] = [join(workspace.root, 'first'), join(workspace.root, 'second')];
         workspace.write({ 'first/nx.json': '{}', 'first/read.txt': 'first', 'second/nx.json': '{}', 'second/read.txt': 'second' });
         const directory = 'tmp/project-graph-cache';
@@ -111,10 +111,15 @@ describe('cache passes', () => {
 
         const initial = await inWorkspace(first);
         const other = await inWorkspace(second);
-        workspace.write({ 'first/read.txt': 'edited' });
+        workspace.write({ 'first/read.txt': 'edited', 'second/read.txt': 'edited' });
         const warm = await inWorkspace(first);
+        workspace.write({ 'first/installed.json': '1' });
+        const moved = await inWorkspace(first);
+        workspace.write({ 'first/installed.json': '2' });
+        await inWorkspace(first);
+        const kept = await inWorkspace(second);
 
-        expect([initial, other, warm].map((rows) => rows[0]?.[1].projects?.['lib']?.metadata?.description)).toStrictEqual(['first', 'second', 'first']);
+        expect([initial, other, warm, moved, kept].map((rows) => rows[0]?.[1].projects?.['lib']?.metadata?.description)).toStrictEqual(['first', 'second', 'first', 'edited', 'second']);
         expect([workspace.root, first, second].map((root) => existsSync(join(root, directory, 'test-nx.hash')))).toStrictEqual(location === 'shared' ? [true, false, false] : [false, true, true]);
     });
 

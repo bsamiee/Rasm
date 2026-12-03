@@ -72,7 +72,7 @@ const readKnip = (manifest: string) =>
     Effect.tryPromise({ try: (): Promise<unknown> => import(new URL('dist/plugins.js', pathToFileURL(manifest)).href), catch: (cause) => new Cause.UnknownError(cause, `${manifest} holds no knip plugin map at dist/plugins.js`) }).pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(KnipPlugins)),
         Effect.map(({ Plugins }) => ({
-            sources: [],
+            sources: [MANIFEST],
             installed: [manifest],
             inputs: Array.dedupe(Object.values(Plugins).flatMap(({ config, isRootOnly }) => Array.cartesianWith([isRootOnly ? '{workspaceRoot}' : '{workspaceRoot}/**'], Predicate.isFunction(config) ? [] : config, posix.join))),
         })),
