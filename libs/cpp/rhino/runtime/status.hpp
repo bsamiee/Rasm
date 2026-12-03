@@ -16,6 +16,7 @@
 #include <ranges>
 #include <source_location>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -60,7 +61,7 @@ auto status_of(std::expected<std::unique_ptr<Owned>, Refusal> result, Out& out) 
     const std::array<std::string_view, 6> parts{site.file_name(), ":", std::string_view{std::to_address(digits.begin()), number.ptr}, ": rasm-rhino: ", message, "\n"};
     std::array<char, 1024> line{};
     const auto copied = std::ranges::copy(parts | std::views::join | std::views::take(line.size()), line.begin());
-    ::write(STDERR_FILENO, line.data(), static_cast<std::size_t>(std::ranges::distance(line.begin(), copied.out)));
+    std::ignore = ::write(STDERR_FILENO, line.data(), static_cast<std::size_t>(std::ranges::distance(line.begin(), copied.out)));
     std::abort();
 }
 
