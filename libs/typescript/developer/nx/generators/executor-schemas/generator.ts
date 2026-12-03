@@ -1,6 +1,6 @@
 import { formatFiles, getProjects, readJson, type Tree, writeJson } from '@nx/devkit';
 import { loadTsFile, resolveImplementation, type SyncGeneratorResult } from '@nx/devkit/internal';
-import { Array, Effect, Equal, JsonSchema, Option, Path, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Equal, JsonSchema, Option, Path, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { NxError, run } from '#/runtime';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -54,9 +54,13 @@ const generate = Effect.fnUntraced(function* (tree: Tree) {
             const loaded = yield* Effect.try({ try: (): unknown => loadTsFile(resolveImplementation(file, path.join(tree.root, path.dirname(row.collection)), row.package, projects)), catch: NxError.of({ _tag: 'Unloaded', tool: 'nx' }, path.join(row.root, file)) });
             const module = Option.liftPredicate(loaded, Predicate.isObject);
             const batched = exported === 'execute' && Option.exists(module, (held) => Predicate.hasProperty(held, 'batch'));
-            return Option.map(
-                Option.flatMap(module, (held) => Array.findFirst(Object.values(held), Schema.isSchema)),
-                (found) => {
+            return pipe(
+                module,
+                Option.flatMapNullishOr((held): unknown => Reflect.get(held, exported)),
+                Option.filter(Predicate.hasProperty('options')),
+                Option.map(Struct.get('options')),
+                Option.filter(Schema.isSchema),
+                Option.map((found) => {
                     const { schema, definitions } = JsonSchema.toDocumentDraft07(Schema.toJsonSchemaDocument(found, { includeAnnotationKey: (key) => key.startsWith('$') || key.startsWith('x-') || key === 'hidden' }));
                     return {
                         ...row,
@@ -65,7 +69,7 @@ const generate = Effect.fnUntraced(function* (tree: Tree) {
                         hidden: Predicate.hasProperty(schema, 'hidden') && schema.hidden === true,
                         document: { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_07, version: 2, ...schema, ...(Record.isEmptyRecord(definitions) ? {} : { definitions }) },
                     };
-                },
+                }),
             );
         }),
     );

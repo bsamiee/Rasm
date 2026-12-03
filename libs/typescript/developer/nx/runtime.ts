@@ -87,13 +87,14 @@ const dried = (dryRun = false) => Effect.map(Config.Boolean('NX_DRY_RUN').pipe(C
 
 const executor = <S extends Schema.Decoder<unknown>, A>(options: S, body: (stated: S['Type'], context: ExecutorContext, project: ProjectGraphProjectNode) => Effect.fn.Return<A, Error, NodeServices | Scope.Scope>) => {
     const stated = Effect.fnUntraced(body);
-    return (raw: unknown, context: ExecutorContext) =>
+    const execute = (raw: unknown, context: ExecutorContext) =>
         run(
             Effect.gen(function* () {
                 const [decoded, project] = yield* Effect.all([Schema.decodeUnknownEffect(options)(raw), Effect.fromOption(Option.flatMapNullishOr(Option.fromNullishOr(context.projectName), (name) => context.projectGraph.nodes[name]))]);
                 return yield* stated(decoded, context, project);
             }),
         );
+    return Object.assign(execute, { options });
 };
 
 const batched = <S extends Schema.Decoder<unknown>, A, E>(options: S, body: (graph: TaskGraph, inputs: Readonly<Record<string, S['Type']>>, context: ExecutorContext) => Stream.Stream<A, E, NodeServices>) => {

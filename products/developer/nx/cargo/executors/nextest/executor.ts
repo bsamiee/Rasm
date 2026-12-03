@@ -12,7 +12,7 @@ const Failed = Schema.Struct({ type: Schema.Literal('test'), event: Schema.Liter
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { execute, batch } = decides(({ messages, crate }) => {
+const { execute, batch } = decides(Nextest, ({ messages, crate }) => {
     const reported = messages.filter(Schema.is(Suite)).filter(({ nextest }) => Option.contains(crate, nextest.crate));
     const failures = messages.filter(Schema.is(Failed));
     const empty = reported.length === 0 && failures.length === 0 && messages.filter(Schema.is(Finished)).some(({ success }) => success);

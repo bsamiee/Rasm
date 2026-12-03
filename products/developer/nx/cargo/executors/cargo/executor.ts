@@ -132,17 +132,17 @@ const scheduled = (judged: Judged, context: ExecutorContext, inputs: Readonly<Re
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const decides = (judged: Judged) => ({
-    execute: executor(Cargo, function* (cargo, context, { name: project }) {
+const decides = (options: typeof Cargo, judged: Judged) => ({
+    execute: executor(options, function* (cargo, context, { name: project }) {
         const target = yield* Effect.fromNullishOr(context.targetName);
         const id = `${project}:${target}`;
         const results = yield* Stream.runCollect(scheduled(judged, context, { [id]: cargo }, [{ id, target: { project, target } }]));
         return { success: results.every(({ result }) => result.success) };
     }),
-    batch: batched(Cargo, (taskGraph, inputs, context) => scheduled(judged, context, inputs, Object.values(taskGraph.tasks))),
+    batch: batched(options, (taskGraph, inputs, context) => scheduled(judged, context, inputs, Object.values(taskGraph.tasks))),
 });
 
-const { execute, batch } = decides(({ compiled }) => ({ failed: false, proven: compiled, said: '' }));
+const { execute, batch } = decides(Cargo, ({ compiled }) => ({ failed: false, proven: compiled, said: '' }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
