@@ -48,10 +48,7 @@ const Manifest = Schema.fromJsonString(
             }),
         ),
     }),
-).annotate({
-    description:
-        "The name, bin, exports, main, dependencies, and nx.metadata.pulumi hosts, packages, and assets of a package.json: a package depending on @pulumi/pulumi with one bin is a Pulumi Automation API program, a workspace package holding at its root the config file hosts names runs the program for itself after each of its build targets, or after the one target hosts names as buildTargetName, whose output the program reads, packages names each SDK the program generates in Pulumi.yaml's packages form, assets names each GitHub release asset the program downloads by its URL and sha256 digest, and the files exports or main name are what Node loads of a workspace package the program imports",
-});
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
