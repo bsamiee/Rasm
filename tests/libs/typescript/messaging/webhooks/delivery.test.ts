@@ -1,11 +1,10 @@
 import { layer as crypto } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
-import { transport } from '@rasm/testing/http';
 import { Scheme } from '@rasm/webhooks/scheme';
 import { TailscaleEvent } from '@rasm/webhooks/tailscale';
 import { Webhook } from '@rasm/webhooks/webhook';
-import { Array, Effect, Exit, Fiber, Function, Layer, Option, Queue, Record, Redacted, Ref, Schedule, Schema } from 'effect';
-import { Headers, HttpClient, HttpClientRequest, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { Array, Effect, Exit, Fiber, Function, Layer, Option, Queue, Record, Redacted, Ref, Schedule, Schema, type Scope } from 'effect';
+import { FetchHttpClient, Headers, HttpClient, HttpClientRequest, HttpEffect, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { PersistedQueue } from 'effect/persistence';
 import { TestClock } from 'effect/testing';
 import { encoder, made, standard, tolerance, vectors } from '#/fixtures';
@@ -44,6 +43,13 @@ const posted = (headers: Headers.Headers, body: Uint8Array) =>
         HttpClient.execute,
         Effect.map(({ status }) => status),
     );
+const transport = <E>(app: Effect.Effect<HttpServerResponse.HttpServerResponse, E, HttpServerRequest.HttpServerRequest | Scope.Scope>) => {
+    const fetching = Effect.map(Effect.context<never>(), (context) => {
+        const served = HttpEffect.toWebHandlerWith<never, HttpServerRequest.HttpServerRequest | Scope.Scope>(context)(app);
+        return (...request: Parameters<typeof fetch>) => served(new Request(...request));
+    });
+    return Layer.provide(FetchHttpClient.layer, Layer.effect(FetchHttpClient.Fetch, fetching));
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

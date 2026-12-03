@@ -8,7 +8,6 @@ import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { chdir, cwd, env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type TaskGraph, type Tree } from '@nx/devkit';
-import { inside } from '@rasm/nx/files';
 import { Array, Cause, DateTime, Duration, Effect, Option, Predicate, Record, Schema } from 'effect';
 import type { VersionActions } from 'nx/release';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
@@ -25,6 +24,7 @@ import type { FileMapCache } from 'nx/src/project-graph/nx-deps-cache';
 import { retrieveWorkspaceFiles } from 'nx/src/project-graph/utils/retrieve-workspace-files';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { getReadyWhen } from 'nx/src/tasks-runner/readiness/ready-when';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 import { resetWorkspaceContext } from 'nx/src/utils/workspace-context';
 import { setWorkspaceRoot, workspaceRoot } from 'nx/src/utils/workspace-root';
 import { expect, onTestFinished, type RunnerTestCase, TestRunner, test, vi } from 'vitest';
@@ -195,7 +195,7 @@ class Workspace {
             readdirSync(this.root, { recursive: true, withFileTypes: true })
                 .filter((entry) => entry.isFile())
                 .map((entry) => relative(this.root, join(entry.parentPath, entry.name)))
-                .filter((file) => !ignored.some((folder) => inside(folder)(file))),
+                .filter((file) => !ignored.some((folder) => isContainedRelativePath(relative(folder, file)))),
         );
     }
     committed(...tags: readonly string[]) {

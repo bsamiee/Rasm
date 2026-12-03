@@ -3153,6 +3153,9 @@ importers:
 
   tests/libs/typescript/ai/harness/policy:
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.1.7(effect@4.1.7(patch_hash=f0fd39554e4f4ef6541062d62989fbd33b7bc70fb6dda6d09038bc222fcbbac3))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.1.7(effect@4.1.7(patch_hash=f0fd39554e4f4ef6541062d62989fbd33b7bc70fb6dda6d09038bc222fcbbac3))(vitest@5.1.2)
@@ -3162,15 +3165,15 @@ importers:
       '@rasm/shell':
         specifier: workspace:*
         version: link:../../../../../../libs/typescript/system/shell
-      '@rasm/testing':
-        specifier: workspace:*
-        version: link:../../../../../support/typescript
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735)
       effect:
         specifier: 'catalog:'
         version: 4.1.7(patch_hash=f0fd39554e4f4ef6541062d62989fbd33b7bc70fb6dda6d09038bc222fcbbac3)
+      sh-syntax:
+        specifier: 'catalog:'
+        version: 0.8.7
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735))(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.0(@types/node@26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))
@@ -3417,9 +3420,6 @@ importers:
       '@octokit/webhooks-methods':
         specifier: 'catalog:'
         version: 6.0.0
-      '@rasm/testing':
-        specifier: workspace:*
-        version: link:../../../../support/typescript
       '@rasm/webhooks':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/messaging/webhooks
@@ -3624,9 +3624,6 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.1.0(nx@24.1.0(@typescript/typescript6@6.0.2))
-      '@rasm/nx':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/developer/nx
       '@rasm/nx-apple':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/apple
@@ -3681,9 +3678,6 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.1.0(nx@24.1.0(@typescript/typescript6@6.0.2))
-      '@rasm/nx':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/developer/nx
       '@rasm/nx-cmake':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/cmake
@@ -4101,9 +4095,6 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.1.0-dev.20261124.1
-      sh-syntax:
-        specifier: 'catalog:'
-        version: 0.8.7
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
@@ -4111,15 +4102,6 @@ importers:
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.66.0-alpha-2026-11-30
-      '@rasm/agent-policy':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/ai/harness/policy
-      '@rasm/nx':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/developer/nx
-      '@rasm/shell':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/system/shell
       '@storybook/addon-a11y':
         specifier: 'catalog:'
         version: 11.0.0-rc.3(storybook@11.0.0-rc.3(@types/react@19.3.3)(react@19.3.1))

@@ -10,9 +10,6 @@
         },
         {
             "path": "../../../../../products/developer/nx/apple"
-        },
-        {
-            "path": "../../../../../libs/typescript/developer/nx"
         }
     ]
 }

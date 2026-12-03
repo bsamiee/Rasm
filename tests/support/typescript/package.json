@@ -21,11 +21,9 @@
     "exports": {
         "./containers": "./containers.ts",
         "./errors": "./errors.ts",
-        "./http": "./http.ts",
         "./nx": "./nx.ts",
         "./path": "./path.ts",
         "./playwright": "./playwright.ts",
-        "./policy": "./policy.ts",
         "./storybook": "./storybook.ts",
         "./storybook-preview": "./storybook-preview.ts",
         "./package.json": "./package.json"
@@ -33,11 +31,9 @@
     "publishConfig": {
         "exports": {
             "./errors": "./dist/errors.js",
-            "./http": "./dist/http.js",
             "./nx": "./dist/nx.js",
             "./path": "./dist/path.js",
             "./playwright": "./dist/playwright.js",
-            "./policy": "./dist/policy.js",
             "./storybook": "./dist/storybook.js",
             "./storybook-preview": "./dist/storybook-preview.js",
             "./package.json": "./package.json"
@@ -49,15 +45,11 @@
         "@effect/platform-node": "catalog:",
         "@fontsource-variable/google-sans-flex": "catalog:",
         "@rasm/vite": "workspace:*",
-        "@typescript/native": "catalog:",
-        "sh-syntax": "catalog:"
+        "@typescript/native": "catalog:"
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@playwright/test": "catalog:",
-        "@rasm/agent-policy": "workspace:*",
-        "@rasm/nx": "workspace:*",
-        "@rasm/shell": "workspace:*",
         "@storybook/addon-a11y": "catalog:",
         "@types/chrome": "catalog:",
         "@types/node": "catalog:",
@@ -71,9 +63,6 @@
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
         "@playwright/test": "catalog:peers",
-        "@rasm/agent-policy": "workspace:*",
-        "@rasm/nx": "workspace:*",
-        "@rasm/shell": "workspace:*",
         "@storybook/addon-a11y": "catalog:peers",
         "@vitejs/plugin-react": "catalog:peers",
         "effect": "catalog:peers",
@@ -87,15 +76,6 @@
             "optional": true
         },
         "@playwright/test": {
-            "optional": true
-        },
-        "@rasm/agent-policy": {
-            "optional": true
-        },
-        "@rasm/nx": {
-            "optional": true
-        },
-        "@rasm/shell": {
             "optional": true
         },
         "@storybook/addon-a11y": {

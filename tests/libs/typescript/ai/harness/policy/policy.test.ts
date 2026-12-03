@@ -1,12 +1,16 @@
+import { join } from 'node:path';
+import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { Outcome } from '@rasm/agent-policy/action';
+import { type Action, Outcome } from '@rasm/agent-policy/action';
 import { Policy, type Table } from '@rasm/agent-policy/policy';
-import { environment, folder, printed, services, shell } from '@rasm/testing/policy';
-import { Array, Cause, Deferred, Effect, Exit, Fiber, MutableRef, Option } from 'effect';
+import { Shell } from '@rasm/shell';
+import { Array, Cause, Deferred, Effect, Exit, Fiber, FileSystem, Layer, MutableRef, Option, Stream } from 'effect';
+import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { processor } from 'sh-syntax/sync';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const files = { lines: 'pattern\nPATTERN\nother\n', needle: 'PATTERN\n' };
+const variables = { PATH: '/usr/bin:/bin', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_AUTHOR_NAME: 'suite', GIT_AUTHOR_EMAIL: 'suite@example.invalid', GIT_COMMITTER_NAME: 'suite', GIT_COMMITTER_EMAIL: 'suite@example.invalid' };
 const caller = { call: 'call', agent: Option.none<string>() };
 const respelled = [
     { name: 'a short flag renamed long inside a cluster keeps the value of the flag beside it', row: { program: 'grep', rename: { '-i': '--ignore-case' } }, asked: 'grep -ie PATTERN lines' },
@@ -52,6 +56,14 @@ const kinds: Table = { look: { action: 'Read', subject: 'held file', deny: 'is h
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const environment = (cwd: string = import.meta.dirname) =>
+    Effect.map(
+        Shell.use((shell) => shell.dialect({ shell: '/bin/bash', environment: { PATH: variables.PATH }, timeout: '1 minute' })),
+        (dialect) => ({ dialect, cwd }),
+    );
+const shell = (command: string, agent: Action['agent'] = Option.none()): Action => ({ _tag: 'Shell', call: command, agent, command, run: 'foreground' });
+const printed = (command: string, cwd: string) =>
+    ChildProcessSpawner.ChildProcessSpawner.use((spawner) => Effect.scoped(Effect.flatMap(spawner.spawn(ChildProcess.make('/bin/bash', ['-c', command], { cwd, env: variables, extendEnv: false })), (handle) => Effect.all([handle.all.pipe(Stream.decodeText, Stream.mkString), handle.exitCode]))));
 const held = (entered: Deferred.Deferred<void>, later: MutableRef.MutableRef<boolean>): Table => ({
     held: { program: 'true', decide: () => Effect.as(Effect.andThen(Deferred.succeed(entered, undefined), Effect.never), []) },
     later: {
@@ -68,10 +80,12 @@ const heard = (policy: Policy, agent: Option.Option<string>) => Effect.map(polic
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(services, { excludeTestServices: true })('policy', (suite) => {
+it.layer(Layer.provideMerge(Layer.effect(Shell, Shell.make({ processor })), layer), { excludeTestServices: true })('policy', (suite) => {
     suite.effect.each(respelled)('$name', ({ row, asked }) =>
         Effect.gen(function* () {
-            const cwd = yield* folder(files);
+            const fs = yield* FileSystem.FileSystem;
+            const cwd = yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath);
+            yield* Effect.all([fs.writeFileString(join(cwd, 'lines'), 'pattern\nPATTERN\nother\n'), fs.writeFileString(join(cwd, 'needle'), 'PATTERN\n')]);
             const [command = asked] = yield* ran(new Policy({ respell: row }), asked, cwd);
             assert.notStrictEqual(command, asked);
             assert.deepStrictEqual(yield* printed(command, cwd), yield* printed(asked, cwd));

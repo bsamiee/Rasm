@@ -9,9 +9,6 @@
             "path": "../../../../../libs/typescript/messaging/webhooks"
         },
         {
-            "path": "../../../../support/typescript"
-        },
-        {
             "path": "./tsconfig.node.json"
         },
         {

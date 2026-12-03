@@ -4,12 +4,13 @@
     "description": "@rasm/agent-policy suites over real parsed scripts and actions beside shell calls",
     "type": "module",
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/agent-policy": "workspace:*",
         "@rasm/shell": "workspace:*",
-        "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
+        "sh-syntax": "catalog:",
         "vitest": "catalog:"
     }
 }
