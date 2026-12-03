@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
-import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, escapeGlob, type TargetConfiguration } from '@nx/devkit';
-import { combineGlobPatterns, getFilesInDirectoryUsingContext, globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
+import { AggregateCreateNodesError, type CreateNodes, type CreateNodesResult, escapeGlob, type TargetConfiguration } from '@nx/devkit';
+import { getFilesInDirectoryUsingContext, globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
 import { aggregated, anchored, executors, inferring, line, manifested, namedInput, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Option, Predicate, pipe, Record, Schema, String } from 'effect';
@@ -53,9 +53,9 @@ const Manifest = Schema.fromJsonString(
         "The name, bin, exports, main, dependencies, and nx.metadata.pulumi hosts, packages, and assets of a package.json: a package depending on @pulumi/pulumi with one bin is a Pulumi Automation API program, a workspace package holding at its root the config file hosts names runs the program for itself after each of its build targets, or after the one target hosts names as buildTargetName, whose output the program reads, packages names each SDK the program generates in Pulumi.yaml's packages form, assets names each GitHub release asset the program downloads by its URL and sha256 digest, and the files exports or main name are what Node loads of a workspace package the program imports",
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const nodes = Effect.fnUntraced(function* (files: readonly string[], context: CreateNodesContext) {
+const nodes = inferring(Schema.Struct({}), run, function* (files, _settings, context) {
     const fs = yield* FileSystem.FileSystem;
     const anchor = anchored(context.workspaceRoot);
     const compilers = Option.match(
@@ -63,7 +63,7 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
         { onNone: () => SDK.compilers, onSome: ({ options }) => [options.compiler, ...options.patches] },
     );
     const [rows, failures] = yield* Effect.partition(
-        files.filter((file) => posix.basename(file) === 'package.json' && anchor.holds(posix.dirname(file))),
+        files.filter((file) => anchor.holds(posix.dirname(file))),
         (file) => fs.readFileString(posix.join(context.workspaceRoot, file)).pipe(Effect.flatMap(Schema.decodeEffect(Manifest)), Effect.mapBoth({ onFailure: (error): [string, Error] => [file, error], onSuccess: (manifest) => [file, manifest] as const })),
         { concurrency: 'unbounded' },
     );
@@ -194,14 +194,7 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
     return yield* failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError(failures, results));
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const createNodes: CreateNodes = [
-    combineGlobPatterns(['**/package.json', '**/project.json']),
-    inferring(Schema.Struct({}), run, function* (files, _settings, context) {
-        return yield* nodes(files, context);
-    }),
-];
+const createNodes: CreateNodes = ['**/package.json', nodes];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
