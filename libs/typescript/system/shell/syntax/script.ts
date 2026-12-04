@@ -1,4 +1,4 @@
-import { Array, Data, type Effect, Formatter, Inspectable, Option, Redactable, Redacted, Reducer } from 'effect';
+import { Array, Data, type Effect, Formatter, Inspectable, Option, Redactable, Redacted } from 'effect';
 import type { CommandLine } from 'effect/process';
 import type { DblQuoted, Word } from 'sh-syntax';
 import type { Invocation } from '#/analysis/invocation';
@@ -9,31 +9,6 @@ import type { Dialect } from '#/syntax/dialect';
 import type { Tree } from '#/syntax/tree';
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-class Fragment extends Data.Class<{ readonly source: string; readonly redacted: readonly { readonly start: number; readonly end: number; readonly shown: Redacted.Redacted<unknown> }[] }> {
-    static readonly ReducerConcat = Reducer.make<Fragment>(
-        (left, right) => new Fragment({ source: `${left.source}${right.source}`, redacted: [...left.redacted, ...right.redacted.map((span) => ({ ...span, start: span.start + left.source.length, end: span.end + left.source.length }))] }),
-        new Fragment({ source: '', redacted: [] }),
-    );
-
-    static of(source: string, word: CommandLine.Word = source): Fragment {
-        return new Fragment({ source, redacted: Redacted.isRedacted(word) ? [{ start: 0, end: source.length, shown: word }] : [] });
-    }
-
-    slice(start: number, end: number): Fragment {
-        const kept = this.redacted.map((span) => ({ ...span, start: Math.max(span.start, start) - start, end: Math.min(span.end, end) - start }));
-        return new Fragment({ source: this.source.slice(start, end), redacted: kept.filter((span) => span.start < span.end) });
-    }
-
-    replace(by: Fragment): Fragment {
-        const hidden = by.source === '' ? [] : Array.take(this.redacted, 1).map(({ shown }) => ({ start: 0, end: by.source.length, shown }));
-        return Array.isReadonlyArrayEmpty(this.redacted) ? by : new Fragment({ source: by.source, redacted: hidden });
-    }
-
-    wrap(prefix: string, suffix: string): Fragment {
-        return Fragment.ReducerConcat.combineAll([Fragment.of(prefix), this, Fragment.of(suffix)]);
-    }
-}
 
 class Script extends Data.Class<{
     readonly source: string;
@@ -94,4 +69,4 @@ class Script extends Data.Class<{
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Fragment, Script };
+export { Script };

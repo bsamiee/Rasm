@@ -7,9 +7,8 @@ import { ShellError } from '#/error';
 import { Scope } from '#/evaluation/scope';
 import { catalog } from '#/programs/catalog';
 import type { Usage } from '#/programs/usage';
-import { interpolate } from '#/syntax/construction';
 import { Dialect } from '#/syntax/dialect';
-import { type Edit, Editor } from '#/syntax/edit';
+import { Editor } from '#/syntax/edit';
 import { Script } from '#/syntax/script';
 import { Tree } from '#/syntax/tree';
 
@@ -84,7 +83,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
             read: Effect.fn('Shell.read')(function* (source: string, at: { readonly dialect: Dialect; readonly cwd?: string; readonly operands?: readonly string[] }) {
                 return yield* assemble({ source, redacted: [] }, at.dialect, yield* locate(at.dialect, at));
             }),
-            edit: Effect.fn('Shell.edit')(function* (script: Script, edits: (editor: Editor, within: (nested: Script) => Editor) => readonly Edit[]) {
+            edit: Effect.fn('Shell.edit')(function* (script: Script, edits: (editor: Editor, within: (nested: Script) => Editor) => readonly ReturnType<Editor['replace']>[]) {
                 const editor = new Editor(script);
                 return yield* assemble(yield* Effect.fromResult(editor.apply(...edits(editor, (nested) => new Editor(nested)))), script.dialect, script.scope);
             }),
@@ -93,7 +92,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                 (strings: TemplateStringsArray, ...holes: readonly (CommandLine.TemplateExpression | Word | WordPart)[]) =>
                     Effect.gen(function* () {
                         const [dialect, origin] = at instanceof Script ? [at.dialect, Option.some(at)] : [at, Option.none<Script>()];
-                        return yield* assemble(yield* interpolate({ parse: (source) => parse(source, dialect), programs, dialect, origin }, strings, holes), dialect, yield* locate(dialect, {}));
+                        return yield* assemble(yield* Editor.interpolate({ parse: (source) => parse(source, dialect), programs, dialect, origin }, strings, holes), dialect, yield* locate(dialect, {}));
                     }).pipe(Effect.withSpan('Shell.script')),
         } as const;
     }),
