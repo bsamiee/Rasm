@@ -8,7 +8,7 @@ import { readInstalledOmv } from '@rasm/illustrator/scripting/declarations.node'
 import { source as indesign } from '@rasm/indesign/scripting/declarations.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Cli } from '@rasm/mcp/cli';
-import { registerResourceTemplate } from '@rasm/mcp/resource';
+import { Resource } from '@rasm/mcp/resource';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { readInstalledManifest } from '@rasm/mediaencoder/scripting/declarations.node';
@@ -86,30 +86,27 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
     static readonly layer = Layer.effect(Declarations, Declarations.make);
     static readonly instruction = `Read a host object model before scripting it: atelier://object-model/{host} lists its classes and enumerations, atelier://object-model/{host}/{name} holds one with its members, for host ${Host.literals.join(', ')}.`;
     static readonly checked = Record.keys(CHECKED);
+    static readonly resources = Effect.gen(function* () {
+        const { index, definition } = yield* Declarations;
+        yield* Resource.register`object-model/${McpSchema.param('host', Host)}`({
+            name: 'object-model',
+            description: 'Class and enumeration names of one host. illustrator states its ExtendScript model, mediaencoder internal classes too',
+            schema: Declaration,
+            changes: Stream.empty,
+            completion: { host: () => Effect.succeed([...Host.literals]) },
+            content: (_, host) => index(host),
+        });
+        yield* Resource.register`object-model/${McpSchema.param('host', Host)}/${McpSchema.param('name', Schema.String)}`({
+            name: 'object-model-declaration',
+            description: 'Class with fields and methods, or enumeration with members, name in any case',
+            schema: Declaration,
+            changes: Stream.empty,
+            completion: { host: () => Effect.succeed([...Host.literals]), name: (_, { host }) => Effect.map(Effect.forEach(Array.fromNullishOr(host), index), (indexes) => indexes.flatMap(({ classes, enumerations }) => [...classes, ...enumerations])) },
+            content: (_, host, name) => definition(host, name),
+        });
+    });
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const declarations = Effect.gen(function* () {
-    const { index, definition } = yield* Declarations;
-    yield* registerResourceTemplate`object-model/${McpSchema.param('host', Host)}`({
-        name: 'object-model',
-        description: 'Class and enumeration names of one host. illustrator states its ExtendScript model, mediaencoder internal classes too',
-        schema: Declaration,
-        changes: Stream.empty,
-        completion: { host: () => Effect.succeed([...Host.literals]) },
-        content: (_, host) => index(host),
-    });
-    yield* registerResourceTemplate`object-model/${McpSchema.param('host', Host)}/${McpSchema.param('name', Schema.String)}`({
-        name: 'object-model-declaration',
-        description: 'Class with fields and methods, or enumeration with members, name in any case',
-        schema: Declaration,
-        changes: Stream.empty,
-        completion: { host: () => Effect.succeed([...Host.literals]), name: (_, { host }) => Effect.map(Effect.forEach(Array.fromNullishOr(host), index), (indexes) => indexes.flatMap(({ classes, enumerations }) => [...classes, ...enumerations])) },
-        content: (_, host, name) => definition(host, name),
-    });
-});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { declarations, Declarations };
+export { Declarations };

@@ -25,7 +25,7 @@ import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Context, Duration, Effect, FileSystem, Function, Layer, Option, Predicate, Schema, Struct } from 'effect';
 import { type Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Applications } from '#/applications';
-import { Declarations, declarations } from '#/declarations';
+import { Declarations } from '#/declarations';
 import { Native } from '#/native';
 import manifest from '#/package.json' with { type: 'json' };
 import { scripts } from '#/scripts';
@@ -38,7 +38,7 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
     const [applications, files, built] = yield* Effect.all([Applications, FileSystem.FileSystem, Effect.map(Effect.context<AutomationClient | ApplicationCatalog>(), Context.pick(AutomationClient, ApplicationCatalog))]);
     const label = ({ identity: { application, plugin } }: Connected) => `${plugin} in ${Predicate.isString(application) ? application : parse(fileURLToPath(application)).name}`;
     yield* Upstream.serve([Upstream.fromPeers(links.changes, { label, events: ({ client }) => client.events() }), Native.upstreams], { route: applications.route });
-    yield* declarations;
+    yield* Declarations.resources;
     const matching =
         <Sub extends Rpc.Any>(row: { readonly url: URL; readonly name: string }, group: RpcGroup.RpcGroup<Sub>) =>
         (peer: Connected) =>

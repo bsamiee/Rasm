@@ -1,6 +1,6 @@
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { layer as fileSystem } from '@effect/platform-node/NodeFileSystem';
-import { registerResource, registerResourceTemplate } from '@rasm/mcp/resource';
+import { Resource } from '@rasm/mcp/resource';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Upstream } from '@rasm/mcp/upstream';
@@ -123,10 +123,10 @@ const served = ({ calls }: Probe['Service']) => {
     });
 };
 const registered = Effect.fnUntraced(function* ({ watched, versions }: Probe['Service']) {
-    yield* registerResource({ name: 'static-text', description: 'A static text resource for testing', mimeType: 'text/plain', schema: Schema.String, changes: Stream.empty, content: Effect.succeed(STATIC) });
-    yield* registerResource({ name: 'static-binary', description: 'A static binary resource for testing', mimeType: 'image/png', schema: Schema.Uint8Array, changes: Stream.empty, content: Effect.succeed(Uint8Array.fromBase64(PNG)) });
-    yield* registerResource({ name: 'watched-resource', description: 'A resource whose value changes', mimeType: 'text/plain', schema: Schema.String, changes: SubscriptionRef.changes(watched), content: SubscriptionRef.get(watched) });
-    yield* registerResourceTemplate`template/${McpSchema.param('id', Schema.String)}/data`({
+    yield* Resource.register({ name: 'static-text', description: 'A static text resource for testing', mimeType: 'text/plain', schema: Schema.String, changes: Stream.empty, content: Effect.succeed(STATIC) });
+    yield* Resource.register({ name: 'static-binary', description: 'A static binary resource for testing', mimeType: 'image/png', schema: Schema.Uint8Array, changes: Stream.empty, content: Effect.succeed(Uint8Array.fromBase64(PNG)) });
+    yield* Resource.register({ name: 'watched-resource', description: 'A resource whose value changes', mimeType: 'text/plain', schema: Schema.String, changes: SubscriptionRef.changes(watched), content: SubscriptionRef.get(watched) });
+    yield* Resource.register`template/${McpSchema.param('id', Schema.String)}/data`({
         name: 'template',
         description: 'A resource template with one variable',
         schema: Templated,
