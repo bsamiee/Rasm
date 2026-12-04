@@ -21,7 +21,6 @@
     "exports": {
         "./app": "./app.ts",
         "./deploy": "./deploy/deploy.ts",
-        "./head": "./vite/site-head.ts",
         "./hydrate": "./rendering/hydrate.ts",
         "./identity": "./identity.ts",
         "./page": "./rendering/page.ts",
@@ -32,6 +31,7 @@
         "./session": "./session.ts",
         "./template": "./rendering/template.ts",
         "./vite/cloudflare": "./vite/cloudflare.ts",
+        "./vite/head": "./vite/head.ts",
         "./vite/node": "./vite/node.ts",
         "./worker": "./server/worker.ts",
         "./package.json": "./package.json"
@@ -43,7 +43,6 @@
         "exports": {
             "./app": "./dist/app.js",
             "./deploy": "./dist/deploy/deploy.js",
-            "./head": "./dist/vite/site-head.js",
             "./hydrate": "./dist/rendering/hydrate.js",
             "./identity": "./dist/identity.js",
             "./page": "./dist/rendering/page.js",
@@ -54,6 +53,7 @@
             "./session": "./dist/session.js",
             "./template": "./dist/rendering/template.js",
             "./vite/cloudflare": "./dist/vite/cloudflare.js",
+            "./vite/head": "./dist/vite/head.js",
             "./vite/node": "./dist/vite/node.js",
             "./worker": "./dist/server/worker.js",
             "./package.json": "./package.json"
