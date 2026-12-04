@@ -5,16 +5,6 @@
 
     <PropertyGroup Label="Test Applications">
         <IsTestProject>true</IsTestProject>
-        <OutputType>Exe</OutputType>
-        <TestingPlatformCommandLineArguments Condition="'$(Configuration)' != 'Debug'">--report-trx --report-trx-filename {asm}_{tfm}_{arch}.trx --hangdump --hangdump-type Mini --hangdump-timeout 10m --crashdump --crashdump-type Mini --crash-report-if-supported</TestingPlatformCommandLineArguments>
+        <TestingPlatformCommandLineArguments />
     </PropertyGroup>
-
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup Label="Testing" Condition="'$(OutputType)' == 'Exe'">
-        <PackageReference Include="Microsoft.Testing.Extensions.CrashDump" />
-        <PackageReference Include="Microsoft.Testing.Extensions.HangDump" />
-        <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" />
-        <PackageReference Include="xunit.v3.mtp-v2" />
-    </ItemGroup>
 </Project>

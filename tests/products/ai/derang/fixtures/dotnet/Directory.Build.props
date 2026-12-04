@@ -1,9 +1,10 @@
 <Project>
-    <Import Project="$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildThisFileDirectory)', 'global.json'))/Directory.Build.props" />
+    <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Debuggee">
+        <IsTestProject>false</IsTestProject>
         <Configuration>Debug</Configuration> <!-- Statements and locals stay as written, as the suite stops at a statement and reads its locals -->
     </PropertyGroup>
 </Project>

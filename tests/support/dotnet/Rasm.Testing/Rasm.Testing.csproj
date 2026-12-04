@@ -7,7 +7,6 @@
 
     <PropertyGroup Label="Test Applications">
         <IsTestProject>false</IsTestProject>
-        <OutputType>Library</OutputType>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

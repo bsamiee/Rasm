@@ -21,13 +21,13 @@
     <PropertyGroup Label="Rhino Test Host" Condition="'$(_RhinoBoot)' == ''">
         <RhinoApplication>$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/Applications/Rhino $(_RhinoMajor).app</RhinoApplication>
         <RhinoApplication Condition="!Exists('$(RhinoApplication)')">/Applications/Rhino $(_RhinoMajor).app</RhinoApplication>
-        <IsTestProject Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestProject>
+        <_IsHostTargetFramework>$([MSBuild]::IsOSPlatform(`OSX`))</_IsHostTargetFramework>
         <IsTestingPlatformApplication Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestingPlatformApplication>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino Test Host" Condition="'$(_RhinoBoot)' == 'windows'">
         <RhinoApplication>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\McNeel\Rhinoceros\$(_RhinoMajor).0\Install', 'CoreDllPath', '', RegistryView.Registry64))</RhinoApplication>
-        <IsTestProject Condition="!$([MSBuild]::IsOSPlatform(`Windows`))">false</IsTestProject>
+        <_IsHostTargetFramework>$([MSBuild]::IsOSPlatform(`Windows`))</_IsHostTargetFramework>
         <IsTestingPlatformApplication Condition="!$([MSBuild]::IsOSPlatform(`Windows`))">false</IsTestingPlatformApplication>
     </PropertyGroup>
 
@@ -103,7 +103,7 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ResolveRhinoApplication" AfterTargets="ResolvePackageAssets" BeforeTargets="ComputeRunArguments" DependsOnTargets="ResolvePackageAssets" Condition="'$(IsTestProject)' == 'true'">
+    <Target Name="ResolveRhinoApplication" AfterTargets="ResolvePackageAssets" BeforeTargets="ComputeRunArguments" DependsOnTargets="ResolvePackageAssets" Condition="'$(_IsHostTargetFramework)' == 'true'">
         <PropertyGroup>
             <_RhinoArchitecture>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</_RhinoArchitecture>
         </PropertyGroup>
@@ -137,7 +137,7 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="BuildBackground" BeforeTargets="CopyFilesToOutputDirectory" Inputs="Host/Background.m;$(MSBuildProjectFullPath);$(XcodeConfigFile)" Outputs="$(TargetDir)libbackground.dylib" Condition="'$(IsTestProject)' == 'true' and '$(_RhinoBoot)' == ''">
+    <Target Name="BuildBackground" BeforeTargets="CopyFilesToOutputDirectory" Inputs="Host/Background.m;$(MSBuildProjectFullPath);$(XcodeConfigFile)" Outputs="$(TargetDir)libbackground.dylib" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoBoot)' == ''">
         <Error Condition="'$(MacOSDeploymentTarget)' == ''" Text="$(MSBuildProjectName) lacks MACOSX_DEPLOYMENT_TARGET, which .config/xcode.xcconfig states" />
         <Exec Command="xcrun clang -dynamiclib -fobjc-arc -O2 -Wall -Werror -mmacosx-version-min=$(MacOSDeploymentTarget) -framework AppKit -framework ApplicationServices -o &quot;$(TargetDir)libbackground.dylib&quot; Host/Background.m" />
         <ItemGroup>
