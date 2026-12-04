@@ -39,7 +39,7 @@ Installed Blender carries the hardened runtime with no `get-task-allow` (`codesi
 ## [03]-[GPU]
 
 GPU faults take the switch of their kind:
-- `MTL_DEBUG_LAYER=1` and `MTL_SHADER_VALIDATION=1` at launch turn on Metal API and shader validation (`man MetalValidation`)
+- Metal API and shader validation take the launch variables `cpp:metal` states, each reporting defects the other misses
 - `--debug-gpu-shader-source <name>` writes one shader's source into `Shaders/` of the working folder
 - `--profile-gpu` writes `profile.json`, a Trace Event Format file of GPU debug groups, into the working folder
 

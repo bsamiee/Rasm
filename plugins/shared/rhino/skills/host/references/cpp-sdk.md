@@ -1,6 +1,6 @@
 # [CPP_SDK]
 
-Covers C++ and Objective-C++ against the Rhino C++ SDK, each fact read from an SDK header or McNeel's build settings.
+Covers C++ and Objective-C++ against the Rhino C++ SDK, each fact read from an SDK header or McNeel's build settings. Use `cpp:build` for CMake, toolchains, and checks.
 
 ## [01]-[BUILD]
 
@@ -11,7 +11,6 @@ Rhino units compile with the settings McNeel's `XCConfig` files of `rhino_sdk_cp
 - `-fno-operator-names` keeps `or` from being a reserved word, so code spells `&&`, `||`, and `!`
 - Units precompile `rhinoSdkStdafxPreamble.h`, `rhinoSdk.h`, `RhRdkHeaders.h`, and `rhinoSdkChecks.h` in `README.md`'s order, and `RhRdkHeaders.h` brings `<Metal/Metal.h>`
 - Targets with `DISABLE_PRECOMPILE_HEADERS` on, header set verification targets among them, take the headers as `-include` options
-- LLVM's `clang-tidy` reads no precompiled header Apple clang writes, so a lint build turns precompiled headers off
 - McNeel's `README.md` sample force-includes the headers, as `target_precompile_headers` conflicts with its `-x objective-c++` under the Xcode generator
 - `rhinoSdkStdafxPreamble.h` stops a build with `#error` where an MFC header precedes it
 - Defines come from `GCC_PREPROCESSOR_DEFINITIONS` of `Debug.xcconfig` or `Release.xcconfig`, `Debug` adding `_DEBUG=1` and `ON__DEBUG` and `Release` adding `NDEBUG=1`

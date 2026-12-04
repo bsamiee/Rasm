@@ -34,6 +34,8 @@ set(warnings
 `CMAKE_<LANG>_CLANG_TIDY` runs clang-tidy beside each compile of its language, and a finding counted as an error fails that compile:
 - C, C++, Objective-C, and Objective-C++ each take their own variable, so a preset sets every language its targets compile
 - Precompiled headers another compiler wrote fail clang-tidy, so a lint tree sets `CMAKE_DISABLE_PRECOMPILE_HEADERS`
+- Each clang-tidy binary reads the libc++ headers beside it, so one installed apart from the compiler parses against the SDK's libc++
+- Toolchains add `-stdlib++-isystem <resource-dir>/../../../include/c++/v1` from the compiler's `-print-resource-dir`, so both read one libc++
 - Headers report through each source including them, filtered by `HeaderFilterRegex`, and a check limited to main files reads none of them
 - `WarningsAsErrors: '*'` fails a compile at each finding, and `--warnings-as-errors=-*` on a fix pass keeps it compiling to export every fix
 

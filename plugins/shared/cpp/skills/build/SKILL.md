@@ -156,9 +156,11 @@ Toolchain files run again at each `project()`, `enable_language()`, and try-comp
 include_guard(GLOBAL)
 cmake_policy(VERSION 4.5)
 
-find_program(driver clang++ REQUIRED NO_CACHE)
-execute_process(COMMAND "${driver}" -print-prog-name=clang++ OUTPUT_VARIABLE CMAKE_CXX_COMPILER OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-execute_process(COMMAND "${driver}" -print-prog-name=clang OUTPUT_VARIABLE CMAKE_C_COMPILER OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+find_program(CMAKE_CXX_COMPILER clang++ REQUIRED)
+block(SCOPE_FOR VARIABLES)
+    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-prog-name=clang OUTPUT_VARIABLE clang OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    find_program(CMAKE_C_COMPILER "${clang}" REQUIRED)
+endblock()
 set(CMAKE_OBJCXX_COMPILER "${CMAKE_CXX_COMPILER}")
 
 foreach(language IN ITEMS C CXX OBJCXX)
@@ -174,7 +176,10 @@ endforeach()
 
 - `_INIT` values seed the cache at a tree's first configure, and an edited toolchain reaches an existing tree through `cmake --fresh --preset <name>`
 - `vcpkg.cmake` runs a chained toolchain under policy version 3.16, so that file opens with `cmake_policy(VERSION <version>)`
-- Wrapper scripts named as compilers leave CMake the system's `ar` and `ranlib` and no `clang-scan-deps`, so compilers come from `-print-prog-name`
+- `-print-prog-name` prints the name it searched for, with no `.exe` on Windows, so `find_program` turns each printed name into a file
+- CMake finds `clang-scan-deps` beside the compiler or on the PATH, so module builds behind a wrapper script set it from `-print-prog-name`
+- CMake on Apple takes `ar` and `strip` from the compiler's folder or the PATH, and never `llvm-ar` or `llvm-strip`
+- LLVM installs holding ports of Apple's tools (conda's `ar`, `ld`, `strip`) hand CMake those tools when the compiler is named from that folder
 - Objective-C++ reads `CMAKE_OBJCXX_*_INIT` and never the C++ values, so each loop names `OBJCXX`
 - CMake passes Apple clang no `-isysroot`, which `-Wpoison-system-directories` reports, so toolchains set `CMAKE_OSX_SYSROOT` to `macosx`
 - Empty `CMAKE_OSX_DEPLOYMENT_TARGET` builds for the host's macOS (`minos` of `vtool -show-build`), so toolchains set one under `if(NOT <variable>)`
