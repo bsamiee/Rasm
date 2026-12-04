@@ -199,6 +199,7 @@ package struct Installation: Encodable, Hashable, Sendable {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         let intents: Result<[AppIntent], ApplicationFailure> = Result { () throws(ApplicationFailure) -> [AppIntent] in try AppIntent.declared(by: url) }
         let unread: [ApplicationFailure] = [resources[case: \.failure], intents[case: \.failure]].compactMap(\.self)
+        let read: Resources? = resources[case: \.success]
         let policy: String =
             switch activationPolicy {
                 case .regular: "regular"
@@ -213,12 +214,12 @@ package struct Installation: Encodable, Hashable, Sendable {
         try fields.encodeIfPresent(bundleName, forKey: .bundleName)
         try fields.encodeIfPresent(version, forKey: .version)
         try fields.encodeIfPresent(build, forKey: .build)
-        try fields.encodeIfPresent(resources[case: \.success]?.scriptable, forKey: .scriptable)
+        try fields.encodeIfPresent(read?.scriptable, forKey: .scriptable)
         try fields.encode(policy, forKey: .activationPolicy)
         try fields.encodeIfPresent(documentTypes, forKey: .documentTypes)
         try fields.encodeIfPresent(urlSchemes, forKey: .urlSchemes)
         try fields.encodeIfPresent(multipleInstancesProhibited, forKey: .multipleInstancesProhibited)
-        try fields.encodeIfPresent(resources[case: \.success]?.quarantine, forKey: .quarantine)
+        try fields.encodeIfPresent(read?.quarantine, forKey: .quarantine)
         try fields.encodeIfPresent(claim, forKey: .claim)
         try fields.encodeIfPresent(intents[case: \.success], forKey: .appIntents)
         if !unread.isEmpty { try fields.encode(unread, forKey: .unread) }
