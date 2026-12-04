@@ -71,3 +71,16 @@ Reflection proves a host's structure layout where no C header reaches it (C#, ge
 - `reflection` is nil unless `shaderReflection` asks for it, and `MTL4ShaderReflectionBindingInfo` alone fills buffer types
 - `MTLBufferBinding.bufferDataSize` is a structure's `sizeof`, and `bufferStructType.members` hold each `name`, `offset`, and `dataType`
 - `packed_float3` members report `MTLDataTypeFloat3`, as `float3` does, and offsets alone tell them apart
+
+## [05]-[FORWARD_PROGRESS]
+
+macOS 27 adds kernel forms and pipeline descriptor properties for kernels that spin or stay resident:
+- `[[persistent]]` applies to kernels alone, and `[[forward_progress_usage(<mode>)]]` takes `automatic`, `weak`, or `simdgroup_parallel`
+- `#pragma METAL contention_relief` takes `default`, `automatic`, or `none` with no parentheses, and descriptors set `contentionRelief`
+- `forwardProgressUsage` of a pipeline state reports the descriptor's mode where it is not `Automatic`, else the kernel attribute's
+
+Apple9 GPUs (M4 Max) answer each:
+- `critical_section` pipelines fail with `SIMDGroupParallelForwardProgress feature is used in an unsupported shader stage and/or device`
+- `recommendedPersistentThreadgroupsPerGridForThreadsPerThreadgroup:` answers 0 for every pipeline, so persistent grids take a nonzero answer alone
+- Pipeline states report Weak forward progress unless an attribute or descriptor names SIMD-group parallel
+- `contentionRelief` none and automatic run contended atomics and spin locks in the same time

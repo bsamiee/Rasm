@@ -1,6 +1,6 @@
 ---
 name: metal
-description: "Use when writing, reviewing, or debugging Metal Shading Language kernels or host code running them, covering structures shared with a host, memory order, threadgroup and SIMD-group work, compiler flags, math modes, command queues, Metal 4 encoding, residency, barriers, pipeline states, archives, tensors, machine learning passes, MPS, MPSGraph, MetalFX, Core Image kernels, validation layers, captures, and shader logging"
+description: "Use when writing, reviewing, or debugging Metal Shading Language kernels or host code running them, covering structures shared with a host, memory order, threadgroup and SIMD-group work, compiler flags, math modes, command queues, Metal 4 encoding, residency, heaps, indirect command buffers, barriers, pipeline states, forward progress, archives, tensors, machine learning passes, MPS, MPSGraph, MetalFX, Core Image kernels, validation layers, captures, and shader logging"
 ---
 
 # [METAL]
@@ -8,8 +8,8 @@ description: "Use when writing, reviewing, or debugging Metal Shading Language k
 Metal finishes work with a nil error after a kernel reads past its buffer, runs no thread, or reaches memory that is not resident. Output compared with expected values under both validation layers proves a kernel, and a status or error proves nothing.
 
 [REFERENCES]:
-- [01]-[METAL_4](references/metal-4.md): Metal 4 object creation, residency, barriers, and submission
-- [02]-[PIPELINES](references/pipelines.md): Function constants, pipeline states, archives, and reflection
+- [01]-[METAL_4](references/metal-4.md): Metal 4 object creation, residency, heaps, barriers, submission, and indirect command buffers
+- [02]-[PIPELINES](references/pipelines.md): Function constants, pipeline states, archives, reflection, and forward progress
 - [03]-[TENSORS](references/tensors.md): Tensor operations and machine learning passes
 - [04]-[FRAMEWORKS](references/frameworks.md): MPS, MPSGraph, MetalFX, and Core Image
 
@@ -208,6 +208,7 @@ using namespace metal;
 
 - `setThreadgroupMemoryLength:atIndex:` takes `ceil(threadsPerThreadgroup / threadExecutionWidth)` floats, rounded up to a multiple of 16 bytes
 - `threads_per_simdgroup` stays full in a partial SIMD-group, where `simd_sum(1u)` before any branch counts launched threads
+- Lanes spinning on a lock their own SIMD-group's lane holds stall the holder at the loop's end, so one lane per SIMD-group takes a lock
 
 ## [03]-[COMPILATION]
 
@@ -290,6 +291,7 @@ Defects give this output without validation:
 |  [12]   | SIMD-group function called inside a branch                    | Reduces active threads alone        | None                      |
 |  [13]   | Tile loaded by thread position in a partial threadgroup       | Unloaded threadgroup memory         | None                      |
 |  [14]   | `execution_simdgroups<N>` run by another SIMD-group count     | Wrong products                      | None                      |
+|  [15]   | Spin lock contended by lanes of one SIMD-group                | Holder stalls while lanes spin      | None                      |
 
 ## [06]-[CAPTURES]
 

@@ -42,7 +42,16 @@ inline id<MTLResidencySet> resident(id<MTL4CommandQueue> queue, NSArray<id<MTLAl
 - `beginCommandBufferWithAllocator:` drops each set a command buffer took through `useResidencySet:`, and a host adds each again after it
 - Metal 3 queues take a residency set through `addResidencySet:` in place of `useResource:` and `useHeap:` per encoder
 
-## [03]-[ENCODING]
+## [03]-[HEAPS]
+
+Heaps default to `MTLHazardTrackingModeUntracked`, so Metal 3 encoders order heap resources through an `MTLFence` as Metal 4 passes do through barriers:
+- `makeAliasable` returns a resource's memory to its heap, and the next allocation of its size takes the same `gpuAddress` holding the old bytes
+- Resources made aliasable keep reading and writing that memory, so their last use precedes the new resource's first use under a barrier
+- `MTLHeapTypePlacement` heaps take an offset per resource, and resources at one offset share memory
+- `heapBufferSizeAndAlignWithLength:options:` sizes and aligns each offset of a placement heap
+- Memoryless storage aborts a buffer's creation with `Invalid storageMode 3`, and API Validation refuses a memoryless texture bound for compute
+
+## [04]-[ENCODING]
 
 Dispatches of one encoder, encoders of one command buffer, and command buffers of one queue overlap until a barrier orders them:
 
@@ -95,3 +104,34 @@ inline NSError* run(
 - `reset` of an allocator waits for nothing, and runs after every command buffer encoded from it completes
 - Encoders copy an argument table's bindings at each dispatch, and one table takes new bindings between dispatches
 - Metal 4 encoders have no `setBytes:`, and constants sit in a resident buffer bound through `setAddress:atIndex:`
+
+## [05]-[INDIRECT_COMMANDS]
+
+Indirect command buffers run through `executeCommandsInBuffer:withRange:` of a Metal 4 compute encoder, and a residency set holds the indirect command buffer, each buffer its commands bind, and each pipeline state they set:
+
+```objcpp
+#import <Metal/Metal.h>
+
+inline id<MTLIndirectCommandBuffer> indirect(id<MTLComputePipelineState> pipeline, id<MTLBuffer> output, MTLSize grid, id<MTLResidencySet> set)
+{
+    MTLIndirectCommandBufferDescriptor* const descriptor = [MTLIndirectCommandBufferDescriptor new];
+    descriptor.commandTypes = MTLIndirectCommandTypeConcurrentDispatchThreads;
+    descriptor.inheritBuffers = NO;
+    descriptor.inheritPipelineState = NO;
+    descriptor.maxKernelBufferBindCount = 1;
+    id<MTLIndirectCommandBuffer> const commands = [pipeline.device newIndirectCommandBufferWithDescriptor:descriptor maxCommandCount:1 options:MTLResourceStorageModeShared];
+    id<MTLIndirectComputeCommand> const command = [commands indirectComputeCommandAtIndex:0];
+    [command setComputePipelineState:pipeline];
+    [command setKernelBuffer:output offset:0 atIndex:0];
+    [command concurrentDispatchThreads:grid threadsPerThreadgroup:MTLSizeMake(pipeline.threadExecutionWidth, 1, 1)];
+    [set addAllocation:commands];
+    [set addAllocation:pipeline];
+    [set addAllocation:output];
+    [set commit];
+    return commands;
+}
+```
+
+- Pipelines set `supportIndirectCommandBuffers` to `MTL4IndirectCommandBufferSupportStateEnabled`, or API Validation refuses the command
+- Pipeline states outside every set pass under validation and fault the GPU without it (`Caused GPU Address Fault Error`)
+- `concurrentDispatchThreads:` takes `MTLIndirectCommandTypeConcurrentDispatchThreads`, as `ConcurrentDispatch` faults the GPU without validation
