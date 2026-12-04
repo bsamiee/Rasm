@@ -6,7 +6,6 @@ import { Array, Effect, Order, Record, Result, Schema, String, Struct } from 'ef
 import { matchOutputPaths } from 'nx/src/native';
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
-import plugin from '#/package.json' with { type: 'json' };
 import type { evaluate } from '#/worker';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -34,7 +33,7 @@ const read = Effect.fnUntraced(function* ({ options: { outputPath }, load, relat
         reported: Array.dedupe(reported.map(relativize)),
         suites: suites.map((suite) => ({ ...Struct.omit(suite, ['testDir']), outputDir: relativize(suite.outputDir) })),
         routes,
-        warnings: unparsed.filter((command) => NX_COMMAND.test(command)).map((command) => `${plugin.name} reads no Nx task from webServer command "${command}" in ${file}, so test--playwright waits on no server task`),
+        warnings: unparsed.filter((command) => NX_COMMAND.test(command)).map((command) => `${file}: webServer command "${command}" names no Nx task, so test--playwright waits for none`),
         sources: loaded,
     };
 });
@@ -75,8 +74,7 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
                         ...needs,
                         outputs: Array.dedupe([...folders, ...(outputPath === undefined ? tested.map(({ outputDir }) => outputDir) : []), ...reported.filter(apart('**'))]).map((at) => posix.join('{workspaceRoot}', at)),
                         metadata: {
-                            description:
-                                'Runs with playwright test every Playwright project of the config that a run without --project selects and pack--playwright does not run, with the projects each depends on and its teardown, after the Vite build of each project the suite depends on and once the Nx task each reused webServer row runs is ready',
+                            description: 'Runs every Playwright project a run without --project selects and pack--playwright does not run, with the projects each depends on and its teardown, after Vite builds of dependencies and once each reused webServer task is ready',
                             help,
                         },
                     },
@@ -89,7 +87,7 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
                         dependsOn: [...needs.dependsOn, ...(tested.length > 0 ? ['test--playwright'] : [])],
                         outputs: Array.dedupe(suites.filter(({ name }) => reached.has(name)).map(({ outputDir }) => posix.join('{workspaceRoot}', outputDir))),
                         metadata: {
-                            description: `Writes the files of the Playwright projects ${packed.map(({ name }) => name).join(', ')} into each one's own outputDir under outputPath, which playwright test empties first, running the projects each depends on and its teardown into their own outputDir, once test--playwright passes where the config holds other projects`,
+                            description: `Writes files of Playwright projects ${packed.map(({ name }) => name).join(', ')} into their outputDir, which playwright test empties first, with the projects each depends on and its teardown`,
                             help,
                         },
                     },
@@ -98,7 +96,7 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
                     'clean--playwright': {
                         configurations: { cache: { commands: [['playwright', 'clear-cache']], cwd: home } },
                         metadata: {
-                            description: 'Under configuration cache, empties the Playwright transform cache every config of the workspace shares with playwright clear-cache, on the project of its first config alone',
+                            description: 'Under configuration cache, empties the Playwright transform cache every config shares',
                             help: { command: `${workspace.exec} playwright clear-cache --help`, example: { args: ['--config', '<file>'] } },
                         },
                     },

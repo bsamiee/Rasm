@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-playwright",
     "version": "0.1.0",
-    "description": "Nx plugin inferring a Playwright test target per Playwright configuration, depending on Nx tasks its webServer rows start",
+    "description": "Nx plugin inferring Playwright test and pack targets that wait on the Nx tasks of webServer rows",
     "license": "MIT",
     "repository": {
         "type": "git",
