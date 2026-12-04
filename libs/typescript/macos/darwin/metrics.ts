@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { constants } from 'node:os';
 import process from 'node:process';
 import { SystemSamples, TelemetryError } from '@rasm/telemetry/system';
-import { Array, Effect, Layer, Record, Result, Struct } from 'effect';
+import { Array, Effect, Layer, Record, Result } from 'effect';
 import { DarwinFfi, text } from '#/ffi';
 import sdk from '#/sdk.json' with { type: 'json' };
 
@@ -20,10 +20,10 @@ const KernelStatistics = Layer.effect(
     Effect.gen(function* () {
         const { ffi, lib, native, errno, refused, machRefused, fields, read } = yield* DarwinFfi;
         const { ifmibdata, vm_statistics64: vm, proc_taskinfo: taskinfo, proc_fdinfo: fdinfo } = sdk.structs;
-        const [interfaceFields, statisticsFields, taskFields] = yield* Effect.all([fields(Struct.omit(ifmibdata.fields, ['ifmd_name'])), fields(vm.fields), fields(taskinfo.fields)]);
+        const [interfaceFields, statisticsFields, taskFields] = yield* Effect.all([fields(ifmibdata.fields), fields(vm.fields), fields(taskinfo.fields)]);
         const traffic = Record.map(TRAFFIC, (role) => Record.map(role, (name) => interfaceFields[name]));
         const readTraffic = (record: Uint8Array) => Record.map(traffic, (role) => Record.map(role, (field) => Number(read(record, field))));
-        const label = ifmibdata.fields.ifmd_name;
+        const label = ifmibdata.text.ifmd_name;
         const { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT, IFMIB_IFDATA, IFDATA_GENERAL, IFF_UP, IFF_RUNNING, HOST_VM_INFO64, HOST_VM_INFO64_COUNT, PROC_PIDLISTFDS, PROC_PIDTASKINFO } = sdk.constants;
         const page = Number(ffi.getUint64(lib.getSymbol('vm_kernel_page_size')));
         const host = yield* Effect.acquireRelease(Effect.sync(native.mach_host_self), (port) => Effect.sync(() => native.mach_port_deallocate(ffi.getUint32(lib.getSymbol('mach_task_self_')), port)));

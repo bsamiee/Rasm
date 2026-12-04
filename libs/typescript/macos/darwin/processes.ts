@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { constants } from 'node:os';
-import { Array, ByteSize, Context, Data, DateTime, Duration, Effect, Equal, flow, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, ByteSize, Context, Data, DateTime, Duration, Effect, Equal, flow, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, UndefinedOr } from 'effect';
 import { CoreFoundation } from '#/core-foundation';
 import { type Call, DarwinFfi, enumerator, flags, mask, scopedStack, text } from '#/ffi';
 import sdk from '#/sdk.json' with { type: 'json' };
@@ -38,8 +38,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
         const { CTL_KERN, KERN_ARGMAX, KERN_PROC, KERN_PROC_PID, KERN_PROCARGS2, PROC_PIDVNODEPATHINFO, PROC_PIDARCHINFO, PROC_PIDPATHINFO_MAXSIZE, RUSAGE_INFO_V6, TASK_AUDIT_TOKEN, TASK_AUDIT_TOKEN_COUNT, errSecSuccess } = sdk.constants;
         const { kinfo_proc: kinfo, proc_vnodepathinfo: vnodepathinfo, proc_archinfo: archinfo, rusage_info_v6: rusage } = sdk.structs;
         const { p_stat, SecCodeCopySigningInformation: informationFlags, SecCSFlags, SecStaticCodeCheckValidity, SecCodeSignatureFlags, kSecCodeInfoStatus, SecCSDigestAlgorithm } = sdk.enumerations;
-        const { mach_absolute_time: ticks, bytes } = rusage.units;
-        const [kinfoFields, archFields, usageFields] = yield* Effect.all([fields(Struct.omit(kinfo.fields, ['kp_proc.p_comm'])), fields(archinfo.fields), fields(rusage.fields)]);
+        const [kinfoFields, archFields, usageFields, tickFields, byteFields] = yield* Effect.all([fields(kinfo.fields), fields(archinfo.fields), fields(rusage.fields), fields(rusage.units.mach_absolute_time), fields(rusage.units.bytes)]);
         const call = (method: string, syscall: string, pathOrDescriptor: number | string): Call => ({ module: Processes.key, method, syscall, pathOrDescriptor });
         const task = ffi.getUint32(lib.getSymbol('mach_task_self_'));
         const timebase = new Uint32Array(2);
@@ -84,7 +83,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 ruid: Number(read(record, kinfoFields['kp_eproc.e_pcred.p_ruid'])),
                 rgid: Number(read(record, kinfoFields['kp_eproc.e_pcred.p_rgid'])),
                 stat: yield* enumerator(p_stat, Number(read(record, kinfoFields['kp_proc.p_stat'])), call('instance', 'sysctl', pid)),
-                comm: text(record, kinfo.fields['kp_proc.p_comm']),
+                comm: text(record, kinfo.text['kp_proc.p_comm']),
                 executable,
             });
             yield* verify(found, 'instance');
@@ -169,7 +168,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                     return yield* refused(call('workingDirectory', 'proc_pidinfo', process.pid));
                 }
                 yield* verify(process, 'workingDirectory');
-                return text(info, vnodepathinfo.fields['pvi_cdir.vip_path']);
+                return text(info, vnodepathinfo.text['pvi_cdir.vip_path']);
             }),
             architecture: Effect.fnUntraced(function* (process: ProcessInstance) {
                 const info = Buffer.alloc(archinfo.size);
@@ -189,9 +188,9 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 }
                 yield* verify(process, 'resourceUsage');
                 return {
-                    ...Record.map(Struct.omit(usageFields, [...Record.keys(ticks), ...Record.keys(bytes)]), (field) => BigInt(read(usage, field))),
-                    ...Record.map(ticks, (_, name) => Duration.nanos((BigInt(read(usage, usageFields[name])) * BigInt(numer)) / BigInt(denom))),
-                    ...Record.map(bytes, (_, name) => ByteSize.bytes(read(usage, usageFields[name]))),
+                    ...Record.map(usageFields, (field) => BigInt(read(usage, field))),
+                    ...Record.map(tickFields, (field) => Duration.nanos((BigInt(read(usage, field)) * BigInt(numer)) / BigInt(denom))),
+                    ...Record.map(byteFields, (field) => ByteSize.bytes(read(usage, field))),
                 };
             }),
             signingInformation: Effect.fnUntraced(function* (target: string | ProcessInstance, kinds: readonly (keyof typeof informationFlags | keyof typeof SecCSFlags)[]) {
