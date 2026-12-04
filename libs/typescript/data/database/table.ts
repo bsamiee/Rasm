@@ -114,9 +114,8 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
         );
     static readonly withTenant = Effect.fnUntraced(function* <F extends Fields, C extends TableCapabilities & { readonly tenant: keyof F & string }, A, E, R>(table: Table<F, C>, id: F[C['tenant']]['Type'], effect: Effect.Effect<A, E, R>) {
         const { column, setting } = yield* table.tenant.pipe(Effect.fromOption, Effect.orDie);
-        const [sql, engine, encoded] = yield* Effect.all([SqlClient.SqlClient, Engine, Schema.encodeEffect(column.schema)(id)]);
-        const scoped = yield* Effect.orDie(Effect.fromNullishOr(engine.rows?.tenant));
-        return yield* sql.withTransaction(Effect.andThen(scoped(sql, setting, encoded), effect));
+        const encoded = yield* Schema.encodeEffect(column.schema)(id);
+        return yield* Engine.tenant(setting, encoded, effect);
     });
     readonly #queries = Function.memoize((_: object) => compileQueries(this));
     readonly #renamed = Function.memoize((transform: (name: string) => string) => {
@@ -237,7 +236,7 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>) =>
     const executeDelete = (where: typeof Selection.Encoded) => Effect.flatMap(fragments, ({ sql, owner, reads, where: matching }) => sql`DELETE FROM ${owner} WHERE ${matching(where)} RETURNING ${reads()}`);
     const common = {
         pickKey,
-        insert: SqlSchema.findNonEmpty({ Request: Schema.fromJsonString(Batch), Result: table.schema, execute: (body) => Effect.flatMap(fragments, ({ reads, insert }) => insert(body, reads())) }),
+        insert: SqlSchema.findNonEmpty({ Request: Schema.fromJsonString(Batch), Result: table.schema, execute: (body) => Effect.flatMap(fragments, ({ insert }) => insert(body)) }),
         ensure: SqlSchema.findNonEmpty({ Request: Schema.fromJsonString(Batch), Result: table.schema, execute: (body) => Effect.flatMap(fragments, (parts) => parts.ensure(body)) }),
         upsert,
         search: Option.map(table.search, (searchable) =>

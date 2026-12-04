@@ -35,14 +35,30 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
         member: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(['$."', field, '"'].join('')))}`,
         element: (sql, { kind }, text) => (kind === 'blob' ? sql`unhex(${text})` : text),
         texts: (sql, body) => sql.join(' ', false)([sql`json_each(${body})`, 'e']),
+        value: (sql, { kind, textual }, scalar) => {
+            if (scalar === null) {
+                return sql`${null}`;
+            }
+            if (kind === 'blob') {
+                return sql`unhex(${scalar})`;
+            }
+            return kind === 'integer' && textual ? sql`CAST(${scalar} AS INTEGER)` : sql`${scalar}`;
+        },
+        streaming: false,
+        offset: (sql, offset) => sql`LIMIT -1 OFFSET ${offset}`,
         insertion: (sql, body) => sql.join(' ', false)([Sqlite.rows.texts(sql, body), 'WHERE true']),
         read: (sql, { name, textual }, scope) => (textual ? sql`CAST(${scope}${sql(name)} AS TEXT) AS ${sql(name)}` : sql`${scope}${sql(name)}`),
-        upsert: ({ sql, atomic, owner, prefix, order, ignore, element, keys, identity, insert, aliases }, body, set) => {
+        upsert: ({ sql, atomic, owner, prefix, order, ignore, element, keys, identity, insertInto, aliases }, body, set) => {
             const markInserted = (flag: 0 | 1) => sql`${sql.literal(flag.toString())} AS ${aliases.inserted}`;
             const update = sql`UPDATE ${owner} SET (${sql.csv(set.map(({ name }) => Statement.fragment([sql(name)])))}) = (${sql.csv(set.map(element))}) FROM ${Sqlite.rows.texts(sql, body)} WHERE (${keys(prefix)}) = (${order}) AND (${sql.csv(set.map(({ name }) => sql.join('', false)([prefix, Statement.fragment([sql(name)])])))}) IS DISTINCT FROM (${sql.csv(set.map(element))}) RETURNING ${identity}, ${markInserted(0)}`;
-            return Effect.map(atomic([insert(body, sql`${identity}, ${markInserted(1)}`, ignore), ...(Array.isReadonlyArrayNonEmpty(set) ? [update] : [])]), Array.flatten);
+            return Effect.map(atomic([insertInto(body, sql`${identity}, ${markInserted(1)}`, ignore), ...(Array.isReadonlyArrayNonEmpty(set) ? [update] : [])]), Array.flatten);
         },
-        ensure: ({ sql, atomic, owner, prefix, order, ignore, keys, reads, insert }, body) => Effect.map(atomic([insert(body, reads(), ignore), sql`SELECT ${reads()} FROM ${owner} WHERE (${keys()}) IN (SELECT ${order} FROM ${Sqlite.rows.texts(sql, body)}) ORDER BY ${keys(prefix)}`]), Array.lastNonEmpty),
+        ensure: ({ sql, atomic, owner, prefix, order, ignore, keys, reads, insertInto }, body) => {
+            const found = sql`SELECT ${reads()} FROM ${owner} WHERE (${keys()}) IN (SELECT ${order} FROM ${Sqlite.rows.texts(sql, body)}) ORDER BY ${keys(prefix)}`;
+            return Effect.map(atomic([insertInto(body, reads(), ignore), found]), Array.lastNonEmpty);
+        },
+        update: Engine.update,
+        remove: Engine.remove,
         atomic: Engine.transaction,
         search: ({ sql, name: table, owner, prefix, keys, reads, aliases }, { columns: searched, tokenizer }, text, pattern, marks, count) => {
             const virtual = sql(`${table}_fts`);

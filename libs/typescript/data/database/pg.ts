@@ -146,9 +146,11 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
         member: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(field))}`,
         element: (sql, { kind }, text) => kinds[kind].element(sql, text),
         texts: (sql, body) => sql`jsonb_array_elements_text(${body}) WITH ORDINALITY e(value, position)`,
+        value: (sql, { kind }, scalar) => kinds[kind].element(sql, sql`${scalar === null ? null : String(scalar)}`),
+        streaming: true,
         insertion: (sql, body, order) => sql.join(' ', false)([sql`jsonb_array_elements(${body}) e(value)`, 'ORDER BY', order]),
         read: (sql, { name, textual }, scope) => (textual ? sql`${scope}${sql(name)}::text AS ${sql(name)}` : sql`${scope}${sql(name)}`),
-        upsert: ({ sql, owner, ignore, keys, identity, insert, aliases }, body, set) => {
+        upsert: ({ sql, owner, ignore, keys, identity, insertInto, aliases }, body, set) => {
             const previous = sql('#previous');
             const parts = set.map(({ name }) => sql`${sql(name)}`);
             const assigned = sql.csv(parts.map((part) => sql`${part} = excluded.${part}`));
@@ -156,13 +158,15 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
             const offered = sql.csv(parts.map((part) => sql`excluded.${part}`));
             const update = sql`ON CONFLICT (${keys()}) DO UPDATE SET ${assigned} WHERE (${held}) IS DISTINCT FROM (${offered})`;
             const inserted = sql`${previous} IS NULL AS ${aliases.inserted}`;
-            return insert(body, sql`WITH (OLD AS ${previous}) ${identity}, ${inserted}`, Array.isReadonlyArrayNonEmpty(parts) ? update : ignore);
+            return insertInto(body, sql`WITH (OLD AS ${previous}) ${identity}, ${inserted}`, Array.isReadonlyArrayNonEmpty(parts) ? update : ignore);
         },
-        ensure: ({ sql, keys, reads, insert }, body) => {
+        ensure: ({ sql, keys, reads, insertInto }, body) => {
             const outer = sql.literal('t.');
-            const held = insert(body, sql.literal('*'), sql`ON CONFLICT (${keys()}) DO SELECT`);
+            const held = insertInto(body, sql.literal('*'), sql`ON CONFLICT (${keys()}) DO SELECT`);
             return sql`WITH held AS (${held}) SELECT DISTINCT ON (${keys(outer)}) ${reads(outer)} FROM held t ORDER BY ${keys(outer)}`;
         },
+        update: Engine.update,
+        remove: Engine.remove,
         atomic: Engine.transaction,
         tenant: (sql, setting, value) => sql`SELECT set_config(${setting}, ${value}, true)`,
     };
@@ -171,8 +175,8 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
         const joined = sql.join(` || ' ' || `, false)(columns.map(({ name }) => sql`coalesce(${sql(name)}, '')`));
         return Table.Tokenizer.$match(tokenizer, { Trigram: () => joined, Words: (words) => sql`to_tsvector(${sql.literal(Reconciliation.literal(Pg.configuration(words)))}, ${joined})` });
     };
-    static readonly #search = (extension: Effect.Effect<string, Effect.Error<ReturnType<NonNullable<Engine['Service']['rows']>['search']>>, SqlClient.SqlClient>): NonNullable<Engine['Service']['rows']>['search'] =>
-        Effect.fnUntraced(function* (...[{ sql, owner, prefix, keys, reads, aliases }, searchable, text, pattern, marks, count]: Parameters<NonNullable<Engine['Service']['rows']>['search']>) {
+    static readonly #search = (extension: Effect.Effect<string, Effect.Error<ReturnType<NonNullable<NonNullable<Engine['Service']['rows']>['search']>>>, SqlClient.SqlClient>): NonNullable<NonNullable<Engine['Service']['rows']>['search']> =>
+        Effect.fnUntraced(function* (...[{ sql, owner, prefix, keys, reads, aliases }, searchable, text, pattern, marks, count]: Parameters<NonNullable<NonNullable<Engine['Service']['rows']>['search']>>) {
             const body = Pg.document(sql, searchable);
             const { score, source, filter, mark } = yield* Table.Tokenizer.$match(searchable.tokenizer, {
                 Trigram: () =>
