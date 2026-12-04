@@ -170,9 +170,9 @@ internal static partial class Catalog {
             if (reader.NodeType is not XmlNodeType.Element) continue;
             (int line, string name) = (position.LineNumber, reader.Name);
             while (reader.MoveToNextAttribute())
-                if (spelled.TryGetValue((line, reader.Name, true), out string? value) && reader.ReadAttributeValue()) edits.Push((Offset(), text.IndexOf(reader.QuoteChar, Offset()), value));
+                if (spelled.TryGetValue((line, reader.Name, true), out string? value) && reader.ReadAttributeValue()) edits.Push((Offset(), text.IndexOf(reader.QuoteChar, Offset(), StringComparison.Ordinal), value));
             reader.MoveToElement();
-            if (spelled.TryGetValue((line, name, false), out string? inner) && reader.Read() && reader.NodeType is XmlNodeType.Text) edits.Push((Offset(), text.IndexOf('<', Offset()), inner));
+            if (spelled.TryGetValue((line, name, false), out string? inner) && reader.Read() && reader.NodeType is XmlNodeType.Text) edits.Push((Offset(), text.IndexOf('<', Offset(), StringComparison.Ordinal), inner));
         }
         return edits.Aggregate(text, static (held, edit) => string.Concat(held.AsSpan(0, edit.Start), edit.Value, held.AsSpan(edit.End)));
     }
