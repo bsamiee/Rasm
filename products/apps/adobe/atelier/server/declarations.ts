@@ -28,8 +28,8 @@ type Finding = Effect.Success<ReturnType<Effect.Success<ReturnType<Effect.Succes
 
 const UXP_TYPES = ['@adobe/cc-ext-uxp-types/uxp'] as const;
 const CHECKED = {
-    photoshop: { product: UXP_HOSTS.PS.product, ...photoshop, types: [...UXP_TYPES, ...photoshop.types], preamble: "declare function require(id: 'photoshop'): typeof import('photoshop');\ndeclare function resolve(specifier: string): unknown;" },
-    premierepro: { product: UXP_HOSTS.premierepro.product, ...premierepro, types: [...UXP_TYPES, ...premierepro.types], preamble: "declare function require(id: 'premierepro'): import('@adobe/premierepro').premierepro;\ndeclare function resolve(specifier: string): unknown;" },
+    photoshop: { product: UXP_HOSTS.PS.product, ...photoshop, types: UXP_TYPES, preamble: "declare function require(id: 'photoshop'): typeof import('photoshop');\ndeclare function resolve(specifier: string): unknown;" },
+    premierepro: { product: UXP_HOSTS.premierepro.product, ...premierepro, types: UXP_TYPES, preamble: "declare function require(id: 'premierepro'): import('@adobe/premierepro').premierepro;\ndeclare function resolve(specifier: string): unknown;" },
     indesign: { product: UXP_HOSTS.ID.product, ...indesign, types: [...UXP_TYPES, ...indesign.types], preamble: "declare function require(id: 'indesign'): typeof import('indesign');" },
 } as const;
 const AFTEREFFECTS = await readReference();
@@ -44,7 +44,7 @@ const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffe
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
         const [{ entries: rows }, server, { cache }, scope] = yield* Effect.all([ApplicationCatalog, Handles, Cli, Effect.scope]);
-        const opened = yield* Effect.cached(Scope.provide(readTypeScript(Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea), join(import.meta.dirname, 'node_modules')), scope));
+        const opened = yield* Effect.cached(Scope.provide(readTypeScript(join(import.meta.dirname, 'node_modules'), Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea)), scope));
         const compiled = yield* Effect.all(Record.map(CHECKED, (row) => Effect.cached(Effect.flatMap(opened, (open) => open(Struct.omit(row, ['product']))))));
         const illustrator = yield* Effect.cachedWithTTL(
             Effect.flatMap(readInstalledOmv, (text) => readOmv(text, cache('ExtendScript', 'declarations'))),

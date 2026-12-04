@@ -28,8 +28,8 @@ it.layer(layer)('readTypeScript', (methods) => {
             yield* fs.makeDirectory(path.join(modules, 'press'));
             yield* fs.writeFileString(path.join(modules, 'press', 'package.json'), yield* Schema.encodeEffect(Json)({ name: 'press', types: 'index.d.ts' }));
             yield* fs.writeFileString(path.join(modules, 'press', 'index.d.ts'), PRESS);
-            const open = yield* readTypeScript(Option.none(), modules);
-            const { check, catalog } = yield* open({ root: 'press', types: [], lib: ['es2024'], preamble: "declare function require(id: 'press'): typeof import('press');", enumeration: Option.none() });
+            const open = yield* readTypeScript(modules);
+            const { check, catalog } = yield* open({ root: 'press', lib: ['es2024'], preamble: "declare function require(id: 'press'): typeof import('press');" });
             const [refused, accepted, { index }] = yield* Effect.all([check("const held = require('press').app.activeDocument;\nheld.margin;"), check("require('press').app.activeDocument.close(1);"), catalog]);
             assert.deepStrictEqual([Array.map(refused, Struct.pick(['code', 'line', 'declared'])), accepted, index.classes, index.enumerations], [[{ code: 2339, line: Option.some(2), declared: Option.some('Document') }], [], ['Document'], ['SaveOptions']]);
         }, Effect.scoped),
