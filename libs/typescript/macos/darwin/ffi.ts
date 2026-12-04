@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { getSystemErrorMessage, getSystemErrorName } from 'node:util';
+import { getSystemErrorMap } from 'node:util';
 import { systemErrorTag } from '@rasm/process/errno';
 import { Array, Context, Effect, Layer, Option, PlatformError, Predicate, Record, Schema, Struct } from 'effect';
 
@@ -109,6 +109,7 @@ const IMAGE = {
     sysctl: { arguments: ['pointer', 'u32', 'pointer', 'pointer', 'pointer', 'u64'], return: 'i32' },
     sysctlbyname: { arguments: ['string', 'pointer', 'pointer', 'pointer', 'u64'], return: 'i32' },
     __error: { return: 'pointer' },
+    strerror: { arguments: ['i32'], return: 'pointer' },
     mach_host_self: { return: 'u32' },
     mach_port_deallocate: { arguments: ['u32', 'u32'], return: 'i32' },
     mach_timebase_info: { arguments: ['buffer'], return: 'i32' },
@@ -129,12 +130,13 @@ class DarwinFfi extends Context.Service<DarwinFfi>()('@rasm/darwin/ffi/DarwinFfi
     make: Effect.gen(function* () {
         const ffi = yield* Effect.tryPromise({ try: () => import('node:ffi'), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: DarwinFfi.key, method: 'make', pathOrDescriptor: 'node:ffi', cause }) });
         const { functions: native, lib } = yield* Effect.acquireDisposable(Effect.try({ try: () => ffi.dlopen(null, IMAGE), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', module: DarwinFfi.key, method: 'make', syscall: 'dlopen', cause }) }));
+        const names = getSystemErrorMap();
         const errno = () => ffi.getInt32(native.__error());
         const refused = (call: Call, code = errno()) => {
-            const name = code > 0 ? getSystemErrorName(-code) : undefined;
-            return PlatformError.systemError({ _tag: name === undefined ? 'Unknown' : systemErrorTag(name), ...call, description: name === undefined ? undefined : `${name}: ${getSystemErrorMessage(-code)}` });
+            const [name] = names.get(-code) ?? [];
+            return PlatformError.systemError({ _tag: name === undefined ? 'Unknown' : systemErrorTag(name), ...call, description: `${ffi.toString(native.strerror(code))} (${name ?? code})` });
         };
-        const machRefused = (call: Call, code: number) => PlatformError.systemError({ _tag: 'Unknown', ...call, description: Option.getOrUndefined(Option.map(Option.fromNullOr(ffi.toString(native.mach_error_string(code))), (text) => `${text} (${code})`)) });
+        const machRefused = (call: Call, code: number) => PlatformError.systemError({ _tag: 'Unknown', ...call, description: `${ffi.toString(native.mach_error_string(code))} (${code})` });
         const readers = { i8: ffi.getInt8, u8: ffi.getUint8, i16: ffi.getInt16, u16: ffi.getUint16, i32: ffi.getInt32, u32: ffi.getUint32, i64: ffi.getInt64, u64: ffi.getUint64, f32: ffi.getFloat32, f64: ffi.getFloat64 } as const;
         const Field = Schema.Struct({ offset: Schema.Int, type: Schema.Literals(Struct.keys(readers)) });
         const fields = <const Name extends string>(declared: Record.ReadonlyRecord<Name, unknown>) => Schema.decodeUnknownEffect(Schema.Struct(Record.map(declared, () => Field)))(declared).pipe(Effect.orDie);
