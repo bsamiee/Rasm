@@ -172,7 +172,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/gr
      }
  
      for (auto& lazyInit : lazyInits)
-@@ -501,6 +571,25 @@
+@@ -501,6 +571,27 @@
    {
      if (!finalized)
        throw std::logic_error("graph not finalized");
@@ -192,6 +192,8 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/gr
 +          Progress::submitUpdate(engine, progress, target - reported);
 +          reported = target;
 +        }
++        if (step.op == int(ops.size()) - 1 && done != total)
++          engine->flush();
 +      }
 +      return;
 +    }
