@@ -8,7 +8,7 @@ import { Target } from '@rasm/application-tools/target';
 import { readShortcuts as illustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { readShortcuts as indesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
-import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
+import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Handle } from '@rasm/mcp/server';
 import type { Upstream } from '@rasm/mcp/upstream';
 import { readShortcuts as photoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
@@ -22,10 +22,22 @@ import { Flag, GlobalFlag } from 'effect/cli';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
+type ToolSpecs = Parameters<typeof InterfaceDescription.applyTools>[1];
 
 // --- [TABLES] --------------------------------------------------------------------------
 
-const SHORTCUTS: Record.ReadonlyRecord<string, typeof photoshopShortcuts | typeof illustratorShortcuts | typeof indesignShortcuts> = { [UXP_HOSTS.PS.product]: photoshopShortcuts, [UXP_HOSTS.AI.product]: illustratorShortcuts, [UXP_HOSTS.ID.product]: indesignShortcuts };
+const SHORTCUTS: Record.ReadonlyRecord<
+    string,
+    (row: Listed) => Effect.Effect<
+        { readonly rows: readonly (readonly [string, HashMap.HashMap.Value<ToolSpecs['tools']>])[]; readonly toolbar?: readonly string[] },
+        Effect.Error<ReturnType<typeof photoshopShortcuts | typeof illustratorShortcuts | typeof indesignShortcuts>>,
+        Effect.Services<ReturnType<typeof photoshopShortcuts | typeof illustratorShortcuts | typeof indesignShortcuts>>
+    >
+> = {
+    [UXP_HOSTS.PS.product]: (row) => Effect.map(photoshopShortcuts(row), ({ rows, toolbar }) => ({ rows, toolbar: toolbar.flat() })),
+    [UXP_HOSTS.AI.product]: illustratorShortcuts,
+    [UXP_HOSTS.ID.product]: indesignShortcuts,
+};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -61,8 +73,11 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
 
 const read = Effect.fnUntraced(function* (row: Listed) {
     const [shortcuts, catalogued] = yield* Effect.all([Effect.transposeOption(Option.map(Record.get(SHORTCUTS, row.product), (reader) => reader(row))), readCatalogs(row)], { concurrency: 'unbounded' });
-    const { rows, toolbar } = Option.getOrElse(shortcuts, () => ({ rows: [], toolbar: [] }));
-    const declaration: ToolDeclaration = { tools: Array.reduce([...rows, ...catalogued], HashMap.empty<string, HashMap.HashMap.Value<ToolDeclaration['tools']>>(), (held, [key, tool]) => HashMap.set(held, key, { ...tool, ...Option.getOrUndefined(HashMap.get(held, key)) })), toolbar };
+    const held = Option.getOrUndefined(shortcuts);
+    const declaration: ToolSpecs = {
+        tools: Array.reduce([...(held?.rows ?? []), ...catalogued], HashMap.empty<string, HashMap.HashMap.Value<ToolSpecs['tools']>>(), (acc, [key, tool]) => HashMap.set(acc, key, { ...tool, ...Option.getOrUndefined(HashMap.get(acc, key)) })),
+        ...(held?.toolbar === undefined ? {} : { toolbar: held.toolbar }),
+    };
     return declaration;
 });
 

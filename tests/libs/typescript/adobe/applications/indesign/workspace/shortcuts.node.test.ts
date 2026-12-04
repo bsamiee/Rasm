@@ -45,8 +45,8 @@ describe(readShortcuts, () => {
     );
     it.effect('leaves a toolbar description whole where the shortcuts key none of its tools', () =>
         Effect.gen(function* () {
-            const [described, { rows, toolbar }] = yield* Effect.all([
-                InterfaceDescription.tools({
+            const [described, { rows }] = yield* Effect.all([
+                InterfaceDescription.fromToolbar({
                     current: Effect.succeed({ id: 'SELECTION_TOOL', label: 'Selection Tool' }),
                     listed: Effect.succeed([
                         { id: 'SELECTION_TOOL', label: 'SELECTION_TOOL' },
@@ -57,7 +57,7 @@ describe(readShortcuts, () => {
                 }).describe({}),
                 declared,
             ]);
-            assert.deepStrictEqual(InterfaceDescription.fold(described, { tools: HashMap.fromIterable(rows), toolbar }), described);
+            assert.deepStrictEqual(InterfaceDescription.applyTools(described, { tools: HashMap.fromIterable(rows) }), described);
         }),
     );
 });

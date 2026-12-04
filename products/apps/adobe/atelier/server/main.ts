@@ -23,7 +23,7 @@ import { NodeTelemetry } from '@rasm/telemetry/node';
 import { TypographyTools } from '@rasm/typography-tools';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Dialogs, Evaluation, Render, UxpPeer } from '@rasm/uxp/requests';
-import { Array, Context, Duration, Effect, FileSystem, Layer, Option, Predicate, Schema, Struct } from 'effect';
+import { Array, Context, Duration, Effect, FileSystem, Function, Layer, Option, Predicate, Schema, Struct } from 'effect';
 import { type Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Applications } from '#/applications';
 import { Declarations, declarations } from '#/declarations';
@@ -78,7 +78,7 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
             source: (row) =>
                 Effect.map(links.peers, (peers) =>
                     Option.map(Array.findFirst(peers, matching(row, InterfaceDescription.Rpcs)), ({ client }) => ({
-                        describe: (payload) => Effect.map(Effect.all([client.describe(payload), applications.toolbar(row)]), ([described, declared]) => InterfaceDescription.applyTools(described, declared)),
+                        describe: (payload) => Effect.map(Effect.all([client.describe(payload), applications.toolbar(row)]), Function.tupled(InterfaceDescription.applyTools)),
                         operate: (operation) => client.operate(operation),
                     })),
                 ),

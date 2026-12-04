@@ -1,14 +1,9 @@
 import { PreferencesFolder } from '@rasm/adobe-installation/preferences.node';
 import { ShortcutNotation } from '@rasm/adobe-installation/shortcut-notation';
-import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
 import { readVersionAndDescriptor } from 'ag-psd/dist/descriptor.js';
 import { createReader, readSignature, readUint16 } from 'ag-psd/dist/psdReader.js';
-import { Array, Effect, FileSystem, Formatter, type HashMap, Record, Schema, SchemaGetter, SchemaIssue, Stream } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Option, Record, Schema, SchemaGetter, SchemaIssue, Stream } from 'effect';
 import { Xml } from 'effect/encoding';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Row = readonly [key: string, tool: HashMap.HashMap.Value<ToolDeclaration['tools']>];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -47,7 +42,10 @@ const readShortcuts = Effect.fnUntraced(function* (product: Parameters<typeof Pr
     const tools = yield* Schema.decodeUnknownEffect(ShortcutSet)(Array.filter(Array.flatten(listed), ({ attributes }) => Record.has(attributes, 'key')));
     const groups = yield* Effect.forEach(toolbars, (file) => Effect.flatMap(files.readFile(file), Schema.decodeEffect(Toolbar)));
     return {
-        rows: Array.map(tools, ({ attributes: { name, key }, children }): Row => [key, { label: name, ...Record.getSomes({ shortcut: Array.head(children) }) }]),
+        rows: Array.map(tools, ({ attributes: { name, key }, children }) => {
+            const shortcut = Option.getOrUndefined(Array.head(children));
+            return [key, { label: name, ...(shortcut === undefined ? {} : { shortcut }) }] as const;
+        }),
         toolbar: Array.flatMap(groups, ({ descriptor }) =>
             Array.map(
                 descriptor.tlst,

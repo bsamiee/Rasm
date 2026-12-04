@@ -15,8 +15,8 @@ const PHOTOSHOP = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Photoshop 
 
 const declared = Effect.map(readShortcuts(PHOTOSHOP).pipe(Effect.provideService(PreferencesFolder, `${FIXTURES}Preferences`), Effect.provide(layer)), ({ rows, toolbar }) => ({ tools: HashMap.fromIterable(rows), toolbar }));
 const folded = Effect.fnUntraced(function* (current: { readonly id: string; readonly label: string }, listed: Option.Option<readonly { readonly id: string; readonly label: string; readonly help?: string }[]> = Option.none()) {
-    const [described, tools] = yield* Effect.all([InterfaceDescription.tools({ current: Effect.succeed(current), ...Option.getOrUndefined(Option.map(listed, (each) => ({ listed: Effect.succeed(each) }))), select: () => Effect.void, changes: Stream.empty }).describe({}), declared]);
-    const folding = InterfaceDescription.fold(described, tools);
+    const [described, tools] = yield* Effect.all([InterfaceDescription.fromToolbar({ current: Effect.succeed(current), ...Option.getOrUndefined(Option.map(listed, (each) => ({ listed: Effect.succeed(each) }))), select: () => Effect.void, changes: Stream.empty }).describe({}), declared]);
+    const folding = InterfaceDescription.applyTools(described, { tools: tools.tools, toolbar: tools.toolbar.flat() });
     const choice = Array.findFirst(Array.flatMap(folding.containers, Struct.get('controls')), ({ kind }) => kind === 'choice');
     const options = Array.map(
         Option.getOrElse(

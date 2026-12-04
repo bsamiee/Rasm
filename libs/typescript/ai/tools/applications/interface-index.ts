@@ -4,12 +4,13 @@ import type { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
-import { InterfaceDescription, type Source } from '@rasm/macos-automation/interface/description';
+import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Handle } from '@rasm/mcp/server';
 import { Query } from '@rasm/search/query';
 import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Cause, Context, DateTime, Effect, Function, HashMap, HashSet, Match, Option, Order, Predicate, pipe, Record, Result, Schema, String, Struct } from 'effect';
+import type { Rpc, RpcGroup } from 'effect/rpc';
 import type { Target } from '#/target';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,13 +23,16 @@ type Node = { readonly token: Option.Option<string>; readonly name: Option.Optio
     | { readonly live: false; readonly element: Remembered; readonly containers: Array.NonEmptyReadonlyArray<Extract<Remembered, { readonly _tag: 'container' }>> }
 );
 type Current = Effect.Success<typeof Target.current>;
+type HostSourceClient = {
+    readonly [Request in RpcGroup.Rpcs<typeof InterfaceDescription.Rpcs> as Request['_tag']]: (payload: Rpc.Payload<Request>) => Effect.Effect<Rpc.Success<Request>, Error>;
+};
 interface InterfaceIndex {
     readonly instance: Instance['instance'];
     readonly tree: typeof Element.InterfaceTree.Type;
     readonly map: InterfaceMap;
     readonly snapshots: HashMap.HashMap<typeof Element.Ref.Type, { readonly sequence: number; readonly whole: boolean }>;
     readonly unvisited: HashMap.HashMap<typeof Element.Ref.Type, { readonly node: Extract<Node, { readonly live: true }>; readonly gone: Option.Option<readonly string[]> }>;
-    readonly routes: Record.ReadonlyRecord<string, typeof InterfaceDescription.Locator.Type>;
+    readonly routes: HashMap.HashMap<typeof Element.Ref.Type, typeof InterfaceDescription.Locator.Type>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -42,7 +46,7 @@ const FILL_LIMIT = 200;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const Last = Context.Reference<Option.Option<InterfaceIndex>>('@rasm/application-tools/interface-index/Last', { defaultValue: Option.none });
-const HostSource = Context.Reference<(row: Current['row']) => Effect.Effect<Option.Option<Pick<Source<Error>, 'describe' | 'operate'>>, Error>>('@rasm/application-tools/interface-index/Source', { defaultValue: () => () => Effect.succeedNone });
+const HostSource = Context.Reference<(row: Current['row']) => Effect.Effect<Option.Option<HostSourceClient>, Error>>('@rasm/application-tools/interface-index/Source', { defaultValue: () => () => Effect.succeedNone });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -174,7 +178,7 @@ const get = (read: InterfaceIndex, ref: typeof Element.Ref.Type) => HashMap.get(
 const locate = (read: InterfaceIndex, locator: string): readonly Node[] => Option.getOrElse(Record.get(walk(read).located, locator), () => Option.toArray(Record.get(remember(read).located, locator)));
 const list = (read: InterfaceIndex) => walk(read).nodes;
 const recall = (read: InterfaceIndex, within?: string): readonly Node[] => (within === undefined ? remember(read).nodes : Option.getOrElse(Record.get(remember(read).under, within), Array.empty<Node>));
-const route = (read: InterfaceIndex, ref: typeof Element.Ref.Type) => Record.get(read.routes, `${ref}`);
+const route = (read: InterfaceIndex, ref: typeof Element.Ref.Type) => HashMap.get(read.routes, ref);
 const narrow = (read: InterfaceIndex, elements: readonly Element[]): InterfaceIndex => ({ ...read, tree: { ...read.tree, elements }, unvisited: HashMap.empty() });
 const intern = (instance: Instance['instance'], node: Node) =>
     node.live ? Effect.succeed(node.element.ref) : AutomationClient.use((server) => server.intern({ instance, locators: [node.element.locator] })).pipe(Effect.flatMap((refs) => Effect.fromOption(Array.head(refs), () => new Cause.NoSuchElementError(`locator ${node.element.locator}: no reference interned`))));
@@ -332,10 +336,10 @@ const settle = (before: InterfaceIndex, stated: typeof Element.InterfaceTree.Typ
             HashMap.setMany(dropped.map((node) => [node.element.ref, { node, gone: Option.some(facts) }] as const)),
             HashMap.filter((_, ref) => !present.has(ref)),
         ),
-        routes: { ...before.routes, ...routes },
+        routes: HashMap.union(before.routes, routes),
     };
 };
-const close = (read: InterfaceIndex, sequence: number, ref: typeof Element.Ref.Type, facts: readonly string[]) => (HashMap.has(walk(read).byRef, ref) || HashMap.has(read.unvisited, ref) ? settle(read, { sequence, elements: [] }, { _tag: 'closed', ref, facts }, read.map, {}) : read);
+const close = (read: InterfaceIndex, sequence: number, ref: typeof Element.Ref.Type, facts: readonly string[]) => (HashMap.has(walk(read).byRef, ref) || HashMap.has(read.unvisited, ref) ? settle(read, { sequence, elements: [] }, { _tag: 'closed', ref, facts }, read.map, HashMap.empty()) : read);
 const lastOf = (instance: Instance['instance']) =>
     Effect.map(
         Handle.use((handle) => handle.get(Last)),
@@ -353,7 +357,7 @@ const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof 
     const accessible = Option.getOrElse(Array.head(trees), (): typeof Element.InterfaceTree.Type => ({ sequence: Option.match(last, { onNone: () => 0, onSome: (held) => held.tree.sequence }), elements: [] }));
     const described = yield* Effect.transposeOption(Option.map(linked, (from) => from.describe(Option.match(within, { onNone: () => ({}), onSome: (at) => ({ within: at }) }))));
     const { model: composed, routes } = yield* Option.match(described, {
-        onNone: () => Effect.succeed({ model: accessible, routes: {} }),
+        onNone: () => Effect.succeed({ model: accessible, routes: HashMap.empty<typeof Element.Ref.Type, typeof InterfaceDescription.Locator.Type>() }),
         onSome: (hosted) =>
             Effect.flatMap(
                 maps.use(live, ({ learn }) => learn(hosted)),
@@ -370,7 +374,7 @@ const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof 
         settle(
             Option.getOrElse(
                 Option.filter(state, (held) => held.instance === live.instance),
-                (): InterfaceIndex => ({ instance: live.instance, tree: { sequence: 0, elements: [] }, map, snapshots: HashMap.empty(), unvisited: HashMap.empty(), routes: {} }),
+                (): InterfaceIndex => ({ instance: live.instance, tree: { sequence: 0, elements: [] }, map, snapshots: HashMap.empty(), unvisited: HashMap.empty(), routes: HashMap.empty() }),
             ),
             stated,
             scope,

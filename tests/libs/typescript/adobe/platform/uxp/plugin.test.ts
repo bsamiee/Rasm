@@ -41,7 +41,7 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
         return host.level;
     });
     const sockets = Layer.effect(Socket.WebSocketConstructor)(Effect.map(Socket.WebSocketConstructor, (make) => (url: string) => make(Url.setHost(new URL(url), `127.0.0.1:${port}`).href, { headers: { origin: ORIGIN } }))).pipe(Layer.provide(layerWebSocketConstructor));
-    const described = InterfaceDescription.serve(InterfaceDescription.tools({ current: Effect.map(observed, (id) => ({ id, label: id })), select: () => Effect.void, changes: Stream.never }));
+    const described = InterfaceDescription.serve(InterfaceDescription.fromToolbar({ current: Effect.map(observed, (id) => ({ id, label: id })), select: () => Effect.void, changes: Stream.never }));
     const link = UxpPlugin.dial({
         application: Effect.succeed('Suite Host'),
         group: Evaluation.Rpcs.merge(InterfaceDescription.Rpcs),

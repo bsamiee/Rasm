@@ -37,10 +37,9 @@ describe(readShortcuts, () => {
             assert.deepStrictEqual(held, expected);
         }),
     );
-    it.effect('leaves out menu commands and states no toolbar', () =>
-        Effect.map(declared, ({ rows, toolbar }) => {
+    it.effect('leaves out menu commands', () =>
+        Effect.map(declared, ({ rows }) => {
             assert.notInclude(Array.map(rows, Tuple.get(0)), 'cut2');
-            assert.deepStrictEqual(toolbar, []);
         }),
     );
 });

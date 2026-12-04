@@ -8,7 +8,7 @@ import { Effect, Layer } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const described = InterfaceDescription.serve(InterfaceDescription.tools(toolbar));
+const described = InterfaceDescription.serve(InterfaceDescription.fromToolbar(toolbar));
 
 UxpPlugin.serve({
     layer: UxpPlugin.dial({

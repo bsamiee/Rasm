@@ -1,11 +1,6 @@
 import { Element } from '@rasm/macos-automation/element';
-import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
-import { Array, Effect, FileSystem, type HashMap, Match, Option, Path, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import { Array, Effect, FileSystem, Match, Option, Path, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { Dictionary, readPreferences } from '#/preferences/preferences.node';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Row = readonly [key: string, tool: HashMap.HashMap.Value<ToolDeclaration['tools']>];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -49,7 +44,7 @@ const readShortcuts = Effect.fnUntraced(function* (product: Parameters<typeof re
     );
     const sets = yield* Effect.filter(chosen, (file) => files.exists(file));
     const decoded = yield* Effect.forEach(sets, (file) => Effect.flatMap(files.readFileString(file), Schema.decodeEffect(ShortcutSet)));
-    return { rows: Array.flatMap(decoded, ({ Tools }): readonly Row[] => Record.toEntries(Tools)), toolbar: Array.empty<readonly string[]>() };
+    return { rows: Array.flatMap(decoded, ({ Tools }) => Record.toEntries(Tools)) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

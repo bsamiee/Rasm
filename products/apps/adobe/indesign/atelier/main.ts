@@ -56,7 +56,7 @@ const documentEvents = events(({ app, Document }) => [app, [Document.AFTER_OPEN,
     Stream.filterMap(({ eventType, target }) => (host.document(target) ? Result.succeed({ name: eventType, target: Option.some(target.toSpecifier()), detail: Option.none() }) : Result.failVoid)),
     Stream.provideService(InDesign, host),
 );
-const source = InterfaceDescription.merge(InterfaceDescription.tools(toolbar), workspace);
+const source = InterfaceDescription.merge(InterfaceDescription.fromToolbar(toolbar), workspace);
 const described = InterfaceDescription.serve({ describe: flow(source.describe, hosted), operate: flow(source.operate, hosted), pointer: Stream.provideService(source.pointer, InDesign, host) });
 const application = Effect.tryPromise({ try: () => host.app.fullName, catch: HostError.refused('application fullName') }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(UxpHost.Application)), Effect.map(Struct.get('url')));
 const panel = Effect.fnUntraced(function* (root: HTMLElement, fork: <A, X>(work: Effect.Effect<A, X, UxpPlugin>) => void) {

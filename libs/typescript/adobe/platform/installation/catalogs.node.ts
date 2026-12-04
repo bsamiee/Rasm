@@ -1,10 +1,5 @@
 import type { Installation } from '@rasm/macos-automation/application/installation';
-import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
-import { Array, Effect, FileSystem, type HashMap, Option, Path, PathFilter, Record, Result, Schema } from 'effect';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Row = readonly [key: string, tool: HashMap.HashMap.Value<ToolDeclaration['tools']>];
+import { Array, Effect, FileSystem, Option, Path, PathFilter, Result, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -36,7 +31,13 @@ const readCatalogs = Effect.fnUntraced(function* (product: Pick<Installation, 'u
     const served = Array.filter(decoded, ({ meta: { host } }) => Option.exists(product.urlSchemes, (schemes) => schemes.includes(`adobe+${host.toLowerCase()}`)));
     return Array.filterMap(
         Array.flatMap(served, ({ items }) => items),
-        ({ name, itemId, context, cmHelpXDetail = [] }) => (context.trigger === CATALOG.technique ? Result.succeed<Row>([itemId, { label: name, ...Record.getSomes({ help: Option.map(Array.head(cmHelpXDetail), ({ id }) => new URL(`${id}.html`, CATALOG.pages).href) }) }]) : Result.failVoid),
+        ({ name, itemId, context, cmHelpXDetail = [] }) => {
+            if (context.trigger !== CATALOG.technique) {
+                return Result.failVoid;
+            }
+            const help = Option.getOrUndefined(Option.map(Array.head(cmHelpXDetail), ({ id }) => new URL(`${id}.html`, CATALOG.pages).href));
+            return Result.succeed([itemId, { label: name, ...(help === undefined ? {} : { help }) }] as const);
+        },
     );
 });
 

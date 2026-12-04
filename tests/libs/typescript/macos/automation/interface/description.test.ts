@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Element } from '@rasm/macos-automation/element';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { Array, Cause, Effect, Exit, Option, Order, Record, Ref, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Effect, Exit, HashMap, Option, Order, Record, Ref, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -92,7 +92,7 @@ const folds = Effect.fnUntraced(function* ({ model, described }: { readonly mode
         Record.fromIterableWith(declared, ({ locator, ...facts }) => [`${refOf(locator)}`, facts] as const),
         'every described option keeps the label, shortcut, and help it states',
     );
-    assert.deepStrictEqual(new Set(Object.keys(routes)), new Set(asked.map((_, index) => `${INTERNED + index}`)), 'every interned locator routes back to its steps');
+    assert.deepStrictEqual(new Set(HashMap.keys(routes)), new Set(asked.map((_, index) => INTERNED + index)), 'every interned locator routes back to its steps');
     assert.deepStrictEqual(
         { levels: found, tool: composed.pointer?.tool, shortcut: composed.pointer?.shortcut, help: composed.pointer?.help, holding: composed.pointer?.holding, cursor: composed.pointer?.cursor, draggingFrame: composed.pointer?.draggingFrame },
         {
@@ -109,7 +109,7 @@ const folds = Effect.fnUntraced(function* ({ model, described }: { readonly mode
 const named = (id: string) => ({ id, label: id.toUpperCase(), shortcut: { key: id.charAt(0), modifiers: ['shift'] }, help: `Click to ${id}` }) as const;
 const hosted = Effect.fnUntraced(function* (script: readonly (typeof LISTED)[number][]) {
     const held = yield* SubscriptionRef.make<string>(Array.headNonEmpty(LISTED));
-    const source = InterfaceDescription.tools({
+    const source = InterfaceDescription.fromToolbar({
         current: Effect.map(SubscriptionRef.get(held), named),
         listed: Effect.succeed(Array.map(LISTED, named)),
         select: (id: string) => (id === REFUSED ? Effect.void : SubscriptionRef.set(held, id)),
@@ -172,14 +172,14 @@ const points = Effect.fnUntraced(function* () {
     ]);
 });
 const relabels = Effect.fnUntraced(function* () {
-    const source = InterfaceDescription.tools({ current: Effect.succeed(shown('pen')), listed: Effect.succeed(Array.map(LISTED, (id) => ({ id, label: id }))), select: () => Effect.void, changes: Stream.empty });
+    const source = InterfaceDescription.fromToolbar({ current: Effect.succeed(shown('pen')), listed: Effect.succeed(Array.map(LISTED, (id) => ({ id, label: id }))), select: () => Effect.void, changes: Stream.empty });
     const choice = yield* Effect.flatMap(source.describe({}), chosen);
     assert.deepStrictEqual<unknown>({ value: choice.value, options: Array.map(choice.options ?? [], ({ label }) => label) }, { value: { _tag: 'text', value: 'pen tool' }, options: ['select', 'pen tool', 'hand'] });
 });
 const lists = Effect.fnUntraced(function* ({ tools, current: { at, ...taken } }: Schema.Struct.Type<typeof Listing>) {
     const listed = Array.dedupeWith(tools, (left, right) => left.id === right.id);
     const { id, ...own } = Array.getUnsafe(listed, at % listed.length);
-    const source = InterfaceDescription.tools({ current: Effect.succeed({ ...taken, id }), listed: Effect.succeed(listed), select: () => Effect.void, changes: Stream.empty });
+    const source = InterfaceDescription.fromToolbar({ current: Effect.succeed({ ...taken, id }), listed: Effect.succeed(listed), select: () => Effect.void, changes: Stream.empty });
     const described = yield* source.describe({});
     const options = (yield* chosen(described)).options ?? [];
     const byId = Record.fromIterableWith(options, ({ locator, ...stated }) => [Array.lastNonEmpty(locator)[1], stated] as const);
@@ -231,7 +231,7 @@ describe(InterfaceDescription, () => {
     );
 });
 
-describe(InterfaceDescription.tools, () => {
+describe(InterfaceDescription.fromToolbar, () => {
     it.effect('describe states the current tool by its label, every listed tool as an option with its label, shortcut, and help, and the pointer with the current shortcut and help beside the held fields the host states', states);
     it.effect('operate takes a tool by its option and by its label on the choice, and fails Unmatched where the host reads back another tool than the one asked for', takes);
     it.effect('pointer emits once for each change a host notice reveals and nothing for a notice that changes nothing', points);
@@ -245,12 +245,12 @@ describe(InterfaceDescription.merge, () => {
     it.effect('pointer keeps every value of a source while another source ends with a failure', isolates);
 });
 
-describe('InterfaceDescription.tools over a host listing no tools', () => {
+describe('InterfaceDescription.fromToolbar over a host listing no tools', () => {
     it.effect(
         'describe shows the current tool on the choice by the id its select takes, and operate with that shown value takes the tool back',
         Effect.fnUntraced(function* () {
             const held = yield* SubscriptionRef.make<string>('pen');
-            const source = InterfaceDescription.tools({ current: Effect.map(SubscriptionRef.get(held), named), select: (id: string) => (Array.contains(LISTED, id) ? SubscriptionRef.set(held, id) : Effect.void), changes: Stream.empty });
+            const source = InterfaceDescription.fromToolbar({ current: Effect.map(SubscriptionRef.get(held), named), select: (id: string) => (Array.contains(LISTED, id) ? SubscriptionRef.set(held, id) : Effect.void), changes: Stream.empty });
             const choice = yield* Effect.flatMap(source.describe({}), chosen);
             const value = yield* Effect.fromOption(Option.fromUndefinedOr(choice.value?._tag === 'text' ? choice.value.value : undefined));
             yield* SubscriptionRef.set(held, 'select');
