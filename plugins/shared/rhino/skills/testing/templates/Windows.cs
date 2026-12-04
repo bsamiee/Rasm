@@ -12,8 +12,6 @@ namespace Tests;
 
 public static partial class RhinoProcess {
 
-    // --- [PROCESS]
-
     private static readonly ManualResetEventSlim Requesting = new();
 
     [STAThread]

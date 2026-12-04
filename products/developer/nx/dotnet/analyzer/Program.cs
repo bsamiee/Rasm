@@ -6,11 +6,11 @@ using Microsoft.Build.Logging;
 
 namespace MsbuildAnalyzer;
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Outcome(bool Success, string TerminalOutput, long StartTime, long EndTime);
 
-// --- [COMPOSITION] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class Program {
     private const string PropertyTracking = "MsBuildLogPropertyTracking";

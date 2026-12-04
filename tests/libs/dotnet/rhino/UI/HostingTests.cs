@@ -30,8 +30,6 @@ public sealed class ProbePanel(RhinoDoc document) : DefinedPanel<ProbePanel>(doc
 
 public sealed class HostingTests {
 
-    // --- [RELEASE]
-
     [Fact]
     public async Task ReleasingANeverShownViewBuildsNothing() =>
         Assert.Equal((true, 0), await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>

@@ -9,6 +9,7 @@ vi.mock(import('node:path'), async (actual) => {
     const { windows } = await import('@rasm/testing/path');
     return windows(await actual());
 });
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const uv = { createNodes };

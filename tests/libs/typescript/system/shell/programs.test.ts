@@ -6,8 +6,6 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
 import { Dialects, Oracle } from '#/oracle';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const flat = (held: readonly Invocation[]): readonly Invocation[] => held.flatMap((invocation) => [invocation, ...flat(invocation.inner)]);

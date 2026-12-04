@@ -12,8 +12,6 @@ namespace Rasm.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class QualifiedNameAnalyzer : DiagnosticAnalyzer {
 
-    // --- [RULES]
-
     private static readonly DiagnosticDescriptor Shadowed = new(
         "RASM3009",
         "Qualified name around a project declaration, rename the declaration",

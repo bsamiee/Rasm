@@ -32,8 +32,6 @@ public sealed record SmoothOptions(double Factor, bool X, bool Y, bool Z, bool F
 
 public static class Smoothing {
 
-    // --- [CONTINUITY]
-
     [SupportedOSPlatform("macos27.0")]
     public static unsafe Step<T> Straighten<T>(Tolerances tolerances) where T : GeometryBase =>
         Steps.Derived<T>(target => ((GeometryBase)target switch {

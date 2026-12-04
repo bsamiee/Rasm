@@ -241,8 +241,6 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
 public static partial class PlugInShell {
 
-    // --- [SKINS]
-
     public static SkinMembers Skin<TDefinition>(Skin host, Func<bool> hasBootSplash, Action<int> setBootSplashProgress, Action dismissBootSplash, Func<string, RhinoDoc?> openNewDocument)
         where TDefinition : IDefined<SkinDefinition> =>
         new SkinBody<TDefinition>(host, hasBootSplash, setBootSplashProgress, dismissBootSplash, openNewDocument).Members;

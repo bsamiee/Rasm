@@ -9,8 +9,6 @@ namespace Rasm.Rhino.Tests;
 
 public sealed class PlatformsTests {
 
-    // --- [LOADING]
-
     [Theory]
     [InlineData("Windows", new[] { "Microsoft.macOS" })]
     [InlineData("macOS", new[] { "PresentationCore", "PresentationFramework", "WindowsBase" })]

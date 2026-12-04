@@ -11,8 +11,6 @@ namespace Rasm.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CachedFontAnalyzer : DiagnosticAnalyzer {
 
-    // --- [RULES]
-
     private static readonly DiagnosticDescriptor Rule = new(
         "RASM2201",
         "Cached system font disposed, read it without a release",

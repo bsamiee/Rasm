@@ -69,8 +69,6 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
 
 public static class Histories {
 
-    // --- [GRAPHS]
-
     public static IO<ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>>> Graph(RhinoDoc doc, Guid id) =>
         Graphs.Reached(
                 id,

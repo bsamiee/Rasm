@@ -76,6 +76,7 @@ fn schedule_refuses_negative_durations() {
         "the negative activity alone is named",
     );
 }
+
 // --- [REFERENCE]
 
 proptest::proptest! {

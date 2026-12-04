@@ -57,6 +57,7 @@ const parseExec = ({ words, inner }: Invocation, bound: Bound) => {
     const terminator = Option.filter(Array.get(words, words.indexOf(Option.getOrElse(Array.last(bound.values), () => bound.spelled)) + 1), (word) => word.spells(';'));
     return { bound, program, batches: trailing && BATCHABLE.has(program), terminator };
 };
+
 // --- [RULES] ---------------------------------------------------------------------------
 
 const search: Table = {

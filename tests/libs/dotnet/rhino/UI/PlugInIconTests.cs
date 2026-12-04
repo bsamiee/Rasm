@@ -11,8 +11,6 @@ namespace Rasm.Rhino.Tests.UI;
 
 public sealed class PlugInIconTests {
 
-    // --- [ICONS]
-
     private static readonly HashMap<string, string> Shells = toHashMap(
         from path in (AppContext.GetData("RhinoPlugIns") as string ?? throw new InvalidOperationException("runtime option RhinoPlugIns is absent, build through the project")).Split(';', StringSplitOptions.RemoveEmptyEntries)
         select (Path.GetFileName(path), path));

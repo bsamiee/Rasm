@@ -34,8 +34,6 @@ public sealed class WidgetInput<TState> {
 
 internal static class WidgetInputs {
 
-    // --- [VALUES]
-
     public static WidgetInput<TState> Of<TState, T>(Parameter<T> parameter, Func<TState, T> get, Func<TState, T, Fin<TState>> set) where T : notnull =>
         new(
             parameter,

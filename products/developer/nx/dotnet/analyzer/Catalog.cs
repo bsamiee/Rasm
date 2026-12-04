@@ -18,7 +18,7 @@ using NuGet.Versioning;
 
 namespace MsbuildAnalyzer;
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Consumer(NuGetFramework Framework, HashMap<EqStringOrdinalIgnoreCase, string, ProjectElement> Pinned, HashMap<EqStringOrdinalIgnoreCase, string, NuGetVersion> Supplied);
 
@@ -31,7 +31,7 @@ internal sealed record Pin(ProjectElement Element, string Written, VersionRange 
     };
 }
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class Catalog {
     private static readonly Seq<string> Pinning = Seq("PackageVersion", "GlobalPackageReference");

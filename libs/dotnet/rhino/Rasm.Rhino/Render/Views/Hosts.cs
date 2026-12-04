@@ -98,8 +98,6 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
 
 internal static class RenderPanelInstances {
 
-    // --- [PANELS]
-
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
     [return: UnsafeAccessorType("Rhino.Render.RenderPanelData, RhinoCommon")]
     internal static extern object? FindExistingPanelData(RenderPanels? owner, Guid pluginId, Guid tabId);

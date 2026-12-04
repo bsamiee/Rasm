@@ -16,8 +16,6 @@ namespace Rasm.Grasshopper;
 
 public static class PluginShell {
 
-    // --- [PLUG_INS]
-
     public static (Action OnLoaded, IIcon Icon) Plugin<TDefinition>(Plugin host) where TDefinition : IDefined<PlugInDefinition> =>
         Hosted(host, typeof(TDefinition).Assembly, TDefinition.Definition);
 

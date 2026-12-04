@@ -76,8 +76,6 @@ public sealed class RhinoTestHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
 public static partial class RhinoProcess {
 
-    // --- [PROCESS]
-
     internal const string Alerts = "RHINO_TEST_ALERTS";
 
     private static TimeSpan Startup => Debugger.IsAttached ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(2);

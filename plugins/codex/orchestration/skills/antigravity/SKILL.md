@@ -18,7 +18,7 @@ Every job runs on `gemini-4-neon`:
 |  [03]   | Make images         | Images generated and edited by Google's image model, copied to a named path   | `high`   |
 |  [04]   | Research            | Google Search answers with cited links, a second search index                 | `high`   |
 |  [05]   | Bulk                | One small judgment over many files: captions, alt text, tagging, OCR cleanup  | `high`   |
-|  [06]   | Build               | Bounded change its brief states, proven by a command it runs        | `xhigh`  |
+|  [06]   | Build               | Bounded change its brief states, proven by a command it runs                  | `xhigh`  |
 |  [07]   | Grind               | Long build or fix loop under `/goal`, against a done condition and state file | `xhigh`  |
 |  [08]   | Review              | Defects in a diff or module as `path:line` findings                           | `xhigh`  |
 |  [09]   | Draft               | Prose for outside readers from supplied facts: announcement, README, notes    | `high`   |

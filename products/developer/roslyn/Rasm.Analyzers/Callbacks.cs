@@ -15,8 +15,6 @@ namespace Rasm.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CapturedWriteAnalyzer : DiagnosticAnalyzer {
 
-    // --- [RULES]
-
     private static readonly DiagnosticDescriptor Rule = new(
         "RASM3104",
         "Callback value passed out through a captured write, return it in the result",
