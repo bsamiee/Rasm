@@ -1,139 +1,23 @@
-import { subscribe, unsubscribe } from 'node:diagnostics_channel';
-import { availableParallelism, type CpuInfo, cpus, freemem, totalmem } from 'node:os';
 import { dirname, join, parse } from 'node:path';
-import { type EventLoopUtilization, type Histogram, monitorEventLoopDelay, PerformanceObserver, constants as performanceConstants, performance } from 'node:perf_hooks';
 import process, { type ProcessEventMap } from 'node:process';
-import { getHeapSpaceStatistics, type HeapSpaceInfo } from 'node:v8';
 import { layerGlobal, makeExternalSpan } from '@effect/opentelemetry/OtelTracer';
 import { configToAttributes, layerEmpty } from '@effect/opentelemetry/Resource';
 import { type DiagLogger, DiagLogLevel, diag, logs, ROOT_CONTEXT, trace } from '@opentelemetry/api';
 import { diagLogLevelFromString, getStringFromEnv, W3CTraceContextPropagator } from '@opentelemetry/core';
 import { EnvironmentGetter } from '@opentelemetry/propagator-env-carrier';
-import {
-    ATTR_CPU_LOGICAL_NUMBER,
-    ATTR_CPU_MODE,
-    ATTR_DISK_IO_DIRECTION,
-    ATTR_NETWORK_INTERFACE_NAME,
-    ATTR_NETWORK_IO_DIRECTION,
-    ATTR_NODEJS_EVENTLOOP_STATE,
-    ATTR_PROCESS_CONTEXT_SWITCH_TYPE,
-    ATTR_PROCESS_PID,
-    ATTR_SYSTEM_MEMORY_STATE,
-    ATTR_SYSTEM_PAGING_DIRECTION,
-    ATTR_SYSTEM_PAGING_FAULT_TYPE,
-    ATTR_V8JS_GC_TYPE,
-    ATTR_V8JS_HEAP_SPACE_NAME,
-    ATTR_V8JS_RESOURCE_TYPE,
-    CPU_MODE_VALUE_IDLE,
-    CPU_MODE_VALUE_INTERRUPT,
-    CPU_MODE_VALUE_NICE,
-    CPU_MODE_VALUE_SYSTEM,
-    CPU_MODE_VALUE_USER,
-    DISK_IO_DIRECTION_VALUE_READ,
-    DISK_IO_DIRECTION_VALUE_WRITE,
-    METRIC_NODEJS_EVENTLOOP_DELAY_MAX,
-    METRIC_NODEJS_EVENTLOOP_DELAY_MEAN,
-    METRIC_NODEJS_EVENTLOOP_DELAY_MIN,
-    METRIC_NODEJS_EVENTLOOP_DELAY_P50,
-    METRIC_NODEJS_EVENTLOOP_DELAY_P90,
-    METRIC_NODEJS_EVENTLOOP_DELAY_P99,
-    METRIC_NODEJS_EVENTLOOP_DELAY_STDDEV,
-    METRIC_NODEJS_EVENTLOOP_TIME,
-    METRIC_NODEJS_EVENTLOOP_UTILIZATION,
-    METRIC_PROCESS_CONTEXT_SWITCHES,
-    METRIC_PROCESS_CPU_TIME,
-    METRIC_PROCESS_CPU_UTILIZATION,
-    METRIC_PROCESS_DISK_IO,
-    METRIC_PROCESS_MEMORY_USAGE,
-    METRIC_PROCESS_MEMORY_VIRTUAL,
-    METRIC_PROCESS_PAGING_FAULTS,
-    METRIC_PROCESS_THREAD_COUNT,
-    METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT,
-    METRIC_SYSTEM_CPU_TIME,
-    METRIC_SYSTEM_CPU_UTILIZATION,
-    METRIC_SYSTEM_MEMORY_LIMIT,
-    METRIC_SYSTEM_MEMORY_USAGE,
-    METRIC_SYSTEM_MEMORY_UTILIZATION,
-    METRIC_SYSTEM_NETWORK_ERRORS,
-    METRIC_SYSTEM_NETWORK_IO,
-    METRIC_SYSTEM_NETWORK_PACKET_COUNT,
-    METRIC_SYSTEM_NETWORK_PACKET_DROPPED,
-    METRIC_SYSTEM_PAGING_FAULTS,
-    METRIC_SYSTEM_PAGING_OPERATIONS,
-    METRIC_V8JS_GC_DURATION,
-    METRIC_V8JS_MEMORY_HEAP_SPACE_AVAILABLE_SIZE,
-    METRIC_V8JS_MEMORY_HEAP_SPACE_PHYSICAL_SIZE,
-    METRIC_V8JS_MEMORY_HEAP_SPACE_SIZE,
-    METRIC_V8JS_MEMORY_HEAP_USED,
-    METRIC_V8JS_RESOURCE_ACTIVE,
-    NETWORK_IO_DIRECTION_VALUE_RECEIVE,
-    NETWORK_IO_DIRECTION_VALUE_TRANSMIT,
-    NODEJS_EVENTLOOP_STATE_VALUE_ACTIVE,
-    NODEJS_EVENTLOOP_STATE_VALUE_IDLE,
-    PROCESS_CONTEXT_SWITCH_TYPE_VALUE_INVOLUNTARY,
-    PROCESS_CONTEXT_SWITCH_TYPE_VALUE_VOLUNTARY,
-    SYSTEM_MEMORY_STATE_VALUE_AVAILABLE,
-    SYSTEM_MEMORY_STATE_VALUE_USED,
-    SYSTEM_PAGING_DIRECTION_VALUE_IN,
-    SYSTEM_PAGING_DIRECTION_VALUE_OUT,
-    SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR,
-    SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR,
-    V8JS_GC_TYPE_VALUE_INCREMENTAL,
-    V8JS_GC_TYPE_VALUE_MAJOR,
-    V8JS_GC_TYPE_VALUE_MINOR,
-    V8JS_GC_TYPE_VALUE_WEAKCB,
-} from '@opentelemetry/semantic-conventions/incubating';
-import { Array, ByteSize, Cause, Config, Duration, Effect, Exit, FileSystem, Formatter, Function, flow, Layer, Logger, LogLevel, Match, Metric, MutableRef, Option, Predicate, Queue, Record, Ref, References, Runtime, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
+import { ATTR_PROCESS_PID } from '@opentelemetry/semantic-conventions/incubating';
+import { Array, Cause, Config, Effect, Exit, Formatter, flow, Layer, Logger, LogLevel, Match, Metric, Option, Predicate, Record, Ref, References, Runtime, Schema, SchemaGetter, Struct, UndefinedOr } from 'effect';
 import envPaths from 'env-paths';
 import { Logging } from '#/logging';
 import { RotatingFile } from '#/rotating-file';
+import { runtimeMetrics } from '#/runtime-metrics';
 import { SystemLog } from '#/system-log';
-import { SystemSamples } from '#/system-samples';
 
 // --- [TABLES] --------------------------------------------------------------------------
 
 const SIGNALS = { traces: 'OTEL_TRACES_EXPORTER', metrics: 'OTEL_METRICS_EXPORTER', logs: 'OTEL_LOGS_EXPORTER' } as const;
 
 const DIAGNOSTICS = { error: 'Error', warn: 'Warn', info: 'Info', debug: 'Debug', verbose: 'Trace' } as const satisfies Record<keyof DiagLogger, LogLevel.LogLevel>;
-const DELAYS = {
-    [METRIC_NODEJS_EVENTLOOP_DELAY_MIN]: (histogram: Histogram) => histogram.min,
-    [METRIC_NODEJS_EVENTLOOP_DELAY_MAX]: (histogram: Histogram) => histogram.max,
-    [METRIC_NODEJS_EVENTLOOP_DELAY_MEAN]: (histogram: Histogram) => histogram.mean,
-    [METRIC_NODEJS_EVENTLOOP_DELAY_STDDEV]: (histogram: Histogram) => histogram.stddev,
-    [METRIC_NODEJS_EVENTLOOP_DELAY_P50]: (histogram: Histogram) => histogram.percentile(50),
-    [METRIC_NODEJS_EVENTLOOP_DELAY_P90]: (histogram: Histogram) => histogram.percentile(90),
-    [METRIC_NODEJS_EVENTLOOP_DELAY_P99]: (histogram: Histogram) => histogram.percentile(99),
-} as const;
-const HEAP_SPACES = {
-    [METRIC_V8JS_MEMORY_HEAP_USED]: 'space_used_size',
-    [METRIC_V8JS_MEMORY_HEAP_SPACE_SIZE]: 'space_size',
-    [METRIC_V8JS_MEMORY_HEAP_SPACE_AVAILABLE_SIZE]: 'space_available_size',
-    [METRIC_V8JS_MEMORY_HEAP_SPACE_PHYSICAL_SIZE]: 'physical_space_size',
-} as const satisfies Record<string, Exclude<keyof HeapSpaceInfo, 'space_name'>>;
-const GC_TYPES = new Map([
-    [performanceConstants.NODE_PERFORMANCE_GC_MAJOR, V8JS_GC_TYPE_VALUE_MAJOR],
-    [performanceConstants.NODE_PERFORMANCE_GC_MINOR, V8JS_GC_TYPE_VALUE_MINOR],
-    [performanceConstants.NODE_PERFORMANCE_GC_INCREMENTAL, V8JS_GC_TYPE_VALUE_INCREMENTAL],
-    [performanceConstants.NODE_PERFORMANCE_GC_WEAKCB, V8JS_GC_TYPE_VALUE_WEAKCB],
-]);
-const DURATIONS = Metric.exponentialBoundaries({ start: 1e-4, factor: 10, count: 7 });
-const CPU_MODES = { user: CPU_MODE_VALUE_USER, nice: CPU_MODE_VALUE_NICE, sys: CPU_MODE_VALUE_SYSTEM, idle: CPU_MODE_VALUE_IDLE, irq: CPU_MODE_VALUE_INTERRUPT } as const satisfies Record<keyof CpuInfo['times'], string>;
-const PROCESS_CPU_MODES = { user: CPU_MODE_VALUE_USER, system: CPU_MODE_VALUE_SYSTEM } as const satisfies Record<keyof NodeJS.CpuUsage, string>;
-const DIRECTIONS = { receive: NETWORK_IO_DIRECTION_VALUE_RECEIVE, transmit: NETWORK_IO_DIRECTION_VALUE_TRANSMIT } as const;
-const DISK_DIRECTIONS = { read: DISK_IO_DIRECTION_VALUE_READ, write: DISK_IO_DIRECTION_VALUE_WRITE } as const;
-const TRAFFIC = { bytes: METRIC_SYSTEM_NETWORK_IO, packets: METRIC_SYSTEM_NETWORK_PACKET_COUNT, errors: METRIC_SYSTEM_NETWORK_ERRORS, dropped: METRIC_SYSTEM_NETWORK_PACKET_DROPPED } as const;
-const PAGING = {
-    pageins: { [ATTR_SYSTEM_PAGING_DIRECTION]: SYSTEM_PAGING_DIRECTION_VALUE_IN, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR },
-    pageouts: { [ATTR_SYSTEM_PAGING_DIRECTION]: SYSTEM_PAGING_DIRECTION_VALUE_OUT, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR },
-    swapins: { [ATTR_SYSTEM_PAGING_DIRECTION]: SYSTEM_PAGING_DIRECTION_VALUE_IN, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR },
-    swapouts: { [ATTR_SYSTEM_PAGING_DIRECTION]: SYSTEM_PAGING_DIRECTION_VALUE_OUT, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR },
-} as const;
-const FAULTS = { minorPageFault: SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR, majorPageFault: SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR } as const satisfies Partial<Record<keyof NodeJS.ResourceUsage, string>>;
-const SWITCHES = { voluntaryContextSwitches: PROCESS_CONTEXT_SWITCH_TYPE_VALUE_VOLUNTARY, involuntaryContextSwitches: PROCESS_CONTEXT_SWITCH_TYPE_VALUE_INVOLUNTARY } as const satisfies Partial<Record<keyof NodeJS.ResourceUsage, string>>;
-const THREADPOOL = {
-    attribute: 'nodejs.threadpool.work.type',
-    channels: new Map<string | symbol, string>(Array.map(['crypto', 'fs.cp', 'fs.readfile', 'fs.writefile', 'glob', 'histogram.qrde', 'node_api', 'readdir_recursive', 'node_sqlite3.BackupJob', 'zlib'], (type) => [`uv.threadpool.work.${type}`, type])),
-} as const;
 const metricExporters = {
     grpc: Effect.promise(() => import('@opentelemetry/exporter-metrics-otlp-grpc')),
     'http/json': Effect.promise(() => import('@opentelemetry/exporter-metrics-otlp-http')),
@@ -158,8 +42,6 @@ const metricReading = Config.all({
 const Level = Schema.Literals(['trace', 'debug', 'info', 'notice', 'warning', 'error', 'critical', 'warn', 'fatal']).transform(['Trace', 'Debug', 'Info', 'Info', 'Warn', 'Error', 'Fatal', 'Warn', 'Fatal']);
 const Scope = Schema.String.pipe(Schema.decodeTo(Schema.Array(Schema.String), { decode: SchemaGetter.split({ separator: '=' }), encode: SchemaGetter.transform((entry) => entry.join('=')) }), Schema.decodeTo(Schema.Tuple([Schema.Trim, Schema.Trim.pipe(Schema.decodeTo(Level))])));
 const Target = Schema.Literals(['file', 'stderr']);
-const GcEntry = Schema.Struct({ detail: Schema.Struct({ kind: Schema.Int }) });
-const Work = Schema.Struct({ enqueued: Schema.Finite, started: Schema.Finite, ended: Schema.Finite });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -176,112 +58,6 @@ const toSystemLog = Effect.fnUntraced(function* (self: ReturnType<typeof Logging
     });
 });
 const stderrWarnings = Logger.make((entry: Logger.Options<unknown>) => (LogLevel.isGreaterThanOrEqualTo(entry.logLevel, 'Warn') ? Logger.defaultLogger.log(entry) : undefined));
-const collections = Stream.callback<PerformanceEntry>((queue) =>
-    Effect.acquireRelease(
-        Effect.sync(() => {
-            const observer = new PerformanceObserver((list) => {
-                Queue.offerAllUnsafe(queue, list.getEntries());
-            });
-            observer.observe({ entryTypes: ['gc'] });
-            return observer;
-        }),
-        (observer) => Effect.sync(() => observer.disconnect()),
-    ),
-);
-const works = Stream.callback<readonly [name: string | symbol, message: unknown]>((queue) => {
-    const offer = (message: unknown, name: string | symbol) => {
-        Queue.offerUnsafe(queue, [name, message]);
-    };
-    return Effect.acquireRelease(
-        Effect.sync(() => THREADPOOL.channels.keys().forEach((name) => subscribe(name, offer))),
-        Function.constant(
-            Effect.sync(() =>
-                THREADPOOL.channels.keys().forEach((name) => {
-                    unsubscribe(name, offer);
-                }),
-            ),
-        ),
-    );
-});
-const devices = (table: string): Effect.Success<SystemSamples['Service']['interfaces']> =>
-    table.split('\n').flatMap((line) => {
-        const [name = '', counters = ''] = line.split(':');
-        const columns = counters.trim().split(/\s+/u);
-        return Predicate.isTupleOf(columns, 16)
-            ? [
-                  {
-                      name: name.trim(),
-                      traffic: {
-                          receive: { bytes: ByteSize.bytes(BigInt(columns[0])), packets: Number(columns[1]), errors: Number(columns[2]), dropped: Number(columns[3]) },
-                          transmit: { bytes: ByteSize.bytes(BigInt(columns[8])), packets: Number(columns[9]), errors: Number(columns[10]), dropped: Number(columns[11]) },
-                      },
-                  },
-              ]
-            : [];
-    });
-const sampling = (samples: Option.Option<SystemSamples['Service']>, files: FileSystem.FileSystem) => {
-    const interfaces = Option.match(samples, {
-        onNone: () =>
-            files.readFileString('/proc/net/dev').pipe(
-                Effect.map(devices),
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<ReturnType<typeof devices>[number]>())),
-            ),
-        onSome: (host) => host.interfaces,
-    });
-    return Effect.all({
-        interfaces,
-        memory: samples.pipe(
-            Option.map((host) => host.memory),
-            Effect.transposeOption,
-        ),
-        task: samples.pipe(
-            Option.map((host) => host.task),
-            Effect.transposeOption,
-        ),
-        runtime: Effect.sync(() => ({ processors: cpus(), cpu: process.cpuUsage(), thread: process.threadCpuUsage(), usage: process.resourceUsage(), limit: totalmem(), free: freemem(), parallelism: availableParallelism() })),
-    });
-};
-const counter =
-    (totals: Map<string, number>) =>
-    <const A extends Readonly<Record<string, string>>>(name: string, attributes: A, total: number) => {
-        const key = [name, ...Record.values(attributes)].join(' ');
-        const before = totals.get(key) ?? 0;
-        const spent = total >= before ? total - before : total;
-        totals.set(key, total);
-        return { attributes, spent, update: Metric.counter(name, { attributes, incremental: true }).pipe(Metric.update(spent)) };
-    };
-const hostMetrics = (counted: ReturnType<typeof counter>, wall: number, { interfaces, memory, task, runtime: { processors, cpu, thread, usage, limit, free, parallelism } }: Effect.Success<ReturnType<typeof sampling>>) => {
-    const used = Option.match(memory, { onNone: () => limit - free, onSome: (statistics) => ByteSize.toUnit(statistics.used, 'B') });
-    return [
-        ...processors.flatMap(({ times }, index) => {
-            const modes = Record.collect(CPU_MODES, (field, mode) => counted(METRIC_SYSTEM_CPU_TIME, { [ATTR_CPU_MODE]: mode, [ATTR_CPU_LOGICAL_NUMBER]: `${index}` }, Duration.millis(times[field]).pipe(Duration.toSeconds)));
-            const busy = Math.sumPrecise(modes.map(({ spent }) => spent));
-            return modes.flatMap(({ attributes, spent, update }) => [update, Metric.gauge(METRIC_SYSTEM_CPU_UTILIZATION, { attributes }).pipe(Metric.update(busy === 0 ? 0 : spent / busy))]);
-        }),
-        ...Record.collect(PROCESS_CPU_MODES, (field, mode) => {
-            const { attributes, spent, update } = counted(METRIC_PROCESS_CPU_TIME, { [ATTR_CPU_MODE]: mode }, Duration.micros(BigInt(cpu[field])).pipe(Duration.toSeconds));
-            return [update, Metric.gauge(METRIC_PROCESS_CPU_UTILIZATION, { attributes }).pipe(Metric.update(spent / wall / parallelism)), counted('nodejs.eventloop.cpu.time', attributes, Duration.micros(BigInt(thread[field])).pipe(Duration.toSeconds)).update];
-        }).flat(),
-        Metric.gauge(METRIC_SYSTEM_MEMORY_LIMIT).pipe(Metric.update(limit)),
-        ...Record.collect({ [SYSTEM_MEMORY_STATE_VALUE_USED]: used, [SYSTEM_MEMORY_STATE_VALUE_AVAILABLE]: limit - used }, (state, bytes) => [
-            Metric.gauge(METRIC_SYSTEM_MEMORY_USAGE, { attributes: { [ATTR_SYSTEM_MEMORY_STATE]: state } }).pipe(Metric.update(bytes)),
-            Metric.gauge(METRIC_SYSTEM_MEMORY_UTILIZATION, { attributes: { [ATTR_SYSTEM_MEMORY_STATE]: state } }).pipe(Metric.update(bytes / limit)),
-        ]).flat(),
-        ...Option.toArray(memory).flatMap((statistics) => [counted(METRIC_SYSTEM_PAGING_FAULTS, {}, statistics.faults).update, ...Record.collect(PAGING, (field, attributes) => counted(METRIC_SYSTEM_PAGING_OPERATIONS, attributes, statistics[field]).update)]),
-        ...interfaces.flatMap(({ name, traffic }) =>
-            Record.collect(traffic, (direction, counters) => Record.collect({ ...counters, bytes: ByteSize.toUnit(counters.bytes, 'B') }, (field, total) => counted(TRAFFIC[field], { [ATTR_NETWORK_INTERFACE_NAME]: name, [ATTR_NETWORK_IO_DIRECTION]: DIRECTIONS[direction] }, total).update)).flat(),
-        ),
-        ...Record.collect(FAULTS, (field, type) => counted(METRIC_PROCESS_PAGING_FAULTS, { [ATTR_SYSTEM_PAGING_FAULT_TYPE]: type }, usage[field]).update),
-        ...Record.collect(SWITCHES, (field, type) => counted(METRIC_PROCESS_CONTEXT_SWITCHES, { [ATTR_PROCESS_CONTEXT_SWITCH_TYPE]: type }, usage[field]).update),
-        ...Option.toArray(task).flatMap(({ threads, virtual, footprint, descriptors, disk }) => [
-            Metric.gauge(METRIC_PROCESS_THREAD_COUNT).pipe(Metric.update(threads)),
-            Metric.gauge(METRIC_PROCESS_MEMORY_VIRTUAL).pipe(Metric.update(ByteSize.toUnit(virtual, 'B'))),
-            Metric.gauge('process.memory.footprint').pipe(Metric.update(ByteSize.toUnit(footprint, 'B'))),
-            Metric.gauge(METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT).pipe(Metric.update(descriptors)),
-            ...Record.collect(disk, (direction, bytes) => counted(METRIC_PROCESS_DISK_IO, { [ATTR_DISK_IO_DIRECTION]: DISK_DIRECTIONS[direction] }, ByteSize.toUnit(bytes, 'B')).update),
-        ]),
-    ];
-};
 const metricReader = Effect.gen(function* () {
     const { protocol, timing } = yield* metricReading;
     const { OTLPMetricExporter } = yield* metricExporters[protocol];
@@ -337,74 +113,6 @@ const layerUncaughtExceptionMonitor = Effect.gen(function* () {
 const layerErrorReported = Effect.addFinalizer((exit) =>
     Exit.isFailure(exit) && !interrupted(exit) ? Effect.logError(exit.cause).pipe(Effect.andThen(Effect.sync(() => Option.map(Option.liftPredicate(Cause.squash(exit.cause), Predicate.isObject), (error) => Object.assign(error, { [Runtime.errorReported]: false }))))) : Effect.void,
 ).pipe(Layer.effectDiscard);
-const layerRuntimeMetrics = Effect.gen(function* () {
-    const interval = yield* Config.Int('OTEL_METRIC_EXPORT_INTERVAL').pipe(Config.withDefault(60_000));
-    const [reading, delay] = yield* Effect.all([
-        Effect.map(Effect.all([Effect.serviceOption(SystemSamples), FileSystem.FileSystem]), ([samples, files]) => sampling(samples, files)),
-        Effect.sync(monitorEventLoopDelay).pipe(
-            Effect.tap((histogram) => Effect.sync(() => histogram.enable())),
-            Effect.acquireDisposable,
-        ),
-    ]);
-    const [loop, resources, counted] = [MutableRef.make<EventLoopUtilization>({ idle: 0, active: 0, utilization: 0 }), MutableRef.make<ReadonlySet<string>>(new Set()), counter(new Map())];
-    const sample = Effect.gen(function* () {
-        const host = yield* reading;
-        const now = performance.eventLoopUtilization();
-        const elapsed = performance.eventLoopUtilization(now, MutableRef.getAndSet(loop, now));
-        const active = Record.map(
-            Array.groupBy(process.getActiveResourcesInfo(), (type) => type),
-            (types) => types.length,
-        );
-        const updates = [
-            ...Record.collect(DELAYS, (name, read) => Metric.gauge(name).pipe(Metric.update(Duration.millis(read(delay) / 1e6).pipe(Duration.toSeconds)))),
-            Metric.gauge(METRIC_NODEJS_EVENTLOOP_UTILIZATION).pipe(Metric.update(elapsed.utilization)),
-            Metric.counter(METRIC_NODEJS_EVENTLOOP_TIME, { attributes: { [ATTR_NODEJS_EVENTLOOP_STATE]: NODEJS_EVENTLOOP_STATE_VALUE_IDLE }, incremental: true }).pipe(Metric.update(Duration.millis(elapsed.idle).pipe(Duration.toSeconds))),
-            Metric.counter(METRIC_NODEJS_EVENTLOOP_TIME, { attributes: { [ATTR_NODEJS_EVENTLOOP_STATE]: NODEJS_EVENTLOOP_STATE_VALUE_ACTIVE }, incremental: true }).pipe(Metric.update(Duration.millis(elapsed.active).pipe(Duration.toSeconds))),
-            ...Array.cartesianWith(getHeapSpaceStatistics(), Record.toEntries(HEAP_SPACES), (space, [name, field]) => Metric.gauge(name, { attributes: { [ATTR_V8JS_HEAP_SPACE_NAME]: space.space_name } }).pipe(Metric.update(space[field]))),
-            ...MutableRef.updateAndGet(resources, (seen) => seen.union(new Set(Record.keys(active))))
-                .values()
-                .map((type) => Metric.gauge(METRIC_V8JS_RESOURCE_ACTIVE, { attributes: { [ATTR_V8JS_RESOURCE_TYPE]: type } }).pipe(Metric.update(active[type] ?? 0))),
-            Metric.gauge(METRIC_PROCESS_MEMORY_USAGE).pipe(Metric.update(process.memoryUsage.rss())),
-            ...hostMetrics(counted, Duration.millis(elapsed.idle + elapsed.active).pipe(Duration.toSeconds), host),
-        ];
-        delay.reset();
-        return yield* Effect.all(updates, { discard: true });
-    });
-    const [collected, queued, ran] = [Metric.histogram(METRIC_V8JS_GC_DURATION, { boundaries: DURATIONS }), Metric.histogram('nodejs.threadpool.work.queue.duration', { boundaries: DURATIONS }), Metric.histogram('nodejs.threadpool.work.run.duration', { boundaries: DURATIONS })];
-    yield* Effect.sleep(interval).pipe(
-        Effect.andThen(sample),
-        Effect.catch((error) => Effect.logWarning('runtime metrics sample failed', error)),
-        Effect.forever,
-        Effect.forkScoped,
-    );
-    yield* collections.pipe(
-        Stream.runForEach((entry) =>
-            Schema.decodeUnknownOption(GcEntry)(entry.toJSON()).pipe(
-                Option.flatMap(({ detail }) => Option.fromUndefinedOr(GC_TYPES.get(detail.kind))),
-                Option.match({ onNone: () => Effect.void, onSome: (type) => collected.pipe(Metric.withAttributes({ [ATTR_V8JS_GC_TYPE]: type }), Metric.update(Duration.millis(entry.duration).pipe(Duration.toSeconds))) }),
-            ),
-        ),
-        Effect.forkScoped,
-    );
-    yield* works.pipe(
-        Stream.runForEach(([name, message]) =>
-            Option.all({ type: Option.fromUndefinedOr(THREADPOOL.channels.get(name)), work: Schema.decodeUnknownOption(Work)(message) }).pipe(
-                Option.match({
-                    onNone: () => Effect.void,
-                    onSome: ({ type, work }) =>
-                        Effect.all(
-                            [
-                                queued.pipe(Metric.withAttributes({ [THREADPOOL.attribute]: type }), Metric.update(Duration.millis(work.started - work.enqueued).pipe(Duration.toSeconds))),
-                                ran.pipe(Metric.withAttributes({ [THREADPOOL.attribute]: type }), Metric.update(Duration.millis(work.ended - work.started).pipe(Duration.toSeconds))),
-                            ],
-                            { discard: true },
-                        ),
-                }),
-            ),
-        ),
-        Effect.forkScoped,
-    );
-}).pipe(Layer.effectDiscard);
 const layerNode = ({ resource, level, filter, file }: { readonly resource: Parameters<typeof layerNodeSdk>[0]; readonly level: LogLevel.LogLevel; readonly filter: Parameters<typeof Logging.filter>[1]; readonly file?: readonly [path: string, rotation: RotatingFile] }) => {
     const record = Logging.record({ ...resource, attributes: { [ATTR_PROCESS_PID]: process.pid } });
     const json = Logger.map(record, Formatter.formatJson);
@@ -436,7 +144,7 @@ const layerNode = ({ resource, level, filter, file }: { readonly resource: Param
         }),
         (before) => Effect.sync(() => Object.assign(process.report, before)),
     );
-    return Layer.mergeAll(layerUncaughtExceptionMonitor, layerErrorReported, layerRuntimeMetrics, Layer.effectDiscard(reporting)).pipe(
+    return Layer.mergeAll(layerUncaughtExceptionMonitor, layerErrorReported, runtimeMetrics(), Layer.effectDiscard(reporting)).pipe(
         Layer.provideMerge(system),
         Layer.provideMerge(Logging.filter(level, filter, { enforceFloor: true })),
         Layer.provideMerge(layerNodeSdk(resource)),
