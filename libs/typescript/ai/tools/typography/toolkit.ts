@@ -33,20 +33,20 @@ const SHAPING = ['item', 'features', 'language', 'script', 'direction', 'vertica
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const FONT = Schema.String.annotate({ description: 'Application font, PostScript, or full name, family name selects its Regular or first face' });
+const FONT = Schema.String.annotate({ description: 'Font, PostScript, or full name, or family name for its Regular or first face' });
 const TARGET = Schema.String.annotate({ description: 'Text or text container specifier' });
 const Typesetting = Schema.Struct({ target: TARGET.annotate({ description: 'Text or text container specifier, / for text defaults' }), settings: Schema.OptionFromOptionalKey(TextStyle.Partial.check(Schema.isMinProperties(1))) });
 const Specimen = Schema.Struct({ face: Face, shaped: Schema.OptionFromOptionalKey(Schema.Union([ShapedText, Line])), choices: Schema.Array(Face.fields.layout.Choice) });
 const Font = Schema.Struct({ facts: Schema.JsonObject, specimen: Schema.OptionFromOptionalKey(Specimen) });
 const Tools = Toolkit.make(
     Tool.make('font', {
-        description: 'Returns application font with its face, and shapes text in it at em positions, set as a line to width when given, its runs cut at bidi levels and placed in visual order',
+        description: 'Returns facts and face of an application font, and text shaped in it at em positions, one line in visual order with width',
         parameters: Face.Instance.pipe(
             Schema.fieldsAssign({
-                text: Schema.OptionFromOptionalKey(ShapedText.Run.fields.text.annotate({ description: 'Text to shape and check glyphs, levels setting each direction in a line, no geometry when absent' })),
+                text: Schema.OptionFromOptionalKey(ShapedText.Run.fields.text.annotate({ description: 'Text shaped, face alone when absent' })),
                 ...Struct.pick(ShapedText.Run.fields, SHAPING),
                 name: FONT,
-                width: Schema.OptionFromOptionalKey(Schema.Finite.annotate({ description: 'Line width in em to justify text to, natural width when absent' })),
+                width: Schema.OptionFromOptionalKey(Schema.Finite.annotate({ description: 'Line width in em to justify text to' })),
                 settings: TextStyle.Partial.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
             }),
         ),
@@ -55,34 +55,33 @@ const Tools = Toolkit.make(
         dependencies: [Handle],
     }).annotate(Tool.Readonly, true),
     Tool.make('kerning', {
-        description:
-            "Fits kerning and baseline shift between letters from glyph outlines across text, story or frame widened to whole words: Latin pairs the face leaves unkerned tighten where their outlines leave more room than the face's own spacing of each side, calibrated from its standards, stated pairs, and unkerned pairs, never loosening, and pairs the face kerns keep its value; Perso-Arabic joins nest by joining-group rows; a pair across bidi levels kerns the visual neighbours facing the gap its insertion point opens, and stays unkerned where that point opens none between them; writes manual kerning where it departs from metrics kerning, in one undo step, reporting each face's calibration",
+        description: 'Fits manual kerning and baseline shift from glyph outlines across text widened to whole words, in one undo step: tightens Latin pairs the face leaves unkerned, and nests Perso-Arabic joins',
         parameters: Schema.Struct({
             target: TARGET,
             rules: Kerning.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(Kerning.make({})))),
-            mode: Schema.OptionFromOptionalKey(Schema.Literals(Record.keys(MODES)).annotate({ description: 'kern keeps manual kerning. replace restores metrics kerning across the words, then kerns. restore writes metrics kerning alone. Absent, a whole story kerns and text inside one replaces' })),
+            mode: Schema.OptionFromOptionalKey(Schema.Literals(Record.keys(MODES)).annotate({ description: 'kern keeps manual kerning, replace first restores metrics kerning, restore does that alone; absent, whole stories kern and text inside one replaces' })),
         }),
         success: Report.schema,
         failure: Schema.ErrorInstance(),
         dependencies: [Handle],
     }),
     Tool.make('typeset', {
-        description: 'Reads settings of text, story, frame or text defaults, or writes given settings in one undo step, turning off stylistic sets rival to one turned on and refusing kashida for runs holding Perso-Arabic letters or no letter in a face with no tatweel advance and no jalt',
+        description: 'Reads text settings, or writes given ones in one undo step, turning off stylistic sets rival to one turned on and refusing kashida a face cannot draw',
         parameters: Typesetting,
         success: TextStyle,
         failure: Schema.ErrorInstance(),
         dependencies: [Handle],
     }),
     Tool.make('quran', {
-        description: 'Returns the text of the ayahs of a surah or division from CSV files or a mushaf, its basmalah a line before ayah 1, each ayah closed by a number mark the named application font draws and each line by separator',
+        description: 'Returns ayahs of a surah or division from CSV files or a mushaf, basmalah on a line before ayah 1, each closed by a number mark the face draws',
         parameters: Schema.Struct({ source: Quran.Source, selection: Quran.Selection, face: FONT, numberingSystem: TextStyle.fields.numberingSystem, separator: Schema.String.annotate({ description: 'Text after each line' }) }),
         success: Report.schema,
         failure: Schema.ErrorInstance(),
         dependencies: [Handle],
     }).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Tool.OpenWorld, false))),
     Tool.make('symbols', {
-        description: 'Lists the symbols of a TSV file that the named application font draws, one line per set',
-        parameters: Schema.Struct({ file: Schema.String.check(Schema.isStartingWith('/')).annotate({ description: 'Symbol TSV path, one column of hexadecimal code points per set' }), face: FONT }),
+        description: 'Lists symbols of a TSV file the face draws, one line per set',
+        parameters: Schema.Struct({ file: Schema.String.check(Schema.isStartingWith('/')).annotate({ description: 'TSV with one column of hexadecimal code points per set' }), face: FONT }),
         success: Report.schema,
         failure: Schema.ErrorInstance(),
         dependencies: [Handle],
@@ -177,7 +176,7 @@ const TypographyTools = {
                             const broken = elongating ? faces.filter(({ face, group }) => !drawsKashida(face, group.map(Struct.get('text')).join(''))) : [];
                             yield* Array.match(broken, {
                                 onEmpty: () => Effect.void,
-                                onNonEmpty: (fonts) => new Cause.IllegalArgumentError(`Kashida breaks the joins of ${Report.format.list(fonts.map(Struct.get('font')), 'conjunction')}, as they draw no tatweel with a positive advance and hold no jalt, so set kashida to None or apply a face that has either`),
+                                onNonEmpty: (fonts) => new Cause.IllegalArgumentError(`kashida: no tatweel advance or jalt in ${Report.format.list(fonts.map(Struct.get('font')), 'disjunction')}, set None or apply a face with either`),
                             });
                             return yield* host.typeset({ target, settings: Option.map(settings, Struct.evolve({ features: (features = {}) => faces.reduce((exclusive, { face }) => face.layout.exclusive(exclusive), features) })) });
                         }, Effect.scoped),

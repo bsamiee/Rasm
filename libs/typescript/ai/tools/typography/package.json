@@ -2,7 +2,7 @@
     "name": "@rasm/typography-tools",
     "version": "0.1.0",
     "private": true,
-    "description": "Five MCP tools typesetting the text and fonts a host application states through its typesetter, font, kerning, typeset, quran, and symbols, over @rasm/typography faces, kerning, text styles, character sets, and Quran text",
+    "description": "MCP tools setting text of a host application in its fonts",
     "license": "MIT",
     "repository": {
         "type": "git",
