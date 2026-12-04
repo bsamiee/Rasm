@@ -4,14 +4,24 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
 #include "CAutomation.h"
 #include "cf.hpp"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+namespace {
+
+using WindowHandler = void (^)(CAWindowEvent event);
+
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -24,8 +34,6 @@ static_assert(sizeof(CAWSUnresponsive) == 16U);
 // --- [MODELS] --------------------------------------------------------------------------
 
 namespace {
-
-using WindowHandler = void (^)(CAWindowEvent event);
 
 struct UnresponsivePayloadPrefix {
     std::uint16_t minor_version;
@@ -70,8 +78,8 @@ struct NotificationLayout {
 
 class WindowObserverState {
 public:
-    WindowObserverState(int connection, ca::CfRef<CFMachPortRef> mach_port, ca::CfRef<CFRunLoopSourceRef> source, WindowHandler handler) noexcept
-        : mach_port_{std::move(mach_port)}, source_{std::move(source)}, handler_{[handler copy]}, connection_{connection} {}
+    WindowObserverState(int connection, WindowHandler handler) noexcept
+        : handler_{[handler copy]}, connection_{connection} {}
 
     WindowObserverState(const WindowObserverState&) = delete("window observer owns SkyLight connection and run loop source");
     WindowObserverState(WindowObserverState&&) = delete("window observer owns SkyLight connection and run loop source");
@@ -80,76 +88,85 @@ public:
 
     ~WindowObserverState() { close_resources(); }
 
-    auto source() const noexcept -> CFRunLoopSourceRef _Nullable { return source_.get(); }
+    static auto open(NSArray<NSNumber*>* notifications, WindowHandler handler) noexcept -> std::expected<std::shared_ptr<WindowObserverState>, CGError> {
+        int connection = 0;
+        const CGError opened = SLSNewConnection(0, &connection);
+        if (opened != kCGErrorSuccess) {
+            return std::unexpected{opened};
+        }
+        auto state = std::make_shared<WindowObserverState>(connection, handler);
+        mach_port_t port = MACH_PORT_NULL;
+        const CGError port_error = SLSGetEventPort(connection, &port);
+        if (port_error != kCGErrorSuccess) {
+            return std::unexpected{port_error};
+        }
+        const CFMachPortCallBack drain = [](CFMachPortRef, void*, CFIndex, void* info) noexcept {
+            if (const auto active = static_cast<const WindowObserverState*>(info)->active_connection()) {
+                while (const ca::CfRef<CGEventRef> next{SLEventCreateNextEvent(*active)}) {
+                }
+            }
+        };
+        CFMachPortContext context{.version = 0, .info = state.get(), .retain = nullptr, .release = nullptr, .copyDescription = nullptr};
+        state->mach_port_.reset(CFMachPortCreateWithPort(kCFAllocatorDefault, port, drain, &context, nullptr));
+        state->source_.reset(state->mach_port_ ? CFMachPortCreateRunLoopSource(kCFAllocatorDefault, state->mach_port_.get(), 0) : nullptr);
+        if (!state->source_) {
+            return std::unexpected{kCGErrorFailure};
+        }
+        const auto callback = [](std::uint32_t notification, void* _Nullable data, std::size_t length, void* _Nullable context_state) noexcept {
+            @autoreleasepool {
+                static_cast<const WindowObserverState*>(context_state)->deliver(notification, ca::bytes_of(data, length));
+            }
+        };
+        for (NSNumber* number in notifications) {
+            const CGError refused = SLSRegisterConnectionNotifyProc(connection, callback, number.unsignedIntValue, state.get());
+            if (refused != kCGErrorSuccess) {
+                return std::unexpected{refused};
+            }
+        }
+        return state;
+    }
+
+    auto source() const noexcept -> CFRunLoopSourceRef { return source_.get(); }
 
     __attribute__((locks_excluded(mutex_))) auto active_connection() const noexcept -> std::optional<int> {
         const std::scoped_lock lock{mutex_};
-        if (invalidated_ || connection_ == 0) {
+        if (handler_ == nil || connection_ == 0) {
             return std::nullopt;
         }
         return connection_;
     }
 
-    __attribute__((locks_excluded(mutex_))) auto deliver(std::uint32_t raw_type, const void* _Nullable data, std::size_t length) const noexcept -> void {
-        WindowHandler _Nullable active = nil;
-        {
-            const std::scoped_lock lock{mutex_};
-            if (!invalidated_) {
-                active = handler_;
-            }
-        }
+    __attribute__((locks_excluded(mutex_))) auto current_handler() const noexcept -> WindowHandler _Nullable {
+        const std::scoped_lock lock{mutex_};
+        return handler_;
+    }
+
+    auto deliver(std::uint32_t raw_type, std::span<const std::byte> bytes) const noexcept -> void {
+        const WindowHandler _Nullable active = current_handler();
         if (active == nil) {
             return;
         }
         const auto type = static_cast<SLSWindowNotification>(raw_type);
         const NotificationLayout layout = NotificationLayout::for_type(type);
-        const auto bytes = ca::bytes_of(data, length);
-        const auto window = layout.window_offset ? ca::read_pod<CGWindowID>(bytes, *layout.window_offset) : std::nullopt;
-        const auto owner = layout.pid_offset ? ca::read_pod<pid_t>(bytes, *layout.pid_offset) : std::nullopt;
-        const auto space = layout.space_offset ? ca::read_pod<std::uint64_t>(bytes, *layout.space_offset) : std::nullopt;
-        CAWindowEventFields fields = 0U;
-        if (window) {
-            fields |= kCAWindowEventHasWindow;
-        }
-        if (owner) {
-            fields |= kCAWindowEventHasOwner;
-        }
-        if (space) {
-            fields |= kCAWindowEventHasSpace;
-        }
+        const auto window = layout.window_offset.and_then([bytes](std::size_t offset) noexcept { return ca::read_pod<CGWindowID>(bytes, offset); });
+        const auto owner = layout.pid_offset.and_then([bytes](std::size_t offset) noexcept { return ca::read_pod<pid_t>(bytes, offset); });
+        const auto space = layout.space_offset.and_then([bytes](std::size_t offset) noexcept { return ca::read_pod<std::uint64_t>(bytes, offset); });
         active(CAWindowEvent{
             .space = space.value_or(0U),
             .type = type,
             .window = window.value_or(kCGNullWindowID),
             .owner = owner.value_or(0),
-            .fields = fields,
+            .fields = (window ? CAWindowEventFieldsHasWindow : 0U) | (owner ? CAWindowEventFieldsHasOwner : 0U) | (space ? CAWindowEventFieldsHasSpace : 0U),
         });
     }
 
-    __attribute__((locks_excluded(mutex_))) auto is_invalidated() const noexcept -> bool {
+    __attribute__((locks_excluded(mutex_))) auto take_handler() noexcept -> WindowHandler _Nullable {
         const std::scoped_lock lock{mutex_};
-        return invalidated_;
+        return std::exchange(handler_, nil);
     }
 
-    __attribute__((locks_excluded(mutex_))) auto begin_invalidate() noexcept -> bool {
-        WindowHandler _Nullable released = nil;
-        bool was_active = false;
-        {
-            const std::scoped_lock lock{mutex_};
-            if (!invalidated_) {
-                invalidated_ = true;
-                was_active = true;
-                released = std::exchange(handler_, nil);
-            }
-        }
-        const auto _ = released;
-        return was_active;
-    }
-
-    __attribute__((locks_excluded(mutex_))) auto teardown_on_main() noexcept -> void {
-        if (source_) {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source_.get(), kCFRunLoopCommonModes);
-        }
+    auto teardown_on_main() noexcept -> void {
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), source_.get(), kCFRunLoopCommonModes);
         close_resources();
     }
 
@@ -163,7 +180,7 @@ private:
             return std::exchange(connection_, 0);
         }();
         if (cid != 0) {
-            const CGError _ = SLSReleaseConnection(cid);
+            SLSReleaseConnection(cid);
         }
     }
 
@@ -172,7 +189,6 @@ private:
     mutable std::mutex mutex_;
     WindowHandler _Nullable handler_ __attribute__((guarded_by(mutex_)));
     int connection_ __attribute__((guarded_by(mutex_)));
-    bool invalidated_ __attribute__((guarded_by(mutex_))) = false;
 };
 
 }
@@ -188,66 +204,17 @@ private:
     if (self == nil) {
         return nil;
     }
-    int connection = 0;
-    const CGError opened = SLSNewConnection(0, &connection);
-    if (opened != kCGErrorSuccess) {
-        _status = opened;
+    const auto opened = WindowObserverState::open(notifications, handler);
+    if (!opened) {
+        _status = opened.error();
         return self;
     }
-    mach_port_t port = MACH_PORT_NULL;
-    const CGError port_error = SLSGetEventPort(connection, &port);
-    if (port_error != kCGErrorSuccess) {
-        const CGError _ = SLSReleaseConnection(connection);
-        _status = port_error;
-        return self;
-    }
-    CFMachPortContext port_context{
-        .version = 0,
-        .info = reinterpret_cast<void*>(static_cast<std::intptr_t>(connection)),
-        .retain = nullptr,
-        .release = nullptr,
-        .copyDescription = nullptr,
-    };
-    const CFMachPortCallBack drain = [](CFMachPortRef, void*, CFIndex, void* info) noexcept {
-        const int cid = static_cast<int>(reinterpret_cast<std::intptr_t>(info));
-        while (const ca::CfRef<CGEventRef> next{SLEventCreateNextEvent(cid)}) {
-        }
-    };
-    ca::CfRef<CFMachPortRef> mach_port{CFMachPortCreateWithPort(kCFAllocatorDefault, port, drain, &port_context, nullptr)};
-    ca::CfRef<CFRunLoopSourceRef> source{mach_port ? CFMachPortCreateRunLoopSource(kCFAllocatorDefault, mach_port.get(), 0) : nullptr};
-    if (!mach_port || !source) {
-        const CGError _ = SLSReleaseConnection(connection);
-        _status = kCGErrorFailure;
-        return self;
-    }
-    auto state = std::make_shared<WindowObserverState>(connection, std::move(mach_port), std::move(source), handler);
-    const auto callback = [](std::uint32_t notification, void* _Nullable data, std::size_t length, void* _Nullable context) noexcept {
-        if (context == nullptr) {
-            return;
-        }
-        @autoreleasepool {
-            static_cast<const WindowObserverState*>(context)->deliver(notification, data, length);
-        }
-    };
-    CGError reg_error = kCGErrorSuccess;
-    for (NSNumber* number in notifications) {
-        reg_error = SLSRegisterConnectionNotifyProc(connection, callback, number.unsignedIntValue, state.get());
-        if (reg_error != kCGErrorSuccess) {
-            break;
-        }
-    }
-    if (reg_error != kCGErrorSuccess) {
-        const bool _ = state->begin_invalidate();
-        _status = reg_error;
-        return self;
-    }
-    _state = std::move(state);
+    _state = *opened;
     _status = kCGErrorSuccess;
-    auto* const rl_source = _state->source();
-    const std::shared_ptr<WindowObserverState> keep = _state;
+    const std::shared_ptr<WindowObserverState> state = _state;
     ca::run_on_main_async(^{
-        if (!keep->is_invalidated() && rl_source != nullptr) {
-            CFRunLoopAddSource(CFRunLoopGetMain(), rl_source, kCFRunLoopCommonModes);
+        if (state->current_handler() != nil) {
+            CFRunLoopAddSource(CFRunLoopGetMain(), state->source(), kCFRunLoopCommonModes);
         }
     });
     return self;
@@ -273,7 +240,7 @@ private:
 
 - (void)invalidate {
     const std::shared_ptr<WindowObserverState> state = self.state;
-    if (!state || !state->begin_invalidate()) {
+    if (!state || state->take_handler() == nil) {
         return;
     }
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -307,38 +274,33 @@ auto pid_for_psn(int main_conn, const ProcessSerialNumber& serial) noexcept -> C
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" CAWSFocusedProcesses ca_ws_focused_processes(void) noexcept {
-    CAWSFocusedProcesses result{
-        .frontSerial = {0U, 0U},
-        .keySerial = {0U, 0U},
-        .frontError = kCGErrorSuccess,
-        .keyError = kCGErrorSuccess,
-        .frontPID = 0,
-        .keyPID = 0,
-        .flags = 0U,
-    };
     const int main_conn = SLSMainConnectionID();
-    result.frontError = SLPSGetFrontProcess(&result.frontSerial);
-    if (result.frontError == kCGErrorSuccess) {
-        result.flags |= kCAWSFocusHasFrontSerial;
-        if (const CAWSPIDResult resolved = pid_for_psn(main_conn, result.frontSerial); resolved.error == kCGErrorSuccess) {
-            result.frontPID = resolved.pid;
-            result.flags |= kCAWSFocusHasFrontPID;
-        }
-    }
+    const auto resolve = [main_conn](CGError error, const ProcessSerialNumber& serial) noexcept {
+        return error == kCGErrorSuccess ? pid_for_psn(main_conn, serial) : CAWSPIDResult{.error = error, .pid = 0};
+    };
+    ProcessSerialNumber front{};
+    const CGError front_error = SLPSGetFrontProcess(&front);
+    const CAWSPIDResult front_pid = resolve(front_error, front);
+    ProcessSerialNumber key{};
     std::uint8_t flag = 0U;
-    result.keyError = SLPSGetKeyFocusProcess(&result.keySerial, &flag);
-    if (result.keyError == kCGErrorSuccess) {
-        result.flags |= kCAWSFocusHasKeySerial;
-        if (const CAWSPIDResult resolved = pid_for_psn(main_conn, result.keySerial); resolved.error == kCGErrorSuccess) {
-            result.keyPID = resolved.pid;
-            result.flags |= kCAWSFocusHasKeyPID;
-        }
-    }
-    return result;
+    const CGError key_error = SLPSGetKeyFocusProcess(&key, &flag);
+    const CAWSPIDResult key_pid = resolve(key_error, key);
+    return CAWSFocusedProcesses{
+        .front_serial = front,
+        .key_serial = key,
+        .front_error = front_error,
+        .key_error = key_error,
+        .front_pid = front_pid.error == kCGErrorSuccess ? front_pid.pid : 0,
+        .key_pid = key_pid.error == kCGErrorSuccess ? key_pid.pid : 0,
+        .flags = (front_error == kCGErrorSuccess ? CAWSFocusFlagsHasFrontSerial : 0U)
+                 | (key_error == kCGErrorSuccess ? CAWSFocusFlagsHasKeySerial : 0U)
+                 | (front_pid.error == kCGErrorSuccess ? CAWSFocusFlagsHasFrontPID : 0U)
+                 | (key_pid.error == kCGErrorSuccess ? CAWSFocusFlagsHasKeyPID : 0U),
+    };
 }
 
 extern "C" CAWSTarget ca_ws_target(pid_t pid, bool resolve_version) noexcept {
-    CAWSTarget result{.serial = {0U, 0U}, .error = kCGErrorSuccess, .pid = pid, .version = 0U, .found = 0U};
+    CAWSTarget result{.serial = {}, .error = kCGErrorSuccess, .pid = pid, .version = 0U, .found = 0U};
     if (!SLPSFindProcessByPID(pid, &result.serial)) {
         return result;
     }
@@ -364,11 +326,11 @@ extern "C" CAWSWindowHit ca_ws_find_window(CGPoint screen) noexcept {
     int owner_conn = 0;
     const CGError error = SLSFindWindowAndOwner(SLSMainConnectionID(), 0, 1, 0, &point, &local, &window, &owner_conn);
     if (error != kCGErrorSuccess) {
-        return CAWSWindowHit{.local = local, .error = error, .window = window, .ownerPID = 0, .reserved = 0U};
+        return CAWSWindowHit{.local = local, .error = error, .window = window, .owner_pid = 0, .reserved = 0U};
     }
     pid_t owner_pid = 0;
     const CGError pid_error = SLSConnectionGetPID(owner_conn, &owner_pid);
-    return CAWSWindowHit{.local = local, .error = pid_error, .window = window, .ownerPID = owner_pid, .reserved = 0U};
+    return CAWSWindowHit{.local = local, .error = pid_error, .window = window, .owner_pid = owner_pid, .reserved = 0U};
 }
 
 extern "C" CGError ca_ws_post_event_to_psn(CGEventRef event, ProcessSerialNumber serial) noexcept { return SLPSPostEventRecordTo(&serial, SLEventRecordPointer(event)); }
@@ -412,24 +374,15 @@ extern "C" CGImageRef _Nullable ca_ws_capture_window(CGWindowID window) noexcept
 extern "C" void ca_ws_query_window_spaces(NSArray<NSNumber*>* windows, void(CF_NOESCAPE ^ visitor)(CGWindowID window, CGWindowID parent, bool ordered_in, NSArray<NSNumber*>* spaces)) noexcept {
     @autoreleasepool {
         const ca::CfRef<SLSWindowQueryRef> query{SLSWindowQueryWindows(SLSMainConnectionID(), (__bridge CFArrayRef)windows, kSLSWindowQuerySpaces)};
-        if (!query) {
-            return;
-        }
-        const ca::CfRef<SLSWindowIteratorRef> iterator{SLSWindowQueryResultCopyWindows(query.get())};
-        if (!iterator) {
-            return;
-        }
-        while (SLSWindowIteratorAdvance(iterator.get())) {
-            const CGWindowID window = SLSWindowIteratorGetWindowID(iterator.get());
-            const CGWindowID parent = SLSWindowIteratorGetParentID(iterator.get());
-            const bool ordered_in = (SLSWindowIteratorGetSpaceAttributes(iterator.get()) & kSLSSpaceOrderedIn) != 0U;
+        const ca::CfRef<SLSWindowIteratorRef> iterator{query ? SLSWindowQueryResultCopyWindows(query.get()) : nullptr};
+        while (iterator && SLSWindowIteratorAdvance(iterator.get())) {
             NSMutableArray<NSNumber*>* const spaces = [[NSMutableArray alloc] init];
-            if (const ca::CfRef<SLSSpaceIteratorRef> space_it{SLSWindowIteratorCopySpaces(iterator.get())}) {
-                while (SLSSpaceIteratorAdvance(space_it.get())) {
-                    [spaces addObject:@(SLSSpaceIteratorGetSpaceID(space_it.get()))];
-                }
+            const ca::CfRef<SLSSpaceIteratorRef> space_iterator{SLSWindowIteratorCopySpaces(iterator.get())};
+            while (space_iterator && SLSSpaceIteratorAdvance(space_iterator.get())) {
+                [spaces addObject:@(SLSSpaceIteratorGetSpaceID(space_iterator.get()))];
             }
-            visitor(window, parent, ordered_in, spaces);
+            visitor(
+                SLSWindowIteratorGetWindowID(iterator.get()), SLSWindowIteratorGetParentID(iterator.get()), (SLSWindowIteratorGetSpaceAttributes(iterator.get()) & kSLSSpaceOrderedIn) != 0U, spaces);
         }
     }
 }

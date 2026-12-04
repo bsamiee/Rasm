@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <type_traits>
 
@@ -51,6 +52,13 @@ inline auto bytes_of(const void* _Nullable first, std::size_t count) noexcept ->
 #pragma clang unsafe_buffer_usage begin
     return std::span<const std::byte>{static_cast<const std::byte*>(first), count};
 #pragma clang unsafe_buffer_usage end
+}
+
+inline auto bytes_of(CFDataRef data) noexcept -> std::span<const std::byte> { return bytes_of(CFDataGetBytePtr(data), static_cast<std::size_t>(CFDataGetLength(data))); }
+
+template <typename Element = CFTypeRef>
+auto elements(CFArrayRef array) noexcept {
+    return std::views::iota(CFIndex{0}, CFArrayGetCount(array)) | std::views::transform([array](CFIndex index) noexcept { return static_cast<Element>(CFArrayGetValueAtIndex(array, index)); });
 }
 
 template <typename Value>

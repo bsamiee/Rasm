@@ -70,12 +70,12 @@ typedef struct CAAXDecodedValue {
 } CAAXDecodedValue CF_SWIFT_NAME(AXDecodedValue);
 
 typedef CF_OPTIONS(uint32_t, CAAXElementMetaFlags) {
-    kCAAXMetaHasWindow CF_SWIFT_NAME(hasWindow) = 1U << 0,
-    kCAAXMetaHasRowCount CF_SWIFT_NAME(hasRowCount) = 1U << 1,
+    CAAXElementMetaFlagsHasWindow CF_SWIFT_NAME(hasWindow) = 1U << 0U,
+    CAAXElementMetaFlagsHasRowCount CF_SWIFT_NAME(hasRowCount) = 1U << 1U,
 } CF_SWIFT_NAME(AXElementMetaFlags);
 
 typedef struct CAAXElementMeta {
-    int64_t rowCount;
+    int64_t row_count CF_SWIFT_NAME(rowCount);
     CGWindowID window;
     AXError error;
     int32_t settable;
@@ -85,15 +85,15 @@ typedef struct CAAXElementMeta {
 typedef struct CAAXFrameResult {
     CGRect frame;
     AXError error;
-    uint32_t hasFrame;
+    uint32_t has_frame CF_SWIFT_NAME(hasFrame);
 } CAAXFrameResult CF_SWIFT_NAME(AXFrameResult);
 
 typedef struct CAKeystroke {
-    uint64_t eventFlags;
-    uint64_t leadEventFlags;
-    uint16_t keyCode;
-    uint16_t leadKeyCode;
-    uint16_t hasLead;
+    uint64_t event_flags CF_SWIFT_NAME(eventFlags);
+    uint64_t lead_event_flags CF_SWIFT_NAME(leadEventFlags);
+    uint16_t key_code CF_SWIFT_NAME(keyCode);
+    uint16_t lead_key_code CF_SWIFT_NAME(leadKeyCode);
+    uint16_t has_lead CF_SWIFT_NAME(hasLead);
     uint16_t found;
 } CAKeystroke CF_SWIFT_NAME(Keystroke);
 
@@ -105,9 +105,9 @@ typedef struct CATypographicBounds {
 } CATypographicBounds CF_SWIFT_NAME(TypographicBounds);
 
 typedef CF_OPTIONS(uint32_t, CAWindowEventFields) {
-    kCAWindowEventHasWindow CF_SWIFT_NAME(hasWindow) = 1U << 0,
-    kCAWindowEventHasOwner CF_SWIFT_NAME(hasOwner) = 1U << 1,
-    kCAWindowEventHasSpace CF_SWIFT_NAME(hasSpace) = 1U << 2,
+    CAWindowEventFieldsHasWindow CF_SWIFT_NAME(hasWindow) = 1U << 0U,
+    CAWindowEventFieldsHasOwner CF_SWIFT_NAME(hasOwner) = 1U << 1U,
+    CAWindowEventFieldsHasSpace CF_SWIFT_NAME(hasSpace) = 1U << 2U,
 } CF_SWIFT_NAME(WindowEventFields);
 
 typedef struct CAWindowEvent {
@@ -119,19 +119,19 @@ typedef struct CAWindowEvent {
 } CAWindowEvent CF_SWIFT_NAME(WindowEvent);
 
 typedef CF_OPTIONS(uint32_t, CAWSFocusFlags) {
-    kCAWSFocusHasFrontSerial CF_SWIFT_NAME(hasFrontSerial) = 1U << 0,
-    kCAWSFocusHasKeySerial CF_SWIFT_NAME(hasKeySerial) = 1U << 1,
-    kCAWSFocusHasFrontPID CF_SWIFT_NAME(hasFrontPID) = 1U << 2,
-    kCAWSFocusHasKeyPID CF_SWIFT_NAME(hasKeyPID) = 1U << 3,
+    CAWSFocusFlagsHasFrontSerial CF_SWIFT_NAME(hasFrontSerial) = 1U << 0U,
+    CAWSFocusFlagsHasKeySerial CF_SWIFT_NAME(hasKeySerial) = 1U << 1U,
+    CAWSFocusFlagsHasFrontPID CF_SWIFT_NAME(hasFrontPID) = 1U << 2U,
+    CAWSFocusFlagsHasKeyPID CF_SWIFT_NAME(hasKeyPID) = 1U << 3U,
 } CF_SWIFT_NAME(WSFocusFlags);
 
 typedef struct CAWSFocusedProcesses {
-    ProcessSerialNumber frontSerial;
-    ProcessSerialNumber keySerial;
-    CGError frontError;
-    CGError keyError;
-    pid_t frontPID;
-    pid_t keyPID;
+    ProcessSerialNumber front_serial CF_SWIFT_NAME(frontSerial);
+    ProcessSerialNumber key_serial CF_SWIFT_NAME(keySerial);
+    CGError front_error CF_SWIFT_NAME(frontError);
+    CGError key_error CF_SWIFT_NAME(keyError);
+    pid_t front_pid CF_SWIFT_NAME(frontPID);
+    pid_t key_pid CF_SWIFT_NAME(keyPID);
     CAWSFocusFlags flags;
 } CAWSFocusedProcesses CF_SWIFT_NAME(WSFocusedProcesses);
 
@@ -152,7 +152,7 @@ typedef struct CAWSWindowHit {
     CGPoint local;
     CGError error;
     CGWindowID window;
-    pid_t ownerPID;
+    pid_t owner_pid CF_SWIFT_NAME(ownerPID);
     uint32_t reserved;
 } CAWSWindowHit CF_SWIFT_NAME(WSWindowHit);
 

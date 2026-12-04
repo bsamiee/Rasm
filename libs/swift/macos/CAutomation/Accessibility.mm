@@ -6,14 +6,41 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <expected>
 #include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
+#include <tuple>
 #include <utility>
 
 #include "CAutomation.h"
 #include "cf.hpp"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+namespace {
+
+using ObserverHandler = void (^)(AXUIElementRef element, NSAccessibilityNotificationName notification, NSDictionary<NSString*, id>* user_info);
+using AttributeVisitor = void (^)(NSAccessibilityAttributeName name, id value);
+using ActionVisitor = void (^)(NSAccessibilityActionName action, NSString* _Nullable description);
+using DescriptionFilter = bool (^)(NSAccessibilityActionName action);
+
+enum class ObserverLifecycle : std::uint8_t {
+    Idle,
+    Started,
+    Invalidated,
+};
+
+enum class RoleFact : std::uint8_t {
+    None,
+    Settable,
+    Rows,
+    Window,
+};
+
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -27,17 +54,9 @@ static_assert(sizeof(CAAXDecodedValue) == 88U);
 static_assert(sizeof(CAAXElementMeta) == 24U);
 static_assert(sizeof(CAAXFrameResult) == 40U);
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 namespace {
-
-using ObserverHandler = void (^)(AXUIElementRef element, NSAccessibilityNotificationName notification, NSDictionary<NSString*, id>* user_info);
-
-enum class ObserverLifecycle : std::uint8_t {
-    Idle,
-    Started,
-    Invalidated,
-};
 
 struct ObserverRegistration {
     std::optional<AXObserverRef> observer;
@@ -45,8 +64,9 @@ struct ObserverRegistration {
 };
 
 struct InvalidationResult {
-    std::optional<AXObserverRef> observer;
-    bool was_started;
+    std::optional<AXObserverRef> attached;
+    ObserverHandler _Nullable handler;
+    CAAXObserver* _Nullable owner;
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -103,30 +123,14 @@ public:
     }
 
     __attribute__((locks_excluded(mutex_))) auto begin_invalidate() noexcept -> InvalidationResult {
-        ObserverHandler _Nullable released = nil;
-        const auto result = [&] __attribute__((locks_excluded(mutex_))) noexcept -> InvalidationResult {
-            const std::scoped_lock lock{mutex_};
-            if (lifecycle_ == ObserverLifecycle::Invalidated) {
-                return InvalidationResult{.observer = std::nullopt, .was_started = false};
-            }
-            const bool started = lifecycle_ == ObserverLifecycle::Started;
-            lifecycle_ = ObserverLifecycle::Invalidated;
-            released = std::exchange(handler_, nil);
-            return InvalidationResult{
-                .observer = observer_ ? std::optional{observer_.get()} : std::nullopt,
-                .was_started = started,
-            };
-        }();
-        const auto _ = released;
-        return result;
-    }
-
-    __attribute__((locks_excluded(mutex_))) auto release_run_loop_retain() noexcept -> void {
-        const CAAXObserver* _Nullable _ = [&] __attribute__((locks_excluded(mutex_))) noexcept -> CAAXObserver* _Nullable {
-            const std::scoped_lock lock{mutex_};
-            return std::exchange(run_loop_retain_, nil);
-        }
-        ();
+        const std::scoped_lock lock{mutex_};
+        const bool started = lifecycle_ == ObserverLifecycle::Started;
+        lifecycle_ = ObserverLifecycle::Invalidated;
+        return InvalidationResult{
+            .attached = started && observer_ ? std::optional{observer_.get()} : std::nullopt,
+            .handler = std::exchange(handler_, nil),
+            .owner = std::exchange(run_loop_retain_, nil),
+        };
     }
 
 private:
@@ -208,15 +212,12 @@ private:
 }
 
 - (void)invalidate {
-    const std::shared_ptr<ObserverState> state = self.state;
-    const InvalidationResult invalidation = state->begin_invalidate();
-    if (!invalidation.was_started || !invalidation.observer) {
+    const InvalidationResult invalidation = self.state->begin_invalidate();
+    if (!invalidation.attached) {
         return;
     }
-    auto* const source = AXObserverGetRunLoopSource(*invalidation.observer);
     dispatch_async(dispatch_get_main_queue(), ^{
-        CFRunLoopRemoveSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
-        state->release_run_loop_retain();
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(*invalidation.attached), kCFRunLoopCommonModes);
     });
 }
 
@@ -270,33 +271,81 @@ auto is_absent_ax_error(CFTypeRef value) noexcept -> bool {
     return AXValueGetValue(boxed, kAXValueTypeAXError, &err) != 0U && (err == kAXErrorNoValue || err == kAXErrorAttributeUnsupported);
 }
 
-auto filter_rows_attribute(CFArrayRef names) noexcept -> ca::CfRef<CFArrayRef> {
-    const CFIndex count = CFArrayGetCount(names);
-    bool has_rows = false;
-    for (CFIndex index = 0; index < count; ++index) {
-        const void* item = CFArrayGetValueAtIndex(names, index);
-        if (item != nullptr && CFEqual(item, kAXRowsAttribute) != 0U) {
-            has_rows = true;
-            break;
-        }
+auto is_answered(AXError error) noexcept -> bool { return error == kAXErrorSuccess || error == kAXErrorFailure || error == kAXErrorAttributeUnsupported || error == kAXErrorActionUnsupported; }
+
+auto read_attributes(AXUIElementRef element, AttributeVisitor on_attribute) noexcept -> std::expected<RoleFact, AXError> {
+    ca::CfRef<CFArrayRef> listed;
+    const AXError listed_error = AXUIElementCopyAttributeNames(element, std::out_ptr(listed));
+    if (listed_error != kAXErrorSuccess || !listed) {
+        return std::unexpected{listed_error};
     }
-    if (!has_rows) {
-        return ca::CfRef<CFArrayRef>{static_cast<CFArrayRef>(CFRetain(names))};
+    NSMutableArray<NSAccessibilityAttributeName>* const names = [(__bridge NSArray<NSAccessibilityAttributeName>*)listed.get() mutableCopy];
+    [names removeObject:NSAccessibilityRowsAttribute];
+    ca::CfRef<CFArrayRef> values;
+    const AXError error = AXUIElementCopyMultipleAttributeValues(element, (__bridge CFArrayRef)names, 0U, std::out_ptr(values));
+    if (error != kAXErrorSuccess || !values) {
+        return std::unexpected{error};
     }
-    ca::CfRef<CFMutableArrayRef> kept{CFArrayCreateMutable(kCFAllocatorDefault, count - 1, &kCFTypeArrayCallBacks)};
-    if (!kept) {
-        return ca::CfRef<CFArrayRef>{static_cast<CFArrayRef>(CFRetain(names))};
+    const auto attributes = std::views::zip(ca::elements<CFStringRef>((__bridge CFArrayRef)names), ca::elements(values.get()));
+    for (const auto [name, value] : attributes | std::views::filter([](const auto& attribute) noexcept { return !is_absent_ax_error(std::get<1>(attribute)); })) {
+        on_attribute((__bridge NSAccessibilityAttributeName)name, (__bridge id)value);
     }
-    for (CFIndex index = 0; index < count; ++index) {
-        const void* item = CFArrayGetValueAtIndex(names, index);
-        if (item != nullptr && CFEqual(item, kAXRowsAttribute) == 0U) {
-            CFArrayAppendValue(kept.get(), item);
-        }
-    }
-    return ca::CfRef<CFArrayRef>{kept.release()};
+    const auto role = std::ranges::find_if(attributes, [](const auto& attribute) noexcept {
+        const auto [name, value] = attribute;
+        return CFEqual(name, kAXRoleAttribute) != 0U && CFGetTypeID(value) == CFStringGetTypeID();
+    });
+    const CFStringRef _Nullable kind = role == attributes.end() ? nullptr : static_cast<CFStringRef>(std::get<1>(*role));
+    return cf_string_in(kind, {kAXTextFieldRole, kAXTextAreaRole})                                        ? RoleFact::Settable
+           : cf_string_in(kind, {kAXTableRole, kAXOutlineRole, kAXListRole, kAXBrowserRole, kAXGridRole}) ? RoleFact::Rows
+           : cf_string_in(kind, {kAXWindowRole, kAXSheetRole, kAXDrawerRole, kAXPopoverRole})             ? RoleFact::Window
+                                                                                                          : RoleFact::None;
 }
 
-auto is_answered(AXError error) noexcept -> bool { return error == kAXErrorSuccess || error == kAXErrorFailure || error == kAXErrorAttributeUnsupported || error == kAXErrorActionUnsupported; }
+auto read_actions(AXUIElementRef element, ActionVisitor on_action, DescriptionFilter needs_description) noexcept -> std::expected<void, AXError> {
+    ca::CfRef<CFArrayRef> actions;
+    const AXError listed = AXUIElementCopyActionNames(element, std::out_ptr(actions));
+    if (!is_answered(listed)) {
+        return std::unexpected{listed};
+    }
+    const AXError described = listed == kAXErrorSuccess && actions
+                                  ? std::ranges::fold_left(ca::elements<CFStringRef>(actions.get()),
+                                                           kAXErrorSuccess,
+                                                           [&](AXError state, CFStringRef action) noexcept -> AXError {
+                                                               const auto name = (__bridge NSAccessibilityActionName)action;
+                                                               ca::CfRef<CFStringRef> description;
+                                                               const AXError error = state == kAXErrorSuccess && needs_description(name)
+                                                                                         ? AXUIElementCopyActionDescription(element, action, std::out_ptr(description))
+                                                                                         : state;
+                                                               on_action(name, error == kAXErrorSuccess && description ? static_cast<NSString*>(bridge_release(std::move(description))) : nil);
+                                                               return error == kAXErrorCannotComplete ? error : state;
+                                                           })
+                                  : kAXErrorSuccess;
+    return described == kAXErrorSuccess ? std::expected<void, AXError>{} : std::unexpected{described};
+}
+
+auto read_role_fact(AXUIElementRef element, RoleFact fact) noexcept -> CAAXElementMeta {
+    const auto reported = [](AXError error) noexcept { return error == kAXErrorCannotComplete ? error : kAXErrorSuccess; };
+    switch (fact) {
+    case RoleFact::None:
+        return CAAXElementMeta{.row_count = 0, .window = kCGNullWindowID, .error = kAXErrorSuccess, .settable = -1, .flags = 0U};
+    case RoleFact::Settable: {
+        Boolean writable = 0U;
+        const AXError error = AXUIElementIsAttributeSettable(element, kAXValueAttribute, &writable);
+        return CAAXElementMeta{.row_count = 0, .window = kCGNullWindowID, .error = reported(error), .settable = error != kAXErrorSuccess ? -1 : writable != 0U ? 1 : 0, .flags = 0U};
+    }
+    case RoleFact::Rows: {
+        CFIndex rows = 0;
+        const AXError error = AXUIElementGetAttributeValueCount(element, kAXRowsAttribute, &rows);
+        const bool counted = error == kAXErrorSuccess;
+        return CAAXElementMeta{.row_count = counted ? rows : 0, .window = kCGNullWindowID, .error = reported(error), .settable = -1, .flags = counted ? CAAXElementMetaFlagsHasRowCount : 0U};
+    }
+    case RoleFact::Window: {
+        CGWindowID window = kCGNullWindowID;
+        const bool found = _AXUIElementGetWindow(element, &window) == kAXErrorSuccess;
+        return CAAXElementMeta{.row_count = 0, .window = found ? window : kCGNullWindowID, .error = kAXErrorSuccess, .settable = -1, .flags = found ? CAAXElementMetaFlagsHasWindow : 0U};
+    }
+    }
+}
 
 }
 
@@ -323,7 +372,7 @@ extern "C" CAAXWindowResult ca_ax_window_number(AXUIElementRef element) noexcept
 }
 
 extern "C" CAAXFrameResult ca_ax_read_frame(AXUIElementRef element) noexcept {
-    CAAXFrameResult result{.frame = CGRectZero, .error = kAXErrorSuccess, .hasFrame = 0U};
+    CAAXFrameResult result{.frame = CGRectZero, .error = kAXErrorSuccess, .has_frame = 0U};
     std::array<const void*, 2> attrs{kAXPositionAttribute, kAXSizeAttribute};
     const ca::CfRef<CFArrayRef> requested{CFArrayCreate(kCFAllocatorDefault, attrs.data(), static_cast<CFIndex>(attrs.size()), &kCFTypeArrayCallBacks)};
     ca::CfRef<CFArrayRef> values;
@@ -336,7 +385,7 @@ extern "C" CAAXFrameResult ca_ax_read_frame(AXUIElementRef element) noexcept {
         if (raw_pos != nullptr && raw_size != nullptr && CFGetTypeID(raw_pos) == AXValueGetTypeID() && CFGetTypeID(raw_size) == AXValueGetTypeID()
             && AXValueGetValue(static_cast<AXValueRef>(raw_pos), kAXValueTypeCGPoint, &origin) != 0U && AXValueGetValue(static_cast<AXValueRef>(raw_size), kAXValueTypeCGSize, &size) != 0U) {
             result.frame = CGRect{.origin = origin, .size = size};
-            result.hasFrame = 1U;
+            result.has_frame = 1U;
         }
     }
     return result;
@@ -359,91 +408,9 @@ extern "C" CAAXElementMeta ca_ax_read_element(AXUIElementRef element,
                                               void(CF_NOESCAPE ^ on_action)(NSAccessibilityActionName action, NSString* _Nullable description),
                                               bool(CF_NOESCAPE ^ needs_description)(NSAccessibilityActionName action)) noexcept {
     @autoreleasepool {
-        CAAXElementMeta meta{
-            .rowCount = 0,
-            .window = kCGNullWindowID,
-            .error = kAXErrorSuccess,
-            .settable = -1,
-            .flags = 0U,
-        };
-        ca::CfRef<CFArrayRef> raw_names;
-        meta.error = AXUIElementCopyAttributeNames(element, std::out_ptr(raw_names));
-        if (meta.error != kAXErrorSuccess || !raw_names) {
-            return meta;
-        }
-        const ca::CfRef<CFArrayRef> names = filter_rows_attribute(raw_names.get());
-        ca::CfRef<CFArrayRef> values;
-        meta.error = AXUIElementCopyMultipleAttributeValues(element, names.get(), 0U, std::out_ptr(values));
-        if (meta.error != kAXErrorSuccess || !values) {
-            return meta;
-        }
-        CFStringRef _Nullable role = nullptr;
-        const CFIndex count = std::min(CFArrayGetCount(names.get()), CFArrayGetCount(values.get()));
-        for (CFIndex index = 0; index < count; ++index) {
-            const auto name = static_cast<CFStringRef>(CFArrayGetValueAtIndex(names.get(), index));
-            const CFTypeRef value = CFArrayGetValueAtIndex(values.get(), index);
-            if (name == nullptr || value == nullptr || is_absent_ax_error(value)) {
-                continue;
-            }
-            if (role == nullptr && CFEqual(name, kAXRoleAttribute) != 0U && CFGetTypeID(value) == CFStringGetTypeID()) {
-                role = static_cast<CFStringRef>(value);
-            }
-            on_attribute((__bridge NSAccessibilityAttributeName)name, (__bridge id)value);
-        }
-        ca::CfRef<CFArrayRef> actions;
-        const AXError action_error = AXUIElementCopyActionNames(element, std::out_ptr(actions));
-        if (!is_answered(action_error)) {
-            meta.error = action_error;
-            return meta;
-        }
-        if (action_error == kAXErrorSuccess && actions) {
-            const CFIndex action_count = CFArrayGetCount(actions.get());
-            for (CFIndex index = 0; index < action_count; ++index) {
-                const auto action_cf = static_cast<CFStringRef>(CFArrayGetValueAtIndex(actions.get(), index));
-                if (action_cf == nullptr) {
-                    continue;
-                }
-                const auto action = (__bridge NSAccessibilityActionName)action_cf;
-                NSString* _Nullable desc = nil;
-                if (meta.error == kAXErrorSuccess && needs_description(action)) {
-                    ca::CfRef<CFStringRef> raw_desc;
-                    const AXError desc_error = AXUIElementCopyActionDescription(element, action_cf, std::out_ptr(raw_desc));
-                    if (desc_error == kAXErrorSuccess && raw_desc) {
-                        desc = static_cast<NSString*>(bridge_release(std::move(raw_desc)));
-                    } else if (desc_error == kAXErrorCannotComplete) {
-                        meta.error = desc_error;
-                    }
-                }
-                on_action(action, desc);
-            }
-        }
-        if (meta.error == kAXErrorSuccess && cf_string_in(role, {kAXTextFieldRole, kAXTextAreaRole})) {
-            Boolean writable = 0U;
-            const AXError settable_error = AXUIElementIsAttributeSettable(element, kAXValueAttribute, &writable);
-            if (settable_error == kAXErrorSuccess) {
-                meta.settable = writable != 0U ? 1 : 0;
-            } else if (settable_error == kAXErrorCannotComplete) {
-                meta.error = settable_error;
-            }
-        }
-        if (meta.error == kAXErrorSuccess && cf_string_in(role, {kAXTableRole, kAXOutlineRole, kAXListRole, kAXBrowserRole, kAXGridRole})) {
-            CFIndex row_count = 0;
-            const AXError count_error = AXUIElementGetAttributeValueCount(element, kAXRowsAttribute, &row_count);
-            if (count_error == kAXErrorSuccess) {
-                meta.rowCount = static_cast<std::int64_t>(row_count);
-                meta.flags |= kCAAXMetaHasRowCount;
-            } else if (count_error == kAXErrorCannotComplete) {
-                meta.error = count_error;
-            }
-        }
-        if (meta.error == kAXErrorSuccess && cf_string_in(role, {kAXWindowRole, kAXSheetRole, kAXDrawerRole, kAXPopoverRole})) {
-            CGWindowID window = kCGNullWindowID;
-            if (_AXUIElementGetWindow(element, &window) == kAXErrorSuccess) {
-                meta.window = window;
-                meta.flags |= kCAAXMetaHasWindow;
-            }
-        }
-        return meta;
+        const auto fact =
+            read_attributes(element, on_attribute).and_then([&](RoleFact read) { return read_actions(element, on_action, needs_description).transform([read] noexcept { return read; }); });
+        return fact ? read_role_fact(element, *fact) : CAAXElementMeta{.row_count = 0, .window = kCGNullWindowID, .error = fact.error(), .settable = -1, .flags = 0U};
     }
 }
 
