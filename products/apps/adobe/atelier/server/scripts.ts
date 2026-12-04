@@ -11,12 +11,12 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { HostError } from '@rasm/object-model/host-error';
-import { Link } from '@rasm/rpc/link';
+import type { Peer } from '@rasm/rpc/peer';
 import { Unmatched } from '@rasm/search/unmatched';
 import { UXP_HOSTS, UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
-import { Evaluation } from '@rasm/uxp/requests';
-import { Array, Cache, Data, Duration, Effect, Exit, type FileSystem, Match, Option, Order, type Path, Predicate, pipe, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Evaluation, UxpPeer } from '@rasm/uxp/requests';
+import { Array, Cache, Context, Data, Duration, Effect, Exit, FileSystem, Match, Option, Order, Path, pipe, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { Base64 } from 'effect/encoding';
 import type { RpcGroup } from 'effect/rpc';
 import { Declarations } from '#/declarations';
@@ -24,8 +24,9 @@ import { Declarations } from '#/declarations';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Listed = Effect.Success<typeof Target.current>['row'];
+type EvaluationPeer = Peer<RpcGroup.Rpcs<typeof Evaluation.Rpcs>, UxpPeer>;
 type Route = Data.TaggedEnum<{
-    Linked: object;
+    Linked: { readonly peer: EvaluationPeer };
     Unlinked: object;
     Uxp: { readonly parameter: string; readonly script: typeof DoScriptEnvelope };
     Acrobat: object;
@@ -54,12 +55,12 @@ const reline = (line: (at: number) => Option.Option<number>) => (error: HostErro
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnType<typeof Link.listen<RpcGroup.Rpcs<typeof Evaluation.Rpcs>>>>, 'peers' | 'changes' | 'call'>, identifier: string) {
-    const [server, declarations, platform] = yield* Effect.all([AutomationClient, Declarations, Effect.context<FileSystem.FileSystem | Path.Path>()]);
+const scripts = Effect.fnUntraced(function* (links: { readonly peers: Effect.Effect<readonly EvaluationPeer[]>; readonly changes: Stream.Stream<readonly EvaluationPeer[]> }, identifier: string) {
+    const [server, declarations, platform] = yield* Effect.all([AutomationClient, Declarations, Effect.map(Effect.context<FileSystem.FileSystem | Path.Path>(), Context.pick(FileSystem.FileSystem, Path.Path))]);
     const dictionaries = yield* Cache.makeWith(({ url }: Listed) => server.dictionary({ url }), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
     const route = Effect.fnUntraced(function* (row: Listed) {
         const app = Array.findFirst(Struct.keys(UXP_HOSTS), (key) => UXP_HOSTS[key].pluginsInfo && UXP_HOSTS[key].product === row.product);
-        const listed = yield* Effect.provideContext(Effect.transposeOption(Option.map(app, UxpPackage.installed)), platform);
+        const listed = yield* Effect.updateContext(Effect.transposeOption(Option.map(app, UxpPackage.installed)), (current: Context.Context<never>) => Context.merge(platform, current));
         const plugged = Option.getOrElse(listed, Array.empty)
             .filter(({ pluginId, status }) => pluginId.startsWith(`${identifier}.`) && status === 'enabled')
             .some(({ hostMinVersion }) => hostMinVersion !== undefined && Option.exists(row.version, Order.isGreaterThanOrEqualTo(ProductRegistry.VersionOrder)(hostMinVersion)));
@@ -87,8 +88,8 @@ const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnTy
     return {
         run: Effect.fnUntraced(function* ({ row, live }: Effect.Success<typeof Target.current>, code: string) {
             const [peers, { returnEarly }] = yield* Effect.all([links.peers, ToolCall]);
-            const serving = Predicate.and(Link.runsIn(row), Link.serves(Evaluation.Rpcs));
-            const found = yield* peers.some(serving) ? Effect.succeed(Route.Linked()) : route(row);
+            const serving = (peer: EvaluationPeer) => UxpPeer.runsIn(row)(peer.identity) && peer.serves(Evaluation.Rpcs);
+            const found = yield* Option.match(Array.findFirst(peers, serving), { onNone: () => route(row), onSome: (peer) => Effect.succeed(Route.Linked({ peer })) });
             const { program, engine, offset } = Match.value(found).pipe(
                 Match.tag('Uxp', ({ script }) => ({ program: Evaluation.expression(code, false), engine: { targets: UxpManifest.engine }, offset: script.offset })),
                 Match.tag('Acrobat', () => ({ program: AcrobatEnvelope.program(Evaluation.expression(code, false)), engine: { targets: AcrobatEnvelope.engine }, offset: AcrobatEnvelope.offset })),
@@ -103,16 +104,16 @@ const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnTy
                 const completion = yield* Effect.mapError(Schema.decodeUnknownEffect(Reply)(reply), HostError.refused(`${row.name} script reply`));
                 return { ...(yield* Completion.decode(ResultJson, label)(completion)), written, ...(released === undefined ? {} : { released }) };
             });
-            const linked = Effect.flatMap(links.call(serving, `linked plugin of ${row.name}`), (client) => client('evaluate', { code: `${lowered}\n//# sourceMappingURL=data:application/json;base64,${Base64.encode(map)}`, label }));
+            const evaluate = (peer: EvaluationPeer) => peer.client.evaluate({ code: `${lowered}\n//# sourceMappingURL=data:application/json;base64,${Base64.encode(map)}`, label });
             const exited = SubscriptionRef.changes(server.running).pipe(
                 Stream.filter((rows) => !Record.has(Instance.running(rows), live.instance)),
                 Stream.runHead,
                 Effect.andThen(HostError.of({ _tag: 'Unavailable' }, `linked plugin of ${row.name}`)()),
             );
-            const sent: Effect.Effect<Effect.Success<typeof linked | ReturnType<typeof execute>>, HostError | Error> = Route.$match(found, {
-                Linked: () => linked,
-                Unlinked: () =>
-                    new Report({ rows: [new Row({ head: [row.name, 'plugin'], value: 'unlinked', facts: ['script pending'] })] }).pipe(Report.text, Stream.succeed, returnEarly, Effect.andThen(links.changes.pipe(Stream.filter(Array.some(serving)), Stream.runHead)), Effect.raceFirst(exited), Effect.andThen(linked)),
+            const awaited = links.changes.pipe(Stream.flatMap(Stream.fromIterable), Stream.filter(serving), Stream.runHead, Effect.flatMap(Effect.fromOption(() => HostError.of({ _tag: 'Unavailable' }, `linked plugin of ${row.name}`)())));
+            const sent: Effect.Effect<Effect.Success<ReturnType<typeof evaluate> | ReturnType<typeof execute>>, HostError | Error> = Route.$match(found, {
+                Linked: ({ peer }) => evaluate(peer),
+                Unlinked: () => new Report({ rows: [new Row({ head: [row.name, 'plugin'], value: 'unlinked', facts: ['script pending'] })] }).pipe(Report.text, Stream.succeed, returnEarly, Effect.andThen(awaited), Effect.raceFirst(exited), Effect.flatMap(evaluate)),
                 Uxp: ({ parameter, script }) => execute({ direct: script.wrap(lowered, HOST, label), [parameter]: { _tag: 'enumerator', name: script.language } }),
                 Acrobat: () => execute({ direct: AcrobatEnvelope.wrap(lowered, HOST, DIALOGS) }),
                 Script: () => execute({ direct: ExtendScriptEnvelope.wrap(lowered, HOST, SHIM, SHAM) }),

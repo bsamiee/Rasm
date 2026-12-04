@@ -1,7 +1,7 @@
 {
     "name": "@rasm/rpc",
     "version": "0.1.0",
-    "description": "Effect RPC over child process standard streams and redialing WebSocket links, with the link of a plugin inside an application",
+    "description": "Effect RPC over child process standard streams and reverse WebSocket peers",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -18,9 +18,8 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./link": "./link.ts",
+        "./peer": "./peer.ts",
         "./subprocess": "./subprocess.ts",
-        "./transport": "./transport.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -28,18 +27,13 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./link": "./dist/link.js",
+            "./peer": "./dist/peer.js",
             "./subprocess": "./dist/subprocess.js",
-            "./transport": "./dist/transport.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
-    "dependencies": {
-        "@rasm/search": "workspace:*"
-    },
     "devDependencies": {
-        "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {

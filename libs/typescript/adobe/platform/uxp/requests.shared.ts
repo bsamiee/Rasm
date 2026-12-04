@@ -1,7 +1,7 @@
 import { HostError } from '@rasm/object-model/host-error';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
-import { Array, Cause, Option, Schema, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Cause, Option, Predicate, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -26,6 +26,23 @@ class Render extends Schema.Class<Render, { readonly brand: unique symbol }>('Re
     }
 }
 const Written = Specifier.Reference.mapFields(Struct.assign({ written: Schema.Array(Schema.String) }));
+class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('UxpPeer')({
+    application: Schema.Union([Schema.URLFromString.check(Schema.makeFilter(({ protocol }) => protocol === 'file:')), Schema.String]),
+    plugin: Schema.String,
+}) {
+    static readonly path = '/link' as const;
+    static readonly Event = Schema.Struct({
+        name: Schema.String,
+        target: Schema.OptionFromOptionalKey(Schema.String),
+        detail: Schema.OptionFromOptionalKey(Schema.Json),
+    });
+    static readonly Rpcs = RpcGroup.make(Rpc.make('events', { success: UxpPeer.Event, error: Schema.ErrorInstance(), stream: true }));
+    static readonly key = ({ application, plugin }: UxpPeer) => `${plugin} in ${Predicate.isString(application) ? application : application.href}`;
+    static readonly runsIn =
+        ({ url, name }: { readonly url: { readonly href: string }; readonly name: string }) =>
+        ({ application }: { readonly application: { readonly href: string } | string }) =>
+            Predicate.isString(application) ? application === name : application.href === url.href;
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -33,4 +50,4 @@ class Dialogs extends RpcMiddleware.Service<Dialogs>()('@rasm/uxp/requests.share
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Dialogs, Evaluation, Render, RequestFailure, request, Written };
+export { Dialogs, Evaluation, Render, RequestFailure, request, UxpPeer, Written };

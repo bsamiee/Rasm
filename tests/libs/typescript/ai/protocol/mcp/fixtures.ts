@@ -3,7 +3,7 @@ import { layer as fileSystem } from '@effect/platform-node/NodeFileSystem';
 import { registerResource, registerResourceTemplate } from '@rasm/mcp/resource';
 import { Handles } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Endpoint, Upstream } from '@rasm/mcp/upstream';
+import { Upstream } from '@rasm/mcp/upstream';
 import { Array, Cause, Context, Duration, Effect, Layer, MutableRef, Option, Predicate, Record, Ref, Schema, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, McpTest, Tool, Toolkit } from 'effect/ai';
 import { FetchHttpClient, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -42,7 +42,8 @@ const CLIENT = { name: 'conformance-client', version: '1.0.0' } as const;
 const SESSION = 'Mcp-Session-Id';
 const SETTINGS = { retention: Duration.minutes(1), limit: 64, budget: 8000, within: Duration.minutes(1) } as const;
 const SETTLED = Duration.seconds(5);
-const PEER = Endpoint.make({ application: 'Upstream', path: 'mcp' });
+const PEER = 'Upstream';
+const PEER_LABEL = 'mcp in Upstream';
 const ROUTED: Record.ReadonlyRecord<string, string> = { 'resources/read': 'uri', 'tools/call': 'name', 'prompts/get': 'name' };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -236,7 +237,9 @@ const proxied = Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapt
     const handler = MutableRef.make((yield* upstream(protocol, token, rejected)).handler);
     const fetch: typeof globalThis.fetch = (input, init) => MutableRef.get(handler)(new Request(input, init));
     const proxy = Layer.effectDiscard(
-        Upstream.serve([Upstream.fromHttp({ peer: PEER, endpoint: Effect.sync(() => ({ url: UPSTREAM, headers: { authorization: `Bearer ${MutableRef.get(token)}` } })), refresh: Duration.infinity, filters, presence })], { route: (peers) => Effect.succeed(Array.headNonEmpty(peers)) }),
+        Upstream.serve([Upstream.fromHttp({ peer: PEER, key: PEER_LABEL, label: PEER_LABEL, endpoint: Effect.sync(() => ({ url: UPSTREAM, headers: { authorization: `Bearer ${MutableRef.get(token)}` } })), refresh: Duration.infinity, filters, presence })], {
+            route: (peers) => Effect.succeed(Array.headNonEmpty(peers)),
+        }),
     ).pipe(Layer.provide([FetchHttpClient.layer, Layer.succeed(FetchHttpClient.Fetch, fetch), layerSecureRandom]));
     const { client } = yield* connected(proxy);
     yield* relisted(client, client.listResources(), ({ resources }) => resources.some(({ uri }) => uri === 'upstream://note'));
@@ -245,4 +248,4 @@ const proxied = Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapt
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Called, connected, hosted, INSTRUCTIONS, lines, names, opened, PEER, proxied, relisted, SETTLED, STATE, TEXT };
+export { Called, connected, hosted, INSTRUCTIONS, lines, names, opened, PEER, PEER_LABEL, proxied, relisted, SETTLED, STATE, TEXT };

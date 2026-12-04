@@ -5,11 +5,12 @@ import { assert, it } from '@effect/vitest';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Containment } from '@rasm/object-model/containment';
 import { HostError } from '@rasm/object-model/host-error';
-import { Link } from '@rasm/rpc/link';
+import { Peer } from '@rasm/rpc/peer';
 import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';
-import { Dialogs, Evaluation } from '@rasm/uxp/requests';
-import { Array, Cause, Context, Deferred, Effect, Function, Layer, MutableRef, Option, Record, Schema, type Scope, Stream, Struct } from 'effect';
+import { Dialogs, Evaluation, UxpPeer } from '@rasm/uxp/requests';
+import { Array, Cause, Context, Deferred, Effect, flow, Layer, MutableRef, Option, Record, Schema, type Scope, Stream, Struct } from 'effect';
 import { HttpRouter, HttpServer, Url } from 'effect/http';
+import { RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { vi } from 'vitest';
 
@@ -30,7 +31,8 @@ const Bound = Schema.Struct({ port: Schema.Int });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const linked = Link.listen(Evaluation.Rpcs.merge(InterfaceDescription.Rpcs).middleware(Dialogs), ORIGIN);
+const linked = Peer.listen(UxpPeer.Rpcs.merge(Evaluation.Rpcs.merge(InterfaceDescription.Rpcs).middleware(Dialogs)), { path: UxpPeer.path, origin: ORIGIN, peer: UxpPeer, key: UxpPeer.key }).pipe(Effect.provide(RpcSerialization.layerJson));
+const firstClient = (links: Effect.Success<typeof linked>) => links.peers.pipe(Effect.flatMap(flow(Array.head, Effect.fromOption)), Effect.map(Struct.get('client')));
 const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) => Effect.Effect<unknown, HostError, Scope.Scope>, ended: Stream.Stream<never, HostError>) {
     const [ready, host, seen, subscribed] = [yield* Deferred.make<Effect.Success<typeof linked>>(), { level: 'interactive' }, MutableRef.make<readonly string[]>([]), yield* Deferred.make<void>()];
     const routes = Layer.effectDiscard(Effect.flatMap(linked, (listened) => Deferred.succeed(ready, listened)));
@@ -130,13 +132,13 @@ it.live(
     'holds the host dialog suppression over each evaluate and describe it serves and restores the host level after each, the events subscription holding none',
     Effect.fnUntraced(function* () {
         const { links, host, seen, subscribed } = yield* dialed((held) => UxpHost.preserve(held, { level: 'suppressed' }), Stream.never);
-        const client = yield* links.call(Function.constTrue, 'suite plugin');
-        const evaluated = yield* client('evaluate', { code: 'unused', label: 'Run probe' });
+        const client = yield* firstClient(links);
+        const evaluated = yield* client.evaluate({ code: 'unused', label: 'Run probe' });
         const between = host.level;
-        yield* client('describe', {});
-        yield* client('events', undefined).pipe(Stream.runDrain, Effect.forkScoped);
+        yield* client.describe({});
+        yield* client.events().pipe(Stream.runDrain, Effect.forkScoped);
         yield* subscribed;
-        assert.deepStrictEqual([evaluated, between, yield* seen, host.level, Array.map(yield* links.peers, Struct.get('requests'))], [{ result: Option.some('suppressed') }, 'interactive', ['suppressed', 'suppressed', 'interactive'], 'interactive', [new Set(['evaluate', 'describe', 'operate'])]]);
+        assert.deepStrictEqual([evaluated, between, yield* seen, host.level, Array.map(yield* links.peers, Struct.get('requests'))], [{ result: Option.some('suppressed') }, 'interactive', ['suppressed', 'suppressed', 'interactive'], 'interactive', [new Set(['events', 'evaluate', 'describe', 'operate'])]]);
     }, Effect.scoped),
 );
 
@@ -145,8 +147,8 @@ it.live(
     Effect.fnUntraced(function* () {
         const refusal = HostError.refused('preferences level')();
         const { links, seen } = yield* dialed(() => refusal, Stream.never);
-        const client = yield* links.call(Function.constTrue, 'suite plugin');
-        const [evaluated, described] = yield* Effect.all([Effect.flip(client('evaluate', { code: 'unused', label: 'Run probe' })), Effect.flip(client('describe', {}))]);
+        const client = yield* firstClient(links);
+        const [evaluated, described] = yield* Effect.all([Effect.flip(client.evaluate({ code: 'unused', label: 'Run probe' })), Effect.flip(client.describe({}))]);
         assert.instanceOf(evaluated, HostError);
         assert.deepStrictEqual([evaluated.message, described.message, yield* seen], [refusal.message, refusal.message, []]);
     }, Effect.scoped),
@@ -157,8 +159,8 @@ it.live(
     Effect.fnUntraced(function* () {
         const refusal = HostError.refused('theme updates')();
         const { links } = yield* dialed(() => Effect.void, Stream.fail(refusal));
-        const client = yield* links.call(Function.constTrue, 'suite plugin');
-        const failed = yield* client('events', undefined).pipe(Stream.runDrain, Effect.flip, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError('the events subscription ended with no failure within 20 seconds') }));
+        const client = yield* firstClient(links);
+        const failed = yield* client.events().pipe(Stream.runDrain, Effect.flip, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError('the events subscription ended with no failure within 20 seconds') }));
         assert.strictEqual(failed.message, refusal.message);
     }, Effect.scoped),
 );

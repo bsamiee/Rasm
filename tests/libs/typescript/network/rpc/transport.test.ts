@@ -2,10 +2,12 @@ import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import { layer as served } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, it } from '@effect/vitest';
-import { dial, listen } from '@rasm/rpc/transport';
-import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Function, Layer, MutableRef, Number, Option, Queue, Ref, Schema, Scope, Stream, Struct } from 'effect';
+import { Peer } from '@rasm/rpc/peer';
+import { Subprocess } from '@rasm/rpc/subprocess';
+import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, flow, Layer, MutableRef, Number, Option, Predicate, Queue, Ref, Schedule, Schema, Scope, Sink, Stream, Struct } from 'effect';
 import { HttpRouter, HttpServer } from 'effect/http';
-import { Rpc, RpcGroup } from 'effect/rpc';
+import { ChildProcessSpawner } from 'effect/process';
+import { Rpc, RpcClient, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { TestClock } from 'effect/testing';
 
@@ -15,25 +17,41 @@ const ORIGIN = 'http://suite.test';
 const PATH = '/link';
 const REDIAL = Duration.millis(1);
 const ROUND_TRIPS = 5;
+const ENCODER = new TextEncoder();
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Peer extends Schema.Opaque<Peer>()(Schema.Struct({ name: Schema.String, instance: Schema.String })) {}
+class Identity extends Schema.Opaque<Identity>()(Schema.Struct({ name: Schema.String, instance: Schema.String })) {}
 const Asked = RpcGroup.make(Rpc.make('instance', { success: Schema.String }), Rpc.make('notices', { success: Schema.String, stream: true }), Rpc.make('crash'));
+const Unserved = RpcGroup.make(Rpc.make('other', { success: Schema.String }));
 const Bound = Schema.Struct({ port: Schema.Int });
 const Closed = Schema.Tuple([Schema.Struct({ code: Schema.Int })]);
+const RequestFrame = Schema.Struct({ _tag: Schema.Literal('Request'), id: Schema.Union([Schema.String, Schema.Finite]) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const linked = listen(Asked, { path: PATH, origin: ORIGIN, peer: Peer, key: Struct.get('name') });
-const listening = Effect.fnUntraced(function* (port: number) {
+const linked = Peer.listen(Asked, { path: PATH, origin: ORIGIN, peer: Identity, key: Struct.get('name') }).pipe(Effect.provide(RpcSerialization.layerJson));
+const listening = Effect.fnUntraced(function* (port: number, serialization: Layer.Layer<RpcSerialization.RpcSerialization> = RpcSerialization.layerJson) {
     const ready = yield* Deferred.make<Effect.Success<typeof linked>>();
-    const routes = Layer.effectDiscard(Effect.flatMap(linked, (links) => Deferred.succeed(ready, links)));
+    const listener = Peer.listen(Asked, { path: PATH, origin: ORIGIN, peer: Identity, key: Struct.get('name') }).pipe(Effect.provide(serialization));
+    const routes = Layer.effectDiscard(Effect.flatMap(listener, (links) => Deferred.succeed(ready, links)));
     const services = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }), served(createServer, { port })));
     const bound = yield* Schema.decodeUnknownEffect(Bound)(Context.get(services, HttpServer.HttpServer).address);
     return { links: yield* Deferred.await(ready), port: bound.port };
 });
-const dialing = Effect.fnUntraced(function* (port: number, instance: string, identity: Effect.Effect<Peer, Cause.UnknownError> = Effect.succeed({ name: 'extension', instance })) {
+const dialing = Effect.fnUntraced(function* (
+    port: number,
+    instance: string,
+    {
+        identity = Effect.succeed({ name: 'extension', instance }),
+        host = '127.0.0.1',
+        serialization = RpcSerialization.layerJson,
+    }: {
+        readonly identity?: Effect.Effect<Identity, Cause.UnknownError>;
+        readonly host?: string;
+        readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization>;
+    } = {},
+) {
     const [dials, read, opened, notices, closes] = [yield* Ref.make(0), yield* Deferred.make<void>(), yield* Deferred.make<void>(), yield* Queue.unbounded<string>(), MutableRef.make<readonly Promise<unknown>[]>([])];
     const sockets = Layer.succeed(Socket.WebSocketConstructor)((url) => {
         const socket = new globalThis.WebSocket(url, { headers: { origin: ORIGIN } });
@@ -42,7 +60,7 @@ const dialing = Effect.fnUntraced(function* (port: number, instance: string, ide
     });
     const peer = Ref.update(dials, Number.increment).pipe(Effect.andThen(Deferred.succeed(read, undefined)), Effect.andThen(identity));
     const handlers = Asked.toLayer({ instance: () => Effect.succeed(instance), notices: () => Rpc.fork(Deferred.succeed(opened, undefined).pipe(Effect.as(Stream.fromQueue(notices)), Stream.unwrap)), crash: () => Effect.die('handler died') });
-    yield* Layer.build(dial(Asked, handlers, { url: new URL(PATH, `ws://127.0.0.1:${port}`), redial: REDIAL, peer }).pipe(Layer.provide(sockets)));
+    yield* Layer.build(Peer.dial(Asked, { url: new URL(PATH, `ws://${host}:${port}`), redial: REDIAL, peer, concurrency: 1 }).pipe(Layer.provide([handlers, sockets, serialization])));
     const closed = Effect.promise(() => Promise.all(MutableRef.get(closes))).pipe(Effect.flatMap(Effect.forEach((event) => Schema.decodeUnknownEffect(Closed)(event))), Effect.map(Array.map(([{ code }]) => code)));
     return { dials: Ref.get(dials), read: Deferred.await(read), opened: Deferred.await(opened), notices, closed };
 });
@@ -56,18 +74,50 @@ const upgraded = (port: number, origin: Readonly<Record<string, string>>) =>
         sent.end();
         return Effect.sync(() => sent.destroy());
     }).pipe(Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(origin, 'the WebSocket upgrade drew no answer within 5 seconds')) }));
-const asked = (links: Effect.Success<typeof linked>) => links.call(Function.constTrue, 'peer').pipe(Effect.flatMap((client) => client('instance', undefined)));
-const answering = (links: Effect.Success<typeof linked>, instance: string) =>
+const firstPeer = (links: Pick<Effect.Success<typeof linked>, 'peers'>) => links.peers.pipe(Effect.flatMap(flow(Array.head, Effect.fromOption)));
+const asked = (links: Pick<Effect.Success<typeof linked>, 'peers'>) => firstPeer(links).pipe(Effect.flatMap(({ client }) => client.instance()));
+const answering = (links: Pick<Effect.Success<typeof linked>, 'peers' | 'changes'>, instance: string) =>
     links.changes.pipe(
         Stream.mapEffect(() => Effect.option(asked(links))),
         Stream.filter(Option.contains(instance)),
         Stream.runHead,
         Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(instance, `peer ${instance} never answered over the link within 5 seconds`)) }),
     );
+const encodeFrame = (frame: unknown) => {
+    const encoded = RpcSerialization.ndjson.makeUnsafe().encode(frame);
+    return Predicate.isString(encoded) ? ENCODER.encode(encoded) : (encoded ?? new Uint8Array());
+};
+const makeResponder = (answer: (n: number) => string) =>
+    Effect.gen(function* () {
+        const [spawns, killFirst] = yield* Effect.all([Ref.make(0), Deferred.make<void>()]);
+        const spawn = Effect.gen(function* () {
+            const count = yield* Ref.updateAndGet(spawns, Number.increment);
+            const [stdout, exit] = yield* Effect.all([Queue.unbounded<Uint8Array, Cause.Done>(), Deferred.make<ChildProcessSpawner.ExitCode>()]);
+            if (count === 1) {
+                yield* Deferred.await(killFirst).pipe(Effect.andThen(Deferred.succeed(exit, ChildProcessSpawner.ExitCode(1))), Effect.andThen(Queue.end(stdout)), Effect.forkScoped);
+            }
+            const parser = RpcSerialization.ndjson.makeUnsafe();
+            const stdin = Sink.forEach<Uint8Array>((bytes) =>
+                Effect.forEach(
+                    parser.decode(bytes),
+                    Effect.fnUntraced(function* (frame) {
+                        const decoded = Schema.decodeUnknownOption(RequestFrame)(frame);
+                        if (Option.isNone(decoded)) {
+                            return;
+                        }
+                        yield* Queue.offer(stdout, encodeFrame({ _tag: 'Exit', requestId: decoded.value.id, exit: { _tag: 'Success', value: answer(count) } }));
+                    }),
+                    { discard: true },
+                ),
+            );
+            return { stdin, stdout: Stream.fromQueue(stdout), exitCode: Deferred.await(exit) };
+        });
+        return { spawns: Ref.get(spawns), spawn, crashFirst: Deferred.succeed(killFirst, undefined) };
+    });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('link', () => {
+describe('Peer', () => {
     it.live(
         'closes the socket of a peer a newer peer of its key replaces with private code 4000, and the replaced peer dials no more',
         Effect.fnUntraced(function* () {
@@ -78,7 +128,7 @@ describe('link', () => {
             yield* answering(links, 'second');
             const codes = yield* Effect.timeoutOrElse(first.closed, { duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, 'socket of the replaced peer stays open')) });
             const answers = yield* Effect.forEach(Array.range(1, ROUND_TRIPS), () => asked(links));
-            assert.deepStrictEqual([codes, answers, yield* first.dials, yield* second.dials, yield* links.peers], [[4000], Array.replicate('second', ROUND_TRIPS), 1, 1, [{ name: 'extension', instance: 'second' }]]);
+            assert.deepStrictEqual([codes, answers, yield* first.dials, yield* second.dials, Array.map(yield* links.peers, Struct.get('identity'))], [[4000], Array.replicate('second', ROUND_TRIPS), 1, 1, [{ name: 'extension', instance: 'second' }]]);
         }),
     );
 
@@ -106,15 +156,15 @@ describe('link', () => {
     );
 
     it.live(
-        'keeps a notice stream of a link open when another call on that link dies',
+        'keeps a notice stream of a peer open when another call on that peer dies',
         Effect.fnUntraced(function* () {
             const { links, port } = yield* listening(0);
             const peer = yield* dialing(port, 'notified');
             yield* answering(links, 'notified');
-            const client = yield* links.call(Function.constTrue, 'peer');
-            const heard = yield* client('notices', undefined).pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped);
+            const { client } = yield* firstPeer(links);
+            const heard = yield* client.notices().pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped);
             yield* Effect.timeoutOrElse(peer.opened, { duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, 'the notice stream never opened on the dialing peer')) });
-            const died = yield* Effect.exit(client('crash', undefined));
+            const died = yield* Effect.exit(client.crash());
             yield* Queue.offer(peer.notices, 'after');
             const notices = yield* Effect.timeoutOrElse(Fiber.join(heard), { duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, 'the notice offered after the dead call never arrived')) });
             assert.deepStrictEqual([Exit.isFailure(died) && Cause.hasDies(died.cause), notices], [true, ['after']]);
@@ -124,10 +174,89 @@ describe('link', () => {
     it.effect(
         'reads a failing peer identity once and dials no more',
         Effect.fnUntraced(function* () {
-            const peer = yield* dialing(1, 'broken', Effect.fail(new Cause.UnknownError(undefined, 'host module absent')));
+            const peer = yield* dialing(1, 'broken', { identity: Effect.fail(new Cause.UnknownError(undefined, 'host module absent')) });
             yield* peer.read;
             yield* TestClock.adjust(Duration.times(REDIAL, 1000));
             assert.strictEqual(yield* peer.dials, 1);
         }),
+    );
+
+    it.live(
+        'dials a DNS hostname, exposes advertised requests and get lookup, and removes the peer on disconnect',
+        Effect.fnUntraced(function* () {
+            const { links, port } = yield* listening(0);
+            yield* dialing(port, 'dns', { host: 'localhost' });
+            yield* answering(links, 'dns');
+            const found = yield* links.get('extension');
+            const session = yield* Effect.fromOption(found);
+            const inspected = [session.key, session.requests, session.serves(Asked), Peer.serves(Unserved)(session)];
+            yield* session.disconnect();
+            yield* links.changes.pipe(Stream.filter(Array.isArrayEmpty), Stream.runHead, Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, 'disconnected peer remained registered')) }));
+            assert.deepStrictEqual([inspected, yield* links.get('extension')], [['extension', new Set(['instance', 'notices', 'crash']), true, false], Option.none()]);
+        }),
+    );
+
+    it.live(
+        'serves RPC calls over binary Schema serialization',
+        Effect.fnUntraced(function* () {
+            const binary = RpcSerialization.layerSchemaBinary();
+            const { links, port } = yield* listening(0, binary);
+            yield* dialing(port, 'binary', { serialization: binary });
+            const answered = yield* answering(links, 'binary');
+            assert.deepStrictEqual(answered, Option.some(Option.some('binary')));
+        }),
+    );
+
+    it.live(
+        'accepts anonymous peers with no origin check or identity codec',
+        Effect.fnUntraced(function* () {
+            const anon = Peer.listen(Asked, { path: PATH }).pipe(Effect.provide(RpcSerialization.layerJson));
+            const ready = yield* Deferred.make<Effect.Success<typeof anon>>();
+            const routes = Layer.effectDiscard(Effect.flatMap(anon, (links) => Deferred.succeed(ready, links)));
+            const services = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }), served(createServer, { port: 0 })));
+            const [{ port }, links] = yield* Effect.all([Schema.decodeUnknownEffect(Bound)(Context.get(services, HttpServer.HttpServer).address), Deferred.await(ready)]);
+            const handlers = Asked.toLayer({ instance: () => Effect.succeed('anon'), notices: () => Stream.empty, crash: () => Effect.void });
+            yield* Layer.build(Peer.dial(Asked, { url: new URL(PATH, `ws://127.0.0.1:${port}`), redial: REDIAL }).pipe(Layer.provide([handlers, Socket.layerWebSocketConstructorGlobal, RpcSerialization.layerJson])));
+            yield* answering(links, 'anon');
+            const [session] = yield* links.peers;
+            assert.deepStrictEqual([session?.identity, typeof session?.key, yield* asked(links)], [undefined, 'string', 'anon']);
+        }),
+    );
+});
+
+describe('Subprocess', () => {
+    it.live(
+        'completes RPC calls over subprocess stdio',
+        Effect.fnUntraced(function* () {
+            const { spawn, spawns } = yield* makeResponder(() => 'stdio');
+            const protocol = yield* Layer.build(Subprocess.layerProtocol(spawn).pipe(Layer.provide(RpcSerialization.layerNdjson)));
+            const client = yield* RpcClient.make(Asked).pipe(Effect.provide(protocol));
+            assert.deepStrictEqual([yield* client.instance(), yield* spawns], ['stdio', 1]);
+        }, Effect.scoped),
+    );
+
+    it.live(
+        'stops with SocketOpenError and does not respawn when the child exits before answering',
+        Effect.fnUntraced(function* () {
+            const spawns = yield* Ref.make(0);
+            const spawn = Ref.update(spawns, Number.increment).pipe(Effect.as({ stdin: Sink.drain, stdout: Stream.empty, exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)) }));
+            const protocol = yield* Layer.build(Subprocess.layerProtocol(spawn).pipe(Layer.provide(RpcSerialization.layerNdjson)));
+            const client = yield* RpcClient.make(Asked).pipe(Effect.provide(protocol));
+            const failed = yield* Effect.flip(client.instance());
+            assert.deepStrictEqual([Schema.is(Socket.SocketOpenError)(failed.reason), yield* Ref.get(spawns)], [true, 1]);
+        }, Effect.scoped),
+    );
+
+    it.live(
+        'respawns after a post-answer crash and serves the next call',
+        Effect.fnUntraced(function* () {
+            const { spawn, spawns, crashFirst } = yield* makeResponder((count) => `spawn-${count}`);
+            const protocol = yield* Layer.build(Subprocess.layerProtocol(spawn).pipe(Layer.provide(RpcSerialization.layerNdjson)));
+            const client = yield* RpcClient.make(Asked).pipe(Effect.provide(protocol));
+            const first = yield* client.instance();
+            yield* crashFirst;
+            const second = yield* client.instance().pipe(Effect.retry({ times: 20, schedule: Schedule.spaced('20 millis') }));
+            assert.deepStrictEqual([first, second, yield* spawns], ['spawn-1', 'spawn-2', 2]);
+        }, Effect.scoped),
     );
 });

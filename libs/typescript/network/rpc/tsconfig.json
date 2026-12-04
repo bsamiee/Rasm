@@ -1,11 +1,7 @@
 {
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": {
-        "types": ["node"]
-    },
-    "references": [
-        {
-            "path": "../../data/search"
-        }
-    ]
+        "lib": ["esnext", "dom"],
+        "types": []
+    }
 }

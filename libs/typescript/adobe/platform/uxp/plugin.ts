@@ -4,18 +4,18 @@ import { encode } from '@rasm/object-model/encoding.es5';
 import { HostError } from '@rasm/object-model/host-error';
 import { HostObject } from '@rasm/object-model/host-object';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Link } from '@rasm/rpc/link';
+import { Peer } from '@rasm/rpc/peer';
 import { layer } from '@rasm/telemetry/otlp';
 import fs from 'adobe:fs';
 import uxp, { entrypoints, type File } from 'adobe:uxp';
 import { formatHex8 } from 'culori/fn';
 import { Array, Cache, Cause, Clock, Context, Duration, Effect, Exit, Fiber, FiberHandle, FiberSet, Function, flow, Inspectable, Layer, Logger, ManagedRuntime, Option, Path, PlatformError, Predicate, Queue, Record, Schema, SchemaGetter, Scope, ScopedRef, Stream, Struct } from 'effect';
 import { FetchHttpClient, Url } from 'effect/http';
-import type { Rpc, RpcGroup } from 'effect/rpc';
+import { Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { imageSize } from 'image-size';
 import { UxpManifest } from '#/manifest.shared';
-import { Dialogs } from '#/requests.shared';
+import { Dialogs, UxpPeer } from '#/requests.shared';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -199,13 +199,13 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
         events = Stream.empty,
         dialogs = Effect.void,
     }: {
-        readonly application: Effect.Effect<Link['application'], EA, RA>;
+        readonly application: Effect.Effect<UxpPeer['application'], EA, RA>;
         readonly group: RpcGroup.RpcGroup<Rpcs>;
         readonly handlers: Layer.Layer<Rpc.ToHandler<Rpcs>, EH, RH>;
-        readonly events?: Stream.Stream<typeof Link.Event.Type, EE, RE>;
+        readonly events?: Stream.Stream<typeof UxpPeer.Event.Type, EE, RE>;
         readonly dialogs?: Effect.Effect<unknown, HostError, Scope.Scope | RD>;
     }) => {
-        const peer = Cache.makeWith(() => Effect.all({ application, plugin: UxpPlugin.useSync(Struct.get('id')) }), { capacity: 1, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
+        const peer = Cache.makeWith(() => Effect.all({ application, plugin: UxpPlugin.useSync(Struct.get('id')) }).pipe(Effect.flatMap((identity) => Effect.orDie(Schema.encodeEffect(UxpPeer)(UxpPeer.make(identity))))), { capacity: 1, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
         const suppressed = Layer.effect(Dialogs)(
             Effect.map(Effect.context<RD>(), (services) => {
                 const held = Effect.updateContext(dialogs, (scope: Context.Context<Scope.Scope>) => Context.merge(services, scope));
@@ -218,8 +218,10 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
                 () => new Cause.NoSuchElementError(`${id} manifest: requiredPermissions.network.domains lists no WebSocket URL`),
             ),
         );
+        const served = UxpPeer.Rpcs.merge(group.middleware(Dialogs));
+        const servedHandlers = Layer.mergeAll(handlers, suppressed, UxpPeer.Rpcs.toLayer({ events: () => Rpc.fork(events) }));
         return Effect.all([url, peer]).pipe(
-            Effect.flatMap(([at, identity]) => Layer.launch(Link.dial(group.middleware(Dialogs), Layer.merge(handlers, suppressed), { url: at, peer: Cache.get(identity, undefined), events }))),
+            Effect.flatMap(([at, identity]) => Layer.launch(Peer.dial(served, { url: new URL(UxpPeer.path, at), peer: Cache.get(identity, undefined), concurrency: 1 }).pipe(Layer.provide([servedHandlers, RpcSerialization.layerJson])))),
             logFailure,
             Effect.forkScoped,
             Layer.effectDiscard,

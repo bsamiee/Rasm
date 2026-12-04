@@ -5,7 +5,7 @@ import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Endpoint, Upstream } from '@rasm/mcp/upstream';
+import { Upstream } from '@rasm/mcp/upstream';
 import { Unmatched } from '@rasm/search/unmatched';
 import { UXP_HOSTS } from '@rasm/uxp/manifest';
 import { Array, Duration, Effect, Equivalence, Function, Option, Record, Result, Stream, SubscriptionRef } from 'effect';
@@ -54,7 +54,9 @@ const Native = {
                 const port = (open: Option.Option<readonly number[]>) => Option.flatMap(open, (held) => Array.head(Array.intersection(served.ports, held)));
                 const early = ToolCall.use(({ returnEarly }) => Target.blocking(row.name, Array.findFirst(Instance.runs(row))).pipe(Effect.provideService(AutomationClient, server), Effect.flatMap(returnEarly)));
                 return Upstream.fromHttp({
-                    peer: Endpoint.make({ application: row.url, path: served.path }),
+                    peer: { application: row.url },
+                    key: `${served.path} in ${row.url.href}`,
+                    label: `${served.path} in ${row.name}`,
                     prefix: served.prefix,
                     refresh: Duration.seconds(30),
                     endpoint: Effect.gen(function* () {
@@ -75,7 +77,7 @@ const Native = {
             return changes.pipe(
                 Stream.map(Array.filterMap((row: Listed) => Option.match(Record.get(NATIVE, row.product), { onNone: () => Result.failVoid, onSome: (served) => Result.succeed([row, served] as const) }))),
                 Stream.changesWith(Array.makeEquivalence(Equivalence.mapInput(Equivalence.Struct({ url: Equivalence.mapInput(Equivalence.String, (url: URL) => url.href), version: Option.makeEquivalence(Equivalence.String) }), ([row]: readonly [Listed, (typeof NATIVE)[string]]) => row))),
-                Stream.switchMap((served) => Array.match(Array.map(served, proxy), { onEmpty: () => Stream.succeed([]), onNonEmpty: (upstreams) => Stream.map(Stream.zipLatestAll(...upstreams), Array.flatten) })),
+                Stream.switchMap((served) => Array.match(Array.map(served, proxy), { onEmpty: () => Stream.succeed([]), onNonEmpty: (upstreams) => Stream.map(Stream.zipLatestAll(...Array.map(upstreams, Stream.prepend([Array.empty()]))), Array.flatten) })),
             );
         }),
     ),

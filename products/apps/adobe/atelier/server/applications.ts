@@ -10,12 +10,11 @@ import { readShortcuts as indesignShortcuts } from '@rasm/indesign/workspace/sho
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Handle } from '@rasm/mcp/server';
-import type { Upstream } from '@rasm/mcp/upstream';
 import { readShortcuts as photoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
-import { Link } from '@rasm/rpc/link';
 import { UxpLogs } from '@rasm/uxp/logs';
 import { UXP_HOSTS } from '@rasm/uxp/manifest';
-import { Array, Cache, Config, Context, Duration, Effect, Exit, type FileSystem, HashMap, Layer, Option, Predicate, Record } from 'effect';
+import { UxpPeer } from '@rasm/uxp/requests';
+import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, HashMap, Layer, Option, Predicate, Record } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
 
@@ -28,7 +27,9 @@ type ToolSpecs = Parameters<typeof InterfaceDescription.applyTools>[1];
 
 const SHORTCUTS: Record.ReadonlyRecord<
     string,
-    (row: Listed) => Effect.Effect<
+    (
+        row: Listed,
+    ) => Effect.Effect<
         { readonly rows: readonly (readonly [string, HashMap.HashMap.Value<ToolSpecs['tools']>])[]; readonly toolbar?: readonly string[] },
         Effect.Error<ReturnType<typeof photoshopShortcuts | typeof illustratorShortcuts | typeof indesignShortcuts>>,
         Effect.Services<ReturnType<typeof photoshopShortcuts | typeof illustratorShortcuts | typeof indesignShortcuts>>
@@ -43,18 +44,18 @@ const SHORTCUTS: Record.ReadonlyRecord<
 
 class Applications extends Context.Service<Applications>()('@rasm/atelier/applications', {
     make: Effect.gen(function* () {
-        const [catalog, files] = yield* Effect.all([ApplicationCatalog, Effect.context<FileSystem.FileSystem>()]);
+        const [catalog, files] = yield* Effect.all([ApplicationCatalog, FileSystem.FileSystem]);
         const declared = yield* Cache.makeWith(read, { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
         return {
             toolbar: (row: Listed) => Cache.get(declared, row),
-            logs: (row: Listed) => Effect.provideContext(UxpLogs.folders(row), files),
-            route: Effect.fnUntraced(function* (peers: Array.NonEmptyReadonlyArray<Upstream['peer']>) {
+            logs: (row: Listed) => Effect.provideService(UxpLogs.folders(row), FileSystem.FileSystem, files),
+            route: Effect.fnUntraced(function* <P extends { readonly application: UxpPeer['application'] }>(peers: Array.NonEmptyReadonlyArray<P>) {
                 const [handle, known] = yield* Effect.all([Handle.current, catalog.byBundle]);
                 const targeted = yield* Effect.transposeOption(Option.map(handle, (state) => state.get(Target)));
                 const held = Option.flatMap(targeted, (state) => state.held);
                 const target = held.pipe(
                     Option.flatMap(({ bundle }) => Record.get(known, bundle)),
-                    Option.flatMap((row) => Array.findFirst(peers, Link.runsIn(row))),
+                    Option.flatMap((row) => Array.findFirst(peers, UxpPeer.runsIn(row))),
                 );
                 const names = Array.dedupe(peers.map(({ application }) => (Predicate.isString(application) ? application : Option.match(Record.get(known, application.href), { onNone: () => application.href, onSome: ({ name }) => name }))));
                 const rows = names.map((name) => new Row({ head: [name], call: Target.open(name) }));
