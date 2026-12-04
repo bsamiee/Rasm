@@ -406,7 +406,8 @@ auto check_images(const Pool<Image>& images, Rows rows) -> std::expected<Rows, R
 template <auto Elements, auto Count, auto Column>
 auto copy(const RasmRhinoDisplayList& list, Rows& rows) -> std::expected<void, Refusal> {
     return elements_of(list.*Elements, list.*Count).transform([&rows](auto elements) {
-        rows.*Column = elements | std::views::transform([](const auto& element) { return std::bit_cast<std::ranges::range_value_t<std::remove_reference_t<decltype(rows.*Column)>>>(element); })
+        rows.*Column = elements
+                       | std::views::transform([](const auto& element) { return std::bit_cast<std::ranges::range_value_t<std::remove_reference_t<decltype(rows.*Column)>>>(element); })
                        | std::ranges::to<std::vector>();
     });
 }
@@ -502,8 +503,8 @@ auto ranges_of(const Rows& rows, std::span<const RasmRhinoFont> fonts) -> std::v
     ranges.append_range(rows.cells | std::views::transform(&RasmRhinoCell::text));
     ranges.append_range(rows.cells | std::views::transform(&RasmRhinoCell::caption));
     ranges.append_range(rows.cells | std::views::transform(&RasmRhinoCell::placeholder));
-    ranges.append_range(rows.primitives | std::views::filter(kind(RasmRhinoPrimitiveKindGeometry))
-                        | std::views::transform([](const RasmRhinoPrimitive& primitive) { return primitive.data.geometry.texture; }));
+    ranges.append_range(
+        rows.primitives | std::views::filter(kind(RasmRhinoPrimitiveKindGeometry)) | std::views::transform([](const RasmRhinoPrimitive& primitive) { return primitive.data.geometry.texture; }));
     ranges.append_range(rows.primitives | std::views::filter(kind(RasmRhinoPrimitiveKindImage)) | std::views::transform([](const RasmRhinoPrimitive& primitive) { return primitive.data.image.svg; }));
     return ranges;
 }
@@ -736,8 +737,8 @@ auto reach(const Rows& rows, const RasmRhinoPaint& paint) -> std::vector<RasmRhi
 
 auto reach(const Rows& rows, const RasmRhinoStateStyle& surface) -> std::vector<RasmRhinoScalar> {
     std::vector<RasmRhinoScalar> held{std::from_range, scalars_of(surface)};
-    held.append_range(std::array{surface.fill, surface.stroke, surface.ink, surface.halo} | std::views::transform([&rows](const RasmRhinoPaint& paint) { return reach(rows, paint); })
-                      | std::views::join);
+    held.append_range(
+        std::array{surface.fill, surface.stroke, surface.ink, surface.halo} | std::views::transform([&rows](const RasmRhinoPaint& paint) { return reach(rows, paint); }) | std::views::join);
     return held;
 }
 
@@ -779,12 +780,13 @@ auto reach(const Rows& rows, const RasmRhinoPrimitive& primitive) -> std::vector
     case RasmRhinoPrimitiveKindObject:
         return held;
     case RasmRhinoPrimitiveKindPath:
-        held.append_range(std::array{data.path.places, data.path.samples, data.path.spans} | std::views::transform([&rows](RasmRhinoRange range) { return slice(rows.scalars, range); })
-                          | std::views::join);
+        held.append_range(
+            std::array{data.path.places, data.path.samples, data.path.spans} | std::views::transform([&rows](RasmRhinoRange range) { return slice(rows.scalars, range); }) | std::views::join);
         return held;
     case RasmRhinoPrimitiveKindRuler:
         held.append_range(reach(rows, rows.rails[data.ruler.rail]));
-        held.append_range(slice(rows.graduations, data.ruler.graduations) | std::views::transform([&rows](const RasmRhinoGraduation& graduation) { return slice(rows.scalars, graduation.marks); })
+        held.append_range(slice(rows.graduations, data.ruler.graduations)
+                          | std::views::transform([&rows](const RasmRhinoGraduation& graduation) { return slice(rows.scalars, graduation.marks); })
                           | std::views::join);
         return held;
     case RasmRhinoPrimitiveKindLabel:
@@ -803,8 +805,11 @@ auto style_scalars(const Rows& rows, std::uint32_t style) -> std::vector<RasmRhi
 
 auto reads_in(const Rows& rows, std::span<const RasmRhinoScalar> scalars) -> Reads {
     const auto operands = [&rows, scalars](Operand operand) {
-        return scalars | std::views::transform([&rows](const RasmRhinoScalar& scalar) { return slice(rows.operations, scalar.program); }) | std::views::join
-               | std::views::filter([operand](const RasmRhinoOperation& operation) { return operand_of(operation.kind) == operand; }) | std::views::transform(&RasmRhinoOperation::component);
+        return scalars
+               | std::views::transform([&rows](const RasmRhinoScalar& scalar) { return slice(rows.operations, scalar.program); })
+               | std::views::join
+               | std::views::filter([operand](const RasmRhinoOperation& operation) { return operand_of(operation.kind) == operand; })
+               | std::views::transform(&RasmRhinoOperation::component);
     };
     return Reads{.parts = operands(Operand::Placed) | std::ranges::to<std::vector>(), .components = std::flat_set<std::uint32_t>{std::from_range, operands(Operand::Component)}};
 }
@@ -827,8 +832,10 @@ auto placement_reads(const Rows& rows, const RasmRhinoPart& part) -> Reads {
 }
 
 auto drawing_reads(const Rows& rows, const RasmRhinoPart& part) -> Reads {
-    std::vector<RasmRhinoScalar> scalars = slice(rows.primitives, part.primitives) | std::views::transform([&rows](const RasmRhinoPrimitive& primitive) { return reach(rows, primitive); })
-                                           | std::views::join | std::ranges::to<std::vector>();
+    std::vector<RasmRhinoScalar> scalars = slice(rows.primitives, part.primitives)
+                                           | std::views::transform([&rows](const RasmRhinoPrimitive& primitive) { return reach(rows, primitive); })
+                                           | std::views::join
+                                           | std::ranges::to<std::vector>();
     scalars.append_range(style_scalars(rows, part.readout_style));
     scalars.append_range(slice(rows.readout_runs, part.readout) | std::views::transform(&RasmRhinoReadoutRun::value));
     return reads_in(rows, scalars);
@@ -874,13 +881,14 @@ auto reads_of(std::span<const Reads> placements, std::span<const Reads> drawings
         components.insert_range(moved(placements[part].parts));
         moving[part] = std::move(components);
     }
-    return std::views::zip(moving, drawings) | std::views::transform([&moved](const auto& part) {
-               const auto& [placing, drawing] = part;
-               std::flat_set<std::uint32_t> components = placing;
-               components.insert_range(drawing.components);
-               components.insert_range(moved(drawing.parts));
-               return std::move(components).extract();
-           })
+    return std::views::zip(moving, drawings)
+           | std::views::transform([&moved](const auto& part) {
+                 const auto& [placing, drawing] = part;
+                 std::flat_set<std::uint32_t> components = placing;
+                 components.insert_range(drawing.components);
+                 components.insert_range(moved(drawing.parts));
+                 return std::move(components).extract();
+             })
            | std::ranges::to<std::vector>();
 }
 

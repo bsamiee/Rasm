@@ -368,11 +368,13 @@ auto settings_of(const display::Reader& reader, const ON_Xform& outer, const ON_
                         .distance = drag.distance.count == 0U ? std::nullopt : std::optional{evaluate(reader, rows.scalars[drag.distance.first])},
                         .snap_points = points_of(reader, drag.snap_points, outer),
                         .construction_points = points_of(reader, drag.construction_points, outer),
-                        .previews = display::slice(rows.objects, drag.previews) | std::views::transform([document](const ON_UUID& id) {
-                                        const CRhinoObject* const object = CRhinoObject::FromId(document, id);
-                                        return object == nullptr ? std::optional<CRhinoObjRef>{} : std::optional{CRhinoObjRef{object}};
-                                    })
-                                    | std::views::join | std::ranges::to<std::vector>(),
+                        .previews = display::slice(rows.objects, drag.previews)
+                                    | std::views::transform([document](const ON_UUID& id) {
+                                          const CRhinoObject* const object = CRhinoObject::FromId(document, id);
+                                          return object == nullptr ? std::optional<CRhinoObjRef>{} : std::optional{CRhinoObjRef{object}};
+                                      })
+                                    | std::views::join
+                                    | std::ranges::to<std::vector>(),
                         .flags = drag.flags,
                         .elevator = drag.elevator,
                     };
@@ -729,11 +731,13 @@ auto joined(const display::List& list, display::Evaluation& evaluation, const Ho
     const Drag& drag = *held.drag;
     const display::Rows& rows = list.rows;
     const display::Reader reader{list, evaluation, drag.part};
-    const std::vector<std::uint32_t> members = drag_slice(rows, drag.part, rows.joins, &RasmRhinoDrag::joins) | std::views::filter([&](const RasmRhinoJoin& join) {
-                                                   return !display::is_locked(rows, join.component) && !std::ranges::contains(drag.order, join.component)
-                                                          && !std::ranges::contains(drag.carried, join.component) && display::equal(evaluate(reader, join.when), 1.0);
-                                               })
-                                               | std::views::transform(&RasmRhinoJoin::component) | std::ranges::to<std::vector>();
+    const std::vector<std::uint32_t> members = drag_slice(rows, drag.part, rows.joins, &RasmRhinoDrag::joins)
+                                               | std::views::filter([&](const RasmRhinoJoin& join) {
+                                                     return !display::is_locked(rows, join.component) && !std::ranges::contains(drag.order, join.component)
+                                                            && !std::ranges::contains(drag.carried, join.component) && display::equal(evaluate(reader, join.when), 1.0);
+                                                 })
+                                               | std::views::transform(&RasmRhinoJoin::component)
+                                               | std::ranges::to<std::vector>();
     if (members.empty()) {
         return settlement;
     }
@@ -893,7 +897,8 @@ auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const
             const display::Reader reader{target, evaluation, part};
             const ON_Xform motions = outer_of(reader, values_of(target, &display::Value::current));
             return settings_of(reader, motions * framing_of(reader), motions, pointer.point, document).transform([&](Settings settings) {
-                std::flat_map<std::uint32_t, double> increments = components | std::views::transform([&](std::uint32_t component) { return std::pair{component, increment_of(reader, component)}; })
+                std::flat_map<std::uint32_t, double> increments = components
+                                                                  | std::views::transform([&](std::uint32_t component) { return std::pair{component, increment_of(reader, component)}; })
                                                                   | std::ranges::to<std::flat_map<std::uint32_t, double>>();
                 display::hold(target);
                 display::List base = display::base_of(target, evaluation);
@@ -913,7 +918,9 @@ auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const
                             .settings = std::move(settings),
                             .base = std::move(base),
                             .order = drag_slice(rows, part, rows.motions, &RasmRhinoDrag::motions)
-                                     | std::views::transform([](const RasmRhinoMotion& motion) { return display::indices_of(motion.components); }) | std::views::join | std::ranges::to<std::vector>(),
+                                     | std::views::transform([](const RasmRhinoMotion& motion) { return display::indices_of(motion.components); })
+                                     | std::views::join
+                                     | std::ranges::to<std::vector>(),
                             .start = pointer.point,
                             .sampled = pointer.point,
                             .geared = pointer.point,

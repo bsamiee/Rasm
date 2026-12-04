@@ -189,8 +189,10 @@ private:
         }
         held_.push_back(*std::move(pressed));
         for (input::Hold& held : held_ | std::views::filter([](const input::Hold& other) { return other.drag.has_value(); })) {
-            held.drag->carried = held_ | std::views::filter([&held](const input::Hold& other) { return &other != &held; })
-                                 | std::views::transform([](const input::Hold& other) -> const std::vector<std::uint32_t>& { return other.increments.keys(); }) | std::views::join
+            held.drag->carried = held_
+                                 | std::views::filter([&held](const input::Hold& other) { return &other != &held; })
+                                 | std::views::transform([](const input::Hold& other) -> const std::vector<std::uint32_t>& { return other.increments.keys(); })
+                                 | std::views::join
                                  | std::ranges::to<std::vector>();
         }
     }

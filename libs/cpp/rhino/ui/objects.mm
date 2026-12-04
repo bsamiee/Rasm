@@ -103,21 +103,24 @@ auto owns(const display::Rows& rows, const Target& target, std::uint32_t part) -
 auto selection_of(const Target& target, std::optional<ON_4iRect> port) -> display::Selection { return {.port = target.cell ? port : std::nullopt, .parts = target.parts}; }
 
 auto stops_of(const Overlay& overlay, std::span<const Target> targets) -> std::vector<Part> {
-    return targets | std::views::transform([&overlay](const Target& target) {
-               const std::shared_ptr<display::List> list = overlay.list_of(target.list);
-               return display::indices_of(list == nullptr ? RasmRhinoRange{.first = 0U, .count = 0U} : target.parts) | std::views::filter([list, &target](std::uint32_t part) {
-                          const RasmRhinoPart& row = list->rows.parts[part];
-                          return owns(list->rows, target, part) && row.input.kind != RasmRhinoInputKindPassive && !has_flag(row.flags, RasmRhinoPartFlagBitsDisabled)
-                                 && (row.input.kind != RasmRhinoInputKindChoose || display::equal(list->values[row.input.component].current, row.input.choice)
-                                     || std::ranges::none_of(display::indices_of(list->rows.parts), [&](std::uint32_t other) {
-                                            const RasmRhinoInput& input = list->rows.parts[other].input;
-                                            return input.kind == RasmRhinoInputKindChoose && input.component == row.input.component
-                                                   && (other < part || display::equal(list->values[input.component].current, input.choice));
-                                        }));
-                      })
-                      | std::views::transform([&target](std::uint32_t part) { return Part{.list = target.list, .part = part}; });
-           })
-           | std::views::join | std::ranges::to<std::vector>();
+    return targets
+           | std::views::transform([&overlay](const Target& target) {
+                 const std::shared_ptr<display::List> list = overlay.list_of(target.list);
+                 return display::indices_of(list == nullptr ? RasmRhinoRange{.first = 0U, .count = 0U} : target.parts)
+                        | std::views::filter([list, &target](std::uint32_t part) {
+                              const RasmRhinoPart& row = list->rows.parts[part];
+                              return owns(list->rows, target, part) && row.input.kind != RasmRhinoInputKindPassive && !has_flag(row.flags, RasmRhinoPartFlagBitsDisabled)
+                                     && (row.input.kind != RasmRhinoInputKindChoose || display::equal(list->values[row.input.component].current, row.input.choice)
+                                         || std::ranges::none_of(display::indices_of(list->rows.parts), [&](std::uint32_t other) {
+                                                const RasmRhinoInput& input = list->rows.parts[other].input;
+                                                return input.kind == RasmRhinoInputKindChoose && input.component == row.input.component
+                                                       && (other < part || display::equal(list->values[input.component].current, input.choice));
+                                            }));
+                          })
+                        | std::views::transform([&target](std::uint32_t part) { return Part{.list = target.list, .part = part}; });
+             })
+           | std::views::join
+           | std::ranges::to<std::vector>();
 }
 
 auto next_stop(std::span<const Part> stops, std::optional<Part> focused, bool forward) -> std::optional<Part> {
@@ -128,10 +131,11 @@ auto next_stop(std::span<const Part> stops, std::optional<Part> focused, bool fo
 
 auto sibling_of(const display::List& list, std::uint32_t part, double steps) -> std::optional<std::uint32_t> {
     const std::uint32_t component = list.rows.parts[part].input.component;
-    const std::vector<std::uint32_t> siblings = display::indices_of(list.rows.parts) | std::views::filter([&](std::uint32_t other) {
-                                                    const RasmRhinoInput& input = list.rows.parts[other].input;
-                                                    return input.kind == RasmRhinoInputKindChoose && input.component == component;
-                                                })
+    const std::vector<std::uint32_t> siblings = display::indices_of(list.rows.parts)
+                                                | std::views::filter([&](std::uint32_t other) {
+                                                      const RasmRhinoInput& input = list.rows.parts[other].input;
+                                                      return input.kind == RasmRhinoInputKindChoose && input.component == component;
+                                                  })
                                                 | std::ranges::to<std::vector>();
     const std::ptrdiff_t next = std::distance(siblings.begin(), std::ranges::find(siblings, part)) + static_cast<std::ptrdiff_t>(steps);
     return next >= 0 && next < std::ssize(siblings) ? std::optional{siblings[static_cast<std::size_t>(next)]} : std::nullopt;
@@ -1091,7 +1095,8 @@ extern "C" RasmRhinoStatus rasm_rhino_ui_object_focus(RasmRhinoSession* session,
                 return placed ? std::min(nearest, ON_2dPoint{box.Center()}.DistanceTo(center)) : nearest;
             });
         };
-        auto candidates = session->ui->overlays | std::views::transform([](const std::weak_ptr<Overlay>& held) { return held.lock(); })
+        auto candidates = session->ui->overlays
+                          | std::views::transform([](const std::weak_ptr<Overlay>& held) { return held.lock(); })
                           | std::views::filter([&viewport](const std::shared_ptr<Overlay>& overlay) { return overlay != nullptr && overlay->shows(viewport); });
         const auto nearest = std::ranges::min_element(candidates, std::ranges::less{}, distance);
         return require(nearest != candidates.end(), Refusal::Missing).and_then([&] -> std::expected<void, Refusal> {

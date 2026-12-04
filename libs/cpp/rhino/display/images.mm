@@ -72,10 +72,10 @@ auto svg_of(const ON_wString& text) -> std::expected<Image, Refusal> {
 
 auto raster_of(Svg& svg, unsigned int viewport, const RasmRhinoViewportRectangle& destination) -> std::expected<std::reference_wrapper<const CRhinoDib>, Refusal> {
     const unsigned int frame = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
-    const unsigned int previous = std::ranges::fold_left(svg.rasters | std::views::filter([viewport, frame](const Raster& raster) { return raster.viewport == viewport && raster.frame < frame; })
-                                                             | std::views::transform(&Raster::frame),
-                                                         0U,
-                                                         std::ranges::max);
+    const unsigned int previous = std::ranges::fold_left(
+        svg.rasters | std::views::filter([viewport, frame](const Raster& raster) { return raster.viewport == viewport && raster.frame < frame; }) | std::views::transform(&Raster::frame),
+        0U,
+        std::ranges::max);
     std::erase_if(svg.rasters, [viewport, previous](const Raster& raster) {
         return CRhinoViewport::FromRuntimeSerialNumber(raster.viewport) == nullptr || (raster.viewport == viewport && raster.frame < previous);
     });

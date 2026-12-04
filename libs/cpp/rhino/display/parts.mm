@@ -879,8 +879,10 @@ auto order_of(const Candidate& candidate) noexcept -> Order {
 
 auto collect(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const View& view, Clock::time_point now) -> void {
     evaluation.candidates.clear();
-    const std::vector<Reader> readers = indices_of(list.rows.parts) | std::views::transform([&list, &evaluation](std::uint32_t part) { return Reader{list, evaluation, part}; })
-                                        | std::views::filter(in_model) | std::ranges::to<std::vector>();
+    const std::vector<Reader> readers = indices_of(list.rows.parts)
+                                        | std::views::transform([&list, &evaluation](std::uint32_t part) { return Reader{list, evaluation, part}; })
+                                        | std::views::filter(in_model)
+                                        | std::ranges::to<std::vector>();
     const auto depth_of = [&view](const Reader& reader) { return -(view.camera * reader.placement().origin).z; };
     const auto radius_of = [&evaluation, now](const Reader& reader) { return 0.5 * look_of(reader, now).extent * evaluation.dpi; };
     const auto active = [&list](const Reader& reader) {
@@ -913,14 +915,17 @@ auto collect(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline
 }
 
 auto settle(const State& state, const List& drawing, CRhinoDisplayPipeline& pipeline, const CRhinoViewport& viewport, const View& view, Clock::time_point now, unsigned int frame) -> void {
-    auto listed = state.lists.entries() | std::views::transform([](const auto entry) -> List& { return *entry.value.get(); })
+    auto listed = state.lists.entries()
+                  | std::views::transform([](const auto entry) -> List& { return *entry.value.get(); })
                   | std::views::filter([&](const List& list) { return &list == &drawing || hosted(state, list.handle, viewport, &Host::shows); });
     for (List& list : listed) {
         Evaluation& evaluation = prepare(list, view, now);
         collect(list, evaluation, pipeline, view, now);
         evaluation.frame = frame;
     }
-    auto board = listed | std::views::transform([&view](List& list) -> std::vector<Candidate>& { return evaluation_for(list, view.serial).candidates; }) | std::views::join
+    auto board = listed
+                 | std::views::transform([&view](List& list) -> std::vector<Candidate>& { return evaluation_for(list, view.serial).candidates; })
+                 | std::views::join
                  | std::ranges::to<std::vector<std::reference_wrapper<Candidate>>>();
     std::ranges::stable_sort(board, {}, order_of);
     for (Candidate& candidate : board) {
@@ -1336,7 +1341,8 @@ auto base_of(const List& list, const Evaluation& evaluation) -> List {
     List base{
         .rows = list.rows,
         .registration = list.registration,
-        .values = list.values | std::views::transform([](const Value& value) { return Value{.current = value.current, .initial = value.current, .requested = value.current, .from = value.current}; })
+        .values = list.values
+                  | std::views::transform([](const Value& value) { return Value{.current = value.current, .initial = value.current, .requested = value.current, .from = value.current}; })
                   | std::ranges::to<std::vector>(),
         .interaction = list.interaction,
     };
@@ -1398,7 +1404,8 @@ auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selec
     }
     const bool front = pipeline.DepthMode() == DM_ALWAYS_IN_FRONT;
     for (const Pass pass : magic_enum::enum_values<Pass>()) {
-        auto members = indices_of(parts_of(list, selection)) | std::views::transform([&list, &evaluation](std::uint32_t index) { return Reader{list, evaluation, index}; })
+        auto members = indices_of(parts_of(list, selection))
+                       | std::views::transform([&list, &evaluation](std::uint32_t index) { return Reader{list, evaluation, index}; })
                        | std::views::filter([&selection, pass, front](const Reader& reader) {
                              return is_selected(reader, selection) && takes(pass, front || is_flat(reader.row()), style_of(reader, reader.row().style).occluded_opacity);
                          });
@@ -1430,8 +1437,9 @@ auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const 
         return std::nullopt;
     }
     Evaluation& evaluation = *found;
-    return std::ranges::fold_left(indices_of(parts_of(list, selection)) | std::views::transform([&list, &evaluation](std::uint32_t index) { return Reader{list, evaluation, index}; })
-                                      | std::views::filter([&selection](const Reader& reader) { return is_selected(reader, selection) && reader.placement().state != RasmRhinoStyleStateDisabled; }),
+    return std::ranges::fold_left(indices_of(parts_of(list, selection)) | std::views::transform([&list, &evaluation](std::uint32_t index) {
+                                      return Reader{list, evaluation, index};
+                                  }) | std::views::filter([&selection](const Reader& reader) { return is_selected(reader, selection) && reader.placement().state != RasmRhinoStyleStateDisabled; }),
                                   std::optional<Hit>{},
                                   [&](std::optional<Hit> best, const Reader& reader) {
                                       const std::optional<Hit> hit = hit_of(reader, viewport, camera, selection, pointer);

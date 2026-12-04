@@ -74,7 +74,8 @@ public:
     }
 
     auto entries() const noexcept [[clang::lifetimebound]] {
-        return std::views::indices(slots_.size()) | std::views::filter([this](std::size_t index) { return slots_[index].value.has_value(); })
+        return std::views::indices(slots_.size())
+               | std::views::filter([this](std::size_t index) { return slots_[index].value.has_value(); })
                | std::views::transform([this](std::size_t index) { return Entry{.handle = handle_at(static_cast<std::uint32_t>(index)), .value = *slots_[index].value}; });
     }
 

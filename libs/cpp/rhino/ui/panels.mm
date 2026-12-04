@@ -106,8 +106,9 @@ public:
             if (list == nullptr) {
                 continue;
             }
-            for (const auto run : display::indices_of(list->rows.cells) | std::views::filter([&](std::uint32_t cell) { return list->rows.cells[cell].panel == slot.panel; })
-                                      | std::views::chunk_by([&](std::uint32_t left, std::uint32_t right) { return list->rows.cells[left].row == list->rows.cells[right].row; })) {
+            for (const auto run : display::indices_of(list->rows.cells) | std::views::filter([&](std::uint32_t cell) {
+                                      return list->rows.cells[cell].panel == slot.panel;
+                                  }) | std::views::chunk_by([&](std::uint32_t left, std::uint32_t right) { return list->rows.cells[left].row == list->rows.cells[right].row; })) {
                 const std::vector<PanelCell> built =
                     run | std::views::transform([&](std::uint32_t cell) { return reuse(prior, overlay, slot.list, cell, list->rows.cells[cell].kind); }) | std::ranges::to<std::vector>();
                 std::vector<std::shared_ptr<CRhinoUserInterfaceControl>> controls =
@@ -302,8 +303,11 @@ auto dismiss(Overlay& overlay, const CRhinoMouseEventArgs& mouse, display::Clock
     if (overlay.panels == nullptr) {
         return false;
     }
-    std::vector<Waiting> dismissals = overlay.panels->grids | std::views::filter([](const std::shared_ptr<Panel>& grid) { return grid->Visible(); }) | std::views::transform(&Panel::slots)
-                                      | std::views::join | std::views::filter([&overlay](const Slot& slot) {
+    std::vector<Waiting> dismissals = overlay.panels->grids
+                                      | std::views::filter([](const std::shared_ptr<Panel>& grid) { return grid->Visible(); })
+                                      | std::views::transform(&Panel::slots)
+                                      | std::views::join
+                                      | std::views::filter([&overlay](const Slot& slot) {
                                             const std::shared_ptr<display::List> list = overlay.list_of(slot.list);
                                             return list != nullptr && list->rows.panels[slot.panel].dismissed.count != 0U;
                                         })

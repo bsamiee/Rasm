@@ -339,11 +339,13 @@ auto record_shape(const RasmRhinoShape& shape) -> std::vector<Stroke> {
         break;
     }
     const auto unit = std::bit_cast<ON_Xform>(shape.unit);
-    std::vector<Stroke> strokes = std::move(recorder).take() | std::views::as_rvalue | std::views::transform([&unit, similar = unit.IsSimilarity() != 0](Stroke stroke) {
-                                      std::unique_ptr<ON_Curve> curve = similar ? std::move(stroke.curve) : std::unique_ptr<ON_Curve>{stroke.curve->NurbsCurve()};
-                                      stroke.curve = curve && curve->Transform(unit) ? std::move(curve) : nullptr;
-                                      return stroke;
-                                  })
+    std::vector<Stroke> strokes = std::move(recorder).take()
+                                  | std::views::as_rvalue
+                                  | std::views::transform([&unit, similar = unit.IsSimilarity() != 0](Stroke stroke) {
+                                        std::unique_ptr<ON_Curve> curve = similar ? std::move(stroke.curve) : std::unique_ptr<ON_Curve>{stroke.curve->NurbsCurve()};
+                                        stroke.curve = curve && curve->Transform(unit) ? std::move(curve) : nullptr;
+                                        return stroke;
+                                    })
                                   | std::ranges::to<std::vector>();
     std::erase_if(strokes, [](const Stroke& stroke) { return stroke.curve == nullptr; });
     return strokes;
@@ -466,7 +468,8 @@ auto build_geometry(const Reader& reader, const RasmRhinoPrimitive& row) -> Prim
         [&](const std::shared_ptr<const ON_Curve>& curve) { return outlined(reader, row, stroke_of(std::unique_ptr<ON_Curve>{curve->DuplicateCurve()}, {})); },
         [&](const std::shared_ptr<const ON_Hatch>& hatch) {
             std::vector<Stroke> strokes = std::views::iota(0, hatch->LoopCount())
-                                          | std::views::transform([&hatch](int loop) { return Stroke{.curve = std::unique_ptr<ON_Curve>{hatch->LoopCurve3d(loop)}}; }) | std::ranges::to<std::vector>();
+                                          | std::views::transform([&hatch](int loop) { return Stroke{.curve = std::unique_ptr<ON_Curve>{hatch->LoopCurve3d(loop)}}; })
+                                          | std::ranges::to<std::vector>();
             std::erase_if(strokes, [](const Stroke& stroke) { return stroke.curve == nullptr; });
             return PrimitiveCache{.strokes = std::move(strokes), .fill = grade(reader, row.fill, *hatch)};
         },
@@ -693,13 +696,14 @@ auto draw_cache(const Reader& reader, std::uint32_t primitive, const Look& look,
     if (const ON_Color fill = with_opacity(look.fill, look.opacity); built.fill && visible(fill)) {
         draw_fill(pipeline, *built.fill, fill, look.opacity, built.filled);
     }
-    const std::vector<Shaft> shafts = built.strokes | std::views::transform([&](const Stroke& stroke) {
-                                          const std::array<std::optional<Head>, 2> heads{
-                                              head_at(pipeline, *stroke.curve, stroke.heads[0], 0, look.extent, look.dpi),
-                                              head_at(pipeline, *stroke.curve, stroke.heads[1], 1, look.extent, look.dpi),
-                                          };
-                                          return Shaft{.heads = heads, .span = pen.dashed ? std::nullopt : shaft_of(*stroke.curve, heads)};
-                                      })
+    const std::vector<Shaft> shafts = built.strokes
+                                      | std::views::transform([&](const Stroke& stroke) {
+                                            const std::array<std::optional<Head>, 2> heads{
+                                                head_at(pipeline, *stroke.curve, stroke.heads[0], 0, look.extent, look.dpi),
+                                                head_at(pipeline, *stroke.curve, stroke.heads[1], 1, look.extent, look.dpi),
+                                            };
+                                            return Shaft{.heads = heads, .span = pen.dashed ? std::nullopt : shaft_of(*stroke.curve, heads)};
+                                        })
                                       | std::ranges::to<std::vector>();
     std::array<std::span<const ON_Line>, 2> marked{};
     if (pen.dashed || reader.rows().primitives[primitive].kind == RasmRhinoPrimitiveKindRuler) {

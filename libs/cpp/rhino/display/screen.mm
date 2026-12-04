@@ -64,10 +64,11 @@ auto measure_line(ON_wString text, const ON_Font& font, std::optional<int> tabul
         .line =
             Line{
                 .text = std::move(text),
-                .positions = std::views::zip(std::views::indices(cells.size()), cells, starts) | std::views::transform([&](const auto& glyph) {
-                                 const auto& [index, held, start] = glyph;
-                                 return ON_2dPoint{start + (static_cast<double>(index) * spacing) + (0.5 * scale * (width(held) - held->GlyphBox().m_advance.i)), 0.0};
-                             })
+                .positions = std::views::zip(std::views::indices(cells.size()), cells, starts)
+                             | std::views::transform([&](const auto& glyph) {
+                                   const auto& [index, held, start] = glyph;
+                                   return ON_2dPoint{start + (static_cast<double>(index) * spacing) + (0.5 * scale * (width(held) - held->GlyphBox().m_advance.i)), 0.0};
+                               })
                              | std::ranges::to<std::vector>(),
                 .origin = ON_2dVector{0.0, -baseline},
             },
@@ -132,11 +133,13 @@ auto draw_nine_slice(CRhinoDisplayEngine& engine, Bitmap& bitmap, const ON_4iRec
 auto measure(ON_wString text, const ON_Font& font, double height, double tracking, RasmRhinoStyleFlags flags) -> Run {
     const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
     const double leading = scale * font.FontMetrics().LineSpace();
-    const std::vector<int> numerals = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U) | std::views::transform([&font](ON__UINT32 point) {
-                                          const ON_FontGlyph* const glyph = font.CodePointGlyph(point);
-                                          return glyph == nullptr ? std::nullopt : std::optional{glyph->GlyphBox().m_advance.i};
-                                      })
-                                      | std::views::join | std::ranges::to<std::vector>();
+    const std::vector<int> numerals = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U)
+                                      | std::views::transform([&font](ON__UINT32 point) {
+                                            const ON_FontGlyph* const glyph = font.CodePointGlyph(point);
+                                            return glyph == nullptr ? std::nullopt : std::optional{glyph->GlyphBox().m_advance.i};
+                                        })
+                                      | std::views::join
+                                      | std::ranges::to<std::vector>();
     const std::optional<int> tabular = numerals.empty() || std::ranges::min(numerals) == std::ranges::max(numerals) ? std::nullopt : std::optional{std::ranges::max(numerals)};
     ON_wString cased = has_flag(flags, RasmRhinoStyleFlagBitsUppercase) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
     if (cased.FindOneOf(L"\r\u2028\u2029") >= 0) {
@@ -146,10 +149,11 @@ auto measure(ON_wString text, const ON_Font& font, double height, double trackin
     }
     const std::wstring_view whole{static_cast<const wchar_t*>(cased), static_cast<std::size_t>(cased.Length())};
     std::vector<LineMetrics> measured =
-        std::views::zip(std::views::iota(0UZ), whole | std::views::split(L'\n')) | std::views::transform([&](const auto& row) {
-            const auto& [index, line] = row;
-            return measure_line(ON_wString{std::to_address(line.begin()), static_cast<int>(std::ranges::distance(line))}, font, tabular, scale, tracking, static_cast<double>(index) * leading);
-        })
+        std::views::zip(std::views::iota(0UZ), whole | std::views::split(L'\n'))
+        | std::views::transform([&](const auto& row) {
+              const auto& [index, line] = row;
+              return measure_line(ON_wString{std::to_address(line.begin()), static_cast<int>(std::ranges::distance(line))}, font, tabular, scale, tracking, static_cast<double>(index) * leading);
+          })
         | std::ranges::to<std::vector>();
     const ON_BoundingBox box = std::ranges::fold_left(measured, ON_BoundingBox::EmptyBoundingBox, [](ON_BoundingBox held, const LineMetrics& line) {
         held.Set(line.min, true);

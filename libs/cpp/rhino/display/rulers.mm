@@ -121,7 +121,9 @@ auto parameters_of(const Track& track, std::span<const double> values) -> std::v
         return !ON_IsValid(raw) ? ON_DBL_QNAN : track.closed ? raw - std::floor(raw) : std::clamp(raw, 0.0, 1.0);
     };
     if (!track.by_length) {
-        return values | std::views::transform(fraction) | std::views::transform([&domain](double at) { return std::isfinite(at) ? domain.ParameterAt(at) : ON_DBL_QNAN; })
+        return values
+               | std::views::transform(fraction)
+               | std::views::transform([&domain](double at) { return std::isfinite(at) ? domain.ParameterAt(at) : ON_DBL_QNAN; })
                | std::ranges::to<std::vector>();
     }
     const std::vector<double> normalized = values | std::views::transform(fraction) | std::ranges::to<std::vector>();
@@ -239,13 +241,14 @@ auto append_stroke(const View& view, std::span<const ON_3dPoint> polyline, doubl
             const ON_Line crossing{at(shown->Min()), at(shown->Max())};
             const double length = ON_2dPoint{crossing.from}.DistanceTo(crossing.to);
             const double offset = std::fmod(phase + ON_2dPoint{at(ahead->Min())}.DistanceTo(crossing.from), period);
-            lines.append_range(std::views::indices(static_cast<std::size_t>(std::ceil((length + offset) / period))) | std::views::transform([&](std::size_t dash) {
-                                   const double begin = (static_cast<double>(dash) * period) - offset;
-                                   return ON_Interval{std::max(begin, 0.0), std::min(begin + on, length)};
-                               })
-                               | std::views::filter([](const ON_Interval& inked) { return inked.IsIncreasing(); }) | std::views::transform([&](const ON_Interval& inked) {
-                                     return ON_Line{view.local * crossing.PointAt(inked[0] / length), view.local * crossing.PointAt(inked[1] / length)};
-                                 }));
+            lines.append_range(
+                std::views::indices(static_cast<std::size_t>(std::ceil((length + offset) / period)))
+                | std::views::transform([&](std::size_t dash) {
+                      const double begin = (static_cast<double>(dash) * period) - offset;
+                      return ON_Interval{std::max(begin, 0.0), std::min(begin + on, length)};
+                  })
+                | std::views::filter([](const ON_Interval& inked) { return inked.IsIncreasing(); })
+                | std::views::transform([&](const ON_Interval& inked) { return ON_Line{view.local * crossing.PointAt(inked[0] / length), view.local * crossing.PointAt(inked[1] / length)}; }));
         }
         phase += ahead ? ON_2dPoint{at(ahead->Min())}.DistanceTo(at(ahead->Max())) : 0.0;
     }
@@ -325,7 +328,8 @@ auto rank_of(const RulerContext& context, const RasmRhinoGraduation& graduation,
                       return Major{.value = value, .index = std::round((value - context.track.get().range[0]) / step)};
                   }) | std::ranges::to<std::vector>()
                 : std::views::zip_transform([](std::size_t index, double value) { return Major{.value = value, .index = static_cast<double>(index)}; }, std::views::indices(marked.size()), marked)
-                      | std::views::filter([&context](const Major& major) { return context.visible.Includes(major.value); }) | std::ranges::to<std::vector>();
+                      | std::views::filter([&context](const Major& major) { return context.visible.Includes(major.value); })
+                      | std::ranges::to<std::vector>();
     std::ranges::sort(majors, {}, &Major::value);
     const double opening = majors.empty() ? 0.0 : majors.front().value;
     std::erase_if(majors, [&](const Major& major) { return !within_turn(context.track, opening, major.value); });
@@ -442,20 +446,22 @@ auto ticks_of(const RulerContext& context, const Rank& rank) -> std::vector<Tick
     const double shortest = std::max(std::min(ruler.medium, ruler.minor), 1.0) * context.dpi;
     const bool room = static_cast<double>(intervals.size()) * std::max(divisions - 1.0, 0.0) * shortest <= context.length;
     std::vector<Tick> ticks = rank.values | std::views::transform([major](double value) { return Tick{.value = value, .length = major, .fixed = true}; }) | std::ranges::to<std::vector>();
-    ticks.append_range(std::array{context.drawn.Min(), context.drawn.Max()} | std::views::filter([&rank, &context](double end) {
-                           return context.visible.Includes(end) && std::ranges::none_of(rank.values, [end](double value) { return equal(value, end); });
-                       })
-                       | std::views::transform([major](double end) { return Tick{.value = end, .length = major, .fixed = true}; }));
+    ticks.append_range(
+        std::array{context.drawn.Min(), context.drawn.Max()}
+        | std::views::filter([&rank, &context](double end) { return context.visible.Includes(end) && std::ranges::none_of(rank.values, [end](double value) { return equal(value, end); }); })
+        | std::views::transform([major](double end) { return Tick{.value = end, .length = major, .fixed = true}; }));
     const std::vector<Tick> divided =
         !room ? std::vector<Tick>{}
-              : intervals | std::views::transform([&](const ON_Interval& interval) {
-                    return std::views::iota(1U, std::max(graduation.divisions, 1U)) | std::views::transform([&ruler, &context, &graduation, divisions, interval](std::uint32_t part) {
-                               return Tick{
-                                   .value = interval.ParameterAt(part / divisions),
-                                   .length = (2U * part == graduation.divisions ? ruler.medium : ruler.minor) * context.dpi,
-                               };
-                           });
-                }) | std::views::join
+              : intervals
+                    | std::views::transform([&](const ON_Interval& interval) {
+                          return std::views::iota(1U, std::max(graduation.divisions, 1U)) | std::views::transform([&ruler, &context, &graduation, divisions, interval](std::uint32_t part) {
+                                     return Tick{
+                                         .value = interval.ParameterAt(part / divisions),
+                                         .length = (2U * part == graduation.divisions ? ruler.medium : ruler.minor) * context.dpi,
+                                     };
+                                 });
+                      })
+                    | std::views::join
                     | std::views::filter(
                         [&](const Tick& tick) { return context.visible.Includes(tick.value) && std::ranges::none_of(ticks, [&tick](const Tick& held) { return equal(held.value, tick.value); }); })
                     | std::ranges::to<std::vector>();
@@ -470,11 +476,13 @@ auto rule_ticks(const RulerContext& context, const Rank& rank, Marks& marks) -> 
     const std::vector<Tick> ticks = ticks_of(context, rank);
     const std::vector<double> values = ticks | std::views::transform(&Tick::value) | std::ranges::to<std::vector>();
     const std::vector<std::optional<RulerFrame>> crossings =
-        parameters_of(context.track, values) | std::views::transform([&context](double parameter) { return across_of(context.track.get().curve, context.ruler, context.view, parameter); })
+        parameters_of(context.track, values)
+        | std::views::transform([&context](double parameter) { return across_of(context.track.get().curve, context.ruler, context.view, parameter); })
         | std::ranges::to<std::vector>();
-    const std::vector<ON_2dPoint> screen = crossings | std::views::transform([](const std::optional<RulerFrame>& across) {
-                                               return across.transform([](const RulerFrame& held) { return ON_2dPoint{held.screen}; }).value_or(ON_2dPoint::UnsetPoint);
-                                           })
+    const std::vector<ON_2dPoint> screen = crossings
+                                           | std::views::transform([](const std::optional<RulerFrame>& across) {
+                                                 return across.transform([](const RulerFrame& held) { return ON_2dPoint{held.screen}; }).value_or(ON_2dPoint::UnsetPoint);
+                                             })
                                            | std::ranges::to<std::vector>();
     const std::array<std::optional<double>, 2> sides{
         has_flag(context.ruler.get().flags, RasmRhinoRulerFlagBitsLeft) ? std::optional{1.0} : std::nullopt,

@@ -74,7 +74,8 @@ auto listed(const Model& model, std::size_t step) -> std::optional<std::string> 
             return std::format("step {}: entries list handle {}:{} twice", step, handle.index, handle.generation);
         }
     }
-    const std::map<RasmRhinoHandle, int, Order> live = model.issued | std::views::filter([](const auto& record) { return record.second.has_value(); })
+    const std::map<RasmRhinoHandle, int, Order> live = model.issued
+                                                       | std::views::filter([](const auto& record) { return record.second.has_value(); })
                                                        | std::views::transform([](const auto& record) { return std::pair{record.first, *record.second}; })
                                                        | std::ranges::to<std::map<RasmRhinoHandle, int, Order>>();
     return entries == live ? std::nullopt : std::optional{std::format("step {}: entries list {} values, model holds {} live", step, entries.size(), live.size())};

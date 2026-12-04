@@ -255,7 +255,10 @@ auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> docum
         return ON_wString{};
     }
     const std::span<const RasmRhinoMotion> motions = slice(list.rows.motions, list.rows.drags[list.rows.parts[*pressed].input.drag].motions);
-    const auto held = motions | std::views::filter(std::not_fn(turns)) | std::views::transform([](const RasmRhinoMotion& motion) { return indices_of(motion.components); }) | std::views::join
+    const auto held = motions
+                      | std::views::filter(std::not_fn(turns))
+                      | std::views::transform([](const RasmRhinoMotion& motion) { return indices_of(motion.components); })
+                      | std::views::join
                       | std::ranges::to<std::flat_set<std::uint32_t>>();
     const auto moved = [&list](std::uint32_t component) { return list.values[component].current - list.values[component].initial; };
     std::vector<std::uint32_t> listed =

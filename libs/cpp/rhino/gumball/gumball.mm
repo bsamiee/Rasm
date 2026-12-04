@@ -39,8 +39,12 @@ using Ended = std::expected<RasmRhinoGumballDrag, Refusal>;
 
 constexpr std::size_t compass = gb_mode_uvn_extraordinary - gb_mode_uvn_east;
 
-constexpr RasmRhinoGumballControlFlags uvn_controls = RasmRhinoGumballControlFlags{} | RasmRhinoGumballControlFlagBitsRelocate | RasmRhinoGumballControlFlagBitsMenu
-                                                      | RasmRhinoGumballControlFlagBitsTranslateXY | RasmRhinoGumballControlFlagBitsTranslateYZ | RasmRhinoGumballControlFlagBitsTranslateZX;
+constexpr RasmRhinoGumballControlFlags uvn_controls = RasmRhinoGumballControlFlags{}
+                                                      | RasmRhinoGumballControlFlagBitsRelocate
+                                                      | RasmRhinoGumballControlFlagBitsMenu
+                                                      | RasmRhinoGumballControlFlagBitsTranslateXY
+                                                      | RasmRhinoGumballControlFlagBitsTranslateYZ
+                                                      | RasmRhinoGumballControlFlagBitsTranslateZX;
 
 // --- [TABLES] --------------------------------------------------------------------------
 
