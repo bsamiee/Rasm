@@ -19,7 +19,6 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./channel": "./channel.ts",
         "./client": "./client.ts",
         "./error": "./error.ts",
         "./forward": "./forward.ts",
@@ -32,7 +31,6 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./channel": "./dist/channel.js",
             "./client": "./dist/client.js",
             "./error": "./dist/error.js",
             "./forward": "./dist/forward.js",

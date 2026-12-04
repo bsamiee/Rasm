@@ -4,7 +4,6 @@ import { Array, Cache, Context, Duration, Effect, Exit, FileSystem, Layer, Match
 import { Host as Address, NetAddress } from 'effect/net';
 import { type ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { Socket } from 'effect/socket';
-import { Channel } from '#/channel';
 import { SshError } from '#/error';
 import { Forward } from '#/forward';
 import { Host } from '#/host';
@@ -49,14 +48,14 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
                         },
                         TimeoutError: SshError.of({ _tag: 'Unreachable' }, host.name),
                     }),
-                    Effect.when(Effect.map(Mux.alive(control(host), host.name, within(host)), Option.isNone)),
+                    Effect.when(Effect.map(Mux.check(control(host), host.name, within(host)), Option.isNone)),
                 );
             }),
             { capacity: Number.POSITIVE_INFINITY, timeToLive: () => Duration.zero },
         );
         const dial = Effect.fn('Ssh.dial')(function* (host: Host, end: Address.HostPort | NetAddress.UnixPathAddress) {
             yield* opened(shared, host);
-            return yield* Channel.dial(control(host), host, end);
+            return yield* Mux.dial(control(host), host.name, end, within(host));
         });
         return {
             place: Effect.fn('Ssh.place')(function* (host: Host) {
@@ -65,7 +64,7 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
             dial,
             run: Effect.fn('Ssh.run')(function* <E = never, R = never>(host: Host, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: { readonly env?: ChildProcess.CommandOptions['env']; readonly stdin?: Stream.Stream<Uint8Array, E, R> }) {
                 yield* opened(shared, host);
-                const { stdout, stderr, exit } = yield* Channel.exec(control(host), host, words, options);
+                const { stdout, stderr, exit } = yield* Mux.exec(control(host), host.name, words, { ...options, format: host.shell, timeout: within(host) });
                 const [out, err, code] = yield* Effect.all([stdout.pipe(Stream.decodeText, Stream.mkString), stderr.pipe(Stream.decodeText, Stream.mkString), exit], { concurrency: 'unbounded' });
                 return code === 0 ? out : yield* ExitError.of({ command: CommandLine.display(words, { format: host.shell }), code, stdout: out, stderr: err });
             }, Effect.scoped),
