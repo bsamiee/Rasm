@@ -144,7 +144,7 @@
                 "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/sazandeh%400.3.0/sazandeh.zip",
                 "sha256": "a4dd0ac8cbc862dcbad1ace9896d0896aff317433dce072e6ccd4ed554b92477"
             },
-            "description": "Skills for building Claude Code mods on @rasm/claude-code: interface placement, composition, templates, and a preview of every surface",
+            "description": "Claude Code skills that ask the owner through dialogs and build mods on @rasm/claude-code, with templates and a preview of every surface",
             "author": {
                 "name": "Bardia Samiee"
             },

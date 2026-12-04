@@ -1,7 +1,7 @@
 {
     "name": "@rasm/sazandeh",
     "private": true,
-    "description": "Claude Code skills for building mods on @rasm/claude-code, with templates type-checked against the library",
+    "description": "Claude Code skills that ask the owner through dialogs and build mods on @rasm/claude-code, with templates and a preview of every surface",
     "files": [
         "skills/**"
     ],

@@ -37,15 +37,15 @@ const decide = (url: string) =>
             Option.match({
                 onNone: () => Option.some(`no answer in ${Duration.format(WAIT)}`),
                 onSome: Answer.$match({
-                    Picked: ({ labels }) => (labels.includes('Fetch') ? Option.none() : Option.some('the person skipped it')),
-                    Other: ({ text }) => Option.some(`the person answered: ${text}`),
-                    Noted: ({ notes }) => Option.some(`the person noted: ${notes}`),
-                    Declined: () => Option.some('the person dismissed the question'),
+                    Picked: ({ labels }) => (labels.includes('Fetch') ? Option.none() : Option.some('person skipped it')),
+                    Other: ({ text }) => Option.some(`person answered: ${text}`),
+                    Noted: ({ notes }) => Option.some(`person noted: ${notes}`),
+                    Declined: () => Option.some('person dismissed the question'),
                 }),
             }),
         ),
         Effect.ensuring(held(Option.none())),
-        Effect.catch((error) => Effect.as(Effect.logWarning('ask failed', error).pipe(Effect.annotateLogs({ url })), Option.some('the question could not be asked'))),
+        Effect.catch((error) => Effect.as(Effect.logWarning('ask failed', error).pipe(Effect.annotateLogs({ url })), Option.some('question not asked'))),
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

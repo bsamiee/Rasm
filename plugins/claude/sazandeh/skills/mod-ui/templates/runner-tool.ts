@@ -15,9 +15,7 @@ const NAMES = { tool: 'survey', agent: 'surveyor' } as const;
 
 const Dispatch = Schema.Struct({ subagent_type: Schema.String });
 const Launched = Schema.Struct({ result: Schema.Struct({ agentId: Schema.String }) });
-const Survey = Schema.Struct({
-    question: Schema.String.annotate({ description: 'What the surveyor answers from the files of the working directory' }),
-});
+const Survey = Schema.Struct({ question: Schema.String });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -35,8 +33,8 @@ const launch = Effect.fnUntraced(function* (question: string, call: string, loop
     const agent = yield* Effect.fromOption(Record.get(agents, NAMES.agent));
     const called = yield* engine.callTool({ tool: 'Agent', input: { subagent_type: agent, description: question.slice(0, 40), prompt: question }, ...Option.match(loop, { onNone: () => ({}), onSome: (agentId) => ({ agentId }) }) });
     return yield* Option.match(Schema.decodeUnknownOption(Launched)(called), {
-        onNone: () => Effect.succeed({ deny: `${NAMES.tool}: refused, ${called.deny ?? called.text ?? 'the Agent tool started no agent'}` }),
-        onSome: ({ result: { agentId } }) => Effect.as(SubscriptionRef.update(held, Record.set(call, { agent: agentId, stance: 'running' as const })), { result: `started ${NAMES.agent}\n  agent: ${agentId}\n  report: reaches this loop when the agent ends` }),
+        onNone: () => Effect.succeed({ deny: `${NAMES.tool}: refused, ${called.deny ?? called.text ?? 'Agent tool started no agent'}` }),
+        onSome: ({ result: { agentId } }) => Effect.as(SubscriptionRef.update(held, Record.set(call, { agent: agentId, stance: 'running' as const })), { result: `started ${NAMES.agent}\n  agent: ${agentId}` }),
     });
 });
 
@@ -63,7 +61,7 @@ function register(on: On) {
         },
         tools: {
             [NAMES.tool]: Tool(Survey, {
-                description: 'Start a read-only surveyor agent on a question about the working directory: answers at once with its agent id, and its report reaches this loop when it ends',
+                description: 'Starts a read-only agent that answers a question from files of the working directory, returns its agent id at once, and reports to this loop when it ends',
                 isDeferred: false,
                 run: ({ question }, e) => Effect.catchNoSuchElement(launch(question, e.tool_use_id, Option.fromUndefinedOr(e.agentId))).pipe(Effect.map(Option.getOrElse(() => ({ deny: `${NAMES.tool}: refused, agent type ${NAMES.agent} is not registered` })))),
             }),

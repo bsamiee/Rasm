@@ -58,7 +58,7 @@ Hook answers the model reads, each with what the screen shows of it:
 
 Program text an agent reads (`deny`, `context`, notes, tool results) is report lines:
 - Subject line first, then lowercase `label: value` facts, one fact per line, the action that answers it first
-- Refusals read subject, reason, values, and the form that works: `WebFetch <url>: refused, the person skipped it`
+- Refusals read subject, reason, values, and the form that works: `WebFetch <url>: refused, person skipped it`
 - Teaching notes go once per agent and edits once per call, as each line stays in history and costs tokens on every later request
 - Person-only records stay out of model channels: a toast, a placed row, or the debug log
 - Faults go to the debug log through `Effect.logWarning`, which the library's logger writes as `$.ui.log` with `{ to: 'debug' }`
