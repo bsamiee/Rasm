@@ -338,7 +338,7 @@ const Act = {
                 ...(answering && !unanswered ? [] : Option.toArray(Option.flatMapNullishOr(Array.last(acted), (held) => held.diagnosis)).flatMap(reportUsage)),
                 ...Array.match(faults, {
                     onEmpty: Array.empty,
-                    onNonEmpty: (held) => [new Row({ head: ['faults'], rows: held.map(({ level, subsystem, category, composedMessage }) => new Row({ head: [level, subsystem, category].filter(String.isNonEmpty), value: Format.quoted(composedMessage) })) })],
+                    onNonEmpty: (held) => [new Row({ head: ['faults'], rows: held.map(({ level, subsystem, category, composedMessage }) => new Row({ head: [level, subsystem, category].filter(Predicate.isNotUndefined).filter(String.isNonEmpty), value: Format.quoted(composedMessage) })) })],
                 }),
                 ...Array.getFailures(diagnosed).map(unread('faults')),
                 ...acted.flatMap(({ released }) => released).map(({ message }) => new Row({ head: ['cleanup'], value: 'failed', facts: [message] })),
