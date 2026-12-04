@@ -372,6 +372,10 @@ extension AXUIElement {
         return unsafe _AXUIElementGetActualPid(self, &pid) == .success ? pid : nil
     }
 
+    var isRemoteWebContent: Bool {
+        get throws(ApplicationFailure) { try actualProcess == process ? false : parameterizedAttributes().contains(.textMarkerRangeForUIElement) }
+    }
+
     var drawingWindow: CGWindowID? {
         var window: CGWindowID = kCGNullWindowID
         return unsafe _AXUIElementGetWindow(self, &window) == .success ? window : nil
@@ -440,7 +444,7 @@ extension AXUIElement {
         let performable: (answer: AXError, actions: [NSAccessibility.Action]) =
             switch offered {
                 case .some((.success, let actions)): (.success, actions)
-                case .some((.failure, _)), .some((.attributeUnsupported, _)), .some((.actionUnsupported, _)): (.success, [])
+                case .some((.failure, _)), .some((.attributeUnsupported, _)), .some((.actionUnsupported, _)), .some((.notImplemented, _)): (.success, [])
                 case .some((let unanswered, _)): (unanswered, [])
                 case .none: (read.answer, [])
             }
@@ -462,21 +466,22 @@ extension AXUIElement {
         var count: CFIndex = 0
         let rowsRead: AXError? =
             unsafe described.answer == .success && names.contains(.rows) ? AXUIElementGetAttributeValueCount(self, NSAccessibility.Attribute.rows.rawValue as CFString, &count) : nil
-        let drawn: CGWindowID? =
+        var drawing: CGWindowID = kCGNullWindowID
+        let windowRead: AXError? =
             switch role {
-                case .some(.window), .some(.sheet), .some(.drawer), .some(.popover): window
+                case .some(.window), .some(.sheet), .some(.drawer), .some(.popover): unsafe _AXUIElementGetWindow(self, &drawing)
                 case .some, .none: nil
             }
         let element = Element(
             id: id,
             values: read.values,
             actions: performable.actions,
-            window: drawn,
+            window: windowRead == .success ? resolveWindow(drawing: drawing) : nil,
             descriptions: described.descriptions,
             settable: settableRead == .success ? writable.boolValue : nil,
             rows: rowsRead == .success ? count : nil,
         )
-        return ([settableRead, rowsRead].contains(.cannotComplete) ? .cannotComplete : described.answer, element)
+        return ([settableRead, rowsRead, windowRead].contains(.cannotComplete) ? .cannotComplete : described.answer, element)
     }
 
     func element() throws(ApplicationFailure) -> (element: Element, handles: [AXUIElement]) {
@@ -509,7 +514,7 @@ extension AXUIElement {
         var value: CFTypeRef?
         let error = unsafe AXUIElementCopyParameterizedAttributeValue(self, attribute.rawValue as CFString, parameter, &value)
         return switch error {
-            case .success, .noValue: value
+            case .success, .noValue, .attributeUnsupported, .parameterizedAttributeUnsupported: value
             case let error: throw failure(error, reading: attribute.rawValue)
         }
     }
@@ -517,7 +522,9 @@ extension AXUIElement {
     func parameterizedAttributes() throws(ApplicationFailure) -> Set<NSAccessibility.ParameterizedAttribute> {
         var names: CFArray?
         let error: AXError = unsafe AXUIElementCopyParameterizedAttributeNames(self, &names)
-        guard [.success, .noValue, .attributeUnsupported, .notImplemented].contains(error) else { throw failure(error, reading: "parameterized attributes") }
+        guard [.success, .noValue, .attributeUnsupported, .parameterizedAttributeUnsupported, .notImplemented].contains(error) else {
+            throw failure(error, reading: "parameterized attributes")
+        }
         return Set(((names as? [String]) ?? []).map(NSAccessibility.ParameterizedAttribute.init(rawValue:)))
     }
 
@@ -532,8 +539,14 @@ extension AXUIElement {
         let listed: Set<NSAccessibility.ParameterizedAttribute> = try parameterizedAttributes()
         let visible: CFRange? = read.values[.visibleCharacterRange]?.range.map { (range: (location: Int, length: Int)) -> CFRange in CFRange(location: range.location, length: range.length) }
         let source: (start: Int, styled: CFTypeRef?, indexed: Bool) =
-            switch (read.role, visible) {
-                case (.some(.webAreaRole), _) where listed.isSuperset(of: [.textMarkerRangeForUIElement, .attributedStringForTextMarkerRange]):
+            switch (listed.contains(.attributedStringForRange) ? visible : nil, listed.isSuperset(of: [.textMarkerRangeForUIElement, .attributedStringForTextMarkerRange])) {
+                case (.some(let visible), _):
+                    (
+                        visible.location,
+                        try AXValue.encode(visible).flatMap { (span: AXValue) throws(ApplicationFailure) -> CFTypeRef? in try parameterized(.attributedStringForRange, span) },
+                        true,
+                    )
+                case (.none, true):
                     (
                         0,
                         try parameterized(.textMarkerRangeForUIElement, self).flatMap { (whole: CFTypeRef) throws(ApplicationFailure) -> CFTypeRef? in
@@ -541,13 +554,7 @@ extension AXUIElement {
                         },
                         false,
                     )
-                case (_, .some(let visible)):
-                    (
-                        visible.location,
-                        try AXValue.encode(visible).flatMap { (span: AXValue) throws(ApplicationFailure) -> CFTypeRef? in try parameterized(.attributedStringForRange, span) },
-                        true,
-                    )
-                case (_, .none): (0, nil, true)
+                case (.none, false): (0, nil, true)
             }
         guard let styled = source.styled as? NSAttributedString else { return [] }
         let start: Int = source.start
@@ -571,7 +578,8 @@ extension AXUIElement {
         return try collected.map { run throws(ApplicationFailure) in
             let bounds = CFRange(location: start + run.range.location, length: run.range.length)
             let frame: CFTypeRef? =
-                try source.indexed ? AXValue.encode(bounds).flatMap { (boxed: AXValue) throws(ApplicationFailure) -> CFTypeRef? in try parameterized(.boundsForRange, boxed) } : nil
+                try source.indexed && listed.contains(.boundsForRange)
+                ? AXValue.encode(bounds).flatMap { (boxed: AXValue) throws(ApplicationFailure) -> CFTypeRef? in try parameterized(.boundsForRange, boxed) } : nil
             return Control.Run(
                 range: Control.TextRange(location: bounds.location, length: bounds.length),
                 text: styled.attributedSubstring(from: run.range).string,
