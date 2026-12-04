@@ -1,5 +1,4 @@
 #pragma once
-#pragma clang system_header
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CGEventTypes.h>

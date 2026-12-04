@@ -1,5 +1,4 @@
 #pragma once
-#pragma clang system_header
 
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/Foundation.h>

@@ -71,10 +71,6 @@ enum WindowNotification: String, CaseIterable, Encodable, Sendable {
     }
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let connections = Logger(label: String(reflecting: WindowServerConnection.self))
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Space: Encodable, Equatable, Sendable {
@@ -122,23 +118,24 @@ extension InstanceState.Window {
             return Space.read(spaces).map { space in (space.id, display.display) }
         }
         let screens: [UInt64: UUID] = Dictionary(displayed.joined()) { first, _ in first }
-        let listed: [CGWindowID: Self] = Dictionary(rows.map { row in (row.number, row) }) { first, _ in first }
         let read: [(number: CGWindowID, parent: CGWindowID, tags: SLSWindowTags, spaces: SLSSpaceIterator?)] = Array(
             sequence(state: windows) { (windows: inout SLSWindowIterator) -> (number: CGWindowID, parent: CGWindowID, tags: SLSWindowTags, spaces: SLSSpaceIterator?)? in
                 guard SLSWindowIteratorAdvance(windows) else { return nil }
                 return (SLSWindowIteratorGetWindowID(windows), SLSWindowIteratorGetParentID(windows), SLSWindowIteratorGetTags(windows), SLSWindowIteratorCopySpaces(windows))
             }
         )
-        let queried: [Self?] = try read.map { window throws(ApplicationFailure) -> Self? in
+        let placements: [(CGWindowID, (parent: CGWindowID?, minimized: Bool, spaces: [Space]))] = try read.map {
+            window throws(ApplicationFailure) -> (CGWindowID, (parent: CGWindowID?, minimized: Bool, spaces: [Space])) in
             guard let spaces = window.spaces else { throw ApplicationFailure(subject: "Spaces of window \(window.number)", reason: .system(.noMemory)) }
-            guard var row = listed[window.number] else { return nil }
-            row.parent = window.parent == kCGNullWindowID ? nil : window.parent
-            row.minimized = window.tags.contains(.minimized)
-            row.spaces = Space.read(spaces, on: screens)
-            return row
+            return (window.number, (window.parent == kCGNullWindowID ? nil : window.parent, window.tags.contains(.minimized), Space.read(spaces, on: screens)))
         }
-        let placed: [CGWindowID: Self] = Dictionary(queried.compactMap(\.self).map { row in (row.number, row) }) { first, _ in first }
-        return rows.map { row in placed[row.number] ?? row }
+        let placed: [CGWindowID: (parent: CGWindowID?, minimized: Bool, spaces: [Space])] = Dictionary(placements) { first, _ in first }
+        return rows.map { row in
+            guard let placement = placed[row.number] else { return row }
+            var queried: Self = row
+            (queried.parent, queried.minimized, queried.spaces) = placement
+            return queried
+        }
     }
 }
 
@@ -207,23 +204,22 @@ final class WindowServerConnection: Sendable {
             let fields: Result<(window: CGWindowID?, owner: pid_t?, space: UInt64?), ApplicationFailure> = notification.fields(of: payload)
             let read: (window: CGWindowID?, owner: pid_t?, space: UInt64?)? = fields[case: \.success]
             let owner: pid_t? = read?.owner ?? read?.window.flatMap { window in state.owner(of: window, after: notification) }
-            let responsible: Result<pid_t?, ApplicationFailure> = Result { () throws(ApplicationFailure) in
-                try owner.flatMap { (owner: pid_t) throws(ApplicationFailure) -> pid_t? in try responsibleProcess(of: owner) }
-            }
             let notice: Result<Notice, ApplicationFailure> = fields.map { fields in Notice(notification: notification, window: fields.window, owner: owner, space: fields.space) }
             let broadcast: Bool = read.map { read in read.window == nil && read.owner == nil } ?? true
-            let reached: [(subscriber: Subscriber, delivered: Result<Notice, ApplicationFailure>)] = state.held.withLock { held in
-                held.subscribers.values.filter { subscriber in subscriber.notifications.contains(notification) }.compactMap {
-                    (subscriber: Subscriber) -> (subscriber: Subscriber, delivered: Result<Notice, ApplicationFailure>)? in
+            let subscribers: [Subscriber] = state.held.withLock { held in held.subscribers.values.filter { subscriber in subscriber.notifications.contains(notification) } }
+            let direct: Bool = broadcast || subscribers.allSatisfy { subscriber in [nil, owner].contains(subscriber.owner) }
+            let responsible: Result<pid_t?, ApplicationFailure> =
+                direct ? .success(owner) : Result { () throws(ApplicationFailure) in try owner.flatMap { (owner: pid_t) throws(ApplicationFailure) -> pid_t? in try responsibleProcess(of: owner) } }
+            for subscriber in subscribers {
+                let delivered: Result<Notice, ApplicationFailure>? =
                     switch (broadcast || [nil, owner].contains(subscriber.owner), responsible) {
-                        case (true, _): (subscriber, notice)
-                        case (false, .success(let responsible)) where responsible == subscriber.owner: (subscriber, notice)
-                        case (false, .failure(let failure)): (subscriber, .failure(failure))
+                        case (true, _): notice
+                        case (false, .success(let responsible)) where responsible == subscriber.owner: notice
+                        case (false, .failure(let failure)): .failure(failure)
                         case (false, .success): nil
                     }
-                }
+                if let delivered { subscriber.continuation.yield(delivered) }
             }
-            for delivery in reached { delivery.subscriber.continuation.yield(delivery.delivered) }
         }
 
         let connection: SLSConnectionID
@@ -282,6 +278,7 @@ final class WindowServerConnection: Sendable {
         }
     }
 
+    private static let logger = Logger(label: String(reflecting: WindowServerConnection.self))
     private let state: State
 
     init() throws(ApplicationFailure) {
@@ -292,7 +289,7 @@ final class WindowServerConnection: Sendable {
         let ending: [AsyncStream<Result<Notice, ApplicationFailure>>.Continuation] = state.held.withLock { held in held.subscribers.values.map(\.continuation) }
         for subscriber in ending { subscriber.finish() }
         DispatchQueue.main.async { [state] in
-            if let unreleased = state.close() { connections.error("window server connection release failed", error: unreleased) }
+            if let unreleased = state.close() { Self.logger.error("window server connection release failed", error: unreleased) }
         }
     }
 
