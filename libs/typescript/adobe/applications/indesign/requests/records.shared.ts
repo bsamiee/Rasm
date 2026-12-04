@@ -28,7 +28,7 @@ const Value = Object.assign(Codec, { Fields: Schema.Record(Schema.String, Codec)
 
 class Inspect extends Schema.Class<Inspect, { readonly brand: unique symbol }>('Inspect')({
     target: Specifier.FromString,
-    fields: Schema.OptionFromOptionalKey(Schema.NonEmptyArray(Schema.String)),
+    fields: Schema.String.pipe(Schema.NonEmptyArray, Schema.OptionFromOptionalKey),
     slice: Slice.Every,
 }) {
     static readonly Result = Inspection;
