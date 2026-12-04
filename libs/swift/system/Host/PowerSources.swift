@@ -21,14 +21,14 @@ package struct PowerSources: Equatable, Sendable {
         package let capacity: Double
     }
 
-    package enum Providing: Equatable, Sendable {
+    package enum Provider: Equatable, Sendable {
         case acPower
         case batteryPower(timeRemaining: Duration?)
         case upsPower(timeRemaining: Duration?)
     }
 
     package let sources: [Source]
-    package let providing: Providing
+    package let provider: Provider
     package let batteryWarningLevel: IOPSLowBatteryWarningLevel
     package let powerAdapter: Measurement<UnitPower>?
 }
@@ -69,7 +69,7 @@ extension PowerSources {
                 case kIOPSTimeRemainingUnknown, kIOPSTimeRemainingUnlimited: nil
                 case let seconds: .seconds(seconds)
             }
-        let providing: Providing =
+        let provider: Provider =
             switch unsafe IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String? {
                 case .some(kIOPMACPowerKey): .acPower
                 case .some(kIOPMBatteryPowerKey): .batteryPower(timeRemaining: remaining)
@@ -86,7 +86,7 @@ extension PowerSources {
         let adapter: [String: Any]? = unsafe IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any]
         self.init(
             sources: sources.compactMap(\.self),
-            providing: providing,
+            provider: provider,
             batteryWarningLevel: IOPSGetBatteryWarningLevel(),
             powerAdapter: (adapter?[kIOPSPowerAdapterWattsKey] as? Int).map { (watts: Int) -> Measurement<UnitPower> in Measurement(value: Double(watts), unit: .watts) },
         )

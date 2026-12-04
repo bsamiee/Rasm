@@ -28,10 +28,10 @@ extension SystemSleep {
 
     package static func powerChanges() -> some AsyncSequence<Result<PowerChange, HostFailure>, Never> & Sendable {
         let (changes, continuation) = AsyncStream<Result<PowerChange, HostFailure>>.makeStream()
-        let registration = Registration(changes: continuation)
-        registration.enqueue { (registration: isolated Registration) -> Void in registration.start() }
+        let receiver = Receiver(changes: continuation)
+        receiver.enqueue { (receiver: isolated Receiver) -> Void in receiver.start() }
         continuation.onTermination = { (_: AsyncStream<Result<PowerChange, HostFailure>>.Continuation.Termination) -> Void in
-            registration.enqueue { (registration: isolated Registration) -> Void in registration.power = nil }
+            receiver.enqueue { (receiver: isolated Receiver) -> Void in receiver.registration = nil }
         }
         return changes
     }
@@ -116,12 +116,12 @@ private final class RootDomain: Sendable {
     }
 }
 
-@safe private actor Registration {
+@safe private actor Receiver {
     // --- [STATE]
 
     private let changes: AsyncStream<Result<PowerChange, HostFailure>>.Continuation
     private let queue = DispatchSerialQueue(label: String(reflecting: PowerChange.self))
-    var power: Power?
+    var registration: Registration?
 
     init(changes: AsyncStream<Result<PowerChange, HostFailure>>.Continuation) {
         self.changes = changes
@@ -131,40 +131,40 @@ private final class RootDomain: Sendable {
 
     // --- [LIFECYCLE]
 
-    nonisolated func enqueue(_ work: @escaping @Sendable (isolated Registration) -> Void) {
+    nonisolated func enqueue(_ work: @escaping @Sendable (isolated Receiver) -> Void) {
         queue.async { [self] in assumeIsolated(work) }
     }
 
     func start() {
-        power = Power(for: self)
-        guard power == nil else { return }
+        registration = Registration(for: self)
+        guard registration == nil else { return }
         changes.yield(.failure(HostFailure(subject: "IORegisterForSystemPower", reason: .absent)))
         changes.finish()
     }
 
-    @safe struct Power: ~Copyable {
+    @safe struct Registration: ~Copyable {
         let rootDomain: RootDomain
         let changes: AsyncStream<Result<PowerChange, HostFailure>>.Continuation
         let port: IONotificationPortRef
         let notifier: io_object_t
 
-        init?(for registration: Registration) {
+        init?(for receiver: Receiver) {
             var port: IONotificationPortRef?
             var notifier: io_object_t = IO_OBJECT_NULL
             let connection: io_connect_t = unsafe IORegisterForSystemPower(
-                Unmanaged.passUnretained(registration).toOpaque(),
+                Unmanaged.passUnretained(receiver).toOpaque(),
                 &port,
                 { (refcon: UnsafeMutableRawPointer?, _: io_service_t, message: UInt32, argument: UnsafeMutableRawPointer?) -> Void in
                     let notification = Int(bitPattern: argument)
-                    unsafe refcon.map { (refcon: UnsafeMutableRawPointer) -> Registration in unsafe Unmanaged<Registration>.fromOpaque(refcon).takeUnretainedValue() }?
-                        .assumeIsolated { (registration: isolated Registration) -> Void in registration.power?.receive(message, notification) }
+                    unsafe refcon.map { (refcon: UnsafeMutableRawPointer) -> Receiver in unsafe Unmanaged<Receiver>.fromOpaque(refcon).takeUnretainedValue() }?
+                        .assumeIsolated { (receiver: isolated Receiver) -> Void in receiver.registration?.receive(message, notification) }
                 },
                 &notifier,
             )
             guard connection != IO_OBJECT_NULL, let port = unsafe port else { return nil }
-            unsafe IONotificationPortSetDispatchQueue(port, registration.queue)
+            unsafe IONotificationPortSetDispatchQueue(port, receiver.queue)
             rootDomain = RootDomain(connection: connection)
-            changes = registration.changes
+            changes = receiver.changes
             unsafe self.port = port
             self.notifier = notifier
         }
