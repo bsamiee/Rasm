@@ -206,15 +206,10 @@ package struct FileEvent: Sendable {
                         let flags = unsafe UnsafeBufferPointer(start: eventFlags, count: count)
                         let ids = unsafe UnsafeBufferPointer(start: eventIds, count: count)
                         let events: [FileEvent] = zip(entries, flags.indices).compactMap { (fields: [String: Any], index: Int) -> FileEvent? in
-                            (fields[kFSEventStreamEventExtendedDataPathKey] as? String).map { (path: String) -> FileEvent in
-                                unsafe FileEvent(
-                                    url: URL(filePath: path),
-                                    flags: Flags(rawValue: flags[index]),
-                                    id: ids[index],
-                                    inode: (fields[kFSEventStreamEventExtendedFileIDKey] as? NSNumber).map { (number: NSNumber) -> Inode in Inode(number.uint64Value) },
-                                    documentIdentifier: (fields[kFSEventStreamEventExtendedDocIDKey] as? NSNumber)?.intValue,
-                                )
-                            }
+                            guard let path = fields[kFSEventStreamEventExtendedDataPathKey] as? String else { return nil }
+                            let inode: Inode? = (fields[kFSEventStreamEventExtendedFileIDKey] as? UInt64).map { (inode: UInt64) -> Inode in Inode(inode) }
+                            let document: Int? = fields[kFSEventStreamEventExtendedDocIDKey] as? Int
+                            return unsafe FileEvent(url: URL(filePath: path), flags: Flags(rawValue: flags[index]), id: ids[index], inode: inode, documentIdentifier: document)
                         }
                         let latest: FSEventStreamEventId = unsafe FSEventStreamGetLatestEventId(stream)
                         let history: History? = owner.origin.map { (origin: History) -> History in
