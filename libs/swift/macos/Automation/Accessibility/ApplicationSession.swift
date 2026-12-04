@@ -185,7 +185,7 @@ package actor ApplicationSession {
         observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { [updates] property in
             instance.application.observe(property) { _, _ in updates.continuation.yield() }
         }
-        do throws(ApplicationFailure) { rows = try InstanceState.Window.querySpaces(of: InstanceState.Window.all(.optionAll, of: process, options: [.remote])) } catch { send(.failure(error)) }
+        do throws(ApplicationFailure) { rows = try InstanceState.Window.querySpaces(of: InstanceState.Window.all(.optionAll, of: process, remote: true)) } catch { send(.failure(error)) }
         register()
         switch observer {
             case .success: update()
@@ -297,7 +297,7 @@ package actor ApplicationSession {
     private func refresh() {
         let process: pid_t = instance.process.pid
         let listed: [InstanceState.Window]
-        do throws(ApplicationFailure) { listed = try InstanceState.Window.querySpaces(of: InstanceState.Window.all(.optionAll, of: process, options: [.remote])) } catch {
+        do throws(ApplicationFailure) { listed = try InstanceState.Window.querySpaces(of: InstanceState.Window.all(.optionAll, of: process, remote: true)) } catch {
             send(.failure(error))
             return
         }
@@ -321,8 +321,8 @@ package actor ApplicationSession {
                     let layer: WindowNotification? = held.layer != read.layer ? .levelChanged : nil
                     let moved: WindowNotification? = held.frame.origin != read.frame.origin ? .moved : nil
                     let resized: WindowNotification? = held.frame.size != read.frame.size ? .resized : nil
-                    let addedSpace: WindowNotification? = Set(read.spaces).isSubset(of: held.spaces) ? nil : .addedToSpace
-                    let removedSpace: WindowNotification? = Set(held.spaces).isSubset(of: read.spaces) ? nil : .removedFromSpace
+                    let addedSpace: WindowNotification? = Set(read.spaces.map(\.id)).isSubset(of: held.spaces.map(\.id)) ? nil : .addedToSpace
+                    let removedSpace: WindowNotification? = Set(held.spaces.map(\.id)).isSubset(of: read.spaces.map(\.id)) ? nil : .removedFromSpace
                     changes = [visibility, layer, moved, resized, addedSpace, removedSpace].compactMap(\.self)
                 case (.none, .none): changes = []
             }
@@ -364,7 +364,12 @@ package actor ApplicationSession {
                 send(.failure(failure))
                 return
         }
-        let normal: [InstanceState.Window] = InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements]).filter { row in row.layer == CGWindowLevelForKey(.normalWindow) }
+        let normal: [InstanceState.Window]
+        do throws(ApplicationFailure) { normal = try InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements]).filter { row in row.layer == CGWindowLevelForKey(.normalWindow) } } catch
+        {
+            send(.failure(error))
+            return
+        }
         let ahead: Int = front == process ? 0 : normal.firstIndex { row in row.owner == front } ?? 0
         let aheadNumbers: [CGWindowID] = normal[..<ahead].filter { row in row.owner == process }.map(\.number)
         let covering: Set<CGWindowID> = Set(aheadNumbers)
@@ -607,10 +612,10 @@ package actor ApplicationSession {
         case web
     }
 
-    private func read(_ element: AXUIElement) -> (answer: AXError, element: Element) {
+    private func read(_ element: AXUIElement) throws(ApplicationFailure) -> (answer: AXError, element: Element) {
         let id = intern(element)
         let asked: ContinuousClock.Instant = .now
-        let (answer, read) = element.element(id, interning: intern)
+        let (answer, read) = try element.element(id, interning: intern)
         unanswered = answer == .cannotComplete ? unanswered ?? asked : nil
         guard read.role == .textArea, let range = read.values[.visibleCharacterRange]?.range, let value = read.values[.value]?.text,
             let visible = Range(NSRange(location: range.location, length: range.length), in: value)
@@ -621,7 +626,7 @@ package actor ApplicationSession {
     }
 
     private func application() throws(ApplicationFailure) -> Element {
-        let (answer, app) = read(applicationElement)
+        let (answer, app) = try read(applicationElement)
         guard answer == .success else { throw applicationElement.failure(answer, reading: NSAccessibility.Attribute.windows.rawValue) }
         guard let listed = app.values[.windows]?.list, !notifiedWindows.isEmpty else { return app }
         let windows: OrderedSet<Int> = OrderedSet(listed.compactMap(\.element) + notifiedWindows.values.map { element in intern(element) })
@@ -637,7 +642,7 @@ package actor ApplicationSession {
         while let next = pending.popLast() {
             guard elements.count < budget, !Task.isCancelled else { return (elements, ([next] + pending).compactMap(\.parent)) }
             guard elements[next.id] == nil, let element = handles[next.id] else { continue }
-            let (answer, node) = read(element)
+            let (answer, node) = try read(element)
             switch answer {
                 case .success: elements[next.id] = node
                 case .cannotComplete, .apiDisabled: throw applicationElement.failure(answer, reading: NSAccessibility.Attribute.children.rawValue)
@@ -689,7 +694,9 @@ package actor ApplicationSession {
         let (described, hollow): (Set<CGWindowID>, [CGWindowID: Int]) = (read.described, read.opaqueContainers)
         let served: [(id: Int, host: Int?)] = try read.windows.filter { row in row.remote != nil && !described.contains(row.number) }.map {
             (row: InstanceState.Window) throws(ApplicationFailure) -> (id: Int, host: Int?)? in
-            let server: pid_t? = row.remote.flatMap { remote in InstanceState.Window.all(.optionIncludingWindow, relativeTo: remote).first?.owner }
+            let server: pid_t? = try row.remote.flatMap { (remote: CGWindowID) throws(ApplicationFailure) -> pid_t? in
+                try InstanceState.Window.all(.optionIncludingWindow, relativeTo: remote).first?.owner
+            }
             let listed: [AXUIElement] =
                 try server.map { (owner: pid_t) throws(ApplicationFailure) -> [AXUIElement] in
                     do throws(ApplicationFailure) {
@@ -698,7 +705,8 @@ package actor ApplicationSession {
                         return []
                     }
                 } ?? []
-            let shown: AXUIElement? = listed.first { element in element.window == row.number }
+            let shown: AXUIElement? = try listed.map { (element: AXUIElement) throws(ApplicationFailure) -> (element: AXUIElement, window: CGWindowID?) in (element, try element.window) }
+                .first { (read: (element: AXUIElement, window: CGWindowID?)) -> Bool in read.window == row.number }?.element
             return shown.map { element in (id: intern(element), host: hollow[row.number]) }
         }
         .compactMap(\.self)
@@ -800,7 +808,7 @@ package actor ApplicationSession {
         register()
         notifiedWindows = notifiedWindows.filter { _, element in marked[element]?.contains(.uiElementDestroyed) != true }
         for (element, names) in marked where !names.isDisjoint(with: windowNaming) && !notifiedWindows.values.contains(element) && element.role == .window {
-            if let number = element.window { notifiedWindows[number] = element }
+            if let number = try element.window { notifiedWindows[number] = element }
         }
         for (element, names) in marked where !names.isDisjoint(with: moving) {
             guard let ref = table[element].flatMap({ id in owners[id] }), let container = open[ref], let frame = element.frame else { continue }
@@ -816,10 +824,10 @@ package actor ApplicationSession {
             emit(.selection(control: ref, kind: held.control.kind, evidence: .attribute))
         }
         let changed: [AXUIElement: Element] = Dictionary(
-            uniqueKeysWithValues: marked.compactMap { entry -> (AXUIElement, Element)? in
+            uniqueKeysWithValues: try marked.map { (entry: [AXUIElement: Set<NSAccessibility.Notification>].Element) throws(ApplicationFailure) -> (AXUIElement, Element)? in
                 guard entry.value.contains(.valueChanged), entry.value.isDisjoint(with: invalidating) else { return nil }
-                return (entry.key, read(entry.key).element)
-            }
+                return try (entry.key, read(entry.key).element)
+            }.compactMap(\.self)
         )
         let scrollBars: [AXUIElement: Element] = changed.filter { entry in entry.value.role == .scrollBar }
         scrolled.formUnion(scrollBars.values.compactMap { bar in bar.values[.topLevelUIElement]?.element })
@@ -843,9 +851,12 @@ package actor ApplicationSession {
             !names.isDisjoint(with: invalidating) || (names.contains(.valueChanged) && !restated.contains(element))
         }
         let touched: Set<Int> = Set(
-            rewalked.keys.compactMap { element in
-                table[element].flatMap { id in owners[id] }.flatMap { ref in root(of: locators[ref]) } ?? read(element).element.values[.topLevelUIElement]?.element
-            }
+            try rewalked.keys.map { (element: AXUIElement) throws(ApplicationFailure) -> Int? in
+                guard let rooted = table[element].flatMap({ id in owners[id] }).flatMap({ ref in root(of: locators[ref]) }) else {
+                    return try read(element).element.values[.topLevelUIElement]?.element
+                }
+                return rooted
+            }.compactMap(\.self)
         )
         let selectedWindow: Bool = marked.values.contains { names in !names.isDisjoint(with: windowSelection) }
         let refocused: Bool = marked.values.contains { names in names.contains(.focusedUIElementChanged) }
@@ -977,12 +988,9 @@ package actor ApplicationSession {
                 return try level(of: ref)
             case .rows(let ref, let from, let count):
                 guard let collection = located[ref], let element = handles[collection], let held = controls[ref], let root = root(of: held.control.locator) else { throw stale(ref) }
-                let ancestors: [Element] = Array(
-                    Swift.sequence(first: read(element).element) { node in
-                        node.values[.parent]?.element.flatMap { id in self.handles[id] }.map { parent in self.read(parent).element }
-                    }
-                    .prefix(while: { node in node.id != intern(applicationElement) })
-                )
+                let ancestors: [Element] = try element.ancestors.prefix { ancestor in ancestor != applicationElement }.map { (ancestor: AXUIElement) throws(ApplicationFailure) -> Element in
+                    try read(ancestor).element
+                }
                 let barAttributes: [NSAccessibility.Attribute] = [.verticalScrollBar, .horizontalScrollBar]
                 let barIDs: [Int] = ancestors.flatMap { node in barAttributes.compactMap { attribute in node.values[attribute]?.element } }
                 let bars: [AXUIElement] = barIDs.compactMap { id in handles[id] }
@@ -1025,7 +1033,7 @@ package actor ApplicationSession {
 
     private func level(of ref: Int) throws(ApplicationFailure) -> InterfaceTree {
         guard let item = located[ref].flatMap({ id in handles[id] }), let opener = controls[ref], let opens = opener.control.opens else { throw stale(ref) }
-        let children: [Int] = read(item).element.values[.children]?.elements ?? []
+        let children: [Int] = try read(item).element.values[.children]?.elements ?? []
         let menus: [Int] = [children.first { child in handles[child]?.role == .menu }].compactMap(\.self)
         let (elements, truncated) = try walk(menus.map { menu in (id: menu, reach: .menu, depth: 2) }, page: nil)
         let snap = AccessibilitySnapshot(
@@ -1086,7 +1094,7 @@ package actor ApplicationSession {
     private static let actions = DispatchQueue(label: String(reflecting: ApplicationSession.self), attributes: .concurrent)
 
     private func track(_ menu: AXUIElement, openedBy control: Control? = nil) throws(ApplicationFailure) {
-        let head: Element = read(menu).element
+        let head: Element = try read(menu).element
         guard head.role == .menu, let frame = head.frame, !frame.isEmpty else { return }
         let row: InstanceState.Window? = rows.filter { row in row.onScreen && row.layer == CGWindowLevelForKey(.popUpMenuWindow) && row.frame.contains(frame) }
             .min { first, second in first.frame.width * first.frame.height < second.frame.width * second.frame.height }
@@ -1202,11 +1210,11 @@ package actor ApplicationSession {
         let native: Bool = bars.contains { bar in bar.kind == .menuBar && opener.locator.steps.starts(with: bar.locator.steps) }
         guard !extra || opening != nil || opener.ref != ref else { return nil }
         let element: AXUIElement = try await resolve(opener.ref)
-        let shown: Element = read(element).element
-        let standing: Container? = open.values.first { held in
-            let anchored: Bool = held.kind == .menu ? held.locator.steps.dropLast().elementsEqual(opener.locator.steps) : openedBy[held.ref]?.control.ref == opener.ref
-            return anchored && usable(held)
-        }
+        let shown: Element = try read(element).element
+        let standing: Container? = try open.values.filter { (held: Container) -> Bool in
+            held.kind == .menu ? held.locator.steps.dropLast().elementsEqual(opener.locator.steps) : openedBy[held.ref]?.control.ref == opener.ref
+        }.map { (held: Container) throws(ApplicationFailure) -> (held: Container, usable: Bool) in (held, try usable(held)) }
+            .first(where: \.usable)?.held
         if let standing { return (standing, nil, kept) }
         let action: NSAccessibility.Action = !terminal && !shown.actions.contains(requested) && shown.actions.contains(.showMenu) ? .showMenu : requested
         let subject: String = "\(action.rawValue) on \(element.name)"
@@ -1218,7 +1226,7 @@ package actor ApplicationSession {
             guard owner?.processIdentifier == process else { throw ApplicationFailure(subject: subject, reason: .frontElsewhere(owner?.localizedName)) }
         }
         let events = messages(replaying: false)
-        let before: Set<CGWindowID> = Set(InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements], of: process).map(\.number))
+        let before: Set<CGWindowID> = try Set(InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements], of: process).map(\.number))
         let existing: Set<Int> = Set(open.values.filter { held in held.kind != .menu || !held.locator.steps.dropLast().elementsEqual(opener.locator.steps) }.map(\.ref))
         let collapsed: Bool = shown.flag(.expanded) == false
         let (replies, reply) = AsyncStream<Result<AXError, ApplicationFailure>>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -1264,7 +1272,7 @@ package actor ApplicationSession {
 
     private func opening(of opener: Control, after existing: Set<Int>, windows: Set<CGWindowID>, collapsed: Bool) throws(ApplicationFailure) -> Opening? {
         guard let element = located[opener.ref].flatMap({ id in handles[id] }) else { return nil }
-        let (answer, shown) = read(element)
+        let (answer, shown) = try read(element)
         guard answer == .success else { return nil }
         let children = Set(shown.children)
         let linked = Set(shown.values[.linkedUIElements]?.elements ?? [])
@@ -1275,14 +1283,16 @@ package actor ApplicationSession {
             } catch  where error.reason == .unanswered {}
         }
         let fresh = open.values.filter { held in !existing.contains(held.ref) }
-        let scope: Container? = fresh.first { held in
+        let scope: Container? = try fresh.filter { (held: Container) -> Bool in
             guard let id = located[held.ref] else { return false }
             let addressed: Bool = held.kind == .menu && held.locator.steps.dropLast().elementsEqual(opener.locator.steps)
-            return (addressed || children.contains(id) || linked.contains(id)) && usable(held)
-        }
+            return addressed || children.contains(id) || linked.contains(id)
+        }.map { (held: Container) throws(ApplicationFailure) -> (held: Container, usable: Bool) in (held, try usable(held)) }
+            .first(where: \.usable)?.held
         if let scope { return .container(scope) }
-        let appeared: [Container] = fresh.filter { held in
-            held.parent == nil && openedBy[held.ref]?.control.ref == opener.ref && held.window.map { number in !windows.contains(number) } == true && usable(held)
+        let appeared: [Container] = try fresh.filter { (held: Container) throws(ApplicationFailure) -> Bool in
+            guard held.parent == nil, openedBy[held.ref]?.control.ref == opener.ref, held.window.map({ number in !windows.contains(number) }) == true else { return false }
+            return try usable(held)
         }
         if appeared.count == 1 { return appeared.first.map(Opening.container) }
         let expanded: Bool? = shown.flag(.expanded)
@@ -1291,12 +1301,12 @@ package actor ApplicationSession {
         return .expanded
     }
 
-    private func usable(_ container: Container) -> Bool {
+    private func usable(_ container: Container) throws(ApplicationFailure) -> Bool {
         guard !container.opaque, !container.closed, !container.controls.isEmpty || !container.text.isEmpty,
             let element = located[container.ref].flatMap({ id in handles[id] })
         else { return false }
         if let number = container.window {
-            let row: InstanceState.Window? = InstanceState.Window.all(.optionIncludingWindow, relativeTo: number).first { row in row.number == number }
+            let row: InstanceState.Window? = try InstanceState.Window.all(.optionIncludingWindow, relativeTo: number).first { row in row.number == number }
             guard row?.onScreen == true else { return false }
         }
         let (answer, values) = element.attributes([.position, .size], interning: intern)

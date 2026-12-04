@@ -251,7 +251,8 @@ package actor SessionRegistry {
         let relisting = Task {
             for await notice in windowed where notice.is(\.success) { relist.yield() }
         }
-        let hosts: [Result<AXNotificationObserver, ApplicationFailure>] = Set(InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)).map(\.owner)).map { host in
+        let bars: Result<[InstanceState.Window], ApplicationFailure> = Result { () throws(ApplicationFailure) in try InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)) }
+        let hosts: [Result<AXNotificationObserver, ApplicationFailure>] = Set((bars[case: \.success] ?? []).map(\.owner)).map { host in
             Result { () throws(ApplicationFailure) -> AXNotificationObserver in
                 let observer = try AXNotificationObserver(process: host) { _, _, _ in recount.yield() }
                 let application: AXUIElement = AXUIElementCreateApplication(host)
@@ -263,7 +264,7 @@ package actor SessionRegistry {
             }
         }
         let activeObservers: [AXNotificationObserver] = hosts.compactMap { $0[case: \.success] }
-        let refused: [ApplicationFailure] = hosts.compactMap { $0[case: \.failure] } + [staleTableRemoval].compactMap(\.self)
+        let refused: [ApplicationFailure] = hosts.compactMap { $0[case: \.failure] } + [bars[case: \.failure], staleTableRemoval].compactMap(\.self)
         let refusals = refused.map(Result<Bool, ApplicationFailure>.failure).async
         let recounted = chain(refusals, recounts.map { () -> Result<Bool, ApplicationFailure> in .success(true) })
         let triggers = merge(recounted, relists.map { () -> Result<Bool, ApplicationFailure> in .success(false) })
@@ -273,12 +274,12 @@ package actor SessionRegistry {
                 held.change = .listed(trigger.map { _ in [:] })
                 return
             }
-            let listing: [InstanceState.Window] = InstanceState.Window.all(.optionAll)
-            if recount { held.counts = Result { () throws(ApplicationFailure) in try InstanceState.Activity.statusItems(hostedIn: listing) } }
+            let listing: Result<[InstanceState.Window], ApplicationFailure> = Result { () throws(ApplicationFailure) in try InstanceState.Window.all(.optionAll) }
+            if recount { held.counts = Result { () throws(ApplicationFailure) in try InstanceState.Activity.statusItems(hostedIn: listing.get()) } }
             let counts: Result<[pid_t: Int], ApplicationFailure> = held.counts
             let running: Result<(instances: [Instance], windows: [pid_t: [InstanceState.Window]]), ApplicationFailure> = Result { () throws(ApplicationFailure) in
                 let instances: [Instance] = try NSWorkspace.shared.instances { application in application.activationPolicy != .prohibited && matching(application) }
-                let windows: [InstanceState.Window] = try InstanceState.Window.querySpaces(of: listing)
+                let windows: [InstanceState.Window] = try InstanceState.Window.querySpaces(of: listing.get())
                 return (instances, Dictionary(grouping: windows, by: \.owner))
             }
             held.change = .listed(
