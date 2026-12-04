@@ -18,6 +18,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./browser": "./browser.ts",
         "./log-filter": "./log-filter.ts",
         "./log-record": "./log-record.ts",
         "./logging": "./logging.ts",
@@ -34,6 +35,7 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./browser": "./dist/browser.js",
             "./log-filter": "./dist/log-filter.js",
             "./log-record": "./dist/log-record.js",
             "./logging": "./dist/logging.js",
@@ -50,16 +52,22 @@
     "devDependencies": {
         "@effect/opentelemetry": "catalog:",
         "@opentelemetry/api": "catalog:",
+        "@opentelemetry/browser-api": "catalog:",
+        "@opentelemetry/browser-instrumentation": "catalog:",
+        "@opentelemetry/browser-sdk": "catalog:",
         "@opentelemetry/core": "catalog:",
+        "@opentelemetry/exporter-logs-otlp-http": "catalog:",
         "@opentelemetry/exporter-metrics-otlp-grpc": "catalog:",
         "@opentelemetry/exporter-metrics-otlp-http": "catalog:",
         "@opentelemetry/exporter-metrics-otlp-proto": "catalog:",
+        "@opentelemetry/exporter-trace-otlp-http": "catalog:",
         "@opentelemetry/instrumentation": "catalog:",
         "@opentelemetry/instrumentation-runtime-node": "catalog:",
         "@opentelemetry/propagator-env-carrier": "catalog:",
         "@opentelemetry/sdk-logs": "catalog:",
         "@opentelemetry/sdk-metrics": "catalog:",
         "@opentelemetry/sdk-node": "catalog:",
+        "@opentelemetry/sdk-trace": "catalog:",
         "@opentelemetry/semantic-conventions": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:",
@@ -68,16 +76,22 @@
     "peerDependencies": {
         "@effect/opentelemetry": "catalog:peers",
         "@opentelemetry/api": "catalog:peers",
+        "@opentelemetry/browser-api": "catalog:peers",
+        "@opentelemetry/browser-instrumentation": "catalog:peers",
+        "@opentelemetry/browser-sdk": "catalog:peers",
         "@opentelemetry/core": "catalog:peers",
+        "@opentelemetry/exporter-logs-otlp-http": "catalog:peers",
         "@opentelemetry/exporter-metrics-otlp-grpc": "catalog:peers",
         "@opentelemetry/exporter-metrics-otlp-http": "catalog:peers",
         "@opentelemetry/exporter-metrics-otlp-proto": "catalog:peers",
+        "@opentelemetry/exporter-trace-otlp-http": "catalog:peers",
         "@opentelemetry/instrumentation": "catalog:peers",
         "@opentelemetry/instrumentation-runtime-node": "catalog:peers",
         "@opentelemetry/propagator-env-carrier": "catalog:peers",
         "@opentelemetry/sdk-logs": "catalog:peers",
         "@opentelemetry/sdk-metrics": "catalog:peers",
         "@opentelemetry/sdk-node": "catalog:peers",
+        "@opentelemetry/sdk-trace": "catalog:peers",
         "@opentelemetry/semantic-conventions": "catalog:peers",
         "effect": "catalog:peers",
         "env-paths": "catalog:peers"
@@ -86,7 +100,19 @@
         "@effect/opentelemetry": {
             "optional": true
         },
+        "@opentelemetry/browser-api": {
+            "optional": true
+        },
+        "@opentelemetry/browser-instrumentation": {
+            "optional": true
+        },
+        "@opentelemetry/browser-sdk": {
+            "optional": true
+        },
         "@opentelemetry/core": {
+            "optional": true
+        },
+        "@opentelemetry/exporter-logs-otlp-http": {
             "optional": true
         },
         "@opentelemetry/exporter-metrics-otlp-grpc": {
@@ -96,6 +122,9 @@
             "optional": true
         },
         "@opentelemetry/exporter-metrics-otlp-proto": {
+            "optional": true
+        },
+        "@opentelemetry/exporter-trace-otlp-http": {
             "optional": true
         },
         "@opentelemetry/instrumentation": {
@@ -114,6 +143,9 @@
             "optional": true
         },
         "@opentelemetry/sdk-node": {
+            "optional": true
+        },
+        "@opentelemetry/sdk-trace": {
             "optional": true
         },
         "env-paths": {
