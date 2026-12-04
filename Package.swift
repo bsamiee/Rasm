@@ -230,6 +230,7 @@ let tests: [Target] = [
         ],
         path: "tests/libs/swift/macos/Automation",
     ),
+    .testTarget(name: "AutomationPerformanceTests", dependencies: ["Automation"], path: "tests/libs/swift/macos/AutomationPerformance"),
 ]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -16,6 +16,13 @@
         "identifier": "DiagnosticsPerformanceTests",
         "name": "DiagnosticsPerformanceTests"
       }
+    },
+    {
+      "target": {
+        "containerPath": "container:..",
+        "identifier": "AutomationPerformanceTests",
+        "name": "AutomationPerformanceTests"
+      }
     }
   ],
   "version": 1

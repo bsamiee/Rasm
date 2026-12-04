@@ -415,6 +415,27 @@ extension CGImage {
         unsafe rendering.render(output, toBitmap: &pixel, rowBytes: MemoryLayout<SIMD4<UInt8>>.size, bounds: output.extent, format: .RGBA8, colorSpace: nil)
         return SIMD3(pixel.x, pixel.y, pixel.z) != .zero
     }
+
+    func contrasts(in regions: [CGRect]) throws(ApplicationFailure) -> [Float] {
+        let refusal = ApplicationFailure(subject: "contrast \(width)x\(height)", reason: .refused)
+        let matrix = vImage_ARGBToYpCbCrMatrix.itu_R_709_2
+        let weights = CIVector(x: CGFloat(matrix.R_Yp), y: CGFloat(matrix.G_Yp), z: CGFloat(matrix.B_Yp), w: 0)
+        let luma = CIFilter.colorMatrix()
+        luma.inputImage = CIImage(cgImage: self)
+        luma.rVector = weights
+        luma.gVector = weights
+        luma.bVector = weights
+        let plane: CIImage? = luma.outputImage
+        return try regions.map { (region: CGRect) throws(ApplicationFailure) -> Float in
+            let range = CIFilter.areaMinMaxRed()
+            range.inputImage = plane
+            range.extent = region.integral
+            guard let output = range.outputImage else { throw refusal }
+            var pixel: SIMD4<Float> = .zero
+            unsafe rendering.render(output, toBitmap: &pixel, rowBytes: MemoryLayout<SIMD4<Float>>.size, bounds: output.extent, format: .RGBAf, colorSpace: nil)
+            return pixel.y - pixel.x
+        }
+    }
 }
 
 extension Data {
@@ -493,23 +514,7 @@ extension Screenshot {
                 }
         }
         let pixels = CGSize(width: image.width, height: image.height)
-        let matrix = vImage_ARGBToYpCbCrMatrix.itu_R_709_2
-        let weights = CIVector(x: CGFloat(matrix.R_Yp), y: CGFloat(matrix.G_Yp), z: CGFloat(matrix.B_Yp), w: 0)
-        let luma = CIFilter.colorMatrix()
-        luma.inputImage = CIImage(cgImage: image)
-        luma.rVector = weights
-        luma.gVector = weights
-        luma.bVector = weights
-        let plane: CIImage? = luma.outputImage
-        let contrasts: [Float] = try rows.map { (row: (text: String, box: NormalizedRect, trailing: Bool)) throws(ApplicationFailure) -> Float in
-            let range = CIFilter.areaMinMaxRed()
-            range.inputImage = plane
-            range.extent = row.box.toImageCoordinates(pixels).integral
-            guard let output = range.outputImage else { throw ApplicationFailure(subject: subject, reason: .refused) }
-            var pixel: SIMD4<Float> = .zero
-            unsafe rendering.render(output, toBitmap: &pixel, rowBytes: MemoryLayout<SIMD4<Float>>.size, bounds: output.extent, format: .RGBAf, colorSpace: nil)
-            return pixel.y - pixel.x
-        }
+        let contrasts: [Float] = try image.contrasts(in: rows.map { (row: (text: String, box: NormalizedRect, trailing: Bool)) -> CGRect in row.box.toImageCoordinates(pixels) })
         let full: CGFloat = NSColor.controlTextColor.alphaComponent
         let threshold: Float = (contrasts.max() ?? 0) * Float((full + NSColor.disabledControlTextColor.alphaComponent) / (2 * full))
         return Recognition(
