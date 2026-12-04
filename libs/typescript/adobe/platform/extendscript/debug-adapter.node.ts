@@ -273,7 +273,7 @@ const connect = Effect.fnUntraced(function* (requested: string, engine: string |
     const names = Array.map(Array.ensure(engines.engine ?? []), (each) => text(each['@name']));
     const chosen = yield* Effect.fromOption(
         engine === undefined ? Option.filter(Array.head(names), () => names.length === 1) : Option.liftPredicate(engine, (name: string) => names.includes(name)),
-        () => new Cause.IllegalArgumentError(`${specifier} runs engines ${names.join(', ')}, and the session names ${engine ?? 'none'} of them`),
+        () => new Cause.IllegalArgumentError(`engine ${engine ?? 'unset'}: ${specifier} runs ${names.join(', ')}, set engine to one`),
     );
     yield* Ref.update(state, Struct.evolve({ host: () => Option.some({ specifier, engine: chosen }) }));
     yield* Effect.sync(() => emit(new InitializedEvent()));
@@ -484,7 +484,7 @@ const handlers: Record.ReadonlyRecord<string, (args: unknown) => Effect.Effect<u
 };
 const dispatch = (request: DebugProtocol.Request) =>
     Effect.flatMap(
-        Effect.fromOption(Record.get(handlers, request.command), () => new Cause.IllegalArgumentError(`${request.command} is no request this adapter serves`)),
+        Effect.fromOption(Record.get(handlers, request.command), () => new Cause.IllegalArgumentError(`request ${request.command}: unsupported`)),
         (handle) => handle(request.arguments),
     );
 

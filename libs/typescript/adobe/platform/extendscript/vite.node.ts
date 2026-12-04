@@ -7,7 +7,7 @@ import { lower } from '#/lowering.node';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Built = Schema.Struct({ output: Schema.NonEmptyArray(Schema.Struct({ code: Schema.String })) }).annotate({ description: 'Single-environment Vite build output, entry chunk first' });
+const Built = Schema.Struct({ output: Schema.NonEmptyArray(Schema.Struct({ code: Schema.String })) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

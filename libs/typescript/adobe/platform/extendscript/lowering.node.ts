@@ -13,7 +13,7 @@ const RESERVED =
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Diagnostic = Schema.TemplateLiteralParser(['  x ', Schema.String, '\n   ,-[', Schema.Int, ':', Schema.Int, ']', Schema.String]).annotate({ description: 'String @swc/wasm throws on a transform failure' });
+const Diagnostic = Schema.TemplateLiteralParser(['  x ', Schema.String, '\n   ,-[', Schema.Int, ':', Schema.Int, ']', Schema.String]);
 const Mapping = Schema.fromJsonString(
     Schema.Struct({
         version: Schema.Int,

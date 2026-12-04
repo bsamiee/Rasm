@@ -22,7 +22,7 @@ const PARSER = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '',
 
 const Text = Schema.Union([Schema.String, Schema.Struct({ text: Schema.String }).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({ decode: Struct.get('text'), encode: (text) => ({ text }) })))]);
 const Datatype = Schema.Struct({ type: Text, array: Schema.optionalKey(Schema.Union([Schema.String, Schema.Struct({ size: Schema.String })])), value: Schema.optionalKey(Text), ...Struct.Record(['min', 'max'], Schema.optionalKey(Schema.FiniteFromString)) });
-const DescriptionFields = { name: Schema.String, shortdesc: Schema.optionalKey(Text), datatype: Schema.optionalKey(Schema.NonEmptyArray(Datatype).annotate({ description: 'Alternatives where a value takes more than one type' })) };
+const DescriptionFields = { name: Schema.String, shortdesc: Schema.optionalKey(Text), datatype: Schema.optionalKey(Schema.NonEmptyArray(Datatype)) };
 class Argument extends Schema.Opaque<Argument, { readonly brand: unique symbol }>()(Schema.Struct({ ...DescriptionFields, optional: Schema.optionalKey(Schema.Literal('true').transform(true)) })) {}
 const Property = Schema.Struct({ ...DescriptionFields, rwaccess: Schema.optionalKey(Schema.Literal('readonly').transform(true)) });
 const MethodElement = Schema.Struct({ ...DescriptionFields, parameters: Schema.optionalKey(Schema.Struct({ parameter: Schema.Array(Argument) })) });

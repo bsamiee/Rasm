@@ -9,9 +9,7 @@ const Completions = Schema.Union([
     Unmatched.stated,
     Schema.TaggedStruct('IllegalArgument', { message: Schema.String }),
     Schema.TaggedStruct('Thrown', { message: Schema.String, number: Schema.optionalKey(Schema.Finite), line: Schema.optionalKey(Schema.Int) }),
-])
-    .annotate({ description: 'Reply of an ExtendScript evaluation, the value it returned or the failure it threw' })
-    .pipe(Schema.toTaggedUnion('_tag'));
+]).pipe(Schema.toTaggedUnion('_tag'));
 const Completion = Object.assign(Completions, {
     decode: <S extends Schema.Top>(success: S, subject: string) =>
         Completions.match({
