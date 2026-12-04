@@ -3,14 +3,18 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Test Applications" Condition="'$(IsTestProject)' == 'true'">
+    <PropertyGroup Label="Test Applications" Condition="'$(IsTestApplication)' == 'true'">
         <OutputType>Exe</OutputType>
         <TestingPlatformCommandLineArguments Condition="'$(Configuration)' != 'Debug'">--report-trx --report-trx-filename {asm}_{tfm}_{arch}.trx --hangdump --hangdump-type Mini --hangdump-timeout 10m --crashdump --crashdump-type Mini --crash-report-if-supported $(TestingPlatformCommandLineArguments)</TestingPlatformCommandLineArguments>
     </PropertyGroup>
 
+    <PropertyGroup Label="Test Applications" Condition="'$(IsTestApplication)' != 'true'">
+        <IsTestProject>false</IsTestProject>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Testing" Condition="'$(IsTestProject)' == 'true'">
+    <ItemGroup Label="Testing" Condition="'$(IsTestApplication)' == 'true'">
         <PackageReference Include="Microsoft.Testing.Extensions.CrashDump" />
         <PackageReference Include="Microsoft.Testing.Extensions.HangDump" />
         <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" />

@@ -4,7 +4,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Debuggee">
-        <IsTestProject>false</IsTestProject>
+        <IsTestApplication>false</IsTestApplication>
         <Configuration>Debug</Configuration> <!-- Statements and locals stay as written, as the suite stops at a statement and reads its locals -->
     </PropertyGroup>
 </Project>

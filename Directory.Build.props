@@ -34,6 +34,7 @@
 
     <PropertyGroup Label="Features">
         <EmbedMetalLibrary Condition="'$(EmbedMetalLibrary)' == ''">false</EmbedMetalLibrary>
+        <IsTestApplication Condition="'$(IsTestApplication)' == ''">false</IsTestApplication>
         <IsTestProject Condition="'$(IsTestProject)' == ''">false</IsTestProject>
         <NeedsMacOSDeploymentTarget Condition="'$(NeedsMacOSDeploymentTarget)' == ''">false</NeedsMacOSDeploymentTarget>
         <RhinoHost Condition="'$(RhinoHost)' == ''">false</RhinoHost>

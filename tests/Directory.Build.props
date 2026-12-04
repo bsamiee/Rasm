@@ -4,6 +4,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Test Applications">
+        <IsTestApplication>true</IsTestApplication>
         <IsTestProject>true</IsTestProject>
         <TestingPlatformCommandLineArguments />
     </PropertyGroup>
