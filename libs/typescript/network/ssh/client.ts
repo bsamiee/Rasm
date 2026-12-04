@@ -81,7 +81,7 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
                 const [source, target] = transfer[direction](path.resolve(from), host.remote(to));
                 yield* local(run(host.copy(path, root, source, target), { within: deadline, env: withheld }));
             }),
-            forward: Effect.fn('Ssh.forward')(function* (host: Host, wanted: typeof Forward.Type) {
+            forward: Effect.fn('Ssh.forward')(function* (host: Host, wanted: Forward) {
                 yield* opened(shared, host);
                 if (!Forward.guards.Local(wanted)) {
                     yield* Mux.proxy(control(host), host.name, within(host));

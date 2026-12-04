@@ -1,5 +1,6 @@
 import { makeNet } from '@effect/platform-node/NodeSocket';
 import { Array, Bytes, Duration, Effect, Match, Number, Option, Predicate, Result, Schema } from 'effect';
+import { Host as Address, type NetAddress } from 'effect/net';
 import { Socket } from 'effect/socket';
 import { SshError } from '#/error';
 import { Forward } from '#/forward';
@@ -15,6 +16,8 @@ const mux = {
     id: 0,
     limit: 256 * 1024,
     request: { hello: 0x00_00_00_01, alive: 0x10_00_00_04, terminate: 0x10_00_00_05, open: 0x10_00_00_06, close: 0x10_00_00_07, stop: 0x10_00_00_09, proxy: 0x10_00_00_0f, info: 0x20_00_00_01 },
+    forward: { Local: 1, Remote: 2, Dynamic: 3 },
+    streamlocal: 0xff_ff_ff_fe,
 } as const;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -33,6 +36,17 @@ const Reply = Schema.TaggedUnion({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const encodeEndpoint = (at: Address.HostPort | NetAddress.UnixPathAddress) =>
+    Match.valueTags(at, {
+        HostPort: ({ host, port }) => [Address.formatHost(host), port] as const,
+        UnixPathAddress: ({ path }) => [path, mux.streamlocal] as const,
+    });
+const encodeForwardFields = (forward: Forward) => [mux.forward[forward._tag], ...encodeEndpoint(forward.bind), ...Forward.matchOrElse(forward, { Dynamic: () => ['socks', 0] as const }, ({ connect }) => encodeEndpoint(connect))] as const;
+const bindRemotePort = (forward: Forward, port: number) =>
+    Match.value(forward).pipe(
+        Match.when({ _tag: 'Remote', bind: { _tag: 'HostPort', port: 0 } }, (remote) => Forward.cases.Remote.make({ bind: Address.hostPortUnsafe(remote.bind.host, port), connect: remote.connect })),
+        Match.orElse(() => forward),
+    );
 const putU32 = (value: number) => Uint8Array.of(value >>> 24, value >>> 16, value >>> 8, value);
 const pack = (head: readonly Uint8Array[], fields: readonly Field[]) => {
     const body = [
@@ -135,12 +149,12 @@ const Mux = {
         const { reply } = yield* connect(control, subject, within, mux.request.stop);
         return yield* Reply.matchOrElse(reply, { Ok: () => Effect.void }, reject(subject));
     }, Effect.scoped),
-    forward: Effect.fn('Mux.forward')(function* (control: string, subject: string, forward: typeof Forward.Type, within: Duration.Input = Duration.infinity) {
-        const { reply } = yield* connect(control, subject, within, mux.request.open, ...Forward.fields(forward));
-        return yield* Reply.matchOrElse(reply, { Ok: () => Effect.succeed(forward), RemotePort: ({ port }) => Effect.succeed(Forward.bound(forward, port)) }, reject(subject));
+    forward: Effect.fn('Mux.forward')(function* (control: string, subject: string, forward: Forward, within: Duration.Input = Duration.infinity) {
+        const { reply } = yield* connect(control, subject, within, mux.request.open, ...encodeForwardFields(forward));
+        return yield* Reply.matchOrElse(reply, { Ok: () => Effect.succeed(forward), RemotePort: ({ port }) => Effect.succeed(bindRemotePort(forward, port)) }, reject(subject));
     }, Effect.scoped),
-    cancel: Effect.fn('Mux.cancel')(function* (control: string, subject: string, forward: typeof Forward.Type, within: Duration.Input = Duration.infinity) {
-        const { reply } = yield* connect(control, subject, within, mux.request.close, ...Forward.fields(forward));
+    cancel: Effect.fn('Mux.cancel')(function* (control: string, subject: string, forward: Forward, within: Duration.Input = Duration.infinity) {
+        const { reply } = yield* connect(control, subject, within, mux.request.close, ...encodeForwardFields(forward));
         return yield* Reply.matchOrElse(reply, { Ok: () => Effect.void }, reject(subject));
     }, Effect.scoped),
     info: Effect.fn('Mux.info')(function* (control: string, subject: string, name: 'connection' | 'channels', within: Duration.Input = Duration.infinity) {

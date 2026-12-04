@@ -1,24 +1,18 @@
-import { Match, Schema } from 'effect';
-import { Host as Address, type NetAddress } from 'effect/net';
+import { Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const mux = { type: { Local: 1, Remote: 2, Dynamic: 3 }, streamlocal: 0xff_ff_ff_fe } as const;
+type Forward = typeof Forward.Type;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Streamlocal = Schema.String.check(Schema.isPattern(/^\/[^\0]*$/u)).pipe(Schema.decodeTo(Schema.UnixPathAddressFromString));
-const Open = Schema.HostPortFromString.check(Schema.makeFilter(({ port }) => port > 0));
-const End = Schema.Union([Open, Streamlocal]);
-const Spec = Schema.TaggedUnion({ Local: { bind: End, connect: End }, Remote: { bind: Schema.Union([Schema.HostPortFromString, Streamlocal]), connect: End }, Dynamic: { bind: Open } });
-const end = (at: Address.HostPort | NetAddress.UnixPathAddress) => Match.valueTags(at, { HostPort: ({ host, port }) => [Address.formatHost(host), port] as const, UnixPathAddress: ({ path }) => [path, mux.streamlocal] as const });
-const Forward = Object.assign(Spec, {
-    fields: (forward: typeof Spec.Type) => [mux.type[forward._tag], ...end(forward.bind), ...Spec.matchOrElse(forward, { Dynamic: () => ['socks', 0] as const }, ({ connect }) => end(connect))] as const,
-    bound: (forward: typeof Spec.Type, port: number) =>
-        Match.value(forward).pipe(
-            Match.when({ _tag: 'Remote', bind: { _tag: 'HostPort', port: 0 } }, (remote) => Spec.cases.Remote.make({ bind: Address.hostPortUnsafe(remote.bind.host, port), connect: remote.connect })),
-            Match.orElse(() => forward),
-        ),
+const Streamlocal = Schema.UnixPathAddressFromString.check(Schema.makeFilter(({ path }) => /^\/[^\0]+$/u.test(path), { expected: 'absolute Unix socket path' }));
+const ExplicitHostPort = Schema.HostPortFromString.check(Schema.makeFilter(({ port }) => port > 0, { expected: 'port greater than 0' }));
+const Endpoint = Schema.Union([ExplicitHostPort, Streamlocal]);
+const Forward = Schema.TaggedUnion({
+    Local: { bind: Endpoint, connect: Endpoint },
+    Remote: { bind: Schema.Union([Schema.HostPortFromString, Streamlocal]), connect: Endpoint },
+    Dynamic: { bind: ExplicitHostPort },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
