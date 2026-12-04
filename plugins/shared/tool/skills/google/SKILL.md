@@ -18,6 +18,8 @@ Accounts route by flag, `gog auth list` naming each account and alias:
 - Chat, Keep, Groups, Admin, directory, Drive labels, and Gmail delegates answer under a Workspace alias alone, a personal account refuses them
 - `gcloud auth login --update-adc` signs in `gcloud` and application-default credentials in one consent, held by grant `Google Cloud SDK`
 - `gcloud auth application-default set-quota-project <project>` follows each sign-in, which clears the quota project client libraries bill
+- Organizations Google gave a 16-hour Cloud session default show it on no Admin console page or Policy API setting
+- `gcloud access-context-manager cloud-bindings create --group-key` with `sessionLengthEnabled: false` per app lifts it for a group's members
 - Google connectors of claude.ai reach the account they signed in with alone, a file of another account through them returns `Permission denied`
 - `~/Library/CloudStorage/GoogleDrive-<email>/` holds `My Drive` and `Shared drives` of each account as plain files, native Docs files as stubs
 
