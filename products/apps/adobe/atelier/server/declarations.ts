@@ -3,7 +3,7 @@ import process from 'node:process';
 import { isSea } from 'node:sea';
 import { readDocuments } from '@rasm/aftereffects/scripting/declarations.node';
 import { readReference } from '@rasm/aftereffects/scripting/reference.node' with { type: 'macro' };
-import { readCoreOmv, readOmv } from '@rasm/extendscript/node';
+import { readOmv } from '@rasm/extendscript/node';
 import { readInstalledOmv } from '@rasm/illustrator/scripting/declarations.node';
 import { source as indesign } from '@rasm/indesign/scripting/declarations.node';
 import { ApplicationCatalog, type ApplicationEntry } from '@rasm/macos-automation/application/catalog';
@@ -45,17 +45,15 @@ const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffe
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
         const [{ entries: rows }, server, { folder: stored }, files, posix, scope] = yield* Effect.all([ApplicationCatalog, Handles, Folders, FileSystem.FileSystem, Path.Path, Effect.scope]);
-        const shared = Effect.provideContext(readCoreOmv(stored('ExtendScript', DECLARATIONS)), yield* Effect.context<Effect.Services<ReturnType<typeof readCoreOmv>>>());
         const opened = yield* Effect.cached(Scope.provide(readTypeScript(Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea), join(import.meta.dirname, 'node_modules')), scope));
         const compiled = yield* Effect.all(Record.map(CHECKED, (row) => Effect.cached(Effect.flatMap(opened, (open) => open(Struct.omit(row, ['product']))))));
-        const installed = Effect.provideService(readInstalledOmv, FileSystem.FileSystem, files);
-        const [whole, partial] = yield* Effect.all([
-            Effect.cachedWithTTL(
-                Effect.flatMap(Effect.all([installed, shared]), ([text, { javascript, scriptui }]) => readOmv([javascript, scriptui, text])),
-                (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-            ),
-            Effect.cached(Effect.flatMap(installed, (text) => readOmv([text]))),
-        ]);
+        const services = yield* Effect.context<Effect.Services<ReturnType<typeof readOmv>>>();
+        const read = (core: Option.Option<string>) =>
+            Effect.provideContext(
+                Effect.flatMap(readInstalledOmv, (text) => readOmv([text], core)),
+                services,
+            );
+        const [whole, partial] = yield* Effect.all([Effect.cachedWithTTL(read(Option.some(stored('ExtendScript', DECLARATIONS))), (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)), Option.none().pipe(read, Effect.cached)]);
         const illustrator = whole.pipe(
             Effect.tapCause((cause) => Effect.logWarning('Illustrator declarations lack the core ExtendScript classes', cause)),
             Effect.catchCause(() => partial),

@@ -3,7 +3,7 @@ import { layerDigest } from '@effect/platform-node/NodeCrypto';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { lower, originalLine } from '@rasm/extendscript/lowering';
-import { readCoreOmv, readOmv } from '@rasm/extendscript/node';
+import { readOmv } from '@rasm/extendscript/node';
 import { bundle } from '@rasm/extendscript/vite';
 import { parse } from 'acorn';
 import { Array, Cause, Effect, FileSystem, Formatter, Layer, Match, Option, Path, PlatformError, Predicate, Ref, Schema, Sink, Stream, Struct } from 'effect';
@@ -107,7 +107,7 @@ const mounting = (requested: Ref.Ref<readonly string[]>, mount: (at: string) => 
     );
 const unspawned = (requested: Ref.Ref<readonly string[]>, refused: PlatformError.PlatformError) => ChildProcessSpawner.make((command) => Effect.andThen(Ref.update(requested, Array.append(commandLine(command).join(' '))), refused));
 const readDefinition = Effect.fnUntraced(function* (texts: Array.NonEmptyReadonlyArray<string>, name: string) {
-    const { definition } = yield* readOmv(texts);
+    const { definition } = yield* readOmv(texts, Option.none());
     const found = yield* definition(name);
     return found._tag === 'Class'
         ? { constructible: found.constructible, fields: Array.map(found.fields, Struct.get('name')), methods: Array.map(found.methods, ({ name: method, parameters }) => [method, ...Array.map(parameters, ({ type }) => Option.getOrUndefined(type))]) }
@@ -169,24 +169,22 @@ describe(bundle, () => {
     );
 });
 
-describe(readOmv, () => {
-    it.effect.each([
+it.layer(Layer.mergeAll(layer, layerDigest))('ExtendScript object model', (methods) => {
+    methods.effect.each([
         { behavior: 'reads a class with a constructor group as constructible, keeps its constructor out of its methods, and joins the datatypes a parameter states', texts: [CORE], name: 'File', definition: { constructible: true, fields: ['length'], methods: [['write', 'String | Number[]']] } },
         { behavior: 'reads a class without a constructor group as not constructible in a file stating constructors', texts: [CORE], name: 'Math', definition: { constructible: false, fields: ['PI'], methods: [] } },
         { behavior: 'reads a class with an instance group as not constructible in a file stating no constructor', texts: [HOST], name: 'Layer', definition: { constructible: false, fields: ['name'], methods: [] } },
         { behavior: 'takes a class two dictionaries declare from the later one, constructible there for lacking an instance group', texts: [CORE, HOST], name: 'Point', definition: { constructible: true, fields: ['anchor'], methods: [] } },
         { behavior: 'reads an enumeration with each member and its value', texts: [HOST], name: 'BlendMode', definition: { members: [['MULTIPLY', '2']] } },
     ] as const)('$behavior', ({ texts, name, definition }) => Effect.map(readDefinition(texts, name), (found) => assert.deepStrictEqual<unknown>(found, definition)));
-});
 
-it.layer(Layer.mergeAll(layer, layerDigest))('core declarations', (methods) => {
     methods.effect(
         'refuses cached files whose hash differs from the pinned one, attaches the image again, and fails with the error the attach raised',
         Effect.fnUntraced(function* () {
             const [fs, path, requested] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Ref.make<readonly string[]>([])]);
             const [folder, refused] = [yield* fs.makeTempDirectoryScoped(), PlatformError.systemError({ _tag: 'NotFound', module: 'ChildProcess', method: 'spawn' })];
             yield* Effect.forEach(['javascript.xml', 'scriptui.xml'], (name) => fs.writeFileString(path.join(folder, name), '<dictionary/>'), { discard: true });
-            const failed = yield* Effect.flip(Effect.provideService(readCoreOmv(folder), ChildProcessSpawner.ChildProcessSpawner, unspawned(requested, refused)));
+            const failed = yield* Effect.flip(Effect.provideService(readOmv([HOST], Option.some(folder)), ChildProcessSpawner.ChildProcessSpawner, unspawned(requested, refused)));
             assert.deepStrictEqual([failed, Array.map(yield* Ref.get(requested), (argv) => argv.endsWith('.dmg'))], [refused, [true]]);
         }, Effect.scoped),
     );
@@ -198,7 +196,7 @@ it.layer(Layer.mergeAll(layer, layerDigest))('core declarations', (methods) => {
             const folder = yield* fs.makeTempDirectoryScoped();
             const mount = (at: string) =>
                 Effect.andThen(fs.makeDirectory(path.dirname(path.join(at, PAYLOAD)), { recursive: true }), Stream.fromIterable(Array.map(DECLARATIONS, (member) => Zip.file(member, '<dictionary/>'))).pipe(Stream.pipeThroughChannel(Zip.encode()), Stream.run(fs.sink(path.join(at, PAYLOAD))), Effect.orDie));
-            const failed = yield* Effect.flip(Effect.provideService(readCoreOmv(folder), ChildProcessSpawner.ChildProcessSpawner, mounting(requested, mount)));
+            const failed = yield* Effect.flip(Effect.provideService(readOmv([HOST], Option.some(folder)), ChildProcessSpawner.ChildProcessSpawner, mounting(requested, mount)));
             const [attach, eject] = yield* Ref.get(requested);
             assert.instanceOf(failed, Cause.UnknownError);
             assert.deepStrictEqual(
