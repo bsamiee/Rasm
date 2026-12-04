@@ -17,23 +17,6 @@ let swiftSettings: [SwiftSetting] = [
     .treatWarning("StrictLanguageFeatures", as: .error),
 ]
 let softDeprecations: SwiftSetting = .unsafeFlags(["-warn-soft-deprecated"])
-let cxxSettings: [CXXSetting] = [
-    .define("_LIBCPP_HARDENING_MODE", to: "_LIBCPP_HARDENING_MODE_DEBUG", .when(configuration: .debug)),
-    .define("_LIBCPP_HARDENING_MODE", to: "_LIBCPP_HARDENING_MODE_EXTENSIVE", .when(configuration: .release)),
-    .unsafeFlags([
-        "-std=c++26",
-        "-fobjc-arc",
-        "-Weverything",
-        "-Wno-c++98-compat-pedantic",
-        "-Wno-missing-include-dirs",
-        "-Wno-nullability-extension",
-        "-Wno-objc-missing-property-synthesis",
-        "-Wno-padded",
-        "-Wno-switch-default",
-        "-Wno-thread-safety-negative",
-        "-Werror",
-    ]),
-]
 let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -75,6 +58,7 @@ let modules: [Target] = [
             .product(name: "Subprocess", package: "swift-subprocess"),
         ],
         path: "libs/swift/system/Processes",
+        linkerSettings: [.linkedLibrary("bsm")],
     ),
     .target(
         name: "Diagnostics",
@@ -85,14 +69,14 @@ let modules: [Target] = [
         ],
         path: "libs/swift/system/Diagnostics",
     ),
-    .target(name: "Host", dependencies: ["Processes", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms")], path: "libs/swift/system/Host"),
+    .target(name: "Host", dependencies: ["Processes", "SPI", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms")], path: "libs/swift/system/Host"),
 
     // --- [OBSERVABILITY]
 
     .target(
         name: "Telemetry",
         dependencies: [
-            "Diagnostics", "Encoding", "Files", .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Configuration", package: "swift-configuration"),
+            "Diagnostics", "Encoding", "Files", "Host", .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Configuration", package: "swift-configuration"),
             .product(name: "CoreMetrics", package: "swift-metrics"), .product(name: "Instrumentation", package: "swift-distributed-tracing"), .product(name: "Logging", package: "swift-log"),
             .product(name: "OTel", package: "swift-otel"), .product(name: "OTelSemanticConventions", package: "swift-otel-semantic-conventions"),
             .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"), .product(name: "SystemMetrics", package: "swift-system-metrics"),
@@ -108,18 +92,6 @@ let modules: [Target] = [
     // --- [MACOS]
 
     .systemLibrary(name: "SPI", path: "libs/swift/macos/SPI"),
-    .target(
-        name: "CAutomation",
-        dependencies: ["SPI"],
-        path: "libs/swift/macos/CAutomation",
-        publicHeadersPath: "include",
-        cxxSettings: [.headerSearchPath("../SPI")] + cxxSettings,
-        linkerSettings: [
-            .linkedFramework("Accelerate"), .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("Carbon"), .linkedFramework("CoreGraphics"),
-            .linkedFramework("CoreServices"), .linkedFramework("Foundation"),
-            .unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"]),
-        ],
-    ),
     .target(
         name: "Privacy",
         dependencies: [
@@ -146,7 +118,7 @@ let modules: [Target] = [
     .target(
         name: "Automation",
         dependencies: [
-            "AppleEvents", "CAutomation", "Concurrency", "Diagnostics", "Encoding", "Files", "Host", "Privacy", "Processes", "SPI", "Telemetry",
+            "AppleEvents", "Concurrency", "Diagnostics", "Encoding", "Files", "Host", "Privacy", "Processes", "SPI", "Telemetry",
             .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "DequeModule", package: "swift-collections"), .product(name: "Logging", package: "swift-log"),

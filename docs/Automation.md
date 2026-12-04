@@ -62,11 +62,10 @@ Swift also pushes a stream the Node server keeps current: installed applications
 |  [05]   | `Automation/WindowServer`  | Window changes and hangs of every application, `ForegroundGrant` holds                      |
 |  [06]   | `Automation/Workspace`     | Installations, running instances, launches, events, pasteboard, search                      |
 |  [07]   | `AutomationServer`         | Entry point (`EntryPoint.swift`) and request table (`AutomationRequest.swift`)              |
-|  [08]   | `CAutomation`              | Objective-C++ observers, element reads, keyboard layout tables, cursor identity, SIMD scans |
-|  [09]   | `AppleEvents`              | Apple Events, scripting dictionaries, Automation consent                                    |
-|  [10]   | `Launchd`                  | Launch agent registration, program identity, grant requests                                 |
-|  [11]   | `Privacy`                  | Privacy grants (Accessibility, Screen Recording, Post Event)                                |
-|  [12]   | `SPI`                      | Private declarations, one submodule per exporting image, SkyLight alone linked              |
+|  [08]   | `AppleEvents`              | Apple Events, scripting dictionaries, Automation consent                                    |
+|  [09]   | `Launchd`                  | Launch agent registration, program identity, grant requests                                 |
+|  [10]   | `Privacy`                  | Privacy grants (Accessibility, Screen Recording, Post Event)                                |
+|  [11]   | `SPI`                      | Private declarations, one submodule per exporting image, SkyLight alone linked              |
 
 Key files:
 - `Automation/Accessibility/ApplicationSession.swift` watches one running instance: its windows, dialogs, controls, status, and exit, and sends each change as an event (`SessionQuit.swift` handles quit flows)

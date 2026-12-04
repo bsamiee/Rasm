@@ -2,7 +2,6 @@ import AppKit
 package import AppleEvents
 @unsafe @preconcurrency import ApplicationServices
 import AsyncAlgorithms
-import CAutomation
 import CasePaths
 import CasePathsCore
 import Concurrency
@@ -143,45 +142,41 @@ package actor ApplicationSession {
         tableFile = (file, handle)
     }
 
-    deinit {
-        observer?[case: \.success]?.invalidate()
-    }
-
     package nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
     func start(windows notices: AsyncStream<Result<WindowServerConnection.Notice, ApplicationFailure>>, ending: @escaping @Sendable () async -> Void) {
         let process: pid_t = instance.process.pid
-        let created = AXNotificationObserver(pid: process) { [weak self] element, name, fields in
-            guard let self else { return }
-            let named: [AXUIElement] = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements]
-                .flatMap { key in (fields[key.rawValue] as? [AnyObject])?.compactMap(AXUIElement.decode) ?? [] }
-            let announcementKey = NSAccessibility.NotificationUserInfoKey.announcement.rawValue
-            let announcement: String? = name == .announcementRequested ? (fields[announcementKey] as? NSAttributedString)?.string ?? (fields[announcementKey] as? String) : nil
-            let priority: InstanceEvent.Change.Priority? = (fields[NSAccessibility.NotificationUserInfoKey.priority.rawValue] as? Int)
-                .flatMap(AXPriority.init(rawValue:)).flatMap(InstanceEvent.Change.Priority.init)
-            pendingNotifications.withLock { pending in
-                for changed in named.isEmpty ? [element] : named {
-                    if menuVisibility.contains(name) { pending[changed, default: []].subtract(menuVisibility) }
-                    pending[changed, default: []].insert(name)
+        do throws(ApplicationFailure) {
+            observer = .success(
+                try AXNotificationObserver(process: process) { [weak self] element, name, fields in
+                    guard let self else { return }
+                    let named: [AXUIElement] = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements]
+                        .flatMap { key in (fields[key] as? [AnyObject])?.compactMap(AXUIElement.decode) ?? [] }
+                    let announcement: String? = name == .announcementRequested ? (fields[.announcement] as? NSAttributedString)?.string ?? (fields[.announcement] as? String) : nil
+                    let priority: InstanceEvent.Change.Priority? = (fields[.priority] as? Int).flatMap(AXPriority.init(rawValue:)).flatMap(InstanceEvent.Change.Priority.init)
+                    let cleared: Set<NSAccessibility.Notification> = menuVisibility.contains(name) ? menuVisibility : []
+                    pendingNotifications.withLock { pending in
+                        for changed in named.isEmpty ? [element] : named {
+                            pending[changed, default: []].subtract(cleared)
+                            pending[changed, default: []].insert(name)
+                        }
+                    }
+                    noticed.withLock { noticed in
+                        noticed.announced += announcement.map { text in [(text, priority)] } ?? []
+                        for waiter in noticed.waiting[name, default: [:]].values { waiter.yield() }
+                    }
+                    updates.continuation.yield()
                 }
-            }
-            noticed.withLock { noticed in
-                noticed.announced += announcement.map { text in [(text, priority)] } ?? []
-                for waiter in noticed.waiting[name, default: [:]].values { waiter.yield() }
-            }
-            updates.continuation.yield()
+            )
+        } catch {
+            observer = .failure(error)
         }
-        observer =
-            if created.status == .success { .success(created) } else {
-                .failure(ApplicationFailure(created.status, subject: "AX notifications of \(instance.application.name)", process: process))
-            }
         let spoken: String? = applicationElement.rawAttribute(.preferredLanguage).value as? String
         language = spoken.map { spoken in Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: spoken)) } ?? language
-        observer?[case: \.success]?.startOnMainRunLoop()
         observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { [updates] property in
             instance.application.observe(property) { _, _ in updates.continuation.yield() }
         }
-        rows = InstanceState.Window.all(.optionAll, of: process, options: [.spaces, .remote])
+        do throws(ApplicationFailure) { rows = try InstanceState.Window.querySpaces(of: InstanceState.Window.all(.optionAll, of: process, options: [.remote])) } catch { send(.failure(error)) }
         register()
         switch observer {
             case .success: update()
@@ -277,10 +272,15 @@ package actor ApplicationSession {
 
     private func refresh() {
         let process: pid_t = instance.process.pid
+        let listed: [InstanceState.Window]
+        do throws(ApplicationFailure) { listed = try InstanceState.Window.querySpaces(of: InstanceState.Window.all(.optionAll, of: process, options: [.remote])) } catch {
+            send(.failure(error))
+            return
+        }
         let ordered: Bool = exchange(&reordered, with: false)
         let blocking: Bool = state[case: \.running]?.status.is(\.unresponsive) == true
         let before: [CGWindowID: InstanceState.Window] = Dictionary(windows(blocking: blocking).map { row in (row.number, row) }) { first, _ in first }
-        rows = InstanceState.Window.all(.optionAll, of: process, options: [.spaces, .remote])
+        rows = listed
         let shown: [InstanceState.Window] = windows(blocking: blocking)
         let after: [CGWindowID: InstanceState.Window] = Dictionary(shown.map { row in (row.number, row) }) { first, _ in first }
         let numbers: OrderedSet<CGWindowID> = OrderedSet(shown.map(\.number) + before.keys.sorted())
@@ -354,7 +354,7 @@ package actor ApplicationSession {
     }
 
     private func close() async {
-        observer?[case: \.success]?.invalidate()
+        observer = nil
         observations = []
         updates.continuation.finish()
         windowUpdates.continuation.finish()
@@ -1187,7 +1187,7 @@ package actor ApplicationSession {
             let row: InstanceState.Window? = InstanceState.Window.all(.optionIncludingWindow, relativeTo: number).first { row in row.number == number }
             guard row?.onScreen == true else { return false }
         }
-        let (answer, values) = element.attributes([.position, .size])
+        let (answer, values) = element.attributes([.position, .size], interning: intern)
         return answer == .success && values.frame?.isEmpty == false
     }
 
@@ -1369,7 +1369,7 @@ package actor ApplicationSession {
             return (shown.window, shown.frame)
         }
         let element = try await resolve(ref)
-        let (answer, values) = element.attributes([.position, .size])
+        let (answer, values) = element.attributes([.position, .size], interning: intern)
         guard answer == .success else { throw element.failure(answer, reading: "frame") }
         guard let frame = values.frame else { throw ApplicationFailure(subject: "frame of \(element.name)", reason: .absent) }
         return (open[controls[ref]?.container ?? ref]?.window, frame)

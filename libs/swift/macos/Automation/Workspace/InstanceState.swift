@@ -42,8 +42,7 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
         struct QueryOptions: OptionSet, Sendable {
             let rawValue: UInt8
 
-            static let spaces = Self(rawValue: 1 << 0)
-            static let remote = Self(rawValue: 1 << 1)
+            static let remote = Self(rawValue: 1 << 0)
         }
 
         private enum CodingKeys: CodingKey {
@@ -99,21 +98,7 @@ extension InstanceState.Window {
 
     static func all(_ listed: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID, of owner: pid_t? = nil, options: QueryOptions = []) -> [Self] {
         let listing: [Self] = (CGWindowListCopyWindowInfo(listed, window) as? [[String: Any]] ?? []).compactMap(Self.init(row:)).filter { row in row.layer >= 0 && !row.frame.isEmpty }
-        var rows: [Self] = listing.filter { row in owner.map { owner in row.owner == owner } ?? true }
-        if options.contains(.spaces), !rows.isEmpty {
-            let placed: [CGWindowID: Int] = Dictionary(rows.indices.map { index in (rows[index].number, index) }) { first, _ in first }
-            let iterator: SLSWindowIterator? = SLSWindowQueryWindows(SLSMainConnectionID(), rows.map(\.number) as CFArray, .spaces).flatMap(SLSWindowQueryResultCopyWindows)
-            while let iterator, SLSWindowIteratorAdvance(iterator) {
-                guard let index = placed[SLSWindowIteratorGetWindowID(iterator)] else { continue }
-                let parent: CGWindowID = SLSWindowIteratorGetParentID(iterator)
-                rows[index].parent = parent == kCGNullWindowID ? nil : parent
-                rows[index].spaces =
-                    SLSWindowIteratorCopySpaces(iterator).map { (spaces: SLSSpaceIterator) -> [UInt64] in
-                        Array(sequence(state: spaces) { (spaces: inout SLSSpaceIterator) -> UInt64? in SLSSpaceIteratorAdvance(spaces) ? SLSSpaceIteratorGetSpaceID(spaces) : nil })
-                    } ?? []
-                rows[index].hidden = !rows[index].onScreen && SLSWindowIteratorGetSpaceAttributes(iterator).contains(.orderedIn)
-            }
-        }
+        let rows: [Self] = listing.filter { row in owner.map { owner in row.owner == owner } ?? true }
         guard options.contains(.remote) else { return rows }
         let servers: [pid_t: pid_t] = Dictionary(
             uniqueKeysWithValues: Set(listing.map(\.owner)).compactMap { (server: pid_t) -> (pid_t, pid_t)? in
@@ -128,6 +113,28 @@ extension InstanceState.Window {
             twinned.remote = served[row.frame]?.first { twin in servers[twin.owner] == row.owner && twin.title == row.title }?.number
             return twinned
         }
+    }
+
+    static func querySpaces(of rows: [Self]) throws(ApplicationFailure) -> [Self] {
+        guard !rows.isEmpty else { return rows }
+        let subject: String = "Spaces of \(rows.count) windows"
+        let connection: SLSConnectionID = SLSMainConnectionID()
+        guard connection != 0 else { throw ApplicationFailure(subject: subject, reason: .windowServer(.invalidConnection)) }
+        guard let iterator = SLSWindowQueryWindows(connection, rows.map(\.number) as CFArray, .spaces).flatMap(SLSWindowQueryResultCopyWindows) else {
+            throw ApplicationFailure(subject: subject, reason: .refused)
+        }
+        let placed: [CGWindowID: Int] = Dictionary(rows.indices.map { index in (rows[index].number, index) }) { first, _ in first }
+        var queried: [Self] = rows
+        while SLSWindowIteratorAdvance(iterator) {
+            let number: CGWindowID = SLSWindowIteratorGetWindowID(iterator)
+            guard let index = placed[number] else { continue }
+            guard let spaces = SLSWindowIteratorCopySpaces(iterator) else { throw ApplicationFailure(subject: "Spaces of window \(number)", reason: .refused) }
+            let parent: CGWindowID = SLSWindowIteratorGetParentID(iterator)
+            queried[index].parent = parent == kCGNullWindowID ? nil : parent
+            queried[index].spaces = Array(sequence(state: spaces) { (spaces: inout SLSSpaceIterator) -> UInt64? in SLSSpaceIteratorAdvance(spaces) ? SLSSpaceIteratorGetSpaceID(spaces) : nil })
+            queried[index].hidden = !queried[index].onScreen && SLSWindowIteratorGetSpaceAttributes(iterator).contains(.orderedIn)
+        }
+        return queried
     }
 
     func described(by container: Container?, blocking: Bool) -> Self {

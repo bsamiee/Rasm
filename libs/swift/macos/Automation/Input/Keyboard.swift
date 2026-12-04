@@ -1,8 +1,10 @@
-import CAutomation
+import Algorithms
 import Carbon.HIToolbox
 import CasePaths
 import CasePathsCore
 import CoreGraphics
+import CoreServices
+import Encoding
 import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -29,15 +31,19 @@ enum Modifier: String, CaseIterable, Codable, Sendable {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let maxUnicodeChunkUTF16Units = 20
 let unmappedKeyCode: CGKeyCode = 0xFFFF
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Stroke: Equatable, Sendable {
+    enum Text: Equatable, Sendable {
+        case deadKey
+        case unicode(String)
+    }
+
     let code: CGKeyCode
     let flags: CGEventFlags
-    let text: String?
+    let text: Text?
 }
 
 @CasePathable
@@ -148,7 +154,7 @@ enum Key: Codable, Hashable, Sendable {
 
     // --- [STROKES]
 
-    func strokes(holding modifiers: Set<Modifier>, on layout: KeyboardLayout) throws(ApplicationFailure) -> [Stroke] {
+    func strokes(holding modifiers: Set<Modifier>, on layout: (Character, Set<Modifier>) -> [Stroke]?) throws(ApplicationFailure) -> [Stroke] {
         let typed: [Stroke] =
             switch self {
                 case .code(let code): [Stroke(code: code, flags: [], text: nil)]
@@ -156,10 +162,10 @@ enum Key: Codable, Hashable, Sendable {
                 case .character(let character):
                     if let special = Special(character: character) {
                         [Stroke(code: special.codes.key, flags: [], text: nil)]
-                    } else if let mapped = layout.lookup(character, holding: modifiers) {
+                    } else if let mapped = layout(character, modifiers) {
                         mapped
                     } else if modifiers.isEmpty {
-                        String(character).unicodeInputSegments().compactMap(\.unicode).map { (text: String) -> Stroke in Stroke(code: unmappedKeyCode, flags: [], text: text) }
+                        String(character).unicodeInputSegments().compactMap(\.unicode).map { (text: String) -> Stroke in Stroke(code: unmappedKeyCode, flags: [], text: .unicode(text)) }
                     } else {
                         throw ApplicationFailure(subject: (Modifier.allCases.filter(modifiers.contains).map(\.rawValue) + [String(character)]).joined(separator: "+"), reason: .absent)
                     }
@@ -174,45 +180,67 @@ enum Key: Codable, Hashable, Sendable {
 struct KeyboardLayout: Sendable {
     // --- [LAYOUT]
 
-    private enum Backing: Sendable {
-        case unicode(UnicodeKeyLayout)
-        case table([Set<Modifier>: [Character: [Stroke]]])
-    }
+    private let data: Data
+    private let keyboardType: CGEventSourceKeyboardType
+    private let keyCodes: Range<CGKeyCode>
 
-    private let backing: Backing
-
-    static func current(keyboardType: CGEventSourceKeyboardType) async throws(ApplicationFailure) -> Self {
-        try await SelectedInputSource.shared.layout(keyboardType: keyboardType).value.get()
-    }
-
-    @concurrent
-    fileprivate static func parse(_ data: Data, keyboardType: CGEventSourceKeyboardType, source: String) async -> Result<Self, ApplicationFailure> {
-        guard let layout = UnicodeKeyLayout(data: data, keyboardType: keyboardType) else {
-            let malformed = DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: kTISPropertyUnicodeKeyLayoutData as String))
-            return .failure(ApplicationFailure(subject: source, cause: malformed))
+    @MainActor
+    static func current(keyboardType: CGEventSourceKeyboardType) throws(ApplicationFailure) -> Self {
+        guard let source = unsafe TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { throw ApplicationFailure(subject: "keyboard layout input source", reason: .absent) }
+        let identifier: String =
+            unsafe TISGetInputSourceProperty(source, kTISPropertyInputSourceID).map { (property: UnsafeMutableRawPointer) -> String in
+                unsafe Unmanaged<CFString>.fromOpaque(property).takeUnretainedValue() as String
+            } ?? String(describing: source)
+        guard let property = unsafe TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { throw ApplicationFailure(subject: identifier, reason: .absent) }
+        guard let layout = Self(data: unsafe Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data, keyboardType: keyboardType) else {
+            throw ApplicationFailure(subject: identifier, cause: DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: kTISPropertyUnicodeKeyLayoutData as String)))
         }
-        return .success(Self(backing: .unicode(layout)))
+        return layout
     }
 
-    func lookup(_ character: Character, holding modifiers: Set<Modifier>) -> [Stroke]? {
-        let commandOrControl = !modifiers.isDisjoint(with: [.command, .control])
-        let lowered: String = commandOrControl ? character.lowercased() : ""
-        let candidates: [Character] = commandOrControl && lowered != String(character) ? Array(lowered) + [character] : [character]
-        switch backing {
-            case .table(let strokes):
-                let tables: [[Character: [Stroke]]] = strokes.filter { held, _ in held.isSubset(of: modifiers) }
-                    .sorted { first, second in first.key.count > second.key.count }.map(\.value)
-                return candidates.lazy.compactMap { name in tables.lazy.compactMap { table in table[name] }.first }.first
-            case .unicode(let layout):
-                let commandHeld = modifiers.contains(.command)
-                for candidate in candidates {
-                    let text = String(candidate)
-                    var strokes: [Stroke] = []
-                    layout.enumerateKeystrokes(typing: text, command: commandHeld) { code, flags in strokes.append(Stroke(code: code, flags: flags, text: "")) }
-                    guard let typed = strokes.popLast() else { continue }
-                    return strokes + [Stroke(code: typed.code, flags: typed.flags, text: text)]
+    func strokes(typing character: Character, holding modifiers: Set<Modifier>) -> [Stroke]? {
+        let lowered: String = character.lowercased()
+        let candidates: [Character] = !modifiers.isDisjoint(with: [.command, .control]) && lowered != String(character) ? Array(lowered) + [character] : [character]
+        let held: [UInt32] = modifiers.contains(.command) ? [Modifier.command.key.state, 0] : [0]
+        return product(candidates, held).firstNonNil { (candidate: Character, state: UInt32) -> [Stroke]? in
+            let direct = translations(from: 0, holding: state).lazy
+            let composed = direct.filter { (lead: (stroke: Stroke, deadKeyState: UInt32)) -> Bool in lead.stroke.text == .deadKey }.flatMap { (lead: (stroke: Stroke, deadKeyState: UInt32)) in
+                translations(from: lead.deadKeyState, holding: state).lazy.map { (press: (stroke: Stroke, deadKeyState: UInt32)) -> [Stroke] in [lead.stroke, press.stroke] }
+            }
+            return chain(direct.map { (press: (stroke: Stroke, deadKeyState: UInt32)) -> [Stroke] in [press.stroke] }, composed).first { (strokes: [Stroke]) -> Bool in
+                strokes.last?.text == .unicode(String(candidate))
+            }
+        }
+    }
+
+    private func translations(from deadKeyState: UInt32, holding held: UInt32) -> some Sequence<(stroke: Stroke, deadKeyState: UInt32)> {
+        product([Modifier.shift, .option].combinations(ofCount: 0...), keyCodes).lazy.compactMap { (combination: [Modifier], code: CGKeyCode) -> (stroke: Stroke, deadKeyState: UInt32)? in
+            let state: UInt32 = combination.reduce(held) { (state: UInt32, modifier: Modifier) -> UInt32 in state | modifier.key.state }
+            let flags = CGEventFlags(combination.map(\.key.flag))
+            var next: UInt32 = deadKeyState
+            var length: Int = 0
+            let output: String? = unsafe data.withUnsafeBytes { (layout: UnsafeRawBufferPointer) -> String? in
+                withUnsafeTemporaryAllocation(of: UniChar.self, capacity: 255) { (units: UnsafeMutableBufferPointer<UniChar>) -> String? in
+                    let status: OSStatus = unsafe UCKeyTranslate(
+                        layout.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self),
+                        code,
+                        UInt16(kUCKeyActionDown),
+                        state,
+                        keyboardType,
+                        0,
+                        &next,
+                        units.count,
+                        &length,
+                        units.baseAddress,
+                    )
+                    return unsafe status == noErr ? String(decoding: units.prefix(length), as: UTF16.self) : nil
                 }
-                return nil
+            }
+            return switch (output, next) {
+                case (.none, _), (.some(""), 0): nil
+                case (.some(""), _): (Stroke(code: code, flags: flags, text: .deadKey), next)
+                case (.some(let text), _): (Stroke(code: code, flags: flags, text: .unicode(text)), next)
+            }
         }
     }
 
@@ -241,29 +269,26 @@ struct KeyboardLayout: Sendable {
 }
 
 extension KeyboardLayout {
-    init(strokes: [Set<Modifier>: [Character: [Stroke]]]) {
-        self.init(backing: .table(strokes))
-    }
-}
-
-@MainActor
-private final class SelectedInputSource {
-    static let shared = SelectedInputSource()
-
-    private var held: (keyboardType: CGEventSourceKeyboardType, data: Data, layout: Task<Result<KeyboardLayout, ApplicationFailure>, Never>)?
-
-    func layout(keyboardType: CGEventSourceKeyboardType) throws(ApplicationFailure) -> Task<Result<KeyboardLayout, ApplicationFailure>, Never> {
-        guard let source = unsafe TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { throw ApplicationFailure(subject: "keyboard layout input source", reason: .absent) }
-        let identifier: String =
-            unsafe TISGetInputSourceProperty(source, kTISPropertyInputSourceID).map { (property: UnsafeMutableRawPointer) -> String in
-                unsafe Unmanaged<CFString>.fromOpaque(property).takeUnretainedValue() as String
-            } ?? String(describing: source)
-        guard let property = unsafe TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { throw ApplicationFailure(subject: identifier, reason: .absent) }
-        let data: Data = unsafe Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
-        if let held, held.keyboardType == keyboardType, held.data == data { return held.layout }
-        let layout: Task<Result<KeyboardLayout, ApplicationFailure>, Never> = Task { await KeyboardLayout.parse(data, keyboardType: keyboardType, source: identifier) }
-        held = (keyboardType, data, layout)
-        return layout
+    init?(data: Data, keyboardType: CGEventSourceKeyboardType) {
+        guard let list = MemoryLayout<UCKeyboardLayout>.offset(of: \.keyboardTypeList),
+            let count = data.bytes.loadUnaligned(fromByteOffset: MemoryLayout<UCKeyboardLayout>.offset(of: \.keyboardTypeCount), as: UInt32.self)
+        else {
+            return nil
+        }
+        let headers: [UCKeyboardTypeHeader] = (0..<Int(count))
+            .map { (index: Int) -> UCKeyboardTypeHeader? in
+                let offset: Int = list + index * MemoryLayout<UCKeyboardTypeHeader>.stride
+                return data.bytes.loadUnaligned(fromByteOffset: offset, as: UCKeyboardTypeHeader.self)
+            }
+            .prefix { (header: UCKeyboardTypeHeader?) -> Bool in header != nil }
+            .compactMap(\.self)
+        guard let header = headers.first(where: { (header: UCKeyboardTypeHeader) -> Bool in header.keyboardTypeFirst <= keyboardType && keyboardType <= header.keyboardTypeLast }) ?? headers.first,
+            let size = data.bytes.loadUnaligned(
+                fromByteOffset: MemoryLayout<UCKeyToCharTableIndex>.offset(of: \.keyToCharTableSize).map { (field: Int) -> Int in Int(header.keyToCharTableIndexOffset) + field },
+                as: UInt16.self,
+            )
+        else { return nil }
+        self.init(data: data, keyboardType: keyboardType, keyCodes: 0..<size)
     }
 }
 
@@ -271,37 +296,30 @@ private final class SelectedInputSource {
 
 extension String {
     func unicodeInputSegments() -> [TextSegment] {
-        var segments: [TextSegment] = []
-        var buffer = ""
-        var bufferUnits = 0
-        func flush() {
-            guard !buffer.isEmpty else { return }
-            segments.append(.unicode(buffer))
-            buffer.removeAll(keepingCapacity: true)
-            bufferUnits = 0
-        }
-        for character in self {
-            if let special = Key.Special(character: character) {
-                flush()
-                segments.append(.special(special))
-            } else {
-                let units = character.utf16.count
-                if units > maxUnicodeChunkUTF16Units {
-                    flush()
-                    for scalar in character.unicodeScalars {
-                        let scalarUnits = scalar.utf16.count
-                        if bufferUnits + scalarUnits > maxUnicodeChunkUTF16Units { flush() }
-                        buffer.unicodeScalars.append(scalar)
-                        bufferUnits += scalarUnits
-                    }
-                } else {
-                    if bufferUnits + units > maxUnicodeChunkUTF16Units { flush() }
-                    buffer.append(character)
-                    bufferUnits += units
-                }
+        let bound = Int(UInt16.max)
+        let pieces: [TextSegment] = flatMap { (character: Character) -> [TextSegment] in
+            switch (Key.Special(character: character), character.utf16.count > bound) {
+                case (.some(let special), _): [.special(special)]
+                case (.none, false): [.unicode(String(character))]
+                case (.none, true): character.unicodeScalars.map { (scalar: Unicode.Scalar) -> TextSegment in .unicode(String(scalar)) }
             }
         }
-        flush()
-        return segments
+        let joined: (segments: [TextSegment], run: String, units: Int) = pieces.reduce(into: ([], "", 0)) {
+            (joined: inout (segments: [TextSegment], run: Self, units: Int), piece: TextSegment) in
+            switch piece {
+                case .unicode(let text) where joined.units + text.utf16.count <= bound:
+                    joined.run.append(text)
+                    joined.units += text.utf16.count
+                case .unicode(let text):
+                    joined.segments.append(.unicode(joined.run))
+                    joined.run = text
+                    joined.units = text.utf16.count
+                case .special:
+                    joined.segments.append(contentsOf: joined.run.isEmpty ? [piece] : [.unicode(joined.run), piece])
+                    joined.run = ""
+                    joined.units = 0
+            }
+        }
+        return joined.segments + (joined.run.isEmpty ? [] : [.unicode(joined.run)])
     }
 }

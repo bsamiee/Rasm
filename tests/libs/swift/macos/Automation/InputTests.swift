@@ -26,14 +26,14 @@ private let modifierKeys: [Modifier: (code: Int64, flag: CGEventFlags)] = [
     .command: (55, .maskCommand), .shift: (56, .maskShift), .option: (58, .maskAlternate), .control: (59, .maskControl), .function: (63, .maskSecondaryFn),
 ]
 private let keys: [(key: Key, strokes: Int)] = [(.character("a"), 1), (.character("A"), 1), (.character("é"), 2), (.code(48), 1)]
-private let layout = KeyboardLayout(
-    strokes: [
-        []: [
-            "a": [Stroke(code: 0, flags: [], text: "a")], "A": [Stroke(code: 0, flags: .maskShift, text: "A")],
-            "é": [Stroke(code: 14, flags: .maskAlternate, text: ""), Stroke(code: 14, flags: [], text: "é")],
-        ]
-    ]
-)
+private let layout: @Sendable (Character, Set<Modifier>) -> [Stroke]? = { character, _ in
+    switch character {
+        case "a": [Stroke(code: 0, flags: [], text: .unicode("a"))]
+        case "A": [Stroke(code: 0, flags: .maskShift, text: .unicode("A"))]
+        case "é": [Stroke(code: 14, flags: .maskAlternate, text: .deadKey), Stroke(code: 14, flags: [], text: .unicode("é"))]
+        default: nil
+    }
+}
 private let buttons: [CGMouseButton] = [.left, .right, .center]
 private let pressureStep: Double = 1.0 / 255
 private let tiltStep: Double = 1.0 / 32767

@@ -7,6 +7,10 @@ module SPI [system] {
         header "HIServices.h"
         export *
     }
+    module IOKit {
+        header "IOKit.h"
+        export *
+    }
     module LaunchServices {
         header "LaunchServices.h"
         export *

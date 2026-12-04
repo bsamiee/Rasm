@@ -1,11 +1,11 @@
 import AppKit
-package import ApplicationServices
-import CAutomation
+@unsafe @preconcurrency package import ApplicationServices
 package import CasePaths
 package import Encoding
 package import Foundation
 import Processes
 import SPI.HIServices
+import Synchronization
 import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -174,9 +174,9 @@ struct Element: Hashable, Sendable {
     var values: [NSAccessibility.Attribute: AttributeValue]
     let actions: [NSAccessibility.Action]
     var window: CGWindowID?
-    var descriptions: [NSAccessibility.Action: String] = [:]
-    var settable: Bool?
-    var rows: Int?
+    let descriptions: [NSAccessibility.Action: String]
+    let settable: Bool?
+    let rows: Int?
     var recognized: RecognizedText?
 
     func text(_ attribute: NSAccessibility.Attribute) -> String? { values[attribute]?.text.flatMap { text in text.isEmpty ? nil : text } }
@@ -190,6 +190,54 @@ struct Element: Hashable, Sendable {
     var activation: CGPoint? { values[.activationPoint]?.point }
 }
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
+final class AXNotificationObserver: Sendable {
+    typealias Handler = @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void
+
+    private final class State: Sendable {
+        static let deliver: AXObserverCallbackWithInfo = { _, element, notification, info, refcon in
+            guard let refcon = unsafe refcon else { return }
+            let state: State = unsafe Unmanaged<State>.fromOpaque(refcon).takeUnretainedValue()
+            let handler: Handler? = state.handler.withLock { held in held }
+            handler?(element, NSAccessibility.Notification(rawValue: notification as String), (info as? [NSAccessibility.NotificationUserInfoKey: Any]) ?? [:])
+        }
+
+        let observer: AXObserver
+        let handler: Mutex<Handler?>
+
+        init(process: pid_t, handler: @escaping Handler) throws(ApplicationFailure) {
+            var created: AXObserver?
+            let answer: AXError = unsafe AXObserverCreateWithInfoCallback(process, Self.deliver, &created)
+            guard answer == .success, let created else {
+                throw ApplicationFailure(answer, subject: "AX notifications of \(ProcessInstance.name(of: process) ?? String(process))", process: process)
+            }
+            observer = created
+            self.handler = Mutex(handler)
+        }
+    }
+
+    private let state: State
+
+    init(process: pid_t, handler: @escaping Handler) throws(ApplicationFailure) {
+        state = try State(process: process, handler: handler)
+        DispatchQueue.main.async { [state] in CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(state.observer), .commonModes) }
+    }
+
+    deinit {
+        state.handler.withLock { held in held = nil }
+        DispatchQueue.main.async { [state] in CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(state.observer), .commonModes) }
+    }
+
+    func addNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) -> AXError {
+        unsafe AXObserverAddNotification(state.observer, element, notification.rawValue as CFString, Unmanaged.passUnretained(state).toOpaque())
+    }
+
+    func removeNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) -> AXError {
+        AXObserverRemoveNotification(state.observer, element, notification.rawValue as CFString)
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension [NSAccessibility.Attribute: AttributeValue] {
@@ -197,7 +245,7 @@ extension [NSAccessibility.Attribute: AttributeValue] {
 }
 
 extension AttributeValue {
-    init?(_ value: CFTypeRef, interning intern: (AXUIElement) -> Int) {
+    init?(_ value: CFTypeRef, interning intern: (AXUIElement) -> Int?) {
         switch CFGetTypeID(value) {
             case CFBooleanGetTypeID(): self = .bool(value: CFBooleanGetValue(unsafe unsafeDowncast(value, to: CFBoolean.self)))
             case CFNumberGetTypeID():
@@ -217,7 +265,9 @@ extension AttributeValue {
                 let color = unsafe unsafeDowncast(value, to: CGColor.self)
                 guard let space = CGColorSpace(name: CGColorSpace.sRGB), let parts = color.converted(to: space, intent: .defaultIntent, options: nil)?.components, parts.count == 4 else { return nil }
                 self = .color(red: parts[0], green: parts[1], blue: parts[2], alpha: parts[3])
-            case AXUIElement.typeID: self = .element(id: intern(unsafe unsafeDowncast(value, to: AXUIElement.self)))
+            case AXUIElement.typeID:
+                guard let id = intern(unsafe unsafeDowncast(value, to: AXUIElement.self)) else { return nil }
+                self = .element(id: id)
             case AXValueGetTypeID():
                 let boxed = unsafe unsafeDowncast(value, to: AXValue.self)
                 let decoded: Self? =
@@ -327,13 +377,24 @@ extension AXUIElement {
         return (error, value)
     }
 
-    func attributes(_ requested: [NSAccessibility.Attribute], interning intern: (AXUIElement) -> Int = { _ in 0 }) -> (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) {
+    func attributes(_ requested: [NSAccessibility.Attribute], interning intern: (AXUIElement) -> Int) -> (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) {
         var slots: CFArray?
         let error = unsafe AXUIElementCopyMultipleAttributeValues(self, requested.map(\.rawValue) as CFArray, [], &slots)
-        let entries: [(NSAccessibility.Attribute, AttributeValue)] = zip(requested, (slots as? [AnyObject]) ?? []).compactMap { attribute, slot in
-            AttributeValue(slot, interning: intern).map { value in (attribute, value) }
+        let entries: [(NSAccessibility.Attribute, AttributeValue)] = zip(requested, (slots as? [AnyObject]) ?? []).compactMap {
+            (attribute: NSAccessibility.Attribute, slot: AnyObject) -> (NSAccessibility.Attribute, AttributeValue)? in
+            let value: AttributeValue? = AttributeValue(slot, interning: intern)
+            return value.map { (value: AttributeValue) -> (NSAccessibility.Attribute, AttributeValue) in (attribute, value) }
         }
         return (error, Dictionary(entries) { first, _ in first })
+    }
+
+    func attributes(_ requested: [NSAccessibility.Attribute]) -> (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue], handles: [AXUIElement]) {
+        var handles: [AXUIElement] = [self]
+        let (answer, values) = attributes(requested) { handle in
+            handles.append(handle)
+            return handles.count - 1
+        }
+        return (answer, values, handles)
     }
 
     func actions() -> (answer: AXError, actions: [NSAccessibility.Action]) {
@@ -351,32 +412,51 @@ extension AXUIElement {
     var ancestors: UnfoldFirstSequence<AXUIElement> { sequence(first: self) { current in current.parent } }
 
     func element(_ id: Int, interning intern: (AXUIElement) -> Int) -> (answer: AXError, element: Element) {
-        var values: [NSAccessibility.Attribute: AttributeValue] = [:]
-        var actions: [NSAccessibility.Action] = []
-        var descriptions: [NSAccessibility.Action: String] = [:]
-        let meta = axReadElement(
-            self,
-            onAttribute: { attribute, slot in
-                if let decoded = AttributeValue(slot as CFTypeRef, interning: intern), values[attribute] == nil {
-                    values[attribute] = decoded
-                }
-            },
-            onAction: { action, description in
-                actions.append(action)
-                if let description, descriptions[action] == nil { descriptions[action] = description }
-            },
-            needsDescription: { action in action.description == nil },
-        )
-        let read = Element(
+        var listing: CFArray?
+        let listed: AXError = unsafe AXUIElementCopyAttributeNames(self, &listing)
+        let names: [NSAccessibility.Attribute] = ((listing as? [String]) ?? []).map(NSAccessibility.Attribute.init(rawValue:))
+        let read: (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) =
+            listed == .success ? attributes(names.filter { name in name != .rows }, interning: intern) : (listed, [:])
+        let offered: (answer: AXError, actions: [NSAccessibility.Action])? = read.answer == .success ? actions() : nil
+        let performable: (answer: AXError, actions: [NSAccessibility.Action]) =
+            switch offered {
+                case .some((.success, let actions)): (.success, actions)
+                case .some((.failure, _)), .some((.attributeUnsupported, _)), .some((.actionUnsupported, _)): (.success, [])
+                case .some((let unanswered, _)): (unanswered, [])
+                case .none: (read.answer, [])
+            }
+        let described: (answer: AXError, descriptions: [NSAccessibility.Action: String]) = performable.actions.reduce(into: (answer: performable.answer, descriptions: [:])) { described, action in
+            guard described.answer == .success, action.description == nil else { return }
+            var text: CFString?
+            let answer: AXError = unsafe AXUIElementCopyActionDescription(self, action.rawValue as CFString, &text)
+            if answer == .success, let text, described.descriptions[action] == nil { described.descriptions[action] = text as String }
+            if answer == .cannotComplete { described.answer = answer }
+        }
+        let role: NSAccessibility.Role? = described.answer == .success ? read.values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)) : nil
+        var writable: DarwinBoolean = false
+        let settableRead: AXError? =
+            switch role {
+                case .some(.textField), .some(.textArea): unsafe AXUIElementIsAttributeSettable(self, NSAccessibility.Attribute.value.rawValue as CFString, &writable)
+                case .some, .none: nil
+            }
+        var count: CFIndex = 0
+        let rowsRead: AXError? =
+            unsafe described.answer == .success && names.contains(.rows) ? AXUIElementGetAttributeValueCount(self, NSAccessibility.Attribute.rows.rawValue as CFString, &count) : nil
+        let drawn: CGWindowID? =
+            switch role {
+                case .some(.window), .some(.sheet), .some(.drawer), .some(.popover): window
+                case .some, .none: nil
+            }
+        let element = Element(
             id: id,
-            values: values,
-            actions: actions,
-            window: meta.flags.contains(.hasWindow) ? resolveWindow(drawing: meta.window) : nil,
-            descriptions: descriptions,
-            settable: meta.flags.contains(.hasSettable) ? meta.settable : nil,
-            rows: meta.flags.contains(.hasRowCount) ? Int(meta.rowCount) : nil,
+            values: read.values,
+            actions: performable.actions,
+            window: drawn,
+            descriptions: described.descriptions,
+            settable: settableRead == .success ? writable.boolValue : nil,
+            rows: rowsRead == .success ? count : nil,
         )
-        return (meta.error, read)
+        return ([settableRead, rowsRead].contains(.cannotComplete) ? .cannotComplete : described.answer, element)
     }
 
     func element() throws(ApplicationFailure) -> (element: Element, handles: [AXUIElement]) {
@@ -392,7 +472,7 @@ extension AXUIElement {
     func value(_ attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> AttributeValue? {
         let result = rawAttribute(attribute)
         return switch result.error {
-            case .success, .noValue, .attributeUnsupported: result.value.flatMap { value in AttributeValue(value) { _ in 0 } }
+            case .success, .noValue, .attributeUnsupported: result.value.flatMap { value in AttributeValue(value) { _ in nil } }
             case let error: throw failure(error, reading: attribute.rawValue)
         }
     }

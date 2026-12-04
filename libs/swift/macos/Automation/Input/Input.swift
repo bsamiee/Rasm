@@ -71,7 +71,7 @@ extension Input {
         doubleClick interval: Duration,
         keyRepeat: (delay: Duration, interval: Duration),
         frame: Duration,
-        layout: KeyboardLayout,
+        layout: (Character, Set<Modifier>) -> [Stroke]?,
         clickState first: Int64,
         using generator: inout some RandomNumberGenerator,
     ) throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] {
@@ -205,10 +205,10 @@ extension Input {
                 typed.reserveCapacity(presses.count * segments.count * 2)
                 for press in presses {
                     for segment in segments {
-                        let (code, text): (CGKeyCode, String?) =
+                        let (code, text): (CGKeyCode, Stroke.Text?) =
                             switch segment {
                                 case .special(let special): (special.codes.key, nil)
-                                case .unicode(let chunk): (unmappedKeyCode, chunk)
+                                case .unicode(let chunk): (unmappedKeyCode, .unicode(chunk))
                             }
                         if press.edges.contains(.down) {
                             typed.append((press.start, try event(from: CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true), at: path.first?.at, flags: held, text: text)))
@@ -254,13 +254,17 @@ extension Input {
         return Array(changed.prefix(opening.count)) + inner + changed.suffix(closing.count)
     }
 
-    private func event(from made: CGEvent?, at point: SIMD2<Double>?, flags: CGEventFlags, text: String? = nil) throws(ApplicationFailure) -> CGEvent {
+    private func event(from made: CGEvent?, at point: SIMD2<Double>?, flags: CGEventFlags, text: Stroke.Text? = nil) throws(ApplicationFailure) -> CGEvent {
         guard let made else { throw ApplicationFailure(subject: "\(contact)", reason: .refused) }
         let own: CGEventFlags = [.keyDown, .keyUp].contains(made.type) ? made.flags.intersection([.maskHelp, .maskSecondaryFn, .maskNumericPad]) : []
         made.flags = own.union(flags)
         if let point { made.location = CGPoint(x: point.x, y: point.y) }
         if let text {
-            let units: [UniChar] = Array(text.utf16)
+            let units: [UniChar] =
+                switch text {
+                    case .deadKey: []
+                    case .unicode(let unicode): Array(unicode.utf16)
+                }
             unsafe made.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
         }
         return made

@@ -611,10 +611,13 @@ extension InterfaceTree {
                         values: stated.merging(geometry(entry.line.frame)) { kept, _ in kept },
                         actions: [],
                         window: row.number,
+                        descriptions: [:],
+                        settable: nil,
+                        rows: nil,
                         recognized: entry.heading ? nil : entry.line,
                     )
                 }
-                : [Element(id: id - 1, values: geometry(row.frame), actions: [], window: row.number)]
+                : [Element(id: id - 1, values: geometry(row.frame), actions: [], window: row.number, descriptions: [:], settable: nil, rows: nil)]
             let sections: [AttributeValue] = lines.enumerated().compactMap { offset, entry in
                 entry.section.map { section in .record(fields: [sectionObjectKey: .element(id: id - 1 - offset), sectionDescriptionKey: .text(value: section)]) }
             }
@@ -624,7 +627,15 @@ extension InterfaceTree {
                 .position: .point(value: row.frame.origin), .size: .size(value: row.frame.size),
             ]
             let host: Element? = opaque[row.number].flatMap { host in read[host] }
-            let synthetic = Element(id: id, values: window.compactMapValues(\.self).merging(content) { stated, _ in stated }, actions: [], window: row.number)
+            let synthetic = Element(
+                id: id,
+                values: window.compactMapValues(\.self).merging(content) { stated, _ in stated },
+                actions: [],
+                window: row.number,
+                descriptions: [:],
+                settable: nil,
+                rows: nil,
+            )
             let head: Element =
                 host.map { host in
                     var hosted: Element = host

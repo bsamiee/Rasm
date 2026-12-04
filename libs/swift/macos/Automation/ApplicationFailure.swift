@@ -37,6 +37,7 @@ package struct ApplicationFailure: ModuleError, Equatable {
         case absent
         case noBackingStore
         case spansDisplays
+        case outsideDisplays
         case noEncoder(extensions: [String])
         case notOnConsole
         case screenLocked
@@ -76,7 +77,7 @@ package struct ApplicationFailure: ModuleError, Equatable {
             case .privacy(let failure): [NSUnderlyingErrorKey: failure]
             case .alreadyRunning, .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen, .disabled, .secureField, .readBack, .noChangeSeen, .refused, .undelivered,
                 .systemShortcut, .frontElsewhere, .keyFocusElsewhere, .covered, .closedToCapture, .invalidValue, .pastReplyDeadline, .frontListHeld, .outsideWindow, .absent,
-                .noBackingStore, .spansDisplays, .noEncoder, .notOnConsole, .screenLocked, .displayAsleep, .accessibility, .windowServer, .cancelled:
+                .noBackingStore, .spansDisplays, .outsideDisplays, .noEncoder, .notOnConsole, .screenLocked, .displayAsleep, .accessibility, .windowServer, .cancelled:
                 [:]
         }
     }

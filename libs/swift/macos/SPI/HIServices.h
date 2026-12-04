@@ -27,8 +27,18 @@ AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID* window);
 // --- [CURSORS]
 
 CGError CoreCursorGetDataSize(int connection, int cursor, int* length);
-CGError
-CoreCursorGetData(int connection, int cursor, void* _Nullable data, int* length, int* rowBytes, CGSize* size, CGPoint* hotSpot, int* depth, int* components, int* bits, int* frames, int* duration);
+CGError CoreCursorGetData(int connection,
+                          int cursor,
+                          void* _Nullable data,
+                          int* length,
+                          int* _Nullable rowBytes,
+                          CGSize* size,
+                          CGPoint* hotSpot,
+                          int* _Nullable depth,
+                          int* _Nullable components,
+                          int* _Nullable bits,
+                          int* frames,
+                          int* duration);
 
 CF_ASSUME_NONNULL_END
 CF_EXTERN_C_END

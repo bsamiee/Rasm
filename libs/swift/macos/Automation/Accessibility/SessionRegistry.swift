@@ -2,7 +2,6 @@ package import AppKit
 import AppleEvents
 @unsafe @preconcurrency import ApplicationServices
 import AsyncAlgorithms
-import CAutomation
 import CasePathsCore
 import Concurrency
 package import Diagnostics
@@ -251,19 +250,15 @@ package actor SessionRegistry {
             for await notice in windowed where notice.is(\.success) { relist.yield() }
         }
         let hosts: [Result<AXNotificationObserver, ApplicationFailure>] = Set(InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)).map(\.owner)).map { host in
-            let subject = "status item notifications of \(NSRunningApplication(processIdentifier: host)?.localizedName ?? "menu bar")"
-            let observer = AXNotificationObserver(pid: host) { _, _, _ in recount.yield() }
-            guard observer.status == .success else { return .failure(ApplicationFailure(observer.status, subject: subject, process: host)) }
-            let application: AXUIElement = AXUIElementCreateApplication(host)
-            let refused: AXError? = [NSAccessibility.Notification.layoutChanged, .uiElementDestroyed]
-                .map { notification in observer.addNotification(notification, for: application) }
-                .first { registered in registered != .success }
-            guard let refused else {
-                observer.startOnMainRunLoop()
-                return .success(observer)
+            Result { () throws(ApplicationFailure) -> AXNotificationObserver in
+                let observer = try AXNotificationObserver(process: host) { _, _, _ in recount.yield() }
+                let application: AXUIElement = AXUIElementCreateApplication(host)
+                let refused: AXError? = [NSAccessibility.Notification.layoutChanged, .uiElementDestroyed]
+                    .map { notification in observer.addNotification(notification, for: application) }
+                    .first { registered in registered != .success }
+                guard let refused else { return observer }
+                throw ApplicationFailure(refused, subject: "status item notifications of \(NSRunningApplication(processIdentifier: host)?.localizedName ?? "menu bar")", process: host)
             }
-            observer.invalidate()
-            return .failure(ApplicationFailure(refused, subject: subject, process: host))
         }
         let activeObservers: [AXNotificationObserver] = hosts.compactMap { $0[case: \.success] }
         let refused: [ApplicationFailure] = hosts.compactMap { $0[case: \.failure] } + [staleTableRemoval].compactMap(\.self)
@@ -276,20 +271,22 @@ package actor SessionRegistry {
                 held.change = .listed(trigger.map { _ in [:] })
                 return
             }
-            let windows: [InstanceState.Window] = InstanceState.Window.all(.optionAll, options: [.spaces])
-            if recount { held.counts = Result { () throws(ApplicationFailure) in try InstanceState.Activity.statusItems(hostedIn: windows) } }
+            let listing: [InstanceState.Window] = InstanceState.Window.all(.optionAll)
+            if recount { held.counts = Result { () throws(ApplicationFailure) in try InstanceState.Activity.statusItems(hostedIn: listing) } }
             let counts: Result<[pid_t: Int], ApplicationFailure> = held.counts
-            let running: Result<[Instance], ApplicationFailure> = Result { () throws(ApplicationFailure) in
-                try NSWorkspace.shared.instances { application in application.activationPolicy != .prohibited && matching(application) }
+            let running: Result<(instances: [Instance], windows: [pid_t: [InstanceState.Window]]), ApplicationFailure> = Result { () throws(ApplicationFailure) in
+                let instances: [Instance] = try NSWorkspace.shared.instances { application in application.activationPolicy != .prohibited && matching(application) }
+                let windows: [InstanceState.Window] = try InstanceState.Window.querySpaces(of: listing)
+                return (instances, Dictionary(grouping: windows, by: \.owner))
             }
             held.change = .listed(
-                running.map { instances in
+                running.map { listed in
                     OrderedDictionary(
-                        uniqueKeysWithValues: instances.map { instance in
+                        uniqueKeysWithValues: listed.instances.map { instance in
                             let activity = InstanceState.Activity(
                                 status: instance.application.isFinishedLaunching ? .responding : .launching,
                                 active: instance.application.isActive,
-                                windows: windows.filter { row in row.owner == instance.process.pid },
+                                windows: listed.windows[instance.process.pid] ?? [],
                                 usage: nil,
                                 statusItems: counts.map { counts in counts[instance.process.pid, default: 0] },
                             )
@@ -330,7 +327,7 @@ package actor SessionRegistry {
                 recount.finish()
                 relist.finish()
                 for observation in observations { observation.invalidate() }
-                for observer in activeObservers { observer.invalidate() }
+                extendLifetime(activeObservers)
                 delivery.finish()
             }
             for await snapshot in projected { delivery.yield(snapshot) }

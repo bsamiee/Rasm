@@ -29,6 +29,7 @@ const Reason = Schema.Literals([
     'absent',
     'noBackingStore',
     'spansDisplays',
+    'outsideDisplays',
     'noEncoder',
     'notOnConsole',
     'screenLocked',

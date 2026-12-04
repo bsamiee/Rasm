@@ -10,8 +10,8 @@ import Testing
 struct InterfaceTests {
     @Test
     func applicationRootDoesNotBecomeAWindow() {
-        let application = Element(id: 1, values: [.role: .text(value: NSAccessibility.Role.application.rawValue)], actions: [], window: nil)
-        let window = Element(id: 2, values: [.role: .text(value: NSAccessibility.Role.window.rawValue)], actions: [], window: nil)
+        let application = Element(id: 1, values: [.role: .text(value: NSAccessibility.Role.application.rawValue)], actions: [], window: nil, descriptions: [:], settable: nil, rows: nil)
+        let window = Element(id: 2, values: [.role: .text(value: NSAccessibility.Role.window.rawValue)], actions: [], window: nil, descriptions: [:], settable: nil, rows: nil)
         let snapshot = AccessibilitySnapshot(
             elements: [application, window],
             roots: [application.id, window.id],

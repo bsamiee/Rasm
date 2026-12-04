@@ -433,7 +433,6 @@ private final class InputTimings: Sendable {
         let doubleClick: Duration
         let keyRepeat: (delay: Duration, interval: Duration)
         let frames: [CGDirectDisplayID: Duration]
-        let fallbackFrame: Duration
     }
 
     static let shared = InputTimings()
@@ -461,21 +460,16 @@ private final class InputTimings: Sendable {
     func current() async -> Values {
         if let hit = cached.withLock({ $0 }) { return hit }
         let read: Values = await MainActor.run { () -> Values in
-            let screens = NSScreen.screens
             let frames: [CGDirectDisplayID: Duration] = Dictionary(
-                screens.compactMap { screen -> (CGDirectDisplayID, Duration)? in
-                    guard let number = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value,
-                        screen.minimumRefreshInterval > 0
-                    else { return nil }
-                    return (number, Duration.seconds(screen.minimumRefreshInterval))
+                NSScreen.screens.compactMap { (screen: NSScreen) -> (CGDirectDisplayID, Duration)? in
+                    guard let display = screen.cgDirectDisplayID, screen.minimumRefreshInterval > 0 else { return nil }
+                    return (display, Duration.seconds(screen.minimumRefreshInterval))
                 }
             ) { first, _ in first }
-            let firstInterval = screens.first?.minimumRefreshInterval ?? 0
             return Values(
                 doubleClick: Duration.seconds(NSEvent.doubleClickInterval),
                 keyRepeat: (delay: Duration.seconds(NSEvent.keyRepeatDelay), interval: Duration.seconds(NSEvent.keyRepeatInterval)),
                 frames: frames,
-                fallbackFrame: Duration.seconds(firstInterval > 0 ? firstInterval : 1.0 / 60.0),
             )
         }
         cached.withLock { $0 = read }
@@ -488,24 +482,33 @@ private final class InputTimings: Sendable {
 extension ActionStep {
     fileprivate typealias Plan = (window: CGWindowID?, plan: ExecutionPlan, tried: [StepOutcome.Attempt])
     fileprivate typealias Read = (element: Element, handles: [AXUIElement])
-    fileprivate typealias InputEnvironment = (layout: KeyboardLayout, frame: Duration, doubleClick: Duration, keyRepeat: (delay: Duration, interval: Duration))
+    fileprivate typealias InputEnvironment = (
+        layout: @Sendable (Character, Set<Modifier>) -> [Stroke]?, frames: [CGDirectDisplayID: Duration], doubleClick: Duration, keyRepeat: (delay: Duration, interval: Duration)
+    )
     fileprivate typealias Scroll = (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?)
     fileprivate typealias HitTarget = (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect?)
 
     fileprivate static func window(holding sample: Input.Sample, of process: pid_t, among numbers: [CGWindowID] = []) throws(ApplicationFailure) -> HitTarget? {
         let point = CGPoint(x: sample.at.x, y: sample.at.y)
-        let hit = { (root: AXUIElement) -> AXUIElement? in
+        let hit = { (root: AXUIElement) throws(ApplicationFailure) -> AXUIElement? in
             var found: AXUIElement?
-            return unsafe AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &found) == .success ? found : nil
+            let answer: AXError = unsafe AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &found)
+            return switch answer {
+                case .success: found
+                case .noValue, .notImplemented: nil
+                case let error: throw root.failure(error, reading: "element at \(sample)")
+            }
         }
-        let within = { (element: AXUIElement) -> AXUIElement? in element.actualProcess.flatMap { serving in hit(AXUIElementCreateApplication(serving)) } }
-        let first: AXUIElement? = hit(AXUIElementCreateApplication(process))
-        let entered: AXUIElement? = first.flatMap { first in first.actualProcess == process ? nil : within(first) }
+        let within = { (element: AXUIElement) throws(ApplicationFailure) -> AXUIElement? in
+            try element.actualProcess.flatMap { (serving: pid_t) throws(ApplicationFailure) -> AXUIElement? in try hit(AXUIElementCreateApplication(serving)) }
+        }
+        let first: AXUIElement? = try hit(AXUIElementCreateApplication(process))
+        let entered: AXUIElement? = try first.flatMap { (first: AXUIElement) throws(ApplicationFailure) -> AXUIElement? in try first.actualProcess == process ? nil : within(first) }
         var under: AXUIElement? = entered ?? first
         var host: AXUIElement? = entered ?? first
         while let held = host {
             let served: [AXUIElement] = try held.elements(.children).filter { child in child.actualProcess != held.actualProcess }
-            let deeper: AXUIElement? = served.first { child in child.frame?.contains(point) == true }.flatMap(within)
+            let deeper: AXUIElement? = try served.first { child in child.frame?.contains(point) == true }.flatMap(within)
             under = deeper ?? under
             host = deeper.flatMap { deeper in deeper.actualProcess == held.actualProcess ? nil : deeper }
         }
@@ -520,11 +523,10 @@ extension ActionStep {
             (numbers.isEmpty || numbers.contains(row.number)) && row.frame.contains(point)
         }?.number
         if let own { return (own, process, under, own, frame) }
-        return InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)).first { bar in
-            guard bar.owner != process, bar.frame.contains(point) else { return false }
-            return hit(AXUIElementCreateApplication(bar.owner))?.actualProcess == process
+        for bar in InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)) where bar.owner != process && bar.frame.contains(point) {
+            if try hit(AXUIElementCreateApplication(bar.owner))?.actualProcess == process { return (bar.number, bar.owner, nil, nil, nil) }
         }
-        .map { bar in (bar.number, bar.owner, nil, nil, nil) }
+        return nil
     }
 
     fileprivate func plan(on element: AXUIElement?, presented: Bool) throws(ApplicationFailure) -> Plan {
@@ -1014,7 +1016,7 @@ extension ActionStep {
         on session: ApplicationSession,
         clipboard: Int,
         environment: InputEnvironment,
-        held: inout [Input.Contact: (clickState: Int64, route: InputRoute, path: [Input.Sample])],
+        held: inout [Input.Contact: (clickState: Int64, route: InputRoute, path: [Input.Sample], frame: Duration)],
         source: CGEventSource,
         using generator: inout some RandomNumberGenerator,
         clock: some Clock<Duration> & Sendable,
@@ -1265,7 +1267,29 @@ extension ActionStep {
                 restored: unrestored,
             )
         }
-        let lifted: (clickState: Int64, route: InputRoute, path: [Input.Sample])? = inputs.count == 1 && inputs[0].edges == [.up] ? held[inputs[0].contact] : nil
+        let located: [SIMD2<Double>] = Array(
+            try inputs.map { (input: Input) throws(ApplicationFailure) -> [SIMD2<Double>] in
+                guard input.path.isEmpty else { return input.path.map(\.at) }
+                guard let pointer = CGEvent(source: nil)?.location else { throw ApplicationFailure(subject: "pointer location", reason: .refused) }
+                return [SIMD2(pointer.x, pointer.y)]
+            }.joined()
+        )
+        let frame: Duration = try located.map { (at: SIMD2<Double>) throws(ApplicationFailure) -> Duration in
+            let point = CGPoint(x: at.x, y: at.y)
+            var count: UInt32 = 0
+            let counted: CGError = unsafe CGGetDisplaysWithPoint(point, 0, nil, &count)
+            var displays: [CGDirectDisplayID] = Array(repeating: kCGNullDirectDisplay, count: Int(count))
+            let listed: CGError = unsafe counted == .success ? CGGetDisplaysWithPoint(point, count, &displays, nil) : counted
+            let interval: Duration? = displays.compactMap { display in environment.frames[display] }.max()
+            let subject = "input at \(at.coordinates)"
+            return switch (listed, count, interval) {
+                case (.success, 0, _): throw ApplicationFailure(subject: subject, reason: .outsideDisplays)
+                case (.success, _, .some(let interval)): interval
+                case (.success, _, .none): throw ApplicationFailure(subject: "frame interval of \(subject)", reason: .absent)
+                case (let refused, _, _): throw ApplicationFailure(subject: subject, reason: .windowServer(refused))
+            }
+        }.reduce(Duration.zero, max)
+        let lifted: (clickState: Int64, route: InputRoute, path: [Input.Sample], frame: Duration)? = inputs.count == 1 && inputs[0].edges == [.up] ? held[inputs[0].contact] : nil
         let below: Set<InputRoute.Kind> = Set(InputRoute.Kind.allCases.prefix { kind in kind != from && from != nil })
         let barred: Bool =
             foreign
@@ -1297,7 +1321,7 @@ extension ActionStep {
                     let next = try input.timeline(
                         doubleClick: environment.doubleClick,
                         keyRepeat: environment.keyRepeat,
-                        frame: environment.frame,
+                        frame: frame,
                         layout: environment.layout,
                         clickState: lifted?.clickState ?? 1,
                         using: &generator,
@@ -1338,7 +1362,7 @@ extension ActionStep {
                     }
                 let fallback: Bool = route.kind == .window && !foreign && pressing && fronted != process
                 let seen: AsyncStream<ApplicationSession.Message> = await session.messages()
-                let (confirmed, restored) = try await route.post(timeline, to: process, from: source, frame: environment.frame, clock: clock) {
+                let (confirmed, restored) = try await route.post(timeline, to: process, from: source, frame: frame, clock: clock) {
                     () async throws(ApplicationFailure) in try await confirming(readBack, seen, route.kind, values, stills, fallback)
                 }
                 let notes: [StepOutcome.Attempt] = [missed, confirmed.note].compactMap(\.self)
@@ -1359,7 +1383,7 @@ extension ActionStep {
             switch attempt {
                 case .success(let reached):
                     let down: Input? = inputs.last { input in input.edges == [.down] }
-                    if partial { held[inputs[0].contact] = down.map { down in (reached.clickState, route, Array(down.path.suffix(1))) } }
+                    if partial { held[inputs[0].contact] = down.map { down in (reached.clickState, route, Array(down.path.suffix(1)), frame) } }
                     delivered = StepOutcome(
                         proof: reached.proof,
                         route: route,
@@ -1502,23 +1526,17 @@ extension ApplicationSession {
                     case .press, .select, .replace, .input: false
                 }
             }
-            let front: CGRect? = InstanceState.Window.all(.optionOnScreenOnly, of: process.pid).first { row in row.layer == CGWindowLevelForKey(.normalWindow) }?.frame
-            var display: CGDirectDisplayID = kCGNullDirectDisplay
-            var matches: UInt32 = 0
-            let status: CGError? = front.map { frame in unsafe CGGetDisplaysWithRect(frame, 1, &display, &matches) }
-            let resolvedDisplay: CGDirectDisplayID = status == .success && matches > 0 ? display : CGMainDisplayID()
-            let refreshHz: Double = CGDisplayCopyDisplayMode(resolvedDisplay)?.refreshRate ?? 0
             let timings = await InputTimings.shared.current()
-            let layout: KeyboardLayout = if typing { try await KeyboardLayout.current(keyboardType: keyboardType) } else { KeyboardLayout(strokes: [:]) }
+            let layout: @Sendable (Character, Set<Modifier>) -> [Stroke]? = if typing { try await KeyboardLayout.current(keyboardType: keyboardType).strokes(typing:holding:) } else { { _, _ in nil } }
             let environment: ActionStep.InputEnvironment = (
                 layout: layout,
-                frame: refreshHz > 0 ? Duration.seconds(1 / refreshHz) : timings.frames[resolvedDisplay] ?? timings.fallbackFrame,
+                frames: timings.frames,
                 doubleClick: timings.doubleClick,
                 keyRepeat: timings.keyRepeat,
             )
             let clipboard: Int = await intern([Pasteboard.locator(of: .general)])[0]
             var outcomes: [Result<ActionStep.StepOutcome, ApplicationFailure>] = []
-            var held: [Input.Contact: (clickState: Int64, route: InputRoute, path: [Input.Sample])] = [:]
+            var held: [Input.Contact: (clickState: Int64, route: InputRoute, path: [Input.Sample], frame: Duration)] = [:]
             var generator = SystemRandomNumberGenerator()
             let popUps = { () -> [CGWindowID] in
                 InstanceState.Window.all(.optionOnScreenOnly, of: process.pid).filter { row in row.layer >= CGWindowLevelForKey(.popUpMenuWindow) }.map(\.number)
@@ -1570,12 +1588,12 @@ extension ApplicationSession {
                         let timeline = try release.timeline(
                             doubleClick: environment.doubleClick,
                             keyRepeat: environment.keyRepeat,
-                            frame: environment.frame,
+                            frame: hold.frame,
                             layout: environment.layout,
                             clickState: hold.clickState,
                             using: &generator,
                         )
-                        return try await hold.route.post(timeline, to: process.pid, from: source, frame: environment.frame, clock: clock, observing: { () }).restoration
+                        return try await hold.route.post(timeline, to: process.pid, from: source, frame: hold.frame, clock: clock, observing: { () }).restoration
                     }
                     switch posted {
                         case .success(let restoration): failures += [restoration].compactMap(\.self)

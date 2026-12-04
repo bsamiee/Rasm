@@ -1,5 +1,5 @@
+import Accelerate
 import AppKit
-import CAutomation
 import CasePathsCore
 import Concurrency
 package import CoreGraphics
@@ -334,8 +334,60 @@ extension CGImage {
         return marked
     }
 
-    func drew(after first: CGImage, _ second: CGImage) -> Bool {
-        imagesChanged(first: first, second: second, after: self)
+    func drew(after first: CGImage, _ second: CGImage) throws(ApplicationFailure) -> Bool {
+        guard [first, second].allSatisfy({ still in still.width == width && still.height == height }) else { return true }
+        let refusal = ApplicationFailure(subject: "drawn \(width)x\(height)", reason: .refused)
+        let after = CIImage(cgImage: self)
+        let stills: [CIImage] = [CIImage(cgImage: first), CIImage(cgImage: second), after]
+        let alpha = CIVector(x: 0, y: 0, z: 0, w: 1)
+        let code = CGFloat(UInt8.max)
+        let lanes: [[CIImage]] = try [
+            stills.map { still in still.settingAlphaOne(in: still.extent) },
+            stills.map { still throws(ApplicationFailure) -> CIImage in
+                let coverage = CIFilter.colorMatrix()
+                coverage.inputImage = still
+                coverage.rVector = alpha
+                coverage.gVector = alpha
+                coverage.bVector = alpha
+                coverage.aVector = CIVector(x: 0, y: 0, z: 0, w: 0)
+                coverage.biasVector = alpha
+                guard let lane = coverage.outputImage else { throw refusal }
+                return lane
+            },
+        ]
+        let drawn: [CIImage] = try lanes.map { lane throws(ApplicationFailure) -> CIImage in
+            let changes: [CIImage] = try zip(lane, lane.dropFirst()).map { back, front throws(ApplicationFailure) -> CIImage in
+                let difference = CIFilter.differenceBlendMode()
+                difference.inputImage = front
+                difference.backgroundImage = back
+                let scaled = CIFilter.colorMatrix()
+                scaled.inputImage = difference.outputImage
+                scaled.rVector = CIVector(x: code, y: 0, z: 0, w: 0)
+                scaled.gVector = CIVector(x: 0, y: code, z: 0, w: 0)
+                scaled.bVector = CIVector(x: 0, y: 0, z: code, w: 0)
+                let clamped = CIFilter.colorClamp()
+                clamped.inputImage = scaled.outputImage
+                guard let change = clamped.outputImage else { throw refusal }
+                return change
+            }
+            let stable = CIFilter.colorInvert()
+            stable.inputImage = changes.first
+            let drawing = CIFilter.multiplyBlendMode()
+            drawing.inputImage = changes.last
+            drawing.backgroundImage = stable.outputImage
+            guard let mask = drawing.outputImage else { throw refusal }
+            return mask
+        }
+        let joined = CIFilter.maximumCompositing()
+        joined.inputImage = drawn.last
+        joined.backgroundImage = drawn.first
+        let peak = CIFilter.areaMaximum()
+        peak.inputImage = joined.outputImage
+        peak.extent = after.extent
+        guard let output = peak.outputImage else { throw refusal }
+        var pixel: SIMD4<UInt8> = .zero
+        unsafe rendering.render(output, toBitmap: &pixel, rowBytes: MemoryLayout<SIMD4<UInt8>>.size, bounds: output.extent, format: .RGBA8, colorSpace: nil)
+        return SIMD3(pixel.x, pixel.y, pixel.z) != .zero
     }
 }
 
@@ -399,10 +451,23 @@ extension Screenshot {
             return (ordered[title], labelled[title], ordered[(title + 1)...].map(\.transcript))
         }
         let pixels = CGSize(width: image.width, height: image.height)
-        let regions: [CGRect] = rows.map { row in row.title.boundingBox.toImageCoordinates(pixels, origin: .upperLeft) }
-        var contrasts: [Float] = Array(repeating: .zero, count: rows.count)
-        var measured: MutableSpan<Float> = contrasts.mutableSpan
-        imageRegionContrasts(image, regions: regions.span, contrasts: &measured)
+        let matrix = vImage_ARGBToYpCbCrMatrix.itu_R_709_2
+        let weights = CIVector(x: CGFloat(matrix.R_Yp), y: CGFloat(matrix.G_Yp), z: CGFloat(matrix.B_Yp), w: 0)
+        let luma = CIFilter.colorMatrix()
+        luma.inputImage = CIImage(cgImage: image)
+        luma.rVector = weights
+        luma.gVector = weights
+        luma.bVector = weights
+        let plane: CIImage? = luma.outputImage
+        let contrasts: [Float] = try rows.map { row throws(ApplicationFailure) -> Float in
+            let range = CIFilter.areaMinMaxRed()
+            range.inputImage = plane
+            range.extent = row.title.boundingBox.toImageCoordinates(pixels).integral
+            guard let output = range.outputImage else { throw ApplicationFailure(subject: subject, reason: .refused) }
+            var pixel: SIMD4<Float> = .zero
+            unsafe rendering.render(output, toBitmap: &pixel, rowBytes: MemoryLayout<SIMD4<Float>>.size, bounds: output.extent, format: .RGBAf, colorSpace: nil)
+            return pixel.y - pixel.x
+        }
         let full: CGFloat = NSColor.controlTextColor.alphaComponent
         let threshold: Float = (contrasts.max() ?? 0) * Float((full + NSColor.disabledControlTextColor.alphaComponent) / (2 * full))
         return zip(rows, contrasts).map { row, contrast in
@@ -442,7 +507,10 @@ extension ApplicationSession {
 
     nonisolated func capturePlan(_ source: CaptureSource, showing menus: [Container]) async throws(ApplicationFailure) -> [Result<CapturePlan, ApplicationFailure>] {
         let process: pid_t = instance.process.pid
-        let rows: [CGWindowID: InstanceState.Window] = Dictionary(InstanceState.Window.all(.optionAll, of: process, options: [.spaces]).map { row in (row.number, row) }) { first, _ in first }
+        let rows: [CGWindowID: InstanceState.Window] = try Dictionary(InstanceState.Window.querySpaces(of: InstanceState.Window.all(.optionAll, of: process)).map { row in (row.number, row) }) {
+            first,
+            _ in first
+        }
         let closed = ApplicationFailure(subject: "window", reason: .absent)
         let targets: [Result<(row: InstanceState.Window?, crop: CGRect?, subject: String), ApplicationFailure>] =
             switch (source, menus.isEmpty) {
