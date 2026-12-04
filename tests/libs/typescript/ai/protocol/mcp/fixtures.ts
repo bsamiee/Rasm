@@ -2,7 +2,7 @@ import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { layer as fileSystem } from '@effect/platform-node/NodeFileSystem';
 import { registerResource, registerResourceTemplate } from '@rasm/mcp/resource';
 import { Handles } from '@rasm/mcp/server';
-import { ToolCall } from '@rasm/mcp/toolkit';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { Upstream } from '@rasm/mcp/upstream';
 import { Array, Cause, Context, Duration, Effect, Layer, MutableRef, Option, Predicate, Record, Ref, Schema, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, McpTest, Tool, Toolkit } from 'effect/ai';
@@ -111,7 +111,7 @@ const served = ({ calls }: Probe['Service']) => {
             called(
                 'test_tool_with_progress',
                 Stream.fromIterable(STEPS).pipe(
-                    Handles.progress((progress) => ({ progress, total: 100 })),
+                    ToolCall.progress((progress) => ({ progress, total: 100 })),
                     Stream.runDrain,
                     Effect.as('done'),
                 ),

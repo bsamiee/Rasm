@@ -9,7 +9,7 @@ import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Handle } from '@rasm/mcp/server';
-import { ToolCall } from '@rasm/mcp/toolkit';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, ByteSize, Cause, Duration, Effect, Equal, Formatter, Function, Match, Number, Option, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import type { Tool } from 'effect/ai';
 import { InterfaceIndex } from '#/interface-index';

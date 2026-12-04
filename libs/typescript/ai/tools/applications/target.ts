@@ -4,7 +4,7 @@ import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Handle, Handles } from '@rasm/mcp/server';
-import { ToolCall } from '@rasm/mcp/toolkit';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, Cause, Context, Data, Effect, Equal, Equivalence, FiberMap, Function, HashMap, HashSet, Layer, Number, Option, PubSub, Record, Result, Schema, SchemaGetter, Stream, String, Struct, SubscriptionRef } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Tools } from '#/tools';

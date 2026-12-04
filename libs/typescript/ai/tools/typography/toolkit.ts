@@ -1,5 +1,6 @@
 import { Report, Row } from '@rasm/agent-report';
 import { Handle, Handles } from '@rasm/mcp/server';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { Unmatched } from '@rasm/search/unmatched';
 import { Kerning } from '@rasm/typography/composition/kerning';
 import { Line } from '@rasm/typography/composition/line';
@@ -149,7 +150,7 @@ const TypographyTools = {
                                 onEmpty: () => Effect.succeed([]),
                                 onNonEmpty: (styled) =>
                                     rules.kerns(text, styled).pipe(
-                                        Handles.progress((_, at) => ({ progress: at + 1, total: styled.length })),
+                                        ToolCall.progress((_, at) => ({ progress: at + 1, total: styled.length })),
                                         Stream.runCollect,
                                     ),
                             });

@@ -11,7 +11,7 @@ import { Jwk, Jwt } from 'effect/jose';
 import { Host, NetAddress } from 'effect/net';
 import { HandlesApi } from '#/handles';
 import { HandleStore } from '#/store';
-import { registerToolkit, ToolCall } from '#/toolkit';
+import { ToolCall } from '#/tool-call';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -95,12 +95,8 @@ class Handles extends Context.Service<
     static readonly RowChange = RowChange;
     static readonly orInternalError = Effect.mapError(({ message }: Error) => McpSchema.InternalError.make({ message }));
     static readonly persist = <A, RD, RE>(key: string, reference: Context.Reference<A>, schema: Schema.Codec<A, unknown, RD, RE>) => Handles.use((served) => served.persist(key, reference, schema));
-    static readonly progress =
-        <A>(report: (value: A, index: number) => Parameters<(typeof ToolCall)['Service']['progress']>[0]) =>
-        <E, R>(self: Stream.Stream<A, E, R>) =>
-            Stream.mapEffect(self, (value, index) => ToolCall.use(({ progress }) => Effect.as(progress(report(value, index)), value)));
-    static readonly toolkit = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown> }>>(toolkit: Toolkit.Toolkit<Tools>, options?: Parameters<typeof registerToolkit<Tools>>[1]) =>
-        Layer.provide(Layer.effectDiscard(Effect.andThen(Handles, registerToolkit(toolkit, options))), handled.layer);
+    static readonly toolkit = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown> }>>(toolkit: Toolkit.Toolkit<Tools>, options?: Parameters<typeof ToolCall.register<Tools>>[1]) =>
+        Layer.provide(Layer.effectDiscard(Effect.andThen(Handles, ToolCall.register(toolkit, options))), handled.layer);
     static readonly layer = Effect.fnUntraced(function* ({
         scheme,
         retention,

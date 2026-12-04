@@ -9,13 +9,13 @@ import { AlertSuppression } from '@rasm/illustrator/scripting/alerts.es5';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { ToolCall } from '@rasm/mcp/toolkit';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { HostError } from '@rasm/object-model/host-error';
 import type { Peer } from '@rasm/rpc/peer';
 import { Unmatched } from '@rasm/search/unmatched';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
-import { Evaluation, UxpPeer } from '@rasm/uxp/requests';
+import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Cache, Context, Data, Duration, Effect, Exit, FileSystem, Match, Option, Order, Path, pipe, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { Base64 } from 'effect/encoding';
 import type { RpcGroup } from 'effect/rpc';
@@ -24,7 +24,7 @@ import { Declarations } from '#/declarations';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Listed = Effect.Success<typeof Target.current>['row'];
-type EvaluationPeer = Peer<RpcGroup.Rpcs<typeof Evaluation.Rpcs>, UxpPeer>;
+type EvaluationPeer = Peer<RpcGroup.Rpcs<typeof UxpPeer.Evaluate>, UxpPeer>;
 type Route = Data.TaggedEnum<{
     Linked: { readonly peer: EvaluationPeer };
     Unlinked: object;
@@ -46,7 +46,7 @@ const SHAM = await bundle('es5-shim/es5-sham.js', 'sham');
 
 const Route = Data.taggedEnum<Route>();
 const Reply = Schema.StringFromUriComponent.pipe(Schema.decodeTo(Schema.fromJsonString(Completion)));
-const ResultJson = Schema.toCodecJson(Evaluation.Result);
+const ResultJson = Schema.toCodecJson(UxpPeer.Evaluate.Result);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -88,17 +88,17 @@ const scripts = Effect.fnUntraced(function* (links: { readonly peers: Effect.Eff
     return {
         run: Effect.fnUntraced(function* ({ row, live }: Effect.Success<typeof Target.current>, code: string) {
             const [peers, { returnEarly }] = yield* Effect.all([links.peers, ToolCall]);
-            const serving = (peer: EvaluationPeer) => UxpPeer.runsIn(row)(peer.identity) && peer.serves(Evaluation.Rpcs);
+            const serving = (peer: EvaluationPeer) => UxpPeer.runsIn(row)(peer.identity) && peer.serves(UxpPeer.Evaluate);
             const found = yield* Option.match(Array.findFirst(peers, serving), { onNone: () => route(row), onSome: (peer) => Effect.succeed(Route.Linked({ peer })) });
             const { program, engine, offset } = Match.value(found).pipe(
-                Match.tag('Uxp', ({ script }) => ({ program: Evaluation.expression(code, false), engine: { targets: UxpManifest.engine }, offset: script.offset })),
-                Match.tag('Acrobat', () => ({ program: AcrobatEnvelope.program(Evaluation.expression(code, false)), engine: { targets: AcrobatEnvelope.engine }, offset: AcrobatEnvelope.offset })),
-                Match.tag('Script', ({ around }) => ({ program: ExtendScriptEnvelope.program(Evaluation.expression(code, false), around), engine: ExtendScriptEnvelope.engine, offset: ExtendScriptEnvelope.offset })),
-                Match.orElse(() => ({ program: Evaluation.expression(code, true), engine: { targets: UxpManifest.engine }, offset: 0 })),
+                Match.tag('Uxp', ({ script }) => ({ program: UxpPeer.Evaluate.wrapBody(code, false), engine: { targets: UxpManifest.engine }, offset: script.offset })),
+                Match.tag('Acrobat', () => ({ program: AcrobatEnvelope.program(UxpPeer.Evaluate.wrapBody(code, false)), engine: { targets: AcrobatEnvelope.engine }, offset: AcrobatEnvelope.offset })),
+                Match.tag('Script', ({ around }) => ({ program: ExtendScriptEnvelope.program(UxpPeer.Evaluate.wrapBody(code, false), around), engine: ExtendScriptEnvelope.engine, offset: ExtendScriptEnvelope.offset })),
+                Match.orElse(() => ({ program: UxpPeer.Evaluate.wrapBody(code, true), engine: { targets: UxpManifest.engine }, offset: 0 })),
             );
             yield* declarations.check(row, program, bodyLine);
             const { code: lowered, map, origin } = yield* Effect.mapError(lower(program, 'body.ts', engine), reline(bodyLine));
-            const label = Evaluation.formatLabel(code);
+            const label = UxpPeer.Evaluate.formatLabel(code);
             const execute = Effect.fnUntraced(function* (given: Record.ReadonlyRecord<string, Schema.Json>) {
                 const { reply, written, released } = yield* server.execute({ instance: live.instance, arguments: given });
                 const completion = yield* Effect.mapError(Schema.decodeUnknownEffect(Reply)(reply), HostError.refused(`${row.name} script reply`));

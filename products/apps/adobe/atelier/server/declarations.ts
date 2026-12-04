@@ -10,7 +10,7 @@ import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Cli } from '@rasm/mcp/cli';
 import { registerResourceTemplate } from '@rasm/mcp/resource';
 import { Handles } from '@rasm/mcp/server';
-import { ToolCall } from '@rasm/mcp/toolkit';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { readInstalledManifest } from '@rasm/mediaencoder/scripting/declarations.node';
 import { Declaration } from '@rasm/object-model/declaration';
 import { readTypeScript } from '@rasm/object-model/typescript-declarations.node';

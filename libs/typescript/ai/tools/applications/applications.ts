@@ -7,7 +7,7 @@ import { AutomationClient } from '@rasm/macos-automation/client';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Handle, Handles } from '@rasm/mcp/server';
-import { ToolCall } from '@rasm/mcp/toolkit';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, ByteSize, Cause, Context, DateTime, Duration, Effect, Equivalence, HashMap, HashSet, Option, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Act } from '#/act';

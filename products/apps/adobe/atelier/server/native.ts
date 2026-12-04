@@ -4,7 +4,7 @@ import { readPreferences } from '@rasm/illustrator/preferences/preferences.node'
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { ToolCall } from '@rasm/mcp/toolkit';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { Upstream } from '@rasm/mcp/upstream';
 import { Unmatched } from '@rasm/search/unmatched';
 import { UxpManifest } from '@rasm/uxp/manifest';

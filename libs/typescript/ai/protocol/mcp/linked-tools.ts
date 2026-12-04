@@ -2,7 +2,7 @@ import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Effect, Option, Record, Ref, Schema, Struct } from 'effect';
 import { McpSchema, McpServer, type Tool, type Toolkit } from 'effect/ai';
 import { RpcGroup } from 'effect/rpc';
-import { registerToolkit, ToolCall } from '#/toolkit';
+import { ToolCall } from '#/tool-call';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,7 +13,7 @@ const LinkedTools = {
         Rpcs.toLayer(
             Effect.gen(function* () {
                 const [server, registered] = yield* Effect.all([McpServer.McpServer.make, Ref.make<Record.ReadonlyRecord<string, Parameters<McpServer.McpServer['Service']['addTool']>[0]>>({})]);
-                yield* registerToolkit(toolkit).pipe(Effect.provideService(McpServer.McpServer, McpServer.McpServer.of({ ...server, addTool: (options) => Ref.update(registered, Record.set(options.tool.name, options)) })));
+                yield* ToolCall.register(toolkit).pipe(Effect.provideService(McpServer.McpServer, McpServer.McpServer.of({ ...server, addTool: (options) => Ref.update(registered, Record.set(options.tool.name, options)) })));
                 const rows = yield* Ref.get(registered);
                 return {
                     'tools/list': () => Effect.succeed(McpSchema.ListToolsResult.make({ tools: Record.collect(rows, (_, { tool }) => tool) })),
