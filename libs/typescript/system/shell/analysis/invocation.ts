@@ -1,7 +1,8 @@
 import { Array, Data, Equal, Match, Option } from 'effect';
 import { RedirOperator, type Stmt, type Word } from 'sh-syntax';
 import type { Arguments } from '#/analysis/binding';
-import { Binding, Field, Origin } from '#/evaluation/value';
+import { Origin } from '#/evaluation/origin';
+import { Binding, Field } from '#/evaluation/value';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

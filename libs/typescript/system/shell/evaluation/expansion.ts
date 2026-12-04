@@ -1,8 +1,9 @@
 import { Array, Data, Glob, HashMap, HashSet, Match, Option, pipe, Predicate, Record, Redacted } from 'effect';
 import { type ArithmExpr, type BraceExp, type DblQuoted, LangVariant, type Lit, type ParamExp, ParExpOperator, ParNamesOperator, type Replace, type SglQuoted, type Slice, type Word, type WordPart } from 'sh-syntax';
 import { evaluate } from '#/evaluation/arithmetic';
+import { Origin } from '#/evaluation/origin';
 import { Content, Value } from '#/evaluation/parameter';
-import { Binding, binding, Expanded, type Expansion, Field, Matching, Origin, Piece, Refused, Role, Scope, Unmatched } from '#/evaluation/value';
+import { Binding, binding, Expanded, type Expansion, Field, Matching, Piece, Refused, Role, Scope, Unmatched } from '#/evaluation/value';
 import type { Dialect } from '#/syntax/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -610,7 +611,7 @@ const equate = (draft: Draft, { site, dialect }: Frame): readonly [Draft, readon
     const written = Array.dropWhile(draft.segments, Predicate.not(Chunk.$is('Text')));
     const leads = Option.exists(Array.head(written), (segment) => dialect.options.equals && !site.single && segment._tag === 'Text' && segment.glob && !segment.quoted && segment.text.startsWith('=') && (segment.text.length > 1 || written.length > 1));
     const named = Option.filter(spell(written), () => !written.some((segment) => segment._tag === 'Text' && segment.secret));
-    const origin = Origin.Command({ name: Option.match(named, { onNone: () => '', onSome: (whole) => whole.slice(1) }) });
+    const origin = Origin.Command({ name: Option.map(named, (whole) => whole.slice(1)) });
     return leads ? [{ segments: [Chunk.Unknown({ origin, certain: true, many: false })], certain: draft.certain }, [Chunk.Refusal({ origin, certain: false })]] : [draft, []];
 };
 const settle = ({ segments }: Draft, { site }: Frame): Field => {

@@ -1,6 +1,7 @@
 import { Array, Data, Function, Glob, Match, Option, Record } from 'effect';
 import { Written } from '#/analysis/invocation';
-import { Field, Matching, Origin, Piece, Unmatched } from '#/evaluation/value';
+import { Origin } from '#/evaluation/origin';
+import { Field, Matching, Piece, Unmatched } from '#/evaluation/value';
 import { Usage } from '#/programs/usage';
 
 // --- [TYPES] ---------------------------------------------------------------------------

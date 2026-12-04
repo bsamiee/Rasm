@@ -1,6 +1,7 @@
 import { Array, Data, Equal, HashMap, HashSet, Match, Option, Predicate, String } from 'effect';
 import { type ArithmExpr, BinAritOperator, type BinaryArithm, LangVariant, UnAritOperator, type UnaryArithm, type Word } from 'sh-syntax';
-import { Binding, binding, Origin, type Scope } from '#/evaluation/value';
+import { Origin } from '#/evaluation/origin';
+import { Binding, binding, type Scope } from '#/evaluation/value';
 import type { Dialect } from '#/syntax/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------

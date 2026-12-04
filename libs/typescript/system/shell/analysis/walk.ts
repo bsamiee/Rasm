@@ -5,7 +5,8 @@ import { Invocation, Loop, Place, Program, Redirection, Stdin, Within, Written }
 import { Callee, Flow, State } from '#/analysis/state';
 import type { ShellError } from '#/error';
 import { unquote } from '#/evaluation/expansion';
-import { Binding, Expanded, type Expansion, Field, Origin, type Scope, trace } from '#/evaluation/value';
+import { Origin } from '#/evaluation/origin';
+import { Binding, Expanded, type Expansion, Field, type Scope, trace } from '#/evaluation/value';
 import type { Usage } from '#/programs/usage';
 import { posix } from '#/syntax/dialect';
 import type { Script } from '#/syntax/script';
@@ -315,7 +316,7 @@ const nest = Effect.fnUntraced(function* (simple: SimpleCommand, invocation: Inv
             (written) => written.slice(written.lastIndexOf('/') + 1),
         );
         return Option.match(program, {
-            onNone: () => Effect.succeed(listed.invoke(Program.Unknown({ origin: Origin.Command({ name: '' }) }))),
+            onNone: () => Effect.succeed(listed.invoke(Program.Unknown({ origin: Origin.Command({ name: Option.none() }) }))),
             onSome: (short) => Effect.flatMap(context.walk.programs(short), (usage) => nest(listed, listed.invoke(Program.External({ name: short }), usage))),
         });
     });
@@ -502,7 +503,7 @@ const execute = (expr: CallExpr, stmt: Stmt, state: State, scope: Scope, context
         Match.when({ bare: true }, () => Effect.succeed(Flow.status(Option.some(assigned), Option.none()))),
         Match.when({ name: Match.string }, ({ name: program }) => resolve(simple, program)),
         Match.orElse(() => {
-            const invocation = simple.invoke(Program.Unknown({ origin: Origin.Command({ name: '' }) }));
+            const invocation = simple.invoke(Program.Unknown({ origin: Origin.Command({ name: Option.none() }) }));
             return Effect.as(record(invocation, simple.context, Option.none()), Flow.havoc(simple.state, [invocation]));
         }),
     );

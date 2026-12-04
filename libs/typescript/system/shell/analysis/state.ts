@@ -1,7 +1,8 @@
 import { Array, Combiner, Data, Effect, Equal, HashMap, HashSet, Option, Record, Struct } from 'effect';
 import type { Stmt } from 'sh-syntax';
 import type { Invocation } from '#/analysis/invocation';
-import { Binding, type Origin, Scope, trace } from '#/evaluation/value';
+import type { Origin } from '#/evaluation/origin';
+import { Binding, Scope, trace } from '#/evaluation/value';
 import type { Dialect } from '#/syntax/dialect';
 import type { Script } from '#/syntax/script';
 

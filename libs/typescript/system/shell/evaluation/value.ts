@@ -1,27 +1,11 @@
 import { Array, Data, Glob, HashMap, HashSet, Match, Option, Predicate, type Redacted, String } from 'effect';
 import type { Node } from 'sh-syntax';
+import { Origin } from '#/evaluation/origin';
 import type { Dialect } from '#/syntax/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Unmatched = Data.TaggedEnum<{ Kept: object; Dropped: object; Refused: object }>;
-type Origin = Data.TaggedEnum<{
-    Variable: { readonly name: string; readonly origins: HashSet.HashSet<Origin> };
-    Substitution: { readonly programs: readonly string[] };
-    Arithmetic: object;
-    Home: { readonly user: Option.Option<string> };
-    Command: { readonly name: string };
-    Glob: { readonly text: string };
-    Braces: object;
-    Bytes: object;
-    Unsupported: object;
-    Ambiguous: object;
-    Input: object;
-    Script: object;
-    File: object;
-    Recursion: object;
-    Literal: object;
-}>;
 type Piece = Data.TaggedEnum<{
     Text: { readonly text: string };
     Wild: { readonly text: string };
@@ -36,7 +20,6 @@ type Expansion = Expanded | Refused;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const Unmatched = Data.taggedEnum<Unmatched>();
-const Origin = Data.taggedEnum<Origin>();
 const Piece = Data.taggedEnum<Piece>();
 const Role = Data.taggedEnum<Role>();
 const separator = '';
@@ -204,4 +187,4 @@ class Scope extends Data.Class<{ readonly variables: HashMap.HashMap<string, Bin
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Binding, binding, Expanded, type Expansion, Field, Matching, Origin, Piece, Refused, Role, Scope, trace, Unmatched };
+export { Binding, binding, Expanded, type Expansion, Field, Matching, Piece, Refused, Role, Scope, trace, Unmatched };
