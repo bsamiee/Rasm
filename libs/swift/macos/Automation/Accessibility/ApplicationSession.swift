@@ -987,9 +987,12 @@ package actor ApplicationSession {
                 return try level(of: ref)
             case .rows(let ref, let from, let count):
                 guard let collection = located[ref], let element = handles[collection], let held = controls[ref], let root = root(of: held.control.locator) else { throw stale(ref) }
-                let ancestors: [Element] = try element.ancestors.prefix { ancestor in ancestor != applicationElement }.map { (ancestor: AXUIElement) throws(ApplicationFailure) -> Element in
-                    try read(ancestor).element
+                func lineage(from current: AXUIElement?) throws(ApplicationFailure) -> [Element] {
+                    guard let current, current != applicationElement else { return [] }
+                    let node: Element = try read(current).element
+                    return [node] + (try lineage(from: node.values[.parent]?.element.flatMap { (id: Int) -> AXUIElement? in handles[id] }))
                 }
+                let ancestors: [Element] = try lineage(from: element)
                 let barAttributes: [NSAccessibility.Attribute] = [.verticalScrollBar, .horizontalScrollBar]
                 let barIDs: [Int] = ancestors.flatMap { node in barAttributes.compactMap { attribute in node.values[attribute]?.element } }
                 let bars: [AXUIElement] = barIDs.compactMap { id in handles[id] }
