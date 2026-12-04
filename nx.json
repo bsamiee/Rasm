@@ -108,6 +108,12 @@
                 "credential": "ACTIONS_ID_TOKEN_REQUEST_URL"
             }
         },
+        "build--cmake": [
+            {
+                "filter": { "projects": ["tag:release"] },
+                "outputs": ["...", "{options.outputs.0}.dSYM"]
+            }
+        ],
         "{test,install}--*": [
             {
                 "filter": { "projects": ["tag:host:docker"] },
