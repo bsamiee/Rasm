@@ -1,6 +1,6 @@
 {
     "name": "github",
-    "description": "GitHub Actions workflows, composite actions, reusable workflows, runners, caches, tokens, and releases, with run-history analysis and run diagnosis",
+    "description": "GitHub Actions workflows, actions, runners, caches, tokens, releases, and run-history diagnosis",
     "author": {
         "name": "Bardia Samiee"
     },
