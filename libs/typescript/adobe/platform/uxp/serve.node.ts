@@ -64,7 +64,7 @@ const serve = Effect.fn('serve')(function* (folder: string, { answerTimeout, rel
         const { pluginSessionId } = yield* Effect.flatMap(request(client, 'load', { params: { provider: { type: 'disk', path: folder } }, breakOnStart: false }), Schema.decodeUnknownEffect(Loaded));
         yield* Ref.update(sessions, Record.set(String(client), { client, app, id: pluginSessionId }));
         const { wsdebugUrl } = yield* Effect.flatMap(request(client, 'debug', { pluginSessionId }), Schema.decodeUnknownEffect(Debugged));
-        yield* Effect.logInfo(`${plugin} loaded in ${app.appName} ${app.appVersion}, its debugger attaches at ws://${wsdebugUrl[1]}`);
+        yield* Effect.logInfo(`${plugin} loaded in ${app.appName} ${app.appVersion}, debugger ws://${wsdebugUrl[1]}`);
     });
     const reload = Effect.fnUntraced(
         function* ({ client, app, id }: Session) {
@@ -83,7 +83,7 @@ const serve = Effect.fn('serve')(function* (folder: string, { answerTimeout, rel
         Match.when({ command: 'reply' }, (reply) =>
             Effect.flatMap(Ref.get(pending), (held) =>
                 Option.match(Record.get(held, String(reply.requestId)), {
-                    onNone: () => Effect.logDebug(`UXP Developer Tools answer ${String(reply.requestId)} closes no open request`),
+                    onNone: () => Effect.logDebug(`UXP Developer Tools reply ${String(reply.requestId)}: no open request`),
                     onSome: (answer) => Deferred.succeed(answer, reply),
                 }),
             ),
@@ -109,7 +109,7 @@ const serve = Effect.fn('serve')(function* (folder: string, { answerTimeout, rel
         Match.when({ command: 'hostAppLog', details: { appInfo: { appId: host.app } } }, ({ details }) => Effect.logInfo(details.message)),
         Match.orElse(() => Effect.void),
     );
-    const decoded = (text: string) => Effect.catchTag(Effect.map(Schema.decodeEffect(Frame)(text), Result.succeed), 'SchemaError', () => Effect.as(Effect.logWarning(`UXP Developer Tools frame skipped, none of its known commands: ${text}`), Result.failVoid));
+    const decoded = (text: string) => Effect.catchTag(Effect.map(Schema.decodeEffect(Frame)(text), Result.succeed), 'SchemaError', () => Effect.as(Effect.logWarning(`UXP Developer Tools frame skipped, unknown shape: ${text}`), Result.failVoid));
     const listened = Stream.fromPull(Effect.tap(Socket.readerString(socket), () => Effect.addFinalizer(() => unloaded))).pipe(Stream.mapError(HostError.of({ _tag: 'Unavailable' }, `UXP Developer Tools at ${service}`)), Stream.filterMapEffect(decoded), Stream.runForEach(handled));
     return yield* Effect.all(
         [

@@ -211,7 +211,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
         const url = UxpPlugin.use(({ id, requiredPermissions: { network } }) =>
             Effect.fromOption(
                 Array.findFirst(Array.ensure(network?.domains ?? []), (domain) => Schema.decodeOption(WebSocketUrl)(domain)),
-                () => new Cause.NoSuchElementError(`${id} manifest permits no WebSocket domain to link through`),
+                () => new Cause.NoSuchElementError(`${id} manifest: requiredPermissions.network.domains lists no WebSocket URL`),
             ),
         );
         return Effect.all([url, peer]).pipe(

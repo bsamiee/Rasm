@@ -16,7 +16,7 @@ const ICON_SIZES = { toolbar: 23, pluginList: 24 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Version = Schema.SemVerFromString.check(Schema.makeFilter((version) => !(SemVer.isPrerelease(version) || SemVer.hasBuild(version)), { description: 'major.minor.patch' }));
+const Version = Schema.SemVerFromString.check(Schema.makeFilter((version) => !(SemVer.isPrerelease(version) || SemVer.hasBuild(version)), { expected: 'major.minor.patch' }));
 const Flag = Schema.optionalKey(Schema.Boolean);
 const Size = Schema.optionalKey(Schema.Struct({ width: Schema.Finite, height: Schema.Finite }));
 const Side = Schema.Int.check(Schema.isGreaterThan(0));
@@ -29,7 +29,7 @@ const Icon = Schema.Struct({
     theme: Schema.Literals([...Struct.keys(THEMES), 'all']).pipe(Schema.Array, Schema.optionalKey),
     species: Schema.Literals(['generic', ...Struct.keys(ICON_SIZES)]).pipe(Schema.Array, Schema.optionalKey),
 }).check(
-    Schema.makeFilter(({ width, height }) => width === height || `one side for width and height, received ${String(width)} x ${String(height)}`),
+    Schema.makeFilter(({ width, height }) => width === height || `width ${String(width)} and height ${String(height)} differ`),
     Schema.makeFilter(({ width, species = [] }) => {
         const refused = Array.filterMap(species, (kind) => (kind === 'generic' || ICON_SIZES[kind] === width ? Result.failVoid : Result.succeed(`${kind} takes ${ICON_SIZES[kind]}`)));
         return Array.isReadonlyArrayEmpty(refused) || `species ${refused.join(', ')} at 1x, received ${String(width)}`;
@@ -90,12 +90,8 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
     static readonly Theme = Schema.Literals(Struct.keys(THEMES));
     static readonly fills = Record.map(UXP_HOSTS, ({ opacity }) => Record.map(THEMES, (tone): Rgb => ({ mode: 'rgb', ...Struct.Record(['r', 'g', 'b'], tone === 'light' ? 0 : 1), alpha: opacity })));
     static readonly json = Schema.fromJsonString(UxpManifest);
-    static readonly Identity = Schema.fromJsonString(Schema.Struct({ id: UxpManifest.fields.id, host: UxpManifest.fields.host.mapFields(Struct.pick(['app'])), requiredPermissions: UxpManifest.fields.requiredPermissions.mapFields(Struct.pick(['network'])) })).annotate({
-        description: 'Plugin id, host app, and permitted network domains, the manifest fields a running plugin reads',
-    });
-    static readonly Package = Schema.fromJsonString(Schema.Struct(Struct.pick(UxpManifest.fields, ['manifestVersion', 'id', 'name', 'version', 'host']))).annotate({
-        description: 'Manifest version, plugin id, name, version, and host, the manifest fields packing and installing read',
-    });
+    static readonly Identity = Schema.fromJsonString(Schema.Struct({ id: UxpManifest.fields.id, host: UxpManifest.fields.host.mapFields(Struct.pick(['app'])), requiredPermissions: UxpManifest.fields.requiredPermissions.mapFields(Struct.pick(['network'])) }));
+    static readonly Package = Schema.fromJsonString(Schema.Struct(Struct.pick(UxpManifest.fields, ['manifestVersion', 'id', 'name', 'version', 'host'])));
     static readonly file = 'manifest.json';
     static readonly engine = { chrome: '118' } as const;
     static readonly origin = 'file://';
@@ -106,9 +102,7 @@ const PluginsInfo = Object.assign(
         Schema.Struct({
             plugins: Schema.Array(Schema.StructWithRest(Schema.Struct({ pluginId: UxpManifest.fields.id, path: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Literals(['enabled', 'disabled'])), hostMinVersion: Schema.optionalKey(Schema.String) }), [Schema.Record(Schema.String, Schema.Unknown)])),
         }),
-    ).annotate({
-        description: 'PluginsInfo registry a UXP host reads from its machine, then its per-user, Adobe folder, one row per installed plugin',
-    }),
+    ),
     { file: (app: UxpManifest['host']['app']) => ['UXP', 'PluginsInfo', 'v1', `${app}.json`] as const },
 );
 

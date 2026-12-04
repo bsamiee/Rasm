@@ -1,7 +1,7 @@
 {
     "name": "@rasm/uxp",
     "version": "0.1.0",
-    "description": "UXP manifests and the hosts that load them, plugin and script runtimes linking a plugin to a server, evaluate and render requests a plugin serves, Spectrum panel controls, Vite plugin builds, and .ccx packing and per-user installs",
+    "description": "UXP plugin manifests, server-linked runtimes, Spectrum controls, Vite builds, .ccx packing, and per-user installs",
     "license": "MIT",
     "repository": {
         "type": "git",
