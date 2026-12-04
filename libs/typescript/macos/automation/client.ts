@@ -1,4 +1,4 @@
-import { spawn } from '@rasm/process';
+import { spawn } from '@rasm/process/spawn';
 import { layerProtocolChildProcess } from '@rasm/rpc/transport';
 import { Array, Cause, Context, Deferred, type Duration, Effect, Fiber, Layer, Number, Option, Path, PubSub, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { Rpc, RpcClient, type RpcClientError, RpcGroup } from 'effect/rpc';

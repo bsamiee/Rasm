@@ -1,14 +1,10 @@
-import { Array, Cause, Duration, Effect, Option, Record, Stream, String } from 'effect';
-import { HttpTraceContext } from 'effect/http';
-import { ChildProcess, CommandLine } from 'effect/process';
+import { type Array, Cause, Duration, Effect, Stream } from 'effect';
+import { type ChildProcess, CommandLine } from 'effect/process';
 import { ExitError } from '#/error';
+import { spawn } from '#/spawn';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const spawn = Effect.fn('spawn')(function* (argv: Array.NonEmptyReadonlyArray<string>, options?: ChildProcess.CommandOptions) {
-    const traced = Option.match(yield* Effect.option(Effect.currentSpan), { onNone: () => ({}), onSome: (span) => Record.mapKeys(HttpTraceContext.toHeaders(span), String.toUpperCase) });
-    return yield* ChildProcess.make(Array.headNonEmpty(argv), Array.tailNonEmpty(argv), { extendEnv: true, ...options, env: { ...traced, ...options?.env } });
-});
 const run = Effect.fn('run')(function* (argv: Array.NonEmptyReadonlyArray<string>, { within = Duration.infinity, ...options }: ChildProcess.CommandOptions & { readonly within?: Duration.Input | undefined } = {}) {
     const command = CommandLine.display(argv);
     const deadline = Duration.fromInputUnsafe(within);
@@ -23,4 +19,4 @@ const run = Effect.fn('run')(function* (argv: Array.NonEmptyReadonlyArray<string
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { run, spawn };
+export { run };

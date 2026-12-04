@@ -20,6 +20,7 @@
     "exports": {
         ".": "./child-process.ts",
         "./error": "./error.ts",
+        "./spawn": "./spawn.ts",
         "./tree": "./tree.ts",
         "./errno": "./errno.ts",
         "./package.json": "./package.json"
@@ -31,6 +32,7 @@
         "exports": {
             ".": "./dist/child-process.js",
             "./error": "./dist/error.js",
+            "./spawn": "./dist/spawn.js",
             "./tree": "./dist/tree.js",
             "./errno": "./dist/errno.js",
             "./package.json": "./package.json"
