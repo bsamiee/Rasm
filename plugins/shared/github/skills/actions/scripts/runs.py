@@ -1,136 +1,161 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env -S uv run --locked --script
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["anyio", "cyclopts", "duckdb", "expression", "msgspec"]
-#
-# [tool.ty.environment]
-# python-platform = "all"
+# dependencies = ["anyio", "cyclopts", "duckdb", "msgspec"]
 #
 # [tool.uv]
 # prerelease = "allow"
 # ///
-"""Reads GitHub Actions run history through gh into duckdb and reports waits, critical paths, failure signatures, job and step percentiles, cost, cache outcomes, and cold jobs, or one run's failures."""
+"""Reports GitHub Actions run history, or one run's failures, read through gh."""
 
-from collections import Counter
-from datetime import datetime
-from enum import auto, Enum, StrEnum
-from functools import cache, partial, reduce
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta
 from http import HTTPStatus
 import io
-from itertools import dropwhile, groupby, islice, takewhile
+from itertools import chain, dropwhile, starmap, takewhile
 import math
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 import zipfile
-lazy from collections.abc import Callable, Iterable, Iterator, Sequence
+lazy from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 
 import anyio
-from cyclopts import App, Parameter, Token, validators
+import cyclopts
+from cyclopts import Parameter, validators
 import duckdb
-from expression import Error, NOTHING, Nothing, Ok, Option, option, Result, Some
-from expression.extra.result import catch
 import msgspec
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-
-class _Conclusion(StrEnum):
-    SUCCESS = auto()
-    FAILURE = auto()
-    CANCELLED = auto()
-    SKIPPED = auto()
-    TIMED_OUT = auto()
-    NEUTRAL = auto()
-    ACTION_REQUIRED = auto()
-    STARTUP_FAILURE = auto()
-    STALE = auto()
-
-
-class _Outcome(StrEnum):
-    HIT = auto()
-    PARTIAL = auto()
-    MISS = auto()
-    SAVED = auto()
-
-
-class _Logs(StrEnum):
-    READ = auto()
-    EXPIRED = auto()
-    REFUSED = auto()
-    UNREAD = auto()
-
-    @property
-    def settled(self) -> bool:
-        return self in {_Logs.READ, _Logs.EXPIRED}
-
-    @property
-    def cause(self) -> str:
-        return "--logs" if self is _Logs.UNREAD else f"{self}"
-
-    @property
-    def line(self) -> str:
-        return "cut" if self is _Logs.UNREAD else "gap"
-
-
-class _Visibility(StrEnum):
-    PUBLIC = auto()
-    PRIVATE = auto()
-    INTERNAL = auto()
-
-
-class _Sku(Enum):
-    SELF_HOSTED = (r"self-hosted", 0.0, 0.0)
-    LINUX_SLIM = (r"ubuntu-slim", 0.002, 0.0)
-    LINUX_ARM = (r"ubuntu-.+-arm", 0.005, 0.0)
-    LINUX = (r"ubuntu-.+", 0.006, 0.0)
-    WINDOWS_ARM = (r"windows-.+-arm", 0.010, 0.0)
-    WINDOWS = (r"windows-.+", 0.010, 0.0)
-    MACOS_XL = (r"macos-.+-xlarge", 0.102, 0.102)
-    MACOS_L = (r"macos-.+-large", 0.077, 0.077)
-    MACOS = (r"macos-.+", 0.062, 0.0)
-
-    def __init__(self, pattern: str, rate: float, public: float) -> None:
-        self.pattern, self.rate, self.public = pattern, rate, public
-
+type _Conclusion = Literal["success", "failure", "cancelled", "skipped", "timed_out", "neutral", "action_required", "startup_failure", "stale"]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_PAGE = 100
-_CALLS = 8
-_RETRIES = 2
+_FAILED = frozenset[str]({"failure", "timed_out", "startup_failure"})
 _SHOWN = 20
-_MODES = 3
-_SHARE = 0.1
-_WAITED = 60
-_LOGGED = 60
-_WIDTH = 120
-_CAP = 1000
-_COPIED = 5
-_HOP = 3
-_FAILED = frozenset({_Conclusion.FAILURE, _Conclusion.TIMED_OUT, _Conclusion.STARTUP_FAILURE})
-_EXPIRED = frozenset({HTTPStatus.NOT_FOUND, HTTPStatus.GONE})
-_OUTCOMES = frozendict({"Cache hit for": _Outcome.HIT, "Cache hit for restore-key": _Outcome.PARTIAL, "Cache not found for input keys": _Outcome.MISS, "Cache saved with key": _Outcome.SAVED})
-_EVENT = re.compile(rf"^(?P<outcome>{'|'.join(map(re.escape, sorted(_OUTCOMES, key=len, reverse=True)))}): (?P<key>[^,\s]+)")
-_ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-_STAMP = re.compile(r"^(?P<at>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z ?")
-_EXITED = re.compile(r"Process completed with exit code \d+\.")
-_FAULT = re.compile(r"^\s*(?:FAIL(?:ED)?\b|ERROR\b|[Ee]rror(?:\[\w+\])?:|thread '.*' panicked)")
+_LISTED = 1000
+_STORE = anyio.Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache", "github-actions")
 _VARYING = re.compile(r"[0-9a-f]*\d[0-9a-f]*(?:\.\d+)*")
-_SEGMENT = re.compile(r"[^-_.:/@]+|[-_.:/@]+")
-_DIGIT = re.compile(r"\d")
-_PADDED = re.compile(r"([(\[]) ")
-_ALPHANUMERIC = re.compile(r"[\W_]+")
-_NUMBERED = re.compile(r"(?P<number>\d+)_")
-_QUOTED = re.compile(r'[\s="]')
-_STATUS = re.compile(r"\(HTTP (?P<status>\d{3})\)")
-_URL = re.compile(r"https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/actions/runs/(?P<run>\d+)(?:/attempts/(?P<attempt>\d+))?(?:/.*)?")
-_REPO = re.compile(r"[\w.-]+/[\w.-]+")
-_CURRENT = "{owner}/{repo}"
-_STORE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "github-actions"
+_EVENT = re.compile(r"(?:(?P<partial>Cache hit for restore-key)|(?P<hit>Cache hit for)|(?P<miss>Cache not found for input keys)|(?P<saved>Cache saved with key)): ")
+_TABLES = frozendict({
+    "runs": """
+        SELECT unnest(run), logs, missing, orphans, coalesce(run.head_repository.full_name, '') || ':' || coalesce(run.head_branch, '') AS line, regexp_extract(run.path, '([^/@]+)(@.*)?$', 1) AS workflow
+        FROM records
+    """,
+    "traces": """
+        SELECT unnest(traces, max_depth := 2) FROM records
+    """,
+    "events": """
+        SELECT job, unnest(events, max_depth := 2) FROM traces
+    """,
+    "failures": """
+        SELECT job, unnest(failures, max_depth := 2) FROM traces
+    """,
+    "work": """
+        SELECT j.*, r.workflow, r.head_sha AS sha, r.line, epoch(j.completed_at - j.started_at) AS seconds, epoch(j.started_at - j.created_at) AS queue,
+               min(j.run_attempt) OVER (PARTITION BY j.run_id) AS opening, epoch(j.created_at - min(j.created_at) OVER (PARTITION BY j.run_id, j.run_attempt)) AS start,
+               j.conclusion = 'skipped' AS skipped, NOT skipped AND queue >= -5 AND j.completed_at IS NOT NULL AS ran, coalesce(list_contains(getvariable('failed'), j.conclusion), false) AS failed
+        FROM (SELECT unnest(jobs, max_depth := 2) FROM records) j JOIN runs r ON r.id = j.run_id
+    """,
+    "jobs": """
+        WITH spread AS (SELECT f.signature FROM failures f JOIN work w ON w.id = f.job GROUP BY ALL HAVING count(DISTINCT w.line) >= 2 AND count(DISTINCT w.sha) >= 2),
+             priced AS (
+               SELECT w.id, arg_min(CASE WHEN getvariable('private') THEN s.rate ELSE s.public END, s.rank) AS rate
+               FROM work w, unnest(w.labels) AS l(label) JOIN (VALUES
+                 (0, 'self-hosted', 0.0, 0.0), (1, 'ubuntu-slim', 0.002, 0.0), (2, 'ubuntu-.+-arm', 0.005, 0.0), (3, 'ubuntu-.+', 0.006, 0.0), (4, 'windows-.+', 0.010, 0.0),
+                 (5, 'macos-.+-xlarge', 0.102, 0.102), (6, 'macos-.+-large', 0.077, 0.077), (7, 'macos-.+', 0.062, 0.0)
+               ) s(rank, label, rate, public) ON regexp_full_match(l.label, s.label) GROUP BY w.id)
+        SELECT w.*, ceil(w.seconds / 60) AS minutes, ceil(w.seconds / 60) * p.rate::DOUBLE AS cost, t.image, t.version,
+               EXISTS (FROM events e WHERE e.job = w.id AND e.outcome = 'miss') AS cold,
+               w.failed AND EXISTS (FROM work l WHERE l.run_id = w.run_id AND l.name = w.name AND l.run_attempt > w.run_attempt AND l.conclusion = 'success') AS retried,
+               w.failed AND EXISTS (FROM failures f JOIN spread USING (signature) WHERE f.job = w.id) AS spread
+        FROM work w LEFT JOIN priced p USING (id) LEFT JOIN traces t ON t.job = w.id
+    """,
+    "spans": """
+        SELECT r.id, r.workflow, r.line, r.created_at, r.updated_at, r.conclusion, CASE WHEN any_value(j.opening) = 1 THEN epoch(min(j.created_at) - r.created_at) END AS pending,
+               epoch(max(j.completed_at) - min(j.created_at)) AS wall, bool_and(j.conclusion = 'success') AS clean, bool_or(j.failed) AS red, max(j.completed_at) AS ended,
+               arg_max(j.name, j.completed_at) AS last
+        FROM runs r JOIN jobs j ON j.run_id = r.id AND j.ran AND j.run_attempt = j.opening
+        GROUP BY r.id, r.workflow, r.line, r.created_at, r.updated_at, r.conclusion
+    """,
+})
+_SECTIONS = frozendict({
+    "window": """
+        SELECT strftime(min(created_at), '%Y-%m-%dT%H:%MZ') || '..' || strftime(max(created_at), '%Y-%m-%dT%H:%MZ') AS window,
+               count(*) FILTER (run_attempt = 1 AND conclusion = 'success') || '/' || count(*) FILTER (conclusion = 'success' OR list_contains(getvariable('failed'), conclusion)) AS first_attempt,
+               (SELECT sum(cost) FROM jobs WHERE ran) AS cost, (SELECT sum(minutes)::BIGINT FROM jobs WHERE ran) AS minutes, (SELECT sum(minutes)::BIGINT FROM jobs WHERE ran AND cost > 0) AS billed,
+               (SELECT list({conclusion: conclusion, n: n} ORDER BY n DESC) FROM (SELECT conclusion, count(*) AS n FROM runs GROUP BY ALL)) AS conclusion,
+               (SELECT list({gap: gap, n: n, cause: cause}) FROM (
+                  SELECT 'logs' AS gap, count(*) AS n, CASE logs WHEN 'unread' THEN '--logs' ELSE logs END AS cause FROM runs WHERE logs <> 'read' GROUP BY ALL
+                  UNION ALL FROM (VALUES
+                    ('runs', (SELECT count(*) FROM runs r WHERE NOT EXISTS (FROM work w WHERE w.run_id = r.id)), 'nojobs'), ('jobs', (SELECT sum(missing) FROM runs), 'nolog'),
+                    ('files', (SELECT sum(orphans) FROM runs), 'nojob'), ('cost', (SELECT count(*) FROM jobs WHERE ran AND cost IS NULL), 'unpriced')) WHERE col1 > 0)) AS gap
+        FROM runs
+    """,
+    "workflows": """
+        WITH RECURSIVE decided AS (
+               SELECT *, conclusion = 'success' AS green, lag(conclusion = 'success') OVER (PARTITION BY workflow, line ORDER BY created_at) AS before FROM spans WHERE red OR conclusion = 'success'),
+             heads AS (
+               SELECT h.workflow, epoch((SELECT min(g.updated_at) FROM decided g WHERE g.workflow = h.workflow AND g.line = h.line AND g.green AND (g.id = h.id OR g.created_at > h.created_at)) - h.ended) AS recovery
+               FROM decided h WHERE h.red AND coalesce(h.before, true)),
+             recoveries AS (SELECT workflow, quantile_cont(recovery, [0.5, 0.9]) AS to_green, count(*) AS red, count(*) FILTER (recovery IS NULL) AS open FROM heads GROUP BY ALL),
+             lasts AS (SELECT workflow, list({job: last, n: n} ORDER BY n DESC, last) AS last FROM (SELECT workflow, last, count(*) AS n FROM spans WHERE clean GROUP BY ALL) GROUP BY ALL),
+             links AS (SELECT j.run_id, j.id, j.name, j.created_at, j.completed_at FROM jobs j JOIN spans s ON s.id = j.run_id AND s.clean WHERE j.ran AND j.run_attempt = j.opening),
+             hop(run_id, id, name, created_at, depth) AS (
+               SELECT run_id, arg_max(id, completed_at), arg_max(name, completed_at), arg_max(created_at, completed_at), 0 FROM links GROUP BY run_id
+               UNION ALL
+               SELECT h.run_id, arg_max(l.id, l.completed_at), arg_max(l.name, l.completed_at), arg_max(l.created_at, l.completed_at), h.depth + 1
+               FROM hop h JOIN links l ON l.run_id = h.run_id AND l.created_at < h.created_at AND l.completed_at <= h.created_at + INTERVAL 3 SECONDS GROUP BY h.run_id, h.depth),
+             walked AS (SELECT run_id, string_agg(name, ' > ' ORDER BY depth DESC) AS jobs FROM hop GROUP BY ALL),
+             paths AS (
+               SELECT workflow, list({jobs: jobs, n: n} ORDER BY n DESC, jobs) AS path
+               FROM (SELECT s.workflow, w.jobs, count(*) AS n FROM walked w JOIN spans s ON s.id = w.run_id GROUP BY ALL) GROUP BY ALL)
+        SELECT workflow, count(*) AS n, quantile_cont(pending, [0.5, 0.9]) AS pending, count(*) FILTER (pending > 60) AS waited, quantile_cont(wall, [0.5, 0.9]) FILTER (clean) AS wall,
+               any_value(to_green) AS to_green, any_value(red_) AS red, any_value(open) AS open, any_value(last_) AS last, any_value(path) AS path
+        FROM spans LEFT JOIN (SELECT * RENAME (red AS red_) FROM recoveries) USING (workflow) LEFT JOIN (SELECT * RENAME (last AS last_) FROM lasts) USING (workflow) LEFT JOIN paths USING (workflow)
+        GROUP BY workflow ORDER BY n DESC, 1
+    """,
+    "failures": """
+        SELECT f.signature, count(*) AS n, count(DISTINCT j.run_id) AS runs, count(DISTINCT j.sha) AS commits, count(DISTINCT j.line) AS branches, count(*) FILTER (j.retried) AS reruns,
+               count(DISTINCT j.name) AS jobs, mode(j.name) AS job, min(j.run_id) AS first, max(j.run_id) AS last
+        FROM failures f JOIN jobs j ON j.id = f.job WHERE f.signature <> '' GROUP BY f.signature ORDER BY n DESC, 1
+    """,
+    "jobs": """
+        WITH timed AS (
+               SELECT workflow, name, min(number) AS number, step, quantile_cont(seconds, [0.5, 0.9]) AS duration
+               FROM (SELECT workflow, job AS name, number, regexp_replace(name, '[0-9a-f]{16,}', '*', 'g') AS step, epoch(completed_at - started_at) AS seconds
+                     FROM (SELECT workflow, name AS job, unnest(steps, max_depth := 2) FROM jobs WHERE ran AND conclusion = 'success') WHERE conclusion IS DISTINCT FROM 'skipped' AND started_at IS NOT NULL)
+               GROUP BY workflow, name, step),
+             tails AS (SELECT workflow, name, quantile_cont(seconds, 0.9) AS p90 FROM jobs WHERE ran AND conclusion = 'success' GROUP BY ALL),
+             steps AS (SELECT workflow, name, list({number: number, name: step, duration: duration} ORDER BY number) AS step FROM timed JOIN tails USING (workflow, name) WHERE duration[2] >= 0.1 * p90 GROUP BY ALL),
+             versions AS (
+               SELECT workflow, name, image, version, count(*) AS n, quantile_cont(seconds, [0.5, 0.9]) FILTER (conclusion = 'success') AS duration
+               FROM jobs WHERE ran AND version IS NOT NULL GROUP BY workflow, name, image, version QUALIFY count(*) OVER (PARTITION BY workflow, name) >= 2),
+             images AS (SELECT workflow, name, list({image: image, version: version, n: n, duration: duration} ORDER BY version) AS image FROM versions GROUP BY ALL)
+        SELECT name, CASE WHEN count(*) OVER () > count(*) OVER (PARTITION BY workflow) THEN workflow END AS workflow, string_agg(DISTINCT array_to_string(labels, ','), ';') FILTER (ran) AS runner,
+               count(*) FILTER (ran) AS n, quantile_cont(seconds, [0.5, 0.9]) FILTER (ran AND conclusion = 'success') AS duration,
+               to_seconds(max(seconds) FILTER (ran AND conclusion = 'success')) AS max, quantile_cont(queue, [0.5, 0.9]) FILTER (ran) AS queue,
+               quantile_cont(start, [0.5, 0.9]) FILTER (ran AND run_attempt = opening) AS start, count(*) FILTER (ran AND failed) AS failed, count(*) FILTER (ran AND conclusion = 'cancelled') AS cancelled,
+               count(*) FILTER (ran AND (retried OR spread)) AS flaky, count(*) FILTER (skipped AND run_attempt = opening) AS skipped, (sum(minutes) FILTER (ran))::BIGINT AS minutes, sum(cost) FILTER (ran) AS cost,
+               any_value(step) AS step, list_filter([{n: count(*) FILTER (ran AND cold), duration: quantile_cont(seconds, [0.5, 0.9]) FILTER (ran AND conclusion = 'success' AND cold),
+                                 warm: quantile_cont(seconds, [0.5, 0.9]) FILTER (ran AND conclusion = 'success' AND NOT cold)}], lambda row: row.n > 0) AS cold,
+               any_value(i.image) AS image
+        FROM jobs LEFT JOIN steps USING (workflow, name) LEFT JOIN images i USING (workflow, name)
+        GROUP BY workflow, name ORDER BY duration[2] DESC NULLS LAST, n DESC, 1
+    """,
+    "caches": """
+        WITH stored AS (SELECT shape, count(*) AS entries, sum(size_in_bytes) AS size, count(*) FILTER (ref <> getvariable('ref')) AS other FROM caches JOIN shapes USING (key) GROUP BY ALL),
+             read AS (SELECT shape, count(*) FILTER (outcome = 'hit') AS hit, count(*) FILTER (outcome = 'partial') AS partial, count(*) FILTER (outcome = 'miss') AS miss,
+                             count(*) FILTER (outcome = 'saved') AS saved FROM events JOIN shapes USING (key) GROUP BY ALL)
+        SELECT shape, entries, replace(format_bytes(size::BIGINT), ' ', '') AS size, other, hit, partial, miss, saved
+        FROM stored FULL JOIN read USING (shape) ORDER BY stored.size DESC NULLS LAST, coalesce(miss, 0) + coalesce(partial, 0) DESC, 1
+    """,
+})
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -142,14 +167,8 @@ class _Step(msgspec.Struct, frozen=True, gc=False):
     started_at: datetime | None = None
     completed_at: datetime | None = None
 
-    def holds(self, second: int | None, /) -> bool:
-        match second, self.started_at, self.completed_at or self.started_at:
-            case None, _, _:
-                return True
-            case int(), datetime() as start, datetime() as end:
-                return start.timestamp() - 1 <= second <= end.timestamp() + 1
-            case _:
-                return False
+    def holds(self, at: datetime | None, /) -> bool:
+        return at is None or (self.started_at is not None and self.started_at - timedelta(seconds=1) <= at < (self.completed_at or self.started_at) + timedelta(seconds=2))
 
 
 class _Job(msgspec.Struct, frozen=True, gc=False):
@@ -165,20 +184,8 @@ class _Job(msgspec.Struct, frozen=True, gc=False):
     steps: tuple[_Step, ...] = ()
 
     @property
-    def key(self) -> str:
-        return _ALPHANUMERIC.sub("", self.name)
-
-    @property
     def ran(self) -> tuple[_Step, ...]:
-        return tuple(step for step in self.steps if step.conclusion is not _Conclusion.SKIPPED and step.started_at is not None)
-
-    @property
-    def copied(self) -> bool:
-        return self.created_at.timestamp() - self.started_at.timestamp() > _COPIED
-
-    @property
-    def seconds(self) -> float:
-        return (self.completed_at or self.started_at).timestamp() - self.started_at.timestamp()
+        return tuple(step for step in self.steps if step.conclusion != "skipped" and step.started_at is not None)
 
 
 class _Owner(msgspec.Struct, frozen=True, gc=False):
@@ -211,22 +218,13 @@ class _Page(msgspec.Struct, frozen=True, gc=False):
 class _Repository(msgspec.Struct, frozen=True, gc=False):
     full_name: str
     default_branch: str
-    visibility: _Visibility
+    private: bool
 
 
 class _Cache(msgspec.Struct, frozen=True, gc=False):
     key: str
     ref: str
     size_in_bytes: int
-
-
-class _Usage(msgspec.Struct, frozen=True, gc=False):
-    active_caches_size_in_bytes: int
-    active_caches_count: int
-
-
-class _Limit(msgspec.Struct, frozen=True, gc=False):
-    max_cache_size_gb: int
 
 
 class _Annotation(msgspec.Struct, frozen=True, gc=False):
@@ -238,7 +236,7 @@ class _Annotation(msgspec.Struct, frozen=True, gc=False):
 
 class _Event(msgspec.Struct, frozen=True, gc=False):
     step: int
-    outcome: _Outcome
+    outcome: str
     key: str
 
 
@@ -247,6 +245,10 @@ class _Failure(msgspec.Struct, frozen=True, gc=False):
     signature: str
     lines: tuple[str, ...] = ()
     length: int = 0
+
+    @property
+    def block(self) -> tuple[str, ...]:
+        return tuple(_VARYING.sub("#", line) for line in self.lines)
 
 
 class _Trace(msgspec.Struct, frozen=True, gc=False):
@@ -257,202 +259,185 @@ class _Trace(msgspec.Struct, frozen=True, gc=False):
     version: str | None = None
 
 
-class _Archive(msgspec.Struct, frozen=True, gc=False):
-    traces: frozendict[int, _Trace]
-    missing: int
-    orphans: int
-
-
-class _Record(msgspec.Struct, frozen=True, gc=False):
-    run: _Run
-    jobs: tuple[_Job, ...]
-    logs: _Logs
+class _Logs(msgspec.Struct, frozen=True, gc=False):
+    logs: Literal["read", "expired", "refused", "unread"]
     traces: tuple[_Trace, ...] = ()
     missing: int = 0
     orphans: int = 0
 
 
-class _Fault(msgspec.Struct, frozen=True, gc=False):
-    call: str
-    reason: str
-    code: int
-    status: int | None = None
+class _Record(_Logs, frozen=True, gc=False, kw_only=True):
+    run: _Run
+    jobs: tuple[_Job, ...]
 
 
-class _Scope(msgspec.Struct, frozen=True, gc=False):
-    workflow: str | None
-    runs: int
-    logs: int
-    branch: str | None
-    event: str | None
+# --- [SERVICES] -------------------------------------------------------------------------
 
-    @property
-    def filters(self) -> tuple[tuple[str, str], ...]:
-        return tuple((name, value) for name, value in (("branch", self.branch), ("event", self.event)) if value is not None)
-
-
-class _History(msgspec.Struct, frozen=True, gc=False):
-    repo: Option[str] = NOTHING
-
-    @property
-    def subject(self) -> str:
-        return f"runs {self.repo.default_value(_CURRENT)}"
-
-
-class _Single(msgspec.Struct, frozen=True, gc=False):
-    repo: Option[str]
-    run: int
-    attempt: Option[int]
-
-    @property
-    def subject(self) -> str:
-        return f"run {self.run}"
-
-
-class _Window(msgspec.Struct, frozen=True, gc=False):
-    repository: _Repository
-    scope: _Scope
-    total: int
-    listed: int
-    refused: tuple[_Fault, ...]
-    caches: Result[tuple[_Cache, ...], _Fault]
-    usage: Result[_Usage, _Fault]
-    limit: Result[_Limit, _Fault]
-
+_LIMITER = anyio.CapacityLimiter(8)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [REPORT]
 
-def _duration(seconds: float | None, /) -> str | None:
-    match seconds:
-        case None:
-            return None
+
+def _text(value: object, /) -> str:
+    match value:
+        case None | 0 | "" | []:
+            return ""
+        case float():
+            return f"${value:.2f}"
+        case timedelta():
+            return f"{timedelta(seconds=round(value.total_seconds()))}"
+        case [float(p50), float(p90)]:
+            return f"{_text(timedelta(seconds=p50))}/{_text(timedelta(seconds=p90))}" if round(p90) else ""
+        case str() if re.search(r'[\s="]', value):
+            return msgspec.json.encode(value).decode()
         case _:
-            hours, rest = divmod(round(seconds), 3600)
-            return f"{hours}h{rest // 60:02d}m" if hours else f"{rest // 60}m{rest % 60:02d}s" if rest >= 60 else f"{rest}s"
+            return f"{value}"
 
 
-def _pair(values: Sequence[float] | None, /) -> str | None:
-    match values:
-        case [p50, p90] if round(p90):
-            return f"{_duration(p50)}/{_duration(p90)}"
-        case _:
-            return None
+def _lines(label: str, row: Mapping[str, object], indent: str = "", /) -> Iterator[str]:
+    children = {name: value for name, value in row.items() if isinstance(value, list) and not isinstance(next(iter(value), 0.0), float)}
+    (_, reference), *fields = ((name, _text(value)) for name, value in row.items() if name not in children)
+    yield indent + " ".join(part for part in (label, reference, *(f"{name}={text}" for name, text in fields if text)) if part)
+    for name, held in children.items():
+        for child in held:
+            yield from _lines(name, child, f"{indent}  ") if isinstance(child, dict) else (f"{indent}  {name}: {child}",)
 
 
-def _money(amount: float | None, /) -> str | None:
-    return None if amount is None else f"${amount:.2f}"
+def _section(label: str, rows: Sequence[Mapping[str, object]], /, **fields: object) -> Iterator[str]:
+    yield from _lines(f"{label}:", {"n": f"{len(rows)}", **fields, "cut": len(rows) - _SHOWN if len(rows) > _SHOWN else 0})
+    for row in rows[:_SHOWN]:
+        yield from _lines("", row, "  ")
 
 
-def _ref(text: str | None, /) -> str | None:
-    return None if text is None else msgspec.json.encode(text).decode() if not text or _QUOTED.search(text) else text
+# --- [LOGS]
 
 
-def _row(reference: str, /, **fields: object) -> str:
-    return " ".join((reference, *(f"{label}={value}" for label, value in fields.items() if value not in {None, "", 0})))
+def _stamped(text: str, /) -> Iterator[tuple[datetime | None, str]]:
+    for line in text.splitlines():
+        clean = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line)
+        stamp = re.match(r"(\d{4}-\d\d-\d\dT[\d:.]+Z) ?", clean)
+        yield (datetime.fromisoformat(stamp[1]), clean[stamp.end() :]) if stamp else (None, clean)
 
 
-def _cut(indent: str, noun: str, total: int, limit: int, /) -> Iterator[str]:
-    if total > limit:
-        yield f"{indent}cut: {_row(noun, n=total - limit, cause='rows')}"
-
-
-def _counts(pairs: Iterable[tuple[str, int]], /) -> str:
-    return " ".join(f"{name}={count}" for name, count in pairs)
-
-
-def _decoded[T](decode: Callable[[bytes], T], arguments: tuple[str, ...], raw: bytes, /) -> Result[T, _Fault]:
-    try:
-        return Ok(decode(raw))
-    except msgspec.DecodeError as error:
-        return Error(_Fault(call=" ".join(arguments), reason=f"{error}", code=os.EX_DATAERR))
-
-
-@cache
-def _second(stamp: str, /) -> int:
-    return int(datetime.fromisoformat(f"{stamp}+00:00").timestamp())
-
-
-def _stamped(text: str, /) -> tuple[tuple[int | None, str], ...]:
-    return tuple((_second(hit["at"]), clean[hit.end() :]) if (hit := _STAMP.match(clean := _ESCAPE.sub("", raw))) else (None, clean) for raw in text.splitlines())
-
-
-def _opened(ran: tuple[_Step, ...], last: _Step, second: int | None, name: str, /) -> _Step:
-    later = tuple(step for step in ran if step.number > last.number)
-    fitting = tuple(step for step in later if step.holds(second))
-    return next((step for step in fitting if step.name == name), next(iter(fitting), next(iter(later), last)))
-
-
-def _segmented(job: _Job, lines: Sequence[tuple[int | None, str]], /) -> frozendict[int, tuple[str, ...]]:
-    ran = job.ran
-    if not ran:
-        return frozendict()
-    texts: dict[int, list[str]] = {step.number: [] for step in ran}
-    opened = [ran[0]]
+def _segmented(job: _Job, text: str, /) -> dict[int, list[str]]:
+    texts: dict[int, list[str]] = {step.number: [] for step in job.ran}
+    opened = [job.ran[0]]
     depth = 0
-    for second, text in lines:
-        depth += text.startswith("##[start-action") - text.startswith("##[end-action")
-        if depth == 0 and (text.startswith("##[group]Run ") or text == "Post job cleanup."):
-            opened.append(_opened(ran, opened[-1], second, text.removeprefix("##[group]")))
-        texts[next((step for step in reversed(opened) if step.holds(second)), opened[-1]).number].append(text)
-    return frozendict({number: tuple(lines) for number, lines in texts.items()})
+    for at, line in _stamped(text):
+        depth += line.startswith("##[start-action") - line.startswith("##[end-action")
+        if depth == 0 and (line.startswith("##[group]Run ") or line == "Post job cleanup."):
+            later = tuple(step for step in job.ran if step.number > opened[-1].number)
+            fitting = tuple(step for step in later if step.holds(at))
+            opened.append(next((step for step in fitting if step.name == line.removeprefix("##[group]")), next(iter((*fitting, *later, opened[-1])))))
+        texts[next((step for step in reversed(opened) if step.holds(at)), opened[-1]).number].append(line)
+    return texts
 
 
-def _failure(number: int, lines: tuple[str, ...], /) -> _Failure:
-    opening = next((index + 1 for index, line in enumerate(lines) if line == "##[endgroup]"), 0) if lines[:1] and lines[0].startswith("##[group]Run ") else 0
-    last = max((index for index, line in enumerate(lines) if line.startswith("##[error]")), default=len(lines) - 1)
-    head = lines[opening : last + 1]
-    errors = tuple(line.removeprefix("##[error]") for line in head if line.startswith("##[error]"))
-    cause = (
-        option
-        .of_optional(next((error for error in errors if not _EXITED.fullmatch(error)), None))
-        .or_else_with(lambda: option.of_optional(next((line for line in head if _FAULT.match(line)), None)))
-        .or_else_with(lambda: option.of_optional(next((line for line in reversed(head) if line.strip() and not line.startswith("##[")), None)))
-        .default_value(next(iter(errors), ""))
-    )
-    return _Failure(step=number, signature=_PADDED.sub(r"\1", " ".join(_VARYING.sub("#", cause).split()))[:_WIDTH], lines=head[-_LOGGED:], length=len(head))
+def _keyed(name: str, /) -> str:
+    return re.sub(r"[\W_]+", "", name)
 
 
-def _trace(job: _Job, texts: frozendict[int, tuple[str, ...]], /) -> _Trace:
-    setup = texts.get(next((step.number for step in job.ran), 0), ())
-    group = takewhile(lambda line: line != "##[endgroup]", islice(dropwhile(lambda line: line != "##[group]Runner Image", setup), 1, None))
-    facts = {name: value for name, _, value in (line.partition(": ") for line in group)}
-    return _Trace(
-        job=job.id,
-        events=tuple(_Event(step=number, outcome=_OUTCOMES[hit["outcome"]], key=hit["key"]) for number, lines in texts.items() for line in lines if (hit := _EVENT.match(line))),
-        failures=tuple(_failure(step.number, texts.get(step.number, ())) for step in job.ran if step.conclusion in _FAILED),
-        image=facts.get("Image"),
-        version=facts.get("Version"),
-    )
-
-
-def _archive(raw: bytes, jobs: Iterable[_Job], /) -> _Archive:
-    named = {job.key: job for job in jobs if job.ran and not job.copied}
+def _logs(raw: bytes, jobs: Iterable[_Job], /) -> _Logs:
+    named = {_keyed(job.name): job for job in jobs if job.ran and job.created_at - job.started_at <= timedelta(seconds=5)}
+    whole: dict[str, str] = {}
+    steps: defaultdict[str, dict[int, str]] = defaultdict(dict)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-        parts = tuple((member, *member.partition("/")) for member in archive.namelist())
-        tops = {_ALPHANUMERIC.sub("", folder.partition("_")[2].removesuffix(".txt")): member for member, folder, slash, _ in parts if not slash}
-        numbered = sorted((_ALPHANUMERIC.sub("", folder), int(hit["number"]), member) for member, folder, slash, file in parts if slash and (hit := _NUMBERED.match(file)))
-        steps = {key: {number: member for _, number, member in group} for key, group in groupby(numbered, key=lambda entry: entry[0])}
-        read: Callable[[str], str] = lambda member: archive.read(member).decode("utf-8", "replace")
-        texts = {
-            key: frozendict({number: tuple(text for _, text in _stamped(read(member))) for number, member in steps[key].items()}) if key in steps else _segmented(named[key], _stamped(read(tops[key])))
-            for key in named.keys() & (tops.keys() | steps.keys())
+        for member in archive.namelist():
+            text = archive.read(member).decode("utf-8", "replace")
+            folder, slash, file = member.partition("/")
+            if not slash:
+                whole[_keyed(folder.partition("_")[2].removesuffix(".txt"))] = text
+            elif hit := re.match(r"\d+(?=_)", file):
+                steps[_keyed(folder)][int(hit[0])] = text
+    found = whole.keys() | steps.keys()
+    traces: list[_Trace] = []
+    for key, job in ((key, job) for key, job in named.items() if key in found):
+        texts = {number: [line for _, line in _stamped(text)] for number, text in steps[key].items()} if key in steps else _segmented(job, whole[key])
+        facts = {
+            name: value
+            for line in takewhile(lambda line: line != "##[endgroup]", dropwhile(lambda line: line != "##[group]Runner Image", texts.get(job.ran[0].number, ())))
+            for name, _, value in (line.partition(": "),)
         }
-    return _Archive(
-        traces=frozendict({named[key].id: _trace(named[key], text) for key, text in texts.items()}), missing=len(named) - len(texts), orphans=len((tops.keys() | steps.keys()) - named.keys())
-    )
+        failures: list[_Failure] = []
+        for number, lines in ((step.number, texts.get(step.number, [])) for step in job.ran if step.conclusion in _FAILED):
+            opening = lines.index("##[endgroup]") + 1 if lines[:1] and lines[0].startswith("##[group]Run ") and "##[endgroup]" in lines else 0
+            last = max((index for index, line in enumerate(lines) if line.startswith("##[error]")), default=len(lines) - 1)
+            head = lines[opening : last + 1]
+            errors = [line.removeprefix("##[error]") for line in head if line.startswith("##[error]")]
+            causes = (
+                *(line for line in errors if not re.fullmatch(r"Process completed with exit code \d+\.", line)),
+                *(line for line in head if re.match(r"\s*(?:FAIL(?:ED)?\b|ERROR\b|[Ee]rror(?:\[\w+\])?:|thread '.*' panicked)", line)),
+                *(line for line in reversed(head) if line.strip() and not line.startswith("##[")),
+                *errors,
+                "",
+            )
+            signature = re.sub(r"([(\[]) ", r"\1", " ".join(_VARYING.sub("#", causes[0]).split()))[:120]
+            failures.append(_Failure(step=number, signature=signature, lines=tuple(head[-60:]), length=len(head)))
+        events = (_Event(step=number, outcome=hit.lastgroup or "", key=re.split(r"[,\s]", line[hit.end() :])[0]) for number, lines in texts.items() for line in lines if (hit := _EVENT.match(line)))
+        traces.append(_Trace(job=job.id, events=tuple(events), failures=tuple(failures), image=facts.get("Image"), version=facts.get("Version")))
+    return _Logs(logs="read", traces=tuple(traces), missing=len(named.keys() - found), orphans=len(found - named.keys()))
 
 
-def _fold(split: frozendict[str, tuple[str, ...]], shapes: frozendict[str, tuple[str, ...]], position: int, /) -> frozendict[str, tuple[str, ...]]:
-    values = {prefix: frozenset(part for key in group for part in split[key][position : position + 1]) for prefix, group in groupby(sorted(split, key=shapes.__getitem__), key=shapes.__getitem__)}
-    return frozendict({key: (*shapes[key], *("*" if len(values[shapes[key]]) > 1 and _DIGIT.search(part) else part for part in parts[position : position + 1])) for key, parts in split.items()})
+# --- [GITHUB]
 
 
-def _shapes(keys: Iterable[str], /) -> frozendict[str, str]:
-    split = frozendict({key: tuple(_SEGMENT.findall(key)) for key in keys})
-    seed: frozendict[str, tuple[str, ...]] = frozendict(dict.fromkeys(split, ()))
-    folded = reduce(partial(_fold, split), range(max(map(len, split.values()), default=0)), seed)
-    return frozendict({key: "".join(shape) for key, shape in folded.items()})
+def _status(error: subprocess.CalledProcessError, /) -> int:
+    hit = re.search(rb"\(HTTP (\d{3})\)", error.stderr)
+    return int(hit[1]) if hit else 0
+
+
+async def _gh(*arguments: str, retries: int = 2) -> bytes:
+    try:
+        async with _LIMITER:
+            return (await anyio.run_process(("gh", "api", *arguments))).stdout
+    except subprocess.CalledProcessError as error:
+        if not retries or _status(error) < HTTPStatus.INTERNAL_SERVER_ERROR:
+            raise
+    await anyio.sleep(3 - retries)
+    return await _gh(*arguments, retries=retries - 1)
+
+
+async def _tried[T](call: Awaitable[T], /) -> T | subprocess.CalledProcessError:
+    try:
+        return await call
+    except subprocess.CalledProcessError as error:
+        return error
+
+
+async def _paged[T](decode: Callable[[bytes], list[T]], path: str, items: str, /) -> tuple[T, ...]:
+    return tuple(decode(await _gh("-X", "GET", "--paginate", "--jq", f".{items}[]", path, "-F", "per_page=100")))
+
+
+async def _archived(run: _Run, jobs: Iterable[_Job], attempt: int, /) -> _Logs:
+    match await _tried(_gh(f"repos/{run.repository.full_name}/actions/runs/{run.id}/attempts/{attempt}/logs")):
+        case subprocess.CalledProcessError() as error:
+            return _Logs(logs="expired" if _status(error) in {HTTPStatus.NOT_FOUND, HTTPStatus.GONE} else "refused")
+        case raw:
+            return _logs(raw, jobs)
+
+
+async def _record(entry: tuple[_Run, bool], /) -> str:
+    run, wanted = entry
+    path = _STORE / run.repository.full_name / f"{run.id}.json"
+    try:
+        kept = msgspec.json.decode(await path.read_bytes(), type=_Record)
+    except FileNotFoundError, msgspec.DecodeError:
+        kept = None
+    same = kept is not None and kept.run.run_attempt == run.run_attempt
+    if kept is not None and same and (not wanted or kept.logs in {"read", "expired"}):
+        return f"{path}"
+    jobs = kept.jobs if kept is not None and same else await _paged(msgspec.json.Decoder(_Job).decode_lines, f"repos/{run.repository.full_name}/actions/runs/{run.id}/jobs?filter=all", "jobs")
+    opening = min((job.run_attempt for job in jobs), default=0)
+    logs = await _archived(run, (job for job in jobs if job.run_attempt == opening), opening) if wanted and jobs else _Logs(logs="unread" if jobs else "read")
+    traces = tuple(msgspec.structs.replace(trace, failures=tuple(_Failure(step=failure.step, signature=failure.signature) for failure in trace.failures)) for trace in logs.traces)
+    await path.parent.mkdir(parents=True, exist_ok=True)
+    await path.write_bytes(msgspec.json.encode(_Record(run=run, jobs=jobs, logs=logs.logs, traces=traces, missing=logs.missing, orphans=logs.orphans)))
+    return f"{path}"
+
+
+# --- [HISTORY]
 
 
 def _column(info: msgspec.inspect.Type, /) -> str:
@@ -461,8 +446,6 @@ def _column(info: msgspec.inspect.Type, /) -> str:
             return "BIGINT"
         case msgspec.inspect.DateTimeType():
             return "TIMESTAMPTZ"
-        case msgspec.inspect.StrType() | msgspec.inspect.EnumType():
-            return "VARCHAR"
         case msgspec.inspect.VarTupleType(item_type=item):
             return f"{_column(item)}[]"
         case msgspec.inspect.StructType(fields=fields):
@@ -470,505 +453,197 @@ def _column(info: msgspec.inspect.Type, /) -> str:
         case msgspec.inspect.UnionType(types=types):
             return _column(next(kind for kind in types if not isinstance(kind, msgspec.inspect.NoneType)))
         case _:
-            raise TypeError(info)
+            return "VARCHAR"
 
 
-def _loaded(files: Sequence[Path], window: _Window, /) -> duckdb.DuckDBPyConnection:
+async def _history(repo: str, workflow: str, count: int, logs: int, filters: Mapping[str, str], /) -> Iterator[str]:
+    repository = msgspec.json.decode(await _gh(f"repos/{repo}"), type=_Repository)
+    base = f"repos/{repository.full_name}/actions"
+
+    async def page(number: int, /) -> _Page:
+        path = f"{base}/workflows/{quote(workflow, safe='')}/runs" if workflow else f"{base}/runs"
+        fields = (part for name, value in filters.items() for part in ("-f", f"{name}={value}"))
+        return msgspec.json.decode(await _gh("-X", "GET", path, "-f", "status=completed", "-F", "per_page=100", "-F", f"page={number}", *fields), type=_Page)
+
+    async def listed() -> tuple[tuple[_Run, ...], int]:
+        first = await page(1)
+        later = await anyio.amap(lambda number: _tried(page(number)), range(2, math.ceil(min(count, first.total_count, _LISTED) / 100) + 1))
+        for refusal in (held for held in later if isinstance(held, subprocess.CalledProcessError)):
+            raise refusal
+        return tuple(run for held in (first, *later) if isinstance(held, _Page) for run in held.workflow_runs)[:count], first.total_count
+
+    found, caches, usage, limit = await anyio.gather(
+        _tried(listed()),
+        _tried(_paged(msgspec.json.Decoder(_Cache).decode_lines, f"{base}/caches", "actions_caches")),
+        _tried(_gh(f"{base}/cache/usage", "--jq", ".active_caches_size_in_bytes")),
+        _tried(_gh(f"{base}/cache/storage-limit", "--jq", ".max_cache_size_gb")),
+    )
+    if isinstance(found, subprocess.CalledProcessError):
+        raise found
+    runs, total = found
+    stored = await anyio.amap(lambda entry: _tried(_record(entry)), ((run, index < logs) for index, run in enumerate(runs)))
+    held = sorted([int(path.stem) async for path in (_STORE / repository.full_name).glob("*.json")])
+    await anyio.amap(lambda run: (_STORE / repository.full_name / f"{run}.json").unlink(), held[:-_LISTED])
+    refused = Counter(("runs", _status(outcome)) for outcome in stored if isinstance(outcome, subprocess.CalledProcessError))
+    refused.update((noun, _status(outcome)) for noun, outcome in (("caches", caches), ("usage", usage), ("limit", limit)) if isinstance(outcome, subprocess.CalledProcessError))
+    head = {
+        "repo": repository.full_name,
+        "workflow": workflow,
+        **filters,
+        "n": len(runs),
+        "total": f"{total}{'+' * (total >= _LISTED)}" if total > len(runs) else "",
+        "gap": [{"gap": noun, "n": n, "cause": "refused", "status": status} for (noun, status), n in refused.items()],
+    }
+    files = [outcome for outcome in stored if isinstance(outcome, str)]
+    if not files:
+        return _lines("runs", head)
+    entries = () if isinstance(caches, subprocess.CalledProcessError) else caches
     database = duckdb.connect(config={"TimeZone": "UTC"})
-    record = msgspec.inspect.type_info(_Record)
-    columns = {field.encode_name: _column(field.type) for field in record.fields} if isinstance(record, msgspec.inspect.StructType) else {}
-    database.execute("CREATE TABLE records AS SELECT * FROM read_json($files, columns = $columns)", {"files": list(map(str, files)), "columns": columns})
-    database.execute("CREATE TABLE skus (rank INTEGER, pattern VARCHAR, rate DOUBLE, public DOUBLE)")
-    database.executemany("INSERT INTO skus VALUES (?, ?, ?, ?)", [(rank, sku.pattern, sku.rate, sku.public) for rank, sku in enumerate(_Sku)])
-    database.execute("CREATE TABLE caches (key VARCHAR, ref VARCHAR, size BIGINT)")
-    database.executemany("INSERT INTO caches VALUES (?, ?, ?)", [msgspec.structs.astuple(entry) for entry in window.caches.default_value(())])
-    database.execute("""
-        CREATE TABLE runs AS
-        SELECT unnest(run), logs, missing, orphans, coalesce(run.head_repository.full_name, '') || ':' || coalesce(run.head_branch, '') AS line,
-               regexp_extract(run.path, '([^/@]+)(@.*)?$', 1) AS workflow
-        FROM records
-    """)
-    database.execute(
-        """
-        CREATE TABLE work AS
-        SELECT j.*, r.workflow, r.head_sha AS sha, r.line, r.created_at AS listed,
-               epoch(j.completed_at) - epoch(j.started_at) AS seconds, epoch(j.started_at) - epoch(j.created_at) AS queue,
-               min(j.run_attempt) OVER (PARTITION BY j.run_id) AS opening,
-               epoch(j.created_at) - epoch(min(j.created_at) OVER (PARTITION BY j.run_id, j.run_attempt)) AS start,
-               j.conclusion = 'skipped' AS skipped, epoch(j.created_at) - epoch(j.started_at) > $copied AS copied,
-               coalesce(list_contains($failed, j.conclusion), false) AS failed
-        FROM (SELECT unnest(jobs, max_depth := 2) FROM records) j JOIN runs r ON r.id = j.run_id
-        """,
-        {"copied": _COPIED, "failed": sorted(_FAILED)},
+    for name, value in (("failed", sorted(_FAILED)), ("private", repository.private), ("ref", f"refs/heads/{repository.default_branch}")):
+        database.execute(f"SET VARIABLE {name} = $1", [value])
+    columns = {field.name: _column(msgspec.inspect.type_info(field.type)) for field in msgspec.structs.fields(_Record)}
+    database.execute("CREATE TABLE records AS SELECT * FROM read_json($files, columns = $columns)", {"files": files, "columns": columns})
+    for name, query in _TABLES.items():
+        database.sql(query).create(name)
+    database.execute(f"CREATE TABLE caches AS SELECT unnest($1::{_column(msgspec.inspect.type_info(tuple[_Cache, ...]))}, max_depth := 2)", [msgspec.to_builtins(entries)])
+    split = {key: re.findall(r"[^-_.:/@]+|[-_.:/@]+", key) for (key,) in database.execute("SELECT key FROM caches UNION SELECT key FROM events").fetchall()}
+    shapes = dict.fromkeys(split, "")
+    for position in range(max(map(len, split.values()), default=0)):
+        values: defaultdict[str, set[str]] = defaultdict(set)
+        for key, parts in split.items():
+            values[shapes[key]].update(parts[position : position + 1])
+        shapes = {key: shape + "".join("*" if len(values[shape]) > 1 and re.search(r"\d", part) else part for part in split[key][position : position + 1]) for key, shape in shapes.items()}
+    database.execute("CREATE TABLE shapes AS SELECT unnest($1::VARCHAR[]) AS key, unnest($2::VARCHAR[]) AS shape", [list(shapes), list(shapes.values())])
+    size, cap = ("" if isinstance(value, subprocess.CalledProcessError) else value.decode().strip() for value in (usage, limit))
+    (_, [window]), *sections, (label, stores) = (
+        (label, [dict(zip(found.columns, row, strict=True)) for row in found.fetchall()]) for label, query in _SECTIONS.items() for found in (database.sql(query),)
     )
-    database.execute("CREATE TABLE traces AS SELECT unnest(traces, max_depth := 2) FROM records")
-    database.execute("CREATE TABLE events AS SELECT t.job, unnest(t.events, max_depth := 2) FROM traces t")
-    database.execute("CREATE TABLE failures AS SELECT t.job, unnest(t.failures, max_depth := 2) FROM traces t")
-    database.execute(
-        """
-        CREATE TABLE priced AS
-        SELECT w.id, arg_min(CASE WHEN $public THEN s.public ELSE s.rate END, s.rank) AS rate
-        FROM work w, unnest(w.labels) AS l(label) JOIN skus s ON regexp_full_match(l.label, s.pattern) GROUP BY w.id
-        """,
-        {"public": window.repository.visibility is _Visibility.PUBLIC},
-    )
-    database.execute("""
-        CREATE TABLE classified AS
-        WITH spread AS (SELECT f.signature FROM failures f JOIN work w ON w.id = f.job GROUP BY f.signature HAVING count(DISTINCT w.line) >= 2 AND count(DISTINCT w.sha) >= 2)
-        SELECT w.*, NOT w.skipped AND NOT w.copied AND w.completed_at IS NOT NULL AS ran, p.rate, t.image, t.version,
-               EXISTS (SELECT 1 FROM events e WHERE e.job = w.id AND e.outcome = 'miss') AS cold,
-               w.failed AND EXISTS (SELECT 1 FROM work l WHERE l.run_id = w.run_id AND l.name = w.name AND l.run_attempt > w.run_attempt AND l.conclusion = 'success') AS retried,
-               w.failed AND EXISTS (SELECT 1 FROM failures f JOIN spread USING (signature) WHERE f.job = w.id) AS spread
-        FROM work w LEFT JOIN priced p USING (id) LEFT JOIN traces t ON t.job = w.id
-    """)
-    database.execute("""
-        CREATE TABLE spans AS
-        SELECT r.id, r.workflow, r.line, r.created_at, r.updated_at, r.conclusion,
-               CASE WHEN any_value(o.opening) = 1 THEN epoch(min(o.created_at)) - epoch(r.created_at) END AS pending,
-               epoch(max(o.completed_at)) - epoch(min(o.created_at)) AS wall, bool_and(o.conclusion = 'success') AS clean,
-               bool_or(o.failed) AS red, max(o.completed_at) AS ended, arg_max(o.name, o.completed_at) AS last
-        FROM runs r JOIN classified o ON o.run_id = r.id AND o.ran AND o.run_attempt = o.opening
-        GROUP BY r.id, r.workflow, r.line, r.created_at, r.updated_at, r.conclusion
-    """)
-    keys = database.execute("SELECT key FROM caches UNION SELECT key FROM events").fetchall()
-    database.execute("CREATE TABLE shapes (key VARCHAR, shape VARCHAR)")
-    database.executemany("INSERT INTO shapes VALUES (?, ?)", list(_shapes(key for (key,) in keys).items()))
-    return database
-
-
-def _refusals(window: _Window, /) -> Iterator[str]:
-    statuses = sorted((fault.status or 0 for fault in window.refused), reverse=True)
-    yield from (f"  gap: {_row('runs', n=len(tuple(group)), cause='refused', status=status)}" for status, group in groupby(statuses))
-    for noun, outcome in (("caches", window.caches), ("usage", window.usage), ("limit", window.limit)):
-        yield from (f"  gap: {_row(noun, cause='refused', status=fault.status)}" for fault in outcome.swap().to_option().to_list())
-
-
-def _gaps(database: duckdb.DuckDBPyConnection, /) -> Iterator[str]:
-    for state, count in database.execute("SELECT logs, count(*) FROM runs WHERE logs <> 'read' GROUP BY logs ORDER BY 2 DESC").fetchall():
-        yield f"  {_Logs(state).line}: {_row('logs', n=count, cause=_Logs(state).cause)}"
-    for empty, missing, orphans, unpriced in database.execute("""
-        SELECT (SELECT count(*) FROM runs r WHERE NOT EXISTS (SELECT 1 FROM work w WHERE w.run_id = r.id)), (SELECT sum(missing) FROM runs), (SELECT sum(orphans) FROM runs),
-               (SELECT count(*) FROM classified WHERE ran AND rate IS NULL)
-    """).fetchall():
-        yield from (
-            f"  gap: {_row(noun, n=count, cause=cause)}"
-            for noun, count, cause in (("runs", empty, "nojobs"), ("jobs", missing, "nolog"), ("files", orphans, "nojob"), ("cost", unpriced, "unpriced"))
-            if count
-        )
-
-
-def _workflows(database: duckdb.DuckDBPyConnection, /) -> Iterator[str]:
-    rows = database.execute(
-        """
-        WITH decided AS (
-               SELECT *, conclusion = 'success' AS green, lag(conclusion = 'success') OVER (PARTITION BY workflow, line ORDER BY created_at) AS before
-               FROM spans WHERE red OR conclusion = 'success'),
-             heads AS (
-               SELECT h.workflow, epoch((SELECT min(g.updated_at) FROM decided g WHERE g.workflow = h.workflow AND g.line = h.line AND g.green AND (g.id = h.id OR g.created_at > h.created_at)))
-                      - epoch(h.ended) AS recovery
-               FROM decided h WHERE h.red AND coalesce(h.before, true)),
-             recoveries AS (SELECT workflow, quantile_cont(recovery, [0.5, 0.9]) AS green, count(*) AS red, count(*) FILTER (recovery IS NULL) AS open FROM heads GROUP BY workflow)
-        SELECT s.workflow, count(*), quantile_cont(s.pending, [0.5, 0.9]), count(*) FILTER (s.pending > $waited), quantile_cont(s.wall, [0.5, 0.9]) FILTER (s.clean),
-               any_value(v.green), any_value(v.red), any_value(v.open)
-        FROM spans s LEFT JOIN recoveries v USING (workflow) GROUP BY s.workflow ORDER BY 2 DESC, 1
-        """,
-        {"waited": _WAITED},
-    ).fetchall()
-    ends = database.execute("SELECT workflow, last, count(*) FROM spans WHERE clean GROUP BY ALL ORDER BY 1, 3 DESC, 2").fetchall()
-    paths = database.execute(
-        """
-        WITH RECURSIVE chain AS (SELECT o.* FROM classified o JOIN spans s ON s.id = o.run_id AND s.clean WHERE o.ran AND o.run_attempt = o.opening),
-             hop(run_id, id, name, created_at, depth) AS (
-               SELECT run_id, arg_max(id, completed_at), arg_max(name, completed_at), arg_max(created_at, completed_at), 0 FROM chain GROUP BY run_id
-               UNION ALL
-               SELECT h.run_id, arg_max(c.id, c.completed_at), arg_max(c.name, c.completed_at), arg_max(c.created_at, c.completed_at), h.depth + 1
-               FROM hop h JOIN chain c ON c.run_id = h.run_id AND c.created_at < h.created_at AND c.completed_at <= h.created_at + to_seconds($hop)
-               GROUP BY h.run_id, h.depth),
-             walked AS (SELECT run_id, string_agg(name, ' > ' ORDER BY depth DESC) AS jobs FROM hop GROUP BY run_id)
-        SELECT s.workflow, w.jobs, count(*) FROM walked w JOIN spans s ON s.id = w.run_id GROUP BY ALL ORDER BY 1, 3 DESC, 2
-        """,
-        {"hop": _HOP},
-    ).fetchall()
-    lasts = {workflow: tuple(group) for workflow, group in groupby(ends, key=lambda row: row[0])}
-    chains = {workflow: tuple(group) for workflow, group in groupby(paths, key=lambda row: row[0])}
-    yield f"workflows: {len(rows)}"
-    for workflow, count, pending, waited, wall, green, red, opened in rows:
-        yield f"  {_row(_ref(workflow) or '', n=f'{count}', pending=_pair(pending), waited=waited, wall=_pair(wall), to_green=_pair(green), red=red, open=opened)}"
-        yield from (f"    {_row(f'last {_ref(job)}', n=f'{runs}')}" for _, job, runs in lasts.get(workflow, ())[:_MODES])
-        yield from _cut("    ", "last", len(lasts.get(workflow, ())), _MODES)
-        yield from (f"    {_row('path', n=f'{runs}', jobs=_ref(jobs))}" for _, jobs, runs in chains.get(workflow, ())[:_MODES])
-        yield from _cut("    ", "path", len(chains.get(workflow, ())), _MODES)
-
-
-def _failures(database: duckdb.DuckDBPyConnection, /) -> Iterator[str]:
-    rows = database.execute("""
-        SELECT f.signature, count(*), count(DISTINCT w.run_id), count(DISTINCT w.sha), count(DISTINCT w.line), count(*) FILTER (w.retried), count(DISTINCT w.name), mode(w.name),
-               min(w.run_id), max(w.run_id)
-        FROM failures f JOIN classified w ON w.id = f.job WHERE f.signature <> '' GROUP BY f.signature ORDER BY 2 DESC, 1
-    """).fetchall()
-    yield f"failures: {len(rows)}"
-    yield from _cut("  ", "failures", len(rows), _SHOWN)
-    yield from (
-        f"  {_row(_ref(signature) or '', n=f'{count}', runs=runs, commits=commits, branches=branches, reruns=reruns, jobs=jobs, job=_ref(job), first=first, last=last)}"
-        for signature, count, runs, commits, branches, reruns, jobs, job, first, last in rows[:_SHOWN]
+    return chain(
+        _lines("runs", head),
+        _lines("window:", window),
+        *starmap(_section, sections),
+        _section(label, stores, entries=len(entries), size=size and f"{int(size) / 2**30:.1f}GiB", limit=cap and f"{cap}GB"),
     )
 
 
-def _jobs(database: duckdb.DuckDBPyConnection, /) -> Iterator[str]:
-    rows = database.execute("""
-        SELECT workflow, name, string_agg(DISTINCT array_to_string(labels, ','), ';') FILTER (ran), count(*) FILTER (ran),
-               quantile_cont(seconds, [0.5, 0.9]) FILTER (ran AND conclusion = 'success'), max(seconds) FILTER (ran AND conclusion = 'success'),
-               quantile_cont(queue, [0.5, 0.9]) FILTER (ran), quantile_cont(start, [0.5, 0.9]) FILTER (ran AND run_attempt = opening),
-               count(*) FILTER (ran AND failed), count(*) FILTER (ran AND conclusion = 'cancelled'), count(*) FILTER (ran AND (retried OR spread)),
-               count(*) FILTER (skipped AND run_attempt = opening), sum(ceil(seconds / 60)) FILTER (ran), sum(ceil(seconds / 60) * rate) FILTER (ran),
-               count(*) FILTER (ran AND cold), quantile_cont(seconds, [0.5, 0.9]) FILTER (ran AND conclusion = 'success' AND cold),
-               quantile_cont(seconds, [0.5, 0.9]) FILTER (ran AND conclusion = 'success' AND NOT cold)
-        FROM classified GROUP BY workflow, name ORDER BY quantile_cont(seconds, 0.9) FILTER (ran AND conclusion = 'success') DESC NULLS LAST, 4 DESC, 2
-    """).fetchall()
-    steps = database.execute(
-        """
-        WITH s AS (SELECT workflow, name AS job, unnest(steps, max_depth := 2) FROM classified WHERE ran AND conclusion = 'success'),
-             t AS (SELECT workflow, job, regexp_replace(name, '[0-9a-f]{16,}', '*', 'g') AS step, min(number) AS number,
-                          quantile_cont(epoch(completed_at) - epoch(started_at), [0.5, 0.9]) AS duration
-                   FROM s WHERE conclusion IS DISTINCT FROM 'skipped' AND started_at IS NOT NULL GROUP BY ALL),
-             j AS (SELECT workflow, name AS job, quantile_cont(seconds, 0.9) AS p90 FROM classified WHERE ran AND conclusion = 'success' GROUP BY ALL)
-        SELECT t.workflow, t.job, t.number, t.step, t.duration FROM t JOIN j USING (workflow, job) WHERE t.duration[2] >= $share * j.p90 ORDER BY 1, 2, 3
-        """,
-        {"share": _SHARE},
-    ).fetchall()
-    images = database.execute("""
-        SELECT workflow, name, image, version, count(*), quantile_cont(seconds, [0.5, 0.9]) FILTER (conclusion = 'success')
-        FROM classified WHERE ran AND version IS NOT NULL GROUP BY workflow, name, image, version QUALIFY count(*) OVER (PARTITION BY workflow, name) >= 2 ORDER BY 1, 2, 4
-    """).fetchall()
-    shown = {key: tuple(group) for key, group in groupby(steps, key=lambda row: (row[0], row[1]))}
-    split = {key: tuple(group) for key, group in groupby(images, key=lambda row: (row[0], row[1]))}
-    several = len({workflow for workflow, *_ in rows}) > 1
-    yield f"jobs: {len(rows)}"
-    yield from _cut("  ", "jobs", len(rows), _SHOWN)
-    for workflow, name, runner, count, duration, longest, queue, start, failed, cancelled, flaky, skipped, minutes, cost, cold, colder, warmer in rows[:_SHOWN]:
-        yield "  " + _row(
-            _ref(name) or "",
-            workflow=_ref(workflow) if several else None,
-            runner=_ref(runner),
-            n=f"{count}",
-            duration=_pair(duration),
-            max=_duration(longest),
-            queue=_pair(queue),
-            start=_pair(start),
-            failed=failed,
-            cancelled=cancelled,
-            flaky=flaky,
-            skipped=skipped,
-            minutes=int(minutes or 0),
-            cost=_money(cost),
-        )
-        yield from (f"    {_row(f'step {number}', name=_ref(step), duration=_pair(spread))}" for _, _, number, step, spread in shown.get((workflow, name), ()))
-        if cold:
-            yield f"    {_row('cold', n=f'{cold}', duration=_pair(colder), warm=_pair(warmer))}"
-        yield from (f"    {_row(f'image {_ref(image)}', version=_ref(version), n=f'{runs}', duration=_pair(spread))}" for _, _, image, version, runs, spread in split.get((workflow, name), ()))
+# --- [DIAGNOSIS]
 
 
-def _caches(window: _Window, database: duckdb.DuckDBPyConnection, /) -> Iterator[str]:
-    rows = database.execute(
-        """
-        WITH c AS (SELECT s.shape, count(*) AS entries, sum(c.size)::BIGINT AS size, count(*) FILTER (c.ref <> $ref) AS other FROM caches c JOIN shapes s USING (key) GROUP BY s.shape),
-             e AS (SELECT s.shape, count(*) FILTER (e.outcome = 'hit') AS hit, count(*) FILTER (e.outcome = 'partial') AS partial, count(*) FILTER (e.outcome = 'miss') AS miss,
-                          count(*) FILTER (e.outcome = 'saved') AS saved FROM events e JOIN shapes s USING (key) GROUP BY s.shape)
-        SELECT shape, c.entries, replace(format_bytes(c.size), ' ', ''), c.other, e.hit, e.partial, e.miss, e.saved, c.shape IS NOT NULL
-        FROM c FULL JOIN e USING (shape) ORDER BY c.size DESC NULLS LAST, coalesce(e.miss, 0) + coalesce(e.partial, 0) DESC, 1
-        """,
-        {"ref": f"refs/heads/{window.repository.default_branch}"},
-    ).fetchall()
-    usage = window.usage.to_option()
-    size = usage.map(lambda value: database.execute("SELECT replace(format_bytes($size), ' ', '')", {"size": value.active_caches_size_in_bytes}).fetchall()[0][0])
-    yield "caches: " + _row(
-        f"{sum(live for *_, live in rows)}",
-        entries=usage.map(lambda value: value.active_caches_count).to_optional(),
-        size=size.to_optional(),
-        limit=window.limit.to_option().map(lambda value: f"{value.max_cache_size_gb}GB").to_optional(),
-    )
-    yield from _cut("  ", "caches", len(rows), _SHOWN)
-    yield from (
-        f"  {_row(_ref(shape) or '', entries=entries, size=size, other=other, hit=hit, partial=partial, miss=miss, saved=saved)}"
-        for shape, entries, size, other, hit, partial, miss, saved, _ in rows[:_SHOWN]
-    )
-
-
-def _head(window: _Window, /) -> Iterator[str]:
-    scope, plus = window.scope, "+" if window.total >= _CAP else ""
-    filters = tuple(f"{name}={_ref(value)}" for name, value in (("workflow", scope.workflow), *scope.filters) if value is not None)
-    yield f"runs {window.repository.full_name}"
-    if filters:
-        yield f"  scope: {' '.join(filters)}"
-    yield f"  runs: {window.listed} of {window.total}{plus}" if window.listed < window.total else f"  runs: {window.listed}"
-    if window.listed < window.total:
-        yield f"  cut: {_row('runs', n=f'{window.total - window.listed}{plus}', cause='--runs')}"
-
-
-def _history(window: _Window, database: duckdb.DuckDBPyConnection, /) -> Iterator[str]:
-    ((oldest, newest, green, decided, minutes, billed, cost),) = database.execute(
-        """
-        SELECT strftime(min(created_at), '%Y-%m-%dT%H:%MZ'), strftime(max(created_at), '%Y-%m-%dT%H:%MZ'), count(*) FILTER (run_attempt = 1 AND conclusion = 'success'),
-               count(*) FILTER (conclusion = 'success' OR list_contains($failed, conclusion)),
-               (SELECT sum(ceil(seconds / 60)) FROM classified WHERE ran), (SELECT sum(ceil(seconds / 60)) FILTER (rate > 0) FROM classified WHERE ran),
-               (SELECT sum(ceil(seconds / 60) * rate) FROM classified WHERE ran)
-        FROM runs
-        """,
-        {"failed": sorted(_FAILED)},
-    ).fetchall()
-    conclusions = database.execute("SELECT coalesce(conclusion, 'none'), count(*) FROM runs GROUP BY 1 ORDER BY 2 DESC, 1").fetchall()
-    yield from _head(window)
-    yield f"  window: {oldest}..{newest}"
-    yield f"  conclusions: {_counts(conclusions)}"
-    if decided:
-        yield f"  first attempt: {green} of {decided}"
-    yield f"  cost: {_row(_money(cost or 0.0) or '', minutes=int(minutes or 0), billed=int(billed or 0))}"
-    yield from _refusals(window)
-    yield from _gaps(database)
-    yield from _workflows(database)
-    yield from _failures(database)
-    yield from _jobs(database)
-    yield from _caches(window, database)
-
-
-def _diagnosis(run: _Run, jobs: tuple[_Job, ...], logs: Result[_Archive, _Fault], notes: frozendict[int, Result[tuple[_Annotation, ...], _Fault]], /) -> Iterator[str]:
-    ran = tuple(job for job in jobs if job.conclusion is not _Conclusion.SKIPPED)
-    first = min((job.created_at for job in ran), default=run.run_started_at)
-    last = max((job.completed_at or job.started_at for job in ran), default=first)
-    archive = logs.default_value(_Archive(traces=frozendict(), missing=0, orphans=0))
-    traces = {job.id: archive.traces.get(job.id, _Trace(job=job.id)) for job in jobs}
+async def _diagnosis(repo: str, run_id: str, attempt: str | None, /) -> Iterator[str]:
+    base = f"repos/{repo}/actions/runs/{run_id}"
+    run = msgspec.json.decode(await _gh(f"{base}/attempts/{attempt}" if attempt is not None else base), type=_Run)
+    jobs = await _paged(msgspec.json.Decoder(_Job).decode_lines, f"{base}/attempts/{run.run_attempt}/jobs", "jobs")
     failed = tuple(job for job in jobs if job.conclusion in _FAILED)
-    keyed = tuple((job, failure, tuple(_VARYING.sub("#", line) for line in failure.lines)) for job in failed for failure in traces[job.id].failures)
-    owners = {block: job for job, _, block in reversed(keyed)}
-    shards = Counter(block for _, _, block in keyed)
-    blocks = {(job.id, failure.step): block for job, failure, block in keyed}
-    names = {(job.id, step.number): step.name for job in jobs for step in job.steps}
-    yield f"run {run.id} {_ref(run.name)} {run.conclusion or 'none'}"
-    yield f"  url: {run.html_url}"
-    yield f"  commit: {_row(run.head_sha[:9], title=_ref(run.display_title))}"
-    yield f"  event: {_row(run.event, branch=_ref(run.head_branch))}"
-    if run.run_attempt > 1:
-        yield f"  attempt: {run.run_attempt}"
-    yield f"  pending: {_duration(first.timestamp() - run.run_started_at.timestamp())}"
-    yield f"  wall: {_duration(last.timestamp() - first.timestamp())}"
-    yield from (f"  gap: {_row('logs', cause='expired' if fault.status in _EXPIRED else 'refused', status=fault.status)}" for fault in logs.swap().to_option().to_list())
-    yield from (f"  gap: {_row(noun, n=count, cause=cause)}" for noun, count, cause in (("jobs", archive.missing, "nolog"), ("files", archive.orphans, "nojob")) if count)
-    yield f"jobs: {_row(f'{len(jobs)}', **{name: len(tuple(group)) for name, group in groupby(sorted(f'{job.conclusion or "none"}' for job in jobs))})}"
-    yield f"failed: {_row(f'{len(failed)}', steps=sum(step.conclusion in _FAILED for job in failed for step in job.steps))}"
+    logs, notes = await anyio.gather(_archived(run, jobs, run.run_attempt), anyio.amap(lambda job: _tried(_gh(f"repos/{run.repository.full_name}/check-runs/{job.id}/annotations")), failed))
+    traces = {trace.job: trace for trace in logs.traces}
+    repeats: defaultdict[tuple[str, ...], list[_Job]] = defaultdict(list)
     for job in failed:
-        trace, held = traces[job.id], notes.get(job.id, Ok(()))
-        timing = {"queue": _duration(job.started_at.timestamp() - job.created_at.timestamp()), "duration": _duration(job.seconds)}
-        yield f"  {_row(_ref(job.name) or '', result=job.conclusion, runner=_ref(','.join(job.labels)), image=_ref(trace.image), version=_ref(trace.version), **timing)}"
-        yield from (f"    gap: {_row('annotations', cause='refused', status=fault.status)}" for fault in held.swap().to_option().to_list())
-        yield from (
-            f"    {_row(f'annotation {_ref(f"{note.path}:{note.start_line}")}', level=note.annotation_level, message=_ref(next(iter(note.message.splitlines()), '')))}"
-            for note in held.default_value(())
-        )
+        for failure in traces.get(job.id, _Trace(job=job.id)).failures:
+            if failure.lines:
+                repeats[failure.block].append(job)
+    rows: list[dict[str, object]] = []
+    for job, held in zip(failed, notes, strict=True):
+        trace = traces.get(job.id, _Trace(job=job.id))
         captured = {failure.step: failure for failure in trace.failures}
+        steps: list[dict[str, object]] = []
         for step in (step for step in job.steps if step.conclusion in _FAILED):
-            block = option.of_optional(blocks.get((job.id, step.number)))
-            owner = block.map(owners.__getitem__).filter(lambda found: found.id != job.id)
-            count = block.map(shards.__getitem__).filter(lambda total: total > 1).to_optional()
-            signature = option.of_optional(captured.get(step.number)).map(lambda found: found.signature).filter(bool).map(_ref).to_optional()
-            yield f"    {_row(f'step {step.number}', name=_ref(step.name), result=step.conclusion, signature=signature, jobs=count, same=owner.map(lambda found: _ref(found.name)).to_optional())}"
-            if owner.is_none() and (failure := captured.get(step.number)) is not None:
-                yield from _cut("      ", "lines", failure.length, _LOGGED)
-                yield from (f"      log: {line}" for line in failure.lines if line.strip())
-    events = tuple((job, event) for job in jobs for event in traces[job.id].events)
-    yield f"caches: {len(events)}"
-    yield from (f"  {_row(_ref(job.name) or '', step=event.step, name=_ref(names.get((job.id, event.step))), outcome=event.outcome, key=event.key)}" for job, event in events)
-
-
-def _parsed(_: object, tokens: Sequence[Token], /) -> _History | _Single:
-    text = tokens[0].value
-    match text:
-        case str() if text.isdigit():
-            return _Single(repo=NOTHING, run=int(text), attempt=NOTHING)
-        case str() if hit := _URL.fullmatch(text):
-            return _Single(repo=Some(hit["repo"]), run=int(hit["run"]), attempt=option.of_optional(hit["attempt"]).map(int))
-        case str() if _REPO.fullmatch(text):
-            return _History(repo=Some(text))
-        case _:
-            raise ValueError(f"target={_ref(text)} accepts=owner/repo,run-id,run-url")
-
-
-async def _gh(limiter: anyio.CapacityLimiter, arguments: tuple[str, ...], /, *, retries: int = _RETRIES) -> Result[bytes, _Fault]:
-    try:
-        async with limiter:
-            done = await anyio.run_process(("gh", "api", *arguments), check=False)
-    except OSError as error:
-        return Error(_Fault(call=" ".join(arguments), reason=f"{error}", code=os.EX_UNAVAILABLE))
-    stderr = done.stderr.decode("utf-8", "replace")
-    status = option.of_optional(_STATUS.search(stderr)).map(lambda hit: int(hit["status"])).to_optional()
-    reason = next(iter(stderr.strip().splitlines()[-1:]), "")
-    if done.returncode and retries and (status or 0) >= HTTPStatus.INTERNAL_SERVER_ERROR:
-        await anyio.sleep(_RETRIES - retries + 1)
-        return await _gh(limiter, arguments, retries=retries - 1)
-    return Ok(done.stdout) if done.returncode == 0 else Error(_Fault(call=" ".join(arguments), reason=reason, code=done.returncode, status=status))
-
-
-async def _api[T](limiter: anyio.CapacityLimiter, decode: Callable[[bytes], T], arguments: tuple[str, ...], /) -> Result[T, _Fault]:
-    return (await _gh(limiter, arguments)).bind(lambda raw: _decoded(decode, arguments, raw))
-
-
-async def _attempts(limiter: anyio.CapacityLimiter, repo: str, run: int, attempts: Iterable[int], /) -> Result[tuple[_Job, ...], _Fault]:
-    decode = msgspec.json.Decoder(_Job).decode_lines
-    pages = await anyio.amap(
-        lambda attempt: _api(limiter, decode, ("-X", "GET", "--paginate", "--jq", ".jobs[]", f"repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs", "-F", f"per_page={_PAGE}")), attempts
+            failure = captured.get(step.number, _Failure(step=step.number, signature=""))
+            same = repeats.get(failure.block, [job])
+            own = same[0] is job
+            steps.append({
+                "number": step.number,
+                "name": step.name,
+                "result": step.conclusion,
+                "signature": failure.signature,
+                "jobs": len(same) if len(same) > 1 else 0,
+                "same": "" if own else same[0].name,
+                "cut": failure.length - len(failure.lines) if own else 0,
+                "log": [line for line in failure.lines if own and line.strip()],
+            })
+        rows.append({
+            "name": job.name,
+            "result": job.conclusion,
+            "runner": ",".join(job.labels),
+            "image": trace.image,
+            "version": trace.version,
+            "queue": job.started_at - job.created_at,
+            "duration": (job.completed_at or job.started_at) - job.started_at,
+            "step": steps,
+            "annotation": [{"gap": "refused", "status": _status(held)}]
+            if isinstance(held, subprocess.CalledProcessError)
+            else [
+                {"place": f"{note.path}:{note.start_line}", "level": note.annotation_level, "message": note.message.partition("\n")[0]}
+                for note in msgspec.json.decode(held, type=tuple[_Annotation, ...])
+            ],
+        })
+    ran = tuple(job for job in jobs if job.conclusion != "skipped")
+    first = min((job.created_at for job in ran), default=run.run_started_at)
+    head = {
+        "id": run.id,
+        "name": run.name,
+        "result": run.conclusion,
+        "attempt": run.run_attempt if run.run_attempt > 1 else 0,
+        "event": run.event,
+        "branch": run.head_branch,
+        "commit": run.head_sha[:9],
+        "title": run.display_title,
+        "url": run.html_url,
+        "pending": first - run.run_started_at,
+        "wall": max((job.completed_at or job.started_at for job in ran), default=first) - first,
+        "gap": [{"gap": gap, "n": n, "cause": cause} for gap, n, cause in (("logs", 1, logs.logs), ("jobs", logs.missing, "nolog"), ("files", logs.orphans, "nojob")) if n and cause != "read"],
+    }
+    return chain(
+        _lines("run", head),
+        _lines("jobs:", {"n": f"{len(jobs)}", **Counter(f"{job.conclusion}" for job in jobs)}),
+        _section("failed", rows),
+        _section(
+            "caches",
+            [
+                {"job": job.name, "step": event.step, "name": next(step.name for step in job.steps if step.number == event.step), "outcome": event.outcome, "key": event.key}
+                for job in jobs
+                if job.id in traces
+                for event in traces[job.id].events
+            ],
+        ),
     )
-    seed: Result[tuple[_Job, ...], _Fault] = Ok(())
-    return reduce(lambda held, page: held.bind(lambda jobs: page.map(lambda more: (*jobs, *more))), pages, seed)
-
-
-async def _stored(path: anyio.Path, /) -> Option[_Record]:
-    try:
-        raw = await path.read_bytes()
-    except FileNotFoundError:
-        return NOTHING
-    return catch(msgspec.json.Decoder(_Record).decode, exception=msgspec.DecodeError)(raw).to_option()
-
-
-async def _record(limiter: anyio.CapacityLimiter, repo: str, entry: tuple[_Run, bool], /) -> Result[Path, _Fault]:
-    run, wanted = entry
-    path = anyio.Path(_STORE / repo / f"{run.id}.json")
-    kept = (await _stored(path)).filter(lambda record: record.run.run_attempt == run.run_attempt)
-    if kept.filter(lambda record: record.logs.settled or not wanted).is_some():
-        return Ok(Path(path))
-    match kept:
-        case Some(record):
-            listed: Result[tuple[_Job, ...], _Fault] = Ok(record.jobs)
-        case Nothing():
-            listed = await _attempts(limiter, repo, run.id, range(1, run.run_attempt + 1))
-    match listed:
-        case Ok(jobs) if wanted and jobs:
-            opening = min(job.run_attempt for job in jobs)
-            logs = await _gh(limiter, (f"repos/{repo}/actions/runs/{run.id}/attempts/{opening}/logs",))
-            chosen = tuple(job for job in jobs if job.run_attempt == opening)
-            archive = logs.map(lambda raw: _archive(raw, chosen))
-            state = archive.map(lambda _: _Logs.READ).default_with(lambda fault: _Logs.EXPIRED if fault.status in _EXPIRED else _Logs.REFUSED)
-            held = archive.default_value(_Archive(traces=frozendict(), missing=0, orphans=0))
-            traces = tuple(msgspec.structs.replace(trace, failures=tuple(msgspec.structs.replace(failure, lines=(), length=0) for failure in trace.failures)) for trace in held.traces.values())
-            record = _Record(run=run, jobs=jobs, logs=state, traces=traces, missing=held.missing, orphans=held.orphans)
-        case Ok(jobs):
-            record = _Record(run=run, jobs=jobs, logs=_Logs.UNREAD if jobs else _Logs.READ)
-        case Error() as refused:
-            return refused
-    await path.parent.mkdir(parents=True, exist_ok=True)
-    await path.write_bytes(msgspec.json.encode(record))
-    return Ok(Path(path))
-
-
-async def _listed(limiter: anyio.CapacityLimiter, repo: str, scope: _Scope, /) -> Result[tuple[tuple[_Run, ...], int], _Fault]:
-    path = f"repos/{repo}/actions/workflows/{quote(scope.workflow, safe='')}/runs" if scope.workflow is not None else f"repos/{repo}/actions/runs"
-    fields = ("-X", "GET", path, "-f", "status=completed", "-F", f"per_page={_PAGE}", *(part for name, value in scope.filters for part in ("-f", f"{name}={value}")))
-    decode = msgspec.json.Decoder(_Page).decode
-    match await _api(limiter, decode, (*fields, "-F", "page=1")):
-        case Ok(first):
-            later = range(2, math.ceil(min(scope.runs, first.total_count, _CAP) / _PAGE) + 1)
-            pages = await anyio.amap(lambda page: _api(limiter, decode, (*fields, "-F", f"page={page}")), later)
-            seed: Result[tuple[_Run, ...], _Fault] = Ok(first.workflow_runs)
-            runs = reduce(lambda held, page: held.bind(lambda runs: page.map(lambda more: (*runs, *more.workflow_runs))), pages, seed)
-            return runs.map(lambda runs: (runs[: scope.runs], first.total_count))
-        case Error() as refused:
-            return refused
-
-
-async def _pruned(folder: anyio.Path, /) -> None:
-    held = sorted([int(path.stem) async for path in folder.glob("*.json") if path.stem.isdigit()], reverse=True)
-    await anyio.amap(lambda run: (folder / f"{run}.json").unlink(missing_ok=True), held[_CAP:])
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-async def _analyze(limiter: anyio.CapacityLimiter, target: _History, scope: _Scope, /) -> Result[tuple[str, ...], _Fault]:
-    match await _api(limiter, msgspec.json.Decoder(_Repository).decode, (f"repos/{target.repo.default_value(_CURRENT)}",)):
-        case Ok(repository):
-            repo = repository.full_name
-        case Error() as refused:
-            return refused
-    listed, caches, usage, limit = await anyio.gather(
-        _listed(limiter, repo, scope),
-        _api(
-            limiter,
-            lambda raw: tuple(msgspec.json.Decoder(_Cache).decode_lines(raw)),
-            ("-X", "GET", "--paginate", "--jq", ".actions_caches[]", f"repos/{repo}/actions/caches", "-F", f"per_page={_PAGE}"),
-        ),
-        _api(limiter, msgspec.json.Decoder(_Usage).decode, (f"repos/{repo}/actions/cache/usage",)),
-        _api(limiter, msgspec.json.Decoder(_Limit).decode, (f"repos/{repo}/actions/cache/storage-limit",)),
-    )
-    match listed:
-        case Ok((runs, total)):
-            pass
-        case Error() as refused:
-            return refused
-    stored = await anyio.amap(partial(_record, limiter, repo), ((run, index < scope.logs) for index, run in enumerate(runs)))
-    await _pruned(anyio.Path(_STORE / repo))
-    files = tuple(path for outcome in stored for path in outcome.to_option().to_list())
-    refused = tuple(fault for outcome in stored for fault in outcome.swap().to_option().to_list())
-    window = _Window(repository=repository, scope=scope, total=total, listed=len(runs), refused=refused, caches=caches, usage=usage, limit=limit)
-    return Ok(tuple(_history(window, _loaded(files, window)) if files else (*_head(window), *_refusals(window))))
-
-
-async def _diagnose(limiter: anyio.CapacityLimiter, target: _Single, /) -> Result[tuple[str, ...], _Fault]:
-    base = f"repos/{target.repo.default_value(_CURRENT)}/actions/runs/{target.run}"
-    match await _api(limiter, msgspec.json.Decoder(_Run).decode, (target.attempt.map(lambda attempt: f"{base}/attempts/{attempt}").default_value(base),)):
-        case Ok(run):
-            repo = run.repository.full_name
-        case Error() as refused:
-            return refused
-    listed, logs = await anyio.gather(_attempts(limiter, repo, run.id, (run.run_attempt,)), _gh(limiter, (f"repos/{repo}/actions/runs/{run.id}/attempts/{run.run_attempt}/logs",)))
-    match listed:
-        case Ok(jobs):
-            failed = tuple(job for job in jobs if job.conclusion in _FAILED)
-        case Error() as refused:
-            return refused
-    notes = await anyio.amap(lambda job: _api(limiter, msgspec.json.Decoder(tuple[_Annotation, ...]).decode, (f"repos/{repo}/check-runs/{job.id}/annotations",)), failed)
-    return Ok(tuple(_diagnosis(run, jobs, logs.map(lambda raw: _archive(raw, jobs)), frozendict(zip((job.id for job in failed), notes, strict=True)))))
-
-
-_HERE = _History()
-app = App(help=__doc__, result_action="sys_exit", default_parameter=Parameter(negative=()))
-
-
-@app.default
 async def runs(
-    target: Annotated[_History | _Single, Parameter(converter=_parsed, n_tokens=1, accepts_keys=False, show_default=False)] = _HERE,
+    target: str = "{owner}/{repo}",
     /,
     *,
-    workflow: str | None = None,
-    count: Annotated[int, Parameter(name="--runs", validator=validators.Number(gte=1, lte=_CAP))] = 100,
-    logs: Annotated[int, Parameter(validator=validators.Number(gte=0, lte=_CAP))] = 50,
-    branch: str | None = None,
-    event: str | None = None,
+    workflow: str = "",
+    count: Annotated[int, Parameter(name="--runs", validator=validators.Number(gte=1, lte=_LISTED))] = 100,
+    logs: Annotated[int, Parameter(validator=validators.Number(gte=0, lte=_LISTED))] = 50,
+    branch: str = "",
+    event: str = "",
 ) -> int:
-    """Report run history of a repository, or the failures of one run.
+    """Report a repository's run history, or one run's failures.
 
     Args:
-        target: Repository as owner/name, run id, or run URL (an attempt URL selects that attempt), the gh repository of the working folder when absent.
-        workflow: Workflow file name or id the history reads, every workflow when absent.
-        count: Newest completed runs the history reads jobs and steps of, GitHub listing at most 1000.
-        logs: Newest runs among them the history reads log archives of, for cache outcomes, failure signatures, and image versions.
-        branch: Branch the history reads, every branch when absent.
-        event: Triggering event the history reads, every event when absent.
+        target: Repository as owner/name, run id, run URL, or attempt URL, else the working folder's repository.
+        workflow: Workflow file name or id.
+        count: Newest completed runs.
+        logs: Newest runs among them with log archives read.
+        branch: Branch of the runs.
+        event: Triggering event of the runs.
 
     Returns:
-        Exit status, the status of a refused gh call.
+        Exit status of a refused gh call, else 0.
     """
-    limiter = anyio.CapacityLimiter(_CALLS)
-    match target:
-        case _History():
-            outcome = await _analyze(limiter, target, _Scope(workflow=workflow, runs=count, logs=min(logs, count), branch=branch, event=event))
-        case _Single():
-            outcome = await _diagnose(limiter, target)
-    match outcome:
-        case Ok(lines):
-            sys.stdout.writelines(f"{line}\n" for line in lines)
-            return 0
-        case Error(fault):
-            sys.stdout.write(f"{target.subject}\n  failed: {_row(_ref(fault.call) or '', status=fault.status, reason=_ref(fault.reason))}\n")
-            return fault.code
+    filters = {name: value for name, value in (("branch", branch), ("event", event)) if value}
+    single = re.fullmatch(r"(?:https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/actions/runs/)?(?P<run>\d+)(?:/attempts/(?P<attempt>\d+))?(?:/.*)?", target)
+    try:
+        lines = await (_diagnosis(single["repo"] or "{owner}/{repo}", single["run"], single["attempt"]) if single else _history(target, workflow, count, logs, filters))
+    except subprocess.CalledProcessError as error:
+        sys.stdout.writelines(f"{line}\n" for line in _lines("failed", {"call": " ".join(error.cmd), "status": _status(error), "reason": error.stderr.decode().strip()}))
+        return error.returncode
+    sys.stdout.writelines(f"{line}\n" for line in lines)
+    return 0
 
 
 if __name__ == "__main__":
-    app()
+    cyclopts.run(runs)

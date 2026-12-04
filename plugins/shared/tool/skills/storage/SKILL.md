@@ -17,7 +17,7 @@ Targets naming a cloud drive send your next call to Read `references/cloud.md`, 
 - [02]-[MACHINES](references/machines.md): VPS machines with their runners and cache store, and Docker engines with the Mac's Colima VMs
 
 [SCRIPTS]:
-- [01]-[USAGE](scripts/usage.py): Walks a local target once, reporting bytes, clones, duplicates, and litter by [01] or cloning duplicates by [03]
+- [01]-[USAGE](scripts/usage.py): Walks a local target once, reporting bytes, clones, duplicates, and litter by [01], `--clone` cloning duplicates by [03]
 
 Volume reads run as Claude Code loads this skill, and a Read of this file sends each line as its own parallel call first. Purgeable bytes are important-usage capacity minus available capacity, snapshots keep the blocks of deleted files until thinned and the processes `lsof +L1` names until each quits, and `df` available blocks are the baseline of every clean, as `du` counts each clone and misses what a clone keeps:
 
@@ -57,7 +57,7 @@ findings:
 uv run --locked --script scripts/usage.py <target> [floor] > <scratchpad>/usage-<session>-<target>.txt
 ```
 
-- Floor (`4K`, `1`) sets the smallest file the `files` and `duplicates` rows and `clone` take, 1 MiB when absent
+- Floor (`4KiB`, `1`) sets the smallest file the `files` and `duplicates` rows and `--clone` take, 1 MiB when absent, and an absent field is zero
 - `allocated` counts every clone in full and each hard link once at its first path, the figure `du` gives
 - `physical` counts each clone stream once, and a clone written after cloning takes a stream of its own, counting the blocks it still shares again
 - `physical` equal to `allocated` means each shared stream holds one walked file, `private` below both counting blocks shared with clones outside the target
@@ -66,7 +66,7 @@ uv run --locked --script scripts/usage.py <target> [floor] > <scratchpad>/usage-
 - `logical` above `allocated` marks a sparse, compressed, or dataless file, `flags` names which, and the walk never downloads a dataless one
 - Folders rank by bytes past their largest subfolder and files by `allocated`, 40 rows each, and a rerun on a listed folder reaches below the cut in place of `du`
 - Duplicates compare files by size, then hash, across clone streams, copies sharing a `stream` number being clones
-- Refused `EACCES` paths take the `sudo -H` rerun the line names, `EPERM` ones sit under SIP, or under TCC that Full Disk Access lifts
+- Refused `EACCES` paths take the `rerun` call of their line, `EPERM` ones sit under SIP, or under TCC that Full Disk Access lifts
 
 ## [02]-[LITTER]
 
@@ -95,5 +95,5 @@ Cases:
 - Simulators -> `xcrun simctl delete unavailable`, `xcrun simctl runtime delete --dry-run` with `--unusable`, then `--outdated` for runtimes a newer one replaces
 - Snapshots -> `tmutil thinlocalsnapshots /System/Volumes/Data <bytes> 4` for Time Machine, OS update snapshots stay
 - Copies a tool writes again on its next run (a package clone per project) -> a `findings` row with the line causing each copy, never a clean
-- Duplicates both paths need (files a `.indd`, `.ai`, or `.blend` links by path, project references) -> `usage.py clone <target> [floor]`, deletion taking a ruling
+- Duplicates both paths need (files a `.indd`, `.ai`, or `.blend` links by path, project references) -> `usage.py <target> [floor] --clone`, deletion taking a ruling
 - Other duplicates, empty files and folders, broken links -> deletion outside `.git`, app libraries and containers, and tool state

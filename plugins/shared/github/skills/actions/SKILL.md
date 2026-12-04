@@ -133,10 +133,10 @@ Linters read workflow files alone and run before every push, the first one insta
 ## [04]-[RUNS]
 
 `scripts/runs.py` writes only its store, `~/.cache/github-actions/<owner>/<repo>/<run>.json` per completed run, the newest 1000 per repository, so a rerun reads new runs alone:
-- Target: `owner/repo`, or none for the working folder's repository, reports history, and a run id or URL reports that run, exiting 2 on any other form
-- History reads jobs and steps of every attempt for `--runs` runs, and log archives for the newest `--logs` runs, a `cut: logs` line counting the rest
+- Target: `owner/repo`, or none for the working folder's repository, reports history, and a run id or URL reports that run
+- History reads jobs and steps of every attempt for `--runs` runs, and log archives for the newest `--logs` runs
 - Durations and `max` cover successful jobs alone, cost every attempt at each label's SKU rate, standard runners free on public repositories
 - Signatures normalize a failed step's error line, and jobs count as flaky on a later passing attempt or a signature across 2 branches and 2 commits
 - Cache outcomes come from `actions/cache` log lines, so stores logging other lines report none
-- `gap:` lines count logs expired or refused, runs with no jobs, jobs with no log, and labels with no price, each with its cause
-- Listing totals past GitHub's 1000-result cap print as `<n>+`, a floor
+- `gap` rows count logs expired, refused, or past `--logs`, runs with no jobs, jobs with no log, and labels with no price, each with its cause
+- Totals past GitHub's 1000-result cap print as `<n>+`, a floor

@@ -105,7 +105,7 @@ Concurrency groups order runs, and the key decides which runs collide:
 Queue rules:
 - `queue: single` (default) keeps one pending run and cancels it when another arrives, losing a pending release
 - `queue: max` keeps up to 100 pending runs in order of their wait start and refuses `cancel-in-progress: true`
-- Group names compare case-insensitively, and `pending:` of `scripts/runs.py` measures each group's wait
+- Group names compare case-insensitively, and `pending=` of `scripts/runs.py` measures each group's wait
 
 ## [07]-[STEPS]
 

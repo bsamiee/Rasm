@@ -8,7 +8,7 @@ Steps here join `SKILL.md` [STEPS] for grading workflows, reading `scripts/runs.
 
 | [INDEX] | [FIELD]         | [MEANS]                                                          | [DECIDES]                               |
 | :-----: | :-------------- | :--------------------------------------------------------------- | :-------------------------------------- |
-|  [01]   | `first attempt` | Runs passing on attempt 1, out of runs ending success or failure | Failure load a person feels             |
+|  [01]   | `first_attempt` | Runs passing on attempt 1, out of runs ending success or failure | Failure load a person feels             |
 |  [02]   | `pending`       | Attempt start to its first job, the concurrency wait             | Group key and queue setting             |
 |  [03]   | `wall`          | First job created to last job completed, clean runs              | Critical path length                    |
 |  [04]   | `to_green`      | Red streak start to the next green run on that branch            | Wait a contributor pays for a failure   |
@@ -82,7 +82,7 @@ Performance dimensions each report a delta against a baseline window, a weak one
 | [INDEX] | [DIMENSION] | [DELTA]                                                            | [EVIDENCE]                              |
 | :-----: | :---------- | :----------------------------------------------------------------- | :-------------------------------------- |
 |  [01]   | Speed       | `wall` and `last` job p50 and p90, queue p90 per runner label      | Runs over successful first attempts     |
-|  [02]   | Reliability | First-attempt rate, failure signatures, time to green              | `first attempt`, `failures`, `to green` |
+|  [02]   | Reliability | First-attempt rate, failure signatures, time to green              | `first_attempt`, `failures`, `to_green` |
 |  [03]   | Cost        | Billed cost per run at equal coverage, cache bytes against the cap | `cost`, cache rows                      |
 |  [04]   | Structure   | Dead paths, facts declared twice, jobs skipped in every run        | Linter `unused-*` rules, `skipped`      |
 
