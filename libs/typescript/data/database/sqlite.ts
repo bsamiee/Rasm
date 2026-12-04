@@ -3,13 +3,15 @@ import { type SqlClient, SqlSchema, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
 import type { Column } from '#/column';
 import { Engine } from '#/engine';
-import { catalogDdl, constant, diff, literal, mergeTreeRefusals, replacement, Stamp, unsupported } from '#/reconcile';
+import { ReconcileError } from '#/error';
+import { Reconciliation } from '#/reconciliation';
 import { Table } from '#/table';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const types = { text: 'TEXT', uuid: 'TEXT', json: 'TEXT', instant: 'TEXT', integer: 'INTEGER', decimal: 'TEXT', real: 'REAL', boolean: 'INTEGER', blob: 'BLOB' } as const satisfies Readonly<Record<Column['kind'], string>>;
 const keywords: ReadonlySet<string> = new Set(['CHECK', 'COLLATE', 'UNIQUE', 'REFERENCES', 'PRIMARY', 'CONSTRAINT', 'FOREIGN']);
+const rowidAliases: ReadonlySet<string> = new Set(['rowid', 'oid', '_rowid_']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -30,7 +32,7 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
     // --- [ROWS]
 
     static readonly rows: NonNullable<Engine['Service']['rows']> = {
-        member: (sql, field) => sql`e.value ->> ${sql.literal(literal(['$."', field, '"'].join('')))}`,
+        member: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(['$."', field, '"'].join('')))}`,
         element: (sql, { kind }, text) => (kind === 'blob' ? sql`unhex(${text})` : text),
         texts: (sql, body) => sql.join(' ', false)([sql`json_each(${body})`, 'e']),
         insertion: (sql, body) => sql.join(' ', false)([Sqlite.rows.texts(sql, body), 'WHERE true']),
@@ -50,7 +52,7 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
                 .join(' ');
             const marked = Option.match(marks, {
                 onNone: () => sql.literal('NULL'),
-                onSome: ({ open, close }) => sql.join('', false)(['json_object(', sql.csv(searched.flatMap((entry, index) => [literal(entry.name), sql`highlight(${virtual}, ${sql.literal(index.toString())}, ${open}, ${close})`])), ')']),
+                onSome: ({ open, close }) => sql.join('', false)(['json_object(', sql.csv(searched.flatMap((entry, index) => [Reconciliation.literal(entry.name), sql`highlight(${virtual}, ${sql.literal(index.toString())}, ${open}, ${close})`])), ')']),
             });
             const { filter, rank } =
                 Table.Tokenizer.$is('Trigram')(tokenizer) && Array.fromIterable(text).length < gram ? { filter: sql.or(searched.map(({ name }) => sql`${virtual}.${sql(name)} LIKE ${pattern} ESCAPE '\\'`)), rank: sql.literal('0') } : { filter: sql`${virtual} MATCH ${terms}`, rank: sql`-${virtual}."rank"` };
@@ -61,7 +63,6 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
     // --- [DDL]
 
     static readonly type: Engine['Service']['type'] = ({ kind }) => types[kind];
-    static readonly constant: Engine['Service']['constant'] = constant;
     static readonly codePoints: Engine['Service']['codePoints'] = (sql, subject) => sql`length(${subject})`;
     static readonly cased: Engine['Service']['cased'] = (sql, subject, casing) => sql`${sql.literal(casing)}(${subject}) = ${subject}`;
     static readonly domain: Engine['Service']['domain'] = (sql, subject, kind) =>
@@ -70,7 +71,7 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
             Match.when('json', () => [sql`json_valid(${subject})`]),
             Match.orElse(() => []),
         );
-    static readonly generatedExpression: Engine['Service']['generatedExpression'] = (sql, { kind }, { from, jsonPath }) => sql.join(' ', false)([sql`${sql(from)}`, kind === 'json' ? '->' : '->>', literal(jsonPath)]);
+    static readonly generatedExpression: Engine['Service']['generatedExpression'] = (sql, { kind }, { from, jsonPath }) => sql.join(' ', false)([sql`${sql(from)}`, kind === 'json' ? '->' : '->>', Reconciliation.literal(jsonPath)]);
     static readonly generatedClause: Engine['Service']['generatedClause'] = (sql, expression) => sql.join(' ', false)(['AS', sql`(${expression})`, 'VIRTUAL']);
     static readonly constraint: NonNullable<Engine['Service']['constraint']> = (_, __, text) => text;
     static readonly casefold: Engine['Service']['casefold'] = (sql, name) => sql`${sql(name)} COLLATE NOCASE`;
@@ -91,7 +92,7 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
             indexes: [],
             virtual: Option.some({
                 name,
-                create: sql`CREATE VIRTUAL TABLE ${virtual} USING fts5 (${values}, content = ${sql.literal(literal(owner))}, content_rowid = 'rowid', tokenize = ${sql.literal(literal(Table.Tokenizer.$match(tokenizer, { Trigram: () => 'trigram', Words: ({ tokenize }) => tokenize })))})`,
+                create: sql`CREATE VIRTUAL TABLE ${virtual} USING fts5 (${values}, content = ${sql.literal(Reconciliation.literal(owner))}, content_rowid = 'rowid', tokenize = ${sql.literal(Reconciliation.literal(Table.Tokenizer.$match(tokenizer, { Trigram: () => 'trigram', Words: ({ tokenize }) => tokenize })))})`,
                 triggers: [trigger('insert', 'INSERT', inserted), trigger('delete', 'DELETE', deleted), trigger('update', 'UPDATE', sql.join(' ', false)([deleted, inserted]))],
                 rebuild: sql`INSERT INTO ${virtual} (${virtual}) VALUES ('rebuild')`,
             }),
@@ -101,17 +102,14 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
 
     // --- [RECONCILIATION]
 
-    static readonly refusals: Engine['Service']['refusals'] = (relation) => {
-        const { name: owner, key, columns, indexes, search, tenant, withoutRowid } = relation;
-        const [all, aliases] = [Object.values(columns), ['rowid', 'oid', '_rowid_']];
+    static readonly refusals: Engine['Service']['refusals'] = ({ name: owner, key, columns, indexes, search, withoutRowid }) => {
+        const all = Object.values(columns);
         const unkeyed = Option.isSome(search) && (withoutRowid || !all.some(({ name, kind }) => kind === 'integer' && Equal.equals(key, [name])));
         const folded = new Set(indexes.flatMap(({ keys }) => keys.filter(Struct.get('casefold')).map(Struct.get('column'))));
         return [
-            ...unsupported(owner, 'reserved', all, ({ name }) => aliases.includes(name.toLowerCase())),
-            ...unsupported(owner, 'tenant', all, ({ name }) => Option.exists(tenant, ({ column }) => column.name === name)),
-            ...unsupported(owner, 'search', all, ({ name }) => unkeyed && key.includes(name)),
-            ...unsupported(owner, 'casefold', all, ({ name, ascii }) => !ascii && folded.has(name)),
-            ...mergeTreeRefusals(relation),
+            ...ReconcileError.unsupported(owner, 'reserved', all.filter(({ name }) => rowidAliases.has(name.toLowerCase())).map(Struct.get('name'))),
+            ...(unkeyed ? ReconcileError.unsupported(owner, 'search', key) : []),
+            ...ReconcileError.unsupported(owner, 'casefold', all.filter(({ name, ascii }) => !ascii && folded.has(name)).map(Struct.get('name'))),
         ];
     };
     static readonly open: NonNullable<Engine['Service']['open']> = (sql) =>
@@ -127,7 +125,7 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
     static readonly #stamped = (token: Option.Option<string>) =>
         token.pipe(
             Option.filter((text) => text.startsWith('/*')),
-            Option.flatMap((text) => Schema.decodeOption(Stamp)(text.slice(2, -2).trim())),
+            Option.flatMap((text) => Schema.decodeOption(Reconciliation.Identity.json)(text.slice(2, -2).trim())),
         );
     static readonly identities = ({ columns, ...table }: Sqlite['tables'][number]) => {
         const tokens: readonly string[] = table.sql.match(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\n]*|[(),]|[^\s'"`[(),/-]+|\S/gu) ?? [];
@@ -180,17 +178,17 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
                         'virtual', json((SELECT json_group_array(json_object('name', r.name, 'sql', r.sql)) FROM relations r WHERE r.type = 'virtual'))
                     ) AS observed`,
             })();
-            const resolved = diff(sql, Sqlite, catalog, yield* catalogDdl(sql, Sqlite, catalog), live.tables.map(Sqlite.identities));
+            const resolved = Reconciliation.diff(sql, Sqlite, catalog, yield* Reconciliation.ddl(sql, Sqlite, catalog), live.tables.map(Sqlite.identities));
             const populated = yield* resolved.populated;
             return yield* live.#reconcile(sql, resolved, populated);
         });
-    #reconcile(sql: SqlClient.SqlClient, resolved: ReturnType<typeof diff<ReturnType<typeof Sqlite.identities>>>, populated: readonly string[]) {
+    #reconcile(sql: SqlClient.SqlClient, resolved: Reconciliation<ReturnType<typeof Sqlite.identities>>, populated: readonly string[]) {
         const quoted = (name: string) => sql`${sql(name)}`;
         const tables = resolved.matched.map((entry) => {
             const dropping = new Set(entry.dropping.map(Struct.get('name')));
-            const present = new Set([...entry.fields.map(({ definition }) => definition.name), ...entry.retained.map(Struct.get('name'))]);
+            const present = new Set([...entry.fields.map(({ definition }) => definition.column.name), ...entry.retained.map(Struct.get('name'))]);
             const linked = entry.live.references.map((reference) => {
-                const parent = resolved.referenced(reference.target);
+                const parent = resolved.resolveTarget(reference.target);
                 return { ...reference, target: parent.name, columns: Array.map(reference.columns, entry.renamed), to: reference.to.map(parent.renamed) };
             });
             const links = HashSet.fromIterable(linked.map(Struct.pick(['target', 'columns', 'onDelete'])));
@@ -228,10 +226,10 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
                         entry.ddl.links.some((link) => !HashSet.has(links, Struct.pick(link, ['target', 'columns', 'onDelete']))) ||
                         linked.some(({ columns }) => !new Set(columns).isDisjointFrom(dropping)) ||
                         (entry.live.name !== entry.declared.name && Option.isNone(entry.live.identity)) ||
-                        fields.some(({ definition, found }) => found.name !== definition.name && Option.isNone(found.identity)) ||
+                        fields.some(({ definition, found }) => found.name !== definition.column.name && Option.isNone(found.identity)) ||
                         fields.some(
-                            ({ definition, found: { type, required, default: stored }, recorded }) =>
-                                definition.retype && (!Option.contains(type, definition.type) || required === definition.nullable || !Equal.equals(stored, definition.default) || !Option.contains(Option.map(recorded, Struct.get('digest')), definition.digest)),
+                            ({ definition, found: { type, required, default: stored }, recordedDigest }) =>
+                                definition.column.retype && (!Option.contains(type, definition.type) || required === definition.column.nullable || !Equal.equals(stored, definition.defaultSql) || !Option.contains(recordedDigest, definition.digest)),
                         )),
                 dropped,
                 indexes: wanted.map(({ created }) => created),
@@ -247,8 +245,8 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
         });
         const reached = new Set(Graph.values(Graph.dfs(graph, { start: Graph.findNodes(graph, Struct.get('rebuild')) })));
         const rebuilds = tables.filter((entry) => reached.has(entry));
-        const rebuildingNames = new Set(rebuilds.map(({ declared }) => declared.name));
-        const temporary = (name: string) => (rebuildingNames.has(name) ? replacement(name) : name);
+        const stagingByName = new Map(rebuilds.map(({ declared, ddl }) => [declared.name, ddl.staging]));
+        const temporary = (name: string) => stagingByName.get(name) ?? name;
         const virtualSql = Record.map(Record.fromIterableBy(this.virtual, Struct.get('name')), Struct.get('sql'));
         const searched = (entry: (typeof tables)[number], recreated: boolean) =>
             Option.match(entry.ddl.virtual, {
@@ -268,7 +266,10 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
             });
         const rebuilding = rebuilds.map((entry) => {
             const kept = entry.retained.filter(({ hidden }) => hidden === 0);
-            const copied = sql.csv([...(entry.live.withoutRowid || entry.declared.withoutRowid ? [] : [quoted('rowid')]), ...[...entry.fields.filter(({ definition, found }) => Option.isNone(definition.generated) && Option.isSome(found)).map(({ definition }) => definition), ...kept].map(({ name }) => quoted(name))]);
+            const copied = sql.csv([
+                ...(entry.live.withoutRowid || entry.declared.withoutRowid ? [] : [quoted('rowid')]),
+                ...[...entry.fields.filter(({ definition, found }) => Option.isNone(definition.column.generated) && Option.isSome(found)).map(({ definition }) => definition.column), ...kept].map(({ name }) => quoted(name)),
+            ]);
             const observed = sql.csv([...(entry.live.withoutRowid ? [] : [quoted('rowid')]), ...entry.live.columns.map(({ name }) => quoted(entry.renamed(name)))]);
             const elements = [
                 ...kept.map(({ name, type, required: needed, default: stored, identity }) =>
@@ -282,19 +283,22 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
                 ...entry,
                 search: searched(entry, true),
                 create: entry.ddl.create({ target: Function.flow(temporary, quoted), elements, autoincrement: entry.live.autoincrement, claimed: entry }),
-                copy: sql`WITH live(${observed}) AS (SELECT ${sql.literal(entry.live.withoutRowid ? '*' : '"rowid", *')} FROM ${entry.ddl.relation}) INSERT INTO ${quoted(temporary(entry.declared.name))} (${copied}) SELECT ${copied} FROM live`,
+                copy: sql`WITH live(${observed}) AS (SELECT ${sql.literal(entry.live.withoutRowid ? '*' : '"rowid", *')} FROM ${entry.ddl.table}) INSERT INTO ${quoted(entry.ddl.staging)} (${copied}) SELECT ${copied} FROM live`,
             };
         });
         const altered = tables.filter((entry) => !reached.has(entry)).map((entry) => ({ ...entry, search: searched(entry, false) }));
-        const sequences = rebuilding.filter(({ live }) => live.autoincrement).map(({ declared: { name } }) => [name, temporary(name)] as const);
+        const sequences = rebuilding.filter(({ live }) => live.autoincrement).map(({ declared: { name }, ddl }) => [name, ddl.staging] as const);
         return resolved.plan({
-            findings: rebuilds.flatMap((entry) => [...unsupported(entry.declared.name, 'generated', entry.retained, ({ hidden }) => hidden !== 0), ...unsupported(entry.declared.name, 'retained', entry.retained, ({ hidden, constrained }) => hidden === 0 && constrained)]),
+            findings: rebuilds.flatMap((entry) => [
+                ...ReconcileError.unsupported(entry.declared.name, 'generated', entry.retained.filter(({ hidden }) => hidden !== 0).map(Struct.get('name'))),
+                ...ReconcileError.unsupported(entry.declared.name, 'retained', entry.retained.filter(({ hidden, constrained }) => hidden === 0 && constrained).map(Struct.get('name'))),
+            ]),
             replaced: rebuilds.map(({ live: row }) => row.name),
             populated: tables.filter(({ owned, required, live: row }) => Array.isReadonlyArrayNonEmpty(required) && (!owned || populated.includes(row.name))).map(({ live: row }) => row.name),
             concurrently: Effect.void,
-            drifted: ({ live: row }, { definition, found, recorded }) => {
-                const digestChanged = Option.exists(Option.flatMapNullishOr(recorded, Struct.get('digest')), (digest) => digest !== definition.digest);
-                return row.strict && Option.exists(found, ({ type, required: needed, default: stored }) => !Option.contains(type, definition.type) || needed === definition.nullable || !Equal.equals(stored, definition.default) || (Option.isNone(definition.generated) && digestChanged));
+            drifted: ({ live: row }, { definition, found, recordedDigest }) => {
+                const digestChanged = Option.exists(recordedDigest, (digest) => digest !== definition.digest);
+                return row.strict && Option.exists(found, ({ type, required: needed, default: stored }) => !Option.contains(type, definition.type) || needed === definition.column.nullable || !Equal.equals(stored, definition.defaultSql) || (Option.isNone(definition.column.generated) && digestChanged));
             },
             preamble: [],
             opening: Array.isReadonlyArrayNonEmpty(rebuilds) || Array.isReadonlyArrayNonEmpty(resolved.removed) ? [sql`PRAGMA defer_foreign_keys = on`] : [],
@@ -304,16 +308,16 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
                 ...altered.flatMap((entry) => [
                     ...entry.dropped.map(({ name }) => sql`DROP INDEX ${sql(name)}`),
                     ...entry.search.dropped,
-                    ...entry.dropping.map(({ name }) => sql`ALTER TABLE ${entry.ddl.relation} DROP COLUMN ${sql(name)}`),
-                    ...entry.added.map(({ text }) => sql`ALTER TABLE ${entry.ddl.relation} ADD COLUMN ${text}`),
+                    ...entry.dropping.map(({ name }) => sql`ALTER TABLE ${entry.ddl.table} DROP COLUMN ${sql(name)}`),
+                    ...entry.added.map(({ text }) => sql`ALTER TABLE ${entry.ddl.table} ADD COLUMN ${text}`),
                     ...entry.missing,
                     ...entry.search.created,
                 ]),
                 ...rebuilding.map(({ create }) => create),
                 ...(Array.isReadonlyArrayNonEmpty(sequences) ? [sql`INSERT INTO sqlite_sequence (name, seq) SELECT m.value, s.seq FROM sqlite_sequence s JOIN json_each(${JSON.stringify(Object.fromEntries(sequences))}) m ON m.key = s.name`] : []),
                 ...rebuilding.map(({ copy }) => copy),
-                ...rebuilding.map(({ ddl: table }) => sql`DROP TABLE ${table.relation}`),
-                ...rebuilding.map(({ declared, ddl: table }) => sql`ALTER TABLE ${quoted(temporary(declared.name))} RENAME TO ${table.relation}`),
+                ...rebuilding.map(({ ddl: table }) => sql`DROP TABLE ${table.table}`),
+                ...rebuilding.map(({ ddl: table }) => sql`ALTER TABLE ${quoted(table.staging)} RENAME TO ${table.table}`),
                 ...rebuilding.flatMap((entry) => [
                     ...entry.indexes,
                     ...entry.undeclared.map((index) => sql`${sql.literal(index.sql)}`),

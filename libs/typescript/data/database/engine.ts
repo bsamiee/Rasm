@@ -3,7 +3,7 @@ import { SqlClient, type SqlConnection, type SqlError, Statement } from 'effect/
 import type { Catalog } from '#/catalog';
 import type { Column } from '#/column';
 import type { ReconcileError } from '#/error';
-import type { diff, Identity } from '#/reconcile';
+import type { Reconciliation } from '#/reconciliation';
 import type { Table } from '#/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -45,7 +45,7 @@ interface RowDialect {
 interface Dialect {
     readonly names: { readonly transformQueryNames?: (name: string) => string; readonly transformResultNames?: (name: string) => string };
     readonly type: (entry: Column) => string;
-    readonly constant: (entry: Column, value: string | number) => string;
+    readonly constant?: (entry: Column, value: string | number) => string;
     readonly codePoints: (sql: SqlClient.SqlClient, subject: Statement.Fragment) => Statement.Fragment;
     readonly cased: (sql: SqlClient.SqlClient, subject: Statement.Fragment, casing: 'lower' | 'upper') => Statement.Fragment;
     readonly domain: (sql: SqlClient.SqlClient, subject: Statement.Fragment, kind: Column['kind']) => readonly Statement.Fragment[];
@@ -74,11 +74,16 @@ interface Dialect {
         readonly virtual: Option.Option<{ readonly name: string; readonly create: Statement.Statement<object>; readonly triggers: readonly { readonly name: string; readonly create: Statement.Statement<object> }[]; readonly rebuild: Statement.Statement<object> }>;
     };
     readonly policy?: (sql: SqlClient.SqlClient, owner: string, name: string, type: string, setting: string) => { readonly name: string; readonly parts: readonly string[]; readonly rule: Statement.Fragment; readonly text: (role: Statement.Fragment, on?: Statement.Fragment) => Statement.Statement<object> };
-    readonly comment: (sql: SqlClient.SqlClient, name: string, identity: Identity) => { readonly inline?: Statement.Fragment; readonly trailing?: readonly Statement.Fragment[]; readonly statements?: (table: Statement.Fragment, column: Option.Option<string>) => readonly Statement.Statement<object>[] };
+    readonly mergeTree?: true;
+    readonly comment: (
+        sql: SqlClient.SqlClient,
+        name: string,
+        identity: typeof Reconciliation.Identity.Type,
+    ) => { readonly inline?: Statement.Fragment; readonly trailing?: readonly Statement.Fragment[]; readonly statements?: (table: Statement.Fragment, column: Option.Option<string>) => readonly Statement.Statement<object>[] };
     readonly refusals: (table: Table) => readonly ReconcileError['findings'][number][];
     readonly role?: (sql: SqlClient.SqlClient) => Effect.Effect<string, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError>;
     readonly open?: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError.SqlError>;
-    readonly plan: (sql: SqlClient.SqlClient, catalog: Catalog, runtime: Option.Option<string>) => Effect.Effect<Effect.Success<ReturnType<ReturnType<typeof diff>['plan']>>, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError | ReconcileError>;
+    readonly plan: (sql: SqlClient.SqlClient, catalog: Catalog, runtime: Option.Option<string>) => Effect.Effect<Effect.Success<ReturnType<Reconciliation['plan']>>, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError | ReconcileError>;
     readonly execute: (statements: Array.NonEmptyReadonlyArray<Statement.Statement<object>>) => Effect.Effect<unknown, SqlError.SqlError, SqlClient.SqlClient>;
     readonly transactional: boolean;
     readonly exclusive?: <A, E, R>(sql: SqlClient.SqlClient, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | SqlError.SqlError, R>;
@@ -91,7 +96,7 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
     static readonly #aliases = { inserted: Statement.identifier('#inserted'), rank: Statement.identifier('#rank'), highlight: Statement.identifier('#highlight') } as const;
     static readonly #rows = Effect.gen(function* () {
         const [sql, { rows }] = yield* Effect.all([SqlClient.SqlClient, Engine]);
-        return rows === undefined ? yield* Effect.die(new Cause.IllegalArgumentError(`${sql.driver} has no row operations`)) : { sql, rows };
+        return rows === undefined ? yield* Effect.die(new Cause.IllegalArgumentError(`${sql.driver}: row operations unsupported`)) : { sql, rows };
     });
     static readonly names = { snake: { transformQueryNames: EffectString.camelToSnake, transformResultNames: EffectString.snakeToCamel }, verbatim: {} } as const satisfies Readonly<Record<string, Dialect['names']>>;
     static readonly transaction: RowDialect['atomic'] = (statements) => SqlClient.SqlClient.use((sql) => sql.withTransaction(Effect.all(statements)));

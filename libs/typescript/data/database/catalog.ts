@@ -1,8 +1,7 @@
 import { Array, Cause, Data, type Duration, Effect, Formatter, Function, Layer, Option, Struct, UndefinedOr } from 'effect';
 import { SqlClient, type SqlError, type Statement } from 'effect/sql';
 import { Engine } from '#/engine';
-import { ReconcileError } from '#/error';
-import { digest, refusals } from '#/reconcile';
+import { Reconciliation } from '#/reconciliation';
 import type { Table } from '#/table';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -16,7 +15,7 @@ class Catalog extends Data.Class<{
     static readonly make = ({ tables, retired = [], reader, timeouts }: Pick<Catalog, 'tables'> & Partial<Pick<Catalog, 'retired'>> & { readonly reader?: string; readonly timeouts?: Option.Option.Value<Catalog['timeouts']> }) =>
         new Catalog({ tables, retired, reader: Option.fromUndefinedOr(reader), timeouts: Option.fromUndefinedOr(timeouts) });
     static readonly digest = ({ tables, retired, reader }: Catalog) =>
-        digest(
+        Reconciliation.digest(
             Formatter.formatJson({
                 tables: tables.map(({ columns, search, tenant, ...table }) => ({
                     ...Struct.omit(table, ['schema']),
@@ -49,7 +48,7 @@ const converge = Effect.fnUntraced(function* (catalog: Catalog, runtime: Option.
         onUndefined: () => catalog,
         onDefined: (rename) => new Catalog({ ...catalog, tables: Array.map(catalog.tables, (table) => table.rename(rename)), retired: catalog.retired.map(rename) }),
     });
-    yield* ReconcileError.raise([...stored.tables.flatMap(refusals), ...stored.tables.flatMap(engine.refusals)]);
+    yield* Reconciliation.validate(engine, stored);
     const steps = engine.plan(client.withoutTransforms(), stored, runtime);
     const settled = (planned: Parameters<typeof after>[0]): Effect.Effect<Parameters<typeof after>[0], Effect.Error<typeof steps>, SqlClient.SqlClient> =>
         Effect.catchTag(
@@ -57,7 +56,8 @@ const converge = Effect.fnUntraced(function* (catalog: Catalog, runtime: Option.
             'SqlError',
             Effect.fnUntraced(function* (error) {
                 const next = yield* steps;
-                const [failed, left] = [new Set(text(planned.statements)), new Set(text(next.statements))];
+                const failed = new Set(text(planned.statements));
+                const left = new Set(text(next.statements));
                 return yield* left.size < failed.size && left.isSubsetOf(failed) ? settled(next) : error;
             }),
         );
@@ -70,7 +70,7 @@ const start = Effect.fnUntraced(function* <M, N>(catalog: Catalog, migrator: Opt
         onNone: () => Catalog.reconcile(catalog),
         onSome: (layer) =>
             Effect.fromNullishOr(engine.role).pipe(
-                Effect.mapError(() => new Cause.IllegalArgumentError(`${client.driver} has no role to migrate as`)),
+                Effect.mapError(() => new Cause.IllegalArgumentError(`${client.driver}: no role to migrate as`)),
                 Effect.flatMap(Function.apply(client)),
                 Effect.flatMap((role) => Effect.provide(Catalog.reconcile(catalog, Option.some(role)), layer)),
             ),

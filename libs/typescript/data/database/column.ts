@@ -34,7 +34,7 @@ class Column extends Data.Class<{
     readonly ascii: boolean;
     readonly refusal: Option.Option<'unbounded' | 'mixed'>;
     readonly nullable: boolean;
-    readonly literals: readonly SchemaAST.LiteralValue[];
+    readonly literals: readonly (string | number)[];
     readonly bounds: readonly Data.TaggedEnum<{
         Compare: { readonly op: '>' | '>=' | '<' | '<='; readonly value: Limit; readonly subject: 'value' | 'codePoints' };
         MultipleOf: { readonly divisor: number };
@@ -64,7 +64,7 @@ class Column extends Data.Class<{
         const numberChecks = textual ? typedChecks : storedChecks;
         const encodings = values.flatMap(classifyEncoding);
         const boolean = decoded.some(Predicate.isTagged('Boolean'));
-        const literals = boolean ? [] : Option.match(Option.all(values.map(readLiteralMembers)), { onNone: () => [], onSome: Array.flatten });
+        const literals = boolean ? [] : Option.match(Option.all(values.map(readLiteralMembers)), { onNone: () => [], onSome: (groups) => Array.flatten(groups).filter(Predicate.or(Predicate.isString, Predicate.isNumber)) });
         const numeric = Array.isReadonlyArrayNonEmpty(literals) && literals.every(Predicate.isNumber);
         const integer = numberChecks.has(SchemaRepresentation.isIntReviver.id) || (numeric && literals.every(Number.isInteger));
         const finite = numberChecks.has(SchemaRepresentation.isFiniteReviver.id);

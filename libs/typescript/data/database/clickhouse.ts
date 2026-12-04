@@ -4,7 +4,8 @@ import { SqlClient, SqlSchema, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
 import { Column } from '#/column';
 import { Engine } from '#/engine';
-import { catalogDdl, diff, digest, Identity, identifier, literal, replacement, Stamp, unsupported } from '#/reconcile';
+import { ReconcileError } from '#/error';
+import { Reconciliation } from '#/reconciliation';
 import type { Table } from '#/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,18 +23,18 @@ const kinds = {
 } as const;
 const bits = { narrowest: 8n, unbounded: 64n, widest: 256n };
 const edges = { '>': { lower: true, round: Math.floor, step: 1n }, '>=': { lower: true, round: Math.ceil, step: 0n }, '<': { lower: false, round: Math.ceil, step: -1n }, '<=': { lower: false, round: Math.floor, step: 0n } };
-const quoted = flow(literal, String.replaceAll('\\', '$&$&'));
+const quoted = flow(Reconciliation.literal, String.replaceAll('\\', '$&$&'));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Part = Schema.Struct({ kind: Schema.Literals(Struct.keys(kinds)), name: Schema.String, digest: Schema.String, columns: Schema.Array(Schema.String) });
 const MergeTree = Schema.Struct({ key: Schema.Array(Schema.String), version: Schema.optionalKey(Schema.String), partition: Schema.optionalKey(Schema.String) });
-class TableStamp extends Schema.Opaque<TableStamp>()(Identity.mapFields(Struct.assign({ mergeTree: MergeTree, expires: Schema.optionalKey(Schema.Int), codecs: Schema.Record(Schema.String, Schema.NonEmptyArray(Schema.String)), parts: Schema.Array(Part) }))) {}
+class TableStamp extends Schema.Opaque<TableStamp>()(Reconciliation.Identity.mapFields(Struct.assign({ mergeTree: MergeTree, expires: Schema.optionalKey(Schema.Int), codecs: Schema.Record(Schema.String, Schema.NonEmptyArray(Schema.String)), parts: Schema.Array(Part) }))) {}
 const recorded = <S extends Schema.Codec<unknown, string>>(stamp: S) => Schema.String.pipe(Schema.decodeTo(stamp.pipe(Schema.toType, Schema.Option), { decode: stamp.pipe(Schema.decodeOption, SchemaGetter.transform), encode: SchemaGetter.forbiddenEncoding }));
 const ClickhouseTable = Schema.Struct({
     name: Schema.String,
     identity: TableStamp.pipe(Schema.fromJsonString, recorded),
-    columns: Schema.Array(Schema.Struct({ name: Schema.String, identity: recorded(Stamp), comment: Schema.String, definition: Schema.String, codec: Schema.String, copied: Schema.BooleanFromBit })),
+    columns: Schema.Array(Schema.Struct({ name: Schema.String, identity: recorded(Reconciliation.Identity.json), comment: Schema.String, definition: Schema.String, codec: Schema.String, copied: Schema.BooleanFromBit })),
     parts: Schema.Array(Schema.Struct({ kind: Part.fields.kind, name: Schema.String, definition: Schema.String })),
 });
 class Clickhouse extends Schema.Class<Clickhouse, { readonly brand: unique symbol }>('Clickhouse')({ tables: Schema.Array(ClickhouseTable), scratch: Schema.Array(Schema.String) }) {
@@ -65,7 +66,8 @@ class Clickhouse extends Schema.Class<Clickhouse, { readonly brand: unique symbo
         );
         return entry.nullable ? `Nullable(${held})` : held;
     };
-    static readonly constant: Engine['Service']['constant'] = (_, value) => (typeof value === 'string' ? quoted(value) : `${value}`);
+    static readonly mergeTree = true;
+    static readonly constant: NonNullable<Engine['Service']['constant']> = (_, value) => (typeof value === 'string' ? quoted(value) : `${value}`);
     static readonly codePoints: Engine['Service']['codePoints'] = (sql, subject) => sql`lengthUTF8(${subject})`;
     static readonly cased: Engine['Service']['cased'] = (sql, subject, casing) => sql`${sql.literal(casing)}UTF8(toString(${subject})) = toString(${subject})`;
     static readonly domain: Engine['Service']['domain'] = (sql, subject, kind) => (kind === 'real' ? [sql`isFinite(${subject})`] : []);
@@ -87,20 +89,23 @@ class Clickhouse extends Schema.Class<Clickhouse, { readonly brand: unique symbo
 
     // --- [RECONCILIATION]
 
-    static readonly refusals: Engine['Service']['refusals'] = ({ name: owner, columns, indexes, references, search, tenant, mergeTree: { expires, version, codecs } }) => {
+    static readonly refusals: Engine['Service']['refusals'] = ({ name: owner, columns, indexes, references, mergeTree: { expires, version, codecs } }) => {
         const all = Object.values(columns);
-        const named = {
-            reference: references.flatMap(Struct.get('columns')),
-            unique: indexes.filter(({ unique, where, method }) => unique || Array.isReadonlyArrayNonEmpty(where) || !Clickhouse.methods.includes(method)).flatMap(({ keys }) => keys.map(Struct.get('column'))),
-            tenant: Option.toArray(tenant).map(({ column }) => column.name),
-            fulltext: Option.toArray(search).flatMap(({ columns: searched }) => searched.map(Struct.get('name'))),
-        };
         const sources = Array.getSomes(all.map(({ generated }) => Option.map(Option.filter(generated, Column.Generated.$is('Path')), Struct.get('from'))));
         const expiring = Option.map(expires, Struct.get('column'));
         return [
-            ...Record.collect(named, (refusal, names) => unsupported(owner, refusal, all, ({ name }) => names.includes(name))).flat(),
-            ...unsupported(owner, 'collection', all, ({ name, nullable, collection, default: preset }) => Option.isSome(collection) && (nullable || Option.isSome(preset) || sources.includes(name))),
-            ...unsupported(owner, 'mergeTreeColumn', all, ({ name, kind, generated }) => (Option.contains(expiring, name) && kind !== 'instant') || (Option.contains(version, name) && kind !== 'integer' && kind !== 'instant') || (Record.has(codecs, name) && Option.isSome(generated))),
+            ...ReconcileError.unsupported(owner, 'reference', references.flatMap(Struct.get('columns'))),
+            ...ReconcileError.unsupported(
+                owner,
+                'unique',
+                indexes.filter(({ unique, where, method }) => unique || Array.isReadonlyArrayNonEmpty(where) || !Clickhouse.methods.includes(method)).flatMap(({ keys }) => keys.map(Struct.get('column'))),
+            ),
+            ...ReconcileError.unsupported(owner, 'collection', all.filter(({ name, nullable, collection, default: preset }) => Option.isSome(collection) && (nullable || Option.isSome(preset) || sources.includes(name))).map(Struct.get('name'))),
+            ...ReconcileError.unsupported(
+                owner,
+                'mergeTreeColumn',
+                all.filter(({ name, kind, generated }) => (Option.contains(expiring, name) && kind !== 'instant') || (Option.contains(version, name) && kind !== 'integer' && kind !== 'instant') || (Record.has(codecs, name) && Option.isSome(generated))).map(Struct.get('name')),
+            ),
         ];
     };
     static readonly execute: Engine['Service']['execute'] = (statements) =>
@@ -111,11 +116,11 @@ class Clickhouse extends Schema.Class<Clickhouse, { readonly brand: unique symbo
     static readonly transactional = false;
     static readonly plan: Engine['Service']['plan'] = Effect.fnUntraced(
         function* (sql: SqlClient.SqlClient, catalog: Catalog) {
-            const ddl = yield* catalogDdl(sql, Clickhouse, catalog);
-            const live = yield* observed(Array.map(catalog.tables, ({ name }) => replacement(name)));
-            const resolved = diff(sql, Clickhouse, catalog, ddl, live.tables.map(Struct.assign({ references: [] })));
+            const ddl = yield* Reconciliation.ddl(sql, Clickhouse, catalog);
+            const live = yield* observed(ddl.map(({ ddl: table }) => table.staging));
+            const resolved = Reconciliation.diff(sql, Clickhouse, catalog, ddl, live.tables.map(Struct.assign({ references: [] })));
             const matched = yield* Effect.forEach(resolved.matched, (entry) => Effect.map(parts(sql, entry), (wanted) => aligned(entry, wanted)));
-            const created = yield* Effect.forEach(resolved.created, ({ declared, ddl: table }) => Effect.map(parts(sql, { declared, ddl: table }), (wanted) => built(sql, table.relation, { declared, ddl: table, parts: wanted, stamp: tableStamp(declared, table.identity, wanted), fields: [], foreign: [] }, [])));
+            const created = yield* Effect.forEach(resolved.created, ({ declared, ddl: table }) => Effect.map(parts(sql, { declared, ddl: table }), (wanted) => built(sql, table.table, { declared, ddl: table, parts: wanted, stamp: tableStamp(declared, table.identity, wanted), fields: [], foreign: [] }, [])));
             const [replaced, kept] = Array.partition(matched, Filter.fromPredicate(Struct.get('rebuild')));
             const changes = kept.map((entry) => altered(sql, entry));
             return yield* resolved.plan({
@@ -123,7 +128,7 @@ class Clickhouse extends Schema.Class<Clickhouse, { readonly brand: unique symbo
                 replaced: replaced.map(({ live: table }) => table.name),
                 populated: yield* resolved.populated,
                 concurrently: Effect.void,
-                drifted: ({ live: table }, { definition, recorded: stamp }) => Option.isSome(table.identity) && !Option.contains(Option.flatMapNullishOr(stamp, Struct.get('digest')), definition.digest),
+                drifted: ({ live: table }, { definition, recordedDigest }) => Option.isSome(table.identity) && !Option.contains(recordedDigest, definition.digest),
                 preamble: [],
                 opening: changes.flatMap(Struct.get('opening')),
                 statements: [...live.scratch.map((name) => sql`DROP TABLE ${sql(name)} SYNC`), ...created.flat(), ...changes.flatMap(Struct.get('statements')), ...replaced.flatMap((entry) => rebuilt(sql, entry))],
@@ -164,15 +169,15 @@ const observed = SqlSchema.findOne({
 });
 const seconds = (after: Duration.Duration) => Math.ceil(Duration.toSeconds(after));
 const ttl = (sql: SqlClient.SqlClient, { column, after }: Option.Option.Value<Table['mergeTree']['expires']>) => sql`TTL toDateTime(${sql(column)}) + INTERVAL ${sql.literal(seconds(after).toString())} SECOND`;
-const commented = (sql: SqlClient.SqlClient, name: string, identity: Identity) => sql`COMMENT COLUMN ${sql(name)} ${sql.literal(quoted(Formatter.formatJson(identity)))}`;
-const parts = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, { declared: { columns }, ddl: { definitions, indexes } }: Effect.Success<ReturnType<typeof catalogDdl>>[number]) {
+const commented = (sql: SqlClient.SqlClient, name: string, identity: typeof Reconciliation.Identity.Type) => sql`COMMENT COLUMN ${sql(name)} ${sql.literal(quoted(Formatter.formatJson(identity)))}`;
+const parts = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, { declared: { columns }, ddl: { definitions, indexes } }: Effect.Success<ReturnType<typeof Reconciliation.ddl>>[number]) {
     const maps = new Map(
         Object.values(columns)
             .filter(({ collection }) => Option.exists(collection, Column.Collection.$is('Map')))
             .map(({ name }) => [name, sql`mapKeys(${sql(name)})`]),
     );
-    const checks = Array.getSomes(definitions.map(({ name, check }) => Option.map(check, ({ parts: label, condition }) => ({ kind: 'CONSTRAINT' as const, name: identifier(label), columns: [name], body: sql`CHECK ifNull(${condition}, 1)` }))));
-    const accessed = Array.getSomes(indexes.map(({ parts: label, declared }) => Option.map(declared, Struct.assign({ name: identifier(label) })))).map(({ name, keys, include, method }) => {
+    const checks = Array.getSomes(definitions.map(({ column, check }) => Option.map(check, ({ parts: label, condition }) => ({ kind: 'CONSTRAINT' as const, name: Reconciliation.identifier(label), columns: [column.name], body: sql`CHECK ifNull(${condition}, 1)` }))));
+    const accessed = Array.getSomes(indexes.map(({ parts: label, declared }) => Option.map(declared, Struct.assign({ name: Reconciliation.identifier(label) })))).map(({ name, keys, include, method }) => {
         const key = sql.csv(keys.map(({ column, casefold }) => (casefold ? Clickhouse.casefold(sql, column) : (maps.get(column) ?? sql`${sql(column)}`))));
         const part = { name, columns: [...keys.map(Struct.get('column')), ...include] };
         return UndefinedOr.match(skips[method], {
@@ -180,9 +185,9 @@ const parts = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, { declared:
             onDefined: (skip) => ({ ...part, kind: 'INDEX' as const, body: sql`(${key}) TYPE ${sql.literal(skip)}` }),
         });
     });
-    return yield* Effect.forEach([...checks, ...accessed], (part) => Effect.map(digest(sql`${part.body}`.compile(true)[0]), (hashed) => ({ ...part, digest: hashed })));
+    return yield* Effect.forEach([...checks, ...accessed], (part) => Effect.map(Reconciliation.digest(sql`${part.body}`.compile(true)[0]), (hashed) => ({ ...part, digest: hashed })));
 });
-const tableStamp = ({ key, mergeTree: { version, expires, codecs } }: Table, { origin, generation }: Identity, wanted: Effect.Success<ReturnType<typeof parts>>): TableStamp => ({
+const tableStamp = ({ key, mergeTree: { version, expires, codecs } }: Table, { origin, generation }: typeof Reconciliation.Identity.Type, wanted: Effect.Success<ReturnType<typeof parts>>): TableStamp => ({
     origin,
     generation,
     mergeTree: { key, ...Option.getOrUndefined(Option.map(version, (column) => ({ version: column }))), ...Option.getOrUndefined(Option.map(expires, ({ column }) => ({ partition: column }))) },
@@ -204,17 +209,19 @@ const built = (sql: SqlClient.SqlClient, target: Statement.Fragment, { declared,
     ...Array.match(recoded(sql, declared, {}), { onEmpty: () => [], onNonEmpty: (all) => [sql`ALTER TABLE ${target} ${sql.csv(all)}`] }),
 ];
 const keyed = ({ kind, name }: Pick<TableStamp['parts'][number], 'kind' | 'name'>) => ({ kind, name });
-const aligned = (entry: ReturnType<typeof diff<Clickhouse['tables'][number] & { readonly references: never[] }>>['matched'][number], wanted: Effect.Success<ReturnType<typeof parts>>) => {
-    const [stamp, present, declared] = [tableStamp(entry.declared, entry.identity, wanted), HashSet.fromIterable(entry.live.parts.map(keyed)), HashSet.fromIterable(wanted.map(keyed))];
+const aligned = (entry: Reconciliation<Clickhouse['tables'][number] & { readonly references: never[] }>['matched'][number], wanted: Effect.Success<ReturnType<typeof parts>>) => {
+    const stamp = tableStamp(entry.declared, entry.identity, wanted);
+    const present = HashSet.fromIterable(entry.live.parts.map(keyed));
+    const declared = HashSet.fromIterable(wanted.map(keyed));
     const managed = Option.filter(entry.live.identity, () => entry.owned);
     const moved = new Set([...entry.dropping.map(Struct.get('name')), ...entry.renames.map(Struct.get('from'))]);
-    const retired = new Set(entry.declared.retired.indexes.map(identifier));
+    const retired = new Set(entry.declared.retired.indexes.map(Reconciliation.identifier));
     const stale = Option.toArray(managed).flatMap(({ parts: registered }) => {
         const current = HashSet.fromIterable(registered);
         return [...registered.filter(({ columns }) => !moved.isDisjointFrom(new Set(columns))), ...wanted.filter((part) => !HashSet.has(current, Struct.pick(part, ['kind', 'name', 'digest', 'columns']))), ...entry.live.parts.filter(({ kind, name }) => kinds[kind].stored && retired.has(name))];
     });
     const gone = HashSet.intersection(present, HashSet.fromIterable(stale.map(keyed)));
-    const retyped = entry.fields.some(({ definition, found, recorded: held }) => definition.retype && Option.isSome(found) && !Option.contains(Option.flatMapNullishOr(held, Struct.get('digest')), definition.digest));
+    const retyped = entry.fields.some(({ definition, found, recordedDigest }) => definition.column.retype && Option.isSome(found) && !Option.contains(recordedDigest, definition.digest));
     return {
         ...entry,
         parts: wanted,
@@ -227,32 +234,32 @@ const aligned = (entry: ReturnType<typeof diff<Clickhouse['tables'][number] & { 
     };
 };
 const altered = (sql: SqlClient.SqlClient, entry: Aligned) => {
-    const restamped = entry.fields.filter(({ definition, found, recorded: held, identity }) => Option.isSome(found) && !Option.contains(held, { ...identity, digest: definition.digest }));
+    const restamped = entry.fields.filter(({ found, recorded: held, stamp }) => Option.isSome(found) && !Option.contains(held, stamp));
     const expiry = Option.filter(entry.declared.mergeTree.expires, () => Option.exists(entry.managed, ({ expires }) => !Equal.equals(expires, entry.stamp.expires)));
     const actions = [
         ...entry.dropping.map(({ name }) => sql`DROP COLUMN ${sql(name)}`),
         ...entry.added.map(({ text }) => sql`ADD COLUMN ${text}`),
         ...Option.toArray(entry.managed).flatMap(({ codecs }) => recoded(sql, entry.declared, Record.mapKeys(codecs, entry.renamed))),
         ...entry.missing.flatMap(({ kind, name, body }) => [sql`ADD ${sql.literal(kind)} ${sql(name)} ${body}`, ...(kinds[kind].stored ? [sql`MATERIALIZE ${sql.literal(kind)} ${sql(name)}`] : [])]),
-        ...restamped.map(({ definition, identity }) => commented(sql, definition.name, { ...identity, digest: definition.digest })),
+        ...restamped.map(({ definition, stamp }) => commented(sql, definition.column.name, stamp)),
         ...Option.toArray(Option.filter(entry.managed, (held) => !Equal.equals(held, entry.stamp))).map(() => sql`MODIFY COMMENT ${sql.literal(quoted(Formatter.formatJson(entry.stamp)))}`),
         ...Option.toArray(expiry).map((expires) => sql`MODIFY ${ttl(sql, expires)}`),
     ];
     const stale = Array.fromIterable(entry.gone).map(({ kind, name }) => sql`DROP ${sql.literal(kind)} ${sql(name)}`);
     return {
         opening: Array.match(stale, { onEmpty: () => [], onNonEmpty: (all) => [sql`ALTER TABLE ${sql(entry.live.name)} ${sql.csv(all)}`] }),
-        statements: Array.match(actions, { onEmpty: () => [], onNonEmpty: (all) => [sql`ALTER TABLE ${entry.ddl.relation} ${sql.csv(all)}`] }),
+        statements: Array.match(actions, { onEmpty: () => [], onNonEmpty: (all) => [sql`ALTER TABLE ${entry.ddl.table} ${sql.csv(all)}`] }),
     };
 };
 const rebuilt = (sql: SqlClient.SqlClient, entry: Aligned) => {
-    const target = sql`${sql(replacement(entry.declared.name))}`;
+    const target = sql`${sql(entry.ddl.staging)}`;
     const elements = entry.retained.map(({ name, comment, definition, codec }) => sql.join(' ', false)([Statement.fragment([sql(name)]), definition, 'COMMENT', quoted(comment), codec]));
     const copied = [
-        ...Array.filterMap(entry.fields, ({ definition, found }) => (Option.isNone(definition.generated) && Option.isSome(found) ? Result.succeed({ from: found.value.name, to: definition.name }) : Result.failVoid)),
+        ...Array.filterMap(entry.fields, ({ definition, found }) => (Option.isNone(definition.column.generated) && Option.isSome(found) ? Result.succeed({ from: found.value.name, to: definition.column.name }) : Result.failVoid)),
         ...entry.retained.filter(Struct.get('copied')).map(({ name }) => ({ from: name, to: name })),
     ];
     const listed = (side: 'from' | 'to') => sql.csv(copied.map((pair) => sql`${sql(pair[side])}`));
-    return [...built(sql, target, entry, elements), sql`INSERT INTO ${target} (${listed('to')}) SELECT ${listed('from')} FROM ${entry.ddl.relation}`, sql`EXCHANGE TABLES ${entry.ddl.relation} AND ${target}`, sql`DROP TABLE ${target} SYNC`];
+    return [...built(sql, target, entry, elements), sql`INSERT INTO ${target} (${listed('to')}) SELECT ${listed('from')} FROM ${entry.ddl.table}`, sql`EXCHANGE TABLES ${entry.ddl.table} AND ${target}`, sql`DROP TABLE ${target} SYNC`];
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

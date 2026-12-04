@@ -6,7 +6,7 @@ const refusals = {
     unbounded: 'Schema.Number without isFinite stores differently per engine',
     mixed: 'union mixes encoded kinds one column type cannot store',
     reserved: 'names a SQLite rowid alias',
-    generatedKey: 'PostgreSQL refuses generated column in key or reference',
+    generatedKey: 'generated column unsupported in key or reference',
     tenant: 'tenant scope needs PostgreSQL row security',
     search: 'FTS5 search needs one integer key column as rowid',
     casefold: 'SQLite NOCASE folds ASCII alone, declare isAscii',
@@ -35,6 +35,8 @@ const describe = Reason.match({
 // --- [ERRORS] --------------------------------------------------------------------------
 
 class ReconcileError extends Schema.TaggedError<ReconcileError, { readonly brand: unique symbol }>()('ReconcileError', { findings: Schema.NonEmptyArray(Schema.Struct({ table: Schema.String, columns: Schema.NonEmptyArray(Schema.String), reason: Reason })), message: Schema.String }) {
+    static readonly finding = (table: string, columns: readonly string[], reason: ReconcileError['findings'][number]['reason']): readonly ReconcileError['findings'][number][] => Array.match(Array.dedupe(columns), { onEmpty: () => [], onNonEmpty: (named) => [{ table, columns: named, reason }] });
+    static readonly unsupported = (table: string, refusal: Extract<ReconcileError['findings'][number]['reason'], { readonly _tag: 'Unsupported' }>['refusal'], columns: readonly string[]): readonly ReconcileError['findings'][number][] => ReconcileError.finding(table, columns, { _tag: 'Unsupported', refusal });
     static readonly raise = (findings: readonly ReconcileError['findings'][number][]) => (Array.isReadonlyArrayNonEmpty(findings) ? ReconcileError.make({ findings, message: findings.map(({ table, columns, reason }) => `${table} (${columns.join(', ')}) ${describe(reason)}`).join('\n') }) : Effect.void);
 }
 
