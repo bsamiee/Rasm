@@ -21,10 +21,9 @@ interface Method {
     readonly selector: string;
     readonly signature: FunctionSignature;
 }
-type Message<Signature extends FunctionSignature> = WrappedFunctionFromSignature<Signature> extends (receiver: infer Receiver, selector: never, ...rest: infer Rest) => infer Result ? (receiver: Receiver, ...rest: Rest) => Result : never;
 interface Send extends Struct.Lambda {
     (method: Method): (receiver: bigint, ...rest: readonly unknown[]) => unknown;
-    readonly '~lambda.out': Message<Extract<this['~lambda.in'], Method>['signature']>;
+    readonly '~lambda.out': WrappedFunctionFromSignature<Extract<this['~lambda.in'], Method>['signature']> extends (receiver: infer Receiver, selector: never, ...rest: infer Rest) => infer Result ? (receiver: Receiver, ...rest: Rest) => Result : never;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
