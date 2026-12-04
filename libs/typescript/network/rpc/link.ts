@@ -9,15 +9,13 @@ const PATH = '/link';
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Link extends Schema.Class<Link, { readonly brand: unique symbol }>('Link')({
-    application: Schema.Union([Schema.URLFromString.annotate({ description: 'Host application bundle URL with trailing slash' }), Schema.String.annotate({ description: 'Host application name, from a host that reports no bundle path' })]),
-    plugin: Schema.String.annotate({ description: 'Plugin identifier inside its host application' }),
-    requests: Schema.String.pipe(Schema.ReadonlySet, Schema.toCodecJson, Schema.fromJsonString)
-        .annotate({ description: 'Requests the plugin serves' })
-        .pipe(Schema.withConstructorDefault(Effect.succeed(new Set<string>()))),
+    application: Schema.Union([Schema.URLFromString, Schema.String]),
+    plugin: Schema.String,
+    requests: Schema.String.pipe(Schema.ReadonlySet, Schema.toCodecJson, Schema.fromJsonString, Schema.withConstructorDefault(Effect.succeed(new Set<string>()))),
 }) {
     static readonly Event = Schema.Struct({
-        name: Schema.String.annotate({ description: 'Host event name as the host API states it' }),
-        target: Schema.OptionFromOptionalKey(Schema.String.annotate({ description: 'Specifier of the object the event concerns' })),
+        name: Schema.String,
+        target: Schema.OptionFromOptionalKey(Schema.String),
         detail: Schema.OptionFromOptionalKey(Schema.Json),
     });
     static readonly Rpcs = RpcGroup.make(Rpc.make('events', { success: Link.Event, error: Schema.ErrorInstance(), stream: true }));

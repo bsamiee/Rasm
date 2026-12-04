@@ -1,7 +1,7 @@
 {
     "name": "@rasm/rpc",
     "version": "0.1.0",
-    "description": "Effect RPC transports over a child process's standard streams and over redialing WebSocket links between peers and a server, with the identity, host events, and link path of a plugin inside an application",
+    "description": "Effect RPC over child process standard streams and redialing WebSocket links, with the link of a plugin inside an application",
     "license": "MIT",
     "repository": {
         "type": "git",

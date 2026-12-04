@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-rpc",
     "private": true,
-    "description": "@rasm/rpc suites over real WebSockets, covering redial, superseded links, and refused peers",
+    "description": "@rasm/rpc suites over real WebSockets",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",

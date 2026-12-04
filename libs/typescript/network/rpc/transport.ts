@@ -22,7 +22,7 @@ interface Connection<Rpcs extends Rpc.Any, Peer> {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SUPERSEDED = new Socket.CloseEvent(4000, 'Superseded by a newer peer of its key');
+const SUPERSEDED = new Socket.CloseEvent(4000, 'superseded by newer peer of its key');
 const DEFAULT_PORTS: Record.ReadonlyRecord<string, number> = { 'ws:': 80, 'wss:': 443 };
 const LOCALHOST = Host.domainNameFromStringUnsafe('localhost');
 
@@ -72,12 +72,12 @@ const dial = <Rpcs extends Rpc.Any, H, EH, RH, E, R>(group: RpcGroup.RpcGroup<Rp
             Effect.fromResult(
                 pipe(
                     url.port === '' ? Record.get(DEFAULT_PORTS, url.protocol) : Option.some(Number(url.port)),
-                    Result.fromOption(() => new NetAddress.NetAddressError({ input: url.href, message: `${url.href} states no port, and ${url.protocol} has no default port` })),
+                    Result.fromOption(() => new NetAddress.NetAddressError({ input: url.href, message: `${url.href}: no port, ${url.protocol} has no default` })),
                     Result.flatMap((port) => Host.hostPortFromString(`${url.hostname}:${port}`)),
                     Result.flatMap(({ host, port }) =>
                         Match.value(host).pipe(
                             Match.when(Equal.equals(LOCALHOST), () => NetAddress.inetAddress(NetAddress.ipv4Loopback, port)),
-                            Match.when(Host.isDomainName, (name) => Result.fail(new NetAddress.NetAddressError({ input: url.href, message: `${url.href} names ${name}, which resolves through DNS alone, and dial holds no resolver` }))),
+                            Match.when(Host.isDomainName, (name) => Result.fail(new NetAddress.NetAddressError({ input: url.href, message: `${url.href}: ${name} needs DNS, dial takes IP addresses and ${LOCALHOST}` }))),
                             Match.orElse((literal) => NetAddress.inetAddressFromHostString(Host.formatHost(literal), port)),
                         ),
                     ),
@@ -98,9 +98,9 @@ const dial = <Rpcs extends Rpc.Any, H, EH, RH, E, R>(group: RpcGroup.RpcGroup<Rp
                     Stream.takeUntil((exit) => Exit.isSuccess(exit) && exit.value),
                     Stream.map((exit) => Option.map(Option.filter(Exit.getCause(exit), Predicate.not(Cause.hasInterruptsOnly)), Cause.pretty)),
                     Stream.changes,
-                    Stream.runForEach(Option.match({ onNone: () => Effect.void, onSome: (failure) => Effect.logError(`Link to ${url.href} failed, redialing at once after a close and in ${Duration.format(redial)} after a refusal`, failure) })),
-                    Effect.andThen(Effect.logInfo(`Link to ${url.href} ended, a newer peer of its key replaced it`)),
-                    Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError(`Link to ${url.href} ended, its peer identity failed`, cause))),
+                    Stream.runForEach(Option.match({ onNone: () => Effect.void, onSome: (failure) => Effect.logError(`${url.href}: link failed, redial at once after a close, in ${Duration.format(redial)} after a refusal`, failure) })),
+                    Effect.andThen(Effect.logInfo(`${url.href}: link ended, newer peer of its key linked`)),
+                    Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError(`${url.href}: link ended, peer identity failed`, cause))),
                     Effect.andThen(Effect.never),
                     Effect.provideContext(services),
                 ),
@@ -116,11 +116,11 @@ const accept = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Peer, RD>(grou
             const entry = yield* Deferred.await(made);
             const stale = yield* SubscriptionRef.modify(links, (held) => [Record.get(held, name), Record.set(held, name, entry)]);
             yield* Effect.transposeOption(Option.map(stale, Struct.get('superseded')));
-            yield* Effect.logInfo('Peer linked');
+            yield* Effect.logInfo('peer linked');
         }),
         onDisconnect: Deferred.await(made).pipe(
             Effect.flatMap((entry) => SubscriptionRef.update(links, Record.filter(Predicate.not(Equal.equals(entry))))),
-            Effect.andThen(Effect.logInfo('Peer unlinked')),
+            Effect.andThen(Effect.logInfo('peer unlinked')),
             Effect.andThen(ended.open),
         ),
     };
