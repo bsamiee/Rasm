@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-mcp",
     "private": true,
-    "description": "@rasm/mcp suites over its HTTP handler, transports, upstream proxies, linked plugin tools, and official MCP conformance scenarios",
+    "description": "@rasm/mcp suites, official MCP conformance scenarios included",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

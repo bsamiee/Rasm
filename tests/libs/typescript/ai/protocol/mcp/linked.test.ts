@@ -37,7 +37,7 @@ describe('linked plugin', () => {
         Effect.fnUntraced(function* () {
             const { client, handle } = yield* linked();
             const refused = yield* client.callTool({ name: 'unique', arguments: { handle, extra: 'kept' } });
-            assert.deepStrictEqual([refused.isError, lines(refused)], [true, ['extra: not a parameter, this takes none']]);
+            assert.deepStrictEqual([refused.isError, lines(refused)], [true, ['extra: not a parameter, takes none']]);
         }, Effect.scoped),
     );
 

@@ -126,9 +126,9 @@ class Handles extends Context.Service<
         const issueHandle = Effect.flatMap(random.uuidV7(), (id) => RcMap.get(handles, id));
         const added = Record.map(HandleArgument.fields, (field) => Schema.toJsonSchemaDocument(field).schema);
         const open = (tool: string, sealed: string) =>
-            Effect.provideContext(Effect.mapBoth(Jwt.decrypt(Resumed, sealed, key, { audience: tool }), { onFailure: () => McpSchema.InvalidParams.make({ message: 'requestState came from no input request of this server and tool, call again without it' }), onSuccess: ({ claims }) => claims }), crypto);
+            Effect.provideContext(Effect.mapBoth(Jwt.decrypt(Resumed, sealed, key, { audience: tool }), { onFailure: () => McpSchema.InvalidParams.make({ message: 'requestState: not issued for this tool here, call again without it' }), onSuccess: ({ claims }) => claims }), crypto);
         const gate = (subject: Readonly<Record<string, string>>, { annotations, services = Context.empty() }: Pick<Parameters<McpServer.McpServer['Service']['addResource']>[0], 'annotations' | 'services'>) =>
-            Effect.map(Layer.buildWithScope(McpServer.visibility(() => Handles.orInternalError(Effect.tapCause(Context.get(annotations, Handles.Visibility), (cause) => Effect.annotateLogs(Effect.logError('Visibility check failed', cause), subject)))).layer, scope), (gated) => Context.merge(services, gated));
+            Effect.map(Layer.buildWithScope(McpServer.visibility(() => Handles.orInternalError(Effect.tapCause(Context.get(annotations, Handles.Visibility), (cause) => Effect.annotateLogs(Effect.logError('visibility check failed', cause), subject)))).layer, scope), (gated) => Context.merge(services, gated));
         const listed = yield* Ref.make<Record.ReadonlyRecord<'tools' | 'resources' | 'prompts', Record.ReadonlyRecord<string, boolean>>>({ tools: {}, resources: {}, prompts: {} });
         const notifyListChanged = Effect.gen(function* () {
             const current = yield* Effect.all({
@@ -227,7 +227,7 @@ class Handles extends Context.Service<
                 const reserved = Record.keys(added).filter((field) => Record.has(options.tool.inputSchema.properties ?? {}, field));
                 return Array.match(reserved, {
                     onEmpty: () => Effect.flatMap(gate({ [ATTR_GEN_AI_TOOL_NAME]: options.tool.name }, options), (services) => server.addTool({ ...options, tool, handle, services })),
-                    onNonEmpty: (taken) => Effect.annotateLogs(Effect.logError(`Tool ${options.tool.name} takes ${taken.join(', ')}, which the server adds to every tool, and stays unregistered`), { [ATTR_GEN_AI_TOOL_NAME]: options.tool.name }),
+                    onNonEmpty: (taken) => Effect.annotateLogs(Effect.logError(`unregistered, server adds ${taken.join(', ')} to every tool`), { [ATTR_GEN_AI_TOOL_NAME]: options.tool.name }),
                 });
             },
             addResource: (options) => Effect.flatMap(gate({ [ATTR_MCP_RESOURCE_URI]: options.resource.uri }, options), (services) => server.addResource({ ...options, services })),
@@ -270,7 +270,7 @@ class Handles extends Context.Service<
                         Record.filterMap((slot) => Result.fromOption(Record.get(slot.pending, stored), Function.constVoid)),
                         Record.map((json) =>
                             Effect.matchEffect(Effect.provideContext(Schema.decodeEffect(codec)(json), context), {
-                                onFailure: (error) => Effect.as(Effect.annotateLogs(Effect.logWarning('Stored handle state no longer decodes, the handle keeps its default', error), { key: stored }), Option.none<A>()),
+                                onFailure: (error) => Effect.as(Effect.annotateLogs(Effect.logWarning('stored handle state undecodable, default kept', error), { key: stored }), Option.none<A>()),
                                 onSuccess: Effect.succeedSome,
                             }),
                         ),
@@ -302,7 +302,7 @@ class Handles extends Context.Service<
                 const taken = Effect.tx(
                     Effect.gen(function* () {
                         const [known, slot] = yield* Effect.all([TxSubscriptionRef.get(live), TxSubscriptionRef.get(row)]);
-                        yield* Effect.when(new Cause.NoSuchElementError(`Handle ${id} was released`), Effect.succeed(!Record.has(known, id)));
+                        yield* Effect.when(new Cause.NoSuchElementError(), Effect.succeed(!Record.has(known, id)));
                         const [answer, next] = yield* Option.match(hand(turn, query)(slot), { onNone: () => Effect.txRetry, onSome: Effect.succeed });
                         yield* TxSubscriptionRef.set(row, next);
                         return answer;
@@ -314,8 +314,8 @@ class Handles extends Context.Service<
             press: Effect.fnUntraced(function* (handle: string, pressed: string) {
                 const { row } = yield* findHandle(handle);
                 const [slot, sources] = yield* Effect.all([TxSubscriptionRef.get(row), Ref.get(pressers)]);
-                yield* Effect.when(new Cause.NoSuchElementError(`Handle ${handle} holds no row ${pressed}`), Effect.succeed(!slot.rows.items.some((item) => item.key === pressed)));
-                yield* Effect.mapError(Effect.flip(Effect.forEach(sources, (run) => Effect.flip(run(pressed)))), (misses) => new Cause.UnknownError(misses, `Row ${pressed} answered no press`));
+                yield* Effect.when(new Cause.NoSuchElementError(), Effect.succeed(!slot.rows.items.some((item) => item.key === pressed)));
+                yield* Effect.mapError(Effect.flip(Effect.forEach(sources, (run) => Effect.flip(run(pressed)))), (misses) => new Cause.UnknownError(misses, `row ${pressed}: press unanswered`));
             }, Effect.scoped),
             release: (handle) => Effect.scoped(findHandle(handle)).pipe(Effect.andThen(TxSubscriptionRef.update(live, Record.remove(handle))), Effect.andThen(RcMap.invalidate(handles, handle))),
         });
@@ -342,7 +342,7 @@ class Handles extends Context.Service<
                                     poll: ({ params, query }) => Effect.mapError(served.poll(params.handle, query), () => HttpApiError.NotFound.make()),
                                     press: ({ params }) =>
                                         served.press(params.handle, params.key).pipe(
-                                            Effect.tapErrorTag('UnknownError', (error) => Effect.logWarning('Row press failed', error)),
+                                            Effect.tapErrorTag('UnknownError', (error) => Effect.logWarning(error)),
                                             Effect.mapError((error) => (Cause.isUnknownError(error) ? HttpApiError.ServiceUnavailable.make() : HttpApiError.NotFound.make())),
                                         ),
                                     release: ({ params }) => Effect.mapError(served.release(params.handle), () => HttpApiError.NotFound.make()),
@@ -373,7 +373,7 @@ const serverOptions = Effect.fnUntraced(function* <E, R>(
 });
 const operationDuration = Metric.mapInput(
     Metric.histogram(METRIC_MCP_SERVER_OPERATION_DURATION, {
-        description: 'Duration of MCP server operations',
+        description: 'Seconds',
         boundaries: [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 120, 300],
     }),
     Duration.toSeconds,

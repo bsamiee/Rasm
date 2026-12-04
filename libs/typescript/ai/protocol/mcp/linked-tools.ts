@@ -8,7 +8,7 @@ import { registerToolkit, ToolCall } from '#/toolkit';
 
 const Rpcs = RpcGroup.make(
     McpSchema.ListTools,
-    McpSchema.CallTool.setPayload(Schema.Struct({ ...McpSchema.CallTool.payloadSchema.fields, context: Schema.Struct({ clientId: Schema.Int, protocolVersion: Schema.String, clientCapabilities: McpSchema.ClientCapabilities }).annotate({ description: 'Request context of the linked server call' }) })),
+    McpSchema.CallTool.setPayload(Schema.Struct({ ...McpSchema.CallTool.payloadSchema.fields, context: Schema.Struct({ clientId: Schema.Int, protocolVersion: Schema.String, clientCapabilities: McpSchema.ClientCapabilities }) })),
 );
 const LinkedTools = {
     Rpcs,
@@ -25,7 +25,7 @@ const LinkedTools = {
                         const result = yield* registration.handle(given).pipe(
                             Effect.provideService(McpSchema.McpRequestContext, McpSchema.McpRequestContext.of({ ...context, requestMetadata: _meta })),
                             Effect.provideService(ToolCall, { ...ToolCall.defaultValue(), add: (block) => Ref.update(blocks, Array.append(block)) }),
-                            Effect.filterOrFail(Schema.is(McpSchema.CallToolResult), () => McpSchema.InternalError.make({ message: `${name} asked for client input, which a link does not carry` })),
+                            Effect.filterOrFail(Schema.is(McpSchema.CallToolResult), () => McpSchema.InternalError.make({ message: `${name}: client input unsupported over a link` })),
                         );
                         return McpSchema.CallToolResult.make(Struct.evolve(result, { content: Array.appendAll(yield* Ref.get(blocks)) }));
                     }),

@@ -20,7 +20,7 @@ const ToolCall = Object.assign(
         defaultValue: () => ({
             add: () => Effect.void,
             progress: () => Effect.void,
-            input: () => Effect.fail(McpSchema.InternalError.make({ message: 'Client input needs a tool call that carries it to the client' })),
+            input: () => Effect.fail(McpSchema.InternalError.make({ message: 'client input: unsupported outside a tool call' })),
             returnEarly: () => Effect.void,
             awaitRunning: Effect.void,
             call: 0,
@@ -48,7 +48,7 @@ const nearestForms = (query: string, ast: SchemaAST.AST) => {
     ]);
     const nearest = Query.rank(query, forms, (form) => [form.name]);
     return Array.match(nearest, {
-        onEmpty: () => Array.match(declared, { onEmpty: () => 'not a parameter, this takes none', onNonEmpty: (each) => `not a parameter, the parameters here are ${LISTING.format(Array.map(each, ({ name }) => String(name)))}` }),
+        onEmpty: () => Array.match(declared, { onEmpty: () => 'not a parameter, takes none', onNonEmpty: (each) => `not a parameter, takes ${LISTING.format(Array.map(each, ({ name }) => String(name)))}` }),
         onNonEmpty: (ranked) => `not a parameter, nearest ${LISTING.format(Array.map(Array.take(ranked, 3), Struct.get('form')))}`,
     });
 };

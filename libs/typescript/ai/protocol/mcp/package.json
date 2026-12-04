@@ -1,7 +1,7 @@
 {
     "name": "@rasm/mcp",
     "version": "0.1.0",
-    "description": "MCP servers over Effect programs, serving tools and resources over Streamable HTTP or stdio with per-agent state, proxied upstream servers and linked plugins, and the server URLs agent harness files register",
+    "description": "MCP servers over Streamable HTTP or stdio, with per-agent state, proxied upstream servers, and linked plugins",
     "license": "MIT",
     "repository": {
         "type": "git",

@@ -35,7 +35,7 @@ const PROTOCOLS = Array.filter(Handles.protocols, (adapter) => adapter.protocolV
 
 class Endpoint extends Schema.Class<Endpoint, { readonly brand: unique symbol }>('Endpoint')({
     application: Link.fields.application,
-    path: Schema.String.annotate({ description: 'Path of the MCP endpoint the application itself serves' }),
+    path: Schema.String,
 }) {}
 class Listing extends Schema.Opaque<Listing>()(Schema.Struct({ tools: Schema.Array(McpSchema.Tool), resources: Schema.Array(McpSchema.Resource), templates: Schema.Array(McpSchema.ResourceTemplate), prompts: Schema.Array(McpSchema.Prompt) })) {}
 
@@ -102,7 +102,7 @@ class Upstream extends Data.Class<
         const [eventQueue, following, followed] = yield* Effect.all([Queue.unbounded<{ readonly peer: Peer; readonly event: Result.Result<typeof Link.Event.Type, Error> }>(), FiberMap.make<string>(), Ref.make<Record.ReadonlyRecord<string, Upstream>>({})]);
         const follow = ({ peer, events: stream }: Upstream) =>
             stream.pipe(
-                Stream.tapError((error) => Effect.logWarning(`${peerKey(peer)} stopped sending events`, error)),
+                Stream.tapError((error) => Effect.logWarning(`${peerKey(peer)}: events ended`, error)),
                 Stream.result,
                 Stream.runForEach((event) => Queue.offer(eventQueue, { peer, event })),
             );
@@ -115,7 +115,7 @@ class Upstream extends Data.Class<
                 yield* Effect.forEach(Record.keys(before), (peer) => (Record.has(now, peer) ? Effect.void : FiberMap.remove(following, peer)), { discard: true });
                 yield* Effect.forEach(Record.toEntries(now), ([peer, source]) => (before[peer] === source ? Effect.void : FiberMap.run(following, peer, follow(source))), { discard: true });
             },
-            Effect.catchCause((cause) => Effect.logError('Upstream registration failed', cause)),
+            Effect.catchCause((cause) => Effect.logError('upstream registration failed', cause)),
         );
         yield* Stream.zipLatestAll(...Array.map(sources, Stream.prepend([Array.empty<Upstream>()]))).pipe(Stream.map(Array.flatten), Stream.runForEach(reconcile), Effect.forkScoped);
         yield* events({
@@ -126,7 +126,7 @@ class Upstream extends Data.Class<
                         push: false,
                         text: Result.match(event, {
                             onSuccess: ({ name, target, detail }) => Report.text(new Report({ rows: [new Row({ head: [label(peer), name, ...Option.toArray(target)], rows: Option.match(detail, { onNone: Array.empty, onSome: (held) => Report.of(held).rows }) })] })),
-                            onFailure: ({ message }) => `${label(peer)} stopped sending events: ${message}`,
+                            onFailure: ({ message }) => `${label(peer)}: events ended, ${message}`,
                         }),
                     },
                 }),
@@ -137,7 +137,7 @@ class Upstream extends Data.Class<
         const connect = Effect.fnUntraced(function* (peer: Link) {
             const client = yield* links.call((each) => each === peer, Link.key(peer));
             const { tools } = yield* serving(peer) ? client('tools/list', undefined) : Effect.succeed(McpSchema.ListToolsResult.make({ tools: [] }));
-            const unserved = () => McpSchema.InternalError.make({ message: `${label(peer)} serves tools alone` });
+            const unserved = () => McpSchema.InternalError.make({ message: `${label(peer)}: serves tools alone` });
             const source = new Upstream({
                 peer,
                 tools,
@@ -145,7 +145,7 @@ class Upstream extends Data.Class<
                 templates: [],
                 prompts: [],
                 annotations: Context.empty(),
-                events: client('events', undefined).pipe(Stream.catchIf(Schema.is(RpcClientError.RpcClientError), (error) => Stream.fromEffectDrain(Effect.logInfo(`${peerKey(peer)} sends no more events`, error)))),
+                events: client('events', undefined).pipe(Stream.catchIf(Schema.is(RpcClientError.RpcClientError), (error) => Stream.fromEffectDrain(Effect.logInfo(`${peerKey(peer)}: events ended`, error)))),
                 call: (name, given) =>
                     Effect.flatMap(McpSchema.McpRequestContext, (request) => client('tools/call', { name, arguments: given, context: Struct.pick(request, ['clientId', 'protocolVersion', 'clientCapabilities']), _meta: request.requestMetadata })).pipe(
                         Effect.mapError(refuse(`${label(peer)}: unlinked, call again after ${named(peer)} launches`)),
@@ -164,7 +164,7 @@ class Upstream extends Data.Class<
                     return pipe(
                         Array.filter(peers, (peer) => !held.has(peer)),
                         Effect.partition(connect, { concurrency: 'unbounded' }),
-                        Effect.tap(([, refused]) => Effect.forEach(refused, (cause) => Effect.logError('Linked plugin listed no tools', cause), { discard: true })),
+                        Effect.tap(([, refused]) => Effect.forEach(refused, (cause) => Effect.logError('linked plugin: tool listing failed', cause), { discard: true })),
                         Effect.map(([joined]) => {
                             const current: ReadonlyMap<Link, Upstream> = new Map([...kept, ...joined]);
                             return [current, [current.values().toArray()]] as const;
@@ -196,7 +196,7 @@ class Upstream extends Data.Class<
         const connect = Effect.flatMap(endpoint, (at) =>
             Effect.mapError(
                 Effect.flip(Effect.forEach(PROTOCOLS, (protocol) => Effect.flip(Effect.all({ client: McpClient.make(CLIENT_INFO), transport: McpClient.Transport }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ ...at, protocol })))))),
-                (failures) => new Cause.UnknownError(failures, `${peerKey(peer)} answered no MCP protocol: ${Array.map(failures, Struct.get('message')).join('; ')}`),
+                (failures) => new Cause.UnknownError(failures, `${peerKey(peer)}: no MCP protocol answered, ${Array.map(failures, Struct.get('message')).join('; ')}`),
             ),
         );
         const connected = Effect.gen(function* () {
@@ -210,7 +210,7 @@ class Upstream extends Data.Class<
                 );
             const toUpstream = (listing: Listing) => {
                 const [tools, prompts] = [expose(listing.tools, filters.tools), expose(listing.prompts, filters.prompts)];
-                const found = <A>(rows: Record.ReadonlyRecord<string, A>, name: string) => Effect.fromOption(Record.get(rows, name), () => McpSchema.InvalidParams.make({ message: `${named(peer)} MCP server lists no ${name}` }));
+                const found = <A>(rows: Record.ReadonlyRecord<string, A>, name: string) => Effect.fromOption(Record.get(rows, name), () => McpSchema.InvalidParams.make({ message: `${name}: not listed by ${named(peer)} MCP server` }));
                 return new Upstream({
                     peer,
                     annotations,
@@ -237,8 +237,8 @@ class Upstream extends Data.Class<
                 Stream.changesWith(Result.makeEquivalence(Schema.toEquivalence(Listing), Function.constTrue)),
                 Stream.flatMap(
                     Result.match({
-                        onFailure: (cause) => Stream.fromEffectDrain(Effect.logWarning(`${peerKey(peer)} is not answering, its last listing stays offered`, cause)),
-                        onSuccess: (listing) => Stream.fromEffect(Effect.as(Effect.logInfo(`${peerKey(peer)} is answering`), [toUpstream(listing)])),
+                        onFailure: (cause) => Stream.fromEffectDrain(Effect.logWarning(`${peerKey(peer)}: no answer, last listing stays`, cause)),
+                        onSuccess: (listing) => Stream.fromEffect(Effect.as(Effect.logInfo(`${peerKey(peer)}: answering`), [toUpstream(listing)])),
                     }),
                 ),
             );
@@ -319,7 +319,7 @@ const register = Effect.fnUntraced(function* <A>(route: Route, { items, key, reg
         const chosen = yield* Array.isReadonlyArrayNonEmpty(Array.tailNonEmpty(peers)) ? route(peers, given) : Effect.succeed(Array.headNonEmpty(peers));
         const source = yield* Effect.fromOption(
             Array.findFirst(rows, ({ peer }) => peerKey(peer) === peerKey(chosen)),
-            () => McpSchema.InvalidParams.make({ message: `${label(chosen)} serves no ${at}, ${Array.map(peers, label).join(', ')} do` }),
+            () => McpSchema.InvalidParams.make({ message: `${at}: not served by ${label(chosen)}, served by ${Array.map(peers, label).join(', ')}` }),
         );
         return yield* use(source);
     });
@@ -331,7 +331,7 @@ const register = Effect.fnUntraced(function* <A>(route: Route, { items, key, reg
             Array.groupBy(([, item]) => key(item)),
             Record.partition((rows, at) => (owned.has(at) ? Result.fail(rows) : Result.succeed(rows))),
         );
-        yield* Record.isEmptyRecord(shadowed) ? Effect.void : Effect.logError(`Upstream ${Record.keys(shadowed).join(', ')} share a key with the server's own registrations and stay unregistered`);
+        yield* Record.isEmptyRecord(shadowed) ? Effect.void : Effect.logError(`${Record.keys(shadowed).join(', ')}: unregistered, held by this server`);
         const fresh = Record.filterMap(byKey, ([[source, item]], at) =>
             Option.contains(Option.map(Record.get(previous, at), Struct.get('item')), item) ? Result.failVoid : Result.succeed({ item, annotations: Context.merge(source.annotations, Context.make(Handles.Visibility, Effect.map(Ref.get(routes), Record.has(at)))) }),
         );

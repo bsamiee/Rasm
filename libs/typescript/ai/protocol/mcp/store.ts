@@ -50,7 +50,7 @@ const catalog = Catalog.make({ tables: [tables.servers, tables.handles] });
 const unchanged = (before: HandleState | undefined, slot: HandleState) => STORED.every((field) => slot[field] === before?.[field]);
 const callResult = (exit: Exit.Exit<McpSchema.CallToolResult | McpSchema.InputRequired, McpSchema.InternalError>) =>
     Exit.match(exit, {
-        onSuccess: (result) => (Schema.is(McpSchema.InputRequired)(result) ? McpSchema.CallToolResult.make({ isError: true, content: [McpSchema.TextContent.make({ text: 'Asked for client input, call the tool again' })] }) : result),
+        onSuccess: (result) => (Schema.is(McpSchema.InputRequired)(result) ? McpSchema.CallToolResult.make({ isError: true, content: [McpSchema.TextContent.make({ text: 'client input: asked, call the tool again' })] }) : result),
         onFailure: (cause) =>
             Cause.hasInterruptsOnly(cause)
                 ? McpSchema.CallToolResult.make({ content: [McpSchema.TextContent.make({ text: 'interrupted, server restarted, outcome unread' })] })
@@ -109,7 +109,7 @@ const openStore = Effect.fnUntraced(function* ({
             yield* Ref.set(written, slots);
         },
         Effect.provideContext(context),
-        Effect.catchCause((cause) => Effect.logWarning('Handle store flush failed, the next change writes again', cause)),
+        Effect.catchCause((cause) => Effect.logWarning('handle store flush failed, next change writes again', cause)),
     );
     yield* Effect.addFinalizer(() => flush(true));
     yield* live.pipe(

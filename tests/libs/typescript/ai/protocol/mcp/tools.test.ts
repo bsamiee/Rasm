@@ -96,7 +96,7 @@ describe('client input of a stateless client', () => {
             const { probe, tool } = yield* opened(PROTOCOL);
             const { result: asked } = yield* Effect.flatMap(tool('test_input'), Schema.decodeUnknownEffect(Asked));
             const { result: refused } = yield* Effect.flatMap(tool(target, { value: 'replayed' }, { requestState: altered(asked.requestState) }), Schema.decodeUnknownEffect(Called));
-            assert.deepStrictEqual([refused.isError, lines(refused), yield* Ref.get(probe.calls)], [true, ['requestState came from no input request of this server and tool, call again without it'], ['test_input']]);
+            assert.deepStrictEqual([refused.isError, lines(refused), yield* Ref.get(probe.calls)], [true, ['requestState: not issued for this tool here, call again without it'], ['test_input']]);
         }),
     );
 });

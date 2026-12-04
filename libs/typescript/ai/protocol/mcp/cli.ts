@@ -36,18 +36,18 @@ const Subscription = Schema.fromJsonString(Schema.Struct({ method: Schema.Litera
 const setting = <const Name extends string, A, B>(name: Name, schema: Schema.Codec<A, string>, close: (flag: Flag.Flag<A>) => Flag.Flag<B>, description: string) =>
     GlobalFlag.Setting(name)({ flag: close(Flag.String(name).pipe(Flag.withSchema(schema), Flag.withFallbackConfig(Config.schema(schema, name.split('-'))), Flag.withDescription(description))) });
 const Settings = {
-    output: setting('output-dir', Schema.String, Flag.optional, 'Folder holding logs, call results, and every folder a tool names, per application, the platform log and cache folders when absent'),
-    state: setting('state-dir', Schema.String, Flag.optional, 'Folder holding state that outlives a run, the platform data folder when absent'),
+    output: setting('output-dir', Schema.String, Flag.optional, 'Folder of logs and files per application, platform log and cache folders when absent'),
+    state: setting('state-dir', Schema.String, Flag.optional, 'Folder of state kept across runs, platform data folder when absent'),
     hosts: setting('allowed-hosts', Schema.String.pipe(Schema.decodeTo(Schema.Array(Schema.String), { decode: SchemaGetter.split(), encode: SchemaGetter.forbiddenEncoding })), Flag.withDefault([]), 'Comma-separated Host headers accepted beyond loopback and the bound address'),
     retention: setting('retention', Schema.DurationFromString, Flag.withDefault(Duration.hours(1)), 'How long an idle handle stays'),
-    limit: setting('notices', Count, Flag.withDefault(256), 'Notices a handle can fall behind by before the oldest drop'),
-    budget: setting('notice-characters', Count, Flag.withDefault(8000), 'Characters of notices a result leads with, the rest waiting for the next call'),
-    within: setting('answer-within', Schema.DurationFromString, Flag.withDefault(Duration.seconds(50)), 'How long a call runs before its result returns early, the call finishing as an event of a later result, inside the minute a host waits for an answer'),
+    limit: setting('notices', Count, Flag.withDefault(256), 'Notices a handle keeps before the oldest drop'),
+    budget: setting('notice-characters', Count, Flag.withDefault(8000), 'Characters of notices leading a result, the rest waiting for the next call'),
+    within: setting('answer-within', Schema.DurationFromString, Flag.withDefault(Duration.seconds(50)), 'How long a call runs before it returns early, its result leading a later one'),
 };
 const CallArguments = {
-    tool: Argument.String('tool').pipe(Argument.withDescription('Tool to call, one listed under TOOLS')),
+    tool: Argument.String('tool').pipe(Argument.withDescription('Name listed under TOOLS')),
     given: Argument.String('json').pipe(Argument.withSchema(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))), Argument.withDefault({}), Argument.withDescription('Tool parameters as one JSON object')),
-    handle: Flag.optional(Flag.String('handle').pipe(Flag.withDescription('Handle from an earlier result, carrying its state into this call'))),
+    handle: Flag.optional(Flag.String('handle').pipe(Flag.withDescription('Handle from an earlier result'))),
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -65,7 +65,7 @@ const serve = Effect.fnUntraced(function* <E, R, E2, R2, const Declared extends 
 ) {
     const name = identifier.slice(identifier.lastIndexOf('.') + 1);
     const [named, files] = yield* Effect.all([Effect.map(Handles.scheme(name), (scheme) => ({ ...manifest, name: scheme })), FileSystem.FileSystem]);
-    const Listen = setting('listen', Schema.HostPortFromString, (flag) => Flag.optional(flag).pipe(Flag.map(Option.orElse(() => declared))), 'Endpoint as host:port or [IPv6]:port, a host name binding every address it resolves to, the address its service manager listens on when absent');
+    const Listen = setting('listen', Schema.HostPortFromString, (flag) => Flag.optional(flag).pipe(Flag.map(Option.orElse(() => declared))), 'host:port or [IPv6]:port, every address a host name resolves to, service manager address when absent');
     const folders = Effect.map(Effect.all([Settings.output, Settings.state]), ([output, state]) => {
         const paths = envPaths(identifier, { suffix: '' });
         const folder: Folders['Service']['folder'] = (target, { name: kind, platform: [base, ...below] }) => Option.match(output, { onNone: () => join(paths[base], ...below), onSome: (root) => join(root, target, kind) });
@@ -79,7 +79,7 @@ const serve = Effect.fnUntraced(function* <E, R, E2, R2, const Declared extends 
         { ...CallArguments, address: Listen.flag },
         Effect.fnUntraced(
             function* ({ tool: wanted, given, handle, address }) {
-                const bound = yield* Effect.fromOption(address, () => new Cause.NoSuchElementError(`call reaches a server over HTTP, name its address with --${Listen.id}`));
+                const bound = yield* Effect.fromOption(address, () => new Cause.NoSuchElementError(`no server address, set --${Listen.id}`));
                 const [client, { folder }] = yield* Effect.all([connect(bound), folders]);
                 const tool = yield* Unmatched.single(yield* client.listTools(), 'tool', Option.some(wanted), (each) => [each.name]);
                 const result = yield* client.callTool({ tool, arguments: { ...given, ...Record.getSomes({ handle }) } });
@@ -107,7 +107,7 @@ const serve = Effect.fnUntraced(function* <E, R, E2, R2, const Declared extends 
             Effect.scoped,
             Effect.provide(layerNodeHttpOptions({ keepAlive: true })),
         ),
-    ).pipe(Command.withDescription('Calls one tool of the running server and prints its result blocks in order, an image or other binary block as the path of a file holding it'));
+    ).pipe(Command.withDescription('Calls a tool of the running server, printing binary result blocks as paths of files holding them'));
     const described = Effect.fnUntraced(function* (doc: HelpDoc.HelpDoc) {
         const [, address] = yield* Listen.flag.parse({ flags: {}, arguments: [] });
         const offered = yield* address.pipe(
@@ -123,7 +123,7 @@ const serve = Effect.fnUntraced(function* <E, R, E2, R2, const Declared extends 
             Array.map((tool) => ({ name: tool.name, alias: undefined, shortDescription: undefined, description: Array.headNonEmpty(String.split(tool.description ?? '', '\n')) })),
         );
         return Option.match(rows, {
-            onNone: () => ({ ...doc, description: [doc.description, Option.match(address, { onNone: () => `No server address is set, name it with --${Listen.id}`, onSome: (bound) => `No server answers at ${Host.formatHostPort(bound)}, run ${named.name} with no subcommand to start one` })].join('\n  ') }),
+            onNone: () => ({ ...doc, description: [doc.description, Option.match(address, { onNone: () => `No server address, set --${Listen.id}`, onSome: (bound) => `No server at ${Host.formatHostPort(bound)}, start one with ${named.name}` })].join('\n  ') }),
             onSome: (listed) => Array.match(listed, { onEmpty: () => doc, onNonEmpty: (commands) => ({ ...doc, subcommands: [{ group: 'TOOLS', commands }] }) }),
         });
     });
