@@ -22,7 +22,8 @@ const UnifiedLog = Layer.effect(
     Effect.gen(function* () {
         const { ffi, native } = yield* DarwinFfi;
         const { _dyld_image_count, _dyld_get_image_header, _os_log_impl } = native;
-        const { segment, section, buffer, argument } = sdk.os_log;
+        const { segment, section, argument } = sdk.os_log;
+        const buffer = Buffer.from(sdk.os_log.buffer);
         const handles = yield* scopedStack;
         const literal = Buffer.from(`${sdk.os_log.format}\0`);
         const length = new BigUint64Array(1);
@@ -46,10 +47,7 @@ const UnifiedLog = Layer.effect(
                                 if (native.os_log_type_enabled(log, type) === 0) {
                                     return;
                                 }
-                                const content = message();
-                                const record = Buffer.alloc(buffer.length + Buffer.byteLength(content) + 1);
-                                record.set(buffer);
-                                record.write(content, buffer.length);
+                                const record = Buffer.concat([buffer, Buffer.from(`${message()}\0`)]);
                                 const at = ffi.getRawPointer(record);
                                 ffi.setUint64(at, argument, at + BigInt(buffer.length));
                                 _os_log_impl(dso, log, type, format, record, buffer.length);
