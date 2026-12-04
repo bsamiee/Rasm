@@ -12,12 +12,12 @@ use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_mcp::{HubService, McpError, Progress, ToolError, fail, refuse, uses_legacy_lifecycle};
 use rmcp::handler::client::progress::ProgressDispatcher;
 use rmcp::model::{
-    CallToolRequest, CallToolRequestParams, CallToolResponse, CancelTaskParams, CancelTaskRequest, ClientRequest, CompleteRequest, CompleteRequestParams, CompleteResult, CustomRequest, CustomResult,
-    DEFAULT_MRTR_MAX_ROUNDS, DiscoverResult, GetMeta as _, GetPromptRequest, GetPromptRequestParams, GetPromptResponse, GetSkillRequest, GetSkillRequestParams, GetSkillResult, GetTaskParams,
-    GetTaskRequest, GetTaskResult, InitializeRequestParams, InitializeResult, InputRequest, InputResponses, ListPromptsRequest, ListPromptsResult, ListResourceTemplatesRequest,
-    ListResourceTemplatesResult, ListResourcesRequest, ListResourcesResult, ListSkillsRequest, ListSkillsResult, ListToolsRequest, ListToolsResult, PaginatedRequestParams,
-    ReadResourceDirectoryRequest, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequest, ReadResourceRequestParams, ReadResourceResponse, RequestMetaObject,
-    ServerConfig, ServerNotification, ServerRequest, ServerResult, SubscriptionFilter, UpdateTaskParams, UpdateTaskRequest,
+    CallToolRequest, CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams, CancelTaskRequest, ClientRequest, CompleteRequest, CompleteRequestParams, CompleteResult,
+    CustomRequest, CustomResult, DEFAULT_MRTR_MAX_ROUNDS, DiscoverResult, GetMeta as _, GetPromptRequest, GetPromptRequestParams, GetPromptResponse, GetPromptResult, GetSkillRequest,
+    GetSkillRequestParams, GetSkillResult, GetTaskParams, GetTaskRequest, GetTaskResult, InitializeRequestParams, InitializeResult, InputRequest, InputResponses, ListPromptsRequest,
+    ListPromptsResult, ListResourceTemplatesRequest, ListResourceTemplatesResult, ListResourcesRequest, ListResourcesResult, ListSkillsRequest, ListSkillsResult, ListToolsRequest, ListToolsResult,
+    PaginatedRequestParams, ReadResourceDirectoryRequest, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequest, ReadResourceRequestParams, ReadResourceResponse,
+    ReadResourceResult, RequestMetaObject, ResultType, ServerConfig, ServerNotification, ServerRequest, ServerResult, SubscriptionFilter, UpdateTaskParams, UpdateTaskRequest,
 };
 use rmcp::service::{PeerRequestOptions, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceError};
@@ -178,11 +178,26 @@ impl Relay {
             }
         };
         match received {
-            Ok(answer) => {
+            Ok(mut answer) => {
                 self.state.send_if_modified(|held| {
                     held.heard = Instant::now();
                     mem::take(&mut held.failures) > 0
                 });
+                if uplink.info.protocol_version.has_initialize()
+                    && !uses_legacy_lifecycle(context)
+                    && let ServerResult::CallToolResult(CallToolResult { result_type, .. })
+                    | ServerResult::CompleteResult(CompleteResult { result_type, .. })
+                    | ServerResult::GetPromptResult(GetPromptResult { result_type, .. })
+                    | ServerResult::GetSkillResult(GetSkillResult { result_type, .. })
+                    | ServerResult::ListPromptsResult(ListPromptsResult { result_type, .. })
+                    | ServerResult::ListResourceTemplatesResult(ListResourceTemplatesResult { result_type, .. })
+                    | ServerResult::ListResourcesResult(ListResourcesResult { result_type, .. })
+                    | ServerResult::ListSkillsResult(ListSkillsResult { result_type, .. })
+                    | ServerResult::ListToolsResult(ListToolsResult { result_type, .. })
+                    | ServerResult::ReadResourceResult(ReadResourceResult { result_type, .. }) = &mut answer
+                {
+                    result_type.get_or_insert(ResultType::COMPLETE);
+                }
                 Ok(answer)
             }
             Err(ServiceError::McpError(refused)) => {
