@@ -7,13 +7,10 @@ import { Config, Effect, FileSystem, Function, Record, Schema } from 'effect';
 
 const execute = executor(
     Schema.Struct({
-        runs: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Invocations the plugin infers, each a program and its arguments' }),
-        results: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({
-            description:
-                "Result bundle paths, each removed before the first invocation runs, as xcodebuild refuses a result bundle path that exists, the invocation at a path's index writing its bundle through -resultBundlePath into a temporary folder that every bundle leaves for its path once the last invocation ends, as xcodebuild resolves the package graph again at each write under the root of a package it tests and invalidates the test bundles it runs",
-        }),
-        outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Files the configuration writes, which the target's outputs name through {options.outputs.<n>}" }),
-    }).annotate({ description: "Runs swift and xcodebuild invocations in order with Nx's per-task environment removed and git status.branch off after the caller's GIT_CONFIG_<n> entries, stopping at the first failure" }),
+        runs: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Invocations as argument lists' }),
+        results: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Result bundle path of each invocation by index, replaced by each run' }),
+        outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Paths the target outputs name as {options.outputs.<n>}' }),
+    }).annotate({ description: 'Runs swift and xcodebuild invocations in order without NX_ variables and with git status.branch off, stopping at the first failure' }),
     function* ({ runs, results = [], __unparsed__: words }, { root: cwd }) {
         const [fs, count] = yield* Effect.all([FileSystem.FileSystem, Config.withDefault(Config.Int('GIT_CONFIG_COUNT'), 0)]);
         const stage = yield* fs.makeTempDirectoryScoped();

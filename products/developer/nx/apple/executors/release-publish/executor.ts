@@ -13,11 +13,11 @@ const Assets = Schema.fromJsonString(Schema.Struct({ assets: Schema.Array(Schema
 const execute = executor(
     Schema.Struct({
         dryRun: Schema.Boolean.annotate({ description: 'Prints what the run publishes and publishes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey),
-        exports: Schema.Array(Schema.Struct({ archive: Schema.String.annotate({ description: 'The .xcarchive whose app states its Sparkle feed in SUFeedURL, beside the disk image pack--ditto writes of that app' }) })).annotate({ description: 'Archived apps whose disk image gets a Sparkle feed' }),
+        exports: Schema.Array(Schema.Struct({ archive: Schema.String })).annotate({ description: 'Archives of apps stating SUFeedURL, their disk images beside them' }),
     }).annotate({
         hidden: true,
         description:
-            "Signs a Sparkle feed for the disk images beside each archive among the files the target's dependentTasksOutputFiles input matches in the outputs of the tasks it depends on with generate_appcast under the key SPARKLE_ED_PRIVATE_KEY holds, pointing at the image's asset on the GitHub release of the project's tag at the checked-out commit, the tag nx release made from the release tag pattern of the project's release group, and uploads it to the R2 bucket SPARKLE_FEED_BUCKET names at the path of the app's SUFeedURL with cf r2 objects put, fails naming those outputs where they hold no matching file, and where an archive has no disk image beside it, either variable is unset, or nx release released no version of the project at that commit names what is missing and publishes nothing; runs through nx release publish, a dry run previewing every project",
+            "Signs a Sparkle feed of each archive's disk images with generate_appcast under SPARKLE_ED_PRIVATE_KEY, downloading from the GitHub release of the project's tag at HEAD, and uploads it to R2 bucket SPARKLE_FEED_BUCKET at the path of SUFeedURL; prints why and publishes nothing where an archive has no disk image, a variable is unset, or HEAD holds no tag, and fails where the release lacks the image",
     }),
     function* ({ exports, dryRun, __unparsed__: words }, { files, project, root: cwd, tag: released }) {
         const [latest, fs, packed, [held, missing]] = yield* Effect.all([released, FileSystem.FileSystem, files, Effect.partition(['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_FEED_BUCKET'], (variable) => Effect.mapError(Config.String(variable), Function.constant(variable)))]);
@@ -29,13 +29,13 @@ const execute = executor(
                 const images = packed.filter((file) => dirname(file) === folder && extname(file) === '.dmg').map((file) => basename(file));
                 const named = images.join(', ');
                 if (!Array.isArrayNonEmpty(images)) {
-                    return yield* Console.log(`Skipped the Sparkle feed of ${archive}: no disk image sits beside it, which pack--ditto writes where ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set`);
+                    return yield* Console.log(`skipped Sparkle feed of ${archive}: no disk image beside it, pack--ditto writes one where ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set`);
                 }
                 if (!Predicate.isTupleOf(held, 2)) {
-                    return yield* Console.log(`Skipped the Sparkle feed of ${named}: ${missing.join(' and ')} not set`);
+                    return yield* Console.log(`skipped Sparkle feed of ${named}: ${missing.join(', ')} not set`);
                 }
                 if (dryRun) {
-                    return yield* Console.log(`Would publish the Sparkle feed of ${named} for ${tag} through generate_appcast and cf r2 objects put`);
+                    return yield* Console.log(`would publish Sparkle feed of ${named}: ${tag}`);
                 }
                 const [key, bucket] = held;
                 const [image] = images;
@@ -48,7 +48,7 @@ const execute = executor(
                 yield* Effect.forEach(images, (name) => fs.copyFile(join(cwd, folder, name), join(staging, name)), { discard: true });
                 yield* spawn(['generate_appcast', '--ed-key-file', '-', '--download-url-prefix', new URL('.', asset.url).href, '-o', appcast, ...words, staging], { cwd, stdin: Stream.encodeText(Stream.make(key)) });
                 yield* spawn([fileURLToPath(new URL(cf.bin.cf, import.meta.resolve('cf/package.json'))), 'r2', 'objects', 'put', feed.pathname.slice(1), '--bucket-name', bucket, '--file', appcast, '--content-type', 'application/xml'], { cwd });
-                return yield* Console.log(`Published the Sparkle feed of ${named} at ${feed.href}`);
+                return yield* Console.log(`published Sparkle feed of ${named}: ${feed.href}`);
             }),
             { discard: true },
         );

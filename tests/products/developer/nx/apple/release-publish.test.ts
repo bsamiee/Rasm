@@ -42,7 +42,7 @@ describe('release-publish', () => {
 
         await execute({ exports: [{ archive: 'Relay/build/Relay/Relay.xcarchive' }], dryRun: true }, workspace.context(graph, 'Relay', 'nx-release-publish'));
 
-        expect(log).toHaveBeenCalledWith('Would publish the Sparkle feed of Relay.dmg for Relay-v1.0.0 through generate_appcast and cf r2 objects put');
+        expect(log).toHaveBeenCalledWith('would publish Sparkle feed of Relay.dmg: Relay-v1.0.0');
     });
 
     it('signs the feed under the release asset prefix and uploads it to the SUFeedURL path through the bin the cf package declares', async ({ workspace, tagged }) => {
@@ -84,7 +84,7 @@ printf '%s\n' '<rss />' > "$6"`,
 
         const { success } = await execute({ exports: [{ archive: 'Relay/build/Relay/Relay.xcarchive' }] }, workspace.context(graph, 'Relay', 'nx-release-publish'));
 
-        expect({ success, logged: log.mock.calls.map((call) => String(call.at(-1))) }).toStrictEqual({ success: true, logged: [expect.stringMatching(/^Skipped the Sparkle feed of Relay\/build\/Relay\/Relay\.xcarchive: no disk image sits beside it/u)] });
+        expect({ success, logged: log.mock.calls.map((call) => String(call.at(-1))) }).toStrictEqual({ success: true, logged: [expect.stringMatching(/^skipped Sparkle feed of Relay\/build\/Relay\/Relay\.xcarchive: no disk image beside it/u)] });
     });
 
     it('refuses where pack--ditto wrote nothing, naming its declared outputs', async ({ workspace, tagged }) => {

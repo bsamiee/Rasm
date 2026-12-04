@@ -106,6 +106,6 @@ describe(AppleVersionActions, () => {
         tree.write('packages/my-lib/Viewer.xcodeproj/project.xcproj', MANIFESTS['Viewer.xcodeproj/project.xcproj'].text.replace('    "MARKETING_VERSION": "1.0.0",\n', ''));
         const actions = await createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj' });
 
-        await expect(actions.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow(/^Cannot read the version of packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: .*it states no MARKETING_VERSION/su);
+        await expect(actions.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow(/^Cannot read the version of packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: .*no MARKETING_VERSION/su);
     });
 });

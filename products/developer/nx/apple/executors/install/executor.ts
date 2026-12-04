@@ -9,19 +9,16 @@ import { execute as run } from '#/executors/run/executor';
 
 const execute = executor(
     Schema.Struct({
-        run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'The swift build invocation that writes the product' }),
-        sign: Schema.NonEmptyArray(Schema.String).annotate({ description: 'The codesign invocation that takes --sign <identity> and the signed file' }),
-        product: Schema.String.annotate({ description: 'Executable product the plugin infers from swift package describe' }),
-    }).annotate({
-        description:
-            "Builds a SwiftPM executable product in release, signs a copy staged beside ~/.local/bin/<product>, the per-user folder launchd's PATH holds, under the Apple Development identity with the hardened runtime, and exchanges it with the executable installed there by one rename, or two where the volume exchanges none",
-    }),
+        run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'swift build invocation writing the product' }),
+        sign: Schema.NonEmptyArray(Schema.String).annotate({ description: 'codesign invocation without its --sign <identity> and file' }),
+        product: Schema.String.annotate({ description: 'Executable product to install' }),
+    }).annotate({ description: 'Builds a SwiftPM executable product, signs it under the Apple Development identity, and swaps it over ~/.local/bin/<product>, running processes keeping the image they started from' }),
     function* ({ run: build, sign, product, __unparsed__: words }, context) {
         const at = join(homedir(), '.local', 'bin', product);
         yield* Effect.promise(() => run({ runs: [build], __unparsed__: words }, context));
         const bin = yield* spawn([...build, ...words, '--show-bin-path'], { cwd: context.root });
         yield* install([[join(bin.trim(), product), at]], (staged) => spawn([...sign, '--sign', 'Apple Development', staged], { cwd: context.root }));
-        yield* Console.log(`Replaced ${at} by rename, so a running process keeps the image it started from`);
+        yield* Console.log(`installed: ${at}`);
     },
 );
 

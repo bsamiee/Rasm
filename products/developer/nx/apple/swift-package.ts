@@ -103,11 +103,11 @@ const packageParts = ({ file, folder, name, root, title, built, products, publis
             configurations: { release: { runs: [release], outputs: listOutputs(bins.release) } },
             ...(products.some((product) => published.some((entry) => Glob.match(Glob.make(entry), relative(folder, join(bins.release, product.name))))) && { defaultConfiguration: 'release' }),
             metadata: {
-                description: `Builds ${title} with swift build, in release under the release configuration, restoring its products from the cache where they are executables alone`,
+                description: `Builds ${title}, caching its products where every one is an executable and no target holds resources`,
                 help: { command: 'swift build --help', example: { args: ['--product', products[0]?.name ?? title] } },
             },
         },
-        'check--swift-build': { executor: 'nx:noop', dependsOn: ['build--swift-build'], inputs, metadata: { description: `Type-checks ${title} with swift build`, help: { command: 'swift build --help', example: { args: ['--configuration', 'release'] } } } },
+        'check--swift-build': { executor: 'nx:noop', dependsOn: ['build--swift-build'], inputs, metadata: { help: { command: 'swift build --help', example: { args: ['--configuration', 'release'] } } } },
         ...(suite !== undefined && {
             'test--swift': {
                 executor: 'run',
@@ -115,7 +115,7 @@ const packageParts = ({ file, folder, name, root, title, built, products, publis
                 dependsOn: ['build--swift-build'],
                 inputs,
                 options: { runs: [['swift', 'test', ...pinned]] },
-                metadata: { description: `Tests ${title} with swift test`, help: { command: 'swift test --help', example: { args: ['--filter', suite.name] } } },
+                metadata: { help: { command: 'swift test --help', example: { args: ['--filter', suite.name] } } },
             },
         }),
     };
@@ -126,7 +126,7 @@ const packageParts = ({ file, folder, name, root, title, built, products, publis
             options: { commands: ['...', ['swift', 'package', '--package-path', folder, 'clean']], cwd: '.' },
             configurations: { cache: { commands: ['...', ['swift', 'package', '--package-path', folder, 'reset']] } },
             metadata: {
-                description: `Removes the build folder of ${title} with swift package clean, and under configuration cache removes the build folder whole, dependency checkouts and repositories included, with swift package reset`,
+                description: `Removes the build artifacts of ${title}, and under configuration cache its whole build folder, dependency checkouts included`,
                 help: { command: 'swift package clean --help', example: {} },
             },
         },
@@ -159,7 +159,7 @@ const packageParts = ({ file, folder, name, root, title, built, products, publis
 const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, options: { outputPath }, forEach, memoize }: Workspace, manifests: readonly string[], developer: Option.Option<string>, containers: readonly Container[]) {
     const toolchain = Option.all([developer, Option.fromNullOr(yield* Effect.promise(() => which('swift', { nothrow: true })))]);
     const [fs, toolchains, bundled] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('TOOLCHAINS')), Effect.promise(() => globWithWorkspaceContext(workspaceRoot, ['**/{Info.plist,*.entitlements}']))]);
-    yield* Effect.when(Effect.logWarning(`No project is inferred from ${manifests.join(', ')}: swift is absent on this host`), Effect.succeed(Option.isNone(toolchain) && manifests.length > 0));
+    yield* Effect.when(Effect.logWarning(`no project from ${manifests.join(', ')}: no Swift toolchain`), Effect.succeed(Option.isNone(toolchain) && manifests.length > 0));
     const installed = Option.match(toolchain, { onNone: () => [], onSome: ([path, swift]) => [join(path, '..', 'version.plist'), swift] });
     const read = Effect.fnUntraced(function* (file: string) {
         const folder = dirname(file);
@@ -178,7 +178,7 @@ const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, options: { o
     const packages = (yield* forEach(Option.isSome(toolchain) ? manifests : [], read)).map(([, local]) => local);
     const folders = packages.flatMap(({ file, targets }) => targets.map(({ at }) => ({ file, at })));
     const nested = Array.cartesian(folders, manifests).filter(([{ file, at }, inner]) => inner !== file && ancestorDirectories(inner).includes(at));
-    yield* Effect.forEach(nested, ([{ file }, inner]) => Effect.logWarning(`${inner} sits inside a target folder of ${file}, so SwiftPM compiles it into that target`), { discard: true });
+    yield* Effect.forEach(nested, ([{ file }, inner]) => Effect.logWarning(`${inner}: compiled into a target of ${file}, exclude or move it`), { discard: true });
     const related = relate(workspaceRoot, packages);
     return { ...related, parts: packages.flatMap((local) => packageParts(local, related.inputs(local), outputPath)) };
 });

@@ -56,9 +56,9 @@ const Report = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const analyzer = Effect.try({ try: () => fileURLToPath(import.meta.resolve(`${CORE}/nx-apple-analyzer`)), catch: () => new Cause.NoSuchElementError(`${plugin.name} resolves no ${CORE} core on this host`) }).pipe(
+const analyzer = Effect.try({ try: () => fileURLToPath(import.meta.resolve(`${CORE}/nx-apple-analyzer`)), catch: () => new Cause.NoSuchElementError(`no package ${CORE}`) }).pipe(
     Effect.tap((binary) => FileSystem.FileSystem.use((fs) => fs.access(binary))),
-    Effect.catchReason('PlatformError', 'NotFound', () => new Cause.NoSuchElementError(`the ${CORE} core is absent, ${BUILDER} builds it`)),
+    Effect.catchReason('PlatformError', 'NotFound', () => new Cause.NoSuchElementError(`${CORE} absent, ${BUILDER} builds it`)),
 );
 
 const isPackage = (at: string) => extname(at) !== '.xcodeproj';
@@ -71,12 +71,12 @@ const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, m
     const analysis = (binary: string) =>
         spawn([binary, 'analyze', ...containers], { cwd: workspaceRoot }).pipe(
             Effect.flatMap(Schema.decodeEffect(Report)),
-            Effect.catchTag('SchemaError', ({ message }) => new Cause.NoSuchElementError(`the ${CORE} core reports in a form this plugin does not read, ${BUILDER} rebuilds it: ${message}`)),
+            Effect.catchTag('SchemaError', ({ message }) => new Cause.NoSuchElementError(`${CORE} report unreadable, ${BUILDER} rebuilds it: ${message}`)),
             Effect.map((report) => ({ found: report.containers, sources: [FILES, '**/*.{xcscheme,xcconfig,xctestplan,entitlements,plist}'], installed: [binary], failures: Record.collect(report.failures, (path, reason): [string, Error] => [marker(path), new Cause.UnknownError(path, reason)]) })),
         );
     const analyze = Effect.gen(function* () {
         const xcodebuild = Effect.flatMap(Effect.fromOption(developer), (path) => fs.access(join(path, 'usr', 'bin', 'xcodebuild')));
-        yield* Effect.mapError(xcodebuild, () => new Cause.NoSuchElementError('xcodebuild is absent on this host'));
+        yield* Effect.mapError(xcodebuild, () => new Cause.NoSuchElementError('xcodebuild absent'));
         const binary = yield* analyzer;
         const manifest = yield* Effect.fromNullishOr(findPackageJSON(pathToFileURL(binary)));
         const readStamp = fs.readFileString(`${binary}.hash`).pipe(
@@ -86,11 +86,11 @@ const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, m
         const { sources, files: hashes } = isProject(relativize(dirname(manifest))) ? yield* readStamp : { sources: [], files: {} };
         const found = yield* Effect.promise(() => multiGlobWithWorkspaceContext(workspaceRoot, [...sources]));
         const changed = Array.union(found.flat(), Record.keys(hashes)).filter((file) => hashes[file] !== hashFile(join(workspaceRoot, file)));
-        yield* Effect.when(new Cause.UnknownError(changed, `the ${CORE} core predates ${changed.join(', ')}, ${BUILDER} rebuilds it`), Effect.succeed(changed.length > 0));
+        yield* Effect.when(new Cause.UnknownError(changed, `${CORE} predates ${changed.join(', ')}, ${BUILDER} rebuilds it`), Effect.succeed(changed.length > 0));
         return (yield* memoize(FILES, analysis(binary), () => Effect.succeed(manifests))).found;
     });
-    const analyzed = Effect.catchIf(analyze, Cause.isNoSuchElementError, ({ message }) => Effect.as(Effect.logWarning(`No Xcode target is inferred from ${containers.join(', ')}: ${message}`), []));
-    yield* forEach(legacy, (file) => Effect.fail(new Cause.UnknownError(file, `${file} has no reader, and no project.xcproj sits beside it`)));
+    const analyzed = Effect.catchIf(analyze, Cause.isNoSuchElementError, ({ message }) => Effect.as(Effect.logWarning(`no Xcode target from ${containers.join(', ')}: ${message}`), []));
+    yield* forEach(legacy, (file) => Effect.fail(new Cause.UnknownError(file, `${file}: no project.xcproj beside it`)));
     const found = (yield* forEach(Array.take(containers, 1), () => analyzed)).flatMap(([, each]) => each);
     const building = (path: string) => {
         const workspaces = found.filter((container) => extname(container.path) === '.xcworkspace' && container.projects.includes(path));
@@ -173,12 +173,9 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
                 options: { runs: builds },
                 configurations: Record.mapEntries(configured, (added, variant) => [variant.toLowerCase(), { runs: builds.map((run) => [...run, ...added]) }]),
                 ...launched,
-                metadata: {
-                    description: 'Builds each shared scheme with xcodebuild build for the architecture of this Mac, as app builds do, so a package scheme reuses the modules app builds compiled, pack--ditto archiving the schemes with installed products',
-                    help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } },
-                },
+                metadata: { description: 'Builds each shared scheme for the architecture of this Mac alone', help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } },
             },
-            'check--xcodebuild': { executor: 'nx:noop', dependsOn: ['build--xcodebuild'], inputs: read, metadata: { description: 'Type-checks each shared scheme with xcodebuild build', help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } } },
+            'check--xcodebuild': { executor: 'nx:noop', dependsOn: ['build--xcodebuild'], inputs: read, metadata: { help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } } },
             'upgrade--xcodebuild': {
                 executor: `${nx.name}:upgrade`,
                 inputs: read,
@@ -191,7 +188,7 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
                     ].map((apply) => ({ apply })),
                 },
                 metadata: {
-                    description: `Removes the checkouts and state of ${name}'s upgrade package folder, keeping its git mirrors, links ${name}'s Package.resolved to the one of the local package it names, which upgrade--swift-package of that package moves, or removes it where ${name} names none, then resolves its package references with xcodebuild -resolvePackageDependencies, which keeps each pin their requirements allow and so resolves the versions the local package resolved, else the newest releases their requirements allow`,
+                    description: seed === undefined ? `Moves Package.resolved of ${name} to the newest releases its requirements allow` : `Links Package.resolved of ${name} to ${seed}, then resolves its packages`,
                     help: { command: 'xcodebuild -resolvePackageDependencies -help', example: { options: { dryRun: true } } },
                 },
             },
@@ -205,7 +202,7 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
                     },
                 },
                 metadata: {
-                    description: `Removes the build products of each shared scheme with xcodebuild clean, and under configuration cache removes the per-user DerivedData folder of ${name}, which the projects of a workspace build into and its workspace project alone removes, two folders above the BUILD_ROOT xcodebuild -showBuildSettings -json prints for the first scheme building an Xcode project through the workspace, as it prints no settings for a scheme building Swift packages alone, and the package folder upgrade--xcodebuild resolves into, its git mirrors included`,
+                    description: `Removes the build products of each shared scheme, and under configuration cache ${located === undefined ? '' : `the DerivedData folder of ${name} and `}the package folder upgrade--xcodebuild resolves into`,
                     help: { command: 'xcodebuild clean -help', example: { args: ['-quiet'] } },
                 },
             },
@@ -218,10 +215,7 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
                 ...results(defaults.length),
                 configurations: { ...Record.mapEntries({ ...configured, ...SANITIZERS }, (added, variant) => [variant.toLowerCase(), configureTests(defaults, added, variant)]), ...Record.map(plans, () => ({ runs: [], results: [] })) },
                 ...launched,
-                metadata: {
-                    description: `Tests the default test plan of each shared scheme with xcodebuild, or the scheme's own testables where it references no plan, each run first removing the result bundle an earlier run or cache restore left at <outputPath>/<scheme>[-<plan>][-<configuration>].xcresult, then writing its own there, ${Record.collect(SANITIZERS, (variant, added) => `under configuration ${variant} adding ${added.join(' ')}`).join(', ')}, and runs nothing under the configuration of another plan's name, which test--xcodebuild-plans runs`,
-                    help: { command: 'xcodebuild test -help', example: { args: ['-parallel-testing-enabled', 'YES'] } },
-                },
+                metadata: { description: 'Tests the default test plan of each shared scheme, or its testables where it references no plan', help: { command: 'xcodebuild test -help', example: { args: ['-parallel-testing-enabled', 'YES'] } } },
             },
             ...(others.length > 0 && {
                 'test--xcodebuild-plans': {
@@ -232,11 +226,7 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
                     options: { runs: [] },
                     ...results(Math.max(...Record.values(plans).map((rows) => rows.length))),
                     configurations: Record.map(plans, (rows) => configureTests(rows)),
-                    metadata: {
-                        description:
-                            "Tests each test plan a shared scheme references beside its default one with xcodebuild -testPlan, under the configuration of the plan's name in lowercase and never cached, as performance plans measure this Mac alone, writing <outputPath>/<scheme>-<plan>.xcresult, and runs nothing with no configuration",
-                        help: { command: 'xcodebuild test -help', example: { args: ['-test-iterations', '3'] } },
-                    },
+                    metadata: { description: 'Tests each other test plan under the configuration of its lowercase name, and nothing with no configuration', help: { command: 'xcodebuild test -help', example: { args: ['-test-iterations', '3'] } } },
                 },
             }),
         }),
@@ -248,11 +238,7 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
                 inputs: read,
                 options: { runs: archives.map(({ scheme, configuration }) => invoke('archive', scheme, ...generic, '-configuration', configuration)), ...(outputPath !== undefined && { symbols: join(outputPath, 'dSYMs') }) },
                 configurations: Record.map(debugged, (rows) => ({ runs: rows.map(Struct.get('run')) })),
-                metadata: {
-                    description:
-                        "Builds each shared scheme archiving an application that installs, under -configuration set to the scheme's archive configuration, with xcodebuild archive into a temporary archive, then, only once every scheme built, signed, and archived, writes every installed application's PRODUCT_BUNDLE_IDENTIFIER row into replayd's ScreenCaptureApprovals.plist under the HOME xcodebuild -showBuildSettings states, both alert dates at 4000-01-01, signaling a running replayd to read it where that HOME is the HOME of the install, so the application's first screen capture raises no alert, swaps each application of the archive's Products over the one at its INSTALL_PATH, the LOCAL_APPS_DIR xcodebuild evaluates on this Mac, and launches each one declaring launch agents in a new instance behind the user's windows so its SMAppService registration replaces the agents running the swapped-out build, keeping each swapped application's dSYM from its archive in <outputPath>/dSYMs, and under the configuration named for a scheme's launch configuration builds that configuration with xcodebuild build and swaps the bundle at its TARGET_BUILD_DIR in place of an archive's, as an archive strips its products and leaves out the object files a Debug binary's debug map names",
-                    help: { command: 'xcodebuild archive -help', example: { args: ['-jobs', '4'] } },
-                },
+                metadata: { help: { command: 'xcodebuild archive -help', example: { args: ['-jobs', '4'] } } },
             },
         }),
         ...(archived.length > 0 && {
@@ -264,10 +250,7 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
                 inputs: ['...', ...read, { env: 'ASC_API_KEY_ID' }],
                 options: { exports: archived.map(Struct.pick(['archive', 'run'])) },
                 outputs: ['...', ...archived.flatMap(Struct.get('outputs'))],
-                metadata: {
-                    description: 'Archives each app with installed products with xcodebuild archive, then zips it with ditto, or where ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set exports it under the Developer ID Application identity into a disk image that is signed, notarized, and stapled',
-                    help: { command: 'man ditto', example: { args: ['--norsrc'] } },
-                },
+                metadata: { help: { command: 'man ditto', example: { args: ['--norsrc'] } } },
             },
         }),
         ...(released &&
@@ -275,11 +258,7 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
                 'nx-release-publish': {
                     dependsOn: ['pack--ditto'],
                     options: { exports: archived.filter(Struct.get('feed')).map(Struct.pick(['archive'])) },
-                    metadata: {
-                        description:
-                            'Signs the Sparkle feed of each disk image pack--ditto wrote for an application stating SUFeedURL with generate_appcast under SPARKLE_ED_PRIVATE_KEY and uploads it to the R2 bucket SPARKLE_FEED_BUCKET names with cf r2 objects put, skipping where either is unset or no disk image exists',
-                        help: { command: 'generate_appcast --help', example: { options: { dryRun: true } } },
-                    },
+                    metadata: { help: { command: 'generate_appcast --help', example: { options: { dryRun: true } } } },
                 },
             }),
     };

@@ -212,7 +212,7 @@ describe('graph cache', () => {
 describe('Xcode containers the core cannot read', () => {
     it.for([
         { case: 'an undecodable project.xcproj', files: { 'Viewer.xcodeproj/project.xcproj': 'not json at all' }, refusal: /^Viewer\.xcodeproj is undecodable: /u },
-        { case: 'a project.pbxproj with no project.xcproj beside it', files: { 'Legacy.xcodeproj/project.pbxproj': '// !$*UTF8*$!\n{}\n' }, refusal: /^Legacy\.xcodeproj\/project\.pbxproj has no reader, and no project\.xcproj sits beside it$/u },
+        { case: 'a project.pbxproj with no project.xcproj beside it', files: { 'Legacy.xcodeproj/project.pbxproj': '// !$*UTF8*$!\n{}\n' }, refusal: /^Legacy\.xcodeproj\/project\.pbxproj: no project\.xcproj beside it$/u },
     ])('refuses $case, naming the container', async ({ files, refusal }, { workspace }) => {
         workspace.write(files);
 
@@ -251,7 +251,7 @@ describe('a core built inside the workspace', () => {
         core(join(workspace.root, 'core'), files);
         removed.forEach((at) => rmSync(join(workspace.root, 'core', at)));
 
-        await expect(workspace.graph({ createNodes, createDependencies })).rejects.toSatisfy(refused(new RegExp(`^the @rasm/nx-apple-darwin-arm64 core predates ${RegExp.escape(named)}, mise deps install nx-apple rebuilds it$`, 'u')));
+        await expect(workspace.graph({ createNodes, createDependencies })).rejects.toSatisfy(refused(new RegExp(`^@rasm/nx-apple-darwin-arm64 predates ${RegExp.escape(named)}, mise deps install nx-apple rebuilds it$`, 'u')));
         expect(existsSync(join(workspace.root, 'analyzed'))).toBe(false);
     });
 });
@@ -263,16 +263,16 @@ describe('hosts lacking a tool the plugin reads', () => {
 
         const graph = await workspace.graph({ createNodes, createDependencies });
 
-        expect({ projects: Record.keys(graph.nodes), warnings: warned() }).toStrictEqual({ projects: [], warnings: ['No project is inferred from other/Package.swift, proj/Package.swift: swift is absent on this host'] });
+        expect({ projects: Record.keys(graph.nodes), warnings: warned() }).toStrictEqual({ projects: [], warnings: ['no project from other/Package.swift, proj/Package.swift: no Swift toolchain'] });
     });
 
     it.for([
-        { case: 'is absent', files: {}, ran: false, reason: 'the @rasm/nx-apple-darwin-arm64 core is absent, mise deps install nx-apple builds it' },
+        { case: 'is absent', files: {}, ran: false, reason: '@rasm/nx-apple-darwin-arm64 absent, mise deps install nx-apple builds it' },
         {
             case: 'reports in a form the plugin does not read',
             files: { [BINARY]: `#!/bin/sh\ntouch analyzed\nprintf '%s' '{"containers":[{"configurations":[],"inputs":[],"path":"apps/Other/Other.xcodeproj","projects":[],"schemes":[]}],"failures":{}}'\n` },
             ran: true,
-            reason: 'the @rasm/nx-apple-darwin-arm64 core reports in a form this plugin does not read, mise deps install nx-apple rebuilds it: Missing key',
+            reason: '@rasm/nx-apple-darwin-arm64 report unreadable, mise deps install nx-apple rebuilds it: Missing key',
         },
     ])('keeps the Swift targets of each project, compiles nothing, and warns once naming the command where the core $case', async ({ files, ran, reason }, { workspace, swift, warned, core }) => {
         workspace.write(APPS);
@@ -288,6 +288,6 @@ describe('hosts lacking a tool the plugin reads', () => {
             compiles: swift.calls().filter((call) => call.startsWith('build') && !call.includes('--show-bin-path')),
             ran: existsSync(join(workspace.root, 'analyzed')),
             warnings: warned(),
-        }).toStrictEqual({ swiftTargets: true, xcodeTargets: [], xcodeOnly: false, compiles: [], ran, warnings: [expect.stringMatching(new RegExp(`^No Xcode target is inferred from ${CONTAINERS}: ${RegExp.escape(reason)}`, 'u'))] });
+        }).toStrictEqual({ swiftTargets: true, xcodeTargets: [], xcodeOnly: false, compiles: [], ran, warnings: [expect.stringMatching(new RegExp(`^no Xcode target from ${CONTAINERS}: ${RegExp.escape(reason)}`, 'u'))] });
     });
 });

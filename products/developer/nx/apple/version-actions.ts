@@ -23,8 +23,7 @@ const readVersion = (text: string, marketing: readonly string[]) => Effect.flatM
 const AppleVersionActions = versionActions(import.meta.url, {
     read: Effect.fnUntraced(
         function* ({ text, file }) {
-            const currentVersion =
-                extname(file) === '.plist' ? (yield* spawnWithInput(['plutil', '-extract', SHORT_VERSION, 'raw', '-o', '-', '-'], text)).trim() : yield* Effect.mapError(Effect.fromNullishOr((yield* readVersion(text, [])).version), (cause) => new Cause.UnknownError(cause, 'it states no MARKETING_VERSION'));
+            const currentVersion = extname(file) === '.plist' ? (yield* spawnWithInput(['plutil', '-extract', SHORT_VERSION, 'raw', '-o', '-', '-'], text)).trim() : yield* Effect.mapError(Effect.fromNullishOr((yield* readVersion(text, [])).version), (cause) => new Cause.UnknownError(cause, 'no MARKETING_VERSION'));
             return { currentVersion };
         },
         (effect, { file }) => Effect.mapError(effect, (cause) => new Cause.UnknownError(cause, `Cannot read the version of ${file}`)),

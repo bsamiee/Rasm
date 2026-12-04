@@ -13,11 +13,10 @@ const Tag = Schema.Struct({ tag: Schema.String, version: Schema.SemVerFromString
 const execute = executor(
     Schema.Struct({
         dryRun: Schema.Boolean.annotate({ description: 'Prints each move and writes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey),
-        packages: Schema.Array(Schema.String).annotate({ description: 'Package folders the plugin infers, each passed as --package-path' }),
-        requirements: Schema.Array(Schema.Struct({ package: Schema.String, url: Schema.String, from: Schema.SemVerFromString })).annotate({ description: 'Remote requirements of each Package.swift whose range ends at the next major, the range from: states' }),
+        packages: Schema.Array(Schema.String).annotate({ description: 'Package folders, each passed as --package-path' }),
+        requirements: Schema.Array(Schema.Struct({ package: Schema.String, url: Schema.String, from: Schema.SemVerFromString })).annotate({ description: 'Remote requirements with a range up to the next major' }),
     }).annotate({
-        description:
-            "Moves the lower bound of each requirement of Package.swift to the highest semver tag of its repository, a prerelease tag counting where it names no commit build and was published at or after the bound's own tag, as SwiftPM admits a prerelease only into a range with a prerelease bound, then moves Package.resolved with swift package update",
+        description: 'Moves each remote requirement of Package.swift with a range up to the next major to the highest semver tag of its repository, then Package.resolved with swift package update; a prerelease tag counts where it names no commit build and is no older than the tag of the current bound',
     }),
     function* ({ packages, requirements, dryRun }, context) {
         const { root: cwd } = context;

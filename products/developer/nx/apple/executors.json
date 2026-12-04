@@ -3,33 +3,33 @@
         "install": {
             "implementation": "./dist/executors/install/executor#execute",
             "schema": "./executors/install/schema.json",
-            "description": "Builds a SwiftPM executable product in release, signs a copy staged beside ~/.local/bin/<product>, the per-user folder launchd's PATH holds, under the Apple Development identity with the hardened runtime, and exchanges it with the executable installed there by one rename, or two where the volume exchanges none"
+            "description": "Builds a SwiftPM executable product, signs it under the Apple Development identity, and swaps it over ~/.local/bin/<product>, running processes keeping the image they started from"
         },
         "install-application": {
             "implementation": "./dist/executors/install-application/executor#execute",
             "schema": "./executors/install-application/schema.json",
-            "description": "Builds each application, then, once every invocation succeeds, writes its PRODUCT_BUNDLE_IDENTIFIER row into replayd's ScreenCaptureApprovals.plist under the HOME its build settings state, both alert dates at 4000-01-01, a running replayd signaled to read it where an approval under the HOME of this process moved, so the application's first screen capture raises no alert, exchanges each bundle with the one installed at its INSTALL_PATH by one rename, or two where the volume exchanges none, launches each one holding Contents/Library/LaunchAgents once more with open -n -g -j -W, behind the user's windows, so its SMAppService registration replaces the agents still running the build it swapped out, and names each one whose Contents/MacOS holds the executable of a running process in the last line as needing a relaunch"
+            "description": "Runs every invocation, then for each built application that installs sets its alert dates in replayd's ScreenCaptureApprovals.plist to 4000-01-01, so screen capture raises no alert, swaps the bundle over the one at INSTALL_PATH, launches one holding Contents/Library/LaunchAgents in the background, so SMAppService registers its agents again, and names each one still running the replaced build"
         },
         "package": {
             "implementation": "./dist/executors/package/executor#execute",
             "schema": "./executors/package/schema.json",
-            "description": "Archives each app with its xcodebuild invocation and builds each SwiftPM executable product in release, signing each product under the Apple Development identity with the hardened runtime, then zips each under its bundle or product name with ditto; where ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set, exports each archive under the Developer ID Application identity into a disk image in place of the zip, signs it, notarizes it with that App Store Connect key, and staples the ticket, and signs each product under that identity with a secure timestamp and notarizes its zip"
+            "description": "Archives each app and builds each SwiftPM executable, signed under Apple Development, and zips them with ditto; where ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set, signs them under Developer ID Application and notarizes them, each app as a stapled disk image in place of a zip, and fails where syspolicy_check refuses it"
         },
         "release-publish": {
             "implementation": "./dist/executors/release-publish/executor#execute",
             "schema": "./executors/release-publish/schema.json",
-            "description": "Signs a Sparkle feed for the disk images beside each archive among the files the target's dependentTasksOutputFiles input matches in the outputs of the tasks it depends on with generate_appcast under the key SPARKLE_ED_PRIVATE_KEY holds, pointing at the image's asset on the GitHub release of the project's tag at the checked-out commit, the tag nx release made from the release tag pattern of the project's release group, and uploads it to the R2 bucket SPARKLE_FEED_BUCKET names at the path of the app's SUFeedURL with cf r2 objects put, fails naming those outputs where they hold no matching file, and where an archive has no disk image beside it, either variable is unset, or nx release released no version of the project at that commit names what is missing and publishes nothing; runs through nx release publish, a dry run previewing every project",
+            "description": "Signs a Sparkle feed of each archive's disk images with generate_appcast under SPARKLE_ED_PRIVATE_KEY, downloading from the GitHub release of the project's tag at HEAD, and uploads it to R2 bucket SPARKLE_FEED_BUCKET at the path of SUFeedURL; prints why and publishes nothing where an archive has no disk image, a variable is unset, or HEAD holds no tag, and fails where the release lacks the image",
             "hidden": true
         },
         "run": {
             "implementation": "./dist/executors/run/executor#execute",
             "schema": "./executors/run/schema.json",
-            "description": "Runs swift and xcodebuild invocations in order with Nx's per-task environment removed and git status.branch off after the caller's GIT_CONFIG_<n> entries, stopping at the first failure"
+            "description": "Runs swift and xcodebuild invocations in order without NX_ variables and with git status.branch off, stopping at the first failure"
         },
         "upgrade": {
             "implementation": "./dist/executors/upgrade/executor#execute",
             "schema": "./executors/upgrade/schema.json",
-            "description": "Moves the lower bound of each requirement of Package.swift to the highest semver tag of its repository, a prerelease tag counting where it names no commit build and was published at or after the bound's own tag, as SwiftPM admits a prerelease only into a range with a prerelease bound, then moves Package.resolved with swift package update"
+            "description": "Moves each remote requirement of Package.swift with a range up to the next major to the highest semver tag of its repository, then Package.resolved with swift package update; a prerelease tag counts where it names no commit build and is no older than the tag of the current bound"
         }
     }
 }

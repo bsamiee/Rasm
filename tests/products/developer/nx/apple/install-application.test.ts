@@ -20,7 +20,7 @@ const archiving = (INSTALL_PATH: string) => ['sh', '-c', ARCHIVED, JSON.stringif
 
 describe('install-application', () => {
     it.for([
-        { case: 'runs from inside its bundle', bundle: 'Viewer.app', notices: ['Viewer runs the build it launched from, relaunch it to run this one'] },
+        { case: 'runs from inside its bundle', bundle: 'Viewer.app', notices: ['stale until relaunch: Viewer'] },
         { case: 'runs from a bundle whose name ends in its name', bundle: 'MyViewer.app', notices: [] },
     ])('asks for a relaunch after an install only where the installed application $case', async ({ bundle, notices }, { workspace, onTestFinished }) => {
         const [installed, launched] = [join(workspace.root, 'Applications'), join(workspace.root, 'Applications', bundle, 'Contents', 'MacOS', 'Viewer')];

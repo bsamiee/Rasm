@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-apple",
     "version": "0.1.0",
-    "description": "Nx plugin inferring SwiftPM packages, Xcode projects, and Xcode workspaces from the toolchain's own output",
+    "description": "Nx plugin inferring SwiftPM packages, Xcode projects, and Xcode workspaces",
     "license": "MIT",
     "repository": {
         "type": "git",

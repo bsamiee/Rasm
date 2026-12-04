@@ -17,14 +17,11 @@ const Settings = Schema.Struct({
 
 const execute = executor(
     Schema.Struct({
-        runs: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({
-            description:
-                "xcodebuild archive and build invocations the plugin infers, each taking -archivePath in a temporary folder, then run again with -showBuildSettings -json, whose rows of an application that installs name the bundle in the archive's Products, or at TARGET_BUILD_DIR after a build, as an archive strips its products and leaves out the object files a Debug binary's debug map names, and its INSTALL_PATH",
-        }),
-        symbols: Schema.optionalKey(Schema.String).annotate({ description: "Folder each installed application's dSYM is copied into from its archive's dSYMs folder where the archive holds one, replacing the one there, as <bundle>.dSYM, where crash reports and atos read it" }),
+        runs: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'xcodebuild archive and build invocations without their -archivePath' }),
+        symbols: Schema.optionalKey(Schema.String).annotate({ description: 'Folder each archived dSYM of an installed application is copied into, replacing the one there' }),
     }).annotate({
         description:
-            "Builds each application, then, once every invocation succeeds, writes its PRODUCT_BUNDLE_IDENTIFIER row into replayd's ScreenCaptureApprovals.plist under the HOME its build settings state, both alert dates at 4000-01-01, a running replayd signaled to read it where an approval under the HOME of this process moved, so the application's first screen capture raises no alert, exchanges each bundle with the one installed at its INSTALL_PATH by one rename, or two where the volume exchanges none, launches each one holding Contents/Library/LaunchAgents once more with open -n -g -j -W, behind the user's windows, so its SMAppService registration replaces the agents still running the build it swapped out, and names each one whose Contents/MacOS holds the executable of a running process in the last line as needing a relaunch",
+            "Runs every invocation, then for each built application that installs sets its alert dates in replayd's ScreenCaptureApprovals.plist to 4000-01-01, so screen capture raises no alert, swaps the bundle over the one at INSTALL_PATH, launches one holding Contents/Library/LaunchAgents in the background, so SMAppService registers its agents again, and names each one still running the replaced build",
     }),
     function* ({ runs, symbols, __unparsed__: words }, context) {
         const { root: cwd } = context;
@@ -68,7 +65,7 @@ const execute = executor(
         yield* Effect.forEach(pairs, ([, to]) => Effect.when(spawn(['open', '-n', '-g', '-j', '-W', to], { cwd }), fs.exists(join(to, 'Contents', 'Library', 'LaunchAgents'))), { discard: true });
         const running = new Set((yield* spawn(['ps', '-axo', 'comm='], { cwd })).split('\n').flatMap(ancestorDirectories));
         const replaced = pairs.filter(([, to]) => running.has(join(to, 'Contents', 'MacOS'))).map(([, to]) => basename(to, '.app'));
-        yield* replaced.length === 0 ? Effect.void : Console.log(`${replaced.join(', ')} runs the build it launched from, relaunch it to run this one`);
+        yield* replaced.length === 0 ? Effect.void : Console.log(`stale until relaunch: ${replaced.join(', ')}`);
     },
 );
 

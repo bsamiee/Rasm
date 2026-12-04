@@ -9,14 +9,14 @@
         },
         "packages": {
             "type": "array",
-            "description": "Package folders the plugin infers, each passed as --package-path",
+            "description": "Package folders, each passed as --package-path",
             "items": {
                 "type": "string"
             }
         },
         "requirements": {
             "type": "array",
-            "description": "Remote requirements of each Package.swift whose range ends at the next major, the range from: states",
+            "description": "Remote requirements with a range up to the next major",
             "items": {
                 "type": "object",
                 "properties": {
@@ -49,5 +49,5 @@
     },
     "required": ["packages", "requirements"],
     "additionalProperties": true,
-    "description": "Moves the lower bound of each requirement of Package.swift to the highest semver tag of its repository, a prerelease tag counting where it names no commit build and was published at or after the bound's own tag, as SwiftPM admits a prerelease only into a range with a prerelease bound, then moves Package.resolved with swift package update"
+    "description": "Moves each remote requirement of Package.swift with a range up to the next major to the highest semver tag of its repository, then Package.resolved with swift package update; a prerelease tag counts where it names no commit build and is no older than the tag of the current bound"
 }

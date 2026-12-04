@@ -6,7 +6,7 @@
         "run": {
             "type": "array",
             "minItems": 1,
-            "description": "The swift build invocation that writes the product",
+            "description": "swift build invocation writing the product",
             "items": [
                 {
                     "type": "string"
@@ -19,7 +19,7 @@
         "sign": {
             "type": "array",
             "minItems": 1,
-            "description": "The codesign invocation that takes --sign <identity> and the signed file",
+            "description": "codesign invocation without its --sign <identity> and file",
             "items": [
                 {
                     "type": "string"
@@ -31,7 +31,7 @@
         },
         "product": {
             "type": "string",
-            "description": "Executable product the plugin infers from swift package describe"
+            "description": "Executable product to install"
         },
         "__unparsed__": {
             "type": "array",
@@ -48,5 +48,5 @@
     },
     "required": ["run", "sign", "product"],
     "additionalProperties": true,
-    "description": "Builds a SwiftPM executable product in release, signs a copy staged beside ~/.local/bin/<product>, the per-user folder launchd's PATH holds, under the Apple Development identity with the hardened runtime, and exchanges it with the executable installed there by one rename, or two where the volume exchanges none"
+    "description": "Builds a SwiftPM executable product, signs it under the Apple Development identity, and swaps it over ~/.local/bin/<product>, running processes keeping the image they started from"
 }

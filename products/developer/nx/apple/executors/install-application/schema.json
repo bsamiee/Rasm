@@ -5,7 +5,7 @@
     "properties": {
         "runs": {
             "type": "array",
-            "description": "xcodebuild archive and build invocations the plugin infers, each taking -archivePath in a temporary folder, then run again with -showBuildSettings -json, whose rows of an application that installs name the bundle in the archive's Products, or at TARGET_BUILD_DIR after a build, as an archive strips its products and leaves out the object files a Debug binary's debug map names, and its INSTALL_PATH",
+            "description": "xcodebuild archive and build invocations without their -archivePath",
             "items": {
                 "type": "array",
                 "minItems": 1,
@@ -21,7 +21,7 @@
         },
         "symbols": {
             "type": "string",
-            "description": "Folder each installed application's dSYM is copied into from its archive's dSYMs folder where the archive holds one, replacing the one there, as <bundle>.dSYM, where crash reports and atos read it"
+            "description": "Folder each archived dSYM of an installed application is copied into, replacing the one there"
         },
         "__unparsed__": {
             "type": "array",
@@ -38,5 +38,5 @@
     },
     "required": ["runs"],
     "additionalProperties": true,
-    "description": "Builds each application, then, once every invocation succeeds, writes its PRODUCT_BUNDLE_IDENTIFIER row into replayd's ScreenCaptureApprovals.plist under the HOME its build settings state, both alert dates at 4000-01-01, a running replayd signaled to read it where an approval under the HOME of this process moved, so the application's first screen capture raises no alert, exchanges each bundle with the one installed at its INSTALL_PATH by one rename, or two where the volume exchanges none, launches each one holding Contents/Library/LaunchAgents once more with open -n -g -j -W, behind the user's windows, so its SMAppService registration replaces the agents still running the build it swapped out, and names each one whose Contents/MacOS holds the executable of a running process in the last line as needing a relaunch"
+    "description": "Runs every invocation, then for each built application that installs sets its alert dates in replayd's ScreenCaptureApprovals.plist to 4000-01-01, so screen capture raises no alert, swaps the bundle over the one at INSTALL_PATH, launches one holding Contents/Library/LaunchAgents in the background, so SMAppService registers its agents again, and names each one still running the replaced build"
 }

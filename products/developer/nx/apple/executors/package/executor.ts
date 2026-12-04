@@ -7,16 +7,15 @@ import { execute as run } from '#/executors/run/executor';
 
 const execute = executor(
     Schema.Struct({
-        exports: Schema.Struct({ archive: Schema.String, run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'The xcodebuild archive invocation that writes the archive' }) }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        products: Schema.Struct({
-            run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'The swift build invocation that writes the executable' }),
-            executable: Schema.String.annotate({ description: 'File the invocation writes' }),
-            sign: Schema.NonEmptyArray(Schema.String).annotate({ description: 'The codesign invocation that takes --sign <identity> and the file it signs' }),
-            folder: Schema.String,
-        }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        exports: Schema.Array(Schema.Struct({ archive: Schema.String, run: Schema.NonEmptyArray(Schema.String) }))
+            .annotate({ description: 'App archives with the xcodebuild invocations writing them' })
+            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        products: Schema.Array(Schema.Struct({ run: Schema.NonEmptyArray(Schema.String), executable: Schema.String, sign: Schema.NonEmptyArray(Schema.String), folder: Schema.String }))
+            .annotate({ description: 'SwiftPM executables with their swift build invocations, codesign invocations without --sign <identity> and file, and zip folders' })
+            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     }).annotate({
         description:
-            'Archives each app with its xcodebuild invocation and builds each SwiftPM executable product in release, signing each product under the Apple Development identity with the hardened runtime, then zips each under its bundle or product name with ditto; where ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set, exports each archive under the Developer ID Application identity into a disk image in place of the zip, signs it, notarizes it with that App Store Connect key, and staples the ticket, and signs each product under that identity with a secure timestamp and notarizes its zip',
+            'Archives each app and builds each SwiftPM executable, signed under Apple Development, and zips them with ditto; where ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set, signs them under Developer ID Application and notarizes them, each app as a stapled disk image in place of a zip, and fails where syspolicy_check refuses it',
     }),
     function* ({ exports, products, __unparsed__: words }, context) {
         const fs = yield* FileSystem.FileSystem;
