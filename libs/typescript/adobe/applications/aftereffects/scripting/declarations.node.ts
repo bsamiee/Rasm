@@ -32,7 +32,7 @@ const readDocuments = (rows: string) =>
             return [name, Declaration.cases.Class.make({ name, description: Option.fromNullOr(description), parents: [], constructible: false, fields, methods: Array.map(methods, readMethod) })] as const;
         }),
         Stream.runCollect,
-        Effect.map((entries) => Declaration.catalogOf(Record.fromEntries(entries))),
+        Effect.map((entries) => Declaration.catalog(Record.fromEntries(entries))),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

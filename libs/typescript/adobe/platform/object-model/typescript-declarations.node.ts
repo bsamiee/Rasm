@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { getTouchingPropertyName, isParameterDeclaration, isPropertyAccessExpression, isSetAccessorDeclaration, isTypeAliasDeclaration } from '@typescript/native/ast';
 import { createFileSystemLayer, createFileSystemWithLib, type FileSystemCallbacks, serverFS } from '@typescript/native/fs';
 import { API, type Checker, type Snapshot, type Diagnostic, DiagnosticCategory, type Program, type Signature, SymbolFlags, type Symbol as TypeScriptSymbol, type Type, TypeFlags, TypeFormatFlags } from '@typescript/native/sync';
-import { Array, Effect, Equal, Function, flow, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Effect, Equal, Filter, Function, flow, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Declaration } from '#/declaration';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -171,10 +171,23 @@ const toFinding = (program: Program, checker: Checker, lines: number) => (diagno
         Option.flatMap(readName),
     ),
 });
-const readDeclaration =
-    (checker: Checker, base: Option.Option<Type>) =>
-    ({ symbol, enumerations }: { readonly symbol: TypeScriptSymbol; readonly enumerations: boolean }) =>
-        enumerations ? readEnumeration(checker, symbol, base) : readClass(checker, symbol);
+const makeCatalog = (checker: Checker, enumeration: Option.Option<Type>, kept: ReturnType<typeof listDeclarations>['kept']) => {
+    const [enumerations, classes] = Record.partition(kept, Filter.fromPredicate(Struct.get('enumerations')));
+    return Declaration.catalog(
+        Record.map(
+            classes,
+            ({ symbol }) =>
+                () =>
+                    readClass(checker, symbol),
+        ),
+        Record.map(
+            enumerations,
+            ({ symbol }) =>
+                () =>
+                    readEnumeration(checker, symbol, enumeration),
+        ),
+    );
+};
 const makeChecker = (base: Snapshot, id: Parameters<Snapshot['getProject']>[0], preamble: string) =>
     Effect.fnUntraced(function* (code: string) {
         const next = yield* Effect.acquireDisposable(Effect.sync(() => base.update({ fileSystem: createFileSystemLayer([[SCRIPT, formatScript(preamble, code)]]), fileNotifications: { changed: [SCRIPT] }, ensurePrograms: true })));
@@ -209,7 +222,7 @@ const readTypeScript = Effect.fnUntraced(function* (compiler: Option.Option<{ re
         const check = makeChecker(base, id, source.preamble);
         return {
             check,
-            catalog: yield* Effect.cached(Effect.map(declarations, ({ enumeration, kept }) => Declaration.catalog(kept, readDeclaration(checker, enumeration), Struct.get('enumerations')))),
+            catalog: yield* Effect.cached(Effect.map(declarations, ({ enumeration, kept }) => makeCatalog(checker, enumeration, kept))),
             model: Effect.map(declarations, (listed) => readModel(checker, listed)),
         };
     });

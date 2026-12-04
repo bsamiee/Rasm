@@ -27,7 +27,7 @@ const entry = ({ name, properties, methods }: Entry) => {
     });
     return [name, Declaration.cases.Class.make({ name, parents: [], constructible: Array.isReadonlyArrayNonEmpty(constructors), fields, methods: methodDeclarations })] as const;
 };
-const readManifest = (text: string) => Effect.map(Schema.decodeEffect(Manifest)(text), (entries) => Declaration.catalogOf(Record.fromIterableWith(entries, entry)));
+const readManifest = (text: string) => Effect.map(Schema.decodeEffect(Manifest)(text), (entries) => Declaration.catalog(Record.fromIterableWith(entries, entry)));
 const readInstalledManifest = Effect.fnUntraced(function* (bundle: URL) {
     const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     return yield* readManifest(yield* files.readFileString(yield* path.fromFileUrl(new URL('Contents/Resources/json/ScriptingAPIManifest.json', bundle))));

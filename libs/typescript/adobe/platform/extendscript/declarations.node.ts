@@ -2,7 +2,7 @@ import { ZipFile } from 'node:zlib';
 import { EntityDecoder } from '@nodable/entities';
 import { Declaration } from '@rasm/object-model/declaration';
 import { run } from '@rasm/process';
-import { Array, Cause, Effect, FileSystem, Function, Option, Path, PlatformError, Record, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Filter, Function, Option, Path, PlatformError, Record, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { XMLParser } from 'fast-xml-parser';
 
@@ -104,7 +104,8 @@ const readOmv = Effect.fn('readOmv')(function* (installed: string, folder: strin
         );
     }).pipe(Effect.scoped);
     const cores = yield* read.pipe(Effect.catch(() => Effect.andThen(fetched, read)));
-    return Declaration.catalogOf(yield* Schema.decodeEffect(Omv)(Array.append(cores, installed)));
+    const [enumerations, classes] = Record.partition(yield* Schema.decodeEffect(Omv)(Array.append(cores, installed)), Filter.tagged('Enumeration'));
+    return Declaration.catalog(classes, enumerations);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
