@@ -26,12 +26,9 @@ typedef enum RasmMetalDenoiseQuality : uint32_t {
 
 typedef enum RasmMetalDenoiseFlags : uint32_t {
     RasmMetalDenoiseFlagsNone = 0U,
-    RasmMetalDenoiseFlagsHdr = 1U << 0U,
-    RasmMetalDenoiseFlagsCleanAux = 1U << 1U,
-    RasmMetalDenoiseFlagsDirectional = 1U << 2U,
+    RasmMetalDenoiseFlagsCleanAux = 1U << 0U,
+    RasmMetalDenoiseFlagsDirectional = 1U << 1U,
 } RasmMetalDenoiseFlags;
-
-typedef uint8_t (*RasmMetalProgressCallback)(void* _Nullable context, double progress);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,8 +36,6 @@ typedef struct RasmMetalDenoiseRequest {
     void* image_buffer;
     void* _Nullable albedo_buffer;
     void* _Nullable normal_buffer;
-    RasmMetalProgressCallback _Nullable progress;
-    void* _Nullable progress_context;
     uint32_t width;
     uint32_t height;
     RasmMetalDenoiseKind kind;
@@ -52,11 +47,10 @@ typedef struct RasmMetalDenoiseRequest {
 
 typedef enum RasmMetalStatus : uint32_t {
     RasmMetalStatusDone,
-    RasmMetalStatusDeclined,
+    RasmMetalStatusFailed,
     RasmMetalStatusInvalid,
     RasmMetalStatusUnsupported,
     RasmMetalStatusOutOfMemory,
-    RasmMetalStatusCancelled,
 } RasmMetalStatus;
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -69,7 +63,9 @@ typedef struct RasmMetalDenoiser RasmMetalDenoiser;
 
 [[gnu::nothrow]] void rasm_metal_denoiser_destroy(RasmMetalDenoiser* denoiser);
 
-[[gnu::nothrow]] RasmMetalStatus rasm_metal_denoiser_execute(RasmMetalDenoiser* denoiser, const RasmMetalDenoiseRequest* request);
+[[gnu::nothrow]] RasmMetalStatus rasm_metal_denoiser_execute(RasmMetalDenoiser* denoiser, const RasmMetalDenoiseRequest* request, const char* _Nullable* _Nonnull message);
+
+[[gnu::nothrow]] RasmMetalStatus rasm_metal_denoiser_sync(RasmMetalDenoiser* denoiser, const char* _Nullable* _Nonnull message);
 
 [[gnu::nothrow]] void* _Nullable rasm_metal_mps_convolution_create(void* device, uint32_t width, uint32_t height, const float* weights);
 

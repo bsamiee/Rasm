@@ -285,6 +285,7 @@ internal sealed class CommandStream(IMTLCommandBuffer first, TextureLease lease)
     private const long WatchdogBudget = 1L << 30;
 
     private readonly Atom<Seq<IMTLCommandBuffer>> committed = Atom(Seq<IMTLCommandBuffer>());
+    private readonly Atom<Seq<Memo<Fin<Unit>>>> completions = Atom(Seq<Memo<Fin<Unit>>>());
     private Action? onDrop;
     private long spent;
 
@@ -305,6 +306,8 @@ internal sealed class CommandStream(IMTLCommandBuffer first, TextureLease lease)
     }
 
     internal IMTLCommandBuffer First => committed.Value.Head.IfNone(RootCommandBuffer);
+
+    internal Unit Awaiting(Func<Fin<Unit>> completion) => ignore(completions.Swap(held => held.Add(memo(completion))));
 
     internal Unit Spent(long workUnits) {
         if (spent > 0L && spent + workUnits > WatchdogBudget)
@@ -338,7 +341,8 @@ internal sealed class CommandStream(IMTLCommandBuffer first, TextureLease lease)
     internal Fin<Unit> Joined() {
         Seq<IMTLCommandBuffer> segments = committed.Value;
         segments.Iter(static segment => segment.WaitUntilCompleted());
-        return segments.Find(static segment => segment.Status is not MTLCommandBufferStatus.Completed).Match<Fin<Unit>>(Some: static failed => Refused(failed), None: static () => unit);
+        Fin<Unit> drained = segments.Find(static segment => segment.Status is not MTLCommandBufferStatus.Completed).Match<Fin<Unit>>(Some: static failed => Refused(failed), None: static () => unit);
+        return drained.Cons(completions.Value.Map(static completion => completion.Value).Strict()).Traverse(static result => result).As().Map(static _ => unit);
     }
 
     protected override void Dispose(bool disposing) {

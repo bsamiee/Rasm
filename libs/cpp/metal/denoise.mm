@@ -22,6 +22,7 @@ namespace {
 struct Role {
     const char* _Nonnull filter;
     const char* _Nonnull image;
+    bool hdr;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -30,8 +31,6 @@ constexpr auto status_of(oidn::Error error) noexcept -> RasmMetalStatus {
     switch (error) {
     case oidn::Error::None:
         return RasmMetalStatusDone;
-    case oidn::Error::Cancelled:
-        return RasmMetalStatusCancelled;
     case oidn::Error::OutOfMemory:
         return RasmMetalStatusOutOfMemory;
     case oidn::Error::InvalidArgument:
@@ -40,21 +39,22 @@ constexpr auto status_of(oidn::Error error) noexcept -> RasmMetalStatus {
     case oidn::Error::UnsupportedHardware:
         return RasmMetalStatusUnsupported;
     case oidn::Error::Unknown:
+    case oidn::Error::Cancelled:
         break;
     }
-    return RasmMetalStatusDeclined;
+    return RasmMetalStatusFailed;
 }
 
 constexpr auto role_of(RasmMetalDenoiseKind kind) noexcept -> std::expected<Role, RasmMetalStatus> {
     switch (kind) {
     case RasmMetalDenoiseKindBeauty:
-        return Role{.filter = "RT", .image = "color"};
+        return Role{.filter = "RT", .image = "color", .hdr = true};
     case RasmMetalDenoiseKindLightmap:
-        return Role{.filter = "RTLightmap", .image = "color"};
+        return Role{.filter = "RTLightmap", .image = "color", .hdr = false};
     case RasmMetalDenoiseKindAlbedo:
-        return Role{.filter = "RT", .image = "albedo"};
+        return Role{.filter = "RT", .image = "albedo", .hdr = false};
     case RasmMetalDenoiseKindNormal:
-        return Role{.filter = "RT", .image = "normal"};
+        return Role{.filter = "RT", .image = "normal", .hdr = false};
     }
     return std::unexpected{RasmMetalStatusInvalid};
 }
@@ -73,7 +73,7 @@ constexpr auto quality_of(RasmMetalDenoiseQuality quality) noexcept -> std::expe
 
 constexpr auto has_flag(RasmMetalDenoiseFlags flags, RasmMetalDenoiseFlags bit) noexcept -> bool { return (flags & bit) != 0U; }
 
-auto denoise(oidn::DeviceRef& device, RasmMetalDenoiseRequest request, Role role, oidn::Quality quality) -> RasmMetalStatus {
+auto denoise(const oidn::DeviceRef& device, const RasmMetalDenoiseRequest& request, Role role, oidn::Quality quality) -> void {
     constexpr std::size_t pixel_stride = 4U * sizeof(float);
     oidn::FilterRef filter = device.newFilter(role.filter);
     const auto bind = [&](const char* _Nonnull name, const oidn::BufferRef& buffer) {
@@ -88,7 +88,7 @@ auto denoise(oidn::DeviceRef& device, RasmMetalDenoiseRequest request, Role role
     if (request.normal_buffer != nullptr) {
         bind("normal", device.newBuffer((__bridge id<MTLBuffer>)request.normal_buffer));
     }
-    if (has_flag(request.flags, RasmMetalDenoiseFlagsHdr)) {
+    if (role.hdr) {
         filter.set("hdr", true);
     }
     if (has_flag(request.flags, RasmMetalDenoiseFlagsCleanAux)) {
@@ -98,15 +98,8 @@ auto denoise(oidn::DeviceRef& device, RasmMetalDenoiseRequest request, Role role
         filter.set("directional", true);
     }
     filter.set("quality", quality);
-    filter.setProgressMonitorFunction(
-        [](void* _Nonnull context, double progress) {
-            const auto& monitored = *static_cast<const RasmMetalDenoiseRequest*>(context);
-            return monitored.progress == nullptr || monitored.progress(monitored.progress_context, progress) != 0U;
-        },
-        &request);
     filter.commit();
-    filter.execute();
-    return status_of(device.getError());
+    filter.executeAsync();
 }
 
 }
@@ -128,10 +121,20 @@ extern "C" RasmMetalStatus rasm_metal_denoiser_create(uint64_t interface_digest,
 
 extern "C" void rasm_metal_denoiser_destroy(RasmMetalDenoiser* denoiser) noexcept { const std::unique_ptr<RasmMetalDenoiser> owned{denoiser}; }
 
-extern "C" RasmMetalStatus rasm_metal_denoiser_execute(RasmMetalDenoiser* denoiser, const RasmMetalDenoiseRequest* request) noexcept {
+extern "C" RasmMetalStatus rasm_metal_denoiser_execute(RasmMetalDenoiser* denoiser, const RasmMetalDenoiseRequest* request, const char* _Nullable* _Nonnull message) noexcept {
     const auto role = role_of(request->kind);
     const auto quality = quality_of(request->quality);
-    return role && quality ? denoise(denoiser->device, *request, *role, *quality) : RasmMetalStatusInvalid;
+    if (!role || !quality) {
+        *message = nullptr;
+        return RasmMetalStatusInvalid;
+    }
+    denoise(denoiser->device, *request, *role, *quality);
+    return status_of(denoiser->device.getError(*message));
+}
+
+extern "C" RasmMetalStatus rasm_metal_denoiser_sync(RasmMetalDenoiser* denoiser, const char* _Nullable* _Nonnull message) noexcept {
+    denoiser->device.sync();
+    return status_of(denoiser->device.getError(*message));
 }
 
 }
