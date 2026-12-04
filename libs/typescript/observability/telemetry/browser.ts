@@ -2,7 +2,7 @@ import { layer as otelLoggerLayer, OtelLoggerProvider } from '@effect/openteleme
 import { layer as otelMetricsLayer, type TemporalityPreference } from '@effect/opentelemetry/OtelMetrics';
 import { layerTracer as otelTracerLayerTracer, layerWithoutOtelTracer as otelTracerLayerWithout, OtelTracerProvider } from '@effect/opentelemetry/OtelTracer';
 import { configToAttributes, layer as otelResourceLayer } from '@effect/opentelemetry/Resource';
-import { type Attributes, context, logs, propagation, type TextMapPropagator, trace } from '@opentelemetry/api';
+import { type Attributes, context, logs, propagation, type TextMapPropagator, type TracerProvider, trace } from '@opentelemetry/api';
 import type { Instrumentation, InstrumentationDeps } from '@opentelemetry/browser-api';
 import type { ConsoleInstrumentationConfig } from '@opentelemetry/browser-instrumentation/experimental/console';
 import type { DocumentLoadInstrumentationConfig } from '@opentelemetry/browser-instrumentation/experimental/document-load';
@@ -18,10 +18,12 @@ import type { WebVitalsInstrumentationConfig } from '@opentelemetry/browser-inst
 import type { XhrInstrumentationConfig } from '@opentelemetry/browser-instrumentation/experimental/xhr';
 import type { LogsConfig, RootConfig, TracesConfig } from '@opentelemetry/browser-sdk';
 import type { LocationDocumentProviderConfig } from '@opentelemetry/browser-sdk/document';
+import type { LogsSdk } from '@opentelemetry/browser-sdk/logs';
 import type { SessionIdGenerator, SessionProvider, SessionStore } from '@opentelemetry/browser-sdk/session';
+import type { TracesSdk } from '@opentelemetry/browser-sdk/traces';
 import type { LogRecordProcessor } from '@opentelemetry/sdk-logs';
 import type { SpanProcessor } from '@opentelemetry/sdk-trace';
-import { Array, Cause, Context, Duration, Effect, Function, Layer, Logger, type LogLevel, Metric, MutableRef, Option, Record, References, Result, type Scope, Semaphore, Struct } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Function, Layer, Logger, type LogLevel, Metric, MutableRef, Option, Predicate, Record, References, Result, type Scope, Semaphore, Struct } from 'effect';
 import { LogFilter } from '#/log-filter';
 import { LogRecord } from '#/log-record';
 
@@ -149,7 +151,11 @@ class BrowserTelemetry extends Context.Service<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isBrowserRuntime = () => typeof window !== 'undefined' && typeof document !== 'undefined' && typeof navigator !== 'undefined';
+const isBrowserRuntime = () => typeof window !== 'undefined' && typeof document !== 'undefined' && typeof navigator !== 'undefined' && typeof window.addEventListener === 'function' && typeof document.addEventListener === 'function';
+
+const hasDelegate = (provider: TracerProvider): provider is TracerProvider & { readonly getDelegate: () => TracerProvider } => Predicate.hasProperty(provider, 'getDelegate') && Predicate.isFunction(provider.getDelegate);
+
+const unwrapTracerProvider = (provider: TracerProvider) => (hasDelegate(provider) ? provider.getDelegate() : provider);
 
 const mergeIgnoreUrls = (selfUrls: readonly string[], ignoreUrls: readonly (string | RegExp)[] | undefined) => (Array.isReadonlyArrayEmpty(selfUrls) && ignoreUrls === undefined ? undefined : [...selfUrls, ...(ignoreUrls ?? [])]);
 
@@ -194,7 +200,7 @@ const hasSignalProcessors = (config: false | { readonly processors?: readonly un
 const resolveSignalPlan = Effect.fnUntraced(function* (options: BrowserOptions) {
     const parsedBase = options.baseUrl === undefined ? Option.none<URL>() : parseHttpUrl(options.baseUrl);
     if (options.baseUrl !== undefined && Option.isNone(parsedBase)) {
-        yield* Effect.logWarning('invalid browser OTLP baseUrl, telemetry export disabled').pipe(Effect.annotateLogs({ baseUrl: options.baseUrl }));
+        yield* Effect.logWarning('invalid browser OTLP baseUrl').pipe(Effect.annotateLogs({ baseUrl: options.baseUrl }));
     }
     const [logsUrl, tracesUrl, metricsUrl] = yield* Effect.all([resolveSignalUrl('logs', options.logs, parsedBase), resolveSignalUrl('traces', options.traces, parsedBase), resolveSignalUrl('metrics', options.metrics, parsedBase)]);
     const logsActive = Option.isSome(logsUrl) || hasSignalProcessors(options.logs);
@@ -281,7 +287,7 @@ const buildSession = Effect.fnUntraced(function* (config: false | SessionOptions
         start: Effect.tryPromise({
             try: startSessionManager(manager, state),
             catch: (cause) => new Cause.UnknownError(cause, 'browser session manager start failed'),
-        }).pipe(Effect.ignore({ log: 'Warn', message: 'browser session manager start failed' }), Effect.timeoutOption(startTimeout), Effect.asVoid),
+        }).pipe(Effect.ignore({ log: 'Warn', message: 'browser session manager start failed' }), Effect.interruptible, Effect.timeoutOption(startTimeout), Effect.asVoid),
         stop: Effect.sync(() => {
             manager.shutdown();
         }),
@@ -306,43 +312,29 @@ const buildDocument = Effect.fnUntraced(function* (config: false | LocationDocum
     };
 });
 
-const shutdownTarget = (target: { readonly shutdown: () => Promise<void> }, timeout: Duration.Input, message: string) =>
-    Effect.tryPromise({
-        try: () => target.shutdown(),
-        catch: (cause) => new Cause.UnknownError(cause, message),
-    }).pipe(Effect.ignore({ log: 'Warn', message }), Effect.timeoutOption(timeout), Effect.asVoid);
+const shutdownSdk = (sdk: { readonly invalidConfig?: boolean; readonly shutdown: () => Promise<void> }, timeout: Duration.Input, message: string, cleanup: () => void) =>
+    sdk.invalidConfig === true
+        ? Effect.void
+        : Effect.tryPromise({
+              try: () => sdk.shutdown(),
+              catch: (cause) => new Cause.UnknownError(cause, message),
+          }).pipe(Effect.ignore({ log: 'Warn', message }), Effect.interruptible, Effect.timeoutOption(timeout), Effect.asVoid, Effect.ensuring(Effect.sync(cleanup)));
 
-const shutdownLogsSdk = (sdk: { readonly invalidConfig?: boolean; readonly loggerProvider?: unknown; readonly shutdown: () => Promise<void> }, ownsGlobals: boolean, timeout: Duration.Input) => {
-    if (sdk.invalidConfig === true) {
-        return Effect.void;
-    }
-    return shutdownTarget(sdk, timeout, 'browser logs telemetry shutdown failed').pipe(
-        Effect.andThen(
-            Effect.sync(() => {
-                if (ownsGlobals && logs.getLoggerProvider() === sdk.loggerProvider) {
-                    logs.disable();
-                }
-            }),
-        ),
-    );
-};
+const shutdownLogsSdk = (sdk: LogsSdk, ownsGlobals: boolean, timeout: Duration.Input) =>
+    shutdownSdk(sdk, timeout, 'browser logs telemetry shutdown failed', () => {
+        if (ownsGlobals && sdk.loggerProvider !== undefined && logs.getLoggerProvider() === sdk.loggerProvider) {
+            logs.disable();
+        }
+    });
 
-const shutdownTracesSdk = (sdk: { readonly invalidConfig?: boolean; readonly shutdown: () => Promise<void> }, ownsGlobals: boolean, timeout: Duration.Input) => {
-    if (sdk.invalidConfig === true) {
-        return Effect.void;
-    }
-    return shutdownTarget(sdk, timeout, 'browser traces telemetry shutdown failed').pipe(
-        Effect.andThen(
-            Effect.sync(() => {
-                if (ownsGlobals) {
-                    trace.disable();
-                    propagation.disable();
-                    context.disable();
-                }
-            }),
-        ),
-    );
-};
+const shutdownTracesSdk = (sdk: TracesSdk, ownsGlobals: boolean, timeout: Duration.Input) =>
+    shutdownSdk(sdk, timeout, 'browser traces telemetry shutdown failed', () => {
+        if (ownsGlobals && sdk.tracerProvider !== undefined && unwrapTracerProvider(trace.getTracerProvider()) === sdk.tracerProvider) {
+            trace.disable();
+            propagation.disable();
+            context.disable();
+        }
+    });
 
 const forceFlush = (target: { readonly forceFlush: () => Promise<void> }) =>
     Effect.tryPromise({
@@ -470,30 +462,24 @@ const buildController = (
             }),
         ),
     );
-    const disable = gate.withPermit(
-        Effect.uninterruptible(
-            Effect.gen(function* () {
-                if (MutableRef.get(state) !== 'enabled') {
-                    return;
-                }
-                MutableRef.set(state, 'disabled');
-                yield* runInstrumentations(instrumentations, disableInstrumentation, 'browser instrumentation disable failed');
-                yield* session.stop;
-            }),
-        ),
-    );
-    const close = gate.withPermit(
-        Effect.uninterruptible(
-            Effect.gen(function* () {
-                const previous = MutableRef.get(state);
-                MutableRef.set(state, 'closed');
-                if (previous === 'enabled') {
-                    yield* runInstrumentations(instrumentations, disableInstrumentation, 'browser instrumentation disable failed');
-                    yield* session.stop;
-                }
-            }),
-        ),
-    );
+    const transitionOff = (next: 'disabled' | 'closed') =>
+        gate.withPermit(
+            Effect.uninterruptible(
+                Effect.gen(function* () {
+                    const previous = MutableRef.get(state);
+                    if (previous === 'closed') {
+                        return;
+                    }
+                    MutableRef.set(state, next);
+                    if (previous === 'enabled') {
+                        yield* runInstrumentations(instrumentations, disableInstrumentation, 'browser instrumentation disable failed');
+                        yield* session.stop;
+                    }
+                }),
+            ),
+        );
+    const disable = transitionOff('disabled');
+    const close = transitionOff('closed');
     const flush = Effect.forEach(flushTargets, forceFlush, { concurrency: 'unbounded', discard: true }).pipe(Effect.timeoutOption(flushTimeout), Effect.when(Effect.sync(() => MutableRef.get(state) !== 'closed')), Effect.asVoid);
     return {
         close,

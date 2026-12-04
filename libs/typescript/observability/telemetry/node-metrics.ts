@@ -51,7 +51,7 @@ import {
     SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR,
     SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR,
 } from '@opentelemetry/semantic-conventions/incubating';
-import { ByteSize, Cause, Clock, Context, Duration, Effect, FileSystem, Function, Layer, Metric, MutableRef, Option, type PlatformError, Record, Schema } from 'effect';
+import { ByteSize, Cause, Clock, Context, Duration, Effect, FileSystem, Function, flow, Layer, Metric, MutableRef, Option, type PlatformError, Record, Schema } from 'effect';
 import { OsCounters } from '#/os-counters';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -120,15 +120,15 @@ const readOptionalProbe = <A>(probe: Effect.Effect<A, PlatformError.PlatformErro
           );
 
 const observeProcessMetrics = (result: BatchObservableResult, instruments: ReturnType<typeof createProcessInstruments>, current: CpuSnapshot, previous: Option.Option<CpuSnapshot>, processCounters: Option.Option<Effect.Success<NonNullable<OsCounters['Service']['process']>>>) => {
-    const wallSeconds = Option.match(previous, { onNone: () => 0, onSome: (prior) => Duration.toSeconds(Duration.nanos(current.at - prior.at)) });
+    const elapsedSeconds = Option.isSome(previous) && current.at > previous.value.at ? Duration.toSeconds(Duration.nanos(current.at - previous.value.at)) : 0;
     const parallelism = availableParallelism();
     const usage = process.resourceUsage();
     for (const [field, mode] of Record.toEntries(PROCESS_CPU_MODES)) {
         const attributes = { [ATTR_CPU_MODE]: mode };
         result.observe(instruments.cpuTime, Duration.toSeconds({ microseconds: current.cpu[field] }), attributes);
-        if (Option.isSome(previous) && wallSeconds > 0) {
+        if (Option.isSome(previous) && elapsedSeconds > 0) {
             const deltaSeconds = Duration.toSeconds({ microseconds: Math.max(0, current.cpu[field] - previous.value.cpu[field]) });
-            result.observe(instruments.cpuUtilization, deltaSeconds / wallSeconds / parallelism, attributes);
+            result.observe(instruments.cpuUtilization, deltaSeconds / elapsedSeconds / parallelism, attributes);
         }
     }
     result.observe(instruments.memoryUsage, process.memoryUsage.rss());
@@ -160,16 +160,20 @@ const observeProcessMetrics = (result: BatchObservableResult, instruments: Retur
 };
 
 const observeLogicalCpu = (result: BatchObservableResult, instruments: ReturnType<typeof createSystemInstruments>, index: number, times: CpuInfo['times'], priorTimes: Option.Option<CpuInfo['times']>) => {
-    for (const [field, mode] of Record.toEntries(CPU_MODES)) {
+    const modes = Record.toEntries(CPU_MODES);
+    for (const [field, mode] of modes) {
         result.observe(instruments.cpuTime, Duration.toSeconds(Duration.millis(times[field])), { [ATTR_CPU_MODE]: mode, [ATTR_CPU_LOGICAL_NUMBER]: index });
     }
     if (Option.isNone(priorTimes)) {
         return;
     }
-    const deltas = Record.toEntries(CPU_MODES).map(([field, mode]) => ({ mode, spent: Math.max(0, times[field] - priorTimes.value[field]) }));
+    const deltas = modes.map(([field, mode]) => ({ mode, spent: Math.max(0, times[field] - priorTimes.value[field]) }));
     const total = Math.sumPrecise(deltas.map(({ spent }) => spent));
+    if (total <= 0) {
+        return;
+    }
     for (const { mode, spent } of deltas) {
-        result.observe(instruments.cpuUtilization, total > 0 ? spent / total : 0, { [ATTR_CPU_MODE]: mode, [ATTR_CPU_LOGICAL_NUMBER]: index });
+        result.observe(instruments.cpuUtilization, spent / total, { [ATTR_CPU_MODE]: mode, [ATTR_CPU_LOGICAL_NUMBER]: index });
     }
 };
 
@@ -187,21 +191,27 @@ const observeSystemMetrics = (
             instruments,
             index,
             times,
-            Option.flatMap(previous, (snap) => Option.fromUndefinedOr(snap.processors[index]?.times)),
+            Option.flatMapNullishOr(previous, (snap) => snap.processors[index]?.times),
         );
     }
     const limit = totalmem();
-    const used = Option.match(
-        Option.flatMap(memoryCounters, ({ used: bytes }) => Option.fromUndefinedOr(bytes)),
-        { onNone: () => Math.max(0, limit - freemem()), onSome: ByteSize.toUnit('B') },
+    const used = Math.min(
+        limit,
+        memoryCounters.pipe(
+            Option.flatMapNullishOr(({ used: bytes }) => bytes),
+            Option.map(ByteSize.toUnit('B')),
+            Option.getOrElse(() => Math.max(0, limit - freemem())),
+        ),
     );
     result.observe(instruments.memoryLimit, limit);
     result.observe(instruments.uptime, uptime());
-    for (const [state, bytes] of Record.toEntries({ [SYSTEM_MEMORY_STATE_VALUE_USED]: used, [SYSTEM_MEMORY_STATE_VALUE_AVAILABLE]: Math.max(0, limit - used) })) {
+    for (const [state, bytes] of Record.toEntries({ [SYSTEM_MEMORY_STATE_VALUE_USED]: used, [SYSTEM_MEMORY_STATE_VALUE_AVAILABLE]: limit - used })) {
         result.observe(instruments.memoryUsage, bytes, { [ATTR_SYSTEM_MEMORY_STATE]: state });
-        result.observe(instruments.memoryUtilization, limit > 0 ? bytes / limit : 0, { [ATTR_SYSTEM_MEMORY_STATE]: state });
+        if (limit > 0) {
+            result.observe(instruments.memoryUtilization, bytes / limit, { [ATTR_SYSTEM_MEMORY_STATE]: state });
+        }
     }
-    const paging = Option.flatMap(memoryCounters, ({ paging: counters }) => Option.fromUndefinedOr(counters));
+    const paging = Option.flatMapNullishOr(memoryCounters, ({ paging: counters }) => counters);
     if (Option.isSome(paging)) {
         result.observe(instruments.pagingFaults, paging.value.faults);
         for (const [field, attributes] of Record.toEntries(PAGING)) {
@@ -231,7 +241,7 @@ const resolveOsCounters = Effect.fnUntraced(function* () {
     if (Option.isNone(files)) {
         return Option.none<OsCounters['Service']>();
     }
-    const built = yield* Layer.build(OsCounters.linux.pipe(Layer.provide(Layer.succeed(FileSystem.FileSystem, files.value))));
+    const built = yield* OsCounters.linux.pipe(Layer.build, Effect.provideService(FileSystem.FileSystem, files.value));
     return Option.some(Context.get(built, OsCounters));
 });
 
@@ -258,10 +268,9 @@ const registerHostObservables = Effect.fnUntraced(function* (meterProvider: Mete
         };
         const previous = MutableRef.getAndSet(previousRef, Option.some(current));
         const service = Option.getOrUndefined(counters);
-        const [processData, memoryData, interfaceData] = yield* Effect.all(
-            [collectProcess ? readOptionalProbe(service?.process, 'process') : Effect.succeedNone, collectSystem ? readOptionalProbe(service?.memory, 'memory') : Effect.succeedNone, collectSystem ? readOptionalProbe(service?.interfaces, 'interfaces') : Effect.succeedNone],
-            { concurrency: 'unbounded' },
-        );
+        const [processData, memoryData, interfaceData] = yield* Effect.all([readOptionalProbe(collectProcess ? service?.process : undefined, 'process'), readOptionalProbe(collectSystem ? service?.memory : undefined, 'memory'), readOptionalProbe(collectSystem ? service?.interfaces : undefined, 'interfaces')], {
+            concurrency: 'unbounded',
+        });
         if (processInstruments !== undefined) {
             observeProcessMetrics(result, processInstruments, current, previous, processData);
         }
@@ -269,16 +278,10 @@ const registerHostObservables = Effect.fnUntraced(function* (meterProvider: Mete
             observeSystemMetrics(result, systemInstruments, current, previous, memoryData, interfaceData);
         }
     });
-    const callback = (result: BatchObservableResult) => Effect.runPromiseWith(services)(observe(result));
+    const callback = flow(observe, Effect.runPromiseWith(services));
     yield* Effect.acquireRelease(
-        Effect.sync(() => {
-            meter.addBatchObservableCallback(callback, observables);
-        }),
-        Function.constant(
-            Effect.sync(() => {
-                meter.removeBatchObservableCallback(callback, observables);
-            }),
-        ),
+        Effect.sync(() => meter.addBatchObservableCallback(callback, observables)),
+        Function.constant(Effect.sync(() => meter.removeBatchObservableCallback(callback, observables))),
     );
 });
 

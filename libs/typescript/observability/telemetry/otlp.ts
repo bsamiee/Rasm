@@ -42,15 +42,12 @@ const readProtocol = Effect.fnUntraced(function* () {
     return DEFAULT_PROTOCOL;
 });
 
-const readMetricsEnabled = Effect.fnUntraced(function* () {
-    if (yield* Config.Boolean('OTEL_SDK_DISABLED').pipe(Effect.orElseSucceed(Function.constFalse))) {
-        return false;
-    }
-    const exporters = yield* Config.Array(Token, 'OTEL_METRICS_EXPORTER').pipe(Effect.orElseSucceed(Array.empty<string>));
+const readSignalEnabled = Effect.fnUntraced(function* (signal: 'LOGS' | 'METRICS' | 'TRACES') {
+    const exporters = yield* Config.Array(Token, `OTEL_${signal}_EXPORTER`).pipe(Effect.orElseSucceed(Array.empty<string>));
     if (!Array.contains(exporters, 'otlp')) {
         return false;
     }
-    return yield* Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT').pipe(
+    return yield* Config.URL(`OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`).pipe(
         Config.orElse(() => Config.URL('OTEL_EXPORTER_OTLP_ENDPOINT')),
         Effect.isSuccess,
     );
@@ -67,19 +64,21 @@ const applyLocal = <A, E, R>(exporter: Layer.Layer<A, E, R>, resource: Parameter
 const layer = (
     options: Omit<Parameters<typeof Otlp.layer>[0], 'loggerMergeWithExisting'> &
         LocalOptions & {
-            readonly serialization?: keyof typeof SERIALIZATIONS | undefined;
+            readonly protocol?: keyof typeof SERIALIZATIONS | undefined;
         },
 ) => {
-    const { level, filter, sinks, runtimeMetrics = true, serialization = DEFAULT_PROTOCOL, ...otlp } = options;
-    const exporter = Layer.merge(Otlp.layer({ ...otlp, loggerMergeWithExisting: true }), runtimeMetrics ? Metric.enableRuntimeMetricsLayer : Layer.empty).pipe(Layer.provide(SERIALIZATIONS[serialization]));
+    const { level, filter, sinks, runtimeMetrics = true, protocol = DEFAULT_PROTOCOL, ...otlp } = options;
+    const exporter = Layer.merge(Otlp.layer({ ...otlp, loggerMergeWithExisting: true }), runtimeMetrics ? Metric.enableRuntimeMetricsLayer : Layer.empty).pipe(Layer.provide(SERIALIZATIONS[protocol]));
     return applyLocal(exporter, otlp.resource, { level, filter, sinks });
 };
 
 const layerFromConfig = (options: Omit<NonNullable<Parameters<typeof Otlp.layerFromConfig>[0]>, 'loggerMergeWithExisting'> & LocalOptions = {}) => {
     const { level, filter, sinks, runtimeMetrics, ...otlp } = options;
     const exporter = Effect.gen(function* () {
-        const protocol = yield* readProtocol();
-        const metricsEnabled = runtimeMetrics ?? (yield* readMetricsEnabled());
+        const disabled = yield* Config.Boolean('OTEL_SDK_DISABLED').pipe(Effect.orElseSucceed(Function.constFalse));
+        const [metrics, logs, traces] = disabled ? [false, false, false] : yield* Effect.all([readSignalEnabled('METRICS'), readSignalEnabled('LOGS'), readSignalEnabled('TRACES')]);
+        const protocol = metrics || logs || traces ? yield* readProtocol() : DEFAULT_PROTOCOL;
+        const metricsEnabled = runtimeMetrics ?? metrics;
         return Layer.merge(Otlp.layerFromConfig({ ...otlp, loggerMergeWithExisting: true }), metricsEnabled ? Metric.enableRuntimeMetricsLayer : Layer.empty).pipe(Layer.provide(SERIALIZATIONS[protocol]));
     }).pipe(Layer.unwrap);
     return applyLocal(exporter, otlp.resource, { level, filter, sinks });
