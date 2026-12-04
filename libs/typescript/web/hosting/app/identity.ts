@@ -92,7 +92,7 @@ class Identity extends Context.Service<Identity, Effect.Effect<Option.Option<Use
                               HttpRouter.add('*', Identity.paths.signout, Effect.flatMap(Identity.back, HttpServerResponse.expireCookie(development.cookie, { path: '/' }))),
                           ),
                       }
-                    : { reader: Effect.succeed(() => Effect.fail(new Cause.NoSuchElementError(`${Access.variable} names no access source`))), routes: Layer.empty },
+                    : { reader: Effect.succeed(() => Effect.fail(new Cause.NoSuchElementError())), routes: Layer.empty },
             onSome: ({ source, logout }) => ({
                 reader: Access.fields.source.match(source, Identity.readers),
                 routes: Layer.mergeAll(HttpRouter.add('*', Identity.paths.signin, Identity.back), HttpRouter.add('*', Identity.paths.signout, HttpServerResponse.redirect(logout))),

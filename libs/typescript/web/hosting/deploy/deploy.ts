@@ -170,7 +170,7 @@ const deploy = {
                 return [variable, { type: 'hyperdrive', id: new HyperdriveConfig(store, { accountId, name: store, origin }, options).id }] as const;
             }),
         );
-        const built = yield* Effect.tryPromise({ try: () => readBuildOutput(root), catch: (cause) => new Cause.UnknownError(cause, `${root} holds no Build Output tree`) });
+        const built = yield* Effect.tryPromise({ try: () => readBuildOutput(root), catch: (cause) => new Cause.UnknownError(cause, `${root} holds no readable Build Output`) });
         const configs = Object.values(built.workers).map(({ config }) => config);
         const bound = configs.flatMap(({ env = {} }) => Object.values(env));
         const buckets = Record.toEntries(pointed(bound.filter((binding) => binding.type === 'r2')));

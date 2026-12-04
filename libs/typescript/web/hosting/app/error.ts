@@ -1,4 +1,4 @@
-import { Formatter, Schema } from 'effect';
+import { Schema } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -8,7 +8,7 @@ class HostingError extends Schema.TaggedError<HostingError, { readonly brand: un
     cause: Schema.optionalKey(Schema.Defect()),
     message: Schema.String,
 }) {
-    static readonly of = (reason: HostingError['reason']['_tag'], subject: string) => (cause?: unknown) => HostingError.make({ reason: { _tag: reason }, subject, ...(cause === undefined ? {} : { cause }), message: [`${reason}: ${subject}`, ...(cause === undefined ? [] : [Formatter.format(cause)])].join(': ') });
+    static readonly of = (reason: HostingError['reason']['_tag'], subject: string) => (cause?: unknown) => HostingError.make({ reason: { _tag: reason }, subject, ...(cause === undefined ? {} : { cause }), message: `${reason}: ${subject}` });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
