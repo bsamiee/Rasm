@@ -65,6 +65,7 @@ extension DADisk {
         package private(set) var busName: String?
         package private(set) var busPath: String?
         package private(set) var repairRunning: Bool?
+        package private(set) var appearanceTime: Date?
     }
 }
 
@@ -115,6 +116,7 @@ extension DADisk.Description {
         field(kDADiskDescriptionBusNameKey, \.busName),
         field(kDADiskDescriptionBusPathKey, \.busPath),
         field(kDADiskDescriptionRepairRunningKey, \.repairRunning),
+        field(kDADiskDescriptionAppearanceTimeKey, \.appearanceTime) { (value: Any) -> Date? in (value as? Double).map { (seconds: Double) -> Date in Date(timeIntervalSinceReferenceDate: seconds) } },
     ]
 
     package init?(_ disk: DADisk) {
@@ -229,6 +231,10 @@ extension DADisk {
                 unsafe DADiskMountWithArguments(disk, path as CFURL?, options, callback, context, list.baseAddress)
             }
         }
+    }
+
+    package func rename(to name: String) async throws(FileFailure) {
+        try await unsafe arbitrate { disk, callback, context in unsafe DADiskRename(disk, name as CFString, DADiskRenameOptions(kDADiskRenameOptionDefault), callback, context) }
     }
 
     package func unmount(options: DADiskUnmountOptions = DADiskUnmountOptions(kDADiskUnmountOptionDefault)) async throws(FileFailure) {

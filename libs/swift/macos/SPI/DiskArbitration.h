@@ -9,6 +9,10 @@ CF_ASSUME_NONNULL_BEGIN
 
 typedef void (*DADiskListCompleteCallback)(void* _Nullable context);
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+extern const CFStringRef kDADiskDescriptionAppearanceTimeKey;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pid_t DADissenterGetProcessID(DADissenterRef dissenter);
