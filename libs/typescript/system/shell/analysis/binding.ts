@@ -1,7 +1,7 @@
-import { Array, Data, Function, Glob, Match, Option, Record } from 'effect';
+import { Array, Data, Function, Match, Option, Record } from 'effect';
 import { Written } from '#/analysis/invocation';
+import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
-import { Field, Matching, Piece, Unmatched } from '#/evaluation/value';
 import { Usage } from '#/programs/usage';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -115,7 +115,7 @@ class Arguments extends Data.Class<{
                     ({ found }) => Array.isReadonlyArrayNonEmpty(found),
                 ),
             );
-            const filled = Array.zipWith(words, cuts, (word, cut) => Option.match(cut, { onNone: () => word, onSome: (held) => new Written({ field: new Field({ pieces: substitute(held, origin), matching: Option.none() }), exact: word.exact, node: Option.none() }) }));
+            const filled = Array.zipWith(words, cuts, (word, cut) => Option.match(cut, { onNone: () => word, onSome: ({ text, found }) => new Written({ field: Field.substitute(text, found, origin), exact: word.exact, node: Option.none() }) }));
             const fed = cuts.some(Option.exists(({ found }) => found.some(({ groups }) => groups?.['literal'] === undefined)));
             return fed || !slot.appends ? filled : [...filled, new Written({ field: Field.unknown(origin), exact: false, node: Option.none() })];
         });
@@ -145,11 +145,7 @@ const reach =
     ({ slot, words }: Argument): readonly Field[] =>
         words.flatMap((word) => {
             const field = word.field.resolve(cwd);
-            const below = Option.map(
-                Option.filter(field.text, () => slot.tree),
-                (text) => new Field({ pieces: [...field.pieces, Piece.Wild({ text: '/**' })], matching: Option.some(Matching.Paths({ glob: Option.some(Glob.make(`${Glob.escape(text)}/**`, { dot: true })), unmatched: Unmatched.Kept() })) }),
-            );
-            return [field, ...Option.toArray(below)];
+            return [field, ...Option.toArray(slot.tree ? field.subtree : Option.none())];
         });
 const gather = Function.memoize((held: Arguments): readonly Argument[] => [
     ...held.positional,
@@ -163,14 +159,6 @@ const gather = Function.memoize((held: Arguments): readonly Argument[] => [
     ),
 ]);
 const touch = Function.memoize((held: Arguments) => Record.map(effects, (roles) => held.collect(...roles).flatMap(reach(held.cwd))));
-const substitute = ({ text, found }: { readonly text: string; readonly found: readonly RegExpExecArray[] }, origin: Origin): readonly Piece[] => {
-    const [end, cut] = Array.mapAccum(
-        found,
-        0,
-        (at, { index, 0: whole, groups }) => [index + whole.length, [Piece.Text({ text: text.slice(at, index) }), Option.match(Option.fromUndefinedOr(groups?.['literal']), { onNone: () => Piece.Unknown({ origin }), onSome: (literal) => Piece.Text({ text: literal }) })]] as const,
-    );
-    return [...cut.flat(), Piece.Text({ text: text.slice(end) })].filter((piece) => piece._tag !== 'Text' || piece.text !== '');
-};
 const open = (state: Reading, flag: Flag, spelling: string, spelled: Written, attached: Option.Option<Written>): Reading => {
     const values = Array.take(Option.toArray(attached), arities[flag.arity].attached);
     const ends = Option.match(state.usage.value(flag), { onNone: () => [], onSome: (slot) => slot.ends });

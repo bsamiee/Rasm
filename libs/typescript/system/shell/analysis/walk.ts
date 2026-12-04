@@ -5,8 +5,9 @@ import { Invocation, Loop, Place, Program, Redirection, Stdin, Within, Written }
 import { Callee, Flow, State } from '#/analysis/state';
 import type { ShellError } from '#/error';
 import { unquote } from '#/evaluation/expansion';
+import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
-import { Binding, Expanded, type Expansion, Field, type Scope, trace } from '#/evaluation/value';
+import { Binding, Expanded, type Expansion, type Scope, trace } from '#/evaluation/value';
 import type { Usage } from '#/programs/usage';
 import { posix } from '#/syntax/dialect';
 import type { Script } from '#/syntax/script';

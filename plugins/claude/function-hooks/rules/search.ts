@@ -1,6 +1,6 @@
 import type { FlagEdit, Table, Verdict } from '@rasm/agent-policy/policy';
 import type { Invocation, Written } from '@rasm/shell/invocation';
-import { Array, Effect, Option, Record, String } from 'effect';
+import { Array, Effect, Filter, Option, Record, String, Struct } from 'effect';
 import { covers, execute } from '#/rules/rule';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -97,7 +97,7 @@ const search: Table = {
                 const depths = invocation.values('--max-depth', '-maxdepth').map(({ text }) => Option.match(text, { onNone: () => Number.NaN, onSome: Number }));
                 const sized = invocation.runs('du');
                 const shallow = !sized && Array.isReadonlyArrayNonEmpty(depths) && depths.every((depth) => depth <= 2);
-                const trees = invocation.reads.filter(({ pieces }) => Option.exists(Array.last(pieces), (piece) => piece._tag === 'Wild' && piece.text === '/**')).map(({ prefix }) => prefix.replace(/\/+$/u, '') || '/');
+                const trees = Array.filterMap(invocation.reads, Filter.fromPredicateOption(Struct.get('treeRoot')));
                 const instead = `pass a project folder${sized ? '' : ', or a depth of 2 at most'}`;
                 return shallow ? [] : trees.filter((folder) => covers(path, folder, home)).map((folder) => ({ subject: `${invocation.label} ${folder}`, deny: 'walks the whole home folder', values: { instead } }));
             });

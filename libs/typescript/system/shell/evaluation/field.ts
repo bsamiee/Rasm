@@ -1,0 +1,169 @@
+import { Array, Data, Equal, flow, Glob, HashSet, Match, Option, Predicate, pipe, Redacted, String, Struct } from 'effect';
+import { Origin } from '#/evaluation/origin';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Unmatched = 'Kept' | 'Dropped' | 'Refused';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const separator = '';
+const magic = /[*?[\]()<>|#^~]/u;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+type Piece = Data.TaggedEnum<{
+    Text: { readonly text: string };
+    Wild: { readonly text: string };
+    Secret: { readonly text: Redacted.Redacted<string> };
+    Unknown: { readonly origin: Origin };
+}>;
+type Matching = Data.TaggedEnum<{ Paths: { readonly glob: Option.Option<Glob.Glob>; readonly unmatched: Unmatched }; Strings: { readonly glob: Option.Option<Glob.Glob> } }>;
+const Piece = Data.taggedEnum<Piece>();
+const Matching = Data.taggedEnum<Matching>();
+
+class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly matching: Option.Option<Matching> }> {
+    // --- [READING]
+
+    get text(): Option.Option<string> {
+        return pipe(this.pieces, Option.liftPredicate(Array.every(Piece.$is('Text'))), Option.map(flow(Array.map(Struct.get('text')), Array.join(''))));
+    }
+
+    get origins(): HashSet.HashSet<Origin> {
+        return HashSet.fromIterable(this.pieces.map((piece) => (piece._tag === 'Unknown' ? piece.origin : Origin.Literal())));
+    }
+
+    get prefix(): string {
+        return Field.#edge(this.pieces, Array.headNonEmpty).join('');
+    }
+
+    get suffix(): string {
+        return Field.#edge(this.pieces.toReversed(), Array.lastNonEmpty).toReversed().join('');
+    }
+
+    get isPathGlob(): boolean {
+        return Option.exists(this.matching, Matching.$is('Paths'));
+    }
+
+    get refusedGlob(): Option.Option<Origin> {
+        return pipe(
+            this.matching,
+            Option.filter(Matching.$is('Paths')),
+            Option.filter(({ unmatched }) => unmatched === 'Refused'),
+            Option.map(() => Origin.Glob({ text: this.pieces.flatMap(Piece.$match({ Text: ({ text }) => [text], Wild: ({ text }) => [text], Secret: () => [], Unknown: () => [] })).join('') })),
+        );
+    }
+
+    get treeRoot(): Option.Option<string> {
+        return pipe(
+            this.pieces,
+            Array.last,
+            Option.filter(Equal.equals(Piece.Wild({ text: '/**' }))),
+            Option.map(() => this.prefix.replace(/\/+$/u, '') || '/'),
+        );
+    }
+
+    get subtree(): Option.Option<Field> {
+        return Option.map(this.text, (text) => new Field({ pieces: [...this.pieces, Piece.Wild({ text: '/**' })], matching: Option.some(Matching.Paths({ glob: Option.some(Glob.make(`${Glob.escape(text)}/**`, { dot: true })), unmatched: 'Kept' })) }));
+    }
+
+    static #edge(pieces: readonly Piece[], cut: (parts: Array.NonEmptyReadonlyArray<string>) => string): readonly string[] {
+        const [inert, rest] = Array.span(pieces, (piece) => piece._tag === 'Text' || (piece._tag === 'Wild' && !magic.test(piece.text)));
+        return [...inert, ...Array.take(rest, 1)].flatMap(Piece.$match({ Text: ({ text }) => [text], Wild: ({ text }) => [cut(String.split(text, magic))], Secret: () => [], Unknown: () => [] }));
+    }
+
+    // --- [MATCHING]
+
+    matches(candidate: string): Option.Option<boolean> {
+        return Option.match(this.matching, {
+            onNone: () => Option.map(this.text, (text) => text === candidate),
+            onSome: Matching.$match({
+                Paths: ({ glob }) => Option.map(glob, Glob.match(candidate)),
+                Strings: ({ glob }) => (/^\.\.?$/u.test(candidate) || candidate.includes(separator) ? Option.none() : Option.map(glob, (held) => (candidate === '' ? /^\**$/u.test(held.pattern) : Glob.match(held, candidate.replaceAll('/', separator))))),
+            }),
+        });
+    }
+
+    // --- [TRANSFORMING]
+
+    drop(count: number): Field {
+        const [, pieces] = Array.mapAccum(this.pieces, count, (left, piece): readonly [number, readonly Piece[]] => (piece._tag === 'Text' || piece._tag === 'Wild' ? [Math.max(0, left - piece.text.length), piece.text.length > left ? [Piece[piece._tag]({ text: piece.text.slice(left) })] : []] : [0, [piece]]));
+        return new Field({ pieces: pieces.flat(), matching: Option.none() });
+    }
+
+    resolve(directory: Field): Field {
+        const [own, tail] = Array.span(this.pieces, Piece.$is('Text'));
+        const rooted = this.prefix.startsWith('/');
+        const [texts, rest] = rooted ? [own, tail] : Array.span([...directory.pieces, Piece.Text({ text: '/' }), ...this.pieces], Piece.$is('Text'));
+        const joined = texts.map(Struct.get('text')).join('');
+        const cut = Array.isReadonlyArrayEmpty(rest) ? joined.length : joined.lastIndexOf('/') + 1;
+        const segments = joined
+            .slice(0, cut)
+            .split('/')
+            .filter((segment) => segment !== '' && segment !== '.')
+            .reduce<readonly string[]>((kept, segment) => (segment === '..' ? kept.slice(0, -1) : Array.append(kept, segment)), []);
+        const closing = (cut < joined.length || Array.isReadonlyArrayNonEmpty(rest)) && Array.isReadonlyArrayNonEmpty(segments) ? '/' : '';
+        const text = `${joined.startsWith('/') ? `/${segments.join('/')}${closing}` : joined.slice(0, cut)}${joined.slice(cut)}`;
+        const head = Glob.escape(own.map(Struct.get('text')).join('')).length;
+        const whole = rooted || directory.pieces.every(Piece.$is('Text'));
+        const matching = Option.map(
+            this.matching,
+            Matching.$match({
+                Paths: ({ glob, unmatched }) =>
+                    Matching.Paths({
+                        glob: whole ? Option.map(glob, (held) => Glob.make(`${Glob.escape(text)}${held.pattern.slice(head)}`, { dot: held.dot })) : Option.none(),
+                        unmatched,
+                    }),
+                Strings: (strings) => strings,
+            }),
+        );
+        return Option.exists(Array.head(this.pieces), Predicate.or(Piece.$is('Unknown'), Piece.$is('Secret'))) || Option.contains(this.text, '') ? this : new Field({ pieces: text === '' ? rest : [Piece.Text({ text }), ...rest], matching });
+    }
+
+    // --- [CONSTRUCTION]
+
+    static known(text: string): Field {
+        return new Field({ pieces: [Piece.Text({ text })], matching: Option.none() });
+    }
+
+    static unknown(origin: Origin): Field {
+        return new Field({ pieces: [Piece.Unknown({ origin })], matching: Option.none() });
+    }
+
+    static substitute(text: string, found: readonly RegExpExecArray[], origin: Origin): Field {
+        const [end, cut] = Array.mapAccum(found, 0, (at, { index, 0: whole, groups }) => {
+            const literal = groups?.['literal'];
+            return [index + whole.length, [Piece.Text({ text: text.slice(at, index) }), literal === undefined ? Piece.Unknown({ origin }) : Piece.Text({ text: literal })]] as const;
+        });
+        return new Field({ pieces: [...cut.flat(), Piece.Text({ text: text.slice(end) })].filter((piece) => piece._tag !== 'Text' || piece.text !== ''), matching: Option.none() });
+    }
+
+    static fromSegments(
+        segments: readonly ({ readonly _tag: 'Unknown'; readonly origin: Origin } | { readonly _tag: 'Text'; readonly text: string; readonly glob: boolean; readonly secret: boolean })[],
+        match: Option.Option<{ readonly kind: 'paths'; readonly dot: boolean; readonly unmatched: Unmatched; readonly fold: (pattern: string) => string; readonly modelled: boolean } | { readonly kind: 'strings'; readonly modelled: boolean }>,
+    ): Field {
+        const pieces = segments.map(
+            Match.type<(typeof segments)[number]>().pipe(
+                Match.when({ _tag: 'Unknown' }, ({ origin }) => Piece.Unknown({ origin })),
+                Match.when({ secret: true }, ({ text }) => Piece.Secret({ text: Redacted.make(text) })),
+                Match.when({ glob: true }, ({ text }) => (Option.isSome(match) ? Piece.Wild({ text }) : Piece.Text({ text }))),
+                Match.orElse(({ text }) => Piece.Text({ text })),
+            ),
+        );
+        const pattern = pipe(pieces.map(Piece.$match({ Text: ({ text }) => Option.some(Glob.escape(text)), Wild: ({ text }) => Option.some(text.replaceAll(/[{}]/gu, globalThis.String.raw`\$&`)), Secret: () => Option.none(), Unknown: () => Option.none() })), Option.all, Option.map(Array.join('')));
+        const matching = Option.map(
+            match,
+            Match.type<Option.Option.Value<typeof match>>().pipe(
+                Match.discriminatorsExhaustive('kind')({
+                    paths: ({ dot, fold, modelled, unmatched }) => Matching.Paths({ glob: modelled ? Option.map(pattern, (text) => Glob.make(fold(text), { dot })) : Option.none(), unmatched }),
+                    strings: ({ modelled }) => Matching.Strings({ glob: modelled ? Option.map(pattern, (text) => Glob.make(text.replaceAll('/', separator), { dot: true })) : Option.none() }),
+                }),
+            ),
+        );
+        return new Field({ pieces, matching });
+    }
+}
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Field };

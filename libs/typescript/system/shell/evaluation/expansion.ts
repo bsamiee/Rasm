@@ -1,9 +1,10 @@
-import { Array, Data, Glob, HashMap, HashSet, Match, Option, pipe, Predicate, Record, Redacted } from 'effect';
+import { Array, Data, Filter, HashMap, HashSet, Match, Option, pipe, Predicate, Record, Struct } from 'effect';
 import { type ArithmExpr, type BraceExp, type DblQuoted, LangVariant, type Lit, type ParamExp, ParExpOperator, ParNamesOperator, type Replace, type SglQuoted, type Slice, type Word, type WordPart } from 'sh-syntax';
 import { evaluate } from '#/evaluation/arithmetic';
+import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
 import { Content, Value } from '#/evaluation/parameter';
-import { Binding, binding, Expanded, type Expansion, Field, Matching, Piece, Refused, Role, Scope, Unmatched } from '#/evaluation/value';
+import { Binding, binding, Expanded, type Expansion, Refused, Role, Scope } from '#/evaluation/value';
 import type { Dialect } from '#/syntax/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -99,19 +100,18 @@ const globbing = ({ options, variant }: Dialect, paths: boolean) => {
     const beyond = options.extendedglob ? /[()|^#~]|\*{3}/u : /[()|]|\*{3}/u;
     const stars = zsh ? /\\[\s\S]|\*{2,}(?!\/)/gu : /\\[\s\S]|\*{2,}/gu;
     const policies = [
-        [options.nomatch, Unmatched.Refused()],
-        [options.nullglob, Unmatched.Dropped()],
+        [options.nomatch, 'Refused'],
+        [options.nullglob, 'Dropped'],
     ] as const;
     const unmatched = Option.match(
         Array.findFirst(zsh ? policies.toReversed() : policies, ([set]) => set),
-        { onNone: () => Unmatched.Kept(), onSome: ([, policy]) => policy },
+        { onNone: () => 'Kept' as const, onSome: ([, policy]) => policy },
     );
     const fold = (pattern: string) => (zsh || !options.globstar ? pattern.replaceAll(stars, (found) => (found.startsWith('\\') ? found : '*')) : pattern);
     return (active: string) => {
         const modelled = !(options.nocaseglob || (zsh && beyond.test(active)) || (paths && !options.globskipdots && /(?:^|\/)\./u.test(active)));
-        const read = (pattern: Option.Option<string>) => Option.filter(pattern, () => modelled);
-        const match = (pattern: Option.Option<string>) => (paths ? Matching.Paths({ glob: Option.map(read(pattern), (text) => Glob.make(fold(text), { dot: options.dotglob })), unmatched }) : Matching.Strings({ glob: Option.map(read(pattern), Field.strings) }));
-        return Option.liftPredicate(match, () => (!paths || options.glob) && magic.test(active));
+        const spec = paths ? ({ kind: 'paths', dot: options.dotglob, unmatched, fold, modelled } as const) : ({ kind: 'strings', modelled } as const);
+        return Option.liftPredicate(spec, () => (!paths || options.glob) && magic.test(active));
     };
 };
 const place = (role: Role, dialect: Dialect): Site => {
@@ -616,17 +616,10 @@ const equate = (draft: Draft, { site, dialect }: Frame): readonly [Draft, readon
 };
 const settle = ({ segments }: Draft, { site }: Frame): Field => {
     const active = segments.flatMap((segment) => (segment._tag === 'Text' && segment.glob ? [segment.text] : [])).join('');
-    const match = Option.flatMap(site.glob, (read) => read(active));
-    const pieces = segments.map((segment) =>
-        Match.value(segment).pipe(
-            Match.when({ _tag: 'Unknown' }, ({ origin }) => Piece.Unknown({ origin })),
-            Match.when({ secret: true }, ({ text }) => Piece.Secret({ text: Redacted.make(text) })),
-            Match.when({ glob: true }, ({ text }) => (Option.isSome(match) ? Piece.Wild({ text }) : Piece.Text({ text }))),
-            Match.orElse(({ text }) => Piece.Text({ text })),
-        ),
+    return Field.fromSegments(
+        segments,
+        Option.flatMap(site.glob, (read) => read(active)),
     );
-    const pattern = Option.all(pieces.map(Piece.$match({ Text: ({ text }) => Option.some(Glob.escape(text)), Wild: ({ text }) => Option.some(text.replaceAll(/[{}]/gu, String.raw`\$&`)), Secret: () => Option.none(), Unknown: () => Option.none() })));
-    return new Field({ pieces, matching: Option.map(match, (compile) => compile(Option.map(pattern, Array.join('')))) });
 };
 
 const quotes = (part: WordPart) => (part.type === 'SglQuoted' && !part.dollar && part.value === '') || (part.type === 'DblQuoted' && Array.isReadonlyArrayEmpty(part.parts));
@@ -656,9 +649,8 @@ const expand = (word: Word, scope: Scope, dialect: Dialect, at: { readonly brace
                 return [to, { exact: made.exact, fields: kept && Array.isReadonlyArrayEmpty(equated) ? [{ ...blank, certain: true }] : equated.map(([draft]) => draft), chunks: [...chunks, ...equated.flatMap(([, refusals]) => refusals)] }] as const;
             });
             const fields = words.flatMap((made) => made.fields.map((draft) => settle(draft, frame)));
-            const paths = fields.flatMap((field) => Option.toArray(Option.map(Option.filter(field.matching, Matching.$is('Paths')), ({ unmatched }) => ({ field, unmatched }))));
-            const exact = words.every((made) => made.exact) && Array.isReadonlyArrayEmpty(paths);
-            const unmatched = paths.filter((path) => path.unmatched._tag === 'Refused').map(({ field }) => ({ origin: Origin.Glob({ text: field.pieces.map((piece) => (piece._tag === 'Text' || piece._tag === 'Wild' ? piece.text : '')).join('') }), certain: false }));
+            const exact = words.every((made) => made.exact) && !fields.some(Struct.get('isPathGlob'));
+            const unmatched = Array.filterMap(fields, Filter.fromPredicateOption(Struct.get('refusedGlob'))).map((origin) => ({ origin, certain: false }));
             const refusals = [...words.flatMap(({ chunks }) => chunks.filter(Chunk.$is('Refusal'))), ...unmatched];
             const certain = Option.map(
                 Array.findFirst(refusals, (refusal) => refusal.certain),
