@@ -103,7 +103,7 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, matched: rea
     const report = yield* spawn(argv, { cwd: workspaceRoot, env: ENVIRONMENT, stdin: Stream.encodeText(Stream.make(matched.join('\n'))), detached: undefined, forceKillAfter: '100 millis' }).pipe(
         Effect.timeoutOrElse({ duration: limit, orElse: () => new Cause.UnknownError(limit, `${CommandLine.display(argv)} ran past ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds`) }),
         Effect.flatMap(Schema.decodeEffect(Report)),
-        Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `report of ${relative(workspaceRoot, ANALYZER)} does not decode, ${describePublish(workspaceRoot)}`)),
+        Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${relative(workspaceRoot, ANALYZER)} report unreadable, ${describePublish(workspaceRoot)}`)),
     );
     const read = Array.dedupe([...report.nodes.flatMap(({ inputs }) => inputs), ...Object.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])]);
     const tracked = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, read)));
