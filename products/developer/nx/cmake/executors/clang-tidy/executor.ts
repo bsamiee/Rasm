@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { executor, spawn } from '@rasm/nx/runtime';
-import { Array, Effect, Schema } from 'effect';
+import { type Array, Effect, Schema } from 'effect';
 import { configure } from '#/file-api';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
