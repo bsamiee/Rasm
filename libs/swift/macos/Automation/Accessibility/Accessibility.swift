@@ -381,14 +381,15 @@ extension AXUIElement {
     }
 
     var window: CGWindowID? {
-        drawingWindow.map(resolveWindow(drawing:))
+        get throws(ApplicationFailure) { try drawingWindow.map(resolveWindow(drawing:)) }
     }
 
-    private func resolveWindow(drawing number: CGWindowID) -> CGWindowID {
+    private func resolveWindow(drawing number: CGWindowID) throws(ApplicationFailure) -> CGWindowID {
         guard let process, let answering = actualProcess else { return number }
-        let served: pid_t? = answering == process ? Result(catching: { () throws(Errno) -> pid_t in try ProcessInstance.responsible(for: process) })[case: \.success] : process
+        let served: pid_t? = answering == process ? try responsibleProcess(of: process) : process
         guard let served, served != answering else { return number }
-        return InstanceState.Window.all(.optionAll, of: served, options: [.remote]).first { row in row.remote == number }?.number ?? number
+        let rows: [InstanceState.Window] = try InstanceState.Window.all(.optionAll, of: served, remote: true)
+        return rows.first { row in row.remote == number }?.number ?? number
     }
 
     // --- [READS]
@@ -427,7 +428,7 @@ extension AXUIElement {
 
     var ancestors: UnfoldFirstSequence<AXUIElement> { sequence(first: self) { current in current.parent } }
 
-    func element(_ id: Int, interning intern: (AXUIElement) -> Int) -> (answer: AXError, element: Element) {
+    func element(_ id: Int, interning intern: (AXUIElement) -> Int) throws(ApplicationFailure) -> (answer: AXError, element: Element) {
         var listing: CFArray?
         let listed: AXError = unsafe AXUIElementCopyAttributeNames(self, &listing)
         let names: [NSAccessibility.Attribute] = ((listing as? [String]) ?? []).map(NSAccessibility.Attribute.init(rawValue:))
@@ -469,7 +470,7 @@ extension AXUIElement {
             id: id,
             values: read.values,
             actions: performable.actions,
-            window: windowRead == .success ? resolveWindow(drawing: drawing) : nil,
+            window: try windowRead == .success ? resolveWindow(drawing: drawing) : nil,
             descriptions: described.descriptions,
             settable: settableRead == .success ? writable.boolValue : nil,
             rows: rowsRead == .success ? count : nil,
@@ -479,7 +480,7 @@ extension AXUIElement {
 
     func element() throws(ApplicationFailure) -> (element: Element, handles: [AXUIElement]) {
         var handles: [AXUIElement] = [self]
-        let (answer, read) = element(0) { handle in
+        let (answer, read) = try element(0) { handle in
             handles.append(handle)
             return handles.count - 1
         }

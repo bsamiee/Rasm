@@ -165,7 +165,7 @@ extension InputRoute {
             }
         }
         let target: InstanceState.Window? = try number.map { number throws(ApplicationFailure) in
-            guard let described = InstanceState.Window.all(.optionIncludingWindow, relativeTo: number).first else {
+            guard let described = try InstanceState.Window.all(.optionIncludingWindow, relativeTo: number).first else {
                 throw ApplicationFailure(subject: "window \(number)", reason: .absent)
             }
             return described
