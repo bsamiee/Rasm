@@ -71,7 +71,6 @@ class CDL(CompositorRecord, frozen=True, kw_only=True):
     @property
     @override
     def operation_space(self) -> str:
-        """Colorspace in which this effect operates."""
         return PyOpenColorIO.ROLE_COLOR_TIMING
 
 
@@ -116,14 +115,11 @@ class Lookup(CompositorRecord, frozen=True, kw_only=True):
     @property
     @override
     def operation_space(self) -> str:
-        """Colorspace in which this effect operates."""
         return self.space
 
     @property
     @override
     def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]]:
-        """CPU preparation of this record before its graph reads the input."""
-
         def prepared(stage: Stage) -> Outcome[Option[Prepared]]:
             """Applies the file's operations before its first 3D table to the entering pixels in the LUT's colorspace, Nothing while a lattice samples them or the file holds none."""
             return _parts(stage.identity, self, stage.config).bind(

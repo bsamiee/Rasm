@@ -168,8 +168,6 @@ class ToneCurve(CompositorRecord, frozen=True, kw_only=True):
     @property
     @override
     def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]]:
-        """CPU preparation of this record before its graph reads the input."""
-
         def prepared(stage: Stage) -> Outcome[Option[Prepared]]:
             """Reads the selected curve's scene white from the entering image while its manual white is off."""
             return _white_panel(stage.values).bind(lambda found: found.map(lambda panel: _read(stage, (panel,), Ok)).default_value(Ok(NOTHING)))
@@ -223,8 +221,6 @@ class Hable(CompositorRecord, frozen=True, kw_only=True):
     @property
     @override
     def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]]:
-        """CPU preparation of this record before its graph reads the input."""
-
         def prepared(stage: Stage) -> Outcome[Option[Prepared]]:
             """Reads the Hable scene white from the entering image while its manual white is off, refusing a white holding no contrast."""
             return _read(stage, (), partial(_contrasted, stage.values))
@@ -250,7 +246,6 @@ class Neutral(CompositorRecord, frozen=True, kw_only=True):
     @property
     @override
     def operation_space(self) -> str:
-        """Colorspace in which this effect operates."""
         return REC709_SCENE
 
 
@@ -306,7 +301,6 @@ class Tony(CompositorRecord, frozen=True, kw_only=True):
     @property
     @override
     def operation_space(self) -> str:
-        """Colorspace in which this effect operates."""
         return REC709_SCENE
 
 

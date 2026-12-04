@@ -116,7 +116,6 @@ class GamutCompression(CompositorRecord, frozen=True, kw_only=True):
     @property
     @override
     def operation_space(self) -> str:
-        """Colorspace in which this effect operates."""
         return self.space
 
 

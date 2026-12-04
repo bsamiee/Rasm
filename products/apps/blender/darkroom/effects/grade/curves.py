@@ -231,7 +231,7 @@ def _spline(held: Knots) -> PyOpenColorIO.GradingBSplineCurve:
 def _validated(record: Curves | HueCurves, validate: Callable[[], object]) -> None:
     """Refuses curves outside their rows' bounds, then any OCIO refuses through `validate`."""
     if len(record.curves) != len(record.rows) or not all(map(Curve.holds, record.rows, record.curves)):
-        raise ValueError(f"{type(record).__name__} curves hold distinct knots inside their bounds")
+        raise ValueError(f"{len(record.rows)} curves required, each 2 to {record.rows[0].knots} knots at distinct inputs inside its bounds")
     try:
         validate()
     except PyOpenColorIO.Exception as error:
@@ -254,7 +254,7 @@ def _rebuilt[R: Curves | HueCurves](record: R, curves: tuple[Knots, ...]) -> Out
     try:
         return Ok(msgspec.structs.replace(record, curves=curves))
     except ValueError as error:
-        return Error(Fault.of(Reason.OUTSIDE, type(record), error, member="curves"))
+        return Error(Fault.of(Reason.INVALID, type(record), error))
 
 
 # --- [EDITORS]
