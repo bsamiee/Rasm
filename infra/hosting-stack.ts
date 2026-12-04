@@ -28,9 +28,9 @@ const hostingStacks = Effect.fnUntraced(function* (node: ProjectGraphProjectNode
     );
     const provided = Effect.provide(ConfigProvider.layerAdd(ConfigProvider.fromUnknown(Option.match(released, { onNone: () => ({}), onSome: Struct.get('rows') })), { asPrimary: true }));
     const machined = (mode: keyof typeof WebApp.modes, host: string, owner: Option.Option<string>) => ({
-        stackName: `${WebApp.resource(app, mode)}.${host}`,
+        stackName: `${app.resource(mode)}.${host}`,
         program: Effect.gen(function* () {
-            const [port, name, reference] = [8080, WebApp.resource(app, mode), new StackReference(`${getOrganization()}/${getProject()}/${host}`)];
+            const [port, name, reference] = [8080, app.resource(mode), new StackReference(`${getOrganization()}/${getProject()}/${host}`)];
             const [machine, storage] = [Machine.on(host, Option.some(reference.requireOutput('network'))), reference.requireOutput('storage').apply(Schema.decodeUnknownPromise(Stored))];
             const [outputs, { resolveConfig }] = yield* Effect.all([
                 Effect.try({ try: () => getOutputsForTargetAndConfiguration({ project, target: buildTargetName }, {}, node), catch: (cause) => new Cause.UnknownError(cause, `${project} states no ${buildTargetName} outputs`) }),
@@ -73,7 +73,7 @@ const hostingStacks = Effect.fnUntraced(function* (node: ProjectGraphProjectNode
     const targeted = Effect.forEach(
         app.targets,
         WebApp.Target.$match({
-            Cloudflare: () => Effect.succeed({ stackName: `${WebApp.resource(app, mode)}.cloudflare`, program: provided(deploy.Cloudflare({ app, mode, root: join(workspaceRoot, node.data.root) })) }),
+            Cloudflare: () => Effect.succeed({ stackName: `${app.resource(mode)}.cloudflare`, program: provided(deploy.Cloudflare({ app, mode, root: join(workspaceRoot, node.data.root) })) }),
             Machine: ({ host }) => Effect.fromOption(Option.as(Record.get(apps, host), machined(mode, host, Option.none())), () => new Cause.NoSuchElementError(`${app.name} deploys to ${host}, machines with role Apps are ${Record.keys(apps).join(', ')}`)),
         }),
     );

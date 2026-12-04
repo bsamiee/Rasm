@@ -1,4 +1,4 @@
-import { type ByteSize, Data, type Duration, type Record, type Schema, String } from 'effect';
+import { Array, type ByteSize, Data, type Duration, flow, type Record, type Schema, String } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,10 +29,13 @@ class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.Rea
     static readonly Binding = Data.taggedEnum<Binding>();
     static readonly Target = Data.taggedEnum<Target>();
     static readonly modes = { production: { suffix: '', kept: true }, disposable: { suffix: '-disposable', kept: false } } as const;
-    static readonly bundle = { environment: 'node', entry: 'index', assets: 'assets', fetcher: 'ASSETS', mode: 'MODE', portVariable: 'PORT', readiness: '/readyz', signing: { endpoint: 'AWS_ENDPOINT_URL_S3', region: 'AWS_REGION', key: 'AWS_ACCESS_KEY_ID', secret: 'AWS_SECRET_ACCESS_KEY' } } as const;
-    static readonly resource = (app: WebApp, mode: keyof typeof WebApp.modes, ...variables: readonly string[]) => `${[app.name, ...variables.map((variable) => String.snakeToKebab(variable.toLowerCase()))].join('-')}${WebApp.modes[mode].suffix}`;
+    static readonly bundle = { environment: 'node', entry: 'index', readiness: '/readyz', mode: 'MODE' } as const;
+
+    resource(mode: keyof typeof WebApp.modes, ...variables: readonly string[]) {
+        return `${Array.filter([this.name, ...variables], String.isNonEmpty).map(flow(String.toLowerCase, String.snakeToKebab)).join('-')}${WebApp.modes[mode].suffix}`;
+    }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Binding, type Target, WebApp };
+export { WebApp };

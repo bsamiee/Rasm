@@ -6,7 +6,7 @@ import { bindings } from 'cf/config';
 import { Array, Effect, FileSystem, Function, Record, Result } from 'effect';
 import { CorePaths } from 'miniflare';
 import { type Plugin, searchForWorkspaceRoot } from 'vite';
-import { type Binding, WebApp } from '#/app/app';
+import { WebApp } from '#/app';
 import { HostingError } from '#/app/error';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -64,39 +64,39 @@ const nodeBundle = (entry: string): Plugin => ({
             const { config } = this.environment;
             const target = this.environment.getTopLevelConfig().environments[WebApp.bundle.environment];
             return config.consumer === 'client' && config.command === 'build' && target !== undefined
-                ? FileSystem.FileSystem.use((fs) => fs.copy(resolve(config.root, config.build.outDir), join(resolve(config.root, target.build.outDir), WebApp.bundle.assets), { overwrite: true })).pipe(Effect.provide(layer), Effect.runPromise)
+                ? FileSystem.FileSystem.use((fs) => fs.copy(resolve(config.root, config.build.outDir), join(resolve(config.root, target.build.outDir), 'assets'), { overwrite: true })).pipe(Effect.provide(layer), Effect.runPromise)
                 : undefined;
         },
     },
 });
 const worker =
-    <const E extends Record.ReadonlyRecord<string, Binding>>(app: WebApp<E>, stated: Omit<CloudflareConfig['worker'], 'name' | 'env'>) =>
+    <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>>(app: WebApp<E>, stated: Omit<CloudflareConfig['worker'], 'name' | 'env'>) =>
     (loaded: CloudflareConfig): CloudflareConfig => {
-        const local = { accessKeyId: app.name, secretAccessKey: WebApp.resource(app, 'production') };
+        const local = { accessKeyId: app.name, secretAccessKey: app.resource('production') };
         return {
             ...loaded,
             worker: {
                 ...stated,
-                name: WebApp.resource(app, 'production'),
+                name: app.resource('production'),
                 compatibilityFlags: Array.dedupe([...(stated.compatibilityFlags ?? []), 'enable_request_signal']),
                 env: {
-                    [WebApp.bundle.fetcher]: bindings.assets(),
+                    ASSETS: bindings.assets(),
                     [WebApp.bundle.mode]: bindings.text('production' satisfies keyof typeof WebApp.modes),
                     ...Record.filterMap(app.env, (binding, variable) =>
                         WebApp.Binding.$match(binding, {
-                            sqlite: () => Result.succeed(bindings.d1({ name: WebApp.resource(app, 'production', variable) })),
+                            sqlite: () => Result.succeed(bindings.d1({ name: app.resource('production', variable) })),
                             postgres: () => Result.failVoid,
-                            bucket: () => Result.succeed(bindings.r2({ name: WebApp.resource(app, 'production', variable), dev: { experimentalS3Credentials: local } })),
+                            bucket: () => Result.succeed(bindings.r2({ name: app.resource('production', variable), dev: { experimentalS3Credentials: local } })),
                             secret: () => Result.succeed(bindings.secret()),
                             text: ({ value }) => Result.succeed(bindings.text(value)),
                             json: ({ value }) => Result.succeed(bindings.json(value)),
                         }),
                     ),
                     ...(Record.some(app.env, WebApp.Binding.$is('bucket')) && {
-                        [WebApp.bundle.signing.endpoint]: bindings.text(CorePaths.R2_S3),
-                        [WebApp.bundle.signing.region]: bindings.text('auto'),
-                        [WebApp.bundle.signing.key]: bindings.text(local.accessKeyId),
-                        [WebApp.bundle.signing.secret]: bindings.text(local.secretAccessKey),
+                        AWS_ENDPOINT_URL_S3: bindings.text(CorePaths.R2_S3),
+                        AWS_REGION: bindings.text('auto'),
+                        AWS_ACCESS_KEY_ID: bindings.text(local.accessKeyId),
+                        AWS_SECRET_ACCESS_KEY: bindings.text(local.secretAccessKey),
                     }),
                 },
             },

@@ -94,13 +94,13 @@ const served = Effect.gen(function* () {
     const database = join(state, 'portfolio.sqlite');
     const server = yield* ChildProcess.make(process.execPath, [join(bundle, WebApp.bundle.environment, `${WebApp.bundle.entry}.js`)], {
         env: {
-            [WebApp.bundle.portVariable]: `${port}`,
+            PORT: `${port}`,
             DB: database,
             BUCKET: STORAGE.bucket,
-            [WebApp.bundle.signing.endpoint]: new URL(CorePaths.R2_S3, stored).href,
-            [WebApp.bundle.signing.region]: 'auto',
-            [WebApp.bundle.signing.key]: STORAGE.accessKeyId,
-            [WebApp.bundle.signing.secret]: STORAGE.secretAccessKey,
+            AWS_ENDPOINT_URL_S3: new URL(CorePaths.R2_S3, stored).href,
+            AWS_REGION: 'auto',
+            AWS_ACCESS_KEY_ID: STORAGE.accessKeyId,
+            AWS_SECRET_ACCESS_KEY: STORAGE.secretAccessKey,
             [Access.variable]: access,
             [Enrollment.variable]: allowed,
         },

@@ -3,10 +3,10 @@ import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { layer as fileSystem } from '@effect/platform-node/NodeFileSystem';
 import { layerConfig } from '@effect/platform-node/NodeHttpServer';
-import { layerNodeFromConfig } from '@rasm/telemetry/node';
+import { NodeTelemetry } from '@rasm/telemetry/node';
 import { Config, ConfigProvider, Effect, Layer, type Record } from 'effect';
 import { HttpEffect, HttpMiddleware, HttpRouter, HttpServerResponse, HttpStaticServer } from 'effect/http';
-import { type Binding, WebApp } from '#/app/app';
+import { WebApp } from '#/app';
 import { hosted, type Routes, type Runtime, type Served } from '#/server/hosted';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -19,16 +19,18 @@ const runtime: Runtime = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const serve = <const E extends Record.ReadonlyRecord<string, Binding>, A, Err, R extends Served>(app: WebApp<E>, routes: Routes<E, A, Err, R>) =>
+const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err, R extends Served>(app: WebApp<E>, routes: Routes<E, A, Err, R>) =>
     HttpRouter.serve(
         Effect.fromNullishOr(process.argv[1]).pipe(
-            Effect.flatMap((script) => HttpStaticServer.make({ root: join(dirname(script), WebApp.bundle.assets) })),
+            Effect.flatMap((script) => HttpStaticServer.make({ root: join(dirname(script), 'assets') })),
             Effect.map((files) => Layer.mergeAll(hosted(app, runtime, routes, { fetch: HttpEffect.toWebHandler(files) }), HttpRouter.add('GET', WebApp.bundle.readiness, HttpServerResponse.empty().pipe(Effect.succeed, HttpMiddleware.withLoggerDisabled)), HttpRouter.add('GET', '/*', files))),
             Layer.unwrap,
         ),
     ).pipe(
-        Layer.provide([HttpMiddleware.layerTracerDisabledForUrls([WebApp.bundle.readiness]), layerConfig(createServer, { port: Config.Port(WebApp.bundle.portVariable) })]),
-        Layer.provide(layerNodeFromConfig({ resource: { serviceName: app.name }, target: 'stderr' }).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv().pipe(ConfigProvider.nested(app.name), ConfigProvider.constantCase, ConfigProvider.orElse(ConfigProvider.fromEnv())))), Layer.provide(fileSystem))),
+        Layer.provide([HttpMiddleware.layerTracerDisabledForUrls([WebApp.bundle.readiness]), layerConfig(createServer, { port: Config.Port('PORT') })]),
+        Layer.provide(
+            NodeTelemetry.layerFromConfig({ resource: { serviceName: app.name }, target: 'stderr' }).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv().pipe(ConfigProvider.nested(app.name), ConfigProvider.constantCase, ConfigProvider.orElse(ConfigProvider.fromEnv())))), Layer.provide(fileSystem)),
+        ),
         Layer.launch,
     );
 

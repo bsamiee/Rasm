@@ -53,7 +53,7 @@ const receiver = Layer.unwrap(
             ),
         ]);
         const server = yield* ChildProcess.make(process.execPath, [join(bundle, WebApp.bundle.environment, `${WebApp.bundle.entry}.js`)], {
-            env: { [WebApp.bundle.portVariable]: `${port}`, POSTGRES_URL: database.getConnectionUri(), TAILSCALE_WEBHOOK_SECRET: sender.secret },
+            env: { PORT: `${port}`, POSTGRES_URL: database.getConnectionUri(), TAILSCALE_WEBHOOK_SECRET: sender.secret },
             extendEnv: true,
             stdout: 'ignore',
             stderr: 'ignore',

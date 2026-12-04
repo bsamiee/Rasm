@@ -28,7 +28,7 @@ import {
 import { local } from '@pulumi/command';
 import { type CustomResourceOptions, jsonStringify, type Output, output, type Resource, secret } from '@pulumi/pulumi';
 import { Array, Cause, Config, Duration, Effect, flow, Match, Predicate, Record, Redacted, Result, Schema, String, Struct, UndefinedOr } from 'effect';
-import { type Binding, WebApp } from '#/app/app';
+import { WebApp } from '#/app';
 import { Access, Identity } from '#/app/identity';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -161,12 +161,12 @@ const deployed = Effect.fnUntraced(function* (
 const deploy = {
     Cloudflare: Effect.fn('deploy.Cloudflare')(function* ({ app, mode, root }: { readonly app: WebApp; readonly mode: keyof typeof WebApp.modes; readonly root: string }) {
         const [{ accountId, token }, context] = yield* Effect.all([Config.all({ accountId: Config.String('CLOUDFLARE_ACCOUNT_ID'), token: Config.Redacted('CLOUDFLARE_API_TOKEN') }), Effect.context<never>()]);
-        const [name, { kept, suffix }] = [WebApp.resource(app, mode), WebApp.modes[mode]];
+        const [name, { kept, suffix }] = [app.resource(mode), WebApp.modes[mode]];
         const named = (configured: string) => `${configured}${suffix}`;
         const options = { provider: new Provider(name, { apiToken: Redacted.value(token) }) };
         const pooled = yield* Effect.forEach(Record.keys(Record.filter(app.env, WebApp.Binding.$is('postgres'))), (variable) =>
             Effect.map(Config.URL(variable), ({ hostname, port, pathname, username, password }) => {
-                const [store, origin] = [WebApp.resource(app, mode, variable), { scheme: 'postgres', host: hostname, ...(port !== '' && { port: Number(port) }), database: pathname.slice(1), user: decodeURIComponent(username), password: secret(decodeURIComponent(password)) }];
+                const [store, origin] = [app.resource(mode, variable), { scheme: 'postgres', host: hostname, ...(port !== '' && { port: Number(port) }), database: pathname.slice(1), user: decodeURIComponent(username), password: secret(decodeURIComponent(password)) }];
                 return [variable, { type: 'hyperdrive', id: new HyperdriveConfig(store, { accountId, name: store, origin }, options).id }] as const;
             }),
         );
@@ -181,10 +181,10 @@ const deploy = {
             const resources = JSON.stringify(Record.fromIterableWith(buckets, ([bucket]) => [`com.cloudflare.edge.r2.bucket.${accountId}_${jurisdiction}_${named(bucket)}`, '*']));
             const granted = new AccountToken(name, { accountId, name, policies: [{ effect: 'allow', permissionGroups: writing.apply(Array.map(({ id }) => ({ id }))), resources }] }, options);
             return {
-                [WebApp.bundle.signing.endpoint]: { type: 'plain_text', text: `https://${accountId}${jurisdiction === 'default' ? '' : `.${jurisdiction}`}.r2.cloudflarestorage.com` },
-                [WebApp.bundle.signing.region]: { type: 'plain_text', text: 'auto' },
-                [WebApp.bundle.signing.key]: { type: 'secret_text', text: granted.id },
-                [WebApp.bundle.signing.secret]: { type: 'secret_text', text: secret(granted.value.apply((value) => hash('sha256', value))) },
+                AWS_ENDPOINT_URL_S3: { type: 'plain_text', text: `https://${accountId}${jurisdiction === 'default' ? '' : `.${jurisdiction}`}.r2.cloudflarestorage.com` },
+                AWS_REGION: { type: 'plain_text', text: 'auto' },
+                AWS_ACCESS_KEY_ID: { type: 'secret_text', text: granted.id },
+                AWS_SECRET_ACCESS_KEY: { type: 'secret_text', text: secret(granted.value.apply((value) => hash('sha256', value))) },
             };
         });
         const bindings = (hosts: Output<readonly string[]>) => ({
@@ -217,7 +217,7 @@ const deploy = {
         yield* Effect.forEach(
             Record.toEntries(Record.filter(app.env, WebApp.Binding.$is('bucket'))),
             Effect.fnUntraced(function* ([variable, { abort, expire, infrequentAccess, cors }]) {
-                const [stated, store] = [WebApp.resource(app, 'production', variable), WebApp.resource(app, mode, variable)];
+                const [stated, store] = [app.resource('production', variable), app.resource(mode, variable)];
                 const bucket = yield* Effect.fromOption(Record.get(stores.r2, stated), () => new Cause.NoSuchElementError(`Build Output of ${root} binds no bucket ${stated}, the store ${variable} of ${app.name}`));
                 const rules = [
                     { id: 'abort', enabled: true, conditions: { prefix: '' }, abortMultipartUploadsTransition: aged(abort) },
@@ -235,16 +235,16 @@ const deploy = {
     Machine: Effect.fn('deploy.Machine')(function* ({ app, mode, port, bundle }: { readonly app: WebApp; readonly mode: keyof typeof WebApp.modes; readonly port: number; readonly bundle: string }) {
         const variables = yield* Effect.all(
             Record.map(app.env, (binding, variable) =>
-                Match.value<Binding>(binding).pipe(
+                Match.value<WebApp['env'][string]>(binding).pipe(
                     Match.tag('sqlite', () => Effect.succeedSome(join(MOUNT, variable, 'database.sqlite'))),
-                    Match.tag('bucket', () => Effect.succeedSome(WebApp.resource(app, mode, variable))),
+                    Match.tag('bucket', () => Effect.succeedSome(app.resource(mode, variable))),
                     Match.tag('postgres', 'secret', () => Effect.asSome(Config.Redacted(variable))),
                     Match.tag('text', 'json', () => Effect.succeedNone),
                     Match.exhaustive,
                 ),
             ),
         );
-        const volumes = Record.collect(Record.filter(app.env, WebApp.Binding.$is('sqlite')), (variable) => ({ name: WebApp.resource(app, mode, variable), target: join(MOUNT, variable) }));
+        const volumes = Record.collect(Record.filter(app.env, WebApp.Binding.$is('sqlite')), (variable) => ({ name: app.resource(mode, variable), target: join(MOUNT, variable) }));
         const release = `${process.release.name}-${process.version}-linux`;
         const archives = Record.collect({ amd64: 'x64', arm64: 'arm64' }, (platform, arch) => `FROM scratch AS ${platform}\nADD --unpack=true ${new URL(`${release}-${arch}.tar.xz`, process.release.sourceUrl).href} /\n`).join('');
         return {
@@ -253,9 +253,9 @@ const deploy = {
                 context: { location: bundle },
             },
             healthcheck: ['CMD', 'node', '--input-type=module', '--eval', `const response = await fetch('http://127.0.0.1:${port}${WebApp.bundle.readiness}'); if (response.status !== 204) throw new Error('HTTP ' + response.status);`],
-            env: { ...Record.getSomes<string, string | Redacted.Redacted>(variables), [WebApp.bundle.portVariable]: `${port}` },
+            env: { ...Record.getSomes<string, string | Redacted.Redacted>(variables), PORT: `${port}` },
             volumes,
-            buckets: Record.mapEntries(Record.filter(app.env, WebApp.Binding.$is('bucket')), ({ abort, expire, cors }, variable) => [WebApp.resource(app, mode, variable), { kept: WebApp.modes[mode].kept, abort, expire: expire[mode], cors }]),
+            buckets: Record.mapEntries(Record.filter(app.env, WebApp.Binding.$is('bucket')), ({ abort, expire, cors }, variable) => [app.resource(mode, variable), { kept: WebApp.modes[mode].kept, abort, expire: expire[mode], cors }]),
         };
     }),
 } as const;

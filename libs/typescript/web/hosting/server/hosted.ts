@@ -4,11 +4,13 @@ import { Config, Effect, Layer, Record, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpRouter, type HttpServer } from 'effect/http';
 import type { SqlClient, SqlError } from 'effect/sql';
-import { type Binding, WebApp } from '#/app/app';
+import { WebApp } from '#/app';
 import { Enrollment, Identity } from '#/app/identity';
 import { Template } from '#/rendering/template';
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+type Binding = WebApp['env'][string];
 
 interface Typed extends Struct.Lambda {
     (binding: Binding): (typeof Bound)[Binding['_tag']];

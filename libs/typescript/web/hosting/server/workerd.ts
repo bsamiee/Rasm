@@ -4,7 +4,7 @@ import { layer } from '@rasm/telemetry/otlp';
 import { env, tracing } from 'cloudflare:workers';
 import { Config, ConfigProvider, Context, DateTime, Duration, Effect, Exit, Formatter, Layer, Predicate, Record, Redacted, Scheduler, Schema, Scope, Struct, Tracer } from 'effect';
 import { FetchHttpClient, HttpEffect, HttpRouter, HttpServer, type HttpServerRequest } from 'effect/http';
-import { type Binding, WebApp } from '#/app/app';
+import { WebApp } from '#/app';
 import { hosted, type Routes, type Served } from '#/server/hosted';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -124,14 +124,14 @@ const Worker = Object.assign(
     },
 );
 
-const serve = <const E extends Record.ReadonlyRecord<string, Binding>, A, Err, R extends Served | HttpRouter.Request<'Requires', Execution>>(app: WebApp<E>, routes: Routes<E, A, Err, R>) => {
-    const routed = Effect.all([Config.Literals(Struct.keys(WebApp.modes), WebApp.bundle.mode), held('assets', WebApp.bundle.fetcher)]).pipe(
+const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err, R extends Served | HttpRouter.Request<'Requires', Execution>>(app: WebApp<E>, routes: Routes<E, A, Err, R>) => {
+    const routed = Effect.all([Config.Literals(Struct.keys(WebApp.modes), WebApp.bundle.mode), held('assets', 'ASSETS')]).pipe(
         Effect.map(([mode, assets]) =>
             hosted(
                 app,
                 {
                     sqlite: (variable) => Effect.map(held('sqlite', variable), (db) => d1Engine({ db })),
-                    bucket: (variable) => Effect.map(held('bucket', variable), (bucket) => r2Storage({ bucket, name: WebApp.resource(app, mode, variable) })),
+                    bucket: (variable) => Effect.map(held('bucket', variable), (bucket) => r2Storage({ bucket, name: app.resource(mode, variable) })),
                     postgres: (variable) => Effect.map(held('postgres', variable), ({ connectionString }) => Redacted.make(connectionString)),
                 },
                 routes,
