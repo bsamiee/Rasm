@@ -1,5 +1,4 @@
 #pragma once
-#pragma clang system_header
 
 #import <AppKit/AppKit.h>
 

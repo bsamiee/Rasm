@@ -1,9 +1,7 @@
 #pragma once
-#pragma clang system_header
 
 #include <spawn.h>
 #include <stdbool.h>
-#include <sys/types.h>
 
 #ifdef __cplusplus
 extern "C" {

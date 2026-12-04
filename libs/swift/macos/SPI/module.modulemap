@@ -5,7 +5,6 @@ module SPI [system] {
     }
     module CoreGraphics {
         header "CoreGraphics.h"
-        link framework "CoreGraphics"
         export *
     }
     module HIServices {
