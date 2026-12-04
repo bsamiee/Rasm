@@ -20,7 +20,8 @@
     },
     "exports": {
         "./app": "./app.ts",
-        "./deploy": "./deploy/deploy.ts",
+        "./deploy/cloudflare": "./deploy/cloudflare.ts",
+        "./deploy/machine": "./deploy/machine.ts",
         "./hydrate": "./rendering/hydrate.ts",
         "./identity": "./identity.ts",
         "./page": "./rendering/page.ts",
@@ -42,7 +43,8 @@
         },
         "exports": {
             "./app": "./dist/app.js",
-            "./deploy": "./dist/deploy/deploy.js",
+            "./deploy/cloudflare": "./dist/deploy/cloudflare.js",
+            "./deploy/machine": "./dist/deploy/machine.js",
             "./hydrate": "./dist/rendering/hydrate.js",
             "./identity": "./dist/identity.js",
             "./page": "./dist/rendering/page.js",

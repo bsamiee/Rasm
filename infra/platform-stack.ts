@@ -10,7 +10,7 @@ import { all, type CustomResourceOptions, getProject, type Input, interpolate, j
 import { getDeviceOutput } from '@pulumi/tailscale';
 import { Secret } from '@pulumiverse/doppler';
 import { containers } from '@rasm/testing/containers';
-import type { deploy } from '@rasm/web-hosting/deploy';
+import type { deployMachine } from '@rasm/web-hosting/deploy/machine';
 import { Session } from '@rasm/web-hosting/session';
 import { Array, Data, Duration, Effect, Function, Option, Predicate, Record, String, Struct, UndefinedOr } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
@@ -211,7 +211,7 @@ const stored = (machine: Machine, rows: Readonly<Record<'RUSTFS_ACCESS_KEY' | 'R
     return output({ server: serving.urn.apply(() => `${published.address}:${ports.external}`), within: `http://storage:${ports.internal}`, origin: `https://${address}`, region: 'us-east-1', user, key });
 };
 
-const bucketed = (name: string, storage: ReturnType<typeof stored>, buckets: Effect.Success<ReturnType<typeof deploy.Machine>>['buckets']) => {
+const bucketed = (name: string, storage: ReturnType<typeof stored>, buckets: Effect.Success<ReturnType<typeof deployMachine>>['buckets']) => {
     const provider = new minio.Provider(name, { minioServer: storage.server, minioUser: storage.user, minioPassword: storage.key });
     const shared = Record.map(buckets, ({ cors }) => cors.map(({ origins, methods, headers, exposed, age }) => ({ allowedOrigins: [...origins], allowedMethods: [...methods], allowedHeaders: [...headers], exposeHeaders: [...exposed], maxAgeSeconds: Duration.toSeconds(age) })));
     const allowed = Record.filter(shared, Array.isArrayNonEmpty);
