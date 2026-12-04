@@ -1,4 +1,4 @@
-import { Reference } from '@rasm/object-model/specifier';
+import { Specifier } from '@rasm/object-model/specifier';
 import type indesign from 'adobe:indesign';
 import { Schema } from 'effect';
 import type { Fields } from '#/scripting/records.shared';
@@ -8,10 +8,10 @@ import { ParagraphAttributes } from '#/text/records.shared';
 
 const styleFields = {
     group: Schema.Array(Schema.String),
-    basedOn: Schema.Array(Reference),
+    basedOn: Schema.Array(Specifier.Reference),
     differing: Schema.JsonObject,
 } satisfies Fields<indesign.ParagraphStyle | indesign.CharacterStyle | indesign.ObjectStyle | indesign.TableStyle | indesign.CellStyle, 'group' | 'differing'>;
-class ParagraphStyle extends Schema.TaggedClass<ParagraphStyle, { readonly brand: unique symbol }>()('ParagraphStyle', { ...styleFields, nextStyle: Reference, ...ParagraphAttributes } satisfies Fields<indesign.ParagraphStyle, 'group' | 'differing'>) {}
+class ParagraphStyle extends Schema.TaggedClass<ParagraphStyle, { readonly brand: unique symbol }>()('ParagraphStyle', { ...styleFields, nextStyle: Specifier.Reference, ...ParagraphAttributes } satisfies Fields<indesign.ParagraphStyle, 'group' | 'differing'>) {}
 class CharacterStyle extends Schema.TaggedClass<CharacterStyle, { readonly brand: unique symbol }>()('CharacterStyle', styleFields) {}
 class ObjectStyle extends Schema.TaggedClass<ObjectStyle, { readonly brand: unique symbol }>()('ObjectStyle', styleFields) {}
 class TableStyle extends Schema.TaggedClass<TableStyle, { readonly brand: unique symbol }>()('TableStyle', styleFields) {}

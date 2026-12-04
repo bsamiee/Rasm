@@ -1,4 +1,4 @@
-import { Reference } from '@rasm/object-model/specifier';
+import { Specifier } from '@rasm/object-model/specifier';
 import { FontSource } from '@rasm/typography/font/source';
 import { TextStyle } from '@rasm/typography/style/text';
 import type indesign from 'adobe:indesign';
@@ -10,9 +10,9 @@ import { Collection, type FieldName, type Fields } from '#/scripting/records.sha
 // --- [ATTRIBUTES]
 
 const ParagraphAttributes = {
-    nestedGrepStyles: Schema.Array(Schema.Struct({ grepExpression: Schema.String, appliedCharacterStyle: Reference } satisfies Fields<indesign.NestedGrepStyle>)),
-    nestedStyles: Schema.Array(Schema.Struct({ appliedCharacterStyle: Reference, delimiter: Schema.Json, repetition: Schema.Int, inclusive: Schema.Boolean } satisfies Fields<indesign.NestedStyle>)),
-    nestedLineStyles: Schema.Array(Schema.Struct({ appliedCharacterStyle: Reference, lineCount: Schema.Int, repeatLast: Schema.Int } satisfies Fields<indesign.NestedLineStyle>)),
+    nestedGrepStyles: Schema.Array(Schema.Struct({ grepExpression: Schema.String, appliedCharacterStyle: Specifier.Reference } satisfies Fields<indesign.NestedGrepStyle>)),
+    nestedStyles: Schema.Array(Schema.Struct({ appliedCharacterStyle: Specifier.Reference, delimiter: Schema.Json, repetition: Schema.Int, inclusive: Schema.Boolean } satisfies Fields<indesign.NestedStyle>)),
+    nestedLineStyles: Schema.Array(Schema.Struct({ appliedCharacterStyle: Specifier.Reference, lineCount: Schema.Int, repeatLast: Schema.Int } satisfies Fields<indesign.NestedLineStyle>)),
     tabList: Schema.Array(Schema.Struct({ position: Schema.Finite, alignment: Schema.String, leader: Schema.String, alignmentCharacter: Schema.String } satisfies Fields<indesign.TabStop>)),
     bulletsAndNumberingListType: Schema.String,
     numberingLevel: Schema.Int,
@@ -28,9 +28,9 @@ class Story extends Schema.TaggedClass<Story, { readonly brand: unique symbol }>
     overflows: Schema.Boolean,
     overset: Schema.Int,
     textContainers: Schema.Array(
-        Reference.mapFields(
+        Specifier.Reference.mapFields(
             Struct.assign({
-                parentPage: Schema.OptionFromOptionalKey(Reference),
+                parentPage: Schema.OptionFromOptionalKey(Specifier.Reference),
                 textFramePreferences: Schema.OptionFromOptionalKey(Schema.Struct({ textColumnCount: Schema.Int } satisfies Fields<indesign.TextFramePreference>)),
                 overflows: Schema.Boolean,
                 characters: Collection,
@@ -40,25 +40,25 @@ class Story extends Schema.TaggedClass<Story, { readonly brand: unique symbol }>
     styles: Schema.Array(Schema.String),
 } satisfies Fields<indesign.Story, 'overset' | 'styles'>) {}
 class Text extends Schema.TaggedClass<Text, { readonly brand: unique symbol }>()('Text', {
-    parentStory: Reference,
+    parentStory: Specifier.Reference,
     contents: Schema.Json,
     length: Schema.Int,
-    appliedParagraphStyle: Reference,
-    appliedCharacterStyle: Reference,
+    appliedParagraphStyle: Specifier.Reference,
+    appliedCharacterStyle: Specifier.Reference,
     overrides: Schema.Struct(Struct.Record(['paragraph', 'character'], Schema.Boolean)),
     textStyleRanges: Collection,
     runs: Schema.Array(
-        Reference.mapFields(
+        Specifier.Reference.mapFields(
             Struct.assign({
                 contents: Schema.Json,
                 length: Schema.Int,
-                appliedCharacterStyle: Reference,
-                appliedFont: Reference,
+                appliedCharacterStyle: Specifier.Reference,
+                appliedFont: Specifier.Reference,
                 pointSize: Schema.Finite,
                 designAxes: Schema.Result(Schema.Array(Schema.Finite), Schema.Defect()),
                 opentypeFeatures: Schema.Array(Schema.Json),
                 kerningValue: Schema.OptionFromOptionalKey(Schema.Finite),
-                appliedConditions: Schema.Array(Reference),
+                appliedConditions: Schema.Array(Specifier.Reference),
                 rubyFlag: Schema.Boolean,
                 rubyString: Schema.String,
                 settings: TextStyle,
@@ -68,7 +68,7 @@ class Text extends Schema.TaggedClass<Text, { readonly brand: unique symbol }>()
     ),
     ...ParagraphAttributes,
 } satisfies Fields<indesign.Text, 'overrides' | 'runs'>) {}
-const StyleRuns = Reference.mapFields(
+const StyleRuns = Specifier.Reference.mapFields(
     Struct.assign({
         start: Schema.Int,
         length: Schema.Int,
@@ -99,7 +99,7 @@ const KerningDeltas = Schema.Struct({
 
 class Font extends Schema.TaggedClass<Font, { readonly brand: unique symbol }>()(
     'Font',
-    Reference.mapFields(
+    Specifier.Reference.mapFields(
         Struct.assign({
             fontFamily: Schema.String,
             status: Schema.String,

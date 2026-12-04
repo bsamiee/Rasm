@@ -1,4 +1,4 @@
-import { Reference } from '@rasm/object-model/specifier';
+import { Specifier } from '@rasm/object-model/specifier';
 import type indesign from 'adobe:indesign';
 import { Effect, Option, Schema, Struct } from 'effect';
 import { Color, Gradient, MixedInk, MixedInkGroup, Swatch, Tint } from '#/color/records.shared';
@@ -24,12 +24,12 @@ class Application extends Schema.TaggedClass<Application, { readonly brand: uniq
     version: Schema.String,
     toolBoxTools: Schema.Struct({ currentTool: Schema.String, currentToolName: Schema.String, currentToolHint: Schema.String, tools: Schema.Array(Schema.String) } satisfies Fields<indesign.ToolBox, 'tools'>),
     panels: Schema.Array(Schema.String),
-    documents: Schema.Array(Reference.mapFields(Struct.assign(Struct.pick(Document.fields, ['saved', 'modified', 'fullName', 'windows'])))),
+    documents: Schema.Array(Specifier.Reference.mapFields(Struct.assign(Struct.pick(Document.fields, ['saved', 'modified', 'fullName', 'windows'])))),
     current: Schema.OptionFromOptionalKey(
         Schema.Struct({
             document: Schema.String,
             window: Schema.OptionFromOptionalKey(Schema.String),
-            selection: Schema.Array(Reference.mapFields(Struct.assign({ contents: Schema.OptionFromOptionalKey(Schema.Json), parentStory: Schema.OptionFromOptionalKey(Reference), overrides: Schema.OptionFromOptionalKey(Text.fields.overrides) }))),
+            selection: Schema.Array(Specifier.Reference.mapFields(Struct.assign({ contents: Schema.OptionFromOptionalKey(Schema.Json), parentStory: Schema.OptionFromOptionalKey(Specifier.Reference), overrides: Schema.OptionFromOptionalKey(Text.fields.overrides) }))),
             overset: Document.fields.overset,
             undo: Schema.Struct({ mode: Schema.String, name: Schema.String, history: Schema.Array(Schema.String) }),
         }),
@@ -37,8 +37,8 @@ class Application extends Schema.TaggedClass<Application, { readonly brand: uniq
 } satisfies Fields<indesign.Application, 'current'>) {}
 const Readings = Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.Result(Schema.Json, Schema.Defect()) }));
 const View = Schema.Union([Application, Document, Page, Spread, MasterSpread, Layer, Link, Story, Text, Font, ParagraphStyle, CharacterStyle, ObjectStyle, TableStyle, CellStyle, Swatch, Color, Tint, Gradient, MixedInk, MixedInkGroup, PreflightProcess]).pipe(Schema.toTaggedUnion('_tag'));
-class ObjectView extends Schema.Opaque<ObjectView>()(Schema.TaggedStruct('Object', { ...Reference.fields, view: Schema.OptionFromOptionalKey(View), fields: Readings, collections: Schema.Array(Collection.mapFields(Struct.assign({ name: Schema.String }))) })) {}
-class Items extends Schema.Opaque<Items>()(Schema.TaggedStruct('Items', { specifier: Schema.String, total: Schema.Int, items: Schema.Array(Reference.mapFields(Struct.assign({ fields: Readings }))) })) {}
+class ObjectView extends Schema.Opaque<ObjectView>()(Schema.TaggedStruct('Object', { ...Specifier.Reference.fields, view: Schema.OptionFromOptionalKey(View), fields: Readings, collections: Schema.Array(Collection.mapFields(Struct.assign({ name: Schema.String }))) })) {}
+class Items extends Schema.Opaque<Items>()(Schema.TaggedStruct('Items', { specifier: Schema.String, total: Schema.Int, items: Schema.Array(Specifier.Reference.mapFields(Struct.assign({ fields: Readings }))) })) {}
 const Inspection = Object.assign(Schema.Union([ObjectView, Items]), { Readings, View, Object: ObjectView, Items });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 import { HostError } from '@rasm/object-model/host-object';
-import { Selector, Specifier } from '@rasm/object-model/specifier';
+import { Specifier } from '@rasm/object-model/specifier';
 import type { Application, CellStyle, CharacterStyle, InDesignDOMObject, ObjectStyle, ParagraphStyle, TableStyle, Text } from 'adobe:indesign';
 import { Array, Effect, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { InDesign } from '#/scripting/application';
@@ -23,7 +23,7 @@ const styleRecord = Effect.fnUntraced(function* (style: ParagraphStyle | Charact
     const { basedOn } = held;
     const container = Option.getOrElse(Array.findFirst(ancestors, host.document), (): Application => host.app);
     const [own, above] = yield* Effect.all([Schema.decodeEffect(Specifier.FromString)(style.toSpecifier()), Schema.decodeEffect(Specifier.FromString)(container.toSpecifier())]);
-    const base: unknown = Predicate.isString(basedOn) ? yield* resolve(Specifier.make({ steps: [...above.steps, ...Array.map(Array.takeRight(own.steps, 1), ({ kind }) => ({ separator: '/' as const, kind, selector: Selector.cases.Key.make({ key: 'name', value: basedOn }) }))] })) : basedOn;
+    const base: unknown = Predicate.isString(basedOn) ? yield* resolve(Specifier.make({ steps: [...above.steps, ...Array.map(Array.takeRight(own.steps, 1), ({ kind }) => ({ separator: '/' as const, kind, selector: Specifier.Selector.cases.Key.make({ key: 'name', value: basedOn }) }))] })) : basedOn;
     const baseProperties = host.domObject(base) ? yield* properties(base) : Record.empty<string, unknown>();
     const differing = yield* readDiffering(style, held, baseProperties, ParagraphStyleRecord.fields);
     const settings = yield* Effect.transposeOption(Option.map(Option.liftPredicate(style, host.paragraphStyle), TextSettings.read));

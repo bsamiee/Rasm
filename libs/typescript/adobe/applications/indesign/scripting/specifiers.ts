@@ -1,5 +1,5 @@
 import { HostError } from '@rasm/object-model/host-object';
-import { Reference, Selector, Specifier } from '@rasm/object-model/specifier';
+import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
 import type { InDesignDOMObject } from 'adobe:indesign';
 import { Array, Effect, Equal, flow, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
@@ -9,7 +9,7 @@ import { InDesign, type Owned, owning } from '#/scripting/application';
 
 const readIdKind = (path: string) =>
     Schema.decodeOption(Specifier.FromString)(path).pipe(
-        Option.filter(({ end, selector }) => end === undefined && Option.exists(selector, (step) => Selector.guards.Key(step) && step.key === 'id')),
+        Option.filter(({ end, selector }) => end === undefined && Option.exists(selector, (step) => Specifier.Selector.guards.Key(step) && step.key === 'id')),
         Option.flatMap(({ steps }) => Array.last(steps)),
         Option.map(Struct.get('kind')),
     );
@@ -34,7 +34,7 @@ const resolve = Effect.fn('resolve')(function* (specifier: Specifier) {
             onSome: (selector) => {
                 const siblings = listResolved(specifier.withoutSelector);
                 const sibling = Option.map(Array.head(siblings), (each) => each.constructorName);
-                return Selector.match(selector, {
+                return Specifier.Selector.match(selector, {
                     Index: () => Unmatched.of({ subject: Array.isReadonlyArrayNonEmpty(siblings) ? `object among indexes 0 to ${siblings.length - 1}` : 'object', query }),
                     Key: () => {
                         const related = fields.flatMap(([field, { array }]) => (Option.isSome(sibling) && Equal.equals(array, sibling) ? Array.ensure<unknown>(read(field)) : [])).filter(host.named);
@@ -53,12 +53,12 @@ const locate = Effect.fnUntraced(function* (specifier: Specifier) {
     const [host, found] = yield* Effect.all([InDesign, resolve(specifier)]);
     return host.domObject(found) ? found : yield* Unmatched.of({ subject: 'object', query: Option.some(specifier.path) });
 });
-const referenceUnsafe = (object: InDesignDOMObject<unknown>): Reference => {
+const referenceUnsafe = (object: InDesignDOMObject<unknown>) => {
     const valid = object.isValid;
     const name: unknown = valid && owning('name')(object) ? object.name : undefined;
-    return Reference.make({ type: object.constructorName, specifier: object.toSpecifier(), name: Option.liftPredicate(name, Predicate.isString), valid });
+    return Specifier.Reference.make({ type: object.constructorName, specifier: object.toSpecifier(), name: Option.liftPredicate(name, Predicate.isString), valid });
 };
-const reference = (object: InDesignDOMObject<unknown>): Effect.Effect<Reference, HostError> => Effect.try({ try: () => referenceUnsafe(object), catch: HostError.refused('object reference') });
+const reference = (object: InDesignDOMObject<unknown>) => Effect.try({ try: () => referenceUnsafe(object), catch: HostError.refused('object reference') });
 const collect = (items: Owned['everyItem']) => ({ type: items.constructorName, length: items.length, specifier: Option.map(Option.fromNullishOr(items.everyItem()), (every) => every.toSpecifier()) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

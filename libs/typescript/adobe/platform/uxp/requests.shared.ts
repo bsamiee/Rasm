@@ -1,5 +1,5 @@
 import { HostError } from '@rasm/object-model/host-object';
-import { Reference, Specifier } from '@rasm/object-model/specifier';
+import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Cause, Option, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc';
@@ -25,7 +25,7 @@ class Render extends Schema.Class<Render, { readonly brand: unique symbol }>('Re
         return `Render ${this.target.leaf}`;
     }
 }
-const Written = Reference.mapFields(Struct.assign({ written: Schema.Array(Schema.String) }));
+const Written = Specifier.Reference.mapFields(Struct.assign({ written: Schema.Array(Schema.String) }));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

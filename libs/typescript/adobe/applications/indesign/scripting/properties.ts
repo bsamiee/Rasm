@@ -1,6 +1,6 @@
 import { type Encoder, encode, isPlain } from '@rasm/object-model/encoding.es5';
 import { HostError } from '@rasm/object-model/host-object';
-import { Reference } from '@rasm/object-model/specifier';
+import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
 import { TextStyle } from '@rasm/typography/style/text';
 import { UxpHost } from '@rasm/uxp/plugin';
@@ -38,7 +38,7 @@ const encoding: Encoder = {
             Option.map(({ specifier, ...held }) => ({ ...held, ...Record.getSomes({ specifier }) })),
             Option.getOrUndefined,
         ),
-    reference: flow(Option.liftPredicate(domObject), Option.map(referenceUnsafe), Option.flatMap(Schema.encodeOption(Reference)), Option.getOrUndefined),
+    reference: flow(Option.liftPredicate(domObject), Option.map(referenceUnsafe), Option.flatMap(Schema.encodeOption(Specifier.Reference)), Option.getOrUndefined),
     replace: Match.type<unknown>().pipe(
         Match.when(Option.isOption, Option.getOrUndefined),
         Match.when(Result.isResult, Result.match({ onSuccess: (success) => ({ _tag: 'Success', success }), onFailure: (failure) => ({ _tag: 'Failure', failure }) })),
@@ -62,11 +62,11 @@ const fits =
     (member: SchemaAST.AST): boolean =>
         SchemaAST.isObjects(member) ? Predicate.isObject(value) && !Array.isArray(value) && Option.match(readTag(member), { onNone: () => true, onSome: (tag) => domObject(value) && value.constructorName === tag }) : SchemaAST.isArrays(member) && (Array.isArray(value) || collection(value));
 const record = (node: SchemaAST.Objects, value: object, skipped: readonly PropertyKey[]) => {
-    const isReferenced = domObject(value) && node.propertySignatures.some(({ name }) => name === ('specifier' satisfies keyof typeof Reference.fields));
+    const isReferenced = domObject(value) && node.propertySignatures.some(({ name }) => name === ('specifier' satisfies keyof typeof Specifier.Reference.fields));
     const read = ({ name, type }: SchemaAST.PropertySignature) =>
         name === '_tag' && SchemaAST.isLiteral(type)
             ? Option.some([name, type.literal] as const)
-            : Option.liftPredicate(name, (field) => !(skipped.includes(field) || (isReferenced && Object.hasOwn(Reference.fields, field)))).pipe(
+            : Option.liftPredicate(name, (field) => !(skipped.includes(field) || (isReferenced && Object.hasOwn(Specifier.Reference.fields, field)))).pipe(
                   Option.flatMap(Option.liftThrowable((field): unknown => Reflect.get(value, field))),
                   Option.filter((property) => !(Predicate.isNullish(property) || nothing(property))),
                   Option.map((property) => [name, pickValue(type, property)] as const),

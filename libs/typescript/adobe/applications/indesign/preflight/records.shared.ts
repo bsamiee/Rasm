@@ -1,4 +1,4 @@
-import { Reference } from '@rasm/object-model/specifier';
+import { Specifier } from '@rasm/object-model/specifier';
 import type indesign from 'adobe:indesign';
 import { Schema } from 'effect';
 import type { Fields } from '#/scripting/records.shared';
@@ -15,11 +15,11 @@ class Issue extends Schema.Opaque<Issue>()(
     }),
 ) {}
 class PreflightProcess extends Schema.TaggedClass<PreflightProcess, { readonly brand: unique symbol }>()('PreflightProcess', {
-    targetObject: Reference,
-    appliedProfile: Schema.OptionFromOptionalKey(Reference),
+    targetObject: Specifier.Reference,
+    appliedProfile: Schema.OptionFromOptionalKey(Specifier.Reference),
     aggregatedResults: Schema.Result(Schema.Array(Issue), Schema.Defect()),
 } satisfies Fields<indesign.PreflightProcess>) {}
-const PreflightRun = Schema.Struct({ targetObject: Reference, appliedProfile: Reference, aggregatedResults: Schema.Array(Issue) });
+const PreflightRun = Schema.Struct({ targetObject: Specifier.Reference, appliedProfile: Specifier.Reference, aggregatedResults: Schema.Array(Issue) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

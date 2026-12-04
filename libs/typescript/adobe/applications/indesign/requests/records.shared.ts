@@ -1,4 +1,4 @@
-import { Reference, Specifier } from '@rasm/object-model/specifier';
+import { Specifier } from '@rasm/object-model/specifier';
 import { TextStyle } from '@rasm/typography/style/text';
 import { request, Written } from '@rasm/uxp/requests';
 import { Effect, Option, Record, Schema, Struct } from 'effect';
@@ -47,7 +47,7 @@ class Call extends Schema.Class<Call, { readonly brand: unique symbol }>('Call')
     arguments: Schema.Array(Value).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     properties: Schema.OptionFromOptionalKey(Value.Fields.annotate({ description: 'Fields written onto the returned object' })),
 }) {
-    static readonly Result = Reference.mapFields(Struct.assign({ result: Schema.OptionFromOptionalKey(Schema.Json) }));
+    static readonly Result = Specifier.Reference.mapFields(Struct.assign({ result: Schema.OptionFromOptionalKey(Schema.Json) }));
 
     get label(): string {
         return `Call ${[...Option.toArray(this.collection), this.method].join(' ')} of ${this.target.leaf}`;
@@ -83,7 +83,7 @@ class Kerns extends Schema.Class<Kerns, { readonly brand: unique symbol }>('Kern
     restore: Schema.OptionFromOptionalKey(Run),
     kerns: Schema.Array(KernRow),
 }) {
-    static readonly Result = Reference.mapFields(Struct.assign({ written: Schema.Int }));
+    static readonly Result = Specifier.Reference.mapFields(Struct.assign({ written: Schema.Int }));
 }
 class Runs extends Schema.Class<Runs, { readonly brand: unique symbol }>('Runs')({ target: Schema.String }) {
     static readonly Result = StyleRuns;

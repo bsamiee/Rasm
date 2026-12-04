@@ -1,4 +1,4 @@
-import { format } from '@rasm/object-model/specifier.es5';
+import { Specifier } from '@rasm/object-model/specifier';
 import { UxpHost } from '@rasm/uxp/plugin';
 import { action } from 'adobe:photoshop';
 import { Context, Effect, Function, Layer, Option, Record, Result, Schema, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
@@ -49,7 +49,7 @@ class Notifications extends Context.Service<Notifications>()('@rasm/photoshop/ev
 const toEvent = (name: string, descriptor: unknown) =>
     Effect.succeedSome({
         name,
-        target: Option.map(Schema.decodeUnknownOption(DocumentEvent)(descriptor), ({ documentID }) => format({ steps: [{ separator: '/', kind: 'document' satisfies keyof Photoshop['Service']['containment']['kinds'], selector: { _tag: 'Key', key: 'id', value: documentID } }] })),
+        target: Option.map(Schema.decodeUnknownOption(DocumentEvent)(descriptor), ({ documentID }) => Specifier.make({ steps: [{ separator: '/', kind: 'document' satisfies keyof Photoshop['Service']['containment']['kinds'], selector: Specifier.Selector.cases.Key.make({ key: 'id', value: documentID }) }] }).path),
         detail: Option.none(),
     });
 
