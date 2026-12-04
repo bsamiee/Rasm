@@ -172,7 +172,7 @@ const decoder = <const Name extends string>(fields: Record.ReadonlyRecord<Name, 
             return Record.map(layout, ({ offset, type }) => READERS[type](view, offset));
         }),
     );
-const enumerator = <const Name extends string, Value extends number | string>(group: Record.ReadonlyRecord<Name, Value>, value: Value, call: Call) =>
+const enumerator = <const Name extends string, Value extends number | string>(group: Record.ReadonlyRecord<Name, Value>, value: Value, call: Call): Effect.Effect<Name, PlatformError.PlatformError> =>
     Option.match(
         Record.findFirst(group, (member) => member === value),
         {
