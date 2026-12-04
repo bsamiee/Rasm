@@ -1,7 +1,7 @@
 import { runInNewContext } from 'node:vm';
 import { assert, it } from '@effect/vitest';
 import { Completion } from '@rasm/extendscript/completion';
-import { bundle } from '@rasm/extendscript/vite';
+import { bundleScript } from '@rasm/extendscript/vite';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
 import { Array, Cause, Context, Effect, Formatter, Layer, Schema, Struct } from 'effect';
 
@@ -14,7 +14,7 @@ const CLOSED = { constructorName: 'Page', isValid: false, name: 'gone', toSpecif
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class HostLibrary extends Context.Service<HostLibrary, string>()('@rasm/test-indesign/scripting/do-script.node.test/HostLibrary') {
-    static readonly layer = Effect.tryPromise({ try: () => bundle.call({ id: import.meta.filename }, '@rasm/extendscript/host', 'host'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) }).pipe(Layer.effect(HostLibrary));
+    static readonly layer = Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.filename }, '@rasm/extendscript/host', 'host'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) }).pipe(Layer.effect(HostLibrary));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

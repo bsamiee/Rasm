@@ -4,7 +4,7 @@ import { Report, Row } from '@rasm/agent-report';
 import type { Target } from '@rasm/application-tools/target';
 import { Completion } from '@rasm/extendscript/completion';
 import { ExtendScript } from '@rasm/extendscript/script';
-import { bundle } from '@rasm/extendscript/vite' with { type: 'macro' };
+import { bundleScript } from '@rasm/extendscript/vite' with { type: 'macro' };
 import { AlertSuppression } from '@rasm/illustrator/scripting/alerts.es5';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
 import { Instance } from '@rasm/macos-automation/application/instance';
@@ -37,10 +37,10 @@ type Route = Data.TaggedEnum<{
 
 const UXP: Record.ReadonlyRecord<string, typeof DoScriptEnvelope> = { [UxpManifest.hosts.ID.product]: DoScriptEnvelope };
 const EXTENDSCRIPT: Record.ReadonlyRecord<string, typeof AlertSuppression> = { [UxpManifest.hosts.AI.product]: AlertSuppression };
-const HOST = await bundle('@rasm/extendscript/host', 'host');
-const DIALOGS = await bundle('@rasm/acrobat/scripting/dialogs.es5', 'dialogs');
-const SHIM = await bundle('es5-shim', 'shim');
-const SHAM = await bundle('es5-shim/es5-sham.js', 'sham');
+const HOST = await bundleScript('@rasm/extendscript/host', 'host');
+const DIALOGS = await bundleScript('@rasm/acrobat/scripting/dialogs.es5', 'dialogs');
+const SHIM = await bundleScript('es5-shim');
+const SHAM = await bundleScript('es5-shim/es5-sham.js');
 
 // --- [MODELS] --------------------------------------------------------------------------
 

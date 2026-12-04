@@ -4,7 +4,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { readOmv } from '@rasm/extendscript/node';
 import { ExtendScript } from '@rasm/extendscript/script';
-import { bundle } from '@rasm/extendscript/vite';
+import { bundleScript } from '@rasm/extendscript/vite';
 import { parse } from 'acorn';
 import { Array, Cause, Effect, FileSystem, Formatter, Layer, Match, Option, Path, PlatformError, Predicate, Ref, Schema, Sink, Stream, Struct } from 'effect';
 import { Zip } from 'effect/encoding';
@@ -160,11 +160,11 @@ describe(ExtendScript.lower, () => {
     );
 });
 
-describe(bundle, () => {
+describe(bundleScript, () => {
     it.effect(
         'builds the host script as a strict ES3 script whose writer answers JSON',
         Effect.fnUntraced(function* () {
-            const script = yield* Effect.tryPromise({ try: () => bundle.call({ id: import.meta.filename }, '@rasm/extendscript/host', 'host'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) });
+            const script = yield* Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.filename }, '@rasm/extendscript/host', 'host'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) });
             yield* Effect.try({ try: () => parse(script, ES3), catch: (cause) => new Cause.UnknownError(cause, script) });
             assert.strictEqual(runInNewContext(`${script}\nhost.ExtendScriptHost.reply(function () { return { ink: [1, "two"] }; });`), '{"_tag":"Value","value":{"ink":[1,"two"]}}');
         }),
