@@ -6,9 +6,16 @@ NS_ASSUME_NONNULL_BEGIN
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+// --- [WORKSPACE]
+
 #define kNSApplicationProcessSerialNumberHighKey CFSTR("NSApplicationProcessSerialNumberHigh")
 #define kNSApplicationProcessSerialNumberLowKey CFSTR("NSApplicationProcessSerialNumberLow")
+
+// --- [PASTEBOARD]
+
 #define kNSPasteboardServerPath "/usr/libexec/pboard"
+
+// --- [ACCESSIBILITY]
 
 APPKIT_EXTERN const NSAccessibilityAttributeName NSAccessibilityContentSizeAttribute NS_SWIFT_NAME(contentSize);
 APPKIT_EXTERN const NSAccessibilityAttributeName NSAccessibilityEnhancedUserInterfaceAttribute NS_SWIFT_NAME(enhancedUserInterface);
