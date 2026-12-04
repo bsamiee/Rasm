@@ -200,6 +200,7 @@ package struct Installation: Encodable, Hashable, Sendable {
         let intents: Result<[AppIntent], ApplicationFailure> = Result { () throws(ApplicationFailure) -> [AppIntent] in try AppIntent.declared(by: url) }
         let unread: [ApplicationFailure] = [resources[case: \.failure], intents[case: \.failure]].compactMap(\.self)
         let read: Resources? = resources[case: \.success]
+        let scriptable: Bool? = read?.scriptable
         let policy: String =
             switch activationPolicy {
                 case .regular: "regular"
@@ -214,7 +215,7 @@ package struct Installation: Encodable, Hashable, Sendable {
         try fields.encodeIfPresent(bundleName, forKey: .bundleName)
         try fields.encodeIfPresent(version, forKey: .version)
         try fields.encodeIfPresent(build, forKey: .build)
-        try fields.encodeIfPresent(read?.scriptable, forKey: .scriptable)
+        try fields.encodeIfPresent(scriptable, forKey: .scriptable)
         try fields.encode(policy, forKey: .activationPolicy)
         try fields.encodeIfPresent(documentTypes, forKey: .documentTypes)
         try fields.encodeIfPresent(urlSchemes, forKey: .urlSchemes)
