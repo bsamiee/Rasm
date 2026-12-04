@@ -1,5 +1,4 @@
 import CasePaths
-import Concurrency
 import CryptoKit
 import Encoding
 import Files
@@ -138,8 +137,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     func writeAccount(_ account: JSONDocument<ClaudeOAuthAccount>) async throws(AccountFailure) {
         let file = existingConfigFile
         try file.deletingLastPathComponent().createDirectory()
-        let retry = Backoff(count: 6, base: .milliseconds(200), cap: .seconds(4), jitter: 1)
-        try await Lockfile.withLocks([Lockfile(file.appendingPathExtension("lock"), retries: retry)]) { () async throws(AccountFailure) in
+        try await Lockfile.withLocks([Lockfile(file.appendingPathExtension("lock"))], within: .seconds(10)) { () async throws(AccountFailure) in
             let fields = try Self.read(file)?.fields ?? [:]
             let mode: FilePermissions?
             do { mode = try file.ifPresent { () throws(Errno) in try FilePath(file.path(percentEncoded: false)).stat().permissions } } catch {
@@ -241,18 +239,16 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     }
 
     static func withLock<Value: Sendable>(directories: [URL], _ body: @escaping @Sendable () async throws(AccountFailure) -> Value) async throws(AccountFailure) -> Value {
-        let refresh = Backoff(count: 5, base: .seconds(1), growth: 1, jitter: 1)
-        let storageWrite = Backoff(count: 10, base: .milliseconds(100), cap: .seconds(1))
         let lockfiles = try Set(directories).sorted { first, second in first.path(percentEncoded: false) < second.path(percentEncoded: false) }
             .map { directory throws(AccountFailure) in
                 try directory.createDirectory()
                 let canonical: URL
                 do { canonical = try directory.canonical() } catch { throw AccountFailure(subject: directory.lastPathComponent, reason: .filesystem(error)) }
                 return [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in
-                    Lockfile(url, stale: .seconds(60), update: .seconds(5), retries: refresh)
+                    Lockfile(url, stale: .seconds(60), update: .seconds(5))
                 }
-                    + [Lockfile(storageWriteLockfile(in: directory), stale: .seconds(15), retries: storageWrite)]
+                    + [Lockfile(storageWriteLockfile(in: directory), stale: .seconds(15))]
             }
-        return try await Lockfile.withLocks(lockfiles.flatMap(\.self), body)
+        return try await Lockfile.withLocks(lockfiles.flatMap(\.self), within: .seconds(10), body)
     }
 }

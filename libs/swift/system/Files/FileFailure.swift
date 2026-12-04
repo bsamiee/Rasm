@@ -1,6 +1,7 @@
 package import CasePaths
 package import Encoding
 package import Foundation
+package import System
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -8,8 +9,13 @@ package struct FileFailure: ModuleError {
     @CasePathable
     package enum Reason: Sendable {
         case unwatched
+        case unexcluded
         case held
         case compromised
+        case uncopied(to: FilePath, cause: any Error)
+        case cancelled
+        case unarbitrated
+        case dissented(any Error, process: pid_t?)
         case filesystem(any Error)
     }
 
@@ -23,8 +29,8 @@ package struct FileFailure: ModuleError {
 
     package var errorUserInfo: [String: Any] {
         switch reason {
-            case .filesystem(let error): [NSUnderlyingErrorKey: error]
-            case .unwatched, .held, .compromised: [:]
+            case .uncopied(_, let error), .dissented(let error, _), .filesystem(let error): [NSUnderlyingErrorKey: error]
+            case .unwatched, .unexcluded, .held, .compromised, .cancelled, .unarbitrated: [:]
         }
     }
 }

@@ -195,8 +195,6 @@ package struct Installation: Encodable, Hashable, Sendable {
 
     package var scriptable: Bool { get throws(ApplicationFailure) { try resources.get().scriptable } }
 
-    var quarantine: Quarantine? { get throws(ApplicationFailure) { try resources.get().quarantine } }
-
     var appIntents: [AppIntent] {
         get throws(ApplicationFailure) { try AppIntent.declared(by: url) }
     }

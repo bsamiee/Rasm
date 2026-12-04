@@ -7,7 +7,6 @@ const Reason = Schema.Literals([
     'privacy',
     'alreadyRunning',
     'outsideClaim',
-    'quarantined',
     'unanswered',
     'unansweredMayHaveRun',
     'notOpen',

@@ -45,7 +45,7 @@ let modules: [Target] = [
     .target(
         name: "Files",
         dependencies: [
-            "Concurrency", "Encoding", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
+            "Concurrency", "Encoding", "SPI", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
         ],
         path: "libs/swift/system/Files",
@@ -197,7 +197,7 @@ let tests: [Target] = [
     ),
     .testTarget(
         name: "FilesTests",
-        dependencies: ["Concurrency", "Files", .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "Logging", package: "swift-log")],
+        dependencies: ["Files", .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "Logging", package: "swift-log")],
         path: "tests/libs/swift/system/Files",
     ),
     .testTarget(

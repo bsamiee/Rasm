@@ -1,4 +1,3 @@
-import Concurrency
 import Files
 import Foundation
 import Logging
@@ -83,7 +82,7 @@ struct LockfileTests {
     }
 
     @Test
-    func waiterAcquiresOnTheReleaseOfTheHolderBeforeItsDelayEnds() async throws {
+    func waiterAcquiresOnTheReleaseOfTheHolderBeforeItsDeadline() async throws {
         defer {
             do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) }
         }
@@ -95,7 +94,7 @@ struct LockfileTests {
             try FileManager.default.removeItem(at: lock)
         }
         try await withLogger(Logger(label: String(reflecting: Self.self)) { _ in Logged(events: waiting) }) { _ async throws(LockError) in
-            try await Lockfile.withLocks([Lockfile(lock, retries: Backoff(count: 1, base: .seconds(3600)))]) { () async throws(LockError) in }
+            try await Lockfile.withLocks([Lockfile(lock, stale: .seconds(3600))], within: .seconds(3600)) { () async throws(LockError) in }
         }
         try await holder.value
         #expect(!FileManager.default.fileExists(atPath: lock.path(percentEncoded: false)))

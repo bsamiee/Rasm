@@ -1,6 +1,6 @@
 import AsyncAlgorithms
 import CasePathsCore
-package import Concurrency
+import Concurrency
 import Encoding
 package import Foundation
 import Logging
@@ -20,21 +20,20 @@ package struct Lockfile: Sendable {
     let url: URL
     let stale: Duration
     let update: Duration
-    let retries: Backoff?
 
-    package init(_ url: URL, stale: Duration = .seconds(10), update: Duration? = nil, retries: Backoff? = nil) {
+    package init(_ url: URL, stale: Duration = .seconds(10), update: Duration? = nil) {
         self.url = url
         self.stale = max(stale, .seconds(2))
         self.update = max(min(update ?? self.stale / 2, self.stale / 2), .seconds(1))
-        self.retries = retries
     }
 
     package static func withLocks<Value: Sendable, Failure: LockFailure>(
         _ lockfiles: [Self],
+        within deadline: Duration = .zero,
         clock: some Clock<Duration> & Sendable = ContinuousClock(),
         _ body: @escaping @Sendable () async throws(Failure) -> Value,
     ) async throws(Failure) -> Value {
-        let holder: Holder<Failure> = try await acquire(lockfiles, clock: clock)
+        let holder: Holder<Failure> = try await acquire(lockfiles, until: clock.now.advanced(by: deadline), clock: clock)
         let outcome = await Result { () async throws(Failure) -> Value in
             guard let interval = lockfiles.map(\.update).min() else { return try await body() }
             return try await Task.race(body) { () async throws(Failure) -> Value in try await holder.heartbeat(every: interval, clock: clock) }
@@ -43,33 +42,43 @@ package struct Lockfile: Sendable {
         return try outcome.mapError { error in error.releasing(released) }.flatMap { value in released.map { _ in value } }.get()
     }
 
-    private static func acquire<Failure: LockFailure>(_ lockfiles: [Self], clock: some Clock<Duration> & Sendable) async throws(Failure) -> Holder<Failure> {
-        var generator = SystemRandomNumberGenerator()
-        var delays = lockfiles.map { lockfile in (lockfile.retries?.delays(using: &generator) ?? []).makeIterator() }
+    private static func acquire<Failure: LockFailure, C: Clock<Duration> & Sendable>(_ lockfiles: [Self], until ends: C.Instant, clock: C) async throws(Failure) -> Holder<Failure> {
         while true {
             var locks: [Lock] = []
             let acquired = Result { () throws(FileFailure) in for lockfile in lockfiles { locks.append(try Lock.acquire(lockfile)) } }
             guard case .failure(let failure) = acquired else { return Holder(locks) }
-            let (blocked, released): (URL, Result<Void, Failure>) = (lockfiles[locks.count].url, release(locks))
-            guard failure.reason.is(\.held), case .success = released, let delay = delays[locks.count].next() else { throw Failure.lock(failure).releasing(released) }
-            Logger.current.debug("Waiting for held lock", metadata: ["lock": .string(blocked.path(percentEncoded: false)), "delay": .stringConvertible(delay)])
-            try await Task.race {
-                () async throws(Failure) in
-                let path = FilePath(blocked.path(percentEncoded: false))
-                let opened = Result { () throws(FileFailure) in
-                    try FileFailure.ifPresent(blocked) { try FileHandle(fileDescriptor: FileDescriptor.open(path, .readOnly, options: [.eventOnly, .closeOnExec]).rawValue, closeOnDealloc: true) }
-                }
-                guard let watched = try opened.mapError(Failure.lock).get() else { return }
-                for await event in FileEvent.events(of: watched, eventMask: [.delete, .rename]) {
-                    guard event.isEmpty,
-                        try Result(catching: { () throws(FileFailure) in try FileFailure.ifPresent(blocked) { try path.stat(followTargetSymlink: false) } != nil }).mapError(Failure.lock).get()
-                    else { return }
-                }
-                throw .cancelled
-            } against: {
-                () async throws(Failure) in
-                do { try await clock.sleep(for: delay) } catch { throw .cancelled }
+            let blocked: Self = lockfiles[locks.count]
+            let released: Result<Void, Failure> = release(locks)
+            guard failure.reason.is(\.held), case .success = released, clock.now < ends else { throw Failure.lock(failure).releasing(released) }
+            Logger.current.debug("Waiting for held lock", metadata: ["lock": .string(blocked.url.path(percentEncoded: false))])
+            do throws(FileFailure) {
+                try await blocked.waitForRelease(until: ends, clock: clock)
+            } catch {
+                throw error.reason.is(\.cancelled) ? Failure.cancelled : Failure.lock(error)
             }
+        }
+    }
+
+    private func waitForRelease<C: Clock<Duration> & Sendable>(until ends: C.Instant, clock: C) async throws(FileFailure) {
+        let path = FilePath(url.path(percentEncoded: false))
+        guard
+            let watched = try FileFailure.ifPresent(
+                url,
+                { try FileHandle(fileDescriptor: FileDescriptor.open(path, .readOnly, options: [.eventOnly, .closeOnExec]).rawValue, closeOnDealloc: true) },
+            )
+        else { return }
+        let held: Stat
+        do { held = try FileDescriptor(rawValue: watched.fileDescriptor).stat() } catch { throw FileFailure(file: url, reason: .filesystem(error)) }
+        let remaining: Duration = Duration(held.st_mtim) + stale - .seconds(Date.now.timeIntervalSince1970)
+        guard remaining > .zero else { return }
+        let wake: C.Instant = min(ends, clock.now.advanced(by: remaining))
+        try await Task.race { () async throws(FileFailure) in
+            for await event in FileEvent.events(of: watched, eventMask: [.delete, .rename, .attrib]) {
+                guard event == nil, try Lock.read(url)?.inode == held.inode else { return }
+            }
+            throw FileFailure(file: url, reason: .cancelled)
+        } against: { () async throws(FileFailure) in
+            do { try await clock.sleep(until: wake, tolerance: nil) } catch { throw FileFailure(file: url, reason: .cancelled) }
         }
     }
 
@@ -116,6 +125,13 @@ private struct Lock: Sendable {
         }
     }
 
+    static func read(_ url: URL) throws(FileFailure) -> Stat? {
+        try FileFailure.ifPresent(url) { try FilePath(url.path(percentEncoded: false)).stat() }.map { (stat: Stat) throws(FileFailure) -> Stat in
+            guard stat.type == .directory else { throw FileFailure(file: url, reason: .compromised) }
+            return stat
+        }
+    }
+
     func held() throws(FileFailure) -> Bool {
         try Self.read(url).map { (stat: Stat) -> Bool in stat.inode == inode && Duration(stat.st_mtim) == modified } == true
     }
@@ -132,19 +148,11 @@ private struct Lock: Sendable {
             guard try held() else { throw FileFailure(file: url, reason: .compromised) }
             try Self.remove(url)
         }
-        do {
-            try descriptor.close()
-        } catch {
-            try removed.get()
-            throw FileFailure(file: url, reason: .filesystem(error))
-        }
-        try removed.get()
-    }
-
-    private static func read(_ url: URL) throws(FileFailure) -> Stat? {
-        try FileFailure.ifPresent(url) { try FilePath(url.path(percentEncoded: false)).stat() }.map { (stat: Stat) throws(FileFailure) -> Stat in
-            guard stat.type == .directory else { throw FileFailure(file: url, reason: .compromised) }
-            return stat
+        let closed: Result<Void, FileFailure> = Result { try descriptor.close() }.mapError { (error: any Error) -> FileFailure in FileFailure(file: url, reason: .filesystem(error)) }
+        switch (removed, closed) {
+            case (.success, .success): return
+            case (.failure(let failure), .success), (.success, .failure(let failure)): throw failure
+            case (.failure(let removal), .failure(let closing)): throw FileFailure(file: url, reason: .filesystem(AggregateError(first: removal, remaining: [closing])))
         }
     }
 
@@ -185,7 +193,17 @@ private actor Holder<Failure: LockFailure> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FileDescriptor {
-    package func lock(_ operation: Int32) async throws(Errno) {
+    package enum LockKind: Sendable {
+        case shared
+        case exclusive
+    }
+
+    package func lock(_ kind: LockKind) async throws(Errno) {
+        let operation: Int32 =
+            switch kind {
+                case .shared: LOCK_SH
+                case .exclusive: LOCK_EX
+            }
         let watched: Int32 = fcntl(rawValue, F_DUPFD_CLOEXEC, 0)
         guard watched != -1 else { throw Errno(rawValue: errno) }
         for await _ in FileEvent.events(of: FileHandle(fileDescriptor: watched, closeOnDealloc: true), eventMask: .funlock) {

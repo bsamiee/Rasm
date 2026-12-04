@@ -24,7 +24,6 @@ class Installation extends Schema.Class<Installation, { readonly brand: unique s
         Schema.Struct({
             type: Schema.optionalKey(Schema.String),
             agentName: Schema.optionalKey(Schema.String),
-            agentBundleIdentifier: Schema.optionalKey(Schema.String),
             timeStamp: Schema.optionalKey(Schema.DateTimeUtcFromString),
         }),
     ),

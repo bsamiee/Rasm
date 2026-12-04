@@ -50,7 +50,11 @@ extension RotatingFile {
                 let kept =
                     try (index < backups || !shifting) && file(index).ifPresent({ () throws(Errno) in try FilePath(source).stat().st_mtim }).map { modified in Duration(modified) > expiry } == true
                 guard shifting || !kept else { continue }
-                if unsafe (kept ? rename(source, file(index + 1).path(percentEncoded: false)) : unlink(source)) != 0, errno != ENOENT { throw Errno(rawValue: errno) }
+                let target = FilePath(file(index + 1).path(percentEncoded: false))
+                _ = try file(index).ifPresent { () throws(Errno) -> Void in
+                    guard !kept else { return try FilePath(source).rename(to: target) }
+                    guard unsafe unlink(source) == 0 else { throw Errno(rawValue: errno) }
+                }
             }
         }
         return try open()

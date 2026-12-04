@@ -66,12 +66,7 @@ extension NSWorkspace {
                         try await documents.isEmpty
                         ? openApplication(at: installation.url, configuration: configuration) : open(documents, withApplicationAt: installation.url, configuration: configuration)
                 } catch {
-                    let quarantine: Result<Quarantine?, ApplicationFailure> = Result { () throws(ApplicationFailure) in try installation.quarantine }
-                    if case .failure(let unread) = quarantine { output.yield(.failed(failure: unread)) }
-                    throw ApplicationFailure(
-                        subject: installation.url.path(percentEncoded: false),
-                        reason: quarantine[case: \.success].flatMap(\.self).map { quarantine in ApplicationFailure.Reason.quarantined(quarantine, error as NSError) } ?? .foundation(error as NSError),
-                    )
+                    throw ApplicationFailure(subject: installation.url.path(percentEncoded: false), reason: .foundation(error as NSError))
                 }
                 let executable: URL? = opened.processIdentifier == -1 ? installation.executable : nil
                 let executing: [ProcessInstance]

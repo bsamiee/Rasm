@@ -6,6 +6,11 @@
 
 __BEGIN_DECLS
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+extern const char _qtn_xattr_name[];
+static const char* const _Nonnull qtn_xattr_name = _qtn_xattr_name;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pid_t responsibility_get_pid_responsible_for_pid(pid_t process);

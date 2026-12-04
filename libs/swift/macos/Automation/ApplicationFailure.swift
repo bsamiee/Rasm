@@ -2,7 +2,6 @@ package import AppleEvents
 package import ApplicationServices
 package import CasePaths
 package import Encoding
-package import Files
 package import Foundation
 package import Privacy
 package import Processes
@@ -16,7 +15,6 @@ package struct ApplicationFailure: ModuleError, Equatable {
         case privacy(PrivacyFailure)
         case alreadyRunning
         case outsideClaim
-        case quarantined(Quarantine, NSError)
         case unanswered
         case unansweredMayHaveRun
         case notOpen(nearest: [String])
@@ -73,7 +71,7 @@ package struct ApplicationFailure: ModuleError, Equatable {
             case .process(let failure): [NSUnderlyingErrorKey: failure]
             case .attempts(let failures): [NSMultipleUnderlyingErrorsKey: failures]
             case .system(let error): [NSUnderlyingErrorKey: error]
-            case .foundation(let error), .quarantined(_, let error): [NSUnderlyingErrorKey: error]
+            case .foundation(let error): [NSUnderlyingErrorKey: error]
             case .unmatched(let miss): [NSUnderlyingErrorKey: miss]
             case .privacy(let failure): [NSUnderlyingErrorKey: failure]
             case .alreadyRunning, .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen, .disabled, .secureField, .readBack, .noChangeSeen, .refused, .undelivered,
