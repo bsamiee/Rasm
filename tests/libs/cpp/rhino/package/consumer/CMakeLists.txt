@@ -8,8 +8,7 @@ find_package(rasm-rhino REQUIRED)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-get_target_property(include_directory rasm-rhino::rhino INTERFACE_INCLUDE_DIRECTORIES)
-file(GLOB_RECURSE headers RELATIVE "${include_directory}" "${include_directory}/*.h")
+get_target_property(headers rasm-rhino::rasm-rhino HEADER_SET)
 list(TRANSFORM headers REPLACE "^(.+)$" "#include \"\\1\"")
 list(JOIN headers "\n" included)
 file(
@@ -23,7 +22,7 @@ set_target_properties(
     consumer
     PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF COMPILE_WARNING_AS_ERROR ON
 )
-target_link_libraries(consumer PRIVATE rasm-rhino::rhino)
+target_link_libraries(consumer PRIVATE rasm-rhino::rasm-rhino)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 

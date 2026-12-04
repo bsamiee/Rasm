@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 4.5)
 
 # --- [PROJECT] --------------------------------------------------------------------------
 
-project(rasm LANGUAGES CXX)
+project(rasm SPDX_LICENSE MIT HOMEPAGE_URL "https://github.com/bsamiee/Rasm" LANGUAGES CXX)
 
 # --- [POLICY] ---------------------------------------------------------------------------
 
@@ -42,8 +42,5 @@ file(
 )
 list(TRANSFORM members REPLACE "/CMakeLists.txt$" "")
 foreach(member IN LISTS members)
-    cmake_path(GET member PARENT_PATH parent)
-    if(NOT parent IN_LIST members)
-        add_subdirectory("${member}")
-    endif()
+    add_subdirectory("${member}")
 endforeach()

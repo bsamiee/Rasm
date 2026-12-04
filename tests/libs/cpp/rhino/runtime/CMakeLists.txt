@@ -1,6 +1,4 @@
-cmake_minimum_required(VERSION 4.5)
-
-if(CMAKE_DISABLE_FIND_PACKAGE_Catch2 OR NOT TARGET rasm-rhino-runtime)
+if(NOT catch2 IN_LIST VCPKG_MANIFEST_FEATURES OR NOT TARGET rasm-rhino-runtime)
     return()
 endif()
 

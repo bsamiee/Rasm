@@ -20,8 +20,7 @@
             <_BindingOrphan Include="@(BindingRemap)" />
             <_BindingOrphan Remove="@(_BindingSet)" MatchOnMetadata="MethodClassName" />
         </ItemGroup>
-        <Error Condition="!Exists('%(BindingHeader.FullPath)') and '%(BindingHeader.NxImplicitDependency)' != ''" Text="$(MSBuildProjectName) lacks %(BindingHeader.FullPath), which nx build %(BindingHeader.NxImplicitDependency) writes" />
-        <Error Condition="!Exists('%(BindingHeader.FullPath)') and '%(BindingHeader.NxImplicitDependency)' == ''" Text="$(MSBuildProjectName) lacks %(BindingHeader.FullPath)" />
+        <Error Condition="!Exists('%(BindingHeader.FullPath)')" Text="$(MSBuildProjectName) lacks %(BindingHeader.FullPath)" />
         <Error Condition="'@(_BindingSet->Count())' != '@(_BindingSet->Distinct()->Count())'" Text="$(MSBuildProjectName) states BindingHeader rows of one MethodClassName with differing Namespace, Access, LibraryPath, IncludeDirectory, or Using: @(_BindingSet, ', ')" />
         <Error Condition="'@(_BindingSet->HasMetadata(`LibraryPath`)->Count())' &gt; '1'" Text="$(MSBuildProjectName) binds libraries in sets @(_BindingSet->HasMetadata('LibraryPath'), ', '), and ClangSharp writes [assembly: DisableRuntimeMarshalling] into the file of each, so one set binds the libraries through --with-library-path" />
         <Error Condition="'@(_BindingOrphan)' != ''" Text="$(MSBuildProjectName) states BindingRemap rows of method classes no BindingHeader states: @(_BindingOrphan->'%(Identity) in %(MethodClassName)', ', ')" />
@@ -40,6 +39,8 @@
             <Output TaskParameter="ConsoleOutput" ItemName="_BindingToolVersion" />
         </Exec>
         <ItemGroup>
+            <_FlagMask Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(BindingHeader.FullPath)')), '(?m)^(?:typedef uint32_t (\w+)Flags\b)?.*\n?', '$1;'))))" MethodClassName="%(BindingHeader.MethodClassName)" Condition="'%(BindingHeader.LibraryPath)' != ''" />
+            <BindingRemap Include="@(_FlagMask->'%(Identity)FlagBits')" Declaration="%(_FlagMask.Identity)Flags" MethodClassName="%(_FlagMask.MethodClassName)" />
             <_BindingArgument Include="@(_BindingSet->'--language%0Ac%0A--std%0Ac17%0A--additional%0A-ffreestanding%0A--additional%0A--target=arm64-apple-macos%0A--additional%0A-Werror%0A--resource-directory%0A$(_BindingResources)%0A--config%0Atypes=unix%0A--generate%0Ahelper-types%0A--generate%0Agenerated-code=type%0A--log%0Aexclusions')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('LibraryPath')->'--generate%0Adisable-runtime-marshalling')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->'--generate%0Aenum-member-type-name=false%0A--generate%0Afile-scoped-namespaces')" KeepMetadata="MethodClassName" />
@@ -51,8 +52,7 @@
             <_BindingArgument Include="@(_BindingSet->'--namespace%0A%(Namespace)%0A--method-class-name%0A%(Identity)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('LibraryPath')->'--library-path%0A%(LibraryPath)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->'--with-access-specifier%0A*=%(Access)')" KeepMetadata="MethodClassName" />
-            <_BindingArgument Include="@(_BindingSet->WithMetadataValue('Access', 'Public')->'--without-access-specifier%0ANative*Attribute')" KeepMetadata="MethodClassName" />
-            <_BindingArgument Include="@(BindingRemap->HasMetadata('Attribute')->'--with-attribute%0A%(Identity)=%(Attribute)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
+            <_BindingArgument Include="@(_BindingSet->HasMetadata('LibraryPath')->'--with-attribute%0A*FlagBits=System.Flags')" KeepMetadata="MethodClassName" />
             <_BindingInput Include="%(_BindingSet.IncludeDirectory)/*.h" MethodClassName="%(_BindingSet.MethodClassName)" Condition="'%(_BindingSet.IncludeDirectory)' != ''" />
             <_BindingDeclaration Include="@(BindingHeader);@(_BindingInput)" />
             <_BindingInput Include="@(_BindingSet->'$(IntermediateOutputPath)%(Identity).rsp')" KeepMetadata="MethodClassName" />
@@ -78,6 +78,17 @@
             <FileWrites Include="$(IntermediateOutputPath)$(_BindingClass).g.cs" />
         </ItemGroup>
         <OnError ExecuteTargets="DeletePartialBindings" />
+    </Target>
+
+    <Target Name="WriteInterfaceDigest" BeforeTargets="CoreCompile" DependsOnTargets="ListBindingInputs" Condition="'$(NativeMember)' != ''">
+        <Exec Command="cmake -P &quot;$(MSBuildThisFileDirectory)cmake/digest.cmake&quot;" WorkingDirectory="$(RepositoryRoot)$(NativeMember)" ConsoleToMSBuild="true" StandardOutputImportance="low">
+            <Output TaskParameter="ConsoleOutput" PropertyName="_InterfaceDigest" />
+        </Exec>
+        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" Lines="@(_BindingSet->HasMetadata('LibraryPath')->'namespace %(Namespace)%3B');internal static partial class NativeMethods { public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
+            <Compile Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" />
+            <FileWrites Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" />
+        </ItemGroup>
     </Target>
 
     <Target Name="DeletePartialBindings">

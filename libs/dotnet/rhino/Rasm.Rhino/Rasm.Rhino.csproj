@@ -12,7 +12,7 @@
 
     <PropertyGroup Label="Native Library">
         <_NativeLibrary>rasm-rhino</_NativeLibrary>
-        <_NativeMember>libs/cpp/rhino/</_NativeMember>
+        <NativeMember>libs/cpp/rhino/</NativeMember>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -103,9 +103,9 @@
     </ItemGroup>
 
     <ItemGroup Label="Native Library">
-        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode/$(_NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativeLibrary)" />
-        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode-asan/$(_NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" NxImplicitDependency="$(_NativeLibrary)" />
-        <BindingHeader Include="$(RepositoryRoot)$(_NativeMember)*/*.h" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$([MSBuild]::NormalizePath('$(RepositoryRoot)', '$(_NativeMember)', '..'))" />
+        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode/$(NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativeLibrary)" />
+        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode-asan/$(NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" NxImplicitDependency="$(_NativeLibrary)" />
+        <BindingHeader Include="$(RepositoryRoot)$(NativeMember)*/*.h" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$([MSBuild]::NormalizePath('$(RepositoryRoot)', '$(NativeMember)', '..'))" />
         <BindingRemap Include="Guid" Declaration="RasmRhinoUuid" />
         <BindingRemap Include="Point3d" Declaration="RasmRhinoPoint" />
         <BindingRemap Include="Vector3d" Declaration="RasmRhinoVector" />
@@ -140,21 +140,4 @@
     <ItemGroup Label="Test Access">
         <InternalsVisibleTo Include="Rasm.Rhino.Tests" />
     </ItemGroup>
-
-    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="ReadInterfaceHeaders" BeforeTargets="ListBindingInputs">
-        <Exec Command="cmake -P &quot;$(RepositoryRoot)$(_NativeMember)digest.cmake&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
-            <Output TaskParameter="ConsoleOutput" PropertyName="_InterfaceDigest" />
-        </Exec>
-        <ItemGroup>
-            <_FlagMask Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(BindingHeader.FullPath)')), '(?m)^(?:typedef uint32_t (RasmRhino\w+)Flags\b)?.*\n?', '$1;'))))" Condition="'%(BindingHeader.MethodClassName)' == 'NativeMethods'" />
-            <BindingRemap Include="@(_FlagMask->'%(Identity)FlagBits')" Declaration="%(_FlagMask.Identity)Flags" Attribute="System.Flags" />
-        </ItemGroup>
-        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" Lines="namespace $(RootNamespace)%3B;internal static partial class NativeMethods { public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <ItemGroup>
-            <Compile Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" />
-            <FileWrites Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" />
-        </ItemGroup>
-    </Target>
 </Project>

@@ -17,7 +17,7 @@
 
     <PropertyGroup Label="Native Library">
         <_NativeLibrary>rasm-metal</_NativeLibrary>
-        <_NativeMember>libs/cpp/metal/</_NativeMember>
+        <NativeMember>libs/cpp/metal/</NativeMember>
         <_OidnLibrary>rasm-oidn</_OidnLibrary>
         <_OidnPort>oidn</_OidnPort>
         <_OidnInstalled>vcpkg_installed/xcode/</_OidnInstalled>
@@ -74,10 +74,10 @@
 
     <ItemGroup Label="Native Library">
         <_OidnModule Include="$(_OidnLibrary);$(_OidnLibrary)_core;$(_OidnLibrary)_device_metal" />
-        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode/$(_NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativeLibrary)" />
-        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode-asan/$(_NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" NxImplicitDependency="$(_NativeLibrary)" />
+        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode/$(NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativeLibrary)" />
+        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode-asan/$(NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" NxImplicitDependency="$(_NativeLibrary)" />
         <NativeAsset Include="@(_OidnModule->'$(RepositoryRoot).artifacts/cmake/xcode/$(_OidnInstalled)lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_OidnPort)" />
-        <BindingHeader Include="$(RepositoryRoot)$(_NativeMember)bridge.h" Namespace="$(RootNamespace).Pipelines" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$([MSBuild]::NormalizePath('$(RepositoryRoot)', '$(_NativeMember)', '..'))" NxImplicitDependency="$(_NativeLibrary)" />
+        <BindingHeader Include="$(RepositoryRoot)$(NativeMember)bridge.h" Namespace="$(RootNamespace).Pipelines" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$([MSBuild]::NormalizePath('$(RepositoryRoot)', '$(NativeMember)', '..'))" />
         <BindingRemap Include="DenoiseQuality" Declaration="RasmMetalDenoiseQuality" Namespace="Rasm.Imaging.Filtering" />
     </ItemGroup>
 
@@ -85,21 +85,4 @@
         <None Update="Shaders/Shared/*.h" Pack="true" PackagePath="%(Identity)" />
         <None Include="$(RepositoryRoot).config/ClangSharp.targets" Pack="true" PackagePath="buildTransitive/ClangSharp.targets" />
     </ItemGroup>
-
-    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="ReadInterfaceHeaders" BeforeTargets="ListBindingInputs">
-        <Exec Command="cmake -P &quot;$(RepositoryRoot)$(_NativeMember)digest.cmake&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
-            <Output TaskParameter="ConsoleOutput" PropertyName="_InterfaceDigest" />
-        </Exec>
-        <ItemGroup>
-            <_FlagMask Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(BindingHeader.FullPath)')), '(?m)^(?:typedef uint32_t (RasmMetal\w+)Flags\b)?.*\n?', '$1;'))))" Condition="'%(BindingHeader.MethodClassName)' == 'NativeMethods'" />
-            <BindingRemap Include="@(_FlagMask->'%(Identity)FlagBits')" Declaration="%(_FlagMask.Identity)Flags" Attribute="System.Flags" />
-        </ItemGroup>
-        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" Lines="namespace $(RootNamespace).Pipelines%3B;internal static partial class NativeMethods { public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <ItemGroup>
-            <Compile Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" />
-            <FileWrites Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" />
-        </ItemGroup>
-    </Target>
 </Project>

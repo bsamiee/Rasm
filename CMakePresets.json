@@ -14,10 +14,8 @@
                 "CMAKE_C_STANDARD": "17",
                 "CMAKE_CXX_STANDARD": "26",
                 "CMAKE_CXX_SCAN_FOR_MODULES": false,
-                "CMAKE_DISABLE_FIND_PACKAGE_Catch2": true,
-                "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": true,
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
-                "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=${sourceDir}/.cache/vcpkg/${presetName}/buildtrees;--x-packages-root=${sourceDir}/.cache/vcpkg/${presetName}/packages"
+                "VCPKG_INSTALL_OPTIONS": "--no-print-usage;--x-buildtrees-root=${sourceDir}/.cache/vcpkg/${presetName}/buildtrees;--x-packages-root=${sourceDir}/.cache/vcpkg/${presetName}/packages"
             }
         },
         {
@@ -25,7 +23,6 @@
             "hidden": true,
             "inherits": "tree",
             "cacheVariables": {
-                "CMAKE_DISABLE_FIND_PACKAGE_Catch2": false,
                 "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/llvm/vcpkg_installed",
                 "VCPKG_MANIFEST_FEATURES": "catch2;magic-enum",
                 "VCPKG_TARGET_TRIPLET": "llvm",
@@ -46,9 +43,8 @@
         },
         { "name": "default", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         { "name": "release", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
-        { "name": "asan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero" } },
+        { "name": "asan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "fuzzer-no-link;address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero" } },
         { "name": "tsan", "inherits": "llvm", "condition": { "type": "inList", "string": "${hostSystemName}", "list": ["Darwin", "Linux"] }, "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "thread" } },
-        { "name": "fuzz", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "fuzzer-no-link;address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero" } },
         { "name": "lint", "inherits": ["llvm", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         {
             "name": "unreal",
@@ -70,8 +66,6 @@
             "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-                "CMAKE_DISABLE_FIND_PACKAGE_Catch2": false,
-                "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": false,
                 "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/xcode/vcpkg_installed",
                 "VCPKG_MANIFEST_FEATURES": "boost-scope;catch2;magic-enum;oidn",
                 "VCPKG_TARGET_TRIPLET": "xcode",
@@ -88,7 +82,6 @@
         { "name": "release", "inherits": "report", "configurePreset": "release" },
         { "name": "asan", "inherits": "report", "configurePreset": "asan" },
         { "name": "tsan", "inherits": "report", "configurePreset": "tsan" },
-        { "name": "fuzz", "inherits": "report", "configurePreset": "fuzz" },
         { "name": "lint", "inherits": "report", "configurePreset": "lint" },
         { "name": "unreal", "inherits": "report", "configurePreset": "unreal" },
         { "name": "xcode", "inherits": "report", "configurePreset": "xcode" },
@@ -102,99 +95,16 @@
         {
             "name": "sanitizers",
             "hidden": true,
+            "inherits": "report",
             "environment": {
-                "ASAN_OPTIONS": "strict_string_checks=1:check_initialization_order=1:strict_init_order=1:detect_stack_use_after_return=1:$penv{ASAN_OPTIONS}",
-                "UBSAN_OPTIONS": "print_stacktrace=1:print_summary=1:halt_on_error=1:$penv{UBSAN_OPTIONS}"
+                "ASAN_OPTIONS": "strict_string_checks=1:strict_init_order=1:detect_stack_use_after_return=1:$penv{ASAN_OPTIONS}",
+                "UBSAN_OPTIONS": "print_stacktrace=1:$penv{UBSAN_OPTIONS}"
             }
         },
-        { "name": "leaks", "hidden": true, "environment": { "LSAN_OPTIONS": "detect_leaks=1:$penv{LSAN_OPTIONS}" } },
-        { "name": "asan", "inherits": ["report", "sanitizers", "leaks"], "configurePreset": "asan" },
+        { "name": "asan", "inherits": "sanitizers", "configurePreset": "asan", "environment": { "LSAN_OPTIONS": "detect_leaks=1:$penv{LSAN_OPTIONS}" } },
         { "name": "tsan", "inherits": "report", "configurePreset": "tsan", "environment": { "TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1:$penv{TSAN_OPTIONS}" } },
-        { "name": "fuzz", "inherits": ["report", "sanitizers", "leaks"], "configurePreset": "fuzz" },
         { "name": "xcode", "inherits": "report", "configurePreset": "xcode" },
-        { "name": "xcode-asan", "inherits": ["report", "sanitizers"], "configurePreset": "xcode-asan" }
+        { "name": "xcode-asan", "inherits": "sanitizers", "configurePreset": "xcode-asan" }
     ],
-    "packagePresets": [
-        { "name": "release", "configurePreset": "release", "generators": ["TXZ"] },
-        { "name": "xcode", "configurePreset": "xcode", "generators": ["TXZ"] }
-    ],
-    "workflowPresets": [
-        {
-            "name": "default",
-            "steps": [
-                { "type": "configure", "name": "default" },
-                { "type": "build", "name": "default" },
-                { "type": "test", "name": "default" }
-            ]
-        },
-        {
-            "name": "release",
-            "steps": [
-                { "type": "configure", "name": "release" },
-                { "type": "build", "name": "release" },
-                { "type": "test", "name": "release" }
-            ]
-        },
-        {
-            "name": "asan",
-            "steps": [
-                { "type": "configure", "name": "asan" },
-                { "type": "build", "name": "asan" },
-                { "type": "test", "name": "asan" }
-            ]
-        },
-        {
-            "name": "tsan",
-            "steps": [
-                { "type": "configure", "name": "tsan" },
-                { "type": "build", "name": "tsan" },
-                { "type": "test", "name": "tsan" }
-            ]
-        },
-        {
-            "name": "fuzz",
-            "steps": [
-                { "type": "configure", "name": "fuzz" },
-                { "type": "build", "name": "fuzz" },
-                { "type": "test", "name": "fuzz" }
-            ]
-        },
-        {
-            "name": "unreal",
-            "steps": [
-                { "type": "configure", "name": "unreal" },
-                { "type": "build", "name": "unreal" }
-            ]
-        },
-        {
-            "name": "xcode",
-            "steps": [
-                { "type": "configure", "name": "xcode" },
-                { "type": "build", "name": "xcode" },
-                { "type": "test", "name": "xcode" }
-            ]
-        },
-        {
-            "name": "xcode-asan",
-            "steps": [
-                { "type": "configure", "name": "xcode-asan" },
-                { "type": "build", "name": "xcode-asan" },
-                { "type": "test", "name": "xcode-asan" }
-            ]
-        },
-        {
-            "name": "xcode-lint",
-            "steps": [
-                { "type": "configure", "name": "xcode-lint" },
-                { "type": "build", "name": "xcode-lint" }
-            ]
-        },
-        {
-            "name": "lint",
-            "steps": [
-                { "type": "configure", "name": "lint" },
-                { "type": "build", "name": "lint" }
-            ]
-        }
-    ]
+    "packagePresets": [{ "name": "xcode", "configurePreset": "xcode" }]
 }

@@ -136,7 +136,7 @@ Roots split, nest, or hold more where a host or tool decides:
 - C++ packages declare their own `project()`, and preset families `llvm`, `xcode`, and `unreal` build them through `.config/cmake/toolchains/`
 - `llvm` links mise LLVM's libc++ privately outside Windows, `xcode` takes Apple clang and system libc++, and `unreal` its engine's compiler
 - Mise row `http:rhino-sdk-cpp` installs the Rhino C++ SDK on macOS at `RHINO_SDK_CPP_ROOT`, and `xcode` alone finds it and builds `rasm-rhino`
-- `Rasm.Rhino` packs `librasm-rhino.dylib` for `osx-arm64`, and `.config/ClangSharp.targets` binds `rasm-rhino` headers into `NativeMethods.g.cs`
+- `Rasm.Rhino` and `Rasm.Metal` each pack a C++ package's dylib for `osx-arm64`, and `.config/ClangSharp.targets` binds the C headers of every `BindingHeader` row
 - Unreal plug-ins sit beside the project enabling them, and name each C++ package they build with their engine's compiler in `.uplugin` `nx.packages`
 
 ## [05]-[COMMANDS]
@@ -187,9 +187,9 @@ Workspace commands run from the root:
 Suites sit in `tests/` except where their tool fixes the place:
 - Suites stay inside a nested tool root that stops discovery at its root (SwiftPM analyzer) or a plugin folder published whole
 - Projects needing no host run on every platform, and tags `os:<platform>` and `host:<host>` mark projects a toolchain, framework, or host limits, C++ aside
-- C++ projects take an Nx configuration per available workflow preset holding them (`nx test <project> -c asan`) and no `os:` tag
-- Preset conditions decide each OS's available workflows, and `xcode` configures on macOS alone
-- C++ targets default to their first workflow holding the project's tests, else their first, and clang-tidy targets to every lint workflow holding it
+- C++ projects take an Nx configuration per available build preset holding them (`nx test <project> -c asan`) and no `os:` tag
+- Preset conditions decide each OS's available presets, and `xcode` configures on macOS alone
+- C++ targets default to their first preset holding the project's tests, else their first, and clang-tidy targets to every preset setting `CMAKE_<LANG>_CLANG_TIDY`
 
 Rhino suites boot Rhino once per test process, one run per machine, as concurrent processes opening views on one Cloud Zoo license each raise a prompt:
 - Local runs on a machine with Rhino open views, or none under `nx test <project> -c headless`, in a scratch profile seeded with license files
