@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-agent-policy",
     "private": true,
-    "description": "@rasm/agent-policy suites over real parsed scripts and actions beside shell calls",
+    "description": "@rasm/agent-policy suites over parsed scripts",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
