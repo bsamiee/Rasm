@@ -1,7 +1,7 @@
 {
     "name": "@rasm/launchd",
     "version": "0.1.0",
-    "description": "The launchd agent a bundled Node program runs as on macOS, its Info.plist identity and executable, its exit time and activated sockets, and its bundle preferences domain as an Effect config provider",
+    "description": "launchd agent of a bundled Node program on macOS: Info.plist identity, executable, exit time, activated sockets, and bundle preferences as an Effect config provider",
     "license": "MIT",
     "repository": {
         "type": "git",
