@@ -1,7 +1,7 @@
 {
     "name": "@rasm/agent-report",
     "version": "0.1.0",
-    "description": "Report lines an agent reads: subject lines, labeled facts, rows, and a next call, fitted to a character budget by cutting the latest rows first",
+    "description": "Report lines for agents, fitted to a character budget by cutting the latest rows",
     "license": "MIT",
     "repository": {
         "type": "git",
