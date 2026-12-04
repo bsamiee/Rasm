@@ -1,7 +1,7 @@
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { layer as fileSystem } from '@effect/platform-node/NodeFileSystem';
 import { registerResource, registerResourceTemplate } from '@rasm/mcp/resource';
-import { Handles } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Upstream } from '@rasm/mcp/upstream';
 import { Array, Cause, Context, Duration, Effect, Layer, MutableRef, Option, Predicate, Record, Ref, Schema, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
@@ -63,14 +63,14 @@ const Tools = Toolkit.make(
     Tool.make('test_simple_text', { description: 'Shares a name with a tool of the server', success: Schema.String }),
 );
 const Served = Toolkit.make(
-    Tool.make('test_simple_text', { description: 'Returns simple text', success: Schema.String }).annotate(Tool.Readonly, true).annotate(Handles.Instructions, [INSTRUCTIONS.shown]),
+    Tool.make('test_simple_text', { description: 'Returns simple text', success: Schema.String }).annotate(Tool.Readonly, true).annotate(Server.Instructions, [INSTRUCTIONS.shown]),
     Tool.make('test_value', { description: 'Returns the value it is given', parameters: Valued, success: Schema.String }).annotate(Tool.Readonly, true),
     Tool.make('test_image_content', { description: 'Returns an image' }).annotate(Tool.Readonly, true),
     Tool.make('test_embedded_resource', { description: 'Returns an embedded resource' }).annotate(Tool.Readonly, true),
     Tool.make('test_multiple_content_types', { description: 'Returns text, an image, and an embedded resource' }).annotate(Tool.Readonly, true),
     Tool.make('test_structured', { description: 'Returns a structured result', success: Weather }).annotate(Tool.Readonly, true),
     Tool.make('test_error_handling', { description: 'Fails on every call', success: Schema.String, failure: Schema.ErrorInstance() }).annotate(Tool.Readonly, true),
-    Tool.make('test_hidden', { description: 'Hidden from every caller', success: Schema.String }).annotate(Tool.Readonly, true).annotate(Handles.Visibility, Effect.succeed(false)).annotate(Handles.Instructions, [INSTRUCTIONS.hidden]),
+    Tool.make('test_hidden', { description: 'Hidden from every caller', success: Schema.String }).annotate(Tool.Readonly, true).annotate(Server.Visibility, Effect.succeed(false)).annotate(Server.Instructions, [INSTRUCTIONS.hidden]),
     Tool.make('test_tool_with_progress', { description: 'Reports progress in three steps', success: Schema.String }).annotate(Tool.Readonly, true),
     Tool.make('test_input', { description: 'Asks for client input, then answers with the state it sealed', success: Schema.String, failure: Schema.ErrorInstance(), dependencies: [McpSchema.McpRequestContext] }).annotate(Tool.Readonly, true),
 );
@@ -136,7 +136,7 @@ const registered = Effect.fnUntraced(function* ({ watched, versions }: Probe['Se
     });
 });
 
-const app = (probe: Probe['Service']) => Layer.merge(Layer.provide(Handles.toolkit(Served), served(probe)), Layer.effectDiscard(registered(probe)));
+const app = (probe: Probe['Service']) => Layer.merge(Layer.provide(Server.toolkit(Served), served(probe)), Layer.effectDiscard(registered(probe)));
 
 const registrations = Layer.mergeAll(
     McpServer.toolkit(Tools).pipe(Layer.provide(Tools.toLayer({ echo: ({ value }) => Effect.succeed({ echoed: value }), secret: () => Effect.succeed('secret'), test_simple_text: () => Effect.succeed('upstream') }))),
@@ -167,8 +167,8 @@ const upstream = (protocol: McpProtocol.ProtocolAdapter, token: MutableRef.Mutab
 };
 
 const hosted = Effect.fnUntraced(function* (bound: string) {
-    const [probe, name, address] = yield* Effect.all([Probe.make, Handles.scheme(MANIFEST.name), Effect.fromResult(Host.hostPortFromString(bound))]);
-    return { probe, layer: Handles.layerHttp({ ...MANIFEST, name }, { ...SETTINGS, address, hosts: ['mcp.example'], instructions: [INSTRUCTIONS.stated] }, app(probe)).pipe(Layer.provide([layerAead, layerSecureRandom, HttpServer.layerServices])) };
+    const [probe, name, address] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name), Effect.fromResult(Host.hostPortFromString(bound))]);
+    return { probe, layer: Server.layerHttp({ ...MANIFEST, name }, { ...SETTINGS, address, hosts: ['mcp.example'], instructions: [INSTRUCTIONS.stated] }, app(probe)).pipe(Layer.provide([layerAead, layerSecureRandom, HttpServer.layerServices]), Layer.orDie) };
 });
 const messages = Effect.fnUntraced(function* (response: Response) {
     const text = yield* Effect.promise(() => response.text());
@@ -227,8 +227,8 @@ const relisted = <A, E>(client: McpTest.Client, read: Effect.Effect<A, E>, done:
 const lines = ({ content }: { readonly content: readonly unknown[] }) => Array.head(content).pipe(Option.flatMap(Schema.decodeUnknownOption(Lined)), Option.match({ onNone: () => [], onSome: ({ text }) => text.split('\n') }));
 
 const connected = Effect.fnUntraced(function* <E, R>(beside: Layer.Layer<never, E, R>) {
-    const [probe, scheme] = yield* Effect.all([Probe.make, Handles.scheme(MANIFEST.name)]);
-    const client = yield* McpTest.makeClient(Layer.provide(Layer.mergeAll(app(probe), beside), Handles.layer({ ...SETTINGS, scheme }).pipe(Layer.provide([layerAead, layerSecureRandom, fileSystem]), Layer.orDie)), { protocols: [McpProtocol.v2025_11_25] });
+    const [probe, scheme] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name)]);
+    const client = yield* McpTest.makeClient(Layer.provide(Layer.mergeAll(app(probe), beside), Server.layer({ ...SETTINGS, scheme }).pipe(Layer.provide([layerAead, layerSecureRandom, fileSystem]), Layer.orDie)), { protocols: [McpProtocol.v2025_11_25] });
     return { probe, client };
 });
 

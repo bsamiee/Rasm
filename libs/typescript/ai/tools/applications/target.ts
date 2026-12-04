@@ -3,7 +3,7 @@ import { Format } from '@rasm/format';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { Handle, Handles } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, Cause, Context, Data, Effect, Equal, Equivalence, FiberMap, Function, HashMap, HashSet, Layer, Number, Option, PubSub, Record, Result, Schema, SchemaGetter, Stream, String, Struct, SubscriptionRef } from 'effect';
 import type { Tool } from 'effect/ai';
@@ -80,10 +80,10 @@ const Key = Context.Reference<State>('@rasm/application-tools/target/Target', {
     defaultValue: () => new State({ held: Option.none(), named: Option.none(), attached: HashSet.empty(), seen: HashMap.empty(), holds: [], opened: HashSet.empty() }),
 });
 class Watches extends Context.Service<Watches, (instance: Instance['instance']) => Effect.Effect<typeof Instance.Watched.Type, Unwatched>>()('@rasm/application-tools/target/Watches') {
-    static readonly layer: Layer.Layer<Watches, never, AutomationClient | ApplicationCatalog | Handles> = Layer.effect(
+    static readonly layer: Layer.Layer<Watches, never, AutomationClient | ApplicationCatalog | Server> = Layer.effect(
         Watches,
         Effect.gen(function* () {
-            const [server, catalog, served] = yield* Effect.all([AutomationClient, ApplicationCatalog, Handles]);
+            const [server, catalog, served] = yield* Effect.all([AutomationClient, ApplicationCatalog, Server]);
             yield* served.persist(
                 Key.key,
                 Key,
@@ -185,10 +185,10 @@ const modesOf = (targets: readonly State[], listed: readonly Instance[]) =>
             .filter((row) => targets.some((target) => target.attaches(row)))
             .map((row) => [row.instance, targets.some((target) => HashSet.has(target.holding, row.instance)) ? 'active' : 'passive'] as const),
     );
-const retarget = (change: (target: State) => Partial<Pick<State, 'held' | 'named' | 'attached' | 'seen' | 'holds' | 'opened'>>) => Handle.use((handle) => handle.update(Key, (target) => new State({ ...target, ...change(target) })));
+const retarget = (change: (target: State) => Partial<Pick<State, 'held' | 'named' | 'attached' | 'seen' | 'holds' | 'opened'>>) => Server.Handle.use((handle) => handle.update(Key, (target) => new State({ ...target, ...change(target) })));
 const attach = <E, R>(lookup: (catalog: ApplicationCatalog['Service']) => (given: string, prefer?: HashSet.HashSet<string>) => Effect.Effect<Listed, E, R>) =>
     Effect.fnUntraced(function* (given: string) {
-        const [catalog, handle, server] = yield* Effect.all([ApplicationCatalog, Handle, AutomationClient]);
+        const [catalog, handle, server] = yield* Effect.all([ApplicationCatalog, Server.Handle, AutomationClient]);
         const { attached } = yield* handle.get(Key);
         const row = yield* lookup(catalog)(given, attached);
         const listed = yield* SubscriptionRef.get(server.running);
@@ -221,7 +221,7 @@ const track = (running: AutomationClient['Service']['running'], instance: Instan
         Stream.filterMap(reportStanding(name)),
     );
 const set = Effect.fnUntraced(function* ({ row, instance }: { readonly row: Listed; readonly instance: Instance['instance'] }) {
-    const [watched, handle] = yield* Effect.all([Watches, Handle]);
+    const [watched, handle] = yield* Effect.all([Watches, Server.Handle]);
     const before = yield* handle.get(Key);
     yield* retarget(({ attached, seen, opened }) => ({ held: Option.some({ bundle: row.url.href, instance }), named: Option.some(row.url.href), attached: HashSet.add(attached, row.url.href), seen: HashMap.set(seen, instance, row.url.href), opened: HashSet.add(opened, instance) }));
     return yield* Effect.onError(watched(instance), () => retarget(() => Struct.pick(before, ['held', 'named'])));
@@ -248,7 +248,7 @@ const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
     yield* Array.match(early, { onEmpty: () => Effect.void, onNonEmpty: (streams) => returnEarly(Stream.mergeAll(streams, { concurrency: 'unbounded' })) });
 });
 const current = Effect.gen(function* () {
-    const [catalog, { running }, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Handle]);
+    const [catalog, { running }, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Server.Handle]);
     const [target, rows, listed] = yield* Effect.all([handle.get(Key), SubscriptionRef.get(running), catalog.byBundle]);
     const { held, named } = target;
     const found = Option.flatMap(held, ({ bundle, instance }) => Option.zipWith(Record.get(listed, bundle), Record.get(Instance.running(rows), instance), (row, seen) => ({ row, seen })));
@@ -283,7 +283,7 @@ const current = Effect.gen(function* () {
     return { row: aimed.row, live };
 });
 const blocking = (name: string, find: (rows: readonly Instance[]) => Option.Option<Instance>) => Effect.map(AutomationClient, ({ running }) => SubscriptionRef.changes(running).pipe(Stream.map(find), Stream.filterMap(reportStanding(name))));
-const ends = Effect.flatMap(Effect.all([Handle.use((handle) => handle.get(Key)), ApplicationCatalog.use(Struct.get('byBundle'))]), ([{ held }, bundles]) =>
+const ends = Effect.flatMap(Effect.all([Server.Handle.use((handle) => handle.get(Key)), ApplicationCatalog.use(Struct.get('byBundle'))]), ([{ held }, bundles]) =>
     Option.match(
         Option.flatMap(held, ({ bundle, instance }) => Option.map(Record.get(bundles, bundle), ({ name }) => ({ name, instance }))),
         { onNone: () => Effect.succeed(Stream.never), onSome: ({ name, instance }) => blocking(name, (rows) => Record.get(Instance.byInstance(rows), instance)) },

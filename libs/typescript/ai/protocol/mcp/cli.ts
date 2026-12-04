@@ -15,13 +15,13 @@ import { Argument, CliError, CliOutput, Command, Flag, GlobalFlag, type HelpDoc 
 import { HttpBody, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, Mime } from 'effect/http';
 import { AddressResolver, Host, NetAddress } from 'effect/net';
 import envPaths from 'env-paths';
-import { Handles } from '#/server';
+import { Server } from '#/server';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 const Subscription = Schema.Struct({ method: Schema.Literal('subscriptions/listen') });
-const callProtocol = Option.getOrThrow(Array.findFirst(Handles.protocols, (adapter): adapter is Extract<typeof adapter, { readonly runtime: McpProtocol.StatelessRuntimeDescriptor }> => adapter.runtime._tag === 'Stateless'));
+const callProtocol = Option.getOrThrow(Array.findFirst(Server.protocols, (adapter): adapter is Extract<typeof adapter, { readonly runtime: McpProtocol.StatelessRuntimeDescriptor }> => adapter.runtime._tag === 'Stateless'));
 const option = <const Name extends string, A>(name: Name, build: (flag: Name, path: readonly string[]) => Flag.Flag<A>, description: string) => GlobalFlag.Setting(name)({ flag: build(name, name.split('-')).pipe(Flag.withDescription(description)) });
 const Settings = {
     output: option('output-dir', (flag, path) => Flag.Directory(flag).pipe(Flag.withFallbackConfig(Config.schema(Schema.String, path)), Flag.optional), 'Folder of logs and files per application, platform log and cache folders when absent'),
@@ -152,7 +152,7 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
                 },
             });
         });
-        const root = (scheme: Effect.Success<ReturnType<typeof Handles.scheme>>) =>
+        const root = (scheme: Effect.Success<ReturnType<typeof Server.scheme>>) =>
             Command.make(
                 scheme,
                 { address: listenFlag },
@@ -164,8 +164,8 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
                         const named = { ...manifest, name: scheme };
                         const appLayer = Layer.provide(app, Layer.succeed(Cli)(located));
                         const handler = yield* Option.match(address, {
-                            onNone: () => HttpRouter.toHttpEffect(Handles.layerStdio(named, { ...transport, instructions, state: located.state }, appLayer)),
-                            onSome: (bound) => HttpRouter.toHttpEffect(Handles.layerHttp(named, { ...transport, instructions, state: located.state, draining, hosts, address: bound }, appLayer)),
+                            onNone: () => HttpRouter.toHttpEffect(Server.layerStdio(named, { ...transport, instructions, state: located.state }, appLayer)),
+                            onSome: (bound) => HttpRouter.toHttpEffect(Server.layerHttp(named, { ...transport, instructions, state: located.state, draining, hosts, address: bound }, appLayer)),
                         });
                         const addresses = Option.isNone(descriptors) && Option.isSome(address) ? yield* resolver.resolve(address.value) : [];
                         const listening = Option.match(descriptors, {
@@ -203,7 +203,7 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
                 ),
             );
         return Effect.gen(function* () {
-            const [scheme, environment] = yield* Effect.all([Handles.scheme(name), Effect.context<Command.Environment>()]);
+            const [scheme, environment] = yield* Effect.all([Server.scheme(name), Effect.context<Command.Environment>()]);
             const presenter: CliOutput.Presenter = {
                 present: (event) =>
                     event._tag !== 'Version' && Option.contains(Array.last(event.commandPath), call.name)

@@ -6,7 +6,7 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
-import { Handle, Handles } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, ByteSize, Cause, Context, DateTime, Duration, Effect, Equivalence, HashMap, HashSet, Option, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
@@ -41,7 +41,7 @@ const describeInstance = (row: Pick<Installation, 'url'>, target: Option.Option<
         .map((aim) => (aim.targets(instance) ? 'target' : 'attached')),
 ];
 const list = Effect.fnUntraced(function* ({ documents = [], installed = false }: Pick<Tool.Parameters<typeof Tools.applications>, 'documents' | 'installed'>) {
-    const [catalog, server, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Handle]);
+    const [catalog, server, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Server.Handle]);
     const [bundles, instances, target, listings] = yield* Effect.all([catalog.byBundle, SubscriptionRef.get(server.running), handle.get(Target), Effect.forEach(documents, (document) => server.installationsOpening({ document }), { concurrency: 'unbounded' })]);
     const entries = Record.values(bundles);
     const runs = target.matching(instances);
@@ -71,7 +71,7 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
     });
 });
 const describe = Effect.fnUntraced(function* (given: string) {
-    const [server, maps, handle, row] = yield* Effect.all([AutomationClient, InterfaceMap.Store, Handle, Target.find(given)]);
+    const [server, maps, handle, row] = yield* Effect.all([AutomationClient, InterfaceMap.Store, Server.Handle, Target.find(given)]);
     const [dictionary, mapped, instances, target, now] = yield* Effect.all([Effect.result(server.dictionary({ url: row.url })), Effect.result(maps.read(row.identifier)), SubscriptionRef.get(server.running), handle.get(Target), DateTime.now]);
     const identity = Record.getSomes({ product: Option.liftPredicate(row.product, (code) => code !== row.identifier), channel: row.channel, version: row.version, build: Option.filter(row.build, (build) => !Option.contains(row.version, build)) });
     const facts = Record.map<string, Option.Option<unknown>, unknown>(
@@ -119,7 +119,7 @@ const describe = Effect.fnUntraced(function* (given: string) {
     });
 });
 const open = Effect.fnUntraced(function* (application: string | undefined, { documents = [], activate = false, ...given }: Pick<Tool.Parameters<typeof Tools.applications>, 'documents' | 'activate' | 'arguments' | 'environment' | 'new' | 'opening'>) {
-    const [server, handle, { call }] = yield* Effect.all([AutomationClient, Handle, ToolCall]);
+    const [server, handle, { call }] = yield* Effect.all([AutomationClient, Server.Handle, ToolCall]);
     const preferred = Effect.gen(function* () {
         const bundle = Equivalence.mapInput(Equivalence.String, ({ url }: Installation) => url.href);
         const listings = yield* Effect.forEach(documents, (document) => Effect.map(server.installationsOpening({ document }), Struct.get('installations')), { concurrency: 'unbounded' });
@@ -139,7 +139,7 @@ const open = Effect.fnUntraced(function* (application: string | undefined, { doc
     const verb = launched.created ? launched._tag : 'reopened';
     const front = yield* Effect.when(Effect.result(server.activate({ instance: launched.instance })), Effect.succeed(activate));
     const live = yield* Effect.fromOption(yield* claim(launched.instance), () => new Cause.NoSuchElementError(Report.text(new Report({ rows: [new Row({ head: [row.name, verb], facts: ['target taken by later open'], call: Target.open(row.name) })] }))));
-    const targets = yield* Handles.use(({ states }) => Stream.runHead(states(Target)));
+    const targets = yield* Server.use(({ states }) => Stream.runHead(states(Target)));
     const { active, windowed } = Instance.State.matchOrElse(live.state, { running: (state) => ({ active: state.active, windowed: state.windows.some(({ kind }) => kind !== 'menu') }) }, () => ({ active: false, windowed: false }));
     const viewing = windowed ? { call: Call.of(Tools.view, { of: 'all' }) } : {};
     const before = yield* InterfaceIndex.lastOf(live.instance);
@@ -167,7 +167,7 @@ const open = Effect.fnUntraced(function* (application: string | undefined, { doc
     return new Report({ rows: [...lead, ...failures, ...Report.of({ openCommand: Option.getOrUndefined(launched.opened) }).rows, ...outline] });
 }, Effect.scoped);
 const close = Effect.fnUntraced(function* (application: string | undefined, { wait, ...given }: Pick<Tool.Parameters<typeof Tools.applications>, 'wait' | 'mode'>) {
-    const [server, handle] = yield* Effect.all([AutomationClient, Handle]);
+    const [server, handle] = yield* Effect.all([AutomationClient, Server.Handle]);
     const chosen = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(application), Target.resolve));
     const [instances, target] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target)]);
     const found = Option.map(chosen, target.matching(instances));

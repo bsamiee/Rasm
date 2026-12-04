@@ -5,7 +5,7 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
-import { Handle, Handles } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { Context, Duration, Effect, Schema, SchemaTransformation, Struct } from 'effect';
 import { Tool } from 'effect/ai';
 
@@ -123,16 +123,16 @@ const applications = Tool.make('applications', {
     }),
     success: Report.schema,
     failure: Schema.ErrorInstance(),
-    dependencies: [Handle],
+    dependencies: [Server.Handle],
 })
     .annotateMerge(Context.make(Tool.Destructive, true).pipe(Context.add(Tool.Idempotent, false), Context.add(Tool.OpenWorld, false)))
-    .annotate(Handles.Instructions, ['Start with applications, open sets the target of later calls.', 'Results open with events, dialogs, hangs, and exits of attached applications since the last call.']);
+    .annotate(Server.Instructions, ['Start with applications, open sets the target of later calls.', 'Results open with events, dialogs, hangs, and exits of attached applications since the last call.']);
 const view = Tool.make('view', {
     description: 'Shows windows, elements, documents, or pixel rectangles as images or key frames; act points count pixels of the last whole window image',
     parameters: parameters(Shown.pick(['front', 'all', 'document'])),
     success: Report.schema,
     failure: Schema.ErrorInstance(),
-    dependencies: [Handle],
+    dependencies: [Server.Handle],
 }).annotate(Tool.Destructive, false);
 const inspect = Tool.make('inspect', {
     description: 'Reads the target interface as an outline with references act and view take, or searches its shown and remembered items',
@@ -146,8 +146,8 @@ const inspect = Tool.make('inspect', {
     }),
     success: Report.schema,
     failure: Schema.ErrorInstance(),
-    dependencies: [Handle],
-}).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Handles.Instructions, ['Search with inspect find before opening a menu or dialog, act takes the paths it prints.'])));
+    dependencies: [Server.Handle],
+}).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Server.Instructions, ['Search with inspect find before opening a menu or dialog, act takes the paths it prints.'])));
 const act = Tool.make('act', {
     description: 'Runs steps on the target in order and stops at the first failure; at alone presses its element',
     parameters: Schema.Struct({
@@ -156,14 +156,14 @@ const act = Tool.make('act', {
     }),
     success: Report.schema,
     failure: Schema.ErrorInstance(),
-    dependencies: [Handle],
+    dependencies: [Server.Handle],
 }).annotateMerge(Context.make(Tool.Destructive, true).pipe(Context.add(Tool.OpenWorld, false)));
 const executeScript = Tool.make('execute_script', {
     description: 'Runs code in the target and returns its result, or returns early at a prompt, hang, or exit',
     parameters: Schema.Struct({ code: Schema.String }),
     success: Report.schema,
     failure: Schema.ErrorInstance(),
-    dependencies: [Handle],
+    dependencies: [Server.Handle],
 }).annotate(Tool.OpenWorld, false);
 const diagnostics = Tool.make('diagnostics', {
     description: 'Reads newest log lines of this server, or of an application beside its crash and hang reports, samples, and unified log entries',
@@ -175,7 +175,7 @@ const diagnostics = Tool.make('diagnostics', {
     }),
     success: Report.schema,
     failure: Schema.ErrorInstance(),
-    dependencies: [Handle],
+    dependencies: [Server.Handle],
 }).annotate(Tool.Readonly, true);
 const Tools = { applications, view, rendering: view.setParameters(parameters(Shown)), inspect, act, execute_script: executeScript, diagnostics, Clipboard, frames: FRAMES, rows: ROWS } as const;
 

@@ -6,7 +6,7 @@ import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
-import { Handle } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { Query } from '@rasm/search/query';
 import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Cause, Context, DateTime, Effect, Function, HashMap, HashSet, Match, Option, Order, Predicate, pipe, Record, Result, Schema, String, Struct } from 'effect';
@@ -342,11 +342,11 @@ const settle = (before: InterfaceIndex, stated: typeof Element.InterfaceTree.Typ
 const close = (read: InterfaceIndex, sequence: number, ref: typeof Element.Ref.Type, facts: readonly string[]) => (HashMap.has(walk(read).byRef, ref) || HashMap.has(read.unvisited, ref) ? settle(read, { sequence, elements: [] }, { _tag: 'closed', ref, facts }, read.map, HashMap.empty()) : read);
 const lastOf = (instance: Instance['instance']) =>
     Effect.map(
-        Handle.use((handle) => handle.get(Last)),
+        Server.Handle.use((handle) => handle.get(Last)),
         Option.filter((read: InterfaceIndex) => read.instance === instance),
     );
 const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof Element.ReadScope.Type) {
-    const [server, maps, handle, source] = yield* Effect.all([AutomationClient, InterfaceMap.Store, Handle, HostSource]);
+    const [server, maps, handle, source] = yield* Effect.all([AutomationClient, InterfaceMap.Store, Server.Handle, HostSource]);
     const [map, last, client] = yield* Effect.all([maps.use(live, Struct.get('present')), lastOf(live.instance), source(row)], { concurrency: 'unbounded' });
     const whole = scope._tag === 'application';
     const within = Option.flatMap(Option.liftPredicate(scope, Element.ReadScope.isAnyOf(['container', 'menu', 'rows'])), ({ ref }) => Option.flatMap(last, (held) => route(held, ref)));
@@ -425,7 +425,7 @@ const reach = Effect.fnUntraced(function* (target: Current, at: string) {
     });
     const tried = yield* Option.match(shown, { onSome: (found) => Effect.succeed(Result.succeed(found)), onNone: () => Effect.map(again, (now) => resolve(now, at)) });
     const pages = yield* Effect.when(fill(target), Effect.succeed(Result.isFailure(tried) && Option.isNone(parse(at))));
-    const filled = Option.filter(yield* Handle.use((handle) => handle.get(Last)), () => Option.exists(pages, Array.isReadonlyArrayNonEmpty));
+    const filled = Option.filter(yield* Server.Handle.use((handle) => handle.get(Last)), () => Option.exists(pages, Array.isReadonlyArrayNonEmpty));
     return yield* Effect.fromResult(Option.match(filled, { onNone: () => tried, onSome: (now) => resolve(now, at) }));
 });
 const InterfaceIndex = { Last, Source: HostSource, lastOf, refer, formatValue, read, reach, fill, get, locate, list, recall, route, resolve, find, open, intern, narrow, close } as const;

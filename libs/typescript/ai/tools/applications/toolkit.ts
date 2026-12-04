@@ -1,6 +1,6 @@
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Cli } from '@rasm/mcp/cli';
-import { type Handle, Handles } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { Context, Effect, Layer, Option } from 'effect';
 import { Toolkit } from 'effect/ai';
 import { Act } from '#/act';
@@ -13,6 +13,10 @@ import { Notices } from '#/notices';
 import { Target } from '#/target';
 import { Tools } from '#/tools';
 import { View } from '#/view';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Handle = Context.Service.Identifier<typeof Server.Handle>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -38,7 +42,7 @@ const ApplicationTools = Object.assign(tools, {
     settings: [View.Side] as const,
     layer: ({ descriptions = {}, ...seams }: { readonly descriptions?: Readonly<Partial<Record<Exclude<keyof typeof tools.tools, typeof Tools.execute_script.name>, string>>> } & { readonly [Name in keyof typeof SEAMS]?: Context.Service.Shape<(typeof SEAMS)[Name]> } = {}) => {
         const options = { descriptions: { ...descriptions, [Tools.execute_script.name]: (seams.script ?? ExecuteScript.Script.defaultValue()).description }, alwaysLoad: [Tools.applications.name, Tools.view.name, Tools.inspect.name, Tools.act.name] };
-        return Layer.merge(seams.render === undefined ? Layer.provide(Handles.toolkit(tools, options), tools.toLayer(handlers)) : Layer.provide(Handles.toolkit(rendering, options), rendering.toLayer(handlers)), Notices.layer).pipe(
+        return Layer.merge(seams.render === undefined ? Layer.provide(Server.toolkit(tools, options), tools.toLayer(handlers)) : Layer.provide(Server.toolkit(rendering, options), rendering.toLayer(handlers)), Notices.layer).pipe(
             Layer.provide(Target.layer),
             Layer.provide(
                 Layer.succeedContext(

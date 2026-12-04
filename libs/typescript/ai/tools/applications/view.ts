@@ -4,7 +4,7 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
-import { Handle } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, Cause, Config, Context, DateTime, Duration, Effect, Equal, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
@@ -13,6 +13,10 @@ import { InterfaceIndex } from '#/interface-index';
 import { Outline } from '#/outline';
 import { Target } from '#/target';
 import { Tools } from '#/tools';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Handle = Context.Service.Identifier<typeof Server.Handle>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -113,7 +117,7 @@ const emitFrames = Effect.fnUntraced(function* (
         readonly placement?: readonly (readonly [window: string, Context.Service.Shape<typeof FrameStore>[string]])[];
     }[],
 ) {
-    const [{ add }, handle] = yield* Effect.all([ToolCall, Handle]);
+    const [{ add }, handle] = yield* Effect.all([ToolCall, Server.Handle]);
     yield* handle.update(FrameStore, (held) => ({ ...held, ...Record.fromEntries(drawn.flatMap(({ placement = [] }) => placement)) }));
     const images = drawn.flatMap(({ frame }) => Array.fromNullishOr(frame));
     yield* Effect.forEach(images, ({ png }) => add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' })), { discard: true });
@@ -241,7 +245,7 @@ const View = {
             Match.orElse(
                 Effect.fnUntraced(function* ([x, y, wide, high]: readonly [number, number, number, number]) {
                     const aim = yield* target;
-                    const [viewed, window] = yield* Effect.all([Handle.use((handle) => handle.get(FrameStore)), Effect.transposeOption(Option.map(Option.fromUndefinedOr(within), (at) => InterfaceIndex.reach(aim, at)))]);
+                    const [viewed, window] = yield* Effect.all([Server.Handle.use((handle) => handle.get(FrameStore)), Effect.transposeOption(Option.map(Option.fromUndefinedOr(within), (at) => InterfaceIndex.reach(aim, at)))]);
                     const place = point(viewed, { ...aim.live, window });
                     const [origin, corner] = yield* Effect.fromResult(Result.all([place([x, y]), place([x + wide, y + high], 'corner')]));
                     return yield* capture(aim.live, { _tag: 'region', frame: [origin.at, [corner.at[0] - origin.at[0], corner.at[1] - origin.at[1]]] }, mode, [`crop [${[x, y, wide, high].join(',')}]`]);

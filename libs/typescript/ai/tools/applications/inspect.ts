@@ -3,7 +3,7 @@ import { Format } from '@rasm/format';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { Event } from '@rasm/macos-automation/event';
-import { Handle } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { Array, Duration, Effect, Fiber, HashSet, Match, Number, Option, Record, Result, Stream, Struct, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { InterfaceIndex } from '#/interface-index';
@@ -17,7 +17,7 @@ const descend = (read: InterfaceIndex, ref: typeof Element.Ref.Type): ReturnType
 const list = (collection: typeof Element.cases.control.Type) => collection.children.filter(Element.isAnyOf(['control'])).filter((child) => child.kind === 'row');
 const Inspect = {
     run: Effect.fnUntraced(function* ({ in: within, after, wait, ...search }: Tool.Parameters<typeof Tools.inspect>) {
-        const [server, target, handle] = yield* Effect.all([AutomationClient, Target.current, Handle]);
+        const [server, target, handle] = yield* Effect.all([AutomationClient, Target.current, Server.Handle]);
         const { row, live } = target;
         if (within === Tools.Clipboard.literal) {
             const [subject, clipboard] = yield* Effect.all([Outline.subject(row.name, live), Effect.flatMap(server.pasteboard({ content: true }), (pasteboard) => Outline.clipboard(live.instance, pasteboard, true))]);

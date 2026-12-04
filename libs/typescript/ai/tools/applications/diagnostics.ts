@@ -3,7 +3,7 @@ import { Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Cli } from '@rasm/mcp/cli';
-import { Handle } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { Array, BigDecimal, Context, DateTime, Effect, Formatter, Option, Order, Predicate, Record, Result, Schema, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Outline } from '#/outline';
@@ -59,7 +59,7 @@ const Diagnostics = {
         const read = yield* UndefinedOr.match(application, {
             onUndefined: () => Effect.succeed({ folders: [{ url: pathToFileURL(logFolder), glob: '*.log' }] }),
             onDefined: Effect.fnUntraced(function* (given: string) {
-                const [row, handle, logs] = yield* Effect.all([Target.resolve(given), Handle, Logs]);
+                const [row, handle, logs] = yield* Effect.all([Target.resolve(given), Server.Handle, Logs]);
                 const [rows, target, folders] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target), logs(row)]);
                 return { application: { url: row.url, ...Option.getOrUndefined(Option.map(Array.head(target.matching(rows)(row).matched), Struct.pick(['instance']))) }, folders };
             }),

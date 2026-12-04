@@ -1,6 +1,6 @@
 import { Array, Cause, Context, Effect, HashMap, Option, Predicate, Record, Schema, SchemaAST, Stream, Struct, SubscriptionRef } from 'effect';
 import { McpSchema, McpServer } from 'effect/ai';
-import { Handles } from '#/server';
+import { Server } from '#/server';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -66,7 +66,7 @@ const registerResource = Effect.fnUntraced(function* <A, I, E extends Error, R>(
     readonly content: Effect.Effect<A, E, R>;
     readonly changes: Stream.Stream<unknown, never, R>;
 }) {
-    const uri = (yield* Handles).uri(descriptor.name);
+    const uri = (yield* Server).uri(descriptor.name);
     const tracked = yield* track({ ...descriptor, uri, schema, changes });
     yield* McpServer.registerResource({ ...tracked.descriptor, uri, content: tracked.read(uri, content) });
 });
@@ -83,7 +83,7 @@ const registerResourceTemplate = <const Schemas extends readonly Schema.Codec<un
         readonly content: (uri: string, ...params: { readonly [K in keyof Schemas]: Schemas[K]['Type'] }) => Effect.Effect<A, E, R>;
         readonly changes: Stream.Stream<unknown, never, R>;
     }) {
-        const [server, tracked] = yield* Effect.all([Handles, track({ ...descriptor, schema, changes })]);
+        const [server, tracked] = yield* Effect.all([Server, track({ ...descriptor, schema, changes })]);
         const rooted = Array.map((part: string, index: number) => (index === 0 ? server.uri(part) : part));
         const none: Partial<Params<Schemas>> = {};
         const decoders = Array.map(schemas, (each, index) => [McpSchema.isParam(each) ? each.name : `param${index}`, Schema.decodeUnknownOption(Schema.toCodecStringTree(each))] as const);

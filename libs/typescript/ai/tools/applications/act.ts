@@ -8,7 +8,7 @@ import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
-import { Handle } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, ByteSize, Cause, Duration, Effect, Equal, Formatter, Function, Match, Number, Option, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import type { Tool } from 'effect/ai';
@@ -110,7 +110,7 @@ const resolve = (target: Current, state: Instance['state'], { number, step, labe
         hold: (held) => Effect.succeed([entry(held)]),
         key: ({ at, ...keyed }) => Effect.map(Effect.forEach(Array.fromNullishOr(at), prepareTarget), (aimed) => [...aimed.flatMap(({ opening }) => opening), entry({ ...keyed, ...Option.getOrUndefined(Option.map(Array.head(aimed), ({ ref }) => ({ at: ref }))) })]),
         pointer: Effect.fnUntraced(function* ({ in: within, _tag, ...pointing }: typeof Step.cases.pointer.Type) {
-            const [viewed, found] = yield* Effect.all([Handle.use((handle) => handle.get(View.FrameStore)), Effect.forEach(Array.fromNullishOr(within), (at) => InterfaceIndex.reach(target, at))]);
+            const [viewed, found] = yield* Effect.all([Server.Handle.use((handle) => handle.get(View.FrameStore)), Effect.forEach(Array.fromNullishOr(within), (at) => InterfaceIndex.reach(target, at))]);
             const point = View.point(viewed, { instance, state, window: Array.head(found) });
             const sample = ([x, y, ...pen]: Sample) => Result.map(point([x, y]), (pixel) => place([...pixel.at, ...pen], pixel.windows));
             const [first, ...rest] = yield* Effect.forEach(

@@ -1,5 +1,5 @@
 import { Report, Row } from '@rasm/agent-report';
-import { Handle, Handles } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Unmatched } from '@rasm/search/unmatched';
 import { Kerning } from '@rasm/typography/composition/kerning';
@@ -53,7 +53,7 @@ const Tools = Toolkit.make(
         ),
         success: Font.pipe(Schema.encodeTo(Schema.JsonObject, { decode: SchemaGetter.forbidden(() => 'font JSON decodes to no facts and specimen'), encode: SchemaGetter.transform(({ facts, ...specimen }: typeof Font.Encoded) => ({ ...facts, ...specimen })) })),
         failure: Schema.ErrorInstance(),
-        dependencies: [Handle],
+        dependencies: [Server.Handle],
     }).annotate(Tool.Readonly, true),
     Tool.make('kerning', {
         description: 'Fits manual kerning and baseline shift from glyph outlines across text widened to whole words, in one undo step: tightens Latin pairs the face leaves unkerned, and nests Perso-Arabic joins',
@@ -64,28 +64,28 @@ const Tools = Toolkit.make(
         }),
         success: Report.schema,
         failure: Schema.ErrorInstance(),
-        dependencies: [Handle],
+        dependencies: [Server.Handle],
     }),
     Tool.make('typeset', {
         description: 'Reads text settings, or writes given ones in one undo step, turning off stylistic sets rival to one turned on and refusing kashida a face cannot draw',
         parameters: Typesetting,
         success: TextStyle,
         failure: Schema.ErrorInstance(),
-        dependencies: [Handle],
+        dependencies: [Server.Handle],
     }),
     Tool.make('quran', {
         description: 'Returns ayahs of a surah or division from CSV files or a mushaf, basmalah on a line before ayah 1, each closed by a number mark the face draws',
         parameters: Schema.Struct({ source: Quran.Source, selection: Quran.Selection, face: FONT, numberingSystem: TextStyle.fields.numberingSystem, separator: Schema.String.annotate({ description: 'Text after each line' }) }),
         success: Report.schema,
         failure: Schema.ErrorInstance(),
-        dependencies: [Handle],
+        dependencies: [Server.Handle],
     }).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Tool.OpenWorld, false))),
     Tool.make('symbols', {
         description: 'Lists symbols of a TSV file the face draws, one line per set',
         parameters: Schema.Struct({ file: Schema.String.check(Schema.isStartingWith('/')).annotate({ description: 'TSV with one column of hexadecimal code points per set' }), face: FONT }),
         success: Report.schema,
         failure: Schema.ErrorInstance(),
-        dependencies: [Handle],
+        dependencies: [Server.Handle],
     }).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Tool.OpenWorld, false))),
 );
 
@@ -103,9 +103,9 @@ const specimen = Effect.fnUntraced(function* (data: FontSource, given: Tool.Para
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const TypographyTools = {
-    layer: ({ available, typesetter }: { readonly available: Effect.Effect<boolean, Error>; readonly typesetter: Effect.Effect<Typesetter, Error, Handle | Scope.Scope> }) =>
+    layer: ({ available, typesetter }: { readonly available: Effect.Effect<boolean, Error>; readonly typesetter: Effect.Effect<Typesetter, Error, Context.Service.Identifier<typeof Server.Handle> | Scope.Scope> }) =>
         Layer.provide(
-            Handles.toolkit(Tools, { annotations: Context.make(Handles.Visibility, available) }),
+            Server.toolkit(Tools, { annotations: Context.make(Server.Visibility, available) }),
             Tools.toLayer(
                 Effect.gen(function* () {
                     const files = yield* FileSystem.FileSystem;

@@ -4,7 +4,7 @@ import type { Action } from '@rasm/macos-automation/action';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
-import { Handle } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Effect, Equal, Function, HashMap, HashSet, Match, Option, Order, Predicate, Record, Result, String, Struct, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
@@ -401,7 +401,7 @@ const clipboard = (instance: Instance['instance'], { locator, types, accessBehav
     return AutomationClient.use((server) => server.intern({ instance, locators: [locator] })).pipe(Effect.map(Array.map((ref) => new Row({ head: [InterfaceIndex.refer('clipboard', ref), 'clipboard'], facts, ...(shown === undefined ? {} : { value: InterfaceIndex.formatValue('text')(shown) }) }))));
 };
 const subject = Effect.fnUntraced(function* (name: string, { instance, state }: Pick<Instance, 'instance' | 'state'>, { verb, facts = [], troubled = false, keyed = false }: { readonly verb?: string; readonly facts?: readonly string[]; readonly troubled?: boolean; readonly keyed?: boolean } = {}) {
-    const [{ session, pressure }, handle] = yield* Effect.all([AutomationClient, Handle]);
+    const [{ session, pressure }, handle] = yield* Effect.all([AutomationClient, Server.Handle]);
     const [screen, strain, target] = yield* Effect.all([session, pressure, handle.get(Target)]);
     const stalled = Instance.State.match(state, {
         running: ({ status }) => Instance.State.Status.matchOrElse(status, { responding: Array.empty<string> }, (standing) => [standing._tag, ...Instance.State.Status.facts(standing)]),

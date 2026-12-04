@@ -4,7 +4,7 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { Event } from '@rasm/macos-automation/event';
-import { Handles } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Option, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { InterfaceIndex } from '#/interface-index';
 import { Outline } from '#/outline';
@@ -36,7 +36,7 @@ const WINDOWED = Schema.is(Element.cases.container.fields.kind.pick(['window', '
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const notify = (push: boolean, lines: readonly Row[], { key, ...rest }: { readonly key?: string; readonly row?: ReturnType<typeof Handles.RowChange.Shown | typeof Handles.RowChange.Cleared>; readonly state?: Context.Context<never> } = {}) =>
+const notify = (push: boolean, lines: readonly Row[], { key, ...rest }: { readonly key?: string; readonly row?: ReturnType<typeof Server.RowChange.Shown | typeof Server.RowChange.Cleared>; readonly state?: Context.Context<never> } = {}) =>
     Option.some({ ...rest, ...(Array.isReadonlyArrayNonEmpty(lines) ? { notice: { text: Report.text(new Report({ rows: lines })), push, ...UndefinedOr.match(key, { onUndefined: () => ({}), onDefined: (held) => ({ key: held }) }) } } : {}) });
 const observe = (tracked: TrackedInstances, { changed, targets }: Pick<NoticeInput, 'changed' | 'targets'>): readonly [TrackedInstances, readonly NoticeInput[]] => {
     const write = (held: TrackedInstances, instance: Instance['instance'], change: (each: HashMap.HashMap.Value<TrackedInstances>) => HashMap.HashMap.Value<TrackedInstances>) =>
@@ -93,7 +93,7 @@ const route = ({ instance, changed, before, after, targets }: NoticeInput, state
         });
     };
     const prompt = Option.flatMap(HashMap.get(after, instance), ({ secure }) => Array.last(secure));
-    const row = Option.match(attached ? prompt : Option.none(), { onNone: () => ({ row: Handles.RowChange.Cleared({ key: instance }) }), onSome: (prompted) => ({ row: Handles.RowChange.Shown({ row: { key: instance, text: Report.text(new Report({ rows: [ask(prompted)] })) } }) }) });
+    const row = Option.match(attached ? prompt : Option.none(), { onNone: () => ({ row: Server.RowChange.Cleared({ key: instance }) }), onSome: (prompted) => ({ row: Server.RowChange.Shown({ row: { key: instance, text: Report.text(new Report({ rows: [ask(prompted)] })) } }) }) });
     const told = Option.filter(changed, () => attached);
     return Option.match(told, {
         onNone: () => (Option.isNone(changed) ? notify(false, [], row) : Option.none()),
@@ -112,8 +112,8 @@ const route = ({ instance, changed, before, after, targets }: NoticeInput, state
                     prompting: (prompted) => notify(true, [ask(prompted)], row),
                     consenting: ({ _tag, granted }) =>
                         UndefinedOr.match(granted, {
-                            onUndefined: () => notify(true, [new Row({ head: [application, _tag], facts: ['awaits person'] })], { row: Handles.RowChange.Shown({ row: { key: instance, text: `${application}: awaiting Automation consent` } }) }),
-                            onDefined: (answered) => notify(true, [new Row({ head: [application, _tag], facts: [answered ? 'granted' : 'denied'] })], { row: Handles.RowChange.Cleared({ key: instance }) }),
+                            onUndefined: () => notify(true, [new Row({ head: [application, _tag], facts: ['awaits person'] })], { row: Server.RowChange.Shown({ row: { key: instance, text: `${application}: awaiting Automation consent` } }) }),
+                            onDefined: (answered) => notify(true, [new Row({ head: [application, _tag], facts: [answered ? 'granted' : 'denied'] })], { row: Server.RowChange.Cleared({ key: instance }) }),
                         }),
                     hidden: ({ _tag, hidden }) => (!narrated || targets.some(({ holds }) => holds.some((hold) => hold._tag === 'Launching' && hold.instance === instance)) ? Option.none() : notify(false, [new Row({ head: [application, _tag], value: `${hidden}` })])),
                     status: ({ status }) => {
@@ -144,7 +144,7 @@ const route = ({ instance, changed, before, after, targets }: NoticeInput, state
 const Notices = {
     layer: Layer.effectDiscard(
         Effect.gen(function* () {
-            const [server, served] = yield* Effect.all([AutomationClient, Handles]);
+            const [server, served] = yield* Effect.all([AutomationClient, Server]);
             const stream = Stream.merge(
                 Stream.map(server.changes, (changed): { readonly changed: NoticeInput['changed']; readonly targets?: NoticeInput['targets'] } => ({ changed: Option.some(changed) })),
                 Stream.map(Stream.changes(served.states(Target)), (targets) => ({ changed: Option.none<typeof Event.InstanceEvent.Type>(), targets })),

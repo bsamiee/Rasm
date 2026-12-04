@@ -9,7 +9,7 @@ import { readShortcuts as illustratorShortcuts } from '@rasm/illustrator/workspa
 import { readShortcuts as indesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { Handle } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { readShortcuts as photoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
 import { UxpLogs } from '@rasm/uxp/logs';
 import { UxpManifest } from '@rasm/uxp/manifest';
@@ -50,7 +50,7 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
             toolbar: (row: Listed) => Cache.get(declared, row),
             logs: (row: Listed) => Effect.provideService(UxpLogs.folders(row), FileSystem.FileSystem, files),
             route: Effect.fnUntraced(function* <P extends { readonly application: UxpPeer['application'] }>(peers: Array.NonEmptyReadonlyArray<P>) {
-                const [handle, known] = yield* Effect.all([Handle.current, catalog.byBundle]);
+                const [handle, known] = yield* Effect.all([Server.Handle.current, catalog.byBundle]);
                 const targeted = yield* Effect.transposeOption(Option.map(handle, (state) => state.get(Target)));
                 const held = Option.flatMap(targeted, (state) => state.held);
                 const target = held.pipe(

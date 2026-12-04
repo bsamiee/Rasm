@@ -7,7 +7,7 @@ import { SecureRandom } from 'effect/crypto';
 import type { HttpClient } from 'effect/http';
 import { Rpc, RpcClientError, type RpcGroup } from 'effect/rpc';
 import { PeerTools } from '#/peer-tools';
-import { Handles } from '#/server';
+import { Server } from '#/server';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ interface Primitive<A, P> {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CLIENT_INFO = Struct.pick(manifest, ['name', 'version', 'description']);
-const PROTOCOLS = Array.filter(Handles.protocols, (adapter) => adapter.protocolVersion !== McpProtocol.v2024_11_05.protocolVersion);
+const PROTOCOLS = Array.filter(Server.protocols, (adapter) => adapter.protocolVersion !== McpProtocol.v2024_11_05.protocolVersion);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -63,7 +63,7 @@ class Upstream<P = unknown> extends Data.Class<
     ) {
         type Target = Targets[number];
         const streams: Array.NonEmptyReadonlyArray<Stream.Stream<readonly Upstream<Target>[], never, R>> = sources;
-        const [server, { notifyListChanged, events }] = yield* Effect.all([McpServer.McpServer, Handles]);
+        const [server, { notifyListChanged, events }] = yield* Effect.all([McpServer.McpServer, Server]);
         const reconcilers = yield* Effect.all([
             register<McpSchema.Tool, Target>(route, {
                 items: Struct.get('tools'),
@@ -81,7 +81,7 @@ class Upstream<P = unknown> extends Data.Class<
                 items: Struct.get('resources'),
                 key: Struct.get('uri'),
                 registered: () => Array.map(server.resources, ({ resource, annotations }) => [resource.uri, annotations] as const),
-                add: (forward, resource, annotations) => server.addResource({ resource, annotations, handle: Handles.orInternalError(forward(resource.uri, { uri: resource.uri }, (source) => source.read(resource.uri))) }),
+                add: (forward, resource, annotations) => server.addResource({ resource, annotations, handle: Server.orInternalError(forward(resource.uri, { uri: resource.uri }, (source) => source.read(resource.uri))) }),
             }),
             register<McpSchema.ResourceTemplate, Target>(route, {
                 items: Struct.get('templates'),
@@ -93,7 +93,7 @@ class Upstream<P = unknown> extends Data.Class<
                         template,
                         annotations,
                         routerPath,
-                        completions: Record.fromIterableWith(names, (name) => [name, (value, context) => Handles.orInternalError(forward(template.uriTemplate, { uri: template.uriTemplate }, (source) => source.complete({ ref: { type: 'ref/resource', uri: template.uriTemplate }, argument: { name, value }, context })))]),
+                        completions: Record.fromIterableWith(names, (name) => [name, (value, context) => Server.orInternalError(forward(template.uriTemplate, { uri: template.uriTemplate }, (source) => source.complete({ ref: { type: 'ref/resource', uri: template.uriTemplate }, argument: { name, value }, context })))]),
                         handle: (uri) => forward(template.uriTemplate, { uri }, (source) => source.read(uri)),
                     });
                 },
@@ -106,7 +106,7 @@ class Upstream<P = unknown> extends Data.Class<
                     server.addPrompt({
                         prompt,
                         annotations,
-                        completions: Record.fromIterableWith(prompt.arguments ?? [], ({ name }) => [name, (value, context) => Handles.orInternalError(forward(prompt.name, { name: prompt.name }, (source) => source.complete({ ref: { type: 'ref/prompt', name: prompt.name }, argument: { name, value }, context })))]),
+                        completions: Record.fromIterableWith(prompt.arguments ?? [], ({ name }) => [name, (value, context) => Server.orInternalError(forward(prompt.name, { name: prompt.name }, (source) => source.complete({ ref: { type: 'ref/prompt', name: prompt.name }, argument: { name, value }, context })))]),
                         handle: (given) => forward(prompt.name, given, (source) => source.get(prompt.name, given)),
                     }),
             }),
@@ -355,7 +355,7 @@ const register = Effect.fnUntraced(function* <A, P>(route: Route<P>, { items, ke
         );
         yield* Record.isEmptyRecord(shadowed) ? Effect.void : Effect.logError(`${Record.keys(shadowed).join(', ')}: unregistered, held by this server`);
         const fresh = Record.filterMap(byKey, ([[source, item]], at) =>
-            Option.contains(Option.map(Record.get(previous, at), Struct.get('item')), item) ? Result.failVoid : Result.succeed({ item, annotations: Context.merge(source.annotations, Context.make(Handles.Visibility, Effect.map(Ref.get(routes), Record.has(at)))) }),
+            Option.contains(Option.map(Record.get(previous, at), Struct.get('item')), item) ? Result.failVoid : Result.succeed({ item, annotations: Context.merge(source.annotations, Context.make(Server.Visibility, Effect.map(Ref.get(routes), Record.has(at)))) }),
         );
         yield* Effect.all([Ref.set(routes, Record.map(byKey, Array.map(Tuple.get(0)))), Ref.update(shown, (kept) => ({ ...kept, ...fresh }))]);
         yield* Effect.forEach(Record.values(fresh), ({ item, annotations }) => add(forward, item, annotations), { discard: true });
