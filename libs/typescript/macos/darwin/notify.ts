@@ -24,26 +24,33 @@ class DarwinNotification extends Context.Service<DarwinNotification>()('@rasm/da
                 }),
                 (token) => Effect.orDie(answered(method, name, native.notify_cancel, token)),
             );
-        const post = (name: string) => answered('post', name, native.notify_post, name);
+        const readState = Effect.fnUntraced(function* (method: string, name: string, token: number) {
+            const current = new BigUint64Array(1);
+            yield* answered(method, name, native.notify_get_state, token, current);
+            return current[0] ?? 0n;
+        });
+        const readCheck = Effect.fnUntraced(function* (method: string, name: string, token: number) {
+            const changed = new Int32Array(1);
+            yield* answered(method, name, native.notify_check, token, changed);
+            return changed[0] === 1;
+        });
+        const post = Effect.fnUntraced(function* (name: string) {
+            const token = yield* registered('post', name, native.notify_register_check, name);
+            yield* readCheck('post', name, token);
+            yield* answered('post', name, native.notify_post, name);
+            yield* readState('post', name, token);
+            yield* readCheck('post', name, token).pipe(Effect.flatMap((counted) => (counted ? Effect.void : refusal(call('post', native.notify_post.name, name), statuses.NOTIFY_STATUS_NOT_AUTHORIZED))));
+        }, Effect.scoped);
         const register = Effect.fnUntraced(function* (name: string) {
             const token = yield* registered('register', name, native.notify_register_check, name);
-            const state = Effect.gen(function* () {
-                const current = new BigUint64Array(1);
-                yield* answered('state', name, native.notify_get_state, token, current);
-                return current[0] ?? 0n;
-            });
             return {
-                state,
+                state: readState('state', name, token),
                 setState: (value: bigint) =>
                     answered('setState', name, native.notify_set_state, token, value).pipe(
-                        Effect.andThen(state),
+                        Effect.andThen(readState('setState', name, token)),
                         Effect.flatMap((held) => (held === value ? Effect.void : refusal(call('setState', native.notify_set_state.name, name), statuses.NOTIFY_STATUS_NOT_AUTHORIZED))),
                     ),
-                check: Effect.gen(function* () {
-                    const changed = new Int32Array(1);
-                    yield* answered('check', name, native.notify_check, token, changed);
-                    return changed[0] === 1;
-                }),
+                check: readCheck('check', name, token),
             };
         });
         const notifications = Effect.fnUntraced(function* (names: Array.NonEmptyReadonlyArray<string>) {
