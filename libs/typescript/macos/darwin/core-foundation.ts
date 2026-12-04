@@ -17,23 +17,16 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
         const { kCFStringEncodingUTF16LE, kCFNumberFloat64Type, kCFNumberSInt64Type, kCFCompareGreaterThan, kCFURLPOSIXPathStyle, kCFPropertyListImmutable, errSecSuccess } = sdk.constants;
         const { errSecItemNotFound, errSecDuplicateItem, errSecAuthFailed, errSecInteractionNotAllowed, errSecMissingEntitlement } = sdk.constants;
         const { errSecCSStaticCodeNotFound, errSecCSNoSuchCode, errSecCSUnsigned, errSecCSSignatureFailed, errSecCSReqFailed } = sdk.constants;
-        const tags = new Map<number, PlatformError.SystemErrorTag>([
-            [errSecItemNotFound, 'NotFound'],
-            [errSecCSStaticCodeNotFound, 'NotFound'],
-            [errSecCSNoSuchCode, 'NotFound'],
-            [errSecDuplicateItem, 'AlreadyExists'],
-            [errSecAuthFailed, 'PermissionDenied'],
-            [errSecInteractionNotAllowed, 'PermissionDenied'],
-            [errSecMissingEntitlement, 'PermissionDenied'],
-            [errSecCSUnsigned, 'InvalidData'],
-            [errSecCSSignatureFailed, 'InvalidData'],
-            [errSecCSReqFailed, 'InvalidData'],
-        ]);
+        const tags = new Map(
+            Record.toEntries({
+                NotFound: [errSecItemNotFound, errSecCSStaticCodeNotFound, errSecCSNoSuchCode],
+                AlreadyExists: [errSecDuplicateItem],
+                PermissionDenied: [errSecAuthFailed, errSecInteractionNotAllowed, errSecMissingEntitlement],
+                InvalidData: [errSecCSUnsigned, errSecCSSignatureFailed, errSecCSReqFailed],
+            }).flatMap(([tag, statuses]) => statuses.map((status) => [status, tag] as const)),
+        );
         const epoch = ffi.getFloat64(lib.getSymbol('kCFAbsoluteTimeIntervalSince1970'));
         const sendUnsignedLongLong = lib.toFunction(lib.getSymbol('objc_msgSend'), { arguments: ['pointer', 'pointer', 'u64'], return: 'pointer' });
-        const numberClass = native.objc_getClass('NSNumber');
-        const alloc = native.sel_registerName('alloc');
-        const initWithUnsignedLongLong = native.sel_registerName('initWithUnsignedLongLong:');
         const zero = yield* Effect.acquireRelease(
             Effect.sync(() => native.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(0n))),
             (number) => Effect.sync(() => native.CFRelease(number)),
@@ -68,7 +61,6 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
             return copied === 0n ? undefined : read(stack.adopt(copied, native.CFRelease));
         };
         const readValue = (ref: bigint): Value | undefined => (ref === 0n ? undefined : readers.get(native.CFGetTypeID(ref))?.(ref));
-        const readSymbol = (symbol: string) => readValue(ffi.getUint64(lib.getSymbol(symbol)));
         const isKey = Predicate.or(Predicate.or(Predicate.isString, Predicate.isNumber), Predicate.isBigInt);
         const readRecord = (dictionary: bigint) => {
             const count = Number(native.CFDictionaryGetCount(dictionary));
@@ -123,7 +115,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                     ),
                     Match.when(
                         Predicate.compose(Predicate.isBigInt, (integer) => BigInt.asUintN(64, integer) === integer),
-                        (integer) => sendUnsignedLongLong(native.objc_msgSend(numberClass, alloc), initWithUnsignedLongLong, integer),
+                        (integer) => sendUnsignedLongLong(native.objc_msgSend(native.objc_getClass('NSNumber'), native.sel_registerName('alloc')), native.sel_registerName('initWithUnsignedLongLong:'), integer),
                     ),
                     Match.when(Predicate.isBigInt, (integer) => {
                         throw new Cause.IllegalArgumentError(`${integer} lies outside ${-(2n ** 63n)} to ${2n ** 64n - 1n}, the integers a CFNumber holds`);
@@ -168,18 +160,14 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                 using stack = new DisposableStack();
                 const error = new BigUint64Array(1);
                 const list = native.CFPropertyListCreateWithData(null, createValue(data, stack), kCFPropertyListImmutable, null, error);
-                const [refusal = 0n] = error;
-                return list === 0n ? PlatformError.systemError({ _tag: 'InvalidData', module: CoreFoundation.key, method: 'decodePropertyList', syscall: 'CFPropertyListCreateWithData', description: refusal === 0n ? undefined : describe(refusal) }) : Effect.succeed(readValue(stack.adopt(list, native.CFRelease)));
+                return list === 0n ? PlatformError.systemError({ _tag: 'InvalidData', module: CoreFoundation.key, method: 'decodePropertyList', syscall: 'CFPropertyListCreateWithData', description: describe(error[0] ?? 0n) }) : Effect.succeed(readValue(stack.adopt(list, native.CFRelease)));
             });
-        const encodePropertyList = (value: PropertyList, format: keyof typeof sdk.enumerations.CFPropertyListFormat): Effect.Effect<Buffer, PlatformError.PlatformError> =>
+        const encodePropertyList = (value: PropertyList, format: keyof typeof sdk.enumerations.CFPropertyListFormat) =>
             Effect.suspend(() => {
                 using stack = new DisposableStack();
                 const error = new BigUint64Array(1);
                 const data = native.CFPropertyListCreateData(null, createValue(value, stack), sdk.enumerations.CFPropertyListFormat[format], 0n, error);
-                const [refusal = 0n] = error;
-                return data === 0n
-                    ? PlatformError.systemError({ _tag: 'InvalidData', module: CoreFoundation.key, method: 'encodePropertyList', syscall: 'CFPropertyListCreateData', pathOrDescriptor: format, description: refusal === 0n ? undefined : describe(refusal) })
-                    : Effect.succeed(readData(stack.adopt(data, native.CFRelease)));
+                return data === 0n ? PlatformError.systemError({ _tag: 'InvalidData', module: CoreFoundation.key, method: 'encodePropertyList', syscall: 'CFPropertyListCreateData', pathOrDescriptor: format, description: describe(error[0] ?? 0n) }) : Effect.succeed(readData(stack.adopt(data, native.CFRelease)));
             });
         const readPreference = (domain: string, key: string) => readOwned((own, stack) => own(native.CFPreferencesCopyAppValue(createValue(key, stack), createValue(domain, stack))).pipe(Option.map(readValue)));
         const writePreference = (domain: string, key: string, value: Option.Option<PropertyList>) =>
@@ -189,7 +177,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                 native.CFPreferencesSetAppValue(createValue(key, stack), Option.getOrNull(Option.map(value, (held) => createValue(held, stack))), application);
                 return native.CFPreferencesAppSynchronize(application) === 1 ? Effect.void : PlatformError.systemError({ _tag: 'Unknown', module: CoreFoundation.key, method: 'writePreference', syscall: 'CFPreferencesAppSynchronize', pathOrDescriptor: `${domain} ${key}` });
             });
-        return { readValue, readSymbol, readDictionary, createValue, securityRefused, readBundle, decodePropertyList, encodePropertyList, readPreference, writePreference };
+        return { readValue, readDictionary, createValue, securityRefused, readBundle, decodePropertyList, encodePropertyList, readPreference, writePreference };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(DarwinFfi.layer));
