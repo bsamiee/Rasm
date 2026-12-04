@@ -24,7 +24,6 @@
         <EmbeddedResource Include="$(_MetalLibrary)" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'@(MetalSource)' != ''" />
         <FileWrites Include="$(_MetalLibrary);$(IntermediateOutputPath)metal.inputs;$(_MetalVersionStamp)" Condition="'@(MetalSource)' != ''" />
         <_MetalToolchainInput Include="$(MSBuildThisFileFullPath)" Condition="'@(MetalSource)' != ''" />
-        <_MetalToolchainInput Include="/var/db/xcode_select_link" Condition="'@(MetalSource)' != '' and Exists('/var/db/xcode_select_link')" />
         <_MetalToolchainInput Include="/Applications/Xcode.app/Contents/version.plist" Condition="'@(MetalSource)' != '' and '$(_DeveloperDir)' == '' and Exists('/Applications/Xcode.app/Contents/version.plist')" />
         <_MetalToolchainInput Include="$(_DeveloperDir)/../version.plist" Condition="'@(MetalSource)' != '' and '$(_DeveloperDir)' != '' and Exists('$(_DeveloperDir)/../version.plist')" />
         <NxRuntimeInput Include="$(_MetalVersion)" Condition="'@(MetalSource)' != ''" />
