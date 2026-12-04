@@ -38,8 +38,8 @@ public static partial class RhinoProcess {
     private static readonly string Major = AppContext.GetData("RhinoVersion") is string version ? version.Split('.')[0] : throw new InvalidOperationException("RhinoVersion");
     private static readonly nint Source = Sourced();
 
-    private static FileStream? hostLock;
-    private static object? coreInstance;
+    private static readonly StrongBox<FileStream?> HostLock = new();
+    private static readonly StrongBox<object?> CoreInstance = new();
 
     private static Task Main(string[] args) {
         string owner = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -119,7 +119,7 @@ public static partial class RhinoProcess {
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Headless() => coreInstance = new RhinoCore();
+    private static void Headless() => CoreInstance.Value = new RhinoCore();
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static unsafe void Launched(nint core) {
@@ -164,7 +164,7 @@ public static partial class RhinoProcess {
         NSRunningApplication[] interactive = NSRunningApplication.GetRunningApplications($"com.mcneel.rhinoceros.{Major}");
         if (interactive.Length > 0)
             throw new InvalidOperationException($"Interactive Rhino {Major} is already running (PID {string.Join(", ", interactive.Select(static app => app.ProcessIdentifier))}); close it before running Rhino tests so Cloud Zoo licensing does not prompt");
-        hostLock = await AcquireLockAsync(Path.Combine(Path.GetTempPath(), "rhino-test-host.lock"), TestContext.Current.CancellationToken).ConfigureAwait(false);
+        HostLock.Value = await AcquireLockAsync(Path.Combine(Path.GetTempPath(), "rhino-test-host.lock"), TestContext.Current.CancellationToken).ConfigureAwait(false);
         CFRunLoopSourceSignal(Source);
         CFRunLoopWakeUp(CFRunLoopGetMain());
     }
