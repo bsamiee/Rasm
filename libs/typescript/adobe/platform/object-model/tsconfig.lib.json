@@ -7,9 +7,6 @@
     "references": [
         {
             "path": "../../../data/search"
-        },
-        {
-            "path": "./tsconfig.extendscript.json"
         }
     ]
 }

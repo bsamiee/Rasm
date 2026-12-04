@@ -1,5 +1,5 @@
 import 'core-js/modules/web.url.can-parse.js';
-import { type Containment, reference } from '@rasm/object-model/containment.es5';
+import type { Containment } from '@rasm/object-model/containment';
 import { encode } from '@rasm/object-model/encoding.es5';
 import { Callable, HostError, HostObject } from '@rasm/object-model/host-object';
 import { Specifier } from '@rasm/object-model/specifier';
@@ -120,15 +120,18 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
         };
     });
     static readonly execute = Effect.fnUntraced(function* <E = never, R = never>(held: Containment, code: string, step: (call: Effect.Effect<unknown, HostError>) => Effect.Effect<unknown, HostError | E, R> = Function.identity) {
-        const services = yield* Effect.context<never>();
-        const resolveSpecifier = flow(
-            Schema.decodeEffect(Specifier.FromString),
-            Effect.flatMap((specifier) => Specifier.locate(held, specifier)),
-            Effect.runSyncWith(services),
+        const { ran, settled } = yield* UxpHost.evaluate(
+            {
+                resolve: flow(
+                    Schema.decodeEffect(Specifier.FromString),
+                    Effect.flatMap((specifier) => held.resolve(specifier)),
+                    Effect.runSync,
+                ),
+            },
+            code,
         );
-        const { ran, settled } = yield* UxpHost.evaluate({ resolve: resolveSpecifier }, code);
         const result = yield* settled(yield* step(ran));
-        return yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(result), (each) => Schema.decodeUnknownEffect(Schema.Json)(encode(each, { reference: (object) => reference(held, object) }))));
+        return yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(result), (each) => Schema.decodeUnknownEffect(Schema.Json)(encode(each, { reference: (object) => Option.getOrUndefined(Option.flatMap(held.reference(object), Schema.encodeOption(Specifier.Reference))) }))));
     }, Effect.scoped);
     static readonly renderFile = Effect.fnUntraced(function* <E, R>(write: (file: File) => Effect.Effect<void, E, R>) {
         const { uxp: host, fs: files } = yield* UxpHost;

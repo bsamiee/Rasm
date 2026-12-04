@@ -16,7 +16,7 @@ const Artboard = Schema.Struct({ artboardRect: Rect });
 
 const render = Effect.fnUntraced(function* ({ target }: Render, written: File) {
     const { containment, ImageCaptureOptions } = yield* Illustrator;
-    const [found, first] = yield* Effect.all([Specifier.locate(containment, target), Specifier.locate(containment, { steps: Array.take(target.steps, 1) })]);
+    const [found, first] = yield* Effect.all([containment.resolve(target), containment.resolve(Specifier.make({ steps: Array.take(target.steps, 1) }))]);
     const bounds = Option.orElse(Option.map(Schema.decodeUnknownOption(Artboard)(found), Struct.get('artboardRect')), () => Option.map(Schema.decodeUnknownOption(Bounded)(found), Struct.get('visibleBounds')));
     const unmatched = () => Unmatched.of({ subject: 'document, artboard, or page item', query: Option.some(target.path) });
     const [document, clipBounds] = yield* Effect.all([Effect.fromOption(Schema.decodeUnknownOption(Illustrator.Document)(first), unmatched), Effect.fromOption(bounds, unmatched)]);

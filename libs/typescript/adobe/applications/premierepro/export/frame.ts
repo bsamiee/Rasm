@@ -1,5 +1,4 @@
 import { HostError } from '@rasm/object-model/host-object';
-import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
 import type { Render } from '@rasm/uxp/requests';
 import type { File } from 'adobe:uxp';
@@ -10,7 +9,7 @@ import { Premiere, snapshot } from '#/scripting/application';
 
 const render = Effect.fnUntraced(function* ({ target }: Render, written: Pick<File, 'name' | 'nativePath'>) {
     const [{ Exporter }, { containment, sequences }, path] = yield* Effect.all([Premiere, snapshot, Path.Path]);
-    const found = yield* Specifier.locate(containment, target);
+    const found = yield* containment.resolve(target);
     const sequence = yield* Effect.fromOption(
         Array.findFirst(sequences, (held) => held === found),
         () => Unmatched.of({ subject: 'sequence', query: Option.some(target.path) }),

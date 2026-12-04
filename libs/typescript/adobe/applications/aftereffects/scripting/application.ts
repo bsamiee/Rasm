@@ -1,4 +1,4 @@
-import { Containment } from '@rasm/object-model/containment.es5';
+import { Containment } from '@rasm/object-model/containment';
 import { Callable, HostError, HostObject } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/plugin';
 import { Array, Context, Effect, Layer, Option, Predicate, Record, Schema } from 'effect';
@@ -27,28 +27,25 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/s
         CompItem,
         ToolType,
         tools: new Map(Array.map(Record.toEntries(ToolType), ([id, toolType]) => [toolType, { id, label: id }] as const)),
-        containment: {
-            root: app,
-            kinds: {
-                project: Containment.kind({ property: ({ project }: typeof Application.Type) => project }),
-                item: Containment.kind({
-                    items: ({ items }: typeof Project.Type) => items,
-                    base: 1,
-                    key: Identified,
-                    by: { id: (project, id) => project.itemByID(id) },
-                    is: Schema.is(Identified.check(Schema.makeFilter((item) => item instanceof CompItem || item instanceof FolderItem || item instanceof FootageItem)))<object>,
-                    owner: () => app.project,
-                }),
-                layer: Containment.kind({
-                    items: ({ layers }: typeof Composition.Type) => layers,
-                    base: 1,
-                    key: Identified,
-                    by: { id: (composition, id) => Option.getOrUndefined(Option.liftPredicate(app.project.layerByID(id), (layer) => Schema.is(Placed)(layer) && layer.containingComp.id === composition.id)) },
-                    is: Schema.is(Schema.Struct({ ...Identified.fields, containingComp: Schema.instanceOf(CompItem) }))<object>,
-                    owner: ({ containingComp }) => containingComp,
-                }),
-            },
-        } satisfies Containment,
+        containment: new Containment(app, {
+            project: Containment.kind({ property: ({ project }: typeof Application.Type) => project }),
+            item: Containment.kind({
+                items: ({ items }: typeof Project.Type) => items,
+                base: 1,
+                key: Identified,
+                by: { id: (project, id) => project.itemByID(id) },
+                is: Schema.is(Identified.check(Schema.makeFilter((item) => item instanceof CompItem || item instanceof FolderItem || item instanceof FootageItem)))<object>,
+                owner: () => app.project,
+            }),
+            layer: Containment.kind({
+                items: ({ layers }: typeof Composition.Type) => layers,
+                base: 1,
+                key: Identified,
+                by: { id: (composition, id) => Option.getOrUndefined(Option.liftPredicate(app.project.layerByID(id), (layer) => Schema.is(Placed)(layer) && layer.containingComp.id === composition.id)) },
+                is: Schema.is(Schema.Struct({ ...Identified.fields, containingComp: Schema.instanceOf(CompItem) }))<object>,
+                owner: ({ containingComp }) => containingComp,
+            }),
+        }),
     })),
 }) {
     static readonly layer = Layer.effect(this, this.make);

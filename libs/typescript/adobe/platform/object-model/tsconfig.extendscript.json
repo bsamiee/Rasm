@@ -3,6 +3,5 @@
     "compilerOptions": {
         "lib": ["es5"]
     },
-    "include": ["**/*.es5.ts"],
-    "references": [{ "path": "../../../data/search" }]
+    "include": ["**/*.es5.ts"]
 }

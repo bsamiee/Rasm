@@ -3,6 +3,7 @@ import { layer as served } from '@effect/platform-node/NodeHttpServer';
 import { layerWebSocketConstructor } from '@effect/platform-node/NodeSocket';
 import { assert, it } from '@effect/vitest';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import { Containment } from '@rasm/object-model/containment';
 import { HostError } from '@rasm/object-model/host-object';
 import { Link } from '@rasm/rpc/link';
 import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';
@@ -67,7 +68,7 @@ vi.mock(import('adobe:uxp'), () => ({}));
 vi.mock(import('adobe:fs'), () => ({}));
 
 it.effect('names the body line an error was built on when the body read its stack before throwing', () =>
-    Effect.map(Effect.flip(UxpHost.execute({ root: {}, kinds: {} }, "(function body() {\n    const first = 1;\n    const error = new Error('early ' + first);\n    void error.stack;\n    throw error;\n})")), (failed) => {
+    Effect.map(Effect.flip(UxpHost.execute(new Containment({}, {}), "(function body() {\n    const first = 1;\n    const error = new Error('early ' + first);\n    void error.stack;\n    throw error;\n})")), (failed) => {
         assert.instanceOf(failed, HostError);
         assert.deepStrictEqual([failed.reason, failed.subject], [{ _tag: 'Thrown', line: Option.some(3) }, 'early 1']);
     }),
@@ -120,7 +121,7 @@ it.effect('answers alert with undefined, confirm with false, and prompt with nul
             vi.stubGlobal(name, raise);
         });
     }).pipe(
-        Effect.andThen(UxpHost.execute({ root: {}, kinds: {} }, Evaluation.expression(ANSWERED, false))),
+        Effect.andThen(UxpHost.execute(new Containment({}, {}), Evaluation.expression(ANSWERED, false))),
         Effect.map((result) => assert.deepStrictEqual(result, Option.some(5))),
     ),
 );

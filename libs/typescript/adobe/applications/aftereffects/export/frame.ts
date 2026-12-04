@@ -1,5 +1,4 @@
 import { Callable, HostError, HostObject } from '@rasm/object-model/host-object';
-import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
 import { UxpHost } from '@rasm/uxp/plugin';
 import type { Render } from '@rasm/uxp/requests';
@@ -16,7 +15,7 @@ const Deferred = HostObject({ wait: Callable });
 
 const render = Effect.fnUntraced(function* ({ target }: Render, written: File) {
     const { containment, CompItem } = yield* AfterEffects;
-    const found = yield* Specifier.locate(containment, target);
+    const found = yield* containment.resolve(target);
     const composition = yield* Effect.mapError(Schema.decodeUnknownEffect(Composition)(found), () => Unmatched.of({ subject: CompItem.name, query: Option.some(target.path) }));
     yield* UxpHost.preserve(composition, { resolutionFactor: [1, 1] });
     const deferred = yield* Effect.try({ try: (): unknown => composition.saveFrameToPng(composition.time, written.nativePath), catch: HostError.refused(`saveFrameToPng to ${written.nativePath}`) }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Deferred)));

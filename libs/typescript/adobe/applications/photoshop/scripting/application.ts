@@ -1,4 +1,4 @@
-import { Containment } from '@rasm/object-model/containment.es5';
+import { Containment } from '@rasm/object-model/containment';
 import { HostError } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/plugin';
 import { action, app, constants, core } from 'adobe:photoshop';
@@ -24,23 +24,20 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/
     make: Effect.sync(() => {
         const channel = Containment.kind({ items: (document: Document) => document.channels, key: { fields: { name: Schema.String } }, by: { name: (document, name) => document.channels.getByName(String(name)) }, owner: Containment.parent });
         return {
-            containment: {
-                root: app,
-                kinds: {
-                    document: Containment.kind({ items: (photoshop: typeof app) => photoshop.documents, key: Identified }),
-                    textFont: Containment.kind({ items: (photoshop: typeof app) => photoshop.fonts, key: { fields: { postScriptName: Schema.String } }, by: { postScriptName: (photoshop, name) => photoshop.fonts.getByName(String(name)) } }),
-                    layer: Containment.kind({ items: (owner: Document | Document['layers'][number]) => owner.layers, key: Identified, nested: true, owner: ({ document }) => document }),
-                    artboard: Containment.kind({ items: (document: Document) => document.artboards, key: Identified }),
-                    componentChannel: channel,
-                    alphaChannel: channel,
-                    colorSampler: Containment.kind({ items: (document: Document) => document.colorSamplers, owner: Containment.parent }),
-                    countItem: Containment.kind({ items: (document: Document) => document.countItems, owner: ({ parent }) => parent.parent }),
-                    guide: Containment.kind({ items: (document: Document) => document.guides, key: Identified, owner: Containment.parent }),
-                    historyState: Containment.kind({ items: (document: Document) => document.historyStates, key: Identified, owner: Containment.parent }),
-                    layerComp: Containment.kind({ items: (document: Document) => document.layerComps, key: Identified, owner: Containment.parent }),
-                    pathItem: Containment.kind({ items: (document: Document) => document.pathItems, key: Identified, owner: Containment.parent }),
-                },
-            } satisfies Containment,
+            containment: new Containment(app, {
+                document: Containment.kind({ items: (photoshop: typeof app) => photoshop.documents, key: Identified }),
+                textFont: Containment.kind({ items: (photoshop: typeof app) => photoshop.fonts, key: { fields: { postScriptName: Schema.String } }, by: { postScriptName: (photoshop, name) => photoshop.fonts.getByName(String(name)) } }),
+                layer: Containment.kind({ items: (owner: Document | Document['layers'][number]) => owner.layers, key: Identified, nested: true, owner: ({ document }) => document }),
+                artboard: Containment.kind({ items: (document: Document) => document.artboards, key: Identified }),
+                componentChannel: channel,
+                alphaChannel: channel,
+                colorSampler: Containment.kind({ items: (document: Document) => document.colorSamplers, owner: Containment.parent }),
+                countItem: Containment.kind({ items: (document: Document) => document.countItems, owner: ({ parent }) => parent.parent }),
+                guide: Containment.kind({ items: (document: Document) => document.guides, key: Identified, owner: Containment.parent }),
+                historyState: Containment.kind({ items: (document: Document) => document.historyStates, key: Identified, owner: Containment.parent }),
+                layerComp: Containment.kind({ items: (document: Document) => document.layerComps, key: Identified, owner: Containment.parent }),
+                pathItem: Containment.kind({ items: (document: Document) => document.pathItems, key: Identified, owner: Containment.parent }),
+            }),
         };
     }),
 }) {

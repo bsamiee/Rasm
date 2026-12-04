@@ -1,4 +1,3 @@
-import { reference } from '@rasm/object-model/containment.es5';
 import { Callable, HostError, HostObject } from '@rasm/object-model/host-object';
 import { Array, Effect, Exit, Option, Predicate, Schema, Stream, Struct } from 'effect';
 import { MediaEncoder } from '#/scripting/application';
@@ -15,7 +14,8 @@ const toEvent = ({ containment, RenderQueue }: MediaEncoder['Service'], name: st
     target: Option.fromUndefinedOr(jobId).pipe(
         Option.flatMap(Option.liftThrowable((id: string): unknown => RenderQueue.getJob(id))),
         Option.filter(Predicate.isObject),
-        Option.flatMapNullishOr((job) => reference(containment, job)?.specifier),
+        Option.flatMap((job) => containment.reference(job)),
+        Option.map(Struct.get('specifier')),
     ),
     detail: Option.liftPredicate(detail, (held) => Array.isReadonlyArrayNonEmpty(Struct.keys(held))),
 });

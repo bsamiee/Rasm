@@ -1,4 +1,4 @@
-import { Containment } from '@rasm/object-model/containment.es5';
+import { Containment } from '@rasm/object-model/containment';
 import { Callable, HostObject } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/plugin';
 import { Array, Context, Effect, Function, Layer, Option, Predicate, Schema, Struct } from 'effect';
@@ -29,28 +29,25 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/s
         const { RenderQueue, ProgressCategoryContainer, PresetManager } = module;
         return {
             ...module,
-            containment: {
-                root: module,
-                kinds: {
-                    renderJobGroup: Containment.kind({ items: Function.constUndefined, key: Identified, by: { id: (_, id) => RenderQueue.getJobGroup(`${id}`) }, is: Schema.is(JobGroup)<object> }),
-                    renderJob: Containment.kind({ items: Function.constUndefined, key: Batched, by: { batchItemID: (_, id) => RenderQueue.getJob(`${id}`) }, is: Schema.is(Job)<object>, owner: (job) => job.getGroup() }),
-                    progressCategory: Containment.kind({
-                        items: () =>
-                            Option.liftPredicate(ProgressCategoryContainer.getContainer(), Schema.is(Container)).pipe(
-                                Option.map((container) => container.getAllProgressCategories()),
-                                Option.filter(Schema.is(UxpHost.Collection)),
-                                Option.getOrUndefined,
-                            ),
-                        key: Identified,
-                        is: Schema.is(Category)<object>,
-                    }),
-                    progressItem: Containment.kind({ items: (category: typeof Category.Type) => Option.getOrUndefined(Option.liftPredicate(category.getProgressItems(), Schema.is(UxpHost.Collection))), is: Schema.is(Item)<object> }),
-                    preset: Containment.kind({
-                        items: () => Array.flatMap(Option.getOrElse(Option.liftPredicate(PresetManager.getFormatNameList(), Schema.is(Formats)), Array.empty), (format) => Option.getOrElse(Option.liftPredicate(PresetManager.getPresetsForFormat(format), Schema.is(Listed)), Array.empty)),
-                        is: Schema.is(Preset)<object>,
-                    }),
-                },
-            } satisfies Containment,
+            containment: new Containment(module, {
+                renderJobGroup: Containment.kind({ items: Function.constUndefined, key: Identified, by: { id: (_, id) => RenderQueue.getJobGroup(`${id}`) }, is: Schema.is(JobGroup)<object> }),
+                renderJob: Containment.kind({ items: Function.constUndefined, key: Batched, by: { batchItemID: (_, id) => RenderQueue.getJob(`${id}`) }, is: Schema.is(Job)<object>, owner: (job) => job.getGroup() }),
+                progressCategory: Containment.kind({
+                    items: () =>
+                        Option.liftPredicate(ProgressCategoryContainer.getContainer(), Schema.is(Container)).pipe(
+                            Option.map((container) => container.getAllProgressCategories()),
+                            Option.filter(Schema.is(UxpHost.Collection)),
+                            Option.getOrUndefined,
+                        ),
+                    key: Identified,
+                    is: Schema.is(Category)<object>,
+                }),
+                progressItem: Containment.kind({ items: (category: typeof Category.Type) => Option.getOrUndefined(Option.liftPredicate(category.getProgressItems(), Schema.is(UxpHost.Collection))), is: Schema.is(Item)<object> }),
+                preset: Containment.kind({
+                    items: () => Array.flatMap(Option.getOrElse(Option.liftPredicate(PresetManager.getFormatNameList(), Schema.is(Formats)), Array.empty), (format) => Option.getOrElse(Option.liftPredicate(PresetManager.getPresetsForFormat(format), Schema.is(Listed)), Array.empty)),
+                    is: Schema.is(Preset)<object>,
+                }),
+            }),
         };
     }),
 }) {

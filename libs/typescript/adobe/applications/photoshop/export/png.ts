@@ -1,5 +1,4 @@
 import { HostError } from '@rasm/object-model/host-object';
-import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
 import { UxpHost } from '@rasm/uxp/plugin';
 import type { Render } from '@rasm/uxp/requests';
@@ -26,7 +25,7 @@ const isolate = (layers: readonly Document['layers'][number][], id: number, abov
     );
 const render = Effect.fnUntraced(function* ({ target, label }: Render, file: File) {
     const { containment } = yield* Photoshop;
-    const [found, stored] = yield* Effect.all([Specifier.locate(containment, target).pipe(Effect.filterOrFail(Schema.is(Exportable), () => Unmatched.of({ subject: 'document, layer, or artboard', query: Option.some(target.path) }))), Effect.orDie(Schema.decodeUnknownEffect(Stored)(file))]);
+    const [found, stored] = yield* Effect.all([containment.resolve(target).pipe(Effect.filterOrFail(Schema.is(Exportable), () => Unmatched.of({ subject: 'document, layer, or artboard', query: Option.some(target.path) }))), Effect.orDie(Schema.decodeUnknownEffect(Stored)(file))]);
     return yield* Photoshop.modal(
         label,
         Effect.fnUntraced(function* ({ hostControl }) {

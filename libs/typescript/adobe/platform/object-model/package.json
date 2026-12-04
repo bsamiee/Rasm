@@ -18,12 +18,11 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./containment.es5": "./containment.es5.ts",
+        "./containment": "./containment.ts",
         "./declaration": "./declaration.ts",
         "./encoding.es5": "./encoding.es5.ts",
         "./host-object": "./host-object.ts",
         "./specifier": "./specifier.ts",
-        "./specifier.es5": "./specifier.es5.ts",
         "./typescript-declarations.node": "./typescript-declarations.node.ts",
         "./package.json": "./package.json"
     },
@@ -32,12 +31,11 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./containment.es5": "./dist/containment.es5.js",
+            "./containment": "./dist/containment.js",
             "./declaration": "./dist/declaration.js",
             "./encoding.es5": "./dist/encoding.es5.js",
             "./host-object": "./dist/host-object.js",
             "./specifier": "./dist/specifier.js",
-            "./specifier.es5": "./dist/specifier.es5.js",
             "./typescript-declarations.node": "./dist/typescript-declarations.node.js",
             "./package.json": "./package.json"
         },

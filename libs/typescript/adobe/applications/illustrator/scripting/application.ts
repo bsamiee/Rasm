@@ -1,4 +1,4 @@
-import { Containment } from '@rasm/object-model/containment.es5';
+import { Containment } from '@rasm/object-model/containment';
 import { Callable, HostObject } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/plugin';
 import { Context, Effect, Layer, Path, Predicate, Schema, Struct } from 'effect';
@@ -26,15 +26,12 @@ class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/scri
     make: Effect.map(Effect.all([UxpHost.require('illustrator', Module), Effect.suspend(() => Schema.decodeUnknownEffect(Globals)(globalThis))]), ([{ app }, globals]) => ({
         ...globals,
         app,
-        containment: {
-            root: app,
-            kinds: {
-                document: Containment.kind({ items: ({ documents }: typeof Application.Type) => documents, key: Filed, is: Schema.is(Document)<object> }),
-                artboard: Containment.kind({ items: ({ artboards }: typeof Document.Type) => artboards }),
-                layer: Containment.kind({ items: ({ layers }: typeof Document.Type) => layers }),
-                pageItem: Containment.kind({ items: ({ pageItems }: typeof Document.Type) => pageItems, key: Identified, by: { uuid: (document, uuid) => document.getPageItemFromUuid(uuid) }, is: Schema.is(PageItem)<object>, owner: ({ parentDocument }) => parentDocument }),
-            },
-        } satisfies Containment,
+        containment: new Containment(app, {
+            document: Containment.kind({ items: ({ documents }: typeof Application.Type) => documents, key: Filed, is: Schema.is(Document)<object> }),
+            artboard: Containment.kind({ items: ({ artboards }: typeof Document.Type) => artboards }),
+            layer: Containment.kind({ items: ({ layers }: typeof Document.Type) => layers }),
+            pageItem: Containment.kind({ items: ({ pageItems }: typeof Document.Type) => pageItems, key: Identified, by: { uuid: (document, uuid) => document.getPageItemFromUuid(uuid) }, is: Schema.is(PageItem)<object>, owner: ({ parentDocument }) => parentDocument }),
+        }),
     })),
 }) {
     static readonly layer = Layer.effect(this, this.make);

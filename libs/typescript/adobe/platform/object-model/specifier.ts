@@ -1,6 +1,4 @@
-import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Effect, Option, Predicate, Schema, type SchemaAST, SchemaGetter, SchemaIssue, Struct } from 'effect';
-import { type Containment, resolve } from '#/containment.es5';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -26,10 +24,6 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
             encode: SchemaGetter.transform((specifier) => format(specifier)),
         }),
     );
-    static readonly locate = (held: Containment, specifier: Pick<Specifier, 'steps' | 'end'>): Effect.Effect<unknown, Unmatched> => {
-        const found = resolve(held, specifier);
-        return Option.match(Schema.decodeUnknownOption(Unmatched.stated)(found), { onNone: () => Effect.succeed(found), onSome: Effect.fail });
-    };
 
     get path(): string {
         return format(this);
