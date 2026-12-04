@@ -2,7 +2,7 @@
     "name": "@rasm/adobe-installation",
     "version": "0.1.0",
     "private": true,
-    "description": "Adobe installations, each installation the automation server lists joined to the Adobe registry for its product, channel, and build, with the settings folders each build writes, the tools its curated catalogs name, and the shortcut notation Adobe shortcut sets write",
+    "description": "Installed Adobe applications with their registry product, channel, and build, settings folders, curated tools, and shortcut notation",
     "license": "MIT",
     "repository": {
         "type": "git",
