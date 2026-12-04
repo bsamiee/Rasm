@@ -2,7 +2,7 @@
     "name": "@rasm/harfbuzz",
     "version": "0.1.0",
     "private": true,
-    "description": "HarfBuzz compiled to WebAssembly as the harfbuzzjs module, built from its release source with AAT morx, kerx, and trak, the legacy kern table, fallback shaping, legacy cmap subtables, vertical layout, and layout caches its HB_TINY build leaves out",
+    "description": "HarfBuzz compiled to WebAssembly as the harfbuzzjs module, with the AAT, legacy, and vertical layout its HB_TINY build leaves out",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -69,7 +69,7 @@
                     "{projectRoot}/dist"
                 ],
                 "metadata": {
-                    "description": "Builds harfbuzzjs at its v1.6.4 release commit with Emscripten through its own make target and tsdown config, config-override.h appended to the harfbuzzjs override, into a harfbuzzjs dist, then deletes the checkout"
+                    "description": "Builds harfbuzzjs with Emscripten, config-override.h appended to its own, into dist"
                 }
             },
             "clean--emscripten": {
@@ -79,7 +79,7 @@
                     ]
                 },
                 "metadata": {
-                    "description": "Removes the harfbuzzjs build codegen--emscripten writes and the checkout it builds in"
+                    "description": "Removes the harfbuzzjs build and its checkout"
                 }
             }
         }
