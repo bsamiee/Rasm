@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
-import { ApplicationEntry } from '@rasm/macos-automation/application/catalog';
+import type { ApplicationEntry } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Cli } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
@@ -62,7 +62,7 @@ const Diagnostics = {
             onDefined: Effect.fnUntraced(function* (given: string) {
                 const [row, handle, logs] = yield* Effect.all([Target.resolve(given), Handle, Logs]);
                 const [rows, target, folders] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target), logs(row)]);
-                return { application: { url: row.url, ...Option.getOrUndefined(Option.map(Array.head(ApplicationEntry.instancesOf(rows, target)(row).matched), Struct.pick(['instance']))) }, folders };
+                return { application: { url: row.url, ...Option.getOrUndefined(Option.map(Array.head(target.matching(rows)(row).matched), Struct.pick(['instance']))) }, folders };
             }),
         });
         const { reports, samples, logs, unified, unreadable } = yield* server.diagnostics({ ...query, ...read });

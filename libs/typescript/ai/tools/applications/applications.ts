@@ -44,7 +44,7 @@ const describeInstance = (row: Pick<ApplicationEntry, 'url'>, target: Option.Opt
 const list = Effect.fnUntraced(function* ({ documents = [], installed = false }: Pick<Tool.Parameters<typeof Tools.applications>, 'documents' | 'installed'>) {
     const [{ entries: offered }, server, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Handle]);
     const [entries, instances, target, listings] = yield* Effect.all([offered, SubscriptionRef.get(server.running), handle.get(Target), Effect.forEach(documents, (document) => server.installationsOpening({ document }), { concurrency: 'unbounded' })]);
-    const [bundles, runs] = [ApplicationEntry.byBundle(entries), ApplicationEntry.instancesOf(instances, target)];
+    const [bundles, runs] = [ApplicationEntry.byBundle(entries), target.matching(instances)];
     const repeated = Record.filter(Array.groupBy(entries, Struct.get('name')), (alike) => alike.length > 1);
     const name = (row: ApplicationEntry) => Format.quoted(Record.has(repeated, row.name) ? `${row.name} at ${Format.path(row.url)}` : row.name);
     const openers = Array.zip(listings, documents).flatMap(([{ installations }, document]) => installations.map(({ url }) => ({ bundle: url.href, document: Format.quoted(Format.path(document)) })));
@@ -90,7 +90,7 @@ const describe = Effect.fnUntraced(function* (given: string) {
     );
     const failures = { installation: row.unread, 'scripting dictionary': Option.toArray(Option.filter(Result.getFailure(dictionary), () => Option.contains(row.scriptable, true))), map: mapped.pipe(Result.getFailure, Option.toArray) };
     const languages = Result.getOrElse(mapped, Record.empty<string, InterfaceMap>);
-    const { matched } = ApplicationEntry.instancesOf(instances, target)(row);
+    const { matched } = target.matching(instances)(row);
     return new Report({
         rows: [
             new Row({ head: [row.name], facts: [...Record.collect(identity, (key, value) => `${key} ${value}`), ...Option.toArray(row.drivenBy).map(({ server: owner }) => `driven by ${owner}`)] }),
@@ -169,7 +169,7 @@ const open = Effect.fnUntraced(function* (application: string | undefined, { doc
 const close = Effect.fnUntraced(function* (application: string | undefined, { wait, ...given }: Pick<Tool.Parameters<typeof Tools.applications>, 'wait' | 'mode'>) {
     const [server, handle] = yield* Effect.all([AutomationClient, Handle]);
     const [instances, target, chosen] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target), Effect.transposeOption(Option.map(Option.fromUndefinedOr(application), Target.resolve))]);
-    const found = Option.map(chosen, ApplicationEntry.instancesOf(instances, target));
+    const found = Option.map(chosen, target.matching(instances));
     const quit = Option.match(found, { onNone: () => Record.values(Instance.running(instances)).filter(({ instance }) => HashSet.has(target.opened, instance)), onSome: Struct.get('matched') });
     if (Array.isReadonlyArrayEmpty(quit)) {
         const elsewhere = Option.flatMap(found, ({ foreign }) => Array.head(foreign));
@@ -181,15 +181,7 @@ const close = Effect.fnUntraced(function* (application: string | undefined, { wa
     const bound = UndefinedOr.match(wait, { onUndefined: () => Duration.infinity, onDefined: Duration.seconds });
     yield* Target.hold(quit.map(({ instance }) => Target.Hold.Quitting({ instance })));
     const outcomes = yield* Effect.forEach(quit, ({ instance }) => Effect.result(Effect.timeoutOption(server.quit({ instance, ...Struct.pick(given, ['mode']) }), bound)), { concurrency: 'unbounded' });
-    const exited = Array.zipWith(quit, outcomes, ({ instance }, outcome) => ({ instance, outcome })).flatMap(({ instance, outcome }) =>
-        outcome.pipe(
-            Result.getSuccess,
-            Option.flatten,
-            Option.exists(({ state }) => Instance.State.isAnyOf(['exited'])(state)),
-        )
-            ? [instance]
-            : [],
-    );
+    const exited = Array.zipWith(quit, outcomes, ({ instance }, outcome) => ({ instance, outcome })).flatMap(({ instance, outcome }) => (outcome.pipe(Result.getSuccess, Option.flatten, Option.exists(Predicate.not(Instance.isRunning))) ? [instance] : []));
     const listed = yield* SubscriptionRef.changes(server.running).pipe(
         Stream.filter((rows) => !exited.some((instance) => Record.has(Instance.running(rows), instance))),
         Stream.runHead,

@@ -2,9 +2,8 @@ import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Query } from '@rasm/search/query';
 import { Unmatched } from '@rasm/search/unmatched';
-import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Layer, Match, Option, Predicate, pipe, Record, Ref, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Layer, Match, Option, Predicate, pipe, Record, Ref, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef } from 'effect';
 import { Installation } from '#/application/installation';
-import { Instance } from '#/application/instance';
 import { AutomationClient } from '#/client';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -34,11 +33,6 @@ class ApplicationEntry extends Schema.Class<ApplicationEntry, { readonly brand: 
     static readonly Offer = Schema.Struct(Struct.omit(ApplicationEntry.fields, ['drivenBy']));
     static readonly names = (row: ApplicationEntry, query: string) => Array.containsWith(Query.Equivalence)([row.name, row.identifier, row.url.href], query);
     static readonly byBundle = Function.memoize((rows: readonly ApplicationEntry[]) => Record.fromIterableBy(rows, (row) => row.url.href));
-    static readonly instancesOf = (rows: readonly Instance[], holder: { readonly attaches: (instance: Instance) => boolean }) => (row: Pick<ApplicationEntry, 'url' | 'identifier'>) => {
-        const [own, elsewhere] = Array.partition(Option.getOrElse(Record.get(byIdentifier(rows), row.identifier), Array.empty), (each) => (each.url.href === row.url.href ? Result.succeed(each) : Result.fail(each)));
-        const [held, foreign] = Array.partition(elsewhere, (each) => (holder.attaches(each) ? Result.succeed(each) : Result.fail(each)));
-        return { matched: Array.isReadonlyArrayNonEmpty(own) ? own : held, foreign };
-    };
     static readonly lookup = Effect.fnUntraced(function* <E>(rows: readonly ApplicationEntry[], query: string, further: Effect.Effect<readonly ApplicationEntry[], E>) {
         const named = (held: readonly ApplicationEntry[]) => held.filter((row) => ApplicationEntry.names(row, query) || Array.containsWith(Query.Equivalence)([row.product, ...Option.toArray(row.bundleName)], query));
         const listed = named(rows);
@@ -81,7 +75,6 @@ class ApplicationCatalog extends Context.Service<ApplicationCatalog, Effect.Succ
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const byIdentifier = Function.memoize((rows: readonly Instance[]) => Array.groupBy(Record.values(Instance.running(rows)), (each) => each.identifier));
 const sameBundle = Equivalence.mapInput(Equivalence.String, (row: ApplicationEntry) => row.url.href);
 const bundleAt = (given: string) => Option.filter(Schema.decodeOption(Location)(given), ({ protocol }) => protocol === 'file:');
 const backgroundOnly = ({ activationPolicy }: Installation) => activationPolicy === 'prohibited';

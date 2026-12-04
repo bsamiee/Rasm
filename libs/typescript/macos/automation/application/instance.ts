@@ -1,4 +1,4 @@
-import { Function, Record, Schema, Struct } from 'effect';
+import { Array, Filter, Function, Option, Record, Schema, Struct } from 'effect';
 import { Element } from '#/element';
 import { ApplicationFailure } from '#/failure';
 
@@ -67,7 +67,7 @@ const ended = {
 };
 const Termination = Schema.TaggedUnion({ status: { status: Schema.Int, ...ended }, signal: { signal: Schema.Int, ...ended }, unread: { failure: ApplicationFailure.Stated, ...ended } });
 const Status = Schema.TaggedUnion({ launching: {}, responding: {}, unresponsive: { thread: Schema.Literals(['running', 'runnable', 'throttled', 'uninterruptible', 'sleeping', 'stopped', 'traced']) } });
-const facts = (status: typeof Status.Type): readonly string[] => Status.matchOrElse(status, { unresponsive: ({ thread }) => [`main thread ${thread}`] }, () => []);
+const facts = (status: typeof Status.Type): readonly string[] => Status.matchOrElse(status, { unresponsive: ({ thread }) => [`main thread ${thread}`] }, Array.empty);
 const State = Object.assign(
     Schema.TaggedUnion({
         running: {
@@ -96,18 +96,20 @@ const State = Object.assign(
     }),
     { Status: Object.assign(Status, { facts }), Termination },
 );
-class Instance extends Schema.Class<Instance, { readonly brand: unique symbol }>('Instance')({
-    instance: Schema.String.check(Schema.isPattern(/^\d+@\d+$/u)).pipe(Schema.brand('ProcessInstance')),
-    identifier: Schema.String,
-    name: Schema.optionalKey(Schema.String),
-    url: Schema.URL,
-    language: Schema.optionalKey(Schema.String),
-    launchDate: Schema.optionalKey(Schema.DateTimeUtcFromString),
-    usage: Schema.optionalKey(ApplicationFailure.read(Usage)),
-    powerAssertions: Schema.optionalKey(ApplicationFailure.read(Schema.Record(Schema.String, Schema.Array(Schema.String)))),
-    state: State,
-    listeningPorts: Schema.Int.pipe(Schema.Array, ApplicationFailure.read),
-}) {
+class Instance extends Schema.Opaque<Instance, { readonly brand: unique symbol }>()(
+    Schema.Struct({
+        instance: Schema.String.check(Schema.isPattern(/^\d+@\d+$/u)).pipe(Schema.brand('ProcessInstance')),
+        identifier: Schema.String,
+        name: Schema.optionalKey(Schema.String),
+        url: Schema.URL,
+        language: Schema.optionalKey(Schema.String),
+        launchDate: Schema.optionalKey(Schema.DateTimeUtcFromString),
+        usage: Schema.optionalKey(ApplicationFailure.read(Usage)),
+        powerAssertions: Schema.optionalKey(ApplicationFailure.read(Schema.Record(Schema.String, Schema.Array(Schema.String)))),
+        state: State,
+        listeningPorts: Schema.Int.pipe(Schema.Array, ApplicationFailure.read),
+    }),
+) {
     static readonly State = State;
     static readonly Report = Report;
     static readonly ActivationState = Schema.TaggedUnion({ background: {}, foreground: {}, restored: { back: Schema.Boolean } });
@@ -115,12 +117,27 @@ class Instance extends Schema.Class<Instance, { readonly brand: unique symbol }>
     static readonly ObservationMode = Schema.Literals(['passive', 'active']);
     static readonly Watched = Instance.pipe(Schema.refine((instance): instance is Instance & { readonly language: string } => instance.language !== undefined, { expected: 'instance with language' }));
     static readonly byInstance = Function.memoize((rows: readonly Instance[]) => Record.fromIterableBy(rows, Struct.get('instance')));
-    static readonly running = Function.memoize((rows: readonly Instance[]) => Record.filter(Instance.byInstance(rows), ({ state }) => !State.isAnyOf(['exited'])(state)));
+    static readonly isRunning = ({ state }: Pick<Instance, 'state'>) => !State.isAnyOf(['exited'])(state);
+    static readonly running = Function.memoize((rows: readonly Instance[]) => Record.filter(Instance.byInstance(rows), Instance.isRunning));
     static readonly runs =
         ({ url }: Pick<Instance, 'url'>) =>
         (instance: Instance) =>
-            instance.url.href === url.href && !State.isAnyOf(['exited'])(instance.state);
+            instance.url.href === url.href && Instance.isRunning(instance);
+    static readonly forApplication =
+        (rows: readonly Instance[], isAttached: (instance: Instance) => boolean) =>
+        ({ url, identifier }: Pick<Instance, 'url' | 'identifier'>) => {
+            const [own, elsewhere] = Array.partition(
+                Option.getOrElse(Record.get(byIdentifier(rows), identifier), Array.empty),
+                Filter.fromPredicate((each: Instance) => each.url.href === url.href),
+            );
+            const [held, foreign] = Array.partition(elsewhere, Filter.fromPredicate(isAttached));
+            return { matched: Array.isReadonlyArrayNonEmpty(own) ? own : held, foreign };
+        };
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const byIdentifier = Function.memoize((rows: readonly Instance[]) => Array.groupBy(Record.values(Instance.running(rows)), Struct.get('identifier')));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

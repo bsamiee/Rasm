@@ -56,6 +56,9 @@ class State extends Data.Class<{
                 .map((row) => [row.instance, row.url.href] as const),
         );
     }
+    matching(rows: readonly Instance[]) {
+        return Instance.forApplication(rows, (each) => this.attaches(each));
+    }
     without(gone: Iterable<Instance['instance']>) {
         const left = HashSet.fromIterable(gone);
         const ended = Option.filter(this.held, ({ instance }) => HashSet.has(left, instance));
@@ -216,7 +219,7 @@ const track = (running: AutomationClient['Service']['running'], instance: Instan
     SubscriptionRef.changes(running).pipe(
         Stream.map((rows) => Record.get(Instance.byInstance(rows), instance)),
         Stream.dropWhile(Option.isNone),
-        Stream.takeWhile((found) => !quitting || Option.exists(found, ({ state }) => !Instance.State.isAnyOf(['exited'])(state))),
+        Stream.takeWhile((found) => !quitting || Option.exists(found, Instance.isRunning)),
         Stream.filterMap(reportStanding(name)),
     );
 const set = Effect.fnUntraced(function* ({ row, instance }: { readonly row: ApplicationEntry; readonly instance: Instance['instance'] }) {
@@ -257,7 +260,7 @@ const current = Effect.gen(function* () {
             Option.orElse(Option.map(held, Struct.get('bundle')), () => named),
             (bundle) => Record.get(listed, bundle),
         );
-        const matched = Option.flatMap(last, (application) => Array.head(ApplicationEntry.instancesOf(rows, target)(application).matched));
+        const matched = Option.flatMap(last, Function.flow(target.matching(rows), Struct.get('matched'), Array.head));
         const standing = Option.match(Option.map(matched, Struct.get('state')), {
             onNone: () => 'not running',
             onSome: Instance.State.matchOrElse({ failed: ({ failure }) => failure.message }, ({ _tag }) => _tag),
