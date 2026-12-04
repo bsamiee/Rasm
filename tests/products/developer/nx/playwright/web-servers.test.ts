@@ -111,9 +111,9 @@ describe('test--playwright dependencies on webServer tasks', () => {
 
         expect(waits(graph)).toStrictEqual({ flagged: [], versioned: [], configured: [], foreign: [] });
         expect(warn.mock.calls.flat().toSorted(Order.String)).toStrictEqual([
-            expect.stringMatching(/"npx nx run app1:serve --port=4200" in apps\/flagged\/playwright\.config\.js/u),
-            expect.stringMatching(/"npx nx run app1:serve:production" in apps\/configured\/playwright\.config\.js/u),
-            expect.stringMatching(/"npx nx@latest serve app1" in apps\/versioned\/playwright\.config\.js/u),
+            expect.stringMatching(/^apps\/configured\/playwright\.config\.js: webServer command "npx nx run app1:serve:production"/u),
+            expect.stringMatching(/^apps\/flagged\/playwright\.config\.js: webServer command "npx nx run app1:serve --port=4200"/u),
+            expect.stringMatching(/^apps\/versioned\/playwright\.config\.js: webServer command "npx nx@latest serve app1"/u),
         ]);
     });
 });
