@@ -2,7 +2,7 @@ import { Report, Row } from '@rasm/agent-report';
 import { Bash } from '@rasm/claude-code/bash';
 import { Engine, Plugin } from '@rasm/claude-code/engine';
 import { host, reply, Tool } from '@rasm/claude-code/mod';
-import { ProcessTree, Writer } from '@rasm/process/tree';
+import { ProcessTree } from '@rasm/process/tree';
 import { Shell } from '@rasm/shell';
 import type { AgentReportResult, Frozen, On, SessionMessage, ToolCallInput, ToolCallResult, TurnStepInput } from 'claude-code';
 import { Array, ByteSize, Cache, type Cause, Channel, Config, Context, Data, DateTime, Duration, Effect, Equal, Exit, Fiber, FileSystem, Layer, Match, Option, Path, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
@@ -10,7 +10,7 @@ import { Array, ByteSize, Cache, type Cause, Channel, Config, Context, Data, Dat
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Fault = Effect.Error<ReturnType<typeof execute>> | Effect.Error<ReturnType<typeof launch>> | Cause.UnknownError;
-type Ending = Data.TaggedEnum<{ Exited: { readonly code: number; readonly stderr: Option.Option<string> }; Failed: { readonly reason: string }; Limit: object; Quiet: { readonly sample: Sample } }>;
+type Ending = Data.TaggedEnum<{ Exited: { readonly code: number; readonly stderr: Option.Option<string> }; Failed: { readonly reason: string }; Limit: object; Quiet: { readonly sample: Effect.Success<ReturnType<typeof sample>> } }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -50,8 +50,6 @@ class Started extends Schema.Class<Started, { readonly brand: unique symbol }>('
 }) {
     static readonly json = Schema.fromJsonString(Started);
 }
-
-class Sample extends Data.Class<{ readonly cpu: Duration.Duration; readonly write: Option.Option<Writer> }> {}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -129,9 +127,9 @@ const launch = Effect.fnUntraced(function* (run: typeof Run.Type, e: Frozen<Tool
 });
 const sample = Effect.fnUntraced(function* (pid: number) {
     const tree = yield* ProcessTree.read;
-    const own = yield* Effect.fromOption(Option.flatMap(tree.subtree(pid), ({ processes }) => Array.head(processes)));
-    const written = yield* Writer.of(new ProcessTree({ processes: [own] }));
-    return new Sample({ cpu: own.cpu, write: Array.head(written) });
+    const own = yield* Effect.fromOption(tree.get(pid));
+    const written = yield* new ProcessTree({ processes: [own] }).openWrites();
+    return { cpu: own.cpu, write: Array.head(written) };
 });
 const watchQuiet = (pid: number) =>
     Stream.fromEffectSchedule(sample(pid), Schedule.spaced(QUIET.every)).pipe(
