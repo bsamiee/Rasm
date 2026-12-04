@@ -15,4 +15,12 @@ typedef CF_ENUM(IOMessage, IOSystemPowerMessage) {
     IOSystemPowerMessageHasPoweredOn CF_SWIFT_NAME(hasPoweredOn) = (IOMessage)kIOMessageSystemHasPoweredOn,
 };
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+#define kIOUserActivityNotifyName "com.apple.system.powermanagement.useractivity"
+
+enum {
+    kIOUserIsActive = 1,
+};
+
 CF_EXTERN_C_END

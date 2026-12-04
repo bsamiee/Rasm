@@ -1,8 +1,11 @@
+import AsyncAlgorithms
+import Concurrency
 package import CoreGraphics
 import Foundation
 package import IOKit.pwr_mgt
 import Processes
 import SPI.CoreGraphics
+import SPI.IOKit
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -27,5 +30,20 @@ package struct UserActivity: ~Copyable, Sendable {
 
     package static func idleTime(since eventType: CGEventType = kCGAnyInputEventType) -> Duration {
         .seconds(CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: eventType))
+    }
+
+    package static func changes() throws(HostFailure) -> some AsyncSequence<Result<Bool, HostFailure>, Never> & Sendable {
+        let changed: AsyncStream<Void>
+        do throws(DarwinNotificationFailure) {
+            changed = try DarwinNotification(name: kIOUserActivityNotifyName).notifications()
+        } catch {
+            throw HostFailure(subject: String(describing: Self.self), reason: .notify(error))
+        }
+        return chain([()].async, changed)
+            .map { (_: Void) -> Result<Bool, HostFailure> in
+                Result { () throws(DarwinNotificationFailure) -> Bool in try DarwinNotification(name: kIOUserActivityNotifyName).state == UInt64(kIOUserIsActive) }
+                    .mapError { (error: DarwinNotificationFailure) -> HostFailure in HostFailure(subject: String(describing: Self.self), reason: .notify(error)) }
+            }
+            .removeDuplicates()
     }
 }

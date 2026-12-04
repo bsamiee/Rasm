@@ -7,16 +7,22 @@ package import IOKit.ps
 
 package struct PowerSources: Equatable, Sendable {
     package struct Source: Equatable, Identifiable, Sendable {
+        package enum Kind: Equatable, Sendable {
+            case internalBattery
+            case ups
+        }
+
         package enum State: Equatable, Sendable {
             case offLine
             case batteryPower(timeToEmpty: Duration?)
-            case charging(timeToFullCharge: Duration?)
+            case charging(timeToFullCharge: Duration?, finishing: Bool?)
             case charged
             case acPower
         }
 
         package let id: Int
         package let name: String
+        package let type: Kind
         package let state: State
         package let capacity: Double
     }
@@ -40,19 +46,26 @@ extension PowerSources.Source {
             return value
         }
         guard description[kIOPSIsPresentKey] as? Bool == true else { return nil }
+        let named: String = try field(kIOPSTypeKey)
+        let type: Kind =
+            switch named {
+                case kIOPSInternalBatteryType: .internalBattery
+                case kIOPSUPSType: .ups
+                case _: throw HostFailure(subject: kIOPSTypeKey, reason: .unparsable(named))
+            }
         let reported: String = try field(kIOPSPowerSourceStateKey)
         let state: State =
             switch (reported, description[kIOPSIsChargingKey] as? Bool, description[kIOPSIsChargedKey] as? Bool) {
                 case (kIOPSOffLineValue, _, _): .offLine
                 case (kIOPSBatteryPowerValue, false?, _): .batteryPower(timeToEmpty: Self.time(kIOPSTimeToEmptyKey, in: description))
-                case (_, true?, _): .charging(timeToFullCharge: Self.time(kIOPSTimeToFullChargeKey, in: description))
+                case (_, true?, _): .charging(timeToFullCharge: Self.time(kIOPSTimeToFullChargeKey, in: description), finishing: description[kIOPSIsFinishingChargeKey] as? Bool)
                 case (kIOPSACPowerValue, false?, true?): .charged
                 case (kIOPSACPowerValue, false?, _): .acPower
                 case _: throw HostFailure(subject: kIOPSPowerSourceStateKey, reason: .unparsable(reported))
             }
         let maximum: Int = try field(kIOPSMaxCapacityKey)
         guard maximum > 0 else { throw HostFailure(subject: kIOPSMaxCapacityKey, reason: .unparsable(String(maximum))) }
-        try self.init(id: field(kIOPSPowerSourceIDKey), name: field(kIOPSNameKey), state: state, capacity: Double(field(kIOPSCurrentCapacityKey) as Int) / Double(maximum))
+        try self.init(id: field(kIOPSPowerSourceIDKey), name: field(kIOPSNameKey), type: type, state: state, capacity: Double(field(kIOPSCurrentCapacityKey) as Int) / Double(maximum))
     }
 
     private static func time(_ key: String, in description: [String: Any]) -> Duration? {
