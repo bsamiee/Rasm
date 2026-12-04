@@ -72,6 +72,8 @@ Checks:
     - -cppcoreguidelines-pro-type-const-cast
     # Unused parameters stay unnamed, as neither `[[maybe_unused]]` nor a comment names them
     - -readability-named-parameter
+    # C interface masks are enumerations holding combinations of their flags, and ClangSharp refuses the `flag_enum` attribute exempting them
+    - -clang-analyzer-optin.core.EnumCastOutOfRange
 WarningsAsErrors: '*'
 # Clang verifies no borrow through `std::expected` or a range adaptor, and a compile command of an older compiler cannot turn the group off
 ExtraArgs: [-Wno-lifetime-safety-lifetimebound-violation]
@@ -109,6 +111,7 @@ CheckOptions:
     readability-function-size.NestingThreshold: 4
     readability-identifier-length.MinimumVariableNameLength: 2
     readability-identifier-length.MinimumParameterNameLength: 2
+    readability-identifier-length.IgnoredVariableNames: '^_$'
     readability-identifier-naming.ClassCase: CamelCase
     readability-identifier-naming.StructCase: CamelCase
     readability-identifier-naming.UnionCase: CamelCase
@@ -210,10 +213,10 @@ CustomChecks:
       Diagnostic:
           - BindName: function
             Message: 'Leading return type on a C++ function, declare `auto <name>(<parameters>) -> <type>`'
-    # A two-parameter function turning a pointer and its std::size_t count into a span reads a C span, a function lifting its first pointer into an optional or expected borrow (a reference, `reference_wrapper`, or span) decodes a host's nullable result, a `noexcept` unary void call operator is a deleter taking the pointer it frees, a caller of a lambda states its parameters, and a function type inside a parameter takes the parameters of the function it binds
+    # A two-parameter function turning a pointer and its std::size_t count into a span reads a C span, a function lifting its first pointer into an optional or expected borrow (a reference, `reference_wrapper`, or span) decodes a host's nullable result, a `noexcept` unary void call operator is a deleter taking the pointer it frees, a caller of a lambda states its parameters, a function type inside a parameter takes the parameters of the function it binds, and a Core Foundation object (a pointer to a record ARC bridges) is a reference its nullability qualifies
     - Name: nullable-pointer
       Query: |-
-          let pointer qualType(hasCanonicalType(pointerType()), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
+          let pointer qualType(hasCanonicalType(pointerType(unless(pointee(hasDeclaration(recordDecl(anyOf(hasAttr("attr::ObjCBridge"), hasAttr("attr::ObjCBridgeMutable")))))))), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
           let c anyOf(hasAncestor(linkageSpecDecl()), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
           let signature functionDecl(unless(isExternC()), unless(isExpansionInSystemHeader()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), returns(voidType()), isNoThrow())), unless(c))
           let view anyOf(returns(hasDeclaration(namedDecl(hasName("::std::span")))), returns(templateSpecializationType(hasTemplateArgument(0, refersToType(hasDeclaration(namedDecl(hasName("::std::span"))))))))
@@ -367,14 +370,14 @@ CustomChecks:
       Diagnostic:
           - BindName: binding
             Message: 'Symbol bound by name at run time, name it in code'
-    # Units define what an interface header declares, so a declaration counts in a file with a header extension, and nullability a `clang assume_nonnull` region infers wraps its pointer in an attributed type location as a written qualifier does
+    # Units define what an interface header declares, so a declaration counts in a file with a header extension, and nullability a `clang assume_nonnull` region infers wraps its pointer in an attributed type location as a written qualifier does, and Swift's Clang importer maps `bool`, character, and `long` types of a declaration under `swift_name` exactly
     - Name: c-export
       Query: |-
           let c anyOf(hasAncestor(linkageSpecDecl()), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
           let header isExpansionInFileMatching("[.]h(h|pp|xx)?$")
           let declared anyOf(hasParent(parmVarDecl()), hasParent(fieldDecl()), hasParent(functionTypeLoc()))
           match functionDecl(isExternC(), unless(isImplicit()), unless(isNoThrow()), unless(hasAttr("attr::NoThrow")), header, unless(isExpansionInSystemHeader())).bind("entry")
-          match typeLoc(loc(qualType(anyOf(qualType(booleanType()), qualType(builtinType(), anyOf(isAnyCharacter(), asString("long"), asString("const long"), asString("unsigned long"), asString("const unsigned long")))))), unless(isExpansionInSystemHeader()), header, c).bind("type")
+          match typeLoc(loc(qualType(anyOf(qualType(booleanType()), qualType(builtinType(), anyOf(isAnyCharacter(), asString("long"), asString("const long"), asString("unsigned long"), asString("const unsigned long")))))), unless(isExpansionInSystemHeader()), unless(hasAncestor(decl(hasAttr("attr::SwiftName")))), header, c).bind("type")
           match typeLoc(anyOf(pointerTypeLoc(declared), qualifiedTypeLoc(hasUnqualifiedLoc(pointerTypeLoc()), declared)), unless(isExpansionInSystemHeader()), header, c).bind("pointer")
       Diagnostic:
           - BindName: entry
@@ -383,7 +386,7 @@ CustomChecks:
             Message: '`bool`, character, or `long` type in a C declaration, write a fixed-width integer type'
           - BindName: pointer
             Message: 'Pointer without nullability in a C declaration, declare it in a `clang assume_nonnull` region and qualify each level of a multi-level pointer'
-    # Clang attaches a loop pragma to its loop as a statement attribute, and `musttail` marks a `return` of a call
+    # Clang attaches a loop pragma to its loop as a statement attribute, `musttail` marks a `return` of a call, and Swift imports a block parameter under `noescape` as a non-escaping closure
     - Name: attribute-ban
       Query: |-
           let known stmt(anyOf(expr(), compoundStmt(), declStmt(), nullStmt(), returnStmt(), ifStmt(), forStmt(), cxxForRangeStmt(), whileStmt(), doStmt(), switchStmt(), switchCase(), breakStmt(), continueStmt(), gotoStmt(), labelStmt(), cxxTryStmt(), cxxCatchStmt(), asmStmt(), coroutineBodyStmt(), coreturnStmt(), objcTryStmt(), objcCatchStmt(), objcFinallyStmt(), objcThrowStmt(), autoreleasePoolStmt(), ompExecutableDirective()))
@@ -401,7 +404,7 @@ CustomChecks:
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::Visibility"), hasAttr("attr::TypeVisibility"))).bind("visibility")
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::NoThreadSafetyAnalysis"), hasAttr("attr::NoDestroy"), hasAttr("attr::NoSanitize"), hasAttr("attr::DisableSanitizerInstrumentation"), hasAttr("attr::Suppress"), hasAttr("attr::UnsafeBufferUsage"))).bind("suppression")
           match decl(unless(isImplicit()), hasAttr("attr::Uninitialized")).bind("uninitialized")
-          match decl(unless(isImplicit()), hasAttr("attr::NoEscape")).bind("noescape")
+          match decl(unless(isImplicit()), hasAttr("attr::NoEscape"), unless(parmVarDecl(hasType(hasCanonicalType(blockPointerType()))))).bind("noescape")
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::AcquiredBefore"), hasAttr("attr::AcquiredAfter"))).bind("order")
           match decl(unless(isImplicit()), hasAttr("attr::NoUniqueAddress")).bind("address")
           match decl(unless(isImplicit()), hasAttr("attr::CarriesDependency")).bind("dependency")
