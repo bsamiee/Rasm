@@ -21,6 +21,7 @@
     "exports": {
         "./error": "./error.ts",
         "./destination": "./destination.ts",
+        "./signing/scheme": "./signing/scheme.ts",
         "./scheme": "./scheme.ts",
         "./webhook": "./webhook.ts",
         "./tailscale": "./tailscale.ts",
@@ -33,6 +34,7 @@
         "exports": {
             "./error": "./dist/error.js",
             "./destination": "./dist/destination.js",
+            "./signing/scheme": "./dist/signing/scheme.js",
             "./scheme": "./dist/scheme.js",
             "./webhook": "./dist/webhook.js",
             "./tailscale": "./dist/tailscale.js",
