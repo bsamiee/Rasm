@@ -1,8 +1,10 @@
+import { Buffer } from 'node:buffer';
+import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { Ssh } from '@rasm/ssh/client';
 import { Forward } from '@rasm/ssh/forward';
-import { ControlPath, Host } from '@rasm/ssh/host';
+import { Host } from '@rasm/ssh/host';
 import { Array, Cause, Effect, FileSystem, Option, Path, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
@@ -10,6 +12,7 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
 const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl';
 const limit = { arbitrary: { concurrency: 8 } };
+const sunPath: Partial<Record.ReadonlyRecord<NodeJS.Platform, number>> = { darwin: 104, linux: 108 };
 const stated = { name: 'somehost', host: '192.0.2.7', port: 2222, user: 'remuser', identity: { _tag: 'Agent', socket: '/run/agent.sock' }, trust: { _tag: 'HostKeys', keys: [key] }, route: { _tag: 'Direct', preferred: [] }, persist: 90_000 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -33,7 +36,7 @@ const written = Effect.fnUntraced(function* (fields: Readonly<Record<string, unk
     const folder = yield* fs.makeTempDirectoryScoped();
     const [ssh, host] = yield* Effect.all([Ssh.make(folder), Schema.decodeEffect(Host)({ ...stated, ...fields })]);
     yield* ssh.place(host);
-    return { folder, host, config: path.join(folder, host.name, 'config') };
+    return { folder, host, config: host.configPath(path, folder) };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -42,7 +45,7 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
     methods.effect(
         'writes a config the OpenSSH client resolves to the dial, user, key, certificate, shared connection, and timings of its host',
         Effect.fnUntraced(function* () {
-            const { folder, host, config } = yield* written({ identity: { _tag: 'Key', file: '/keys/id', certificate: '/keys/id-cert.pub' }, timeout: 7000, alive: { interval: 4000, count: 5 } });
+            const { folder, host, config } = yield* written({ identity: { _tag: 'Key', file: '/keys/id', certificate: '/keys/id-cert.pub' }, timeout: 7000, keepalive: { interval: 4000, count: 5 } });
             const [shared, own] = yield* Effect.all([resolved(['-F', config, host.name]), resolved(['-F', config, '-S', 'none', host.name])]);
             assert.deepStrictEqual(Struct.pick(shared, ['hostname', 'port', 'user', 'hostkeyalias', 'identityfile', 'certificatefile', 'controlmaster', 'controlpath', 'controlpersist', 'connecttimeout', 'serveraliveinterval', 'serveralivecountmax', 'stricthostkeychecking', 'batchmode']), {
                 hostname: ['192.0.2.7'],
@@ -142,12 +145,13 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const folder = path.join(yield* fs.makeTempDirectoryScoped(), 'in', inside);
             const [ssh, host] = yield* Effect.all([Ssh.make(folder), Schema.decodeEffect(Host)({ ...stated, user, identity: { _tag: 'Key', file, certificate } })]);
-            const control = path.join(folder, 'somehost', 'control');
+            const control = host.controlPath(path, folder);
             const placed = yield* Effect.option(ssh.place(host));
-            const read = yield* Effect.transposeOption(Option.map(placed, () => resolved(['-F', path.join(folder, 'somehost', 'config'), 'somehost'])));
+            const read = yield* Effect.transposeOption(Option.map(placed, () => resolved(['-F', host.configPath(path, folder), 'somehost'])));
+            const sunPathLimit = sunPath[process.platform] ?? 0;
             assert.deepStrictEqual(
                 Option.map(read, Struct.pick(['user', 'identityfile', 'certificatefile', 'controlpath', 'userknownhostsfile'])),
-                Option.liftPredicate({ user: [user], identityfile: [file], certificatefile: [certificate], controlpath: [control], userknownhostsfile: [path.join(folder, 'somehost', 'known_hosts')] }, () => Schema.is(ControlPath)(control)),
+                Option.liftPredicate({ user: [user], identityfile: [file], certificatefile: [certificate], controlpath: [control], userknownhostsfile: [path.join(folder, 'somehost', 'known_hosts')] }, () => Buffer.byteLength(control) + 17 < sunPathLimit),
             );
         }),
         limit,
@@ -158,7 +162,7 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
         { seconds: Schema.Int.check(Schema.isBetween({ minimum: -2, maximum: 9 })), offset: Schema.Union([Schema.Literal(0), Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999 }))]) },
         ({ seconds, offset }) => {
             const millis = seconds * 1000 + offset;
-            const fields = { persist: { persist: millis }, timeout: { timeout: millis }, interval: { alive: { interval: millis, count: 1 } }, within: { route: { _tag: 'Direct', preferred: [{ host: '192.0.2.8', within: millis }] } } } as const;
+            const fields = { persist: { persist: millis }, timeout: { timeout: millis }, interval: { keepalive: { interval: millis, count: 1 } }, timeoutPreferred: { route: { _tag: 'Direct', preferred: [{ host: '192.0.2.8', timeout: millis }] } } } as const;
             const accepted = millis > 0 && millis % 1000 === 0;
             assert.deepStrictEqual(
                 Record.map(fields, (field) => Result.isSuccess(Schema.decodeResult(Host)({ ...stated, ...field }))),

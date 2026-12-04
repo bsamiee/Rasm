@@ -36,7 +36,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
             const [{ ssh }, answering, refusing, quiet] = yield* Effect.all([sshd.client, sshd.port, sshd.port, silent]);
             yield* sshd.listening(answering.inside);
             const dials = { answering: answering.dial, refusing: refusing.dial, silent: quiet };
-            const host = yield* sshd.hosted('dialed', { route: { _tag: 'Direct', preferred: Array.map(preferred, (kind) => ({ ...dials[kind], within: 1000 })) } });
+            const host = yield* sshd.hosted('dialed', { route: { _tag: 'Direct', preferred: Array.map(preferred, (kind) => ({ ...dials[kind], timeout: 1000 })) } });
             assert.strictEqual(yield* ssh.run(host, listener, { env }), `${{ preferred: answering.inside, stated: served }[taken]}\n`);
         }),
     );
@@ -52,8 +52,8 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
                 route: {
                     _tag: 'Direct',
                     preferred: [
-                        { host: dial.host, within: 1000 },
-                        { ...sshd.served.dial, within: 1000 },
+                        { host: dial.host, timeout: 1000 },
+                        { ...sshd.served.dial, timeout: 1000 },
                     ],
                 },
             });
@@ -66,7 +66,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const [{ ssh, terminated }, { inside, dial }, answering] = yield* Effect.all([sshd.client, sshd.port, ending]);
-            const host = yield* sshd.hosted('chosen', { route: { _tag: 'Direct', preferred: [{ ...dial, within: 1000 }] } });
+            const host = yield* sshd.hosted('chosen', { route: { _tag: 'Direct', preferred: [{ ...dial, timeout: 1000 }] } });
             yield* Scope.provide(sshd.listening(inside), answering);
             const first = yield* ssh.run(host, listener);
             yield* Scope.close(answering, Exit.void);

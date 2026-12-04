@@ -82,8 +82,8 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
             const ssh = yield* Ssh.make(folder);
             const terminated = (name: string) => Mux.terminate(path.join(folder, name, 'control'), name);
             yield* Effect.addFinalizer(() => Effect.ignore(Effect.flatMap(fs.readDirectory(folder), Effect.forEach(terminated, { concurrency: 'unbounded' }))));
-            const alive = (host: Host) => Mux.alive(host.control(path, folder), host.name);
-            const stopped = (host: Host) => Mux.stop(host.control(path, folder), host.name);
+            const alive = (host: Host) => Mux.alive(host.controlPath(path, folder), host.name);
+            const stopped = (host: Host) => Mux.stop(host.controlPath(path, folder), host.name);
             return { ssh, folder, alive, terminated, stopped };
         });
         return { files, trusted, signer, name: container.getHostname(), served: mapped(served), port, listening, scratch, hosted, client };

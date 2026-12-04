@@ -49,8 +49,8 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('commands'
             const [{ ssh }, { dial }, folder] = yield* Effect.all([sshd.client, sshd.port, fs.makeTempDirectoryScoped()]);
             const [host, wanted] = yield* Effect.all([sshd.hosted('silent', dial), Schema.decodeEffect(Forward)({ _tag: 'Local', bind: path.join(folder, 'bound'), connect: '127.0.0.1:22' })]);
             yield* fs.writeFileString(path.join(folder, 'data'), 'data');
-            const calls = { run: ssh.run(host, ['true']), sent: ssh.run(host, ['true'], { env: { SENT: 'sent' } }), copy: ssh.copy(host, 'upload', path.join(folder, 'data'), '/tmp/data'), forward: ssh.forward(host, wanted) };
-            assert.strictEqual(yield* reasoned(calls[call]), 'Unreachable');
+            const calls = { run: reasoned(ssh.run(host, ['true'])), sent: reasoned(ssh.run(host, ['true'], { env: { SENT: 'sent' } })), copy: reasoned(ssh.copy(host, 'upload', path.join(folder, 'data'), '/tmp/data')), forward: reasoned(ssh.forward(host, wanted)) };
+            assert.strictEqual(yield* calls[call], 'Unreachable');
         }),
     );
 

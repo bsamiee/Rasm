@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
-import { Array, Duration, Effect, flow, Function, Option, type Path, Predicate, Record, Result, Schema } from 'effect';
+import { Array, Cause, Duration, Effect, flow, Function, Option, type Path, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Base64 } from 'effect/encoding';
 import { Host as Address } from 'effect/net';
 import { CommandLine } from 'effect/process';
@@ -9,68 +9,109 @@ import { SSHConfig } from 'ssh-config';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const sunPath: Partial<Record.ReadonlyRecord<NodeJS.Platform, number>> = { darwin: 104, linux: 108 };
-const suffix = 17;
 const decoder = new TextDecoder();
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Line = Schema.NonEmptyString.check(Schema.isPattern(/^(?![#=~])[^\0\n\r"'\\%$\p{Cs}]+$/u));
-const ControlPath = Schema.String.check(Schema.makeFilter((socket) => Option.exists(Option.fromUndefinedOr(sunPath[process.platform]), (size) => Buffer.byteLength(socket) + suffix < size)));
-const Unquoted = Schema.String.check(Schema.makeFilter((text) => Result.getOrUndefined(CommandLine.quote(text)) === text));
+const ConfigToken = Schema.NonEmptyString.check(Schema.isPattern(/^(?![#=~])[^\0\n\r"'\\%$\p{Cs}]+$/u));
 const PublicKey = Schema.String.check(
     Schema.isPattern(/^[\w.@-]+ [\d+/A-Za-z]+={0,2}$/u),
-    Schema.makeFilter((line) => {
-        const words = line.split(' ');
-        return Predicate.isTupleOf(words, 2) && Result.match(Base64.decode(words[1]), { onFailure: Function.constFalse, onSuccess: (bytes) => bytes.length > 4 && decoder.decode(bytes.subarray(4, 4 + new DataView(bytes.buffer, bytes.byteOffset, bytes.length).getUint32(0))) === words[0] });
-    }),
+    Schema.makeFilter(
+        (line) => {
+            const words = line.split(' ');
+            return (
+                Predicate.isTupleOf(words, 2) &&
+                Result.match(Base64.decode(words[1]), {
+                    onFailure: Function.constFalse,
+                    onSuccess: (bytes) => {
+                        if (bytes.length < 4) {
+                            return false;
+                        }
+                        const size = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0);
+                        return 4 + size < bytes.length && decoder.decode(bytes.subarray(4, 4 + size)) === words[0];
+                    },
+                })
+            );
+        },
+        { expected: 'OpenSSH public key' },
+    ),
 );
-const Seconds = Schema.DurationFromMillis.check(Schema.makeFilter(flow(Duration.toSeconds, Number.isInteger)), Schema.makeIsGreaterThan({ order: Duration.Order })(Duration.zero));
-const dial = {
+const Seconds = Schema.DurationFromMillis.check(Schema.makeFilter(flow(Duration.toSeconds, Number.isInteger), { expected: 'whole seconds' }), Schema.makeIsGreaterThan({ order: Duration.Order })(Duration.zero));
+const address = {
     host: Schema.Union([Schema.IpAddressFromString, Schema.DomainNameFromString]),
     port: Schema.OptionFromOptionalKey(Schema.Port.check(Schema.isGreaterThan(0))),
 };
 const endpoint = {
     name: Schema.DomainNameFromString,
-    user: Line,
+    user: ConfigToken,
     identity: Schema.TaggedUnion({
-        Key: { file: Line, certificate: Schema.OptionFromOptionalKey(Line) },
-        Agent: { socket: Line, key: Schema.OptionFromOptionalKey(PublicKey), forwarded: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) },
+        Key: { file: ConfigToken, certificate: Schema.OptionFromOptionalKey(ConfigToken) },
+        Agent: { socket: ConfigToken, key: Schema.OptionFromOptionalKey(PublicKey), forwarded: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) },
         None: {},
     }),
     trust: Schema.TaggedUnion({ HostKeys: { keys: Schema.NonEmptyArray(PublicKey) }, Authority: { keys: Schema.NonEmptyArray(PublicKey) } }),
-    ...dial,
+    ...address,
 };
 class Host extends Schema.Class<Host, { readonly brand: unique symbol }>('Host')({
     ...endpoint,
     route: Schema.TaggedUnion({
-        Direct: { preferred: Schema.Array(Schema.Struct({ ...dial, within: Seconds })) },
+        Direct: { preferred: Schema.Array(Schema.Struct({ ...address, timeout: Seconds })) },
         Jump: { hops: Schema.NonEmptyArray(Schema.Struct(endpoint)) },
     }),
     persist: Seconds,
-    alive: Schema.OptionFromOptionalKey(Schema.Struct({ interval: Seconds, count: Schema.Int.check(Schema.isGreaterThan(0)) })),
+    keepalive: Schema.OptionFromOptionalKey(Schema.Struct({ interval: Seconds, count: Schema.Int.check(Schema.isGreaterThan(0)) })),
     timeout: Schema.OptionFromOptionalKey(Seconds),
     shell: Schema.Literals(['posix', 'powershell']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('posix'))),
 }) {
     // --- [FILES]
 
-    config(path: Path.Path, folder: string) {
+    configPath(path: Path.Path, folder: string) {
         return path.join(folder, this.name, 'config');
     }
 
-    control(path: Path.Path, folder: string) {
+    controlPath(path: Path.Path, folder: string) {
         return path.join(folder, this.name, 'control');
     }
 
-    files(path: Path.Path, folder: string) {
-        const [config, control, known] = [this.config(path, folder), this.control(path, folder), path.join(folder, this.name, 'known_hosts')];
-        const hops = Host.fields.route.match(this.route, { Direct: () => [], Jump: ({ hops: jumped }) => jumped });
-        const endpoints = Array.map(Array.prepend(hops, this), (stated) => ({ stated, agent: path.join(folder, stated.name, 'agent.pub') }));
-        const blocks = Array.map(endpoints, ({ stated, agent }) => ({ Host: stated.name, ...section(stated, agent) }));
-        const routed = Array.match(hops, { onEmpty: () => Result.succeed({}), onNonEmpty: (jumped) => Result.map(Schema.decodeResult(Unquoted)(config), () => ({ ProxyJump: jumped.map(({ name }) => name).join(',') })) });
-        const marked = Host.fields.trust.match({ HostKeys: () => [], Authority: () => ['@cert-authority'] });
-        return Result.map(Result.all({ control: Schema.decodeResult(ControlPath)(control), routed }), ({ routed: jump }) => ({
-            [known]: endpoints.flatMap(({ stated: { name, trust } }) => trust.keys.map((key) => `${[...marked(trust), name, key].join(' ')}\n`)).join(''),
-            [config]: [
+    configFiles(path: Path.Path, folder: string) {
+        const config = this.configPath(path, folder);
+        const control = this.controlPath(path, folder);
+        const limit = sunPath[process.platform];
+        const hops = Host.fields.route.match(this.route, { Direct: () => [], Jump: ({ hops: routeHops }) => routeHops });
+        return Result.gen(this, function* () {
+            if (limit === undefined) {
+                return yield* Result.fail(new Cause.IllegalArgumentError(`platform: ${process.platform} unsupported, expected ${Struct.keys(sunPath).join(', ')}`));
+            }
+            const bytes = Buffer.byteLength(control);
+            const maxBytes = limit - 18;
+            if (bytes > maxBytes) {
+                return yield* Result.fail(new Cause.IllegalArgumentError(`control path: ${bytes} bytes exceeds ${maxBytes}-byte limit`));
+            }
+            if (Array.isReadonlyArrayNonEmpty(hops) && Result.getOrUndefined(CommandLine.quote(config)) !== config) {
+                return yield* Result.fail(new Cause.IllegalArgumentError(`config path: ${config} requires quoting for ProxyJump`));
+            }
+            const known = path.join(folder, this.name, 'known_hosts');
+            const endpoints = Array.map(Array.prepend(hops, this), (entry) => ({ entry, agent: path.join(folder, entry.name, 'agent.pub') }));
+            const blocks = Array.map(endpoints, ({ entry: { name, user, identity, host, port }, agent }) => ({
+                Host: name,
+                HostName: Address.formatHost(host),
+                User: user,
+                HostKeyAlias: name,
+                ...Record.getSomes({ Port: Option.map(port, String) }),
+                ...Host.fields.identity.match(identity, {
+                    Key: ({ file, certificate }) => ({ IdentityFile: file, ...Record.getSomes({ CertificateFile: certificate }), IdentitiesOnly: 'yes', IdentityAgent: 'none' }),
+                    Agent: ({ socket, key, forwarded }) => ({ IdentityFile: Option.isSome(key) ? agent : 'none', IdentityAgent: socket, ...Record.getSomes({ IdentitiesOnly: Option.as(key, 'yes'), ForwardAgent: forwarded ? Option.some(socket) : Option.none() }) }),
+                    None: () => ({ IdentityFile: 'none', IdentityAgent: 'none' }),
+                }),
+            }));
+            const jump = Array.isReadonlyArrayNonEmpty(hops) ? { ProxyJump: hops.map(({ name }) => name).join(',') } : {};
+            const knownHosts = endpoints
+                .map(({ entry: { name, trust } }) => {
+                    const prefix = Host.fields.trust.match(trust, { HostKeys: () => name, Authority: () => `@cert-authority ${name}` });
+                    return `${prefix} ${trust.keys.join(`\n${prefix} `)}\n`;
+                })
+                .join('');
+            const configText = [
                 { ...Array.headNonEmpty(blocks), ...jump, ControlMaster: 'auto', ControlPath: [control], ControlPersist: `${Duration.toSeconds(this.persist)}` },
                 ...Array.tailNonEmpty(blocks),
                 {
@@ -84,55 +125,40 @@ class Host extends Schema.Class<Host, { readonly brand: unique symbol }>('Host')
                     StreamLocalBindUnlink: 'yes',
                     ...Record.getSomes({
                         ConnectTimeout: Option.map(this.timeout, (timeout) => `${Duration.toSeconds(timeout)}`),
-                        ServerAliveInterval: Option.map(this.alive, ({ interval }) => `${Duration.toSeconds(interval)}`),
-                        ServerAliveCountMax: Option.map(this.alive, ({ count }) => `${count}`),
+                        ServerAliveInterval: Option.map(this.keepalive, ({ interval }) => `${Duration.toSeconds(interval)}`),
+                        ServerAliveCountMax: Option.map(this.keepalive, ({ count }) => `${count}`),
                     }),
                 },
             ]
-                .reduce((written, block) => written.append(block), new SSHConfig())
-                .toString(),
-            ...Record.fromEntries(endpoints.flatMap(({ stated: { identity }, agent }) => Host.fields.identity.matchOrElse(identity, { Agent: ({ key }) => Option.toArray(Option.map(key, (held) => [agent, `${held}\n`] as const)) }, () => []))),
-        }));
+                .reduce((document, block) => document.append(block), new SSHConfig())
+                .toString();
+            const agentKeys = Record.map(Record.getSomes(Record.fromIterableWith(endpoints, ({ entry: { identity }, agent }) => [agent, Host.fields.identity.matchOrElse(identity, { Agent: ({ key }) => key }, Option.none)])), (key) => `${key}\n`);
+            return { [known]: knownHosts, [config]: configText, ...agentKeys };
+        });
     }
 
     // --- [COMMANDS]
 
-    get dials() {
-        const preferred = Host.fields.route.match(this.route, { Direct: ({ preferred: stated }) => stated, Jump: () => [] });
+    masterCommands(path: Path.Path, folder: string) {
+        const config = this.configPath(path, folder);
+        const preferred = Host.fields.route.match(this.route, { Direct: ({ preferred: candidates }) => candidates, Jump: () => [] });
         return Array.append(
-            preferred.map(({ host, port, within }) => Record.toEntries({ HostName: Address.formatHost(host), ...Record.getSomes({ Port: Option.map(port, String) }), ConnectTimeout: `${Duration.toSeconds(within)}` }).flatMap(([option, value]) => ['-o', `${option}=${value}`])),
-            [],
+            preferred.map(({ host, port, timeout }) => Array.make('ssh', '-F', config, '-o', `HostName=${Address.formatHost(host)}`, ...Option.match(port, { onNone: () => [], onSome: (value) => ['-o', `Port=${value}`] }), '-o', `ConnectTimeout=${Duration.toSeconds(timeout)}`, '--', this.name, 'exit')),
+            Array.make('ssh', '-F', config, '--', this.name, 'exit'),
         );
     }
 
-    command(path: Path.Path, folder: string, options: readonly string[], remote: readonly string[]) {
-        const line = Array.isReadonlyArrayNonEmpty(remote) ? Result.map(CommandLine.join(remote, { format: this.shell }), Array.of) : Result.succeed<readonly string[]>([]);
-        return Result.map(line, (words) => Array.make('ssh', '-F', this.config(path, folder), ...options, '--', this.name, ...words));
+    command(path: Path.Path, folder: string, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, sendEnv: readonly string[] = []) {
+        const flags = Array.isReadonlyArrayNonEmpty(sendEnv) ? ['-S', 'none', ...sendEnv.flatMap((name) => ['-o', `SendEnv=${name}`])] : [];
+        return Result.map(CommandLine.join(words, { format: this.shell }), (line) => Array.make('ssh', '-F', this.configPath(path, folder), ...flags, '--', this.name, line));
     }
 
-    copy(path: Path.Path, folder: string, source: string, target: string) {
-        return Array.make('scp', '-F', this.config(path, folder), '-r', '--', source, target);
-    }
-
-    remote(file: string) {
-        return `${this.name}:${file}`;
+    copyCommand(path: Path.Path, folder: string, direction: 'upload' | 'download', source: string, target: string) {
+        const [from, to] = direction === 'upload' ? [path.resolve(source), `${this.name}:${target}`] : [`${this.name}:${source}`, path.resolve(target)];
+        return Array.make('scp', '-F', this.configPath(path, folder), '-r', '--', from, to);
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const section = ({ name, user, identity, host, port }: Pick<Host, 'name' | 'user' | 'identity' | 'host' | 'port'>, agent: string) => ({
-    HostName: Address.formatHost(host),
-    User: user,
-    HostKeyAlias: name,
-    ...Record.getSomes({ Port: Option.map(port, String) }),
-    ...Host.fields.identity.match(identity, {
-        Key: ({ file, certificate }) => ({ IdentityFile: file, ...Record.getSomes({ CertificateFile: certificate }), IdentitiesOnly: 'yes', IdentityAgent: 'none' }),
-        Agent: ({ socket, key, forwarded }) => ({ IdentityFile: Option.match(key, { onNone: () => 'none', onSome: () => agent }), IdentityAgent: socket, ...Record.getSomes({ IdentitiesOnly: Option.as(key, 'yes'), ForwardAgent: Option.liftPredicate(socket, () => forwarded) }) }),
-        None: () => ({ IdentityFile: 'none', IdentityAgent: 'none' }),
-    }),
-});
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ControlPath, Host, Line };
+export { Host };

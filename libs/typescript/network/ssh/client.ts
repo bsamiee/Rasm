@@ -1,30 +1,29 @@
 import { make as listen } from '@effect/platform-node/NodeSocketServer';
 import { ExitError, run, spawn } from '@rasm/process';
-import { Array, Cache, Context, Duration, Effect, Exit, FileSystem, Layer, Match, Option, Path, Predicate, Record, Result, Schema, Stream, String } from 'effect';
+import { Array, Cache, Context, Duration, Effect, Exit, FileSystem, Layer, Match, Option, Path, Predicate, Record, Schema, Stream, String } from 'effect';
 import { Host as Address, NetAddress } from 'effect/net';
 import { type ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { Socket } from 'effect/socket';
 import { Channel } from '#/channel';
 import { SshError } from '#/error';
 import { Forward } from '#/forward';
-import { type Host, Line } from '#/host';
+import { Host } from '#/host';
 import { Mux } from '#/mux';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const transfer = { upload: (local: string, remote: string) => [local, remote] as const, download: (local: string, remote: string) => [remote, local] as const };
 const withheld = { SHELL: undefined };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
     make: Effect.fnUntraced(function* (folder: string) {
-        const [spawner, fs, path, root] = yield* Effect.all([ChildProcessSpawner.ChildProcessSpawner, FileSystem.FileSystem, Path.Path, Schema.decodeEffect(Line)(folder)]);
+        const [spawner, fs, path, root] = yield* Effect.all([ChildProcessSpawner.ChildProcessSpawner, FileSystem.FileSystem, Path.Path, Schema.decodeEffect(Host.fields.identity.cases.Key.fields.file)(folder)]);
         const local = Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner);
-        const control = (host: Host) => host.control(path, root);
+        const control = (host: Host) => host.controlPath(path, root);
         const placed = yield* Cache.makeWith(
             Effect.fnUntraced(function* (host: Host) {
-                const files = Record.toEntries(yield* Effect.fromResult(host.files(path, root)));
+                const files = Record.toEntries(yield* Effect.fromResult(host.configFiles(path, root)));
                 yield* Effect.forEach(Array.dedupe(files.map(([file]) => path.dirname(file))), (home) => fs.makeDirectory(home, { recursive: true, mode: 0o700 }), { discard: true });
                 yield* Effect.forEach(
                     files,
@@ -41,7 +40,7 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
         const shared = yield* Cache.makeWith(
             Effect.fnUntraced(function* (host: Host) {
                 yield* Cache.get(placed, host);
-                const starts = yield* Effect.fromResult(Result.all(host.dials.map((options) => host.command(path, root, options, ['exit']))));
+                const starts = host.masterCommands(path, root);
                 yield* Effect.firstSuccessOf(starts.map((words) => local(run(words, { within: within(host), env: withheld })))).pipe(
                     Effect.catchTags({
                         ExitError: (exit) => {
@@ -71,15 +70,13 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
                 return code === 0 ? out : yield* ExitError.of({ command: CommandLine.display(words, { format: host.shell }), code, stdout: out, stderr: err });
             }, Effect.scoped),
             spawn: Effect.fn('Ssh.spawn')(function* (host: Host, words: Array.NonEmptyReadonlyArray<string>, options?: ChildProcess.CommandOptions) {
-                const sent = Record.keys(Record.filter(options?.env ?? {}, Predicate.isNotUndefined)).flatMap((name) => ['-o', `SendEnv=${name}`]);
-                const [ready, flags] = Array.isReadonlyArrayNonEmpty(sent) ? ([opened(placed, host), ['-S', 'none', ...sent]] as const) : ([opened(shared, host), []] as const);
-                yield* ready;
-                return yield* local(spawn(yield* Effect.fromResult(host.command(path, root, flags, words)), { ...options, env: { ...options?.env, ...withheld } }));
+                const sendEnv = Record.keys(Record.filter(options?.env ?? {}, Predicate.isNotUndefined));
+                yield* Array.isReadonlyArrayNonEmpty(sendEnv) ? opened(placed, host) : opened(shared, host);
+                return yield* local(spawn(yield* Effect.fromResult(host.command(path, root, words, sendEnv)), { ...options, env: { ...options?.env, ...withheld } }));
             }),
-            copy: Effect.fn('Ssh.copy')(function* (host: Host, direction: keyof typeof transfer, from: string, to: string, deadline?: Duration.Input) {
+            copy: Effect.fn('Ssh.copy')(function* (host: Host, direction: Parameters<Host['copyCommand']>[2], source: string, target: string, deadline?: Duration.Input) {
                 yield* opened(shared, host);
-                const [source, target] = transfer[direction](path.resolve(from), host.remote(to));
-                yield* local(run(host.copy(path, root, source, target), { within: deadline, env: withheld }));
+                yield* local(run(host.copyCommand(path, root, direction, source, target), { within: deadline, env: withheld }));
             }),
             forward: Effect.fn('Ssh.forward')(function* (host: Host, wanted: Forward) {
                 yield* opened(shared, host);
