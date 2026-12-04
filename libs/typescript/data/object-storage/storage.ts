@@ -1,5 +1,5 @@
 import { AwsClient } from 'aws4fetch';
-import { ByteSize, Cause, Config, Context, Effect, Formatter, Option, Redacted, Schema } from 'effect';
+import { ByteSize, Cause, Config, Context, Effect, Option, Redacted, Schema } from 'effect';
 import { HttpServerRequest, HttpServerResponse } from 'effect/http';
 import type { ObjectStore } from 'partial-content';
 import { type ServeContext, type ServeObjectOptions, serveObject } from 'partial-content/web';
@@ -34,8 +34,7 @@ class ObjectStorageError extends Schema.TaggedError<ObjectStorageError, { readon
     cause: Schema.optionalKey(Schema.Defect()),
     message: Schema.String,
 }) {
-    static readonly of = (reason: ObjectStorageError['reason']['_tag'], subject: string) => (cause?: unknown) =>
-        ObjectStorageError.make({ reason: { _tag: reason }, subject, ...(cause === undefined ? {} : { cause }), message: [`${reason}: ${subject}`, ...(cause === undefined ? [] : [Formatter.format(cause)])].join(': ') });
+    static readonly of = (reason: ObjectStorageError['reason']['_tag'], subject: string) => (cause?: unknown) => ObjectStorageError.make({ reason: { _tag: reason }, subject, ...(cause === undefined ? {} : { cause }), message: `${reason}: ${subject}` });
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
