@@ -2,7 +2,7 @@
     "name": "@rasm/ssh",
     "version": "0.1.0",
     "private": true,
-    "description": "Commands, sockets, two-way copies, and forwards over OpenSSH hosts described in code, each host sharing one master connection across processes",
+    "description": "Commands, sockets, copies, and forwards over OpenSSH hosts, one master connection per host across processes",
     "license": "MIT",
     "repository": {
         "type": "git",
