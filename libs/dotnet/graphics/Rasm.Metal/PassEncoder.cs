@@ -73,7 +73,7 @@ public sealed class PassEncoder : IDisposable {
         MpsKernels = new MpsKernelCache(device);
         Graphs = new GraphCache(device);
         Scalers = new ScalerCache(device);
-        Context = new Lazy<Fin<CIContext>>(() => CreateContext(device));
+        Context = new Lazy<Fin<CIContext>>(() => CoreImagePasses.Context(device));
         Oidn = new OidnDevice(queue);
     }
 
@@ -86,12 +86,6 @@ public sealed class PassEncoder : IDisposable {
     internal ScalerCache Scalers { get; }
     internal Lazy<Fin<CIContext>> Context { get; }
     internal OidnDevice Oidn { get; }
-
-    private static unsafe Fin<CIContext> CreateContext(IMTLDevice device) {
-        void* handle = null;
-        RasmMetalStatus status = NativeMethods.rasm_metal_ci_context_create((void*)device.Handle, &handle);
-        return Denoiser.Adopted<CIContext>(status, (nint)handle, device.Name);
-    }
 
     // --- [FRAMES]
 

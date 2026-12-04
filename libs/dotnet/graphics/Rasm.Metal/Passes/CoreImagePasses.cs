@@ -4,6 +4,7 @@ using AppKit;
 using CoreGraphics;
 using CoreImage;
 using Foundation;
+using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -14,7 +15,7 @@ namespace Rasm.Metal.Passes;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static unsafe class CoreImagePasses {
+internal static class CoreImagePasses {
     private const int ClusterPasses = 20;
 
     private static readonly Fin<int> Clusters =
@@ -121,12 +122,20 @@ internal static unsafe class CoreImagePasses {
 
     // --- [RENDERING]
 
-    private static IO<CIImage> Textured(MPSImage image) =>
-        use(IO.lift(() => {
-            void* handle = null;
-            RasmMetalStatus status = NativeMethods.rasm_metal_ci_image_from_texture((void*)image.Texture.Handle, &handle);
-            return Denoiser.Adopted<CIImage>(status, (nint)handle, image.PixelFormat);
+    private static readonly Fin<CGColorSpace> Working =
+        Optional(CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb)).ToFin(Fault.Of(MetalReason.Missing, nameof(CGColorSpaceNames.ExtendedLinearSrgb)));
+
+    private static readonly Fin<NSDictionary<NSString, NSObject>> Tags =
+        Working.Map(static space => new CIImageInitializationOptions { ColorSpace = space }.Dictionary)
+            .Map(static tags => NSDictionary<NSString, NSObject>.FromObjectsAndKeys(tags.Values, tags.Keys, (nint)tags.Count));
+
+    internal static Fin<CIContext> Context(IMTLDevice device) =>
+        Working.Map(space => CIContext.FromMetalDevice(device, new CIContextOptions {
+            WorkingColorSpace = space, OutputColorSpace = space, WorkingFormatField = (CIFormat?)CIFormat.Rgbaf.GetConstant(), CacheIntermediates = false,
         }));
+
+    private static IO<CIImage> Textured(MPSImage image) =>
+        use(IO.lift(() => Tags.Bind(tags => Optional(CIImage.FromMetalTexture(image.Texture, tags)).ToFin(Fault.Of(MetalReason.Refused, image.PixelFormat)))));
 
     private static IO<CIImage> Output(CIFilter filter, object subject) => use(IO.lift(() => Optional(filter.OutputImage).ToFin(Fault.Of(MetalReason.Refused, subject))));
 

@@ -81,14 +81,10 @@ __attribute__((nothrow)) void rasm_metal_denoiser_destroy(RasmMetalDenoiser* den
 
 __attribute__((nothrow)) RasmMetalStatus rasm_metal_denoiser_execute(RasmMetalDenoiser* denoiser, const RasmMetalDenoiseRequest* request);
 
-__attribute__((nothrow)) RasmMetalStatus rasm_metal_ci_context_create(void* device, void* _Nullable* _Nonnull context);
+__attribute__((nothrow)) void* _Nullable rasm_metal_mps_convolution_create(void* device, uint32_t width, uint32_t height, const float* weights);
 
-__attribute__((nothrow)) RasmMetalStatus rasm_metal_ci_image_from_texture(void* texture, void* _Nullable* _Nonnull image);
+__attribute__((nothrow)) void* _Nullable rasm_metal_fx_spatial_descriptor_create(void);
 
-__attribute__((nothrow)) RasmMetalStatus rasm_metal_mps_convolution_create(void* device, uint32_t width, uint32_t height, const float* weights, size_t count, void* _Nullable* _Nonnull kernel);
-
-__attribute__((nothrow)) RasmMetalStatus rasm_metal_fx_spatial_descriptor_create(void* _Nullable* _Nonnull descriptor);
-
-__attribute__((nothrow)) RasmMetalStatus rasm_metal_fx_temporal_descriptor_create(void* _Nullable* _Nonnull descriptor);
+__attribute__((nothrow)) void* _Nullable rasm_metal_fx_temporal_descriptor_create(void);
 
 RASM_METAL_END

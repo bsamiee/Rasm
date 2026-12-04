@@ -3,6 +3,7 @@ using System.Numerics;
 using CommunityToolkit.HighPerformance;
 using Metal;
 using MetalPerformanceShaders;
+using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
@@ -128,11 +129,9 @@ internal static unsafe class Filters {
     }
 
     private static Fin<MPSImageConvolution> Weighted(IMTLDevice device, int width, int height, float[] values) {
-        void* handle = null;
-        RasmMetalStatus status;
         fixed (float* weights = values)
-            status = NativeMethods.rasm_metal_mps_convolution_create((void*)device.Handle, (uint)width, (uint)height, weights, (nuint)values.Length, &handle);
-        return Denoiser.Adopted<MPSImageConvolution>(status, (nint)handle, (width, height));
+            return PipelineCache.Refused(
+                Runtime.GetNSObject<MPSImageConvolution>((nint)NativeMethods.rasm_metal_mps_convolution_create((void*)device.Handle, (uint)width, (uint)height, weights), owns: true), error: null, (width, height));
     }
 
     // --- [BORDERS]

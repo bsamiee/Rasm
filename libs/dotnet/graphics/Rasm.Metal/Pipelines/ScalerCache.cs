@@ -4,6 +4,7 @@ using CoreGraphics;
 using Metal;
 using MetalFX;
 using MetalPerformanceShaders;
+using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -45,7 +46,7 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
     internal IO<Lifetime<LockedScaler<IMTLFXSpatialScaler>>> Spatial(SpatialKey key) =>
         use(IO.lift(() => PipelineCache.Cached(spatial, key, () =>
             from supported in Fault.Unless(MTLFXSpatialScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
-            from descriptor in SpatialDescriptor(key)
+            from descriptor in PipelineCache.Refused(Runtime.GetNSObject<MTLFXSpatialScalerDescriptor>((nint)NativeMethods.rasm_metal_fx_spatial_descriptor_create(), owns: true), error: null, key)
             from scaler in CreatedSpatial(descriptor, key)
             select scaler)));
 
@@ -53,7 +54,7 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
         use(IO.lift(() => PipelineCache.Cached(temporal, key, () =>
             from supported in Fault.Unless(MTLFXTemporalScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
             from bounded in InRange(key.Input, key.Output, MTLFXTemporalScalerDescriptor.GetSupportedInputContentMinScale(device), MTLFXTemporalScalerDescriptor.GetSupportedInputContentMaxScale(device))
-            from descriptor in TemporalDescriptor(key)
+            from descriptor in PipelineCache.Refused(Runtime.GetNSObject<MTLFXTemporalScalerDescriptor>((nint)NativeMethods.rasm_metal_fx_temporal_descriptor_create(), owns: true), error: null, key)
             from scaler in CreatedTemporal(descriptor, key)
             select scaler)));
 
@@ -64,18 +65,6 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
                 key.Base.Input, key.Base.Output, MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMinScale(device), MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMaxScale(device))
             from scaler in CreatedTemporalDenoised(key)
             select scaler)));
-
-    private static Fin<MTLFXSpatialScalerDescriptor> SpatialDescriptor(object subject) {
-        void* handle = null;
-        RasmMetalStatus status = NativeMethods.rasm_metal_fx_spatial_descriptor_create(&handle);
-        return Denoiser.Adopted<MTLFXSpatialScalerDescriptor>(status, (nint)handle, subject);
-    }
-
-    private static Fin<MTLFXTemporalScalerDescriptor> TemporalDescriptor(object subject) {
-        void* handle = null;
-        RasmMetalStatus status = NativeMethods.rasm_metal_fx_temporal_descriptor_create(&handle);
-        return Denoiser.Adopted<MTLFXTemporalScalerDescriptor>(status, (nint)handle, subject);
-    }
 
     private Fin<LockedScaler<IMTLFXSpatialScaler>> CreatedSpatial(MTLFXSpatialScalerDescriptor descriptor, SpatialKey key) {
         using (descriptor) {

@@ -1,10 +1,8 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using Foundation;
 using Metal;
 using MetalPerformanceShaders;
-using ObjCRuntime;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Passes;
@@ -72,9 +70,6 @@ internal static unsafe class Denoiser {
             RasmMetalStatus.Unsupported => Fault.Of(MetalReason.Missing, subject),
             RasmMetalStatus.Declined or RasmMetalStatus.Invalid or RasmMetalStatus.OutOfMemory => Fault.Of(MetalReason.Refused, (status, subject)),
         };
-
-    internal static Fin<T> Adopted<T>(RasmMetalStatus status, nint handle, object subject) where T : NSObject =>
-        Status(status, subject).Bind(_ => Optional(Runtime.GetNSObject<T>(handle, owns: true)).ToFin(Fault.Of(MetalReason.Refused, subject)));
 
     // --- [EXECUTION]
 
