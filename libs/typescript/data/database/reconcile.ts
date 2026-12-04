@@ -59,8 +59,12 @@ const refusals = ({ name: owner, key, references, columns, indexes }: Relation) 
     const [all, linked] = [Object.values(columns), [...key, ...references.flatMap((reference) => reference.columns)]];
     const conditions = [...indexes.flatMap(({ where }) => where), ...all.flatMap(({ projection }) => Option.toArray(Option.filter(projection, Column.Projection.$is('Where'))).flatMap(Struct.get('where')))];
     const constants = (entry: Column) => [...Option.toArray(entry.default), ...conditions.filter(({ column }) => column === entry.name).flatMap(({ values }) => Option.getOrElse(values, () => []))];
+    const refused = Map.groupBy(
+        Array.filterMap(all, ({ name, refusal }) => (Option.isSome(refusal) ? Result.succeed({ name, kind: refusal.value }) : Result.failVoid)),
+        Struct.get('kind'),
+    );
     return [
-        ...(['unbounded', 'mixed'] as const).flatMap((refusal) => unsupported(owner, refusal, all, (entry) => Option.contains(entry.refusal, refusal))),
+        ...(['unbounded', 'mixed'] as const).flatMap((refusal) => findings(owner, (refused.get(refusal) ?? []).map(Struct.get('name')), { _tag: 'Unsupported', refusal })),
         ...unsupported(owner, 'projected', all, ({ name, projection }) => Option.isSome(projection) && linked.includes(name)),
         ...unsupported(owner, 'invalid', all, (entry) => constants(entry).some((value) => Option.isNone(Schema.decodeOption(entry.schema)(value)))),
     ];

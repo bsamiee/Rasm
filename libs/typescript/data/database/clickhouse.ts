@@ -2,7 +2,7 @@ import { ClickhouseClient } from '@effect/sql-clickhouse';
 import { Array, Config, Duration, Effect, Equal, Filter, Formatter, flow, HashSet, Layer, Match, Option, Order, Record, Result, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
 import { SqlClient, SqlSchema, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
-import { Column, type Kind } from '#/column';
+import { Column } from '#/column';
 import { type Dialect, Engine } from '#/engine';
 import { catalogDdl, diff, digest, Identity, identifier, literal, replacement, Stamp, unsupported } from '#/reconcile';
 import type { Relation } from '#/relation';
@@ -13,7 +13,7 @@ type Aligned = ReturnType<typeof aligned>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const types = { text: 'String', uuid: 'UUID', json: 'String', instant: 'DateTime64(3)', integer: 'Int64', decimal: 'String', real: 'Float64', boolean: 'Bool', blob: 'String' } as const satisfies Readonly<Record<Kind, string>>;
+const types = { text: 'String', uuid: 'UUID', json: 'String', instant: 'DateTime64(3)', integer: 'Int64', decimal: 'String', real: 'Float64', boolean: 'Bool', blob: 'String' } as const satisfies Readonly<Record<Column['kind'], string>>;
 const skips: Readonly<Partial<Record<Relation['indexes'][number]['method'], string>>> = { brin: 'minmax', gin: 'bloom_filter' };
 const kinds = {
     INDEX: { source: 'data_skipping_indices', stored: true, definition: "concat(expr, ' TYPE ', type_full, ' GRANULARITY ', toString(granularity))" },

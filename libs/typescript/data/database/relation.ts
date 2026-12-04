@@ -1,11 +1,13 @@
-import { Array, Data, Duration, Effect, Equal, Function, HashMap, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Data, Duration, Effect, Equal, Function, HashMap, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { SqlClient, SqlSchema, Statement } from 'effect/sql';
-import { Column, type Fields, type Where } from '#/column';
+import { Column } from '#/column';
 import { Rows } from '#/engine';
 import type { methods, referentialActions } from '#/reconcile';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Fields = Schema.Struct.Fields & Readonly<Record<PropertyKey, Column['schema']>>;
+type Where<F extends Fields> = { readonly [K in keyof F & string]?: null | Array.NonEmptyReadonlyArray<Extract<F[K]['Encoded'], string | number>> | { readonly not: null | Array.NonEmptyReadonlyArray<Extract<F[K]['Encoded'], string | number>> } };
 type Present<F extends Fields> = string extends keyof F ? string : { readonly [K in keyof F]: null extends F[K]['Encoded'] ? never : K }[keyof F] & string;
 type Tokenizer = Data.TaggedEnum<{ Trigram: object; Words: { readonly configuration: string; readonly filters: readonly string[]; readonly tokenize: string } }>;
 interface RelationOptions<F extends Fields> {
@@ -50,7 +52,7 @@ class Relation<const Shape extends Fields = Fields, const Options extends Relati
         readonly keys: Array.NonEmptyReadonlyArray<{ readonly column: string; readonly casefold: boolean }>;
         readonly unique: boolean;
         readonly include: readonly string[];
-        readonly where: ReturnType<typeof Column.conditions>;
+        readonly where: ReturnType<typeof parseConditions>;
         readonly method: (typeof methods)[number];
         readonly parts: readonly string[];
     }[];
@@ -65,7 +67,7 @@ class Relation<const Shape extends Fields = Fields, const Options extends Relati
 }> {
     static readonly make = <const F extends Fields, const O extends RelationOptions<F> = object>(name: string, fields: F, ...[options]: 'id' extends Present<F> ? readonly [options?: O] : readonly [options: O & { readonly key: Array.NonEmptyReadonlyArray<Present<F>> }]): Relation<F, O> => {
         const [schema, declared] = [Schema.Struct(fields), { name, ...definition<F>(fields, options ?? {}, Function.identity) }];
-        return new Relation<F, O>({ schema, options: Option.fromUndefinedOr(options), ...declared, queries: queries(schema, declared) });
+        return new Relation<F, O>({ schema, options: Option.fromUndefinedOr(options), ...declared, queries: queries(schema, declared, options?.documents) });
     };
     static readonly insert = <F extends Fields, O extends RelationOptions<F>>(relation: Relation<F, O>, rows: Array.NonEmptyReadonlyArray<Written<F, O>>) => Effect.catchTag(relation.queries.insert(rows), 'NoSuchElementError', Effect.die);
     static readonly upsert = <F extends Fields, O extends RelationOptions<F>>(relation: Relation<F, O>, rows: Array.NonEmptyReadonlyArray<Written<F, O>>, ...kept: readonly Exclude<keyof F & string, keyof O['projections']>[]) => {
@@ -121,6 +123,21 @@ class Relation<const Shape extends Fields = Fields, const Options extends Relati
 
 // --- [DEFINITIONS]
 
+const parseConditions = (where: Where<Fields>, rename: (name: string) => string) =>
+    Record.collect(Record.filter(where, Predicate.isNotUndefined), (field, rule) => ({
+        column: rename(field),
+        ...Match.value(rule).pipe(
+            Match.when({ not: Match.any }, ({ not }) => ({ negated: true, values: Option.fromNullOr(not) })),
+            Match.orElse((values) => ({ negated: false, values: Option.fromNullOr(values) })),
+        ),
+    }));
+const parseProjection = (projection: NonNullable<RelationOptions<Fields>['projections']>[string], rename: (name: string) => string) =>
+    projection === undefined
+        ? undefined
+        : Match.value(projection).pipe(
+              Match.when({ where: Match.defined }, ({ where }) => Column.Projection.Where({ where: parseConditions(where, rename) })),
+              Match.orElse(({ from, path }) => Column.Projection.Path({ from: rename(from), path, jsonPath: ['$', ...path.map((part) => JSON.stringify(part))].join('.') })),
+          );
 const definition = <F extends Fields>(fields: F, options: RelationOptions<F>, rename: (name: string) => string) => {
     const key = Array.map(options.key ?? Array.make('id'), rename);
     const retired = (options.retired ?? []).map(rename);
@@ -128,13 +145,22 @@ const definition = <F extends Fields>(fields: F, options: RelationOptions<F>, re
         keys: Array.map(columns, (entry) => (typeof entry === 'string' ? { column: rename(entry), casefold: false } : { column: rename(entry.casefold), casefold: true })),
         unique,
         include: include.map(rename),
-        where: Column.conditions(where, rename),
+        where: parseConditions(where, rename),
         method,
     }));
     const linked = (options.references ?? []).map(({ columns: linking, table, onDelete = 'NO ACTION' }) => ({ columns: Array.map(linking, rename), target: rename(table.name), key: Array.map(table.key, rename), onDelete }));
     const orders = [key, ...declared.filter(({ method }) => method === 'btree').map((index) => Array.takeWhile(index.keys, ({ casefold }) => !casefold).map(({ column }) => column))];
     const covering = linked.filter((reference) => !orders.some((order) => Equal.equals(Array.take(order, reference.columns.length), reference.columns)));
-    const columns = Record.map<keyof F & string, F[keyof F & string], Column>(fields, (schema, field) => Column.make<F>(field, schema, options, retired, rename));
+    const columns = Record.map<keyof F & string, F[keyof F & string], Column>(fields, (schema, field) => {
+        const renamed = rename(field);
+        return Column.make(renamed, schema, {
+            default: options.defaults?.[field],
+            projection: parseProjection(options.projections?.[field], rename),
+            renamedFrom: UndefinedOr.map(options.renamed?.[field], rename),
+            generation: Array.countBy(retired, Equal.equals(renamed)),
+            retype: options.retype?.includes(field) === true,
+        });
+    });
     return {
         renamedFrom: Option.map(Option.fromUndefinedOr(options.renamedFrom), rename),
         key,
@@ -161,7 +187,7 @@ const definition = <F extends Fields>(fields: F, options: RelationOptions<F>, re
 
 const wire = (entry: Column) => (entry.kind === 'blob' ? Schema.encodeTo(Schema.NullOr(Schema.Uint8ArrayFromHex))(entry.schema) : entry.schema);
 const list = (entry: Column) => entry.pipe(wire, Schema.NonEmptyArray, Schema.fromJsonString);
-const queries = <F extends Fields>(schema: Schema.Struct<F>, relation: Pick<Relation, 'name' | 'columns' | 'key' | 'search'>) => {
+const queries = <F extends Fields>(schema: Schema.Struct<F>, relation: Pick<Relation, 'name' | 'columns' | 'key' | 'search'>, declaredDocuments?: RelationOptions<F>['documents']) => {
     const fragments = Rows.fragments(relation);
     const all = Object.values<Column>(relation.columns);
     const written = all.filter(({ projection }) => Option.isNone(projection));
@@ -169,7 +195,15 @@ const queries = <F extends Fields>(schema: Schema.Struct<F>, relation: Pick<Rela
     const Batch = Schema.Array(Schema.Struct(Record.fromIterableWith(written, (entry) => [entry.name, wire(entry)])));
     const Selection = Schema.Struct(Record.fromIterableWith(all, (entry) => [entry.name, Schema.optionalKey(Schema.Union([list(entry), Schema.Struct({ not: list(entry) })]))]));
     const decode = Schema.decodeUnknownEffect(schema);
-    const documents = Array.getSomes(Record.collect(relation.columns, (field, entry) => Option.map(entry.earlier, (earlier) => ({ field, newest: entry.schema, earlier }))));
+    const documents =
+        declaredDocuments === undefined
+            ? []
+            : Record.values(
+                  Record.filterMap(relation.columns, (entry, field) => {
+                      const forms = declaredDocuments[field];
+                      return forms === undefined ? Result.failVoid : Result.succeed({ field, newest: entry.schema, earlier: Schema.Union(forms) });
+                  }),
+              );
     const newest = (row: Readonly<Record<string, unknown>>) =>
         Effect.forEach(documents, ({ field, newest: form, earlier }) =>
             Schema.decodeUnknownEffect(form)(row[field]).pipe(

@@ -1,6 +1,6 @@
 import { assert, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { Column, type Fields } from '@rasm/database/column';
+import { Column } from '@rasm/database/column';
 import type { Engine } from '@rasm/database/engine';
 import { Relation } from '@rasm/database/relation';
 import { Array, DateTime, Effect, Record, Schema, Struct } from 'effect';
@@ -213,7 +213,7 @@ const applied = ({ command }: Store, { declared: tables, retired, written = {} }
 const pending = (catalog: Catalog) => Effect.map(Catalog.plan(catalog), Struct.pick(['statements', 'concurrent']));
 const generated = (shape: Array.NonEmptyReadonlyArray<Sketch>) =>
     Array.map(shape, ({ columns }, table) => {
-        const fields: Fields = { id: Schema.String, ...Record.fromEntries(columns.map(({ kind, nullable }, column) => [`c${column}`, nullable ? Schema.NullOr(kinds[kind]) : kinds[kind]])) };
+        const fields: Parameters<typeof Relation.make>[1] = { id: Schema.String, ...Record.fromEntries(columns.map(({ kind, nullable }, column) => [`c${column}`, nullable ? Schema.NullOr(kinds[kind]) : kinds[kind]])) };
         return Relation.make(`t${table}`, fields, { indexes: columns.flatMap(({ indexed }, column) => (indexed ? [{ columns: [`c${column}`] as const }] : [])) });
     });
 const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Store) => {

@@ -1,7 +1,7 @@
 import { Array, type Cause, Context, Effect, Option, type Schema, String } from 'effect';
 import { SqlClient, type SqlConnection, type SqlError, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
-import type { Column, Kind, Projection } from '#/column';
+import type { Column } from '#/column';
 import type { ReconcileError } from '#/error';
 import type { diff, Identity } from '#/reconcile';
 import type { Relation } from '#/relation';
@@ -13,13 +13,13 @@ interface Dialect {
     readonly type: (entry: Column) => string;
     readonly constant: (entry: Column, value: string | number) => string;
     readonly codePoints: (sql: SqlClient.SqlClient, subject: Statement.Fragment) => Statement.Fragment;
-    readonly cased: (sql: SqlClient.SqlClient, subject: Statement.Fragment, kind: Kind, casing: 'lower' | 'upper') => Statement.Fragment;
-    readonly domain: (sql: SqlClient.SqlClient, subject: Statement.Fragment, kind: Kind) => readonly Statement.Fragment[];
-    readonly projection: (sql: SqlClient.SqlClient, entry: Column, projected: Extract<Projection, { readonly _tag: 'Path' }>) => Statement.Fragment;
+    readonly cased: (sql: SqlClient.SqlClient, subject: Statement.Fragment, kind: Column['kind'], casing: 'lower' | 'upper') => Statement.Fragment;
+    readonly domain: (sql: SqlClient.SqlClient, subject: Statement.Fragment, kind: Column['kind']) => readonly Statement.Fragment[];
+    readonly projection: (sql: SqlClient.SqlClient, entry: Column, projected: ReturnType<typeof Column.Projection.Path>) => Statement.Fragment;
     readonly generated: (sql: SqlClient.SqlClient, expression: Statement.Fragment) => Statement.Fragment;
     readonly constraint: (sql: SqlClient.SqlClient, name: string, text: Statement.Fragment) => Statement.Fragment;
     readonly casefold: (sql: SqlClient.SqlClient, name: string) => Statement.Fragment;
-    readonly opclass?: (method: Relation['indexes'][number]['method'], kind: Kind) => Option.Option<{ readonly name: string; readonly extensions: readonly string[] }>;
+    readonly opclass?: (method: Relation['indexes'][number]['method'], kind: Column['kind']) => Option.Option<{ readonly name: string; readonly extensions: readonly string[] }>;
     readonly projected: (sql: SqlClient.SqlClient, expression: Statement.Fragment, name: string) => Statement.Fragment;
     readonly methods: readonly Relation['indexes'][number]['method'][];
     readonly covering: (sql: SqlClient.SqlClient, unique: boolean, include: readonly string[]) => { readonly keys: readonly Statement.Fragment[]; readonly clause: readonly Statement.Fragment[] };

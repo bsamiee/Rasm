@@ -5,7 +5,7 @@ import { Array, Config, Duration, Effect, Equal, Equivalence, Exit, Filter, Form
 import { SqlClient, type SqlConnection, SqlSchema, Statement } from 'effect/sql';
 import { deparseSync, loadModule, parseSync } from 'pgsql-parser';
 import type { Catalog } from '#/catalog';
-import type { Kind } from '#/column';
+import type { Column } from '#/column';
 import { type Dialect, Engine, Rows } from '#/engine';
 import { catalogDdl, constant, diff, type Identity, identifier, literal, mergeTreeRefusals, methods, Stamp, unsupported } from '#/reconcile';
 import { type Relation, Tokenizer } from '#/relation';
@@ -45,9 +45,9 @@ const kinds = {
     real: { ...stored('double precision'), domain: bounded },
     boolean: { ...stored('boolean'), constant: (_, value) => `${value === 1}` },
     blob: { ...stored('bytea'), element: (sql, text) => sql`decode(${text}, 'hex')` },
-} as const satisfies Readonly<Record<Kind, Storage>>;
+} as const satisfies Readonly<Record<Column['kind'], Storage>>;
 const ordinary = Record.map(kinds, () => Option.none<{ readonly name: string; readonly extensions: readonly string[] }>());
-const opclasses: Readonly<Record<Relation['indexes'][number]['method'], { readonly [K in Kind]?: (typeof ordinary)[K] }>> = {
+const opclasses: Readonly<Record<Relation['indexes'][number]['method'], { readonly [K in Column['kind']]?: (typeof ordinary)[K] }>> = {
     btree: ordinary,
     gin: { text: Option.some({ name: trigram.classes.gin, extensions: [trigram.extension] }), json: Option.some({ name: 'jsonb_path_ops', extensions: [] }) },
     gist: { text: Option.some({ name: trigram.classes.gist, extensions: [trigram.extension] }) },
