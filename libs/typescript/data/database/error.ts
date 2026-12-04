@@ -1,4 +1,4 @@
-import { Array, Effect, Record, Schema } from 'effect';
+import { Array, type Data, Effect, ErrorReporter, type LogLevel, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -18,26 +18,36 @@ const refusals = {
     reference: 'ClickHouse has no foreign key',
     unique: 'ClickHouse has no unique, partial, or gist index',
     fulltext: 'text search needs SQLite or PostgreSQL',
-    collection: 'ClickHouse collection column takes no Nullable, default, or JSON path generated column',
+    collection: 'ClickHouse collection column takes no Nullable, default, or JSON path expression',
     mergeTreeColumn: 'mergeTree expires takes an instant column, version an integer or instant, codecs a stored one',
-};
+    mergeTreeExpires: 'mergeTree expires needs finite positive duration',
+    duplicateTable: 'catalog declares table name more than once',
+    duplicateColumn: 'table declares column name more than once after naming transform',
+    duplicateIndex: 'table declares index identifier more than once',
+    referenceArity: 'reference column count differs from target key',
+} as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Reason = Schema.TaggedUnion({ Unsupported: { refusal: Schema.Literals(Record.keys(refusals)) }, Required: {}, Retype: {}, RetainedReference: { target: Schema.String } });
-const describe = Reason.match({
-    Unsupported: ({ refusal }) => refusals[refusal],
-    Required: () => 'required, add default for existing rows',
-    Retype: () => 'stored definition differs, declare retype',
-    RetainedReference: ({ target }) => `references dropped table ${target}`,
-});
+const Reason = Schema.TaggedUnion({ Unsupported: { refusal: Schema.Literals(Struct.keys(refusals)) }, Required: {}, Retype: {}, RetainedReference: { target: Schema.String } });
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class ReconcileError extends Schema.TaggedError<ReconcileError, { readonly brand: unique symbol }>()('ReconcileError', { findings: Schema.NonEmptyArray(Schema.Struct({ table: Schema.String, columns: Schema.NonEmptyArray(Schema.String), reason: Reason })), message: Schema.String }) {
+class ReconcileError extends Schema.TaggedError<ReconcileError, { readonly brand: unique symbol }>()('ReconcileError', {
+    findings: Schema.NonEmptyArray(Schema.Struct({ table: Schema.String, columns: Schema.NonEmptyArray(Schema.String), reason: Reason })),
+    message: Schema.String,
+}) {
+    static readonly #describe = Reason.match({
+        Unsupported: ({ refusal }) => refusals[refusal],
+        Required: () => 'required, add default for existing rows',
+        Retype: () => 'stored definition differs, declare retype',
+        RetainedReference: ({ target }) => `references dropped table ${target}`,
+    });
     static readonly finding = (table: string, columns: readonly string[], reason: ReconcileError['findings'][number]['reason']): readonly ReconcileError['findings'][number][] => Array.match(Array.dedupe(columns), { onEmpty: () => [], onNonEmpty: (named) => [{ table, columns: named, reason }] });
-    static readonly unsupported = (table: string, refusal: Extract<ReconcileError['findings'][number]['reason'], { readonly _tag: 'Unsupported' }>['refusal'], columns: readonly string[]): readonly ReconcileError['findings'][number][] => ReconcileError.finding(table, columns, { _tag: 'Unsupported', refusal });
-    static readonly raise = (findings: readonly ReconcileError['findings'][number][]) => (Array.isReadonlyArrayNonEmpty(findings) ? ReconcileError.make({ findings, message: findings.map(({ table, columns, reason }) => `${table} (${columns.join(', ')}) ${describe(reason)}`).join('\n') }) : Effect.void);
+    static readonly unsupported = (table: string, refusal: Data.TaggedEnum.Value<ReconcileError['findings'][number]['reason'], 'Unsupported'>['refusal'], columns: readonly string[]) => ReconcileError.finding(table, columns, Reason.cases.Unsupported.make({ refusal }));
+    static readonly raise = (findings: readonly ReconcileError['findings'][number][]): Effect.Effect<void, ReconcileError> =>
+        Array.isReadonlyArrayNonEmpty(findings) ? ReconcileError.make({ findings, message: findings.map(({ table, columns, reason }) => `${table} (${columns.join(', ')}) ${ReconcileError.#describe(reason)}`).join('\n') }) : Effect.void;
+    override readonly [ErrorReporter.severity]: LogLevel.Severity = 'Error';
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
