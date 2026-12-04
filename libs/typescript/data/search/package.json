@@ -1,7 +1,7 @@
 {
     "name": "@rasm/search",
     "version": "0.1.0",
-    "description": "Fuzzy ranking of candidates by every name they hold, failed name lookup naming its near matches, and the decimal digits of every Intl numbering system with their fold to ASCII",
+    "description": "Fuzzy name ranking, failed lookups naming near matches, and decimal digits of every Intl numbering system",
     "license": "MIT",
     "repository": {
         "type": "git",

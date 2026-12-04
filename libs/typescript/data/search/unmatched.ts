@@ -29,9 +29,7 @@ class Unmatched extends Schema.TaggedError<Unmatched, { readonly brand: unique s
         const message = Array.isReadonlyArrayEmpty(candidates) ? refused : [refused, ...listed].join(', ');
         return Unmatched.make({ subject, query, candidates, message });
     };
-    static readonly stated = Schema.Struct(Struct.omit(Unmatched.fields, ['message']))
-        .pipe(Schema.decodeTo(Schema.toType(Unmatched), { decode: SchemaGetter.transform(Unmatched.of), encode: SchemaGetter.passthroughSubtype() }))
-        .annotate({ description: 'Failed lookup as a host with no Effect states it, decoding to the error with its message derived' });
+    static readonly stated = Schema.Struct(Struct.omit(Unmatched.fields, ['message'])).pipe(Schema.decodeTo(Schema.toType(Unmatched), { decode: SchemaGetter.transform(Unmatched.of), encode: SchemaGetter.passthroughSubtype() }));
     override readonly [ErrorReporter.severity]: LogLevel.Severity = 'Info';
     static readonly #candidateNames = <A>(candidates: readonly A[], names: (candidate: A) => Array.NonEmptyReadonlyArray<string>): readonly string[] => Array.dedupe(Array.map(candidates, flow(names, Array.headNonEmpty)));
     static readonly matching: {

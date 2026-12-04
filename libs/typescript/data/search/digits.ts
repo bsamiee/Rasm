@@ -17,9 +17,7 @@ class Digits extends Schema.Class<Digits, { readonly brand: unique symbol }>('Di
     static readonly #replace = (text: string, written: (value: number) => string) => text.replaceAll(DECIMAL, (digit) => Option.match(Record.get(Digits.#values, digit), { onNone: () => digit, onSome: written }));
     static readonly fold = (text: string): string => Digits.#replace(text, String);
     static readonly of = (system: string): Option.Option<Digits> => Record.get(Digits.#bySystem, system);
-    static readonly System = Schema.Literals(Record.keys(Digits.#bySystem))
-        .annotate({ description: 'Decimal numbering system id' })
-        .pipe(Schema.decodeTo(Schema.instanceOf(Digits), { decode: SchemaGetter.transformOptional(Option.flatMap(Digits.of)), encode: SchemaGetter.transform((digits: Digits) => digits.system) }));
+    static readonly System = Schema.Literals(Record.keys(Digits.#bySystem)).pipe(Schema.decodeTo(Schema.instanceOf(Digits), { decode: SchemaGetter.transformOptional(Option.flatMap(Digits.of)), encode: SchemaGetter.transform((digits: Digits) => digits.system) }));
     static readonly Numeral = Schema.String.check(Schema.isPattern(/^\s*[+-]?\p{Nd}+\s*$/u)).pipe(Schema.decodeTo(Schema.NumberFromString.check(Schema.isInt()), { decode: SchemaGetter.transform(Digits.fold), encode: SchemaGetter.passthrough() }));
 
     format(text: string): string {
