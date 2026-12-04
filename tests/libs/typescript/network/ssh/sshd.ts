@@ -2,7 +2,7 @@ import { connect, type NetConnectOpts } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { fromReadable } from '@effect/platform-node/NodeStream';
-import { ExitError } from '@rasm/process';
+import { ExitError } from '@rasm/process/error';
 import { Ssh } from '@rasm/ssh/client';
 import { SshError } from '@rasm/ssh/error';
 import { Host } from '@rasm/ssh/host';

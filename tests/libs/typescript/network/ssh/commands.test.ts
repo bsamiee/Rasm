@@ -1,6 +1,6 @@
 import { hash } from 'node:crypto';
 import { assert, it } from '@effect/vitest';
-import { ExitError } from '@rasm/process';
+import { ExitError } from '@rasm/process/error';
 import { Forward } from '@rasm/ssh/forward';
 import { Effect, FileSystem, Option, Path, pipe, Schema, Struct } from 'effect';
 import { classify, Sshd } from '#/sshd';
