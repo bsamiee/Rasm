@@ -35,13 +35,12 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
         texts: (sql, body) => sql.join(' ', false)([sql`json_each(${body})`, 'e']),
         insertion: (sql, body) => sql.join(' ', false)([Sqlite.rows.texts(sql, body), 'WHERE true']),
         read: (sql, { name, textual }, scope) => (textual ? sql`CAST(${scope}${sql(name)} AS TEXT) AS ${sql(name)}` : sql`${scope}${sql(name)}`),
-        upsert: ({ sql, atomic, owner, prefix, unqualified, order, ignore, element, keys, identity, insert, aliases }, body, set) => {
+        upsert: ({ sql, atomic, owner, prefix, order, ignore, element, keys, identity, insert, aliases }, body, set) => {
             const markInserted = (flag: 0 | 1) => sql`${sql.literal(flag.toString())} AS ${aliases.inserted}`;
-            const update = sql`UPDATE ${owner} SET (${sql.csv(set.map(({ name }) => Statement.fragment([sql(name)])))}) = (${sql.csv(set.map(element))}) FROM ${Sqlite.rows.texts(sql, body)} WHERE (${keys(prefix)}) = (${order}) AND (${sql.csv(set.map(({ name }) => sql.join('', false)([prefix, Statement.fragment([sql(name)])])))}) IS DISTINCT FROM (${sql.csv(set.map(element))}) RETURNING ${identity(unqualified, markInserted(0))}`;
-            return Effect.map(atomic([insert(body, ignore, identity(unqualified, markInserted(1))), ...(Array.isReadonlyArrayNonEmpty(set) ? [update] : [])]), Array.flatten);
+            const update = sql`UPDATE ${owner} SET (${sql.csv(set.map(({ name }) => Statement.fragment([sql(name)])))}) = (${sql.csv(set.map(element))}) FROM ${Sqlite.rows.texts(sql, body)} WHERE (${keys(prefix)}) = (${order}) AND (${sql.csv(set.map(({ name }) => sql.join('', false)([prefix, Statement.fragment([sql(name)])])))}) IS DISTINCT FROM (${sql.csv(set.map(element))}) RETURNING ${identity}, ${markInserted(0)}`;
+            return Effect.map(atomic([insert(body, sql`${identity}, ${markInserted(1)}`, ignore), ...(Array.isReadonlyArrayNonEmpty(set) ? [update] : [])]), Array.flatten);
         },
-        ensure: ({ sql, atomic, owner, prefix, unqualified, order, ignore, keys, reads, insert }, body) =>
-            Effect.map(atomic([insert(body, ignore, reads(unqualified)), sql`SELECT ${reads(unqualified)} FROM ${owner} WHERE (${keys(unqualified)}) IN (SELECT ${order} FROM ${Sqlite.rows.texts(sql, body)}) ORDER BY ${keys(prefix)}`]), Array.lastNonEmpty),
+        ensure: ({ sql, atomic, owner, prefix, order, ignore, keys, reads, insert }, body) => Effect.map(atomic([insert(body, reads(), ignore), sql`SELECT ${reads()} FROM ${owner} WHERE (${keys()}) IN (SELECT ${order} FROM ${Sqlite.rows.texts(sql, body)}) ORDER BY ${keys(prefix)}`]), Array.lastNonEmpty),
         atomic: Engine.transaction,
         search: ({ sql, name: table, owner, prefix, keys, reads, aliases }, { columns: searched, tokenizer }, text, pattern, marks, count) => {
             const virtual = sql(`${table}_fts`);

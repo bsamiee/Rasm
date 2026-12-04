@@ -148,19 +148,19 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
         texts: (sql, body) => sql`jsonb_array_elements_text(${body}) WITH ORDINALITY e(value, position)`,
         insertion: (sql, body, order) => sql.join(' ', false)([sql`jsonb_array_elements(${body}) e(value)`, 'ORDER BY', order]),
         read: (sql, { name, textual }, scope) => (textual ? sql`${scope}${sql(name)}::text AS ${sql(name)}` : sql`${scope}${sql(name)}`),
-        upsert: ({ sql, owner, unqualified, ignore, keys, identity, insert, aliases }, body, set) => {
+        upsert: ({ sql, owner, ignore, keys, identity, insert, aliases }, body, set) => {
             const previous = sql('#previous');
             const parts = set.map(({ name }) => sql`${sql(name)}`);
             const assigned = sql.csv(parts.map((part) => sql`${part} = excluded.${part}`));
             const held = sql.csv(parts.map((part) => sql`${owner}.${part}`));
             const offered = sql.csv(parts.map((part) => sql`excluded.${part}`));
-            const update = sql`ON CONFLICT (${keys(unqualified)}) DO UPDATE SET ${assigned} WHERE (${held}) IS DISTINCT FROM (${offered})`;
+            const update = sql`ON CONFLICT (${keys()}) DO UPDATE SET ${assigned} WHERE (${held}) IS DISTINCT FROM (${offered})`;
             const inserted = sql`${previous} IS NULL AS ${aliases.inserted}`;
-            return insert(body, Array.isReadonlyArrayNonEmpty(parts) ? update : ignore, sql`WITH (OLD AS ${previous}) ${identity(unqualified, inserted)}`);
+            return insert(body, sql`WITH (OLD AS ${previous}) ${identity}, ${inserted}`, Array.isReadonlyArrayNonEmpty(parts) ? update : ignore);
         },
-        ensure: ({ sql, unqualified, keys, reads, insert }, body) => {
+        ensure: ({ sql, keys, reads, insert }, body) => {
             const outer = sql.literal('t.');
-            const held = insert(body, sql`ON CONFLICT (${keys(unqualified)}) DO SELECT`, sql.literal('*'));
+            const held = insert(body, sql.literal('*'), sql`ON CONFLICT (${keys()}) DO SELECT`);
             return sql`WITH held AS (${held}) SELECT DISTINCT ON (${keys(outer)}) ${reads(outer)} FROM held t ORDER BY ${keys(outer)}`;
         },
         atomic: Engine.transaction,
@@ -172,7 +172,7 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
         return Tokenizer.$match(tokenizer, { Trigram: () => joined, Words: (words) => sql`to_tsvector(${sql.literal(literal(Pg.configuration(words)))}, ${joined})` });
     };
     static readonly #search = (extension: Effect.Effect<string, Effect.Error<ReturnType<NonNullable<Engine['Service']['rows']>['search']>>, SqlClient.SqlClient>): NonNullable<Engine['Service']['rows']>['search'] =>
-        Effect.fnUntraced(function* (...[{ sql, owner, prefix, unqualified, keys, reads, aliases }, searchable, text, pattern, marks, count]: Parameters<NonNullable<Engine['Service']['rows']>['search']>) {
+        Effect.fnUntraced(function* (...[{ sql, owner, prefix, keys, reads, aliases }, searchable, text, pattern, marks, count]: Parameters<NonNullable<Engine['Service']['rows']>['search']>) {
             const body = Pg.document(sql, searchable);
             const { score, source, filter, mark } = yield* Tokenizer.$match(searchable.tokenizer, {
                 Trigram: () =>
@@ -193,7 +193,7 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
                 },
             });
             const marked = Option.match(marks, { onNone: () => sql.literal('NULL'), onSome: ({ open, close }) => sql`jsonb_build_object(${sql.csv(searchable.columns.flatMap((entry) => [literal(entry.name), mark(entry.name, open, close)]))})` });
-            return yield* sql`SELECT ${reads(unqualified)}, ${score} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${source} WHERE ${filter} ORDER BY ${aliases.rank} DESC, ${keys(prefix)} LIMIT ${count}`;
+            return yield* sql`SELECT ${reads()}, ${score} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${source} WHERE ${filter} ORDER BY ${aliases.rank} DESC, ${keys(prefix)} LIMIT ${count}`;
         });
 
     // --- [DDL]

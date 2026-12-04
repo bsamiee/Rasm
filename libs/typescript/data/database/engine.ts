@@ -1,4 +1,4 @@
-import { Array, Cause, Context, Effect, Function, Option, Predicate, Record, Result, type Schema, String, Struct } from 'effect';
+import { Array, Cause, Context, Effect, Option, Predicate, Record, Result, type Schema, String, Struct } from 'effect';
 import { SqlClient, type SqlConnection, type SqlError, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
 import type { Column } from '#/column';
@@ -14,14 +14,13 @@ interface RowParts {
     readonly name: string;
     readonly owner: Statement.Fragment;
     readonly prefix: Statement.Fragment;
-    readonly unqualified: Statement.Fragment;
     readonly order: Statement.Fragment;
     readonly ignore: Statement.Fragment;
     readonly element: (entry: Column) => Statement.Fragment;
-    readonly keys: (scope: Statement.Fragment) => Statement.Fragment;
-    readonly reads: (scope: Statement.Fragment, ...extra: readonly (string | Statement.Fragment)[]) => Statement.Fragment;
-    readonly identity: (scope: Statement.Fragment, ...extra: readonly (string | Statement.Fragment)[]) => Statement.Fragment;
-    readonly insert: (body: string, conflict: Statement.Fragment, returning: Statement.Fragment) => Statement.Statement<SqlConnection.Row>;
+    readonly keys: (scope?: Statement.Fragment) => Statement.Fragment;
+    readonly reads: (scope?: Statement.Fragment) => Statement.Fragment;
+    readonly identity: Statement.Fragment;
+    readonly insert: (body: string, returning: Statement.Fragment, conflict?: Statement.Fragment) => Statement.Statement<SqlConnection.Row>;
     readonly aliases: Readonly<Record<'inserted' | 'rank' | 'highlight', Statement.Identifier>>;
 }
 interface RowDialect {
@@ -89,7 +88,6 @@ interface Dialect {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const aliases = { inserted: Statement.identifier('#inserted'), rank: Statement.identifier('#rank'), highlight: Statement.identifier('#highlight') } as const;
-const unqualified = Statement.fragment([Statement.literal('')]);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -97,18 +95,24 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
     static readonly names = { snake: { transformQueryNames: String.camelToSnake, transformResultNames: String.snakeToCamel }, verbatim: {} } as const satisfies Readonly<Record<string, Dialect['names']>>;
     static readonly transaction: RowDialect['atomic'] = (statements) => SqlClient.SqlClient.use((sql) => sql.withTransaction(Effect.all(statements)));
     static readonly atomic = <A extends object>(statements: Array.NonEmptyReadonlyArray<Statement.Statement<A>>) => Effect.flatMap(requireRows, ({ rows }) => rows.atomic(statements));
-    static readonly fragments = Effect.fnUntraced(function* (relation: Pick<Relation, 'name' | 'columns' | 'key'>) {
+    static readonly fragments = Effect.fnUntraced(function* ({ name, columns, key }: Pick<Relation, 'name' | 'columns' | 'key'>) {
         const { sql, rows } = yield* requireRows;
-        const { all, written, identifying, owner, prefix, writtenColumns, keys, ignore } = readLayout(relation);
+        const all = Object.values(columns);
+        const written = all.filter(({ projection }) => Option.isNone(projection));
+        const byName = Record.fromIterableBy(written, Struct.get('name'));
+        const identifying = Array.getSomes(key.map((part) => Record.get(byName, part)));
+        const unqualified = sql.literal('');
+        const owner = sql`${sql(name)}`;
+        const prefix = sql`${owner}${sql.literal('.')}`;
         const element = (entry: Column) => rows.element(sql, entry, rows.member(sql, entry.name));
+        const keys = (scope: Statement.Fragment = unqualified) => sql.csv(key.map((part) => sql`${scope}${sql(part)}`));
+        const reads = (scope: Statement.Fragment = unqualified) => sql.csv(all.map((entry) => rows.read(sql, entry, scope)));
+        const identity = sql.csv(identifying.map((entry) => rows.read(sql, entry, unqualified)));
         const order = sql.csv(identifying.map(element));
-        const readColumns =
-            (listed: readonly Column[]) =>
-            (scope: Statement.Fragment, ...extra: readonly (string | Statement.Fragment)[]) =>
-                sql.csv([...listed.map((entry) => rows.read(sql, entry, scope)), ...extra]);
-        const reads = readColumns(all);
-        const insert = (body: string, conflict: Statement.Fragment, returning: Statement.Fragment) => sql`INSERT INTO ${owner} (${writtenColumns}) SELECT ${sql.csv(written.map(element))} FROM ${rows.insertion(sql, body, order)} ${conflict} RETURNING ${returning}`;
-        const parts: RowParts = { sql, atomic: rows.atomic, name: relation.name, owner, prefix, unqualified, order, ignore, element, keys, reads, identity: readColumns(identifying), insert, aliases };
+        const ignore = sql`ON CONFLICT (${keys()}) DO NOTHING`;
+        const insert = (body: string, returning: Statement.Fragment, conflict: Statement.Fragment = unqualified) =>
+            sql`INSERT INTO ${owner} (${sql.csv(written.map((entry) => Statement.fragment([sql(entry.name)])))}) SELECT ${sql.csv(written.map(element))} FROM ${rows.insertion(sql, body, order)} ${conflict} RETURNING ${returning}`;
+        const parts: RowParts = { sql, atomic: rows.atomic, name, owner, prefix, order, ignore, element, keys, reads, identity, insert, aliases };
         const matchColumn = (entry: Column, rule: string | { readonly not: string }) => {
             const positive = Predicate.isString(rule);
             const column = sql`${sql(entry.name)}`;
@@ -120,7 +124,6 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
             sql,
             owner,
             prefix,
-            unqualified,
             keys,
             reads,
             insert,
@@ -134,7 +137,7 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
             upsert: (body: string, set: readonly Column[]) =>
                 Effect.map(
                     rows.upsert(parts, body, set),
-                    Array.map(({ [aliases.inserted.value]: inserted, ...key }) => ({ key, inserted })),
+                    Array.map(({ [aliases.inserted.value]: inserted, ...values }) => ({ key: values, inserted })),
                 ),
             ensure: (body: string) => rows.ensure(parts, body),
             search: (searchable: Option.Option.Value<Relation['search']>, text: string, pattern: string, marks: Option.Option<{ readonly open: string; readonly close: string }>, count: number) =>
@@ -151,18 +154,6 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
 const requireRows = Effect.gen(function* () {
     const [sql, { rows }] = yield* Effect.all([SqlClient.SqlClient, Engine]);
     return rows === undefined ? yield* Effect.die(new Cause.IllegalArgumentError(`${sql.driver} has no row operations`)) : { sql, rows };
-});
-const readLayout = Function.memoize(({ name, columns, key }: Pick<Relation, 'name' | 'columns' | 'key'>) => {
-    const all = Object.values(columns);
-    const written = all.filter(({ projection }) => Option.isNone(projection));
-    const byName = Record.fromIterableBy(written, Struct.get('name'));
-    const identifying = Array.getSomes(key.map((part) => Record.get(byName, part)));
-    const owner = Statement.fragment([Statement.identifier(name)]);
-    const prefix = Statement.fragment([Statement.identifier(name), Statement.literal('.')]);
-    const writtenColumns = Statement.csv(written.map((entry) => Statement.fragment([Statement.identifier(entry.name)])));
-    const keys = (scope: Statement.Fragment) => Statement.csv(key.map((part) => Statement.fragment([...scope.segments, Statement.identifier(part)])));
-    const ignore = Statement.fragment([Statement.literal('ON CONFLICT ('), ...keys(unqualified).segments, Statement.literal(') DO NOTHING')]);
-    return { all, written, identifying, owner, prefix, writtenColumns, keys, ignore };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

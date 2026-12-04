@@ -241,12 +241,12 @@ const queries = <F extends Fields>(schema: Schema.Struct<F>, relation: Pick<Rela
         Request: Schema.Struct({ where: Selection, order: Schema.Array(Schema.Union([Schema.String, Schema.Struct({ descending: Schema.String })])), limit: Schema.Option(Schema.Natural), per: Schema.Option(Schema.String) }),
         Result: Row,
         execute: ({ where, order, limit, per }) =>
-            Effect.flatMap(fragments, ({ sql, owner, prefix, unqualified, reads, keys, where: matching }) => {
+            Effect.flatMap(fragments, ({ sql, owner, prefix, reads, keys, where: matching }) => {
                 const sorted = order.map((entry) => (typeof entry === 'string' ? { field: entry, direction: [] } : { field: entry.descending, direction: ['DESC'] }));
                 const columns = Array.filterMap(sorted, ({ field, direction }) => Result.map(Result.fromOption(Record.get(relation.columns, field), Function.constVoid), ({ name }) => ({ name, direction })));
                 const ordering = (scope: Statement.Fragment) => sql.csv([...columns.map(({ name, direction }) => sql.join(' ', false)([sql`${scope}${sql(name)}`, ...direction])), keys(scope)]);
                 const [outer, filter] = [sql.literal('t.'), matching(where)];
-                const filtered = sql`SELECT ${reads(unqualified)} FROM ${owner} WHERE ${filter} ORDER BY ${ordering(prefix)}`;
+                const filtered = sql`SELECT ${reads()} FROM ${owner} WHERE ${filter} ORDER BY ${ordering(prefix)}`;
                 return Option.match(Option.all({ count: limit, by: Option.flatMap(per, (field) => Record.get(relation.columns, field)) }), {
                     onNone: () => Option.match(limit, { onNone: () => filtered, onSome: (count) => sql`${filtered} LIMIT ${count}` }),
                     onSome: ({ count, by }) => {
@@ -256,9 +256,9 @@ const queries = <F extends Fields>(schema: Schema.Struct<F>, relation: Pick<Rela
                 });
             }),
     });
-    const removed = SqlSchema.findAll({ Request: Selection, Result: Row, execute: (where) => Effect.flatMap(fragments, ({ sql, owner, reads, unqualified, where: matching }) => sql`DELETE FROM ${owner} WHERE ${matching(where)} RETURNING ${reads(unqualified)}`) });
+    const removed = SqlSchema.findAll({ Request: Selection, Result: Row, execute: (where) => Effect.flatMap(fragments, ({ sql, owner, reads, where: matching }) => sql`DELETE FROM ${owner} WHERE ${matching(where)} RETURNING ${reads()}`) });
     return {
-        insert: SqlSchema.findNonEmpty({ Request: Schema.fromJsonString(Batch), Result: schema, execute: (body) => Effect.flatMap(fragments, ({ unqualified, reads, insert }) => insert(body, unqualified, reads(unqualified))) }),
+        insert: SqlSchema.findNonEmpty({ Request: Schema.fromJsonString(Batch), Result: schema, execute: (body) => Effect.flatMap(fragments, ({ reads, insert }) => insert(body, reads())) }),
         ensure: SqlSchema.findNonEmpty({ Request: Schema.fromJsonString(Batch), Result: schema, execute: (body) => Effect.flatMap(fragments, (parts) => parts.ensure(body)) }),
         upsert,
         select: (request: Parameters<typeof selected>[0]) =>
