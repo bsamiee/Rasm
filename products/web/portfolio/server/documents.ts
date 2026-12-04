@@ -1,4 +1,4 @@
-import { Rows } from '@rasm/database/engine';
+import { Engine } from '@rasm/database/engine';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Enrollment } from '@rasm/web-hosting/identity';
 import { Template } from '@rasm/web-hosting/template';
@@ -72,7 +72,7 @@ const storeDraft = SqlSchema.findOne({
             const current = sql`SELECT COALESCE(MAX(revision), 0) AS revision, COALESCE(MAX(body = ${body}), 0) AS stored,
             (SELECT json_group_array(json_object('path', u.fullkey, 'assetId', u.asset_id)) FROM (${unplaced}) u) AS unplaced
             FROM documents WHERE state = 'draft'`;
-            return Effect.map(Rows.atomic([save, ...(publish ? [published] : []), current]), Array.lastNonEmpty);
+            return Effect.map(Engine.atomic([save, ...(publish ? [published] : []), current]), Array.lastNonEmpty);
         }),
 });
 const writeDocument = Effect.fn('writeDocument')(
@@ -104,7 +104,7 @@ const page = HttpRouter.add(
             const [{ data: published }, session, { origin }] = yield* Effect.all([readDocument('published'), Enrollment.session, ObjectStorage.use(({ endpoint }) => endpoint)], { concurrency: 'unbounded' });
             return yield* Template.render(sitePage, { published, session }, { 'connect-src': [origin] });
         },
-        Effect.catchTag('ObjectStorageError', unavailable),
+        Effect.catchTag('UnknownError', unavailable),
         Effect.map(Enrollment.unshared),
     ),
 );

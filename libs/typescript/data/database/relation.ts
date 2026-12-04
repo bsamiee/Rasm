@@ -1,7 +1,7 @@
 import { Array, Data, Duration, Effect, Equal, Function, HashMap, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { SqlClient, SqlSchema, Statement } from 'effect/sql';
 import { Column } from '#/column';
-import { Rows } from '#/engine';
+import { Engine } from '#/engine';
 import type { methods, referentialActions } from '#/reconcile';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -98,8 +98,8 @@ class Relation<const Shape extends Fields = Fields, const Options extends Relati
         );
     static readonly withTenant = Effect.fnUntraced(function* <F extends Fields, O extends RelationOptions<F> & { readonly tenant: NonNullable<RelationOptions<F>['tenant']> }, A, E, R>(relation: Relation<F, O>, id: F[O['tenant']['column']]['Type'], effect: Effect.Effect<A, E, R>) {
         const { column, setting } = yield* relation.tenant.pipe(Effect.fromOption, Effect.orDie);
-        const [sql, { tenant }, encoded] = yield* Effect.all([SqlClient.SqlClient, Rows, Schema.encodeEffect(column.schema)(id)]);
-        const scoped = yield* Effect.orDie(Effect.fromNullishOr(tenant));
+        const [sql, engine, encoded] = yield* Effect.all([SqlClient.SqlClient, Engine, Schema.encodeEffect(column.schema)(id)]);
+        const scoped = yield* Effect.orDie(Effect.fromNullishOr(engine.rows?.tenant));
         return yield* sql.withTransaction(Effect.andThen(scoped(sql, setting, encoded), effect));
     });
     readonly #named = Function.memoize(
@@ -188,7 +188,7 @@ const definition = <F extends Fields>(fields: F, options: RelationOptions<F>, re
 const wire = (entry: Column) => (entry.kind === 'blob' ? Schema.encodeTo(Schema.NullOr(Schema.Uint8ArrayFromHex))(entry.schema) : entry.schema);
 const list = (entry: Column) => entry.pipe(wire, Schema.NonEmptyArray, Schema.fromJsonString);
 const queries = <F extends Fields>(schema: Schema.Struct<F>, relation: Pick<Relation, 'name' | 'columns' | 'key' | 'search'>, declaredDocuments?: RelationOptions<F>['documents']) => {
-    const fragments = Rows.fragments(relation);
+    const fragments = Engine.fragments(relation);
     const all = Object.values<Column>(relation.columns);
     const written = all.filter(({ projection }) => Option.isNone(projection));
     const keyed = written.filter(({ name }) => relation.key.includes(name)).map(Struct.get('name'));
@@ -234,7 +234,7 @@ const queries = <F extends Fields>(schema: Schema.Struct<F>, relation: Pick<Rela
         Result: Schema.Struct({ key: Schema.Struct(Record.filter(schema.fields, (_, field) => keyed.includes(field))), inserted: Schema.BooleanFromBit }),
         execute: ({ rows, kept }) => {
             const updated = written.filter(({ name }) => !(relation.key.includes(name) || kept.includes(name)));
-            return Effect.flatMap(fragments, (parts) => parts.rows.upsert(parts, rows, updated)).pipe(Effect.map(Array.map(({ [Rows.flags.inserted]: inserted, ...key }) => ({ key, inserted }))));
+            return Effect.flatMap(fragments, (parts) => parts.upsert(rows, updated));
         },
     });
     const selected = SqlSchema.findAll({
@@ -249,15 +249,17 @@ const queries = <F extends Fields>(schema: Schema.Struct<F>, relation: Pick<Rela
                 const filtered = sql`SELECT ${reads(unqualified)} FROM ${owner} WHERE ${filter} ORDER BY ${ordering(prefix)}`;
                 return Option.match(Option.all({ count: limit, by: Option.flatMap(per, (field) => Record.get(relation.columns, field)) }), {
                     onNone: () => Option.match(limit, { onNone: () => filtered, onSome: (count) => sql`${filtered} LIMIT ${count}` }),
-                    onSome: ({ count, by }) =>
-                        sql`SELECT ${reads(outer)} FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY ${sql(by.name)} ORDER BY ${ordering(prefix)}) AS ${sql(Rows.flags.position)} FROM ${owner} WHERE ${filter}) t WHERE t.${sql(Rows.flags.position)} <= ${count} ORDER BY ${sql.csv([sql.join('', false)([outer, Statement.fragment([sql(by.name)])]), ordering(outer)])}`,
+                    onSome: ({ count, by }) => {
+                        const position = sql('#position');
+                        return sql`SELECT ${reads(outer)} FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY ${sql(by.name)} ORDER BY ${ordering(prefix)}) AS ${position} FROM ${owner} WHERE ${filter}) t WHERE t.${position} <= ${count} ORDER BY ${sql.csv([sql.join('', false)([outer, Statement.fragment([sql(by.name)])]), ordering(outer)])}`;
+                    },
                 });
             }),
     });
     const removed = SqlSchema.findAll({ Request: Selection, Result: Row, execute: (where) => Effect.flatMap(fragments, ({ sql, owner, reads, unqualified, where: matching }) => sql`DELETE FROM ${owner} WHERE ${matching(where)} RETURNING ${reads(unqualified)}`) });
     return {
-        insert: SqlSchema.findNonEmpty({ Request: Schema.fromJsonString(Batch), Result: schema, execute: (body) => Effect.flatMap(fragments, ({ unqualified, reads, inserting }) => inserting(body, unqualified, reads(unqualified))) }),
-        ensure: SqlSchema.findNonEmpty({ Request: Schema.fromJsonString(Batch), Result: schema, execute: (body) => Effect.flatMap(fragments, (parts) => parts.rows.ensure(parts, body)) }),
+        insert: SqlSchema.findNonEmpty({ Request: Schema.fromJsonString(Batch), Result: schema, execute: (body) => Effect.flatMap(fragments, ({ unqualified, reads, insert }) => insert(body, unqualified, reads(unqualified))) }),
+        ensure: SqlSchema.findNonEmpty({ Request: Schema.fromJsonString(Batch), Result: schema, execute: (body) => Effect.flatMap(fragments, (parts) => parts.ensure(body)) }),
         upsert,
         select: (request: Parameters<typeof selected>[0]) =>
             Effect.flatMap(SqlClient.SqlClient, (sql) => {
@@ -274,7 +276,7 @@ const queries = <F extends Fields>(schema: Schema.Struct<F>, relation: Pick<Rela
             SqlSchema.findAll({
                 Request: Search,
                 Result: Schema.Struct({ row: schema, rank: Schema.Finite, highlight: Schema.Record(Schema.String, Schema.NullOr(Schema.String)).pipe(Schema.fromJsonString, Schema.OptionFromNullOr) }),
-                execute: ({ text, pattern, count, marks }) => Effect.flatMap(fragments, (parts) => parts.rows.search(parts, searchable, text, pattern, marks, count)).pipe(Effect.map(Array.map(({ [Rows.flags.rank]: rank, [Rows.flags.highlight]: highlight, ...row }) => ({ row, rank, highlight })))),
+                execute: ({ text, pattern, count, marks }) => Effect.flatMap(fragments, (parts) => parts.search(searchable, text, pattern, marks, count)),
             }),
         ),
     };

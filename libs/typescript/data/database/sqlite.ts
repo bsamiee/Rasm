@@ -2,7 +2,7 @@ import { Array, Effect, Equal, Filter, Formatter, Function, Graph, HashSet, Matc
 import { type SqlClient, SqlSchema, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
 import type { Column } from '#/column';
-import { type Dialect, Engine, Rows } from '#/engine';
+import { Engine } from '#/engine';
 import { catalogDdl, constant, diff, literal, mergeTreeRefusals, referentialActions, replacement, Stamp, unsupported } from '#/reconcile';
 import { Tokenizer } from '#/relation';
 
@@ -29,31 +29,33 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
 }) {
     // --- [ROWS]
 
-    static readonly member: Rows['Service']['member'] = (sql, field) => sql`e.value ->> ${sql.literal(literal(['$."', field, '"'].join('')))}`;
-    static readonly element: Rows['Service']['element'] = (sql, { kind }, text) => (kind === 'blob' ? sql`unhex(${text})` : text);
-    static readonly texts: Rows['Service']['texts'] = (sql, body) => sql.join(' ', false)([sql`json_each(${body})`, 'e']);
-    static readonly insertion: Rows['Service']['insertion'] = (sql, body) => sql.join(' ', false)([Sqlite.texts(sql, body), 'WHERE true']);
-    static readonly read: Rows['Service']['read'] = (sql, { name, textual }, scope) => (textual ? sql`CAST(${scope}${sql(name)} AS TEXT) AS ${sql(name)}` : sql`${scope}${sql(name)}`);
-    static readonly upsert: Rows['Service']['upsert'] = ({ sql, rows, owner, prefix, unqualified, order, ignore, element, keys, identity, inserting }, body, set) => {
-        const inserted = (flag: 0 | 1) => sql`${sql.literal(flag.toString())} AS ${sql(Rows.flags.inserted)}`;
-        const update = sql`UPDATE ${owner} SET (${sql.csv(set.map(({ name }) => Statement.fragment([sql(name)])))}) = (${sql.csv(set.map(element))}) FROM ${Sqlite.texts(sql, body)} WHERE (${keys(prefix)}) = (${order}) AND (${sql.csv(set.map(({ name }) => sql.join('', false)([prefix, Statement.fragment([sql(name)])])))}) IS DISTINCT FROM (${sql.csv(set.map(element))}) RETURNING ${identity(unqualified, inserted(0))}`;
-        return Effect.map(rows.atomic([inserting(body, ignore, identity(unqualified, inserted(1))), ...(Array.isReadonlyArrayNonEmpty(set) ? [update] : [])]), Array.flatten);
-    };
-    static readonly ensure: Rows['Service']['ensure'] = ({ sql, rows, owner, prefix, unqualified, order, ignore, keys, reads, inserting }, body) =>
-        Effect.map(rows.atomic([inserting(body, ignore, reads(unqualified)), sql`SELECT ${reads(unqualified)} FROM ${owner} WHERE (${keys(unqualified)}) IN (SELECT ${order} FROM ${Sqlite.texts(sql, body)}) ORDER BY ${keys(prefix)}`]), Array.lastNonEmpty);
-    static readonly atomic = Engine.transaction;
-    static readonly search: Rows['Service']['search'] = ({ sql, name: table, owner, prefix, keys, reads }, { columns: searched, tokenizer }, text, pattern, marks, count) => {
-        const virtual = sql(`${table}_fts`);
-        const gram = 3;
-        const terms = Tokenizer.$match(tokenizer, { Trigram: () => [text], Words: () => text.trim().split(/\s+/u) })
-            .map((term) => `"${term.replaceAll('"', '""')}"`)
-            .join(' ');
-        const marked = Option.match(marks, {
-            onNone: () => sql.literal('NULL'),
-            onSome: ({ open, close }) => sql.join('', false)(['json_object(', sql.csv(searched.flatMap((entry, index) => [literal(entry.name), sql`highlight(${virtual}, ${sql.literal(index.toString())}, ${open}, ${close})`])), ')']),
-        });
-        const [filter, rank] = Tokenizer.$is('Trigram')(tokenizer) && Array.fromIterable(text).length < gram ? [sql.or(searched.map(({ name }) => sql`${virtual}.${sql(name)} LIKE ${pattern} ESCAPE '\\'`)), sql.literal('0')] : [sql`${virtual} MATCH ${terms}`, sql`-${virtual}."rank"`];
-        return sql`SELECT ${reads(prefix)}, ${rank} AS ${sql(Rows.flags.rank)}, ${marked} AS ${sql(Rows.flags.highlight)} FROM ${virtual} JOIN ${owner} ON ${owner}."rowid" = ${virtual}."rowid" WHERE ${filter} ORDER BY ${virtual}."rank", ${keys(prefix)} LIMIT ${count}`;
+    static readonly rows: NonNullable<Engine['Service']['rows']> = {
+        member: (sql, field) => sql`e.value ->> ${sql.literal(literal(['$."', field, '"'].join('')))}`,
+        element: (sql, { kind }, text) => (kind === 'blob' ? sql`unhex(${text})` : text),
+        texts: (sql, body) => sql.join(' ', false)([sql`json_each(${body})`, 'e']),
+        insertion: (sql, body) => sql.join(' ', false)([Sqlite.rows.texts(sql, body), 'WHERE true']),
+        read: (sql, { name, textual }, scope) => (textual ? sql`CAST(${scope}${sql(name)} AS TEXT) AS ${sql(name)}` : sql`${scope}${sql(name)}`),
+        upsert: ({ sql, atomic, owner, prefix, unqualified, order, ignore, element, keys, identity, insert, aliases }, body, set) => {
+            const markInserted = (flag: 0 | 1) => sql`${sql.literal(flag.toString())} AS ${aliases.inserted}`;
+            const update = sql`UPDATE ${owner} SET (${sql.csv(set.map(({ name }) => Statement.fragment([sql(name)])))}) = (${sql.csv(set.map(element))}) FROM ${Sqlite.rows.texts(sql, body)} WHERE (${keys(prefix)}) = (${order}) AND (${sql.csv(set.map(({ name }) => sql.join('', false)([prefix, Statement.fragment([sql(name)])])))}) IS DISTINCT FROM (${sql.csv(set.map(element))}) RETURNING ${identity(unqualified, markInserted(0))}`;
+            return Effect.map(atomic([insert(body, ignore, identity(unqualified, markInserted(1))), ...(Array.isReadonlyArrayNonEmpty(set) ? [update] : [])]), Array.flatten);
+        },
+        ensure: ({ sql, atomic, owner, prefix, unqualified, order, ignore, keys, reads, insert }, body) =>
+            Effect.map(atomic([insert(body, ignore, reads(unqualified)), sql`SELECT ${reads(unqualified)} FROM ${owner} WHERE (${keys(unqualified)}) IN (SELECT ${order} FROM ${Sqlite.rows.texts(sql, body)}) ORDER BY ${keys(prefix)}`]), Array.lastNonEmpty),
+        atomic: Engine.transaction,
+        search: ({ sql, name: table, owner, prefix, keys, reads, aliases }, { columns: searched, tokenizer }, text, pattern, marks, count) => {
+            const virtual = sql(`${table}_fts`);
+            const gram = 3;
+            const terms = Tokenizer.$match(tokenizer, { Trigram: () => [text], Words: () => text.trim().split(/\s+/u) })
+                .map((term) => `"${term.replaceAll('"', '""')}"`)
+                .join(' ');
+            const marked = Option.match(marks, {
+                onNone: () => sql.literal('NULL'),
+                onSome: ({ open, close }) => sql.join('', false)(['json_object(', sql.csv(searched.flatMap((entry, index) => [literal(entry.name), sql`highlight(${virtual}, ${sql.literal(index.toString())}, ${open}, ${close})`])), ')']),
+            });
+            const [filter, rank] = Tokenizer.$is('Trigram')(tokenizer) && Array.fromIterable(text).length < gram ? [sql.or(searched.map(({ name }) => sql`${virtual}.${sql(name)} LIKE ${pattern} ESCAPE '\\'`)), sql.literal('0')] : [sql`${virtual} MATCH ${terms}`, sql`-${virtual}."rank"`];
+            return sql`SELECT ${reads(prefix)}, ${rank} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${virtual} JOIN ${owner} ON ${owner}."rowid" = ${virtual}."rowid" WHERE ${filter} ORDER BY ${virtual}."rank", ${keys(prefix)} LIMIT ${count}`;
+        },
     };
 
     // --- [DDL]
@@ -61,7 +63,7 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
     static readonly type: Engine['Service']['type'] = ({ kind }) => types[kind];
     static readonly constant: Engine['Service']['constant'] = constant;
     static readonly codePoints: Engine['Service']['codePoints'] = (sql, subject) => sql`length(${subject})`;
-    static readonly cased: Engine['Service']['cased'] = (sql, subject, _, casing) => sql`${sql.literal(casing)}(${subject}) = ${subject}`;
+    static readonly cased: Engine['Service']['cased'] = (sql, subject, casing) => sql`${sql.literal(casing)}(${subject}) = ${subject}`;
     static readonly domain: Engine['Service']['domain'] = (sql, subject, kind) =>
         Match.value(kind).pipe(
             Match.when('boolean', () => [sql`${subject} IN (0, 1)`]),
@@ -70,12 +72,11 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
         );
     static readonly projection: Engine['Service']['projection'] = (sql, { kind }, { from, jsonPath }) => sql.join(' ', false)([sql`${sql(from)}`, kind === 'json' ? '->' : '->>', literal(jsonPath)]);
     static readonly generated: Engine['Service']['generated'] = (sql, expression) => sql.join(' ', false)(['AS', sql`(${expression})`, 'VIRTUAL']);
-    static readonly constraint: Engine['Service']['constraint'] = (_, __, text) => text;
+    static readonly constraint: NonNullable<Engine['Service']['constraint']> = (_, __, text) => text;
     static readonly casefold: Engine['Service']['casefold'] = (sql, name) => sql`${sql(name)} COLLATE NOCASE`;
-    static readonly projected: Engine['Service']['projected'] = (sql, _, name) => sql`${sql(name)}`;
     static readonly methods: Engine['Service']['methods'] = ['btree'];
-    static readonly covering: Engine['Service']['covering'] = (sql, unique, include) => ({ keys: unique ? [] : include.map((name) => sql`${sql(name)}`), clause: [] });
-    static readonly suffix: Engine['Service']['suffix'] = (sql, { withoutRowid }) => sql.literal(withoutRowid ? ' STRICT, WITHOUT ROWID' : ' STRICT');
+    static readonly covering: NonNullable<Engine['Service']['covering']> = (sql, unique, include) => ({ keys: unique ? [] : include.map((name) => sql`${sql(name)}`), clause: [] });
+    static readonly suffix: NonNullable<Engine['Service']['suffix']> = (sql, { withoutRowid }) => sql.literal(withoutRowid ? ' STRICT, WITHOUT ROWID' : ' STRICT');
     static readonly rename: Engine['Service']['rename'] = (sql, from, to) => sql`ALTER TABLE ${sql(from)} RENAME TO ${to}`;
     static readonly fulltext: NonNullable<Engine['Service']['fulltext']> = (sql, owner, { columns: searched, tokenizer }) => {
         const name = `${owner}_fts`;
@@ -96,7 +97,7 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
             }),
         };
     };
-    static readonly comment: Engine['Service']['comment'] = (sql, _, identity) => ({ inline: sql.literal(` /* ${Formatter.formatJson(identity).replaceAll('*/', String.raw`*\/`)} */`), trailing: [], statements: () => [] });
+    static readonly comment = ((sql, _, identity) => ({ inline: sql.literal(` /* ${Formatter.formatJson(identity).replaceAll('*/', String.raw`*\/`)} */`) })) satisfies Engine['Service']['comment'];
 
     // --- [RECONCILIATION]
 
@@ -160,7 +161,7 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
             }),
         };
     };
-    static readonly plan = (reserved: readonly string[]): Dialect['plan'] =>
+    static readonly plan = (reserved: readonly string[]): Engine['Service']['plan'] =>
         Effect.fnUntraced(function* (sql: SqlClient.SqlClient, catalog: Catalog) {
             const { observed: live } = yield* SqlSchema.findOne({
                 Request: Schema.Void,

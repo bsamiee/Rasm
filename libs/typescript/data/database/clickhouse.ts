@@ -3,7 +3,7 @@ import { Array, Config, Duration, Effect, Equal, Filter, Formatter, flow, HashSe
 import { SqlClient, SqlSchema, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
 import { Column } from '#/column';
-import { type Dialect, Engine } from '#/engine';
+import { Engine } from '#/engine';
 import { catalogDdl, diff, digest, Identity, identifier, literal, replacement, Stamp, unsupported } from '#/reconcile';
 import type { Relation } from '#/relation';
 
@@ -57,7 +57,7 @@ class Clickhouse extends Schema.Class<Clickhouse, { readonly brand: unique symbo
         const width = Array.findFirst(widths, (candidate) => low >= -signed * 2n ** (candidate - signed) && high < 2n ** (candidate - signed));
         return `${signed === 0n ? 'UInt' : 'Int'}${Option.getOrElse(width, () => bits.widest)}`;
     };
-    static readonly type: Dialect['type'] = (entry) => {
+    static readonly type: Engine['Service']['type'] = (entry) => {
         const held = Match.value(entry).pipe(
             Match.when({ collection: Option.isSome }, ({ collection }) => Clickhouse.#stored(collection.value)),
             Match.when({ kind: 'integer' }, ({ bounds }) => Clickhouse.#integer(bounds)),
@@ -65,32 +65,29 @@ class Clickhouse extends Schema.Class<Clickhouse, { readonly brand: unique symbo
         );
         return entry.nullable ? `Nullable(${held})` : held;
     };
-    static readonly constant: Dialect['constant'] = (_, value) => (typeof value === 'string' ? quoted(value) : `${value}`);
-    static readonly codePoints: Dialect['codePoints'] = (sql, subject) => sql`lengthUTF8(${subject})`;
-    static readonly cased: Dialect['cased'] = (sql, subject, _, casing) => sql`${sql.literal(casing)}UTF8(toString(${subject})) = toString(${subject})`;
-    static readonly domain: Dialect['domain'] = (sql, subject, kind) => (kind === 'real' ? [sql`isFinite(${subject})`] : []);
-    static readonly projection: Dialect['projection'] = (sql, entry, { from, path }) => {
+    static readonly constant: Engine['Service']['constant'] = (_, value) => (typeof value === 'string' ? quoted(value) : `${value}`);
+    static readonly codePoints: Engine['Service']['codePoints'] = (sql, subject) => sql`lengthUTF8(${subject})`;
+    static readonly cased: Engine['Service']['cased'] = (sql, subject, casing) => sql`${sql.literal(casing)}UTF8(toString(${subject})) = toString(${subject})`;
+    static readonly domain: Engine['Service']['domain'] = (sql, subject, kind) => (kind === 'real' ? [sql`isFinite(${subject})`] : []);
+    static readonly projection: Engine['Service']['projection'] = (sql, entry, { from, path }) => {
         const [extract, cast] = entry.kind === 'json' ? ['JSONExtractRaw', []] : ['JSONExtract', [Clickhouse.type(entry)]];
         return sql`${sql.literal(extract)}(${sql.csv([Statement.fragment([sql(from)]), ...[...path, ...cast].map(quoted)])})`;
     };
-    static readonly generated: Dialect['generated'] = (sql, expression) => sql`ALIAS (${expression})`;
-    static readonly constraint: Dialect['constraint'] = (sql) => sql.literal('');
-    static readonly casefold: Dialect['casefold'] = (sql, name) => sql`lowerUTF8(${sql(name)})`;
-    static readonly methods: Dialect['methods'] = ['btree', ...Struct.keys(skips)];
-    static readonly projected: Dialect['projected'] = (sql, _, name) => sql`${sql(name)}`;
-    static readonly covering: Dialect['covering'] = () => ({ keys: [], clause: [] });
-    static readonly suffix: Dialect['suffix'] = (sql, { mergeTree: { version, expires } }) => {
+    static readonly generated: Engine['Service']['generated'] = (sql, expression) => sql`ALIAS (${expression})`;
+    static readonly casefold: Engine['Service']['casefold'] = (sql, name) => sql`lowerUTF8(${sql(name)})`;
+    static readonly methods: Engine['Service']['methods'] = ['btree', ...Struct.keys(skips)];
+    static readonly suffix: NonNullable<Engine['Service']['suffix']> = (sql, { mergeTree: { version, expires } }) => {
         const settings = [...Option.toArray(version).map(() => "deduplicate_merge_projection_mode = 'rebuild'"), ...Option.toArray(expires).map(() => 'ttl_only_drop_parts = 1')];
         const merging = Option.match(version, { onNone: () => sql.literal('MergeTree'), onSome: (column) => sql`ReplacingMergeTree(${sql(column)})` });
         const partitioned = Option.toArray(expires).flatMap((expiry) => [sql`PARTITION BY toDate(${sql(expiry.column)})`, ttl(sql, expiry)]);
         return sql.join(' ', false)([' ENGINE =', merging, ...partitioned, ...(Array.isReadonlyArrayNonEmpty(settings) ? ['SETTINGS', settings.join(', ')] : [])]);
     };
-    static readonly rename: Dialect['rename'] = (sql, from, to) => sql`RENAME TABLE ${sql(from)} TO ${to}`;
-    static readonly comment: Dialect['comment'] = (sql, _, identity) => ({ inline: sql.literal(''), trailing: [sql`COMMENT ${sql.literal(quoted(Formatter.formatJson(identity)))}`], statements: () => [] });
+    static readonly rename: Engine['Service']['rename'] = (sql, from, to) => sql`RENAME TABLE ${sql(from)} TO ${to}`;
+    static readonly comment: Engine['Service']['comment'] = (sql, _, identity) => ({ trailing: [sql`COMMENT ${sql.literal(quoted(Formatter.formatJson(identity)))}`] });
 
     // --- [RECONCILIATION]
 
-    static readonly refusals: Dialect['refusals'] = ({ name: owner, columns, indexes, references, search, tenant, mergeTree: { expires, version, codecs } }) => {
+    static readonly refusals: Engine['Service']['refusals'] = ({ name: owner, columns, indexes, references, search, tenant, mergeTree: { expires, version, codecs } }) => {
         const all = Object.values(columns);
         const named = {
             reference: references.flatMap(Struct.get('columns')),
@@ -106,13 +103,13 @@ class Clickhouse extends Schema.Class<Clickhouse, { readonly brand: unique symbo
             ...unsupported(owner, 'mergeTreeColumn', all, ({ name, kind, projection }) => (Option.contains(expiring, name) && kind !== 'instant') || (Option.contains(version, name) && kind !== 'integer' && kind !== 'instant') || (Record.has(codecs, name) && Option.isSome(projection))),
         ];
     };
-    static readonly execute: Dialect['execute'] = (statements) =>
+    static readonly execute: Engine['Service']['execute'] = (statements) =>
         Effect.all(statements, { discard: true }).pipe(
             Effect.provideService(ClickhouseClient.ClientMethod, 'command'),
             Effect.updateService(ClickhouseClient.ClickhouseSettings, (settings) => ({ ...settings, alter_sync: '2', mutations_sync: '2' })),
         );
     static readonly transactional = false;
-    static readonly plan: Dialect['plan'] = Effect.fnUntraced(
+    static readonly plan: Engine['Service']['plan'] = Effect.fnUntraced(
         function* (sql: SqlClient.SqlClient, catalog: Catalog) {
             const ddl = yield* catalogDdl(sql, Clickhouse, catalog);
             const live = yield* observed(Array.map(catalog.tables, ({ name }) => replacement(name)));
@@ -139,8 +136,8 @@ class Clickhouse extends Schema.Class<Clickhouse, { readonly brand: unique symbo
 
     // --- [LAYERS]
 
-    static readonly layer = (config: Omit<ClickhouseClient.ClickhouseClientConfig, keyof Dialect['names']>, names: Dialect['names'] = Engine.names.snake) => Layer.merge(Layer.succeed(Engine, { ...Clickhouse, names }), ClickhouseClient.layer({ ...config, ...names }));
-    static readonly layerConfig = (config: Config.Wrap<Omit<ClickhouseClient.ClickhouseClientConfig, keyof Dialect['names']>>, names: Dialect['names'] = Engine.names.snake) =>
+    static readonly layer = (config: Omit<ClickhouseClient.ClickhouseClientConfig, keyof Engine['Service']['names']>, names: Engine['Service']['names'] = Engine.names.snake) => Layer.merge(Layer.succeed(Engine, { ...Clickhouse, names }), ClickhouseClient.layer({ ...config, ...names }));
+    static readonly layerConfig = (config: Config.Wrap<Omit<ClickhouseClient.ClickhouseClientConfig, keyof Engine['Service']['names']>>, names: Engine['Service']['names'] = Engine.names.snake) =>
         Config.unwrap(config).pipe(
             Config.map((settings) => ({ ...settings, ...names })),
             ClickhouseClient.layerConfig,

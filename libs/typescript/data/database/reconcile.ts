@@ -81,8 +81,10 @@ const tableDdl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: 
     const list = (columns: readonly string[]) => sql.csv(columns.map(quoted));
     const label = (parts: readonly string[]) => ({ name: identifier([owner, ...parts]), parts });
     const named = (name: string) => Array.findFirst(entries, (entry) => entry.name === name);
+    const formatProjected = engine.projected;
+    const formatConstraint = engine.constraint;
     const projection = (entry: Column): Option.Option<Statement.Fragment> => Option.map(entry.projection, Column.Projection.$match({ Path: (projected) => engine.projection(sql, entry, projected), Where: ({ where }) => conjunction(where.map(predicate)) }));
-    const operand = (name: string): Statement.Fragment => Option.match(Option.flatMap(named(name), projection), { onNone: () => quoted(name), onSome: (expression) => engine.projected(sql, expression, name) });
+    const operand = (name: string): Statement.Fragment => (formatProjected === undefined ? quoted(name) : Option.match(Option.flatMap(named(name), projection), { onNone: () => quoted(name), onSome: (expression) => formatProjected(sql, expression) }));
     const within = (subject: Statement.Fragment, entry: Column, values: readonly (string | number)[]) => sql`${subject} IN (${sql.literal(values.map((value) => engine.constant(entry, value)).join(', '))})`;
     const predicate = ({ column: name, negated, values }: Relation['indexes'][number]['where'][number]): Statement.Fragment =>
         Option.match(Option.all([values, named(name)]), {
@@ -111,7 +113,7 @@ const tableDdl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: 
                         return spaced([measured === 'codePoints' ? engine.codePoints(sql, subject) : subject, op, limit]);
                     },
                     MultipleOf: ({ divisor }) => spaced([subject, '%', `${divisor}`, '= 0']),
-                    Cased: ({ case: casing }) => engine.cased(sql, subject, entry.kind, casing),
+                    Cased: ({ case: casing }) => engine.cased(sql, subject, casing),
                 });
             const members = entry.literals.map((value) => (typeof value === 'number' ? value : `${value}`));
             const rule = (subject: Statement.Fragment) => {
@@ -130,10 +132,11 @@ const tableDdl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: 
             const parts = [type, ...entry.pipe(projection, Option.toArray).map((expression) => engine.generated(sql, expression)), ...(entry.nullable ? [] : ['NOT NULL']), ...Option.toArray(defaulted).map((value) => `DEFAULT ${value}`)];
             const identity = { origin: Option.getOrElse(entry.renamedFrom, () => entry.name), generation: entry.generation };
             const hashed = yield* digest(sql`${spaced([...parts, ...Option.toArray(rule(sql.literal('subject'))).map(Struct.get('text'))])}`.compile(true)[0]);
-            const [stamp, constrained] = [{ ...identity, digest: hashed }, Option.toArray(check).map(({ text }) => engine.constraint(sql, checkName.name, text))];
+            const stamp = { ...identity, digest: hashed };
+            const constrained = formatConstraint === undefined ? [] : Option.toArray(check).map(({ text }) => formatConstraint(sql, checkName.name, text));
             const written = (held: Identity) => {
                 const marked = engine.comment(sql, entry.name, { ...held, digest: hashed });
-                return spaced([sql`${name}${marked.inline}`, ...parts, ...constrained, ...marked.trailing]);
+                return spaced([sql`${name}${marked.inline ?? sql.literal('')}`, ...parts, ...constrained, ...(marked.trailing ?? [])]);
             };
             return { ...entry, type, check: Option.map(check, Struct.assign(checkName)), default: defaulted, identity, stamp, digest: hashed, comment: engine.comment(sql, entry.name, stamp), written, text: written(identity) };
         }),
@@ -144,7 +147,9 @@ const tableDdl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: 
         .filter(({ method }) => engine.methods.includes(method))
         .map((index) => {
             const { keys, unique, include, where, method, parts } = index;
-            const [{ name }, covering, columns] = [label(parts), engine.covering(sql, unique, include), keys.map((part) => keyed(part, method))];
+            const { name } = label(parts);
+            const covering = engine.covering?.(sql, unique, include) ?? { keys: [], clause: [] };
+            const columns = keys.map((part) => keyed(part, method));
             const text = (modifiers: readonly string[], on: Statement.Fragment = relation) =>
                 sql`${spaced([
                     'CREATE',
@@ -171,7 +176,7 @@ const tableDdl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: 
         indexes: [...built, ...Option.toArray(searched).flatMap(({ indexes: found }) => found.map((index) => ({ ...index, declared: Option.none<Relation['indexes'][number]>() })))],
         virtual: Option.flatMap(searched, Struct.get('virtual')),
         policy: Option.flatMap(tenant, ({ column, setting }) => Option.fromUndefinedOr(engine.policy?.(sql, owner, column.name, engine.type(column), setting))),
-        comments: [...engine.comment(sql, owner, identity).statements(relation, Option.none()), ...definitions.flatMap(({ name, comment }) => comment.statements(relation, Option.some(name)))],
+        comments: [...(engine.comment(sql, owner, identity).statements?.(relation, Option.none()) ?? []), ...definitions.flatMap(({ name, comment }) => comment.statements?.(relation, Option.some(name)) ?? [])],
         create: ({
             target = quoted,
             elements = [],
@@ -188,11 +193,14 @@ const tableDdl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: 
             const stamps = Record.fromIterableWith(claimed.fields, (field) => [field.definition.name, field.identity]);
             const columns = definitions.map((definition) => definition.written(Option.getOrElse(Record.get(stamps, definition.name), () => definition.identity)));
             const primary = spaced(['PRIMARY KEY', sql.join('', false)(['(', spaced([list(key), ...(autoincrement ? ['AUTOINCREMENT'] : [])]), ')'])]);
-            const constraints = linked(target)
-                .filter(inline)
-                .map(({ name, text }) => engine.constraint(sql, name, text));
+            const constraints =
+                formatConstraint === undefined
+                    ? []
+                    : linked(target)
+                          .filter(inline)
+                          .map(({ name, text }) => formatConstraint(sql, name, text));
             const marked = engine.comment(sql, owner, claimed.identity);
-            return sql`${spaced([sql`CREATE TABLE ${target(owner)}${marked.inline} (${sql.csv([...columns, ...elements, primary, ...constraints])})${engine.suffix(sql, declared)}`, ...marked.trailing])}`;
+            return sql`${spaced([sql`CREATE TABLE ${target(owner)}${marked.inline ?? sql.literal('')} (${sql.csv([...columns, ...elements, primary, ...constraints])})${engine.suffix?.(sql, declared) ?? sql.literal('')}`, ...(marked.trailing ?? [])])}`;
         },
     };
 });

@@ -1,7 +1,7 @@
 import { assert, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Column } from '@rasm/database/column';
-import type { Engine, Rows } from '@rasm/database/engine';
+import type { Engine } from '@rasm/database/engine';
 import { Relation, Tokenizer } from '@rasm/database/relation';
 import { Array, Effect, Schema, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
@@ -38,7 +38,7 @@ const domains: readonly { readonly field: keyof typeof whole; readonly refused: 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const tables: Store['tables'] = SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' ORDER BY name`, Array.map(Struct.get('name'))));
-const storage = (it: Vitest.MethodsNonLive<Engine | Rows | SqlClient.SqlClient>, store: Store) => {
+const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Store) => {
     it.effect(
         'stores each schema kind in a STRICT column of the SQLite type that holds it, and a declared table without rowid',
         Effect.fnUntraced(function* () {

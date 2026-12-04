@@ -1,7 +1,7 @@
 import { assert, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Column } from '@rasm/database/column';
-import { type Engine, Rows } from '@rasm/database/engine';
+import { Engine } from '@rasm/database/engine';
 import { Relation, Tokenizer } from '@rasm/database/relation';
 import { Array, BigDecimal, DateTime, Effect, Exit, Option, Order, Schema, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
@@ -83,13 +83,13 @@ const epoch = DateTime.makeUnsafe('2026-01-01T00:00:00.000Z');
 const event = (id: string, tenant: number, seconds: number, kind: 'view' | 'buy' = 'view', note: string | null = null) => ({ id, tenant, at: DateTime.add(epoch, { seconds }), kind, note });
 const account = (id: string, email: string, deleted: boolean) => ({ id, email, deletedAt: deleted ? epoch : null, profile: { plan: 'pro' } });
 const named = Effect.map((found: readonly { readonly id: string }[]) => found.map(Struct.get('id')));
-const rows = (it: Vitest.MethodsNonLive<Engine | Rows | SqlClient.SqlClient>, store: Relational) => {
+const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Relational) => {
     it.effect(
         'maps camelCase fields to snake_case columns in every statement form',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             yield* Catalog.reconcile(declared([parents, children]));
-            yield* Rows.atomic([sql`INSERT INTO parents ${sql.insert({ id: 'p', label: 'Parent' })}`, sql`INSERT INTO children ${sql.insert({ id: 'a', parentId: 'p', rank: 1 })}`]);
+            yield* Engine.atomic([sql`INSERT INTO parents ${sql.insert({ id: 'p', label: 'Parent' })}`, sql`INSERT INTO children ${sql.insert({ id: 'a', parentId: 'p', rank: 1 })}`]);
             yield* sql`UPDATE children SET ${sql.update({ parentId: 'p', rank: 2 })} WHERE ${sql('parentId')} = ${'p'}`;
             assert.deepStrictEqual({ decoded: yield* Relation.select(children, { parentId: ['p'] }), raw: yield* sql.withoutTransforms()`SELECT parent_id FROM children` }, { decoded: [{ id: 'a', parentId: 'p', rank: 2 }], raw: [{ parent_id: 'p' }] });
         }),

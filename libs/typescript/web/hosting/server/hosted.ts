@@ -1,4 +1,4 @@
-import type { Engine, Rows } from '@rasm/database/engine';
+import type { Engine } from '@rasm/database/engine';
 import type { ObjectStorage } from '@rasm/object-storage/storage';
 import { Config, Effect, Layer, Record, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -34,7 +34,7 @@ type Served =
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Bound = {
-    sqlite: Schema.declare((value): value is Layer.Layer<Engine | Rows | SqlClient.SqlClient, SqlError.SqlError | Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
+    sqlite: Schema.declare((value): value is Layer.Layer<Engine | SqlClient.SqlClient, SqlError.SqlError | Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
     postgres: Schema.Redacted(Schema.String),
     bucket: Schema.declare((value): value is Layer.Layer<ObjectStorage, Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
     secret: Schema.Redacted(Schema.String),

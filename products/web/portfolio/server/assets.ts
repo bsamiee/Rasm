@@ -1,4 +1,4 @@
-import { Rows } from '@rasm/database/engine';
+import { Engine } from '@rasm/database/engine';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Array, ByteSize, Cause, Duration, Effect, Function, Option, Record, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -129,7 +129,7 @@ const releaseUploads = Effect.fn('releaseUploads')(
                         discard: [discard(pending), released],
                         delete: [sql`UPDATE assets SET body = json_set(body, '$.removing', json('true')) WHERE id = ${assetId} AND NOT EXISTS (SELECT 1 FROM (${references(sql)}) WHERE asset_id = assets.id)`, discard(sql`removing IS TRUE`), sql`${released} AND a.removing IS TRUE`],
                     } as const;
-                    return Effect.map(Rows.atomic(statements[action]), Array.lastNonEmpty);
+                    return Effect.map(Engine.atomic(statements[action]), Array.lastNonEmpty);
                 }),
         }),
         Effect.map(Struct.get('objects')),
@@ -139,7 +139,7 @@ const releaseUploads = Effect.fn('releaseUploads')(
 const finishRelease = Effect.fn('finishRelease')(
     (assetId: keyof Assets['Service'], keys: Array.NonEmptyReadonlyArray<string>) =>
         SqlClient.SqlClient.use((sql) =>
-            Rows.atomic([
+            Engine.atomic([
                 sql`UPDATE assets SET body = json_set(body, '$.uploads', json((
                     SELECT json_group_array(json(value)) FROM (
                         SELECT CASE WHEN u.value ->> '$.discard' = 1
@@ -154,7 +154,8 @@ const finishRelease = Effect.fn('finishRelease')(
     Effect.catchTag('SqlError', unavailable),
 );
 const releaseObjects = Effect.fnUntraced(function* (release: Release) {
-    const [released, failures] = yield* Effect.partition(yield* releaseUploads(release), ({ key, uploadId }) => Effect.as(ObjectStorage.remove(key, uploadId), key), { concurrency: 'unbounded' });
+    const [storage, objects] = yield* Effect.all([ObjectStorage, releaseUploads(release)]);
+    const [released, failures] = yield* Effect.partition(objects, ({ key, uploadId }) => Effect.as(storage.remove(key, uploadId), key), { concurrency: 'unbounded' });
     yield* Array.isReadonlyArrayNonEmpty(released) ? finishRelease(release.assetId, released) : Effect.void;
     return yield* Array.isReadonlyArrayNonEmpty(failures) ? Effect.andThen(Effect.logError('object delete failed', ...failures.map(Cause.fail)), HttpApiError.ServiceUnavailable.make()) : Effect.void;
 });
@@ -182,9 +183,9 @@ const sign = HttpApiBuilder.handler(
             const unknown = () => UploadRefused.make({ reason: { _tag: 'Unknown', key: payload.key } });
             const object = yield* Effect.flatMap(declared({ key: payload.key, attempt: null }), (found) => Effect.fromOption(Array.head(found), unknown));
             yield* 'uploadId' in payload && Option.isNone(object.uploadId) ? Effect.catchTag(attachUpload(object.assetId, payload.key, payload.uploadId), 'Conflict', unknown) : Effect.void;
-            return yield* ObjectStorage.use((storage) => storage.sign({ size: ByteSize.bytes(object.size), mime: object.mime })(payload));
+            return yield* ObjectStorage.use((storage) => storage.sign(payload, { size: ByteSize.bytes(object.size), mime: object.mime }));
         },
-        Effect.catchTag(['SqlError', 'SchemaError', 'ObjectStorageError'], unavailable),
+        Effect.catchTag(['SqlError', 'SchemaError', 'UnknownError'], unavailable),
     ),
 );
 const complete = HttpApiBuilder.handler(
@@ -193,15 +194,19 @@ const complete = HttpApiBuilder.handler(
     'complete',
     Effect.fn('complete')(
         function* ({ params: { id, attempt } }) {
-            const expected = (yield* declared({ key: null, attempt })).filter(({ assetId }) => assetId === id);
-            const held = yield* Effect.forEach(expected, (object) => ObjectStorage.use((storage) => storage.stat(object.key)).pipe(Effect.map((stat) => ({ object, stat }))), { concurrency: 'unbounded' });
+            const [storage, rows] = yield* Effect.all([ObjectStorage, declared({ key: null, attempt })]);
+            const held = yield* Effect.forEach(
+                rows.filter(({ assetId }) => assetId === id),
+                (object) => Effect.map(storage.stat(object.key), (stat) => ({ object, stat })),
+                { concurrency: 'unbounded' },
+            );
             const missing = held.filter(({ stat }) => Option.isNone(stat)).map(({ object }) => object.key);
             yield* Array.isReadonlyArrayNonEmpty(missing) ? UploadRefused.make({ reason: { _tag: 'Missing', keys: missing } }) : Effect.void;
             const differing = held.find(({ object, stat }) => Option.exists(stat, ({ size, mime }) => ByteSize.toNumberUnsafe(size) !== object.size || mime !== object.mime));
             yield* differing === undefined ? Effect.void : UploadRefused.make({ reason: { _tag: 'Size', key: differing.object.key } });
             yield* completeUpload(id, attempt);
         },
-        Effect.catchTag(['SqlError', 'SchemaError', 'ObjectStorageError'], unavailable),
+        Effect.catchTag(['SqlError', 'SchemaError', 'UnknownError'], unavailable),
     ),
 );
 const read = HttpApiBuilder.handler(
@@ -211,7 +216,7 @@ const read = HttpApiBuilder.handler(
     Effect.fn('read')(function* ({ params }) {
         const { objectKey, mime, name, published } = yield* readAsset(params);
         yield* published ? Effect.void : Effect.catchTag(OwnerAccount.authorize, 'Forbidden', () => HttpApiError.NotFound.make());
-        return yield* ObjectStorage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: `private, max-age=${Duration.toSeconds(Duration.days(1))}` }) }, { disposition: 'inline', securityHeaders: () => ({ 'X-Content-Type-Options': 'nosniff' }) });
+        return yield* ObjectStorage.use((storage) => storage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: `private, max-age=${Duration.toSeconds(Duration.days(1))}` }) }, { disposition: 'inline', securityHeaders: () => ({ 'X-Content-Type-Options': 'nosniff' }) }));
     }),
 );
 const assetGroup = HttpApiBuilder.group(Api, 'assets', (handlers) =>

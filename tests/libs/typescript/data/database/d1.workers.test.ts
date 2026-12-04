@@ -1,7 +1,7 @@
 import { assert, layer } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { d1Engine } from '@rasm/database/d1';
-import { Rows } from '@rasm/database/engine';
+import { Engine } from '@rasm/database/engine';
 import { Relation } from '@rasm/database/relation';
 import { reset } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -66,7 +66,7 @@ layer(d1Engine({ db: env.DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.pro
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             yield* Catalog.reconcile(declared([people]));
-            const refused = yield* Effect.flip(Rows.atomic([sql`INSERT INTO people ${sql.insert(parent)}`, sql`INSERT INTO people ${sql.insert(second)}`, sql`INSERT INTO people ${sql.insert({ ...second, label: 'Repeated' })}`]));
+            const refused = yield* Effect.flip(Engine.atomic([sql`INSERT INTO people ${sql.insert(parent)}`, sql`INSERT INTO people ${sql.insert(second)}`, sql`INSERT INTO people ${sql.insert({ ...second, label: 'Repeated' })}`]));
             assert.deepStrictEqual({ refused: fault(refused), stored: yield* stored('people') }, { refused: 'UNIQUE', stored: [] });
         }),
     );

@@ -6,7 +6,7 @@ import { SqlClient, type SqlConnection, SqlSchema, Statement } from 'effect/sql'
 import { deparseSync, loadModule, parseSync } from 'pgsql-parser';
 import type { Catalog } from '#/catalog';
 import type { Column } from '#/column';
-import { type Dialect, Engine, Rows } from '#/engine';
+import { Engine } from '#/engine';
 import { catalogDdl, constant, diff, type Identity, identifier, literal, mergeTreeRefusals, methods, Stamp, unsupported } from '#/reconcile';
 import { type Relation, Tokenizer } from '#/relation';
 
@@ -18,7 +18,7 @@ interface Storage {
     readonly extract: '#>' | '#>>';
     readonly element: (sql: SqlClient.SqlClient, text: Statement.Fragment) => Statement.Fragment;
     readonly domain: (sql: SqlClient.SqlClient, subject: Statement.Fragment) => readonly Statement.Fragment[];
-    readonly constant: Dialect['constant'];
+    readonly constant: Engine['Service']['constant'];
 }
 interface Planning {
     readonly sql: SqlClient.SqlClient;
@@ -142,31 +142,38 @@ class PgTable extends PgObject.extend<PgTable>('PgTable')({
 class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tables: Schema.Array(PgTable), scratch: Schema.Array(PgTable) }) {
     // --- [ROWS]
 
-    static readonly member: Rows['Service']['member'] = (sql, field) => sql`e.value ->> ${sql.literal(literal(field))}`;
-    static readonly element: Rows['Service']['element'] = (sql, { kind }, text) => kinds[kind].element(sql, text);
-    static readonly texts: Rows['Service']['texts'] = (sql, body) => sql`jsonb_array_elements_text(${body}) WITH ORDINALITY e(value, position)`;
-    static readonly insertion: Rows['Service']['insertion'] = (sql, body, order) => sql.join(' ', false)([sql`jsonb_array_elements(${body}) e(value)`, 'ORDER BY', order]);
-    static readonly read: Rows['Service']['read'] = (sql, { name, textual }, scope) => (textual ? sql`${scope}${sql(name)}::text AS ${sql(name)}` : sql`${scope}${sql(name)}`);
-    static readonly upsert: Rows['Service']['upsert'] = ({ sql, owner, unqualified, ignore, keys, identity, inserting }, body, set) => {
-        const parts = set.map(({ name }) => sql`${sql(name)}`);
-        const [assigned, held, offered] = [sql.csv(parts.map((part) => sql`${part} = excluded.${part}`)), sql.csv(parts.map((part) => sql`${owner}.${part}`)), sql.csv(parts.map((part) => sql`excluded.${part}`))];
-        const [update, inserted] = [sql`ON CONFLICT (${keys(unqualified)}) DO UPDATE SET ${assigned} WHERE (${held}) IS DISTINCT FROM (${offered})`, sql`${sql(Rows.flags.previous)} IS NULL AS ${sql(Rows.flags.inserted)}`];
-        return inserting(body, Array.isReadonlyArrayNonEmpty(parts) ? update : ignore, sql`WITH (OLD AS ${sql(Rows.flags.previous)}) ${identity(unqualified, inserted)}`);
+    static readonly #rows: Omit<NonNullable<Engine['Service']['rows']>, 'search'> = {
+        member: (sql, field) => sql`e.value ->> ${sql.literal(literal(field))}`,
+        element: (sql, { kind }, text) => kinds[kind].element(sql, text),
+        texts: (sql, body) => sql`jsonb_array_elements_text(${body}) WITH ORDINALITY e(value, position)`,
+        insertion: (sql, body, order) => sql.join(' ', false)([sql`jsonb_array_elements(${body}) e(value)`, 'ORDER BY', order]),
+        read: (sql, { name, textual }, scope) => (textual ? sql`${scope}${sql(name)}::text AS ${sql(name)}` : sql`${scope}${sql(name)}`),
+        upsert: ({ sql, owner, unqualified, ignore, keys, identity, insert, aliases }, body, set) => {
+            const previous = sql('#previous');
+            const parts = set.map(({ name }) => sql`${sql(name)}`);
+            const assigned = sql.csv(parts.map((part) => sql`${part} = excluded.${part}`));
+            const held = sql.csv(parts.map((part) => sql`${owner}.${part}`));
+            const offered = sql.csv(parts.map((part) => sql`excluded.${part}`));
+            const update = sql`ON CONFLICT (${keys(unqualified)}) DO UPDATE SET ${assigned} WHERE (${held}) IS DISTINCT FROM (${offered})`;
+            const inserted = sql`${previous} IS NULL AS ${aliases.inserted}`;
+            return insert(body, Array.isReadonlyArrayNonEmpty(parts) ? update : ignore, sql`WITH (OLD AS ${previous}) ${identity(unqualified, inserted)}`);
+        },
+        ensure: ({ sql, unqualified, keys, reads, insert }, body) => {
+            const outer = sql.literal('t.');
+            const held = insert(body, sql`ON CONFLICT (${keys(unqualified)}) DO SELECT`, sql.literal('*'));
+            return sql`WITH held AS (${held}) SELECT DISTINCT ON (${keys(outer)}) ${reads(outer)} FROM held t ORDER BY ${keys(outer)}`;
+        },
+        atomic: Engine.transaction,
+        tenant: (sql, setting, value) => sql`SELECT set_config(${setting}, ${value}, true)`,
     };
-    static readonly ensure: Rows['Service']['ensure'] = ({ sql, unqualified, keys, reads, inserting }, body) => {
-        const [outer, held] = [sql.literal('t.'), inserting(body, sql`ON CONFLICT (${keys(unqualified)}) DO SELECT`, sql.literal('*'))];
-        return sql`WITH held AS (${held}) SELECT DISTINCT ON (${keys(outer)}) ${reads(outer)} FROM held t ORDER BY ${keys(outer)}`;
-    };
-    static readonly atomic = Engine.transaction;
-    static readonly tenant: NonNullable<Rows['Service']['tenant']> = (sql, setting, value) => sql`SELECT set_config(${setting}, ${value}, true)`;
     static readonly configuration = ({ configuration, filters }: Pick<Configuration, 'configuration' | 'filters'>) => identifier([configuration, ...filters]);
     static readonly document = (sql: SqlClient.SqlClient, { columns, tokenizer }: Option.Option.Value<Relation['search']>) => {
         const joined = sql.join(` || ' ' || `, false)(columns.map(({ name }) => sql`coalesce(${sql(name)}, '')`));
         return Tokenizer.$match(tokenizer, { Trigram: () => joined, Words: (words) => sql`to_tsvector(${sql.literal(literal(Pg.configuration(words)))}, ${joined})` });
     };
-    static readonly #search = (extension: Effect.Effect<string, Effect.Error<ReturnType<Rows['Service']['search']>>, SqlClient.SqlClient>): Rows['Service']['search'] =>
-        Effect.fnUntraced(function* (...[{ sql, owner, prefix, unqualified, keys, reads }, searchable, text, pattern, marks, count]: Parameters<Rows['Service']['search']>) {
-            const [body, rank] = [Pg.document(sql, searchable), sql(Rows.flags.rank)];
+    static readonly #search = (extension: Effect.Effect<string, Effect.Error<ReturnType<NonNullable<Engine['Service']['rows']>['search']>>, SqlClient.SqlClient>): NonNullable<Engine['Service']['rows']>['search'] =>
+        Effect.fnUntraced(function* (...[{ sql, owner, prefix, unqualified, keys, reads, aliases }, searchable, text, pattern, marks, count]: Parameters<NonNullable<Engine['Service']['rows']>['search']>) {
+            const body = Pg.document(sql, searchable);
             const { score, source, filter, mark } = yield* Tokenizer.$match(searchable.tokenizer, {
                 Trigram: () =>
                     Effect.map(Effect.provideService(extension, SqlClient.SqlClient, sql), (namespace) => ({
@@ -186,27 +193,26 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
                 },
             });
             const marked = Option.match(marks, { onNone: () => sql.literal('NULL'), onSome: ({ open, close }) => sql`jsonb_build_object(${sql.csv(searchable.columns.flatMap((entry) => [literal(entry.name), mark(entry.name, open, close)]))})` });
-            return yield* sql`SELECT ${reads(unqualified)}, ${score} AS ${rank}, ${marked} AS ${sql(Rows.flags.highlight)} FROM ${source} WHERE ${filter} ORDER BY ${rank} DESC, ${keys(prefix)} LIMIT ${count}`;
+            return yield* sql`SELECT ${reads(unqualified)}, ${score} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${source} WHERE ${filter} ORDER BY ${aliases.rank} DESC, ${keys(prefix)} LIMIT ${count}`;
         });
 
     // --- [DDL]
 
-    static readonly type: Dialect['type'] = ({ kind }) => kinds[kind].type;
-    static readonly constant: Dialect['constant'] = (entry, value) => kinds[entry.kind].constant(entry, value);
-    static readonly codePoints: Dialect['codePoints'] = (sql, subject) => sql`char_length(${subject})`;
-    static readonly cased: Dialect['cased'] = (sql, subject, _, casing) => sql`${sql.literal(casing)}(${subject}::text) = ${subject}::text`;
-    static readonly domain: Dialect['domain'] = (sql, subject, kind) => kinds[kind].domain(sql, subject);
-    static readonly projection: Dialect['projection'] = (sql, { kind }, { from, path }) => sql`(${sql(from)} ${sql.literal(kinds[kind].extract)} ARRAY[${sql.literal(path.map(literal).join(', '))}])::${sql.literal(kinds[kind].type)}`;
-    static readonly generated: Dialect['generated'] = (sql, expression) => sql`GENERATED ALWAYS AS (${expression}) VIRTUAL`;
-    static readonly constraint: Dialect['constraint'] = (sql, name, text) => sql`CONSTRAINT ${sql(name)} ${text}`;
-    static readonly casefold: Dialect['casefold'] = (sql, name) => sql`casefold(${sql(name)} COLLATE pg_unicode_fast)`;
-    static readonly opclass: NonNullable<Dialect['opclass']> = (method, kind) => Option.flatten(Option.fromUndefinedOr(opclasses[method][kind]));
-    static readonly projected: Dialect['projected'] = (sql, expression) => sql`(${expression})`;
-    static readonly methods: Dialect['methods'] = methods;
-    static readonly covering: Dialect['covering'] = (sql, _, include) => ({ keys: [], clause: Array.isReadonlyArrayNonEmpty(include) ? [sql`INCLUDE (${sql.csv(include.map((name) => Statement.fragment([sql(name)])))})`] : [] });
-    static readonly suffix: Dialect['suffix'] = (sql) => sql.literal('');
-    static readonly rename: Dialect['rename'] = (sql, from, to) => sql`ALTER TABLE ${sql(from)} RENAME TO ${to}`;
-    static readonly fulltext: NonNullable<Dialect['fulltext']> = (sql, owner, search) => {
+    static readonly type: Engine['Service']['type'] = ({ kind }) => kinds[kind].type;
+    static readonly constant: Engine['Service']['constant'] = (entry, value) => kinds[entry.kind].constant(entry, value);
+    static readonly codePoints: Engine['Service']['codePoints'] = (sql, subject) => sql`char_length(${subject})`;
+    static readonly cased: Engine['Service']['cased'] = (sql, subject, casing) => sql`${sql.literal(casing)}(${subject}::text) = ${subject}::text`;
+    static readonly domain: Engine['Service']['domain'] = (sql, subject, kind) => kinds[kind].domain(sql, subject);
+    static readonly projection: Engine['Service']['projection'] = (sql, { kind }, { from, path }) => sql`(${sql(from)} ${sql.literal(kinds[kind].extract)} ARRAY[${sql.literal(path.map(literal).join(', '))}])::${sql.literal(kinds[kind].type)}`;
+    static readonly generated: Engine['Service']['generated'] = (sql, expression) => sql`GENERATED ALWAYS AS (${expression}) VIRTUAL`;
+    static readonly constraint: NonNullable<Engine['Service']['constraint']> = (sql, name, text) => sql`CONSTRAINT ${sql(name)} ${text}`;
+    static readonly casefold: Engine['Service']['casefold'] = (sql, name) => sql`casefold(${sql(name)} COLLATE pg_unicode_fast)`;
+    static readonly opclass: NonNullable<Engine['Service']['opclass']> = (method, kind) => Option.flatten(Option.fromUndefinedOr(opclasses[method][kind]));
+    static readonly projected: NonNullable<Engine['Service']['projected']> = (sql, expression) => sql`(${expression})`;
+    static readonly methods: Engine['Service']['methods'] = methods;
+    static readonly covering: NonNullable<Engine['Service']['covering']> = (sql, _, include) => ({ keys: [], clause: Array.isReadonlyArrayNonEmpty(include) ? [sql`INCLUDE (${sql.csv(include.map((name) => Statement.fragment([sql(name)])))})`] : [] });
+    static readonly rename: Engine['Service']['rename'] = (sql, from, to) => sql`ALTER TABLE ${sql(from)} RENAME TO ${to}`;
+    static readonly fulltext: NonNullable<Engine['Service']['fulltext']> = (sql, owner, search) => {
         const [name, body] = [identifier([owner, 'search']), Pg.document(sql, search)];
         const words = Option.map(Option.liftPredicate(search.tokenizer, Tokenizer.$is('Words')), ({ configuration, filters }) => ({ name: Pg.configuration({ configuration, filters }), configuration, filters }));
         const key = Option.match(words, { onNone: () => sql`(${body}) ${sql.literal(trigram.classes.gin)}`, onSome: () => body });
@@ -223,7 +229,7 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
             virtual: Option.none(),
         };
     };
-    static readonly policy: NonNullable<Dialect['policy']> = (sql, owner, name, type, setting) => {
+    static readonly policy: NonNullable<Engine['Service']['policy']> = (sql, owner, name, type, setting) => {
         const [policy, rule] = [identifier([owner, 'tenant']), sql`${sql(name)} = nullif(current_setting(${sql.literal(literal(setting))}, true), '')::${sql.literal(type)}`];
         return { name: policy, parts: ['tenant'], rule, text: (role, on = sql`${sql(owner)}`) => sql`CREATE POLICY ${sql(policy)} ON ${on} TO ${role} USING (${rule}) WITH CHECK (${rule})` };
     };
@@ -235,23 +241,23 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
         const text = Option.liftPredicate(Formatter.formatJson(identity), () => !Equal.equals(identity, { origin: name, generation: 0 }));
         return Option.contains(recorded, identity) || Option.isNone(Option.orElse(text, () => recorded)) ? [] : [Pg.#commented(sql, relation, column, text)];
     };
-    static readonly comment: Dialect['comment'] = (sql, name, identity) => ({ inline: sql.literal(''), trailing: [], statements: (relation, column) => Pg.#stamped(sql, relation, column, name, Option.none(), identity) });
+    static readonly comment: Engine['Service']['comment'] = (sql, name, identity) => ({ statements: (relation, column) => Pg.#stamped(sql, relation, column, name, Option.none(), identity) });
 
     // --- [RECONCILIATION]
 
-    static readonly refusals: Dialect['refusals'] = (relation) => {
+    static readonly refusals: Engine['Service']['refusals'] = (relation) => {
         const named = Record.fromIterableBy(Object.values(relation.columns), Struct.get('name'));
         const refused = relation.indexes.flatMap(({ keys, method }) => Array.getSomes(keys.map(({ column, casefold }) => Option.filter(Record.get(named, column), ({ kind }) => !Object.hasOwn(opclasses[method], casefold ? 'text' : kind)))));
         return [...unsupported(relation.name, 'opclass', Array.dedupe(refused), Function.constTrue), ...mergeTreeRefusals(relation)];
     };
-    static readonly role: NonNullable<Dialect['role']> = (sql) => Effect.map(SqlSchema.findOne({ Request: Schema.Void, Result: Role, execute: () => sql`SELECT current_user AS role` })(undefined), Struct.get('role'));
+    static readonly role: NonNullable<Engine['Service']['role']> = (sql) => Effect.map(SqlSchema.findOne({ Request: Schema.Void, Result: Role, execute: () => sql`SELECT current_user AS role` })(undefined), Struct.get('role'));
     static readonly execute = Engine.transaction;
     static readonly transactional = true;
     static readonly #held = (sql: SqlClient.SqlClient, connection: SqlConnection.Connection) =>
         Effect.acquireRelease(Effect.repeat(connection.executeUnprepared(...sql`SELECT 1 WHERE pg_try_advisory_lock(hashtextextended(current_schema(), 0))`.compile(true), undefined), { until: Array.isReadonlyArrayNonEmpty, schedule: Schedule.exponential(Duration.millis(1)) }), () =>
             Effect.orDie(connection.executeUnprepared(...sql`SELECT pg_advisory_unlock(hashtextextended(current_schema(), 0))`.compile(true), undefined)),
         );
-    static readonly exclusive: NonNullable<Dialect['exclusive']> = (sql, effect) => Effect.scoped(Effect.flatMap(sql.reserve, (connection) => Effect.andThen(Pg.#held(sql, connection), effect)));
+    static readonly exclusive: NonNullable<Engine['Service']['exclusive']> = (sql, effect) => Effect.scoped(Effect.flatMap(sql.reserve, (connection) => Effect.andThen(Pg.#held(sql, connection), effect)));
     static readonly #concurrently = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, session: readonly { readonly name: string; readonly value: string }[], steps: Array.NonEmptyReadonlyArray<{ readonly statement: Statement.Statement<object>; readonly observed: readonly Statement.Statement<object>[] }>) {
         const connection = yield* Effect.acquireRelease(sql.reserve, (reserved) => Effect.orDie(reserved.executeUnprepared(...sql`SELECT set_config(name, reset_val, false) FROM pg_settings WHERE name = ANY(${session.map(Struct.get('name'))})`.compile(true), undefined)));
         const run = (statement: Statement.Statement<object>) => connection.executeUnprepared(...statement.compile(true), undefined);
@@ -398,13 +404,13 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
                 ...Pg.#secured(planning, ddl, live, desired.policies, entry.prior),
                 ...Pg.#stamped(sql, owner, Option.none(), declared.name, entry.recorded, entry.identity),
                 ...stamps.flatMap(({ definition, recorded, identity }) => Pg.#stamped(sql, owner, Option.some(definition.name), definition.name, recorded, { ...identity, digest: definition.digest })),
-                ...added.flatMap(({ definition }) => definition.comment.statements(owner, Option.some(definition.name))),
+                ...added.flatMap(({ definition }) => definition.comment.statements?.(owner, Option.some(definition.name)) ?? []),
             ],
             concurrent: [...indexes.dropped, ...[...indexes.built, ...constraints.enforced.map((name) => sql`ALTER TABLE ${owner} ALTER CONSTRAINT ${sql(name)} ENFORCED`), ...validated.map((name) => sql`ALTER TABLE ${owner} VALIDATE CONSTRAINT ${sql(name)}`)].map((statement) => ({ statement, observed: [] }))],
             undeclared: { indexes: indexes.indexes, references: constraints.references },
         };
     };
-    static readonly plan: Dialect['plan'] = Effect.fnUntraced(
+    static readonly plan: Engine['Service']['plan'] = Effect.fnUntraced(
         function* (sql: SqlClient.SqlClient, catalog: Catalog, runtime: Option.Option<string>) {
             const ddl = yield* catalogDdl(sql, Pg, catalog);
             const indexes = ddl.flatMap(({ ddl: table }) => table.indexes);
@@ -471,7 +477,7 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
 
     // --- [LAYERS]
 
-    static readonly #client = (names: Dialect['names']) => {
+    static readonly #client = (names: Engine['Service']['names']) => {
         const { OID, decode, encode } = PgTypes;
         const registry = PgTypes.makeRegistry();
         const register = (oid: number, read: PgTypes.Codec<unknown>['decode']) => registry.register(oid, { decode: read, encode: (value) => encode(value, oid) });
@@ -481,18 +487,15 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
         register(OID.bool, (bytes) => Result.map(decode(bytes, OID.bool, 1), Number));
         return { ...names, transformJson: false, types: registry };
     };
-    static readonly #engine = (names: Dialect['names']) => {
+    static readonly #engine = (names: Engine['Service']['names']) => {
         const extension = Effect.cachedWithTTL(Effect.map(trigramNamespace(undefined), Struct.get('namespace')), (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero));
-        return Layer.merge(
-            Layer.succeed(Engine, { ...Pg, names }),
-            Layer.effect(
-                Rows,
-                Effect.map(extension, (held) => ({ ...Pg, search: Pg.#search(held) })),
-            ),
+        return Layer.effect(
+            Engine,
+            Effect.map(extension, (held) => ({ ...Pg, names, rows: { ...Pg.#rows, search: Pg.#search(held) } })),
         );
     };
-    static readonly layer = (config: Omit<PgClient.PgPoolConfig, 'types' | 'transformJson' | keyof Dialect['names']>, names: Dialect['names'] = Engine.names.snake) => Pg.#engine(names).pipe(Layer.provideMerge(PgClient.layer({ ...config, ...Pg.#client(names) })));
-    static readonly layerConfig = (config: Config.Wrap<Omit<PgClient.PgPoolConfig, 'types' | 'transformJson' | keyof Dialect['names']>>, names: Dialect['names'] = Engine.names.snake) =>
+    static readonly layer = (config: Omit<PgClient.PgPoolConfig, 'types' | 'transformJson' | keyof Engine['Service']['names']>, names: Engine['Service']['names'] = Engine.names.snake) => Pg.#engine(names).pipe(Layer.provideMerge(PgClient.layer({ ...config, ...Pg.#client(names) })));
+    static readonly layerConfig = (config: Config.Wrap<Omit<PgClient.PgPoolConfig, 'types' | 'transformJson' | keyof Engine['Service']['names']>>, names: Engine['Service']['names'] = Engine.names.snake) =>
         Pg.#engine(names).pipe(
             Layer.provideMerge(
                 Config.unwrap(config).pipe(
