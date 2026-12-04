@@ -55,7 +55,7 @@ class DarwinFfi extends Context.Service<DarwinFfi>()('@rasm/darwin/ffi/DarwinFfi
             Struct.lambda<Send>(({ selector, signature }) => {
                 const message = lib.toFunction(messenger, signature);
                 const named = native.sel_registerName(selector);
-                return (receiver, ...rest) => message(receiver, named, ...rest);
+                return (receiver, ...rest): unknown => message(receiver, named, ...rest);
             }),
         );
         const names = getSystemErrorMap();
