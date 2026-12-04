@@ -48,7 +48,8 @@ class DarwinFfi extends Context.Service<DarwinFfi>()('@rasm/darwin/ffi/DarwinFfi
             Struct.lambda<Send>((signature) => lib.toFunction(messenger, signature)),
         );
         const names = getSystemErrorMap();
-        const errno = () => ffi.getInt32(native.__error());
+        const location = native.__error();
+        const errno = () => ffi.getInt32(location);
         const refused = (call: Call, code = errno()) => {
             const [name] = names.get(-code) ?? [];
             return PlatformError.systemError({ _tag: name === undefined ? 'Unknown' : systemErrorTag(name), ...call, description: `${ffi.toString(native.strerror(code))} (${name ?? code})` });
