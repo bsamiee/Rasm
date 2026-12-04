@@ -1,7 +1,7 @@
 import { HostError } from '@rasm/object-model/host-error';
 import { HostObject } from '@rasm/object-model/host-object';
 import { Peer } from '@rasm/rpc/peer';
-import { layer } from '@rasm/telemetry/otlp';
+import { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import fs from 'adobe:fs';
 import uxp, { entrypoints } from 'adobe:uxp';
 import { formatHex8 } from 'culori/fn';
@@ -52,7 +52,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
                 Schema.decodeUnknownEffect(Entrypoints)(entrypoints),
             ]);
             const rejections = Stream.runForEach(Stream.fromEventListener<PromiseRejectionEvent>(globalThis, 'unhandledrejection'), ({ reason }) => Effect.logError('unhandled rejection', Cause.die(reason))).pipe(Effect.forkScoped, Layer.effectDiscard);
-            const runtime = ManagedRuntime.make(Layer.merge(pluginLayer, rejections).pipe(Layer.provideMerge([Layer.succeed(UxpPlugin)(manifest), Layer.provide(layer({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]), Layer.provideMerge(hostLayer)));
+            const runtime = ManagedRuntime.make(Layer.merge(pluginLayer, rejections).pipe(Layer.provideMerge([Layer.succeed(UxpPlugin)(manifest), Layer.provide(OtlpTelemetry.layerFromConfig({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]), Layer.provideMerge(hostLayer)));
             const [runningCommands, panelEntries] = yield* Effect.all([FiberMap.make<string, unknown, F>(), Effect.all(Record.map(panels, (body) => Effect.all({ body: Effect.succeed(body), slot: ScopedRef.fromAcquire(Effect.void) })))]).pipe(Scope.provide(runtime.scope));
             const decodeElement = Schema.decodeUnknownEffect(Schema.instanceOf(HTMLElement));
             const runPanel = <X>(effect: Effect.Effect<unknown, X, UxpHost | UxpPlugin>): Promise<void> => runtime.runPromise(effect.pipe(logFailure, Effect.asVoid));

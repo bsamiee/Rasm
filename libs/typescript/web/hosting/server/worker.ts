@@ -1,6 +1,6 @@
 import { layer as cloudflareTracer } from '@effect/platform-cloudflare/CloudflareTracer';
 import { ATTR_FAAS_CRON, ATTR_FAAS_INVOCATION_START_TIME, ATTR_FAAS_TRIGGER, ATTR_MESSAGING_DESTINATION_NAME, ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_TYPE, FAAS_TRIGGER_VALUE_TIMER, MESSAGING_OPERATION_TYPE_VALUE_PROCESS } from '@opentelemetry/semantic-conventions/incubating';
-import { layer as otlpLayer } from '@rasm/telemetry/otlp';
+import { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import { env } from 'cloudflare:workers';
 import { ConfigProvider, Context, DateTime, Duration, Effect, Exit, Function, Layer, Predicate, Record, Scheduler, Schema, Scope } from 'effect';
 import { FetchHttpClient, HttpEffect, HttpRouter, type HttpServerRequest, type HttpServerResponse } from 'effect/http';
@@ -29,7 +29,7 @@ const Invocation = Context.Reference<Layer.Layer<never>>('@rasm/web-hosting/serv
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const telemetry = (options?: Parameters<typeof otlpLayer>[0]) => Layer.merge(cloudflareTracer, Layer.succeed(Invocation, otlpLayer(options).pipe(Layer.provide(FetchHttpClient.layer))));
+const telemetry = (options?: Parameters<typeof OtlpTelemetry.layerFromConfig>[0]) => Layer.merge(cloudflareTracer, Layer.succeed(Invocation, OtlpTelemetry.layerFromConfig(options).pipe(Layer.provide(FetchHttpClient.layer))));
 const executeInvocation = Effect.fnUntraced(function* <R, A, E>(execution: ExecutionContext, pending: Set<Promise<unknown>>, effect: Effect.Effect<A, E, R | Execution | Scope.Scope>) {
     const scope = yield* Scope.make();
     const base = yield* Effect.context<R | Execution>();
