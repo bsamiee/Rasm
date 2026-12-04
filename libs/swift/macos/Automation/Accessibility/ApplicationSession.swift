@@ -57,7 +57,6 @@ package actor ApplicationSession {
         String(describing: ApplicationSession.self),
         directoryHint: .isDirectory,
     )
-    private static let actions = DispatchQueue(label: String(reflecting: ApplicationSession.self), attributes: .concurrent)
 
     package nonisolated let instance: Instance
     package private(set) var language: Locale.Language
@@ -1084,6 +1083,8 @@ package actor ApplicationSession {
 
     // --- [MENUS]
 
+    private static let actions = DispatchQueue(label: String(reflecting: ApplicationSession.self), attributes: .concurrent)
+
     private func track(_ menu: AXUIElement, openedBy control: Control? = nil) throws(ApplicationFailure) {
         let head: Element = read(menu).element
         guard head.role == .menu, let frame = head.frame, !frame.isEmpty else { return }
@@ -1234,10 +1235,10 @@ package actor ApplicationSession {
                 }
                 let readback: Opening? = try await Task.withTimeout(messagingTimeout, clock: clock) { () async throws(ApplicationFailure) -> Opening in
                     let states = events.filter { message in message.is(\.state) }.map { _ in Result<AXError, ApplicationFailure>?.none }
-                    if let read = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) { return read }
-                    for await wake in merge(states, replies.map(Optional.some)) {
+                    for await wake in chain([Result<AXError, ApplicationFailure>?.none].async, merge(states, replies.map(Optional.some))) {
                         _ = try wake?.get()
-                        if let read = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) { return read }
+                        guard let read = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) else { continue }
+                        return read
                     }
                     throw ApplicationFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
                 }

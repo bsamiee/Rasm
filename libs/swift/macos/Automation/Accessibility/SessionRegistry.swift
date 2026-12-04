@@ -13,44 +13,7 @@ import System
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package actor SessionRegistry {
-    package struct Update: Sendable {
-        let instance: Instance
-        let message: ApplicationSession.Message?
-        let language: Locale.Language
-    }
-
-    package struct TrackedState: Equatable, Sendable {
-        package var state: InstanceState
-        package let language: Locale.Language?
-    }
-
-    package struct DiagnosticsReport: Encodable, Sendable {
-        private enum CodingKeys: CodingKey {
-            case reports, samples, logs, unified, unreadable
-        }
-
-        let reports: [DiagnosticReport]
-        let samples: [URL]
-        let logs: [LogLine]
-        let unified: EncodedResult<[LogEntry]>
-        let unreadable: [any ModuleError]
-
-        package func encode(to encoder: any Encoder) throws {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(reports, forKey: .reports)
-            try fields.encode(samples, forKey: .samples)
-            try fields.encode(logs, forKey: .logs)
-            try fields.encode(unified, forKey: .unified)
-            var failures = fields.nestedUnkeyedContainer(forKey: .unreadable)
-            for failure in unreadable { try failures.encode(failure) }
-        }
-    }
-
-    private enum Change: Sendable {
-        case listed(Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>)
-        case watched(instance: Instance, state: TrackedState)
-        case released(Instance)
-    }
+    // --- [STATE]
 
     private var held: [ProcessInstance: ApplicationSession] = [:]
     private var reporting: Task<Void, Never>?
@@ -84,6 +47,8 @@ package actor SessionRegistry {
                 }
         }
     }
+
+    // --- [SESSIONS]
 
     func instance(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) throws(ApplicationFailure) -> Instance {
         let running: Instance?
@@ -122,6 +87,54 @@ package actor SessionRegistry {
 
     package func resolve(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) async throws(ApplicationFailure) -> ApplicationSession {
         await session(for: try instance(process, matching: matching))
+    }
+
+    package func finish() async {
+        reporting?.cancel()
+        let active: [ApplicationSession] = Array(held.values)
+        await withDiscardingTaskGroup { group in
+            for session in active { group.addTask { await session.finish() } }
+        }
+    }
+
+    package func release(_ process: ProcessInstance) async {
+        guard let released = held.removeValue(forKey: process) else { return }
+        await released.finish()
+    }
+
+    private func remove(_ process: ProcessInstance, _ session: ApplicationSession) { if held[process] === session { held[process] = nil } }
+
+    private func sessions() -> AsyncStream<ApplicationSession> {
+        let (stream, continuation) = AsyncStream<ApplicationSession>.makeStream()
+        let id = UUID()
+        continuation.onTermination = { _ in self.followers.withLock { following in following[id] = nil } }
+        followers.withLock { following in following[id] = continuation }
+        for session in held.values { continuation.yield(session) }
+        return stream
+    }
+
+    // --- [DIAGNOSTICS]
+
+    package struct DiagnosticsReport: Encodable, Sendable {
+        private enum CodingKeys: CodingKey {
+            case reports, samples, logs, unified, unreadable
+        }
+
+        let reports: [DiagnosticReport]
+        let samples: [URL]
+        let logs: [LogLine]
+        let unified: EncodedResult<[LogEntry]>
+        let unreadable: [any ModuleError]
+
+        package func encode(to encoder: any Encoder) throws {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(reports, forKey: .reports)
+            try fields.encode(samples, forKey: .samples)
+            try fields.encode(logs, forKey: .logs)
+            try fields.encode(unified, forKey: .unified)
+            var failures = fields.nestedUnkeyedContainer(forKey: .unreadable)
+            for failure in unreadable { try failures.encode(failure) }
+        }
     }
 
     package func diagnostics(
@@ -165,21 +178,6 @@ package actor SessionRegistry {
         return DiagnosticsReport(reports: reports.reports, samples: samples, logs: logs.lines, unified: EncodedResult(unified), unreadable: unreadable.flatMap(\.self))
     }
 
-    package func finish() async {
-        reporting?.cancel()
-        let active: [ApplicationSession] = Array(held.values)
-        await withDiscardingTaskGroup { group in
-            for session in active { group.addTask { await session.finish() } }
-        }
-    }
-
-    package func release(_ process: ProcessInstance) async {
-        guard let released = held.removeValue(forKey: process) else { return }
-        await released.finish()
-    }
-
-    private func remove(_ process: ProcessInstance, _ session: ApplicationSession) { if held[process] === session { held[process] = nil } }
-
     private func report() async {
         let began: Date = .now
         await withDiscardingTaskGroup { group in
@@ -199,25 +197,37 @@ package actor SessionRegistry {
         for session in reached { await session.report(found) }
     }
 
-    private func sessions() -> AsyncStream<ApplicationSession> {
-        let (stream, continuation) = AsyncStream<ApplicationSession>.makeStream()
-        let id = UUID()
-        continuation.onTermination = { _ in self.followers.withLock { following in following[id] = nil } }
-        followers.withLock { following in following[id] = continuation }
-        for session in held.values { continuation.yield(session) }
-        return stream
+    // --- [UPDATES]
+
+    package struct Update: Sendable {
+        let instance: Instance
+        let message: ApplicationSession.Message?
+        let language: Locale.Language
+    }
+
+    package struct TrackedState: Equatable, Sendable {
+        package var state: InstanceState
+        package let language: Locale.Language?
+    }
+
+    private enum Change: Sendable {
+        case listed(Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>)
+        case watched(instance: Instance, state: TrackedState)
+        case released(Instance)
     }
 
     package nonisolated func updates(for matching: @escaping @Sendable (NSRunningApplication) -> Bool) -> some AsyncSequence<Update, Never> & Sendable {
         let (output, delivery) = AsyncStream<Update>.makeStream()
         let following = Task {
-            let requested = await self.sessions().filter { session in matching(session.instance.application) }
             await withDiscardingTaskGroup { group in
                 var followed: [ProcessInstance: ApplicationSession] = [:]
-                for await session in requested where followed.updateValue(session, forKey: session.instance.process) !== session {
+                for await session in await self.sessions()
+                where matching(session.instance.application) && followed.updateValue(session, forKey: session.instance.process) !== session {
                     group.addTask {
-                        for await message in await session.messages() { delivery.yield(Update(instance: session.instance, message: message, language: await session.language)) }
-                        delivery.yield(Update(instance: session.instance, message: nil, language: await session.language))
+                        let messages = await session.messages().map(Optional.some)
+                        for await message in chain(messages, [ApplicationSession.Message?.none].async) {
+                            delivery.yield(Update(instance: session.instance, message: message, language: await session.language))
+                        }
                     }
                 }
             }

@@ -6,7 +6,7 @@ import Foundation
 import Processes
 import System
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
 extension ApplicationSession {
     package enum QuitMode: String, Decodable, Sendable {
@@ -56,46 +56,37 @@ extension ApplicationSession {
                 for (keyword, value) in parameters { built.setParam(value, forKeyword: keyword) }
                 return built
             }
-            let signal: Int32
-            if mode == .forcing {
-                signal = SIGKILL
-            } else {
-                do throws(AppleEventFailure) {
-                    if let closing, let every = Ordinal.every.specifier(DescType(cDocument)) {
-                        let closed = event(
-                            AEEventClass(kAECoreSuite),
-                            AEEventID(kAEClose),
-                            [AEKeyword(keyDirectObject): every, AEKeyword(keyAESaveOptions): NSAppleEventDescriptor(enumCode: closing)],
-                        )
-                        do throws(AppleEventFailure) {
-                            try await NSAppleEventDescriptor.send(closed, within: deadline) { _ in }
-                        } catch {
-                            guard case .replied(let status, _, _) = error.reason, status.code == OSStatus(errAENoSuchObject) else { throw error }
-                        }
+            let closed: Result<Void, AppleEventFailure>? =
+                if let closing, let every = Ordinal.every.specifier(DescType(cDocument)) {
+                    await Result { () async throws(AppleEventFailure) in
+                        let parameters: [AEKeyword: NSAppleEventDescriptor] = [AEKeyword(keyDirectObject): every, AEKeyword(keyAESaveOptions): NSAppleEventDescriptor(enumCode: closing)]
+                        try await NSAppleEventDescriptor.send(event(AEEventClass(kAECoreSuite), AEEventID(kAEClose), parameters), within: deadline) { _ in }
                     }
-                    let quit = event(
-                        AEEventClass(kCoreEventClass),
-                        AEEventID(kAEQuitApplication),
-                        quitting.map { saving in [AEKeyword(keyAESaveOptions): NSAppleEventDescriptor(enumCode: saving)] } ?? [:],
-                    )
-                    try await NSAppleEventDescriptor.send(quit, within: deadline) { _ in }
-                    return nil
-                } catch  where instance.process.hasExited {
-                    return nil
-                } catch  where error.reason == .undelivered(AppleEventFailure.Status(OSStatus(procNotFound))) {
-                    signal = SIGTERM
-                } catch {
-                    return ApplicationFailure(subject: subject, reason: .event(error))
+                } else {
+                    nil
                 }
-            }
-            do throws(Errno) {
-                try instance.process.signal(signal)
-                return nil
-            } catch Errno.noSuchProcess {
-                return nil
-            } catch {
-                return ApplicationFailure(subject: subject, reason: .system(error))
-            }
+            let asked: Result<Void, AppleEventFailure>? =
+                switch (mode, closed) {
+                    case (.forcing, _): nil
+                    case (_, .failure(let error)) where error.reason[case: \.replied]?.0.code != OSStatus(errAENoSuchObject): .failure(error)
+                    case (_, _):
+                        await Result { () async throws(AppleEventFailure) in
+                            let parameters: [AEKeyword: NSAppleEventDescriptor] = quitting.map { saving in [AEKeyword(keyAESaveOptions): NSAppleEventDescriptor(enumCode: saving)] } ?? [:]
+                            try await NSAppleEventDescriptor.send(event(AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication), parameters), within: deadline) { _ in }
+                        }
+                }
+            let signal: Result<Int32?, ApplicationFailure> =
+                switch asked {
+                    case nil: .success(SIGKILL)
+                    case .success: .success(nil)
+                    case .failure where instance.process.hasExited: .success(nil)
+                    case .failure(let error) where error.reason == .undelivered(AppleEventFailure.Status(OSStatus(procNotFound))): .success(SIGTERM)
+                    case .failure(let error): .failure(ApplicationFailure(subject: subject, reason: .event(error)))
+                }
+            return Result { () throws(ApplicationFailure) in
+                guard let chosen = try signal.get() else { return }
+                do throws(Errno) { try instance.process.signal(chosen) } catch Errno.noSuchProcess {} catch { throw ApplicationFailure(subject: subject, reason: .system(error)) }
+            }[case: \.failure]
         }
         let outcome: Result<InstanceState, ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> InstanceState in
             var sent: Bool = false
