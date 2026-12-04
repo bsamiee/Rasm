@@ -9,6 +9,7 @@ vcpkg_download_distfile(
 vcpkg_extract_source_archive(SOURCE_PATH ARCHIVE "${archive}" PATCHES metal-streamed-unet.patch rt-without-ldr-weights.patch)
 vcpkg_replace_string("${SOURCE_PATH}/cmake/oidn_platform.cmake" "set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0)" "")
 vcpkg_replace_string("${SOURCE_PATH}/cmake/oidn_platform.cmake" [[append(OIDN_C_CXX_FLAGS_RELEASE "-fstack-protector")]] "")
+vcpkg_replace_string("${SOURCE_PATH}/cmake/oidn_platform.cmake" [[append\(CMAKE_(SHARED|EXE)_LINKER_FLAGS "-Wl,-bind_at_load"\)]] "" REGEX)
 vcpkg_replace_string("${SOURCE_PATH}/CMakeLists.txt" "install(EXPORT OpenImageDenoise_Exports" "install(EXPORT OpenImageDenoise_Exports NAMESPACE OpenImageDenoise::")
 
 # --- [BUILD] ----------------------------------------------------------------------------
