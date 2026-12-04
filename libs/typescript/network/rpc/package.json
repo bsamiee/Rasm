@@ -19,6 +19,7 @@
     },
     "exports": {
         "./link": "./link.ts",
+        "./subprocess": "./subprocess.ts",
         "./transport": "./transport.ts",
         "./package.json": "./package.json"
     },
@@ -28,6 +29,7 @@
         },
         "exports": {
             "./link": "./dist/link.js",
+            "./subprocess": "./dist/subprocess.js",
             "./transport": "./dist/transport.js",
             "./package.json": "./package.json"
         },

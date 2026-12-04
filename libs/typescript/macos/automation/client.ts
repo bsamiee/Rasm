@@ -1,7 +1,7 @@
 import { spawn } from '@rasm/process/spawn';
-import { layerProtocolChildProcess } from '@rasm/rpc/transport';
+import { Subprocess } from '@rasm/rpc/subprocess';
 import { Array, Cause, Context, Deferred, type Duration, Effect, Fiber, Layer, Number, Option, Path, PubSub, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
-import { Rpc, RpcClient, type RpcClientError, RpcGroup } from 'effect/rpc';
+import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { Action } from '#/action';
 import { Installation } from '#/application/installation';
@@ -96,8 +96,12 @@ class AutomationClient extends Context.Service<AutomationClient, Effect.Success<
         const child = spawn([executable], { stderr: 'inherit', forceKillAfter: Option.getOrUndefined(forceKillAfter) });
         const linked = RpcClient.make(AutomationRpcs, { spanPrefix: AutomationClient.key }).pipe(Effect.flatMap((client) => make(client, connections)));
         const hooks = Layer.succeed(RpcClient.ConnectionHooks)({ onConnect: SubscriptionRef.update(connections, Number.increment), onDisconnect: Effect.void });
+        const protocol = Subprocess.layerProtocol(child).pipe(Layer.provide([hooks, RpcSerialization.layerNdJsonRpc({ maxBufferSize: 'unbounded' })]));
         return {
-            layer: Layer.tap(Layer.provide(Layer.effect(AutomationClient, linked), Layer.provide(layerProtocolChildProcess(child), hooks)), (context) => Deferred.succeed(started, Context.get(context, AutomationClient))),
+            layer: Layer.effect(AutomationClient, linked).pipe(
+                Layer.provide(protocol),
+                Layer.tap((context) => Deferred.succeed(started, Context.get(context, AutomationClient))),
+            ),
             ended: Deferred.await(started).pipe(
                 Effect.flatMap(Struct.get('ended')),
                 Effect.mapError((cause) => new Cause.UnknownError(cause, `${path.basename(executable)} ended before answering`)),

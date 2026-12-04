@@ -1,8 +1,7 @@
 import { Unmatched } from '@rasm/search/unmatched';
-import { Cause, Deferred, Duration, Effect, Equal, Exit, Function, Latch, Layer, Match, MutableRef, Option, pipe, Predicate, Record, Ref, Result, Schedule, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Cause, Deferred, Duration, Effect, Equal, Exit, Latch, Layer, Match, Option, pipe, Predicate, Record, Ref, Result, Schedule, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { Headers, HttpRouter, HttpServerRequest, HttpServerResponse, Url, type UrlParams } from 'effect/http';
 import { Host, NetAddress } from 'effect/net';
-import type { ChildProcessSpawner } from 'effect/process';
 import { type Rpc, RpcClient, type RpcClientError, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
 
@@ -29,32 +28,6 @@ const LOCALHOST = Host.domainNameFromStringUnsafe('localhost');
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const openError = (cause: unknown) => Socket.SocketError.make({ reason: Socket.SocketOpenError.make({ kind: 'Unknown', cause }) });
-const layerProtocolChildProcess = <E, R>(spawn: Effect.Effect<Pick<ChildProcessSpawner.ChildProcessHandle, 'stdin' | 'stdout' | 'exitCode'>, E, R>) =>
-    Effect.gen(function* () {
-        const piped = yield* Socket.fromTransformStream(
-            Effect.gen(function* () {
-                const { stdin, stdout, exitCode } = yield* Effect.mapError(spawn, openError);
-                const requests = new TransformStream<Uint8Array, Uint8Array>();
-                yield* Stream.fromReadableStream({ evaluate: Function.constant(requests.readable), onError: Function.identity }).pipe(Stream.orDie, Stream.run(stdin), Effect.forkScoped);
-                return { readable: Stream.toReadableStream(Stream.interruptWhen(stdout, exitCode)), writable: requests.writable };
-            }),
-        );
-        const reader = Effect.gen(function* () {
-            const [{ pull, upgrade }, answered] = yield* Effect.all([piped.reader, Effect.sync(() => MutableRef.make(false))]);
-            return {
-                upgrade,
-                pull: pull.pipe(
-                    Effect.tap(Effect.sync(() => MutableRef.set(answered, true))),
-                    Effect.mapError((error) => (MutableRef.get(answered) ? error : openError(error))),
-                ),
-            };
-        });
-        const retryPolicy = Schedule.forever.pipe(
-            Schedule.setInputType<Socket.SocketError>(),
-            Schedule.while(({ input }) => !Schema.is(Socket.SocketOpenError)(input.reason)),
-        );
-        return yield* RpcClient.makeProtocolSocket({ pingInterval: Duration.infinity, retryPolicy }).pipe(Effect.provideService(Socket.Socket, Socket.make({ reader, writer: piped.writer })), Effect.provide(RpcSerialization.layerNdJsonRpc({ maxBufferSize: 'unbounded' })));
-    }).pipe(Layer.effect(RpcClient.Protocol));
 const connect = Effect.fnUntraced(
     function* <A, X, Y>(href: string, handler: (socket: Socket.Socket) => Effect.Effect<A, X, Y>) {
         const { reader, writer } = yield* Socket.makeWebSocket(href);
@@ -141,4 +114,4 @@ const listen = Effect.fn('listen')(function* <Rpcs extends Rpc.Any, Peer, RD>(gr
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { dial, layerProtocolChildProcess, listen };
+export { dial, listen };
