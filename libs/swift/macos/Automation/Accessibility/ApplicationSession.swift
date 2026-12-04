@@ -155,35 +155,31 @@ package actor ApplicationSession {
     func start(windows notices: AsyncStream<Result<WindowServerConnection.Notice, ApplicationFailure>>, ending: @escaping @Sendable () async -> Void) {
         let process: pid_t = instance.process.pid
         let own: pid_t = getpid()
-        do throws(ApplicationFailure) {
-            observer = .success(
-                try AXNotificationObserver(process: process) { [weak self] element, name, fields in
-                    guard let self else { return }
-                    let processed: Bool = processedNotifications.values.contains(name)
-                    if processed, let report = Processed(name, fields: fields, from: own) {
-                        for span in processing.withLock({ held in Array(held.values) }) { span.yield(report) }
-                    }
-                    guard !processed else { return }
-                    let named: [AXUIElement] = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements]
-                        .flatMap { key in (fields[key] as? [AnyObject])?.compactMap(AXUIElement.decode) ?? [] }
-                    let announcement: String? = name == .announcementRequested ? (fields[.announcement] as? NSAttributedString)?.string ?? (fields[.announcement] as? String) : nil
-                    let priority: InstanceEvent.Change.Priority? = (fields[.priority] as? Int).flatMap(AXPriority.init(rawValue:)).flatMap(InstanceEvent.Change.Priority.init)
-                    let cleared: Set<NSAccessibility.Notification> = menuVisibility.contains(name) ? menuVisibility : []
-                    pendingNotifications.withLock { pending in
-                        for changed in named.isEmpty ? [element] : named {
-                            pending[changed, default: []].subtract(cleared)
-                            pending[changed, default: []].insert(name)
-                        }
-                    }
-                    noticed.withLock { noticed in
-                        noticed.announced += announcement.map { text in [(text, priority)] } ?? []
-                        for waiter in noticed.waiting[name, default: [:]].values { waiter.yield() }
-                    }
-                    updates.continuation.yield()
+        observer = Result { () throws(ApplicationFailure) -> AXNotificationObserver in
+            try AXNotificationObserver(process: process) { [weak self] element, name, fields in
+                guard let self else { return }
+                let processed: Bool = processedNotifications.values.contains(name)
+                if processed, let report = Processed(name, fields: fields, from: own) {
+                    for span in processing.withLock({ held in Array(held.values) }) { span.yield(report) }
                 }
-            )
-        } catch {
-            observer = .failure(error)
+                guard !processed else { return }
+                let named: [AXUIElement] = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements]
+                    .flatMap { key in (fields[key] as? [AnyObject])?.compactMap(AXUIElement.decode) ?? [] }
+                let announcement: String? = name == .announcementRequested ? (fields[.announcement] as? NSAttributedString)?.string ?? (fields[.announcement] as? String) : nil
+                let priority: InstanceEvent.Change.Priority? = (fields[.priority] as? Int).flatMap(AXPriority.init(rawValue:)).flatMap(InstanceEvent.Change.Priority.init)
+                let cleared: Set<NSAccessibility.Notification> = menuVisibility.contains(name) ? menuVisibility : []
+                pendingNotifications.withLock { pending in
+                    for changed in named.isEmpty ? [element] : named {
+                        pending[changed, default: []].subtract(cleared)
+                        pending[changed, default: []].insert(name)
+                    }
+                }
+                noticed.withLock { noticed in
+                    noticed.announced += announcement.map { text in [(text, priority)] } ?? []
+                    for waiter in noticed.waiting[name, default: [:]].values { waiter.yield() }
+                }
+                updates.continuation.yield()
+            }
         }
         let spoken: String? = applicationElement.rawAttribute(.preferredLanguage).value as? String
         language = spoken.map { spoken in Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: spoken)) } ?? language
@@ -224,24 +220,19 @@ package actor ApplicationSession {
         let spanning: Bool = processing.withLock { held in !held.isEmpty }
         let unwanted: Set<NSAccessibility.Notification> = Set(processedNotifications.values).subtracting(supported ?? []).union(spanning ? [] : [.mainThreadIdle])
         let wanted: Set<NSAccessibility.Notification> = mode == .active ? Set(notifications).subtracting(unwanted) : passiveNotifications
-        let adding: [NSAccessibility.Notification] = notifications.filter { (notification: NSAccessibility.Notification) -> Bool in
-            wanted.contains(notification) && !answered.contains(notification)
-        }
-        let added: [(notification: NSAccessibility.Notification, answer: AXError)] = adding.map {
-            (notification: NSAccessibility.Notification) -> (notification: NSAccessibility.Notification, answer: AXError) in
-            (notification, observer.addNotification(notification, for: applicationElement))
-        }
-        let removing: [NSAccessibility.Notification] = answered.subtracting(wanted).filter { (notification: NSAccessibility.Notification) -> Bool in
-            steps.running == 0 || notification == .mainThreadIdle
-        }
-        let removed: [(notification: NSAccessibility.Notification, answer: AXError)] = removing.map {
-            (notification: NSAccessibility.Notification) -> (notification: NSAccessibility.Notification, answer: AXError) in
-            (notification, observer.removeNotification(notification, for: applicationElement))
-        }
-        let addedNotifications: [NSAccessibility.Notification] = added.filter { entry in entry.answer != .cannotComplete }.map(\.notification)
-        let removedNotifications: [NSAccessibility.Notification] = removed.filter { entry in entry.answer != .cannotComplete }.map(\.notification)
-        answered.formUnion(addedNotifications)
-        answered.subtract(removedNotifications)
+        let added: [(notification: NSAccessibility.Notification, answer: AXError)] =
+            notifications
+            .filter { (notification: NSAccessibility.Notification) -> Bool in wanted.contains(notification) && !answered.contains(notification) }
+            .map { (notification: NSAccessibility.Notification) -> (notification: NSAccessibility.Notification, answer: AXError) in
+                (notification, observer.addNotification(notification, for: applicationElement))
+            }
+        let removed: [(notification: NSAccessibility.Notification, answer: AXError)] = answered.subtracting(wanted)
+            .filter { (notification: NSAccessibility.Notification) -> Bool in steps.running == 0 || notification == .mainThreadIdle }
+            .map { (notification: NSAccessibility.Notification) -> (notification: NSAccessibility.Notification, answer: AXError) in
+                (notification, observer.removeNotification(notification, for: applicationElement))
+            }
+        answered.formUnion(added.filter { entry in entry.answer != .cannotComplete }.map(\.notification))
+        answered.subtract(removed.filter { entry in entry.answer != .cannotComplete }.map(\.notification))
         for (notification, answer) in added + removed
         where ![AXError.success, .cannotComplete, .notificationUnsupported, .notificationAlreadyRegistered, .notificationNotRegistered].contains(answer) {
             send(.failure(ApplicationFailure(answer, subject: "\(notification.rawValue) of \(instance.application.name)", process: instance.process.pid)))
@@ -564,10 +555,12 @@ package actor ApplicationSession {
     private func intern(_ locator: Locator) -> Int {
         let (inserted, ref) = locators.append(locator)
         guard inserted else { return ref }
-        do {
-            try tableFile.handle.get().write(contentsOf: JSONEncoder.jsonLines.encodeLine(locator.steps))
-        } catch {
-            send(.failure(error as? ApplicationFailure ?? ApplicationFailure(subject: tableFile.url.path(percentEncoded: false), cause: error)))
+        switch tableFile.handle {
+            case .success(let handle):
+                do { try handle.write(contentsOf: JSONEncoder.jsonLines.encodeLine(locator.steps)) } catch {
+                    send(.failure(ApplicationFailure(subject: tableFile.url.path(percentEncoded: false), cause: error)))
+                }
+            case .failure(let failure): send(.failure(failure))
         }
         return ref
     }

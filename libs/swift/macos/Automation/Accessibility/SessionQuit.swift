@@ -27,11 +27,11 @@ extension ApplicationSession {
 
     private nonisolated func quit(
         _ mode: QuitMode,
-        within deadline: Duration = NSAppleEventDescriptor.replyDeadline,
-        in dictionary: ScriptingDictionary? = nil,
+        in dictionary: ScriptingDictionary?,
         clock: some Clock<Duration> & Sendable = ContinuousClock(),
     ) async throws(ApplicationFailure) -> InstanceState {
         let subject = "quit of \(instance.application.name)"
+        let deadline: Duration = NSAppleEventDescriptor.replyDeadline
         let saves = { (eventClass: AEEventClass, eventID: AEEventID) -> Bool in
             dictionary?.commands.contains { command in
                 command.eventClass == eventClass && command.eventID == eventID && command.parameters.contains { parameter in parameter.code == AEKeyword(keyAESaveOptions) }
