@@ -20,9 +20,7 @@ const KernelStatistics = Layer.effect(
     Effect.gen(function* () {
         const { ffi, lib, native, errno, refused, machRefused } = yield* DarwinFfi;
         const { ifmibdata, vm_statistics64: vm, proc_taskinfo: taskinfo, proc_fdinfo: fdinfo } = sdk.structs;
-        const decodeInterface = decoder(ifmibdata.fields);
-        const decodeStatistics = decoder(vm.fields);
-        const decodeTask = decoder(taskinfo.fields);
+        const [decodeInterface, decodeStatistics, decodeTask] = yield* Effect.all([decoder(ifmibdata.fields), decoder(vm.fields), decoder(taskinfo.fields)]);
         const readTraffic = (values: ReturnType<typeof decodeInterface>) => Record.map(TRAFFIC, (role) => Record.map(role, (name) => Number(values[name])));
         const label = ifmibdata.text.ifmd_name;
         const { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT, IFMIB_IFDATA, IFDATA_GENERAL, IFF_UP, IFF_RUNNING, HOST_VM_INFO64, HOST_VM_INFO64_COUNT, PROC_PIDLISTFDS, PROC_PIDTASKINFO } = sdk.constants;

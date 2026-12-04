@@ -164,13 +164,14 @@ class DarwinFfi extends Context.Service<DarwinFfi>()('@rasm/darwin/ffi/DarwinFfi
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decoder = <const Name extends string>(fields: Record.ReadonlyRecord<Name, unknown>) => {
-    const layout = Record.map(fields, (field) => Schema.decodeUnknownSync(Field)(field));
-    return (record: Uint8Array) => {
-        const view = new DataView(record.buffer, record.byteOffset, record.byteLength);
-        return Record.map(layout, ({ offset, type }) => READERS[type](view, offset));
-    };
-};
+const decoder = <const Name extends string>(fields: Record.ReadonlyRecord<Name, unknown>) =>
+    Schema.decodeUnknownEffect(Schema.Struct(Record.map(fields, () => Field)))(fields).pipe(
+        Effect.orDie,
+        Effect.map((layout) => (record: Uint8Array) => {
+            const view = new DataView(record.buffer, record.byteOffset, record.byteLength);
+            return Record.map(layout, ({ offset, type }) => READERS[type](view, offset));
+        }),
+    );
 const enumerator = <const Name extends string, Value extends number | string>(group: Record.ReadonlyRecord<Name, Value>, value: Value, call: Call) =>
     Option.match(
         Record.findFirst(group, (member) => member === value),
