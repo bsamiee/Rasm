@@ -27,7 +27,7 @@
         "./launchd": "./launchd.ts",
         "./log": "./log.ts",
         "./metrics": "./metrics.ts",
-        "./notify": "./notify.ts",
+        "./notification": "./notification.ts",
         "./processes": "./processes.ts",
         "./package.json": "./package.json"
     },
@@ -42,7 +42,7 @@
             "./launchd": "./dist/launchd.js",
             "./log": "./dist/log.js",
             "./metrics": "./dist/metrics.js",
-            "./notify": "./dist/notify.js",
+            "./notification": "./dist/notification.js",
             "./processes": "./dist/processes.js",
             "./package.json": "./package.json"
         },

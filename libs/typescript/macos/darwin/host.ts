@@ -2,7 +2,7 @@ import { Context, Duration, Effect, Function, Layer, Match, Option, PlatformErro
 import { SecureRandom } from 'effect/crypto';
 import { CoreFoundation } from '#/core-foundation';
 import { Ffi } from '#/ffi';
-import { DarwinNotification } from '#/notify';
+import { DarwinNotification } from '#/notification';
 import { sdk } from '#/sdk';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -86,7 +86,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
         const changes = Stream.unwrap(
             Effect.gen(function* () {
                 const bridge = `${call('changes', 'notify_post').module}/${yield* random.uuidV7()}`;
-                const posted = yield* notification.notifications([bridge, LOW_POWER_MODE, ...Record.values(notify)]);
+                const posted = yield* notification.watch([bridge, LOW_POWER_MODE, ...Record.values(notify)]);
                 const context = native.strdup(bridge);
                 if (context === 0n) {
                     return yield* failPosix(call('changes', 'strdup', bridge));
