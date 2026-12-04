@@ -1,6 +1,6 @@
 import { Array, Data, Filter, HashMap, HashSet, Match, Option, pipe, Predicate, Record, Struct } from 'effect';
 import { type ArithmExpr, type BraceExp, type DblQuoted, LangVariant, type Lit, type ParamExp, ParExpOperator, ParNamesOperator, type Replace, type SglQuoted, type Slice, type Word, type WordPart } from 'sh-syntax';
-import { evaluate } from '#/evaluation/arithmetic';
+import { Integer } from '#/evaluation/arithmetic';
 import { Binding } from '#/evaluation/binding';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
@@ -257,7 +257,7 @@ const alternate = (parts: readonly WordPart[], braces: Braces, pick: (part: Word
 // --- [PARAMETERS]
 
 const calculate = (expression: ArithmExpr | null, scope: Scope, frame: Frame) =>
-    evaluate(expression, scope, {
+    Integer.evaluate(expression, scope, {
         dialect: frame.dialect,
         text: (word, from) => {
             const [next, chunks] = expandWord(word, from, frame);
@@ -514,7 +514,7 @@ const expandPart = (part: WordPart, trailing: readonly string[], scope: Scope, f
             ProcSubst: (node): Evaluated => [scope, [Chunk.Unknown({ origin: substituted(node), certain: true, many: false })]],
             ArithmExp: ({ x }): Evaluated => {
                 const [next, result] = calculate(x, scope, frame);
-                const chunks = Match.valueTags(result, {
+                const chunks = Integer.$match(result, {
                     Known: ({ value }) => [emit(`${value}`, frame)],
                     Unknown: () => [Chunk.Refusal({ origin: Origin.Arithmetic(), certain: false }), obscure(Origin.Arithmetic(), frame)],
                     Refused: () => [Chunk.Refusal({ origin: Origin.Arithmetic(), certain: true })],
