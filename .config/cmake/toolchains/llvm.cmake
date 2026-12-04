@@ -8,9 +8,7 @@ cmake_policy(VERSION 4.5)
 find_program(CMAKE_CXX_COMPILER clang++ REQUIRED)
 block(SCOPE_FOR VARIABLES)
     execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-prog-name=clang OUTPUT_VARIABLE clang OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-prog-name=clang-scan-deps OUTPUT_VARIABLE scanner OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
     find_program(CMAKE_C_COMPILER "${clang}" REQUIRED)
-    find_program(CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS "${scanner}" REQUIRED)
 endblock()
 
 # --- [RUNTIME_FLAGS]
