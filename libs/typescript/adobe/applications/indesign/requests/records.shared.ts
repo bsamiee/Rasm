@@ -1,6 +1,6 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import { TextStyle } from '@rasm/typography/style/text';
-import { request, Written } from '@rasm/uxp/requests';
+import { UxpPeer } from '@rasm/uxp/peer';
 import { Effect, Option, Record, Schema, Struct } from 'effect';
 import { RpcGroup } from 'effect/rpc';
 import { Inspection, Slice } from '#/inspection/records.shared';
@@ -26,6 +26,7 @@ const Value = Object.assign(Codec, { Fields: Schema.Record(Schema.String, Codec)
 
 // --- [OBJECTS]
 
+const Written = Specifier.Reference.mapFields(Struct.assign({ written: Schema.Array(Schema.String) }));
 class Inspect extends Schema.Class<Inspect, { readonly brand: unique symbol }>('Inspect')({
     target: Specifier.FromString,
     fields: Schema.String.pipe(Schema.NonEmptyArray, Schema.OptionFromOptionalKey),
@@ -96,7 +97,7 @@ class FontSource extends Schema.Class<FontSource, { readonly brand: unique symbo
 }
 class Typeset extends Schema.Class<Typeset, { readonly brand: unique symbol }>('Typeset')({ target: Schema.String, settings: Schema.OptionFromOptionalKey(TextStyle.Partial.check(Schema.isMinProperties(1))) }) {
     static readonly Result = TextStyle;
-    static readonly Rpcs = RpcGroup.make(request('runs', Runs), request('kerns', Kerns), request('typeset', Typeset), request('font', FontName), request('fontSource', FontSource));
+    static readonly Rpcs = RpcGroup.make(UxpPeer.rpc('runs', Runs), UxpPeer.rpc('kerns', Kerns), UxpPeer.rpc('typeset', Typeset), UxpPeer.rpc('font', FontName), UxpPeer.rpc('fontSource', FontSource));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,7 +1,6 @@
 import { HostError } from '@rasm/object-model/host-error';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
-import type { Render } from '@rasm/uxp/requests';
 import type { File } from 'adobe:uxp';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
 import { Illustrator } from '#/scripting/application';
@@ -14,7 +13,7 @@ const Artboard = Schema.Struct({ artboardRect: Rect });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const render = Effect.fnUntraced(function* ({ target }: Render, written: File) {
+const render = Effect.fnUntraced(function* (target: Specifier, written: File) {
     const { containment, ImageCaptureOptions } = yield* Illustrator;
     const [found, first] = yield* Effect.all([containment.resolve(target), containment.resolve(Specifier.make({ steps: Array.take(target.steps, 1) }))]);
     const bounds = Option.orElse(Option.map(Schema.decodeUnknownOption(Artboard)(found), Struct.get('artboardRect')), () => Option.map(Schema.decodeUnknownOption(Bounded)(found), Struct.get('visibleBounds')));

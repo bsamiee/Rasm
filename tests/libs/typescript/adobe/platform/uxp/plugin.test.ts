@@ -6,8 +6,8 @@ import { InterfaceDescription } from '@rasm/macos-automation/interface/descripti
 import { Containment } from '@rasm/object-model/containment';
 import { HostError } from '@rasm/object-model/host-error';
 import { Peer } from '@rasm/rpc/peer';
+import { UxpPeer } from '@rasm/uxp/peer';
 import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';
-import { Dialogs, Evaluation, UxpPeer } from '@rasm/uxp/requests';
 import { Array, Cause, Context, Deferred, Effect, flow, Layer, MutableRef, Option, Record, Schema, type Scope, Stream, Struct } from 'effect';
 import { HttpRouter, HttpServer, Url } from 'effect/http';
 import { RpcSerialization } from 'effect/rpc';
@@ -31,7 +31,7 @@ const Bound = Schema.Struct({ port: Schema.Int });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const linked = Peer.listen(UxpPeer.Rpcs.merge(Evaluation.Rpcs.merge(InterfaceDescription.Rpcs).middleware(Dialogs)), { path: UxpPeer.path, origin: ORIGIN, peer: UxpPeer, key: UxpPeer.key }).pipe(Effect.provide(RpcSerialization.layerJson));
+const linked = Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs)), UxpPeer.listener(ORIGIN)).pipe(Effect.provide(RpcSerialization.layerJson));
 const firstClient = (links: Effect.Success<typeof linked>) => links.peers.pipe(Effect.flatMap(flow(Array.head, Effect.fromOption)), Effect.map(Struct.get('client')));
 const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) => Effect.Effect<unknown, HostError, Scope.Scope>, ended: Stream.Stream<never, HostError>) {
     const [ready, host, seen, subscribed] = [yield* Deferred.make<Effect.Success<typeof linked>>(), { level: 'interactive' }, MutableRef.make<readonly string[]>([]), yield* Deferred.make<void>()];
@@ -46,13 +46,13 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
     const described = InterfaceDescription.serve(InterfaceDescription.fromToolbar({ current: Effect.map(observed, (id) => ({ id, label: id })), select: () => Effect.void, changes: Stream.never }));
     const link = UxpPlugin.dial({
         application: Effect.succeed('Suite Host'),
-        group: Evaluation.Rpcs.merge(InterfaceDescription.Rpcs),
-        handlers: Layer.merge(Evaluation.Rpcs.toLayer({ evaluate: () => Effect.map(observed, (level) => ({ result: Option.some(level) })) }), described.handlers),
+        group: UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs),
+        handlers: Layer.merge(UxpPeer.Evaluate.toLayer({ evaluate: () => Effect.map(observed, (level) => ({ result: Option.some(level) })) }), described.handlers),
         events: Stream.merge(described.pointer, Stream.merge(Stream.unwrap(Effect.as(Deferred.succeed(subscribed, undefined), Stream.never)), ended)),
         dialogs: dialogs(host),
     });
     yield* Layer.build(link.pipe(Layer.provide(Layer.merge(Layer.succeed(UxpPlugin)({ id: 'app.rasm.suite', host: { app: 'ID' }, requiredPermissions: { network: { domains: ['https://example.com', 'ws://localhost:7490'] } } }), sockets))));
-    yield* Stream.runHead(Stream.filter(links.changes, Array.isArrayNonEmpty)).pipe(Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`the suite plugin linked to no listener on port ${port} within 20 seconds`) }));
+    yield* Stream.runHead(Stream.filter(links.changes, Array.isReadonlyArrayNonEmpty)).pipe(Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`the suite plugin linked to no listener on port ${port} within 20 seconds`) }));
     return {
         links,
         host,
@@ -123,7 +123,7 @@ it.effect('answers alert with undefined, confirm with false, and prompt with nul
             vi.stubGlobal(name, raise);
         });
     }).pipe(
-        Effect.andThen(UxpHost.execute(new Containment({}, {}), Evaluation.expression(ANSWERED, false))),
+        Effect.andThen(UxpHost.execute(new Containment({}, {}), UxpPeer.Evaluate.wrapBody(ANSWERED, false))),
         Effect.map((result) => assert.deepStrictEqual(result, Option.some(5))),
     ),
 );

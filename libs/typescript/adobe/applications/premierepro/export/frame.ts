@@ -1,13 +1,13 @@
 import { HostError } from '@rasm/object-model/host-error';
+import type { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
-import type { Render } from '@rasm/uxp/requests';
 import type { File } from 'adobe:uxp';
 import { Array, Effect, Option, Path } from 'effect';
 import { Premiere, snapshot } from '#/scripting/application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const render = Effect.fnUntraced(function* ({ target }: Render, written: Pick<File, 'name' | 'nativePath'>) {
+const render = Effect.fnUntraced(function* (target: Specifier, written: Pick<File, 'name' | 'nativePath'>) {
     const [{ Exporter }, { containment, sequences }, path] = yield* Effect.all([Premiere, snapshot, Path.Path]);
     const found = yield* containment.resolve(target);
     const sequence = yield* Effect.fromOption(

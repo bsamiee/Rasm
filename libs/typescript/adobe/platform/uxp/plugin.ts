@@ -15,7 +15,7 @@ import { Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { imageSize } from 'image-size';
 import { UxpManifest } from '#/manifest.shared';
-import { Dialogs, UxpPeer } from '#/requests.shared';
+import { UxpPeer } from '#/peer.shared';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -206,20 +206,15 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
         readonly dialogs?: Effect.Effect<unknown, HostError, Scope.Scope | RD>;
     }) => {
         const peer = Cache.makeWith(() => Effect.all({ application, plugin: UxpPlugin.useSync(Struct.get('id')) }).pipe(Effect.flatMap((identity) => Effect.orDie(Schema.encodeEffect(UxpPeer)(UxpPeer.make(identity))))), { capacity: 1, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
-        const suppressed = Layer.effect(Dialogs)(
-            Effect.map(Effect.context<RD>(), (services) => {
-                const held = Effect.updateContext(dialogs, (scope: Context.Context<Scope.Scope>) => Context.merge(services, scope));
-                return (request) => Effect.scoped(Effect.andThen(held, request));
-            }),
-        );
+        const suppressed = UxpPeer.dialogs(dialogs);
         const url = UxpPlugin.use(({ id, requiredPermissions: { network } }) =>
             Effect.fromOption(
                 Array.findFirst(Array.ensure(network?.domains ?? []), (domain) => Schema.decodeOption(WebSocketUrl)(domain)),
                 () => new Cause.NoSuchElementError(`${id} manifest: requiredPermissions.network.domains lists no WebSocket URL`),
             ),
         );
-        const served = UxpPeer.Rpcs.merge(group.middleware(Dialogs));
-        const servedHandlers = Layer.mergeAll(handlers, suppressed, UxpPeer.Rpcs.toLayer({ events: () => Rpc.fork(events) }));
+        const served = UxpPeer.group(group);
+        const servedHandlers = Layer.mergeAll(handlers, suppressed, UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) }));
         return Effect.all([url, peer]).pipe(
             Effect.flatMap(([at, identity]) => Layer.launch(Peer.dial(served, { url: new URL(UxpPeer.path, at), peer: Cache.get(identity, undefined), concurrency: 1 }).pipe(Layer.provide([servedHandlers, RpcSerialization.layerJson])))),
             logFailure,

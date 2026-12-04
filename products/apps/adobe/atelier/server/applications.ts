@@ -13,7 +13,7 @@ import { Handle } from '@rasm/mcp/server';
 import { readShortcuts as photoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
 import { UxpLogs } from '@rasm/uxp/logs';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { UxpPeer } from '@rasm/uxp/requests';
+import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, HashMap, Layer, Option, Predicate, Record } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';

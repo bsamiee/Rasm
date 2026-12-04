@@ -1,7 +1,7 @@
 import { HostError } from '@rasm/object-model/host-error';
+import type { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
 import { UxpHost } from '@rasm/uxp/plugin';
-import type { Render } from '@rasm/uxp/requests';
 import { app } from 'adobe:photoshop';
 import type { File } from 'adobe:uxp';
 import { Effect, Option, Predicate, Result, Schema } from 'effect';
@@ -23,11 +23,11 @@ const isolate = (layers: readonly Document['layers'][number][], id: number, abov
         (layer) => (above.includes(layer.id) ? isolate(layer.layers ?? [], id, above) : Effect.try({ try: () => Object.assign(layer, { visible: false }), catch: HostError.refused(`visible of layer ${layer.id}`) })),
         { discard: true },
     );
-const render = Effect.fnUntraced(function* ({ target, label }: Render, file: File) {
+const render = Effect.fnUntraced(function* (target: Specifier, file: File) {
     const { containment } = yield* Photoshop;
     const [found, stored] = yield* Effect.all([containment.resolve(target).pipe(Effect.filterOrFail(Schema.is(Exportable), () => Unmatched.of({ subject: 'document, layer, or artboard', query: Option.some(target.path) }))), Effect.orDie(Schema.decodeUnknownEffect(Stored)(file))]);
     return yield* Photoshop.modal(
-        label,
+        `Render ${target.leaf}`,
         Effect.fnUntraced(function* ({ hostControl }) {
             const { document, placed } = found instanceof app.Layer ? { document: found.document, placed: [found] } : { document: found, placed: [] };
             const closing = yield* Effect.fromResult(Result.liftPredicate(hostControl, Schema.is(Closing), HostError.refused('modal scope without registerAutoCloseDocument')));

@@ -6,16 +6,13 @@
     },
     "references": [
         {
+            "path": "../../../../../../libs/typescript/data/search"
+        },
+        {
             "path": "../../../../../../libs/typescript/adobe/applications/premierepro"
         },
         {
             "path": "../../../../../../libs/typescript/adobe/platform/object-model"
-        },
-        {
-            "path": "../../../../../../libs/typescript/data/search"
-        },
-        {
-            "path": "../../../../../../libs/typescript/adobe/platform/uxp"
         }
     ]
 }

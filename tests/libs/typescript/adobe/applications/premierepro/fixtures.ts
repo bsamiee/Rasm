@@ -1,5 +1,5 @@
+import { Specifier } from '@rasm/object-model/specifier';
 import { Premiere } from '@rasm/premierepro/scripting/application';
-import { Render } from '@rasm/uxp/requests';
 import { Effect, Layer, Path, Schema } from 'effect';
 import { vi } from 'vitest';
 
@@ -67,7 +67,7 @@ const hosted = (answer: boolean) => {
         run: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.sync(() => vi.stubGlobal('require', required)).pipe(Effect.andThen(Effect.provide(effect, Layer.merge(Premiere.layer, Path.layer))), Effect.scoped),
     };
 };
-const requested = (target: string) => Schema.decodeEffect(Render)({ target });
+const requested = Schema.decodeEffect(Specifier.FromString);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

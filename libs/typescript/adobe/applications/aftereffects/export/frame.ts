@@ -1,8 +1,8 @@
 import { HostError } from '@rasm/object-model/host-error';
 import { HostObject } from '@rasm/object-model/host-object';
+import type { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
 import { UxpHost } from '@rasm/uxp/plugin';
-import type { Render } from '@rasm/uxp/requests';
 import type { File } from 'adobe:uxp';
 import { Effect, Option, Schema } from 'effect';
 import { AfterEffects } from '#/scripting/application';
@@ -14,7 +14,7 @@ const Deferred = HostObject({ wait: HostObject.Callable });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const render = Effect.fnUntraced(function* ({ target }: Render, written: File) {
+const render = Effect.fnUntraced(function* (target: Specifier, written: File) {
     const { containment, CompItem } = yield* AfterEffects;
     const found = yield* containment.resolve(target);
     const composition = yield* Effect.mapError(Schema.decodeUnknownEffect(Composition)(found), () => Unmatched.of({ subject: CompItem.name, query: Option.some(target.path) }));
