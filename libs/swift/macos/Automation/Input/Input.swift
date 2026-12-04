@@ -1,5 +1,4 @@
 import AppleEvents
-import CAutomation
 import CasePaths
 import CasePathsCore
 import CoreGraphics
@@ -176,7 +175,7 @@ extension Input {
                     return (offset, event)
                 }
             case .key(let key):
-                let strokes: [Stroke] = key.strokes(holding: modifiers, on: layout)
+                let strokes: [Stroke] = try key.strokes(holding: modifiers, on: layout)
                 let repeats: [Duration] = Array(sequence(first: keyRepeat.delay) { offset in offset + keyRepeat.interval }.prefix { offset in offset <= hold })
                 let typings: [(press: Int, order: Int)] = presses.indices.flatMap { (press: Int) -> [(press: Int, order: Int)] in
                     strokes.indices.map { (order: Int) -> (press: Int, order: Int) in (press, order) }
@@ -260,7 +259,10 @@ extension Input {
         let own: CGEventFlags = [.keyDown, .keyUp].contains(made.type) ? made.flags.intersection([.maskHelp, .maskSecondaryFn, .maskNumericPad]) : []
         made.flags = own.union(flags)
         if let point { made.location = CGPoint(x: point.x, y: point.y) }
-        if let text { keyboardSetUnicode(made, text: text) }
+        if let text {
+            let units: [UniChar] = Array(text.utf16)
+            unsafe made.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+        }
         return made
     }
 }

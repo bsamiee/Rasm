@@ -1,12 +1,12 @@
 import AppKit
 package import Automation
-import CDarwin
 import CasePathsCore
 import Encoding
 package import Foundation
 import Launchd
 import Logging
 import Privacy
+import Processes
 import RPC
 import ServiceLifecycle
 import ServiceManagement
@@ -48,9 +48,7 @@ package enum AutomationServer {
         let serving = Result { () throws(Errno) in try FileDescriptor.standardInput.stat() }.map { stat in [FileType.fifo, .socket].contains(stat.type) } == .success(true)
         let disclaimed: Result<Void, Errno> = Result { () throws(Errno) in
             guard serving else { return }
-            let executable = Bundle.main.executablePath ?? CommandLine.arguments[0]
-            let status = processDisclaimAndExec(executable: executable, arguments: CommandLine.arguments)
-            if status != 0 { throw Errno(rawValue: status) }
+            try ProcessInstance.disclaimResponsibility()
         }
         let (quits, quit) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let termination = Termination(quit: quit)

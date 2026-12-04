@@ -1,12 +1,12 @@
 import AppKit
 import AsyncAlgorithms
-import CAutomation
-import CDarwin
 import Carbon.HIToolbox
 package import CoreGraphics
 package import Encoding
 import Logging
 import Privacy
+import Processes
+import SPI.SkyLight
 import System
 import Telemetry
 
@@ -99,16 +99,19 @@ extension InputRoute {
         let holders: (front: Result<pid_t?, ApplicationFailure>, keyFocus: Result<pid_t?, ApplicationFailure>)? = tapped ? WindowServerConnection.focusedProcesses() : nil
         let focus: (front: pid_t?, keyFocus: pid_t?)? = try holders.map { held throws(ApplicationFailure) in (try held.front.get(), try held.keyFocus.get()) }
         if let focus, pointing, focus.front != process {
-            throw ApplicationFailure(subject: subject, reason: .frontElsewhere(focus.front.flatMap { pid in processName(of: pid) }))
+            throw ApplicationFailure(subject: subject, reason: .frontElsewhere(focus.front.flatMap(ProcessInstance.name(of:))))
         }
         if let focus, keyed, focus.keyFocus != process {
-            throw ApplicationFailure(subject: subject, reason: .keyFocusElsewhere(focus.keyFocus.flatMap { pid in processName(of: pid) }))
+            throw ApplicationFailure(subject: subject, reason: .keyFocusElsewhere(focus.keyFocus.flatMap(ProcessInstance.name(of:))))
         }
         for (_, event) in timeline where tapped && presses.contains(event.type) {
-            let at = "\(subject) \(Int(event.location.x)),\(Int(event.location.y))"
-            let hit = wsFindWindow(at: event.location)
-            guard hit.error == .success else { throw ApplicationFailure(subject: at, reason: .windowServer(hit.error)) }
-            guard hit.ownerPID == process else { throw ApplicationFailure(subject: at, reason: .covered(by: processName(of: hit.ownerPID))) }
+            let hit: (number: CGWindowID, connection: SLSConnectionID)? = try WindowServerConnection.window(at: event.location)
+            let owner: pid_t? = try hit.flatMap { (hit: (number: CGWindowID, connection: SLSConnectionID)) throws(ApplicationFailure) -> pid_t? in
+                try WindowServerConnection.owner(of: hit.connection)?.process
+            }
+            guard owner == process else {
+                throw ApplicationFailure(subject: "\(subject) \(Int(event.location.x)),\(Int(event.location.y))", reason: .covered(by: owner.flatMap(ProcessInstance.name(of:))))
+            }
         }
         let target: InstanceState.Window? = try number.map { number throws(ApplicationFailure) in
             guard let described = InstanceState.Window.all(.optionIncludingWindow, relativeTo: number).first else {
@@ -129,15 +132,14 @@ extension InputRoute {
         let buttons: Set<CGMouseButton> = Set(
             timeline.compactMap { _, event in releases.contains(event.type) ? CGMouseButton(rawValue: UInt32(event.getIntegerValueField(.mouseEventButtonNumber))) : nil }
         )
-        let targetProcess = wsTarget(pid: receiver, resolveVersion: authenticated)
-        guard (focused == nil && !authenticated) || targetProcess.found != 0 else {
-            throw ApplicationFailure(subject: "pid \(receiver)", reason: .system(.noSuchProcess))
+        let serial: ProcessSerialNumber? = ProcessSerialNumber(process: receiver)
+        let unserved = ApplicationFailure(subject: "window server serial of pid \(receiver)", reason: .absent)
+        let version: UInt32? = try authenticated ? serial?.owner()?.version : nil
+        guard version != nil || !authenticated else { throw unserved }
+        let activating: (window: CGWindowID, serial: ProcessSerialNumber)? = try focused.map { (window: CGWindowID) throws(ApplicationFailure) in
+            guard let serial else { throw unserved }
+            return (window, serial)
         }
-        guard !authenticated || targetProcess.error == .success else {
-            throw ApplicationFailure(subject: "pid \(receiver)", reason: .windowServer(targetProcess.error))
-        }
-        let serial = targetProcess.serial
-        let version = targetProcess.version
         let receivingIsActive = { () throws(ApplicationFailure) -> Bool in
             try WindowServerConnection.focusedProcesses().front.get().map { front in front == receiver } ?? (NSRunningApplication(processIdentifier: receiver)?.isActive == true)
         }
@@ -156,15 +158,19 @@ extension InputRoute {
         }
         let releasing: Bool = !edges.isEmpty && edges.allSatisfy { edge in edge?.down == false }
         guard !Task.isCancelled || releasing else { throw cancelled }
-        let activation: CGEvent? = try focused.flatMap { window throws(ApplicationFailure) in
+        let activation: (serial: ProcessSerialNumber, record: CGEvent)? = try activating.flatMap { (activating: (window: CGWindowID, serial: ProcessSerialNumber)) throws(ApplicationFailure) in
             guard try !receivingIsActive() else { return nil }
             guard let record = CGEvent(source: nil) else { throw ApplicationFailure(subject: subject, reason: .refused) }
             record.type = appKitDefinedEventType
-            record.setIntegerValueField(windowNumberField, value: Int64(window))
+            record.setIntegerValueField(windowNumberField, value: Int64(activating.window))
             record.setIntegerValueField(compoundSubtypeField, value: Int64(NSEvent.EventSubtype.applicationActivated.rawValue))
-            return record
+            return (activating.serial, record)
         }
-        let opened: CGError = activation.map { record in wsPostEvent(record, to: serial) } ?? .success
+        let deliver = { (activation: (serial: ProcessSerialNumber, record: CGEvent)) -> CGError in
+            var serial: ProcessSerialNumber = activation.serial
+            return unsafe SLPSPostEventRecordTo(&serial, SLEventRecordPointer(activation.record))
+        }
+        let opened: CGError = activation.map(deliver) ?? .success
         guard opened == .success else { throw ApplicationFailure(subject: subject, reason: .windowServer(opened)) }
         let mouseDowns: Set<CGEventType> = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         let start = clock.now
@@ -185,13 +191,22 @@ extension InputRoute {
             {
                 enter.flags = event.flags
                 for (field, value) in stamps { enter.setIntegerValueField(field, value: value) }
-                wsDeliverEvent(enter, receiver: receiver, version: version, windowLocation: local, authenticate: false, setWindowLocation: true, toSystemTap: false)
+                SLEventSetWindowLocation(enter, local)
+                enter.postToPid(receiver)
                 hovered = true
             }
             if origin != nil, !isKey {
                 for (field, value) in stamps { event.setIntegerValueField(field, value: value) }
+                SLEventSetWindowLocation(event, local)
             }
-            wsDeliverEvent(event, receiver: receiver, version: version, windowLocation: local, authenticate: authenticated && isKey, setWindowLocation: origin != nil && !isKey, toSystemTap: tapped)
+            if isKey, let version {
+                guard let message = unsafe SLSEventAuthenticationMessage(eventRecord: SLEventRecordPointer(event), pid: receiver, version: version) else {
+                    walked = walked ?? ApplicationFailure(subject: "\(subject) authentication", reason: .refused)
+                    continue
+                }
+                SLEventSetAuthenticationMessage(event, message)
+            }
+            if tapped { event.post(tap: .cghidEventTap) } else { event.postToPid(receiver) }
             if !isKey {
                 postings.debug(
                     "posted",
@@ -218,8 +233,8 @@ extension InputRoute {
         }
         let closed: Result<CGError, ApplicationFailure> = Result { () throws(ApplicationFailure) in
             guard let activation, try !receivingIsActive() else { return .success }
-            activation.setIntegerValueField(compoundSubtypeField, value: Int64(NSEvent.EventSubtype.applicationDeactivated.rawValue))
-            return wsPostEvent(activation, to: serial)
+            activation.record.setIntegerValueField(compoundSubtypeField, value: Int64(NSEvent.EventSubtype.applicationDeactivated.rawValue))
+            return deliver(activation)
         }
         let restored: Bool = await withTaskCancellationShield { () async -> Bool in
             guard let pointer else { return true }

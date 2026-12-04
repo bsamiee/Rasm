@@ -1,5 +1,23 @@
 module SPI [system] {
-    header "SPI.h"
-    link framework "SkyLight"
-    export *
+    module AppKit {
+        header "AppKit.h"
+        export *
+    }
+    module HIServices {
+        header "HIServices.h"
+        export *
+    }
+    module LaunchServices {
+        header "LaunchServices.h"
+        export *
+    }
+    module Quarantine {
+        header "Quarantine.h"
+        export *
+    }
+    module SkyLight {
+        header "SkyLight.h"
+        link framework "SkyLight"
+        export *
+    }
 }

@@ -3,12 +3,14 @@ import CAutomation
 import CasePathsCore
 import Concurrency
 package import CoreGraphics
-import CoreImage
+import CoreImage.CIFilterBuiltins
+import CoreText
 import Encoding
 package import Foundation
 import ImageIO
 import Privacy
 import Processes
+import SPI.SkyLight
 @unsafe @preconcurrency import ScreenCaptureKit
 import Synchronization
 import UniformTypeIdentifiers
@@ -204,8 +206,18 @@ struct CapturePlan {
             case .composite(let filter, _, _): parts = [(filter, frame)]
             case .displays(let held, _): parts = held
             case .backingStore(let row):
-                guard let stored = wsCaptureWindow(row.number), imageHasAlpha(stored) else { throw ApplicationFailure(subject: "\(row)", reason: .noBackingStore) }
+                let captured: AnyObject? = (unsafe SLSHWCaptureWindowList(SLSMainConnectionID(), [row.number], 1, [.ignoreGlobalClipShape, .bestResolution]) as? [AnyObject])?.first
+                guard let stored = captured.flatMap({ image in unsafe CFGetTypeID(image) == CGImage.typeID ? unsafeDowncast(image, to: CGImage.self) : nil }) else {
+                    throw ApplicationFailure(subject: "\(row)", reason: .noBackingStore)
+                }
                 let source = CIImage(cgImage: stored)
+                let peak = CIFilter.areaMaximumAlpha()
+                peak.inputImage = source
+                peak.extent = source.extent
+                guard let output = peak.outputImage else { throw ApplicationFailure(subject: "\(row)", reason: .refused) }
+                var alpha: UInt8 = 0
+                unsafe rendering.render(output, toBitmap: &alpha, rowBytes: MemoryLayout<UInt8>.size, bounds: output.extent, format: .A8, colorSpace: nil)
+                guard alpha > 0 else { throw ApplicationFailure(subject: "\(row)", reason: .noBackingStore) }
                 let scale: (x: CGFloat, y: CGFloat) = (source.extent.width / row.frame.width, source.extent.height / row.frame.height)
                 let size: (width: Int, height: Int) = fit(at: scale.x, longestSide: longestSide)
                 let area = CGRect(x: (frame.minX - row.frame.minX) * scale.x, y: (row.frame.maxY - frame.maxY) * scale.y, width: frame.width * scale.x, height: frame.height * scale.y)
@@ -297,8 +309,8 @@ extension CGImage {
             let line = CTLineCreateWithAttributedString(
                 NSAttributedString(string: annotation.label, attributes: [.font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true])
             )
-            let metrics = typographicBounds(of: line)
-            let size = CGSize(width: CGFloat(metrics.advance) + metrics.ascent / 2, height: metrics.ascent + metrics.descent)
+            let bounds: CGRect = CTLineGetBoundsWithOptions(line, .excludeTypographicLeading)
+            let size = CGSize(width: bounds.width + bounds.maxY / 2, height: bounds.height)
             let beside: [CGRect] = [
                 CGRect(origin: CGPoint(x: annotation.frame.minX, y: annotation.frame.minY - size.height), size: size),
                 CGRect(origin: CGPoint(x: annotation.frame.minX, y: annotation.frame.maxY), size: size),
@@ -315,7 +327,7 @@ extension CGImage {
             context.setFillColor(NSColor.systemRed.cgColor)
             context.fill(label)
             context.setFillColor(NSColor.white.cgColor)
-            context.textPosition = CGPoint(x: label.minX + metrics.ascent / 4, y: label.minY + metrics.ascent)
+            context.textPosition = CGPoint(x: label.minX + bounds.maxY / 4, y: label.minY + bounds.maxY)
             CTLineDraw(line, context)
         }
         guard let marked = context.makeImage() else { throw ApplicationFailure(subject: subject, reason: .absent) }
@@ -387,13 +399,10 @@ extension Screenshot {
             return (ordered[title], labelled[title], ordered[(title + 1)...].map(\.transcript))
         }
         let pixels = CGSize(width: image.width, height: image.height)
-        let rects: [CGRect] = rows.map { row in row.title.boundingBox.toImageCoordinates(pixels, origin: .upperLeft) }
-        var contrasts = Array(repeating: Float.zero, count: rows.count)
-        rects.withUnsafeBufferPointer { rectBuffer in
-            contrasts.withUnsafeMutableBufferPointer { outBuffer in
-                unsafe imageRegionContrasts(image, rects: rectBuffer.baseAddress, count: rectBuffer.count, out: outBuffer.baseAddress)
-            }
-        }
+        let regions: [CGRect] = rows.map { row in row.title.boundingBox.toImageCoordinates(pixels, origin: .upperLeft) }
+        var contrasts: [Float] = Array(repeating: .zero, count: rows.count)
+        var measured: MutableSpan<Float> = contrasts.mutableSpan
+        imageRegionContrasts(image, regions: regions.span, contrasts: &measured)
         let full: CGFloat = NSColor.controlTextColor.alphaComponent
         let threshold: Float = (contrasts.max() ?? 0) * Float((full + NSColor.disabledControlTextColor.alphaComponent) / (2 * full))
         return zip(rows, contrasts).map { row, contrast in

@@ -1,5 +1,7 @@
 import CAutomation
 import Carbon.HIToolbox
+import CasePaths
+import CasePathsCore
 import CoreGraphics
 import Foundation
 
@@ -38,6 +40,8 @@ struct Stroke: Equatable, Sendable {
     let text: String?
 }
 
+@CasePathable
+@dynamicMemberLookup
 enum TextSegment: Equatable, Sendable {
     case special(Key.Special)
     case unicode(String)
@@ -144,7 +148,7 @@ enum Key: Codable, Hashable, Sendable {
 
     // --- [STROKES]
 
-    func strokes(holding modifiers: Set<Modifier>, on layout: KeyboardLayout) -> [Stroke] {
+    func strokes(holding modifiers: Set<Modifier>, on layout: KeyboardLayout) throws(ApplicationFailure) -> [Stroke] {
         let typed: [Stroke] =
             switch self {
                 case .code(let code): [Stroke(code: code, flags: [], text: nil)]
@@ -152,8 +156,12 @@ enum Key: Codable, Hashable, Sendable {
                 case .character(let character):
                     if let special = Special(character: character) {
                         [Stroke(code: special.codes.key, flags: [], text: nil)]
+                    } else if let mapped = layout.lookup(character, holding: modifiers) {
+                        mapped
+                    } else if modifiers.isEmpty {
+                        String(character).unicodeInputSegments().compactMap(\.unicode).map { (text: String) -> Stroke in Stroke(code: unmappedKeyCode, flags: [], text: text) }
                     } else {
-                        layout.lookup(character, holding: modifiers) ?? [Stroke(code: unmappedKeyCode, flags: [], text: String(character))]
+                        throw ApplicationFailure(subject: (Modifier.allCases.filter(modifiers.contains).map(\.rawValue) + [String(character)]).joined(separator: "+"), reason: .absent)
                     }
             }
         let held = CGEventFlags(modifiers.map(\.key.flag))
@@ -167,22 +175,23 @@ struct KeyboardLayout: Sendable {
     // --- [LAYOUT]
 
     private enum Backing: Sendable {
-        case native(CGEventSourceKeyboardType)
+        case unicode(UnicodeKeyLayout)
         case table([Set<Modifier>: [Character: [Stroke]]])
     }
 
     private let backing: Backing
 
-    init(strokes: [Set<Modifier>: [Character: [Stroke]]]) {
-        backing = .table(strokes)
+    static func current(keyboardType: CGEventSourceKeyboardType) async throws(ApplicationFailure) -> Self {
+        try await SelectedInputSource.shared.layout(keyboardType: keyboardType).value.get()
     }
 
-    private init(keyboardType: CGEventSourceKeyboardType) {
-        backing = .native(keyboardType)
-    }
-
-    static func current(keyboardType: CGEventSourceKeyboardType) -> Self {
-        Self(keyboardType: keyboardType)
+    @concurrent
+    fileprivate static func parse(_ data: Data, keyboardType: CGEventSourceKeyboardType, source: String) async -> Result<Self, ApplicationFailure> {
+        guard let layout = UnicodeKeyLayout(data: data, keyboardType: keyboardType) else {
+            let malformed = DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: kTISPropertyUnicodeKeyLayoutData as String))
+            return .failure(ApplicationFailure(subject: source, cause: malformed))
+        }
+        return .success(Self(backing: .unicode(layout)))
     }
 
     func lookup(_ character: Character, holding modifiers: Set<Modifier>) -> [Stroke]? {
@@ -194,14 +203,14 @@ struct KeyboardLayout: Sendable {
                 let tables: [[Character: [Stroke]]] = strokes.filter { held, _ in held.isSubset(of: modifiers) }
                     .sorted { first, second in first.key.count > second.key.count }.map(\.value)
                 return candidates.lazy.compactMap { name in tables.lazy.compactMap { table in table[name] }.first }.first
-            case .native(let keyboardType):
+            case .unicode(let layout):
                 let commandHeld = modifiers.contains(.command)
                 for candidate in candidates {
                     let text = String(candidate)
-                    let hit = keyboardLookup(type: keyboardType, text: text, command: commandHeld)
-                    guard hit.found != 0 else { continue }
-                    let lead: [Stroke] = hit.hasLead != 0 ? [Stroke(code: hit.leadKeyCode, flags: CGEventFlags(rawValue: hit.leadEventFlags), text: "")] : []
-                    return lead + [Stroke(code: hit.keyCode, flags: CGEventFlags(rawValue: hit.eventFlags), text: text)]
+                    var strokes: [Stroke] = []
+                    layout.enumerateKeystrokes(typing: text, command: commandHeld) { code, flags in strokes.append(Stroke(code: code, flags: flags, text: "")) }
+                    guard let typed = strokes.popLast() else { continue }
+                    return strokes + [Stroke(code: typed.code, flags: typed.flags, text: text)]
                 }
                 return nil
         }
@@ -212,15 +221,49 @@ struct KeyboardLayout: Sendable {
     @MainActor
     static var symbolicHotKeys: Set<SIMD2<Int>> {
         get throws(ApplicationFailure) {
+            var listed: Unmanaged<CFArray>?
+            let status: OSStatus = unsafe CopySymbolicHotKeys(&listed)
+            let entries: [AnyObject]? = unsafe listed?.takeRetainedValue() as? [AnyObject]
+            guard status == noErr, let entries else { throw ApplicationFailure(subject: "symbolic hot keys", reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))) }
             let carbon: Int = Modifier.allCases.reduce(kEventKeyModifierFnMask) { mask, modifier in mask | Int(modifier.key.state) << 8 }
-            var found: Set<SIMD2<Int>> = []
-            let status = enumerateSymbolicHotKeys { keyCode, modifiers in
-                guard keyCode != Int32(unmappedKeyCode) else { return }
-                found.insert(SIMD2(Int(keyCode), Int(modifiers) & carbon))
+            let keys: [SIMD2<Int>?] = try entries.map { (entry: AnyObject) throws(ApplicationFailure) -> SIMD2<Int>? in
+                guard let fields = entry as? [String: Any], let enabled = fields[kHISymbolicHotKeyEnabled] as? Bool, let code = fields[kHISymbolicHotKeyCode] as? Int,
+                    let modifiers = fields[kHISymbolicHotKeyModifiers] as? Int
+                else {
+                    let mismatch = DecodingError.typeMismatch([String: Any].self, DecodingError.Context(codingPath: [], debugDescription: String(describing: entry)))
+                    throw ApplicationFailure(subject: "symbolic hot keys", cause: mismatch)
+                }
+                return enabled ? SIMD2(code, modifiers & carbon) : nil
             }
-            guard status == noErr else { throw ApplicationFailure(subject: "symbolic hot keys", reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))) }
-            return found
+            return Set(keys.compactMap(\.self))
         }
+    }
+}
+
+extension KeyboardLayout {
+    init(strokes: [Set<Modifier>: [Character: [Stroke]]]) {
+        self.init(backing: .table(strokes))
+    }
+}
+
+@MainActor
+private final class SelectedInputSource {
+    static let shared = SelectedInputSource()
+
+    private var held: (keyboardType: CGEventSourceKeyboardType, data: Data, layout: Task<Result<KeyboardLayout, ApplicationFailure>, Never>)?
+
+    func layout(keyboardType: CGEventSourceKeyboardType) throws(ApplicationFailure) -> Task<Result<KeyboardLayout, ApplicationFailure>, Never> {
+        guard let source = unsafe TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { throw ApplicationFailure(subject: "keyboard layout input source", reason: .absent) }
+        let identifier: String =
+            unsafe TISGetInputSourceProperty(source, kTISPropertyInputSourceID).map { (property: UnsafeMutableRawPointer) -> String in
+                unsafe Unmanaged<CFString>.fromOpaque(property).takeUnretainedValue() as String
+            } ?? String(describing: source)
+        guard let property = unsafe TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { throw ApplicationFailure(subject: identifier, reason: .absent) }
+        let data: Data = unsafe Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
+        if let held, held.keyboardType == keyboardType, held.data == data { return held.layout }
+        let layout: Task<Result<KeyboardLayout, ApplicationFailure>, Never> = Task { await KeyboardLayout.parse(data, keyboardType: keyboardType, source: identifier) }
+        held = (keyboardType, data, layout)
+        return layout
     }
 }
 

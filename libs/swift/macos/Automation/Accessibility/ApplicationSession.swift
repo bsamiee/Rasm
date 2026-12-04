@@ -3,7 +3,6 @@ package import AppleEvents
 @unsafe @preconcurrency import ApplicationServices
 import AsyncAlgorithms
 import CAutomation
-import CDarwin
 import CasePaths
 import CasePathsCore
 import Concurrency
@@ -13,6 +12,7 @@ package import Files
 package import Foundation
 import OrderedCollections
 import Processes
+import SPI.AppKit
 import Synchronization
 import System
 
@@ -124,8 +124,7 @@ package actor ApplicationSession {
         applicationElement = AXUIElementCreateApplication(instance.process.pid)
         activation = (instance.application.isActive, instance.application.isHidden)
         state = .running(InstanceState.Activity(status: .launching, active: instance.application.isActive, windows: [], usage: nil, statusItems: nil))
-        let serialRead = wsTarget(pid: instance.process.pid, resolveVersion: false)
-        serial = serialRead.found != 0 ? serialRead.serial : nil
+        serial = ProcessSerialNumber(process: instance.process.pid)
         queue = DispatchSerialQueue(label: "\(String(reflecting: ApplicationSession.self)) \(instance.process)")
         let file: URL = ApplicationSession.tables.appending(component: instance.process.rawValue)
         var seed: OrderedSet<Locator> = []
@@ -155,7 +154,7 @@ package actor ApplicationSession {
         let created = AXNotificationObserver(pid: process) { [weak self] element, name, fields in
             guard let self else { return }
             let named: [AXUIElement] = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements]
-                .flatMap { key in (fields[key.rawValue] as? [Any])?.compactMap(castAXUIElement) ?? [] }
+                .flatMap { key in (fields[key.rawValue] as? [AnyObject])?.compactMap(AXUIElement.decode) ?? [] }
             let announcementKey = NSAccessibility.NotificationUserInfoKey.announcement.rawValue
             let announcement: String? = name == .announcementRequested ? (fields[announcementKey] as? NSAttributedString)?.string ?? (fields[announcementKey] as? String) : nil
             let priority: InstanceEvent.Change.Priority? = (fields[NSAccessibility.NotificationUserInfoKey.priority.rawValue] as? Int)
@@ -860,7 +859,7 @@ package actor ApplicationSession {
                 let tree: InterfaceTree = try merged(read)
                 let fresh: [Container] = tree.containers.filter { container in root(of: container.locator).map(kept.contains) != true }
                 let held: [Container] = open.values.filter { container in container.kind != .menu && root(of: container.locator).map(kept.contains) == true }
-                return InterfaceTree(sequence: tree.sequence, containers: fresh + held, located: tree.located, pointer: Pointer(of: instance.application, windows: read.windows))
+                return InterfaceTree(sequence: tree.sequence, containers: fresh + held, located: tree.located, pointer: try Pointer(of: instance.application, windows: read.windows))
             case .container(let ref):
                 guard let within = open[ref]?.locator, let root = root(of: within) else { throw stale(ref) }
                 let tree = try merged(try snapshot(of: try application(), full: [root]))
@@ -881,10 +880,10 @@ package actor ApplicationSession {
                 let positions: [(bar: AXUIElement, value: AttributeValue.Scalar?)] = try bars.map { (bar: AXUIElement) throws(ApplicationFailure) in
                     (bar, try bar.value(.value)?.scalar)
                 }
-                var rowValues: [Any] = []
-                let listedError = axCopyAttributeValues(element, attribute: .rows, index: Int64(from), maxValues: Int64(count)) { values in rowValues = values }
+                var rowValues: CFArray?
+                let listedError = unsafe AXUIElementCopyAttributeValues(element, NSAccessibility.Attribute.rows.rawValue as CFString, from, count, &rowValues)
                 guard listedError == .success else { throw element.failure(listedError, reading: NSAccessibility.Attribute.rows.rawValue) }
-                let rows: [Int] = AttributeValue(rowValues, interning: intern)?.elements ?? []
+                let rows: [Int] = rowValues.flatMap { values in AttributeValue(values, interning: intern)?.elements } ?? []
                 let tree = InterfaceTree(try snapshot(of: try application(), full: [root], page: AccessibilitySnapshot.Page(collection: collection, rows: rows)), sequence: sequence, ref: intern)
                 locate(tree)
                 for (bar, value) in positions {
@@ -1351,10 +1350,10 @@ package actor ApplicationSession {
         }
         let list: AXUIElement? = row.flatMap { row in self.lists[row.control.ref] }.flatMap { list in self.located[list] }.flatMap { id in self.handles[id] }
         if live() == nil, let row, let index = row.control.index, let list {
-            var rowValues: [Any] = []
-            let readError = axCopyAttributeValues(list, attribute: .rows, index: Int64(index), maxValues: 1) { values in rowValues = values }
+            var rowValues: CFArray?
+            let readError = unsafe AXUIElementCopyAttributeValues(list, NSAccessibility.Attribute.rows.rawValue as CFString, index, 1, &rowValues)
             guard readError == .success else { throw list.failure(readError, reading: NSAccessibility.Attribute.rows.rawValue) }
-            let fetched: AXUIElement? = AttributeValue(rowValues, interning: intern)?.elements.first.flatMap { id in self.handles[id] }
+            let fetched: AXUIElement? = rowValues.flatMap { values in AttributeValue(values, interning: intern)?.elements.first }.flatMap { id in self.handles[id] }
             let scrolling: NSAccessibility.Action = .scrollToVisibleAction
             let shown: AXError? = fetched.map { row in AXUIElementPerformAction(row, scrolling.rawValue as CFString) }
             if let fetched, let shown, shown != .success { throw ApplicationFailure(shown, subject: "\(scrolling.rawValue) on \(fetched.name)", process: fetched.process, call: .action) }

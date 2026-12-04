@@ -1,12 +1,13 @@
 package import AppKit
-@unsafe @preconcurrency import ApplicationServices
-import CAutomation
+import ApplicationServices
 import CasePathsCore
 import CoreGraphics
 import Encoding
 import Foundation
 import OrderedCollections
 import RegexBuilder
+import SPI.AppKit
+import SPI.HIServices
 import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------

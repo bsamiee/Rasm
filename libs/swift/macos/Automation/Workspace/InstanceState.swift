@@ -1,13 +1,12 @@
 import AppKit
 @unsafe @preconcurrency import ApplicationServices
 import AsyncAlgorithms
-import CAutomation
-import CDarwin
 package import CasePaths
 import CasePathsCore
 import Diagnostics
 package import Encoding
 import Processes
+import SPI.SkyLight
 import Subprocess
 import System
 
@@ -103,18 +102,24 @@ extension InstanceState.Window {
         var rows: [Self] = listing.filter { row in owner.map { owner in row.owner == owner } ?? true }
         if options.contains(.spaces), !rows.isEmpty {
             let placed: [CGWindowID: Int] = Dictionary(rows.indices.map { index in (rows[index].number, index) }) { first, _ in first }
-            wsQueryWindowSpaces(rows.map { row in NSNumber(value: row.number) }) { window, parent, orderedIn, spaces in
-                guard let index = placed[window] else { return }
+            let iterator: SLSWindowIterator? = SLSWindowQueryWindows(SLSMainConnectionID(), rows.map(\.number) as CFArray, .spaces).flatMap(SLSWindowQueryResultCopyWindows)
+            while let iterator, SLSWindowIteratorAdvance(iterator) {
+                guard let index = placed[SLSWindowIteratorGetWindowID(iterator)] else { continue }
+                let parent: CGWindowID = SLSWindowIteratorGetParentID(iterator)
                 rows[index].parent = parent == kCGNullWindowID ? nil : parent
-                rows[index].spaces = spaces.map(\.uint64Value)
-                rows[index].hidden = !rows[index].onScreen && orderedIn
+                rows[index].spaces =
+                    SLSWindowIteratorCopySpaces(iterator).map { (spaces: SLSSpaceIterator) -> [UInt64] in
+                        Array(sequence(state: spaces) { (spaces: inout SLSSpaceIterator) -> UInt64? in SLSSpaceIteratorAdvance(spaces) ? SLSSpaceIteratorGetSpaceID(spaces) : nil })
+                    } ?? []
+                rows[index].hidden = !rows[index].onScreen && SLSWindowIteratorGetSpaceAttributes(iterator).contains(.orderedIn)
             }
         }
         guard options.contains(.remote) else { return rows }
         let servers: [pid_t: pid_t] = Dictionary(
             uniqueKeysWithValues: Set(listing.map(\.owner)).compactMap { (server: pid_t) -> (pid_t, pid_t)? in
-                let responsible: pid_t = processResponsiblePID(server)
-                return responsible == server || responsible == -1 ? nil : (server, responsible)
+                Result(catching: { () throws(Errno) -> pid_t in try ProcessInstance.responsible(for: server) })[case: \.success].flatMap { (responsible: pid_t) -> (pid_t, pid_t)? in
+                    responsible == server ? nil : (server, responsible)
+                }
             }
         )
         let served: [CGRect: [Self]] = Dictionary(grouping: listing.filter { row in servers[row.owner] != nil }, by: \.frame)

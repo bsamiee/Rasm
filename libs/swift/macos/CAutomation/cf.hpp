@@ -37,14 +37,6 @@ inline auto run_on_main_async(dispatch_block_t block) noexcept -> void {
     }
 }
 
-inline auto run_on_main_sync(dispatch_block_t block) noexcept -> void {
-    if ([NSThread isMainThread]) {
-        block();
-    } else {
-        dispatch_sync(dispatch_get_main_queue(), block);
-    }
-}
-
 inline auto bytes_of(const void* _Nullable first, std::size_t count) noexcept -> std::span<const std::byte> {
     if (first == nullptr || count == 0U) {
         return {};

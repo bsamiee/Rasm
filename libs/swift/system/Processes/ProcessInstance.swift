@@ -1,5 +1,7 @@
+import AppKit
 package import Darwin
 package import Foundation
+import SPI.Quarantine
 import Security
 import Subprocess
 package import System
@@ -72,6 +74,18 @@ extension ProcessInstance {
 
     package var hasExited: Bool { Result(catching: { () throws(Errno) in try Self(of: pid) }) != .success(self) }
 
+    package static func current() throws(ProcessFailure) -> Self {
+        let pid: pid_t = getpid()
+        do throws(Errno) { return try Self(of: pid) } catch { throw ProcessFailure(subject: String(pid), reason: .system(error)) }
+    }
+
+    package static func name(of pid: pid_t) -> String? {
+        if let localized = NSRunningApplication(processIdentifier: pid)?.localizedName { return localized }
+        var name = [CChar](repeating: 0, count: MemoryLayout.size(ofValue: proc_bsdinfo().pbi_name))
+        let length = unsafe proc_name(pid, &name, UInt32(name.count))
+        return length > 0 ? String(decoding: name.prefix(Int(length)).map { byte in UInt8(bitPattern: byte) }, as: UTF8.self) : nil
+    }
+
     private static func listed() throws(Errno) -> [pid_t] {
         let capacity = proc_listallpids(nil, 0)
         guard capacity > 0 else { throw Errno(rawValue: errno) }
@@ -119,6 +133,30 @@ extension ProcessInstance {
         return FilePath(platformString: path)
     }
 
+    // --- [RESPONSIBILITY]
+
+    package static func responsible(for pid: pid_t) throws(Errno) -> pid_t {
+        let responsible = responsibility_get_pid_responsible_for_pid(pid)
+        guard responsible > 0 else { throw Errno(rawValue: errno) }
+        return responsible
+    }
+
+    package static func disclaimResponsibility() throws(Errno) {
+        let process: pid_t = getpid()
+        guard try responsible(for: process) != process else { return }
+        let executable = try Self(of: process).executable()
+        var attributes: posix_spawnattr_t?
+        let initialized = unsafe posix_spawnattr_init(&attributes)
+        guard initialized == 0 else { throw Errno(rawValue: initialized) }
+        defer { _ = unsafe posix_spawnattr_destroy(&attributes) }
+        let disclaimed = unsafe responsibility_spawnattrs_setdisclaim(&attributes, true)
+        guard disclaimed == 0 else { throw Errno(rawValue: disclaimed) }
+        let flagged = unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETEXEC))
+        guard flagged == 0 else { throw Errno(rawValue: flagged) }
+        let spawned = unsafe executable.withPlatformString { path in unsafe posix_spawn(nil, path, nil, &attributes, CommandLine.unsafeArgv, environ) }
+        throw Errno(rawValue: spawned)
+    }
+
     // --- [KERNEL_TOKEN]
 
     private func auditToken() throws(Errno) -> audit_token_t {
@@ -138,13 +176,6 @@ extension ProcessInstance {
         _ = try bsdInfo()
         guard read == KERN_SUCCESS else { throw .notPermitted }
         return token
-    }
-
-    package func signingIdentifier() throws(Errno) -> String? {
-        guard let task: SecTask = try SecTaskCreateWithAuditToken(nil, auditToken()) else { throw .noSuchProcess }
-        let identifier: String? = SecTaskCopySigningIdentifier(task, nil) as String?
-        _ = try bsdInfo()
-        return identifier
     }
 
     package func signal(_ signal: Int32) throws(Errno) {
@@ -170,25 +201,73 @@ extension ProcessInstance {
         return Set(ports).sorted()
     }
 
-    package func runsInstalledCode() throws(ProcessFailure) -> Bool {
-        let subject = "Code signature of process \(rawValue)"
+    // --- [CODE_SIGNATURE]
+
+    package static func signingIdentifier(of executable: FilePath) throws(ProcessFailure) -> String? {
+        var (code, information): (SecStaticCode?, CFDictionary?) = (nil, nil)
+        let created: OSStatus = unsafe SecStaticCodeCreateWithPath(URL(filePath: executable.string) as CFURL, [], &code)
+        let status: OSStatus = code.map { (code: SecStaticCode) -> OSStatus in unsafe SecCodeCopySigningInformation(code, [], &information) } ?? created
+        guard let information else { throw ProcessFailure(subject: executable.string, reason: .security(ProcessFailure.Status(security: status))) }
+        return (information as? [String: Any])?[kSecCodeInfoIdentifier as String] as? String
+    }
+
+    package func signingIdentifier() throws(Errno) -> String? {
+        guard let task: SecTask = try SecTaskCreateWithAuditToken(nil, auditToken()) else { throw .noSuchProcess }
+        var refusal: Unmanaged<CFError>?
+        let identifier: String? = unsafe SecTaskCopySigningIdentifier(task, &refusal) as String?
+        if let refusal = unsafe refusal?.takeRetainedValue() { throw Errno(rawValue: Int32(CFErrorGetCode(refusal))) }
+        _ = try bsdInfo()
+        return identifier
+    }
+
+    private func code() throws(ProcessFailure) -> SecCode {
         var code: SecCode?
-        let validity: OSStatus
+        let found: OSStatus
         do throws(Errno) {
-            let guest: CFDictionary? = try pid == getpid() ? nil : [kSecGuestAttributeAudit: withUnsafeBytes(of: auditToken()) { bytes in unsafe Data(bytes) }] as CFDictionary
-            let found: OSStatus = if let guest { unsafe SecCodeCopyGuestWithAttributes(nil, guest, [], &code) } else { unsafe SecCodeCopySelf([], &code) }
-            validity = code.map { code in SecCodeCheckValidity(code, [], nil) } ?? found
-            _ = try bsdInfo()
+            if pid == getpid() {
+                _ = try bsdInfo()
+                found = unsafe SecCodeCopySelf([], &code)
+            } else {
+                let token: Data = try withUnsafeBytes(of: auditToken()) { bytes in unsafe Data(bytes) }
+                found = unsafe SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: token] as CFDictionary, [], &code)
+            }
         } catch {
-            throw ProcessFailure(subject: subject, reason: .system(error))
+            throw ProcessFailure(subject: rawValue, reason: .system(error))
         }
-        switch validity {
-            case errSecSuccess: return true
-            case errSecCSStaticCodeChanged: return false
-            default:
-                let message: [String: Any] = SecCopyErrorMessageString(validity, nil).map { message in [NSLocalizedDescriptionKey: message as String] } ?? [:]
-                throw ProcessFailure(subject: subject, reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(validity), userInfo: message)))
+        guard let code else { throw refusal(found) }
+        return code
+    }
+
+    private func refusal(_ status: OSStatus) -> ProcessFailure {
+        ProcessFailure(subject: rawValue, reason: .security(ProcessFailure.Status(security: status)))
+    }
+
+    package func runsInstalledCode() throws(ProcessFailure) -> Bool {
+        let running: SecCode = try code()
+        return switch SecCodeCheckValidity(running, [], nil) {
+            case errSecSuccess: true
+            case errSecCSStaticCodeChanged: false
+            case let status: throw refusal(status)
         }
+    }
+
+    package func designatedRequirement() throws(ProcessFailure) -> Data {
+        let running: SecCode = try code()
+        var (stored, requirement, data): (SecStaticCode?, SecRequirement?, CFData?) = (nil, nil, nil)
+        let copied: OSStatus = unsafe SecCodeCopyStaticCode(running, [], &stored)
+        let designated: OSStatus = stored.map { (stored: SecStaticCode) -> OSStatus in unsafe SecCodeCopyDesignatedRequirement(stored, [], &requirement) } ?? copied
+        let status: OSStatus = requirement.map { (requirement: SecRequirement) -> OSStatus in unsafe SecRequirementCopyData(requirement, [], &data) } ?? designated
+        guard let data else { throw refusal(status) }
+        return data as Data
+    }
+
+    package func cdHash() throws(ProcessFailure) -> Data? {
+        let running: SecCode = try code()
+        var (stored, information): (SecStaticCode?, CFDictionary?) = (nil, nil)
+        let copied: OSStatus = unsafe SecCodeCopyStaticCode(running, [], &stored)
+        let status: OSStatus = stored.map { (stored: SecStaticCode) -> OSStatus in unsafe SecCodeCopySigningInformation(stored, [], &information) } ?? copied
+        guard let information else { throw refusal(status) }
+        return (information as? [String: Any])?[kSecCodeInfoUnique as String] as? Data
     }
 
     // --- [PROFILE]

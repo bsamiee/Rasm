@@ -33,7 +33,7 @@ struct PointerTests {
     func statesADragOnlyWhileTheApplicationShowsAWindowAtTheDraggingLevel(row: String, draggingFrame: CGRect?) throws {
         let listed: [String: Any] = try #require(try JSONSerialization.jsonObject(with: Data(row.utf8)) as? [String: Any])
         let window: InstanceState.Window = try #require(InstanceState.Window(row: listed))
-        let stated: CGRect? = Pointer(of: .current, windows: [window])?.draggingFrame
+        let stated: CGRect? = try Pointer(of: .current, windows: [window])?.draggingFrame
         expectNoDifference(stated, draggingFrame)
     }
 }

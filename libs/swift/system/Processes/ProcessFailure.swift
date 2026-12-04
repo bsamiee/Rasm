@@ -1,13 +1,14 @@
 package import CasePaths
 package import Encoding
 package import Foundation
+import Security
 package import Subprocess
 package import System
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
 package struct ProcessFailure: ModuleError, Equatable {
-    package struct Status: Equatable, Sendable, StatusCode {
+    package struct Status: Equatable, StatusCode {
         let code: Int32
         package let name: String
 
@@ -16,7 +17,7 @@ package struct ProcessFailure: ModuleError, Equatable {
         }
 
         package init(security code: OSStatus) {
-            (self.code, name) = (code, Self.constant(of: code))
+            (self.code, name) = (code, SecCopyErrorMessageString(code, nil) as String? ?? Self.constant(of: code))
         }
     }
 
@@ -30,6 +31,7 @@ package struct ProcessFailure: ModuleError, Equatable {
         case corrupt(NSError)
         case system(Errno)
         case mach(Status)
+        case security(Status)
         case notify(UInt32)
         case authorization(right: String, Status)
         case foundation(NSError)
@@ -58,7 +60,8 @@ package struct ProcessFailure: ModuleError, Equatable {
         switch reason {
             case .subprocess(let error as any Error), .corrupt(let error as any Error), .system(let error as any Error), .foundation(let error as any Error): [NSUnderlyingErrorKey: error]
             case .mach(let status): [NSUnderlyingErrorKey: NSError(domain: NSMachErrorDomain, code: Int(status.code))]
-            case .authorization(_, let status): [NSUnderlyingErrorKey: NSError(domain: NSOSStatusErrorDomain, code: Int(status.code))]
+            case .security(let status), .authorization(_, let status):
+                [NSUnderlyingErrorKey: NSError(domain: NSOSStatusErrorDomain, code: Int(status.code), userInfo: [NSLocalizedDescriptionKey: status.name])]
             case .exit, .timedOut, .cancelled, .notFound, .notify: [:]
         }
     }

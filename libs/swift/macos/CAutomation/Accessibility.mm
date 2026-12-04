@@ -2,9 +2,13 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
+#if defined(__has_feature) && __has_feature(modules)
+@import SPI.HIServices;
+#else
+#import <HIServices.h>
+#endif
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <expected>
 #include <initializer_list>
@@ -42,17 +46,7 @@ enum class RoleFact : std::uint8_t {
 
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const NSAccessibilityAttributeName ca_ax_manual_accessibility_attribute = (__bridge NSAccessibilityAttributeName)kAXManualAccessibilityAttribute;
-const NSAccessibilityParameterizedAttributeName ca_ax_select_text_with_criteria_parameterized_attribute =
-    (__bridge NSAccessibilityParameterizedAttributeName)kAXSelectTextWithCriteriaParameterizedAttribute;
-const CGEventType ca_appkit_defined_event_type = static_cast<CGEventType>(NX_KITDEFINED);
-const AXMenuItemModifiers ca_function_modifier = static_cast<AXMenuItemModifiers>(1U << 4U);
-
-static_assert(sizeof(CAAXDecodedValue) == 88U);
 static_assert(sizeof(CAAXElementMeta) == 24U);
-static_assert(sizeof(CAAXFrameResult) == 40U);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -227,34 +221,6 @@ private:
 
 namespace {
 
-template <typename Pointee>
-auto bridge_release(std::unique_ptr<Pointee, ca::CfDeleter> ref) noexcept -> id {
-    return CFBridgingRelease(ref.release());
-}
-
-template <typename Ref, CFTypeID (*TypeID)()>
-auto cast_cf(id value) noexcept -> Ref _Nullable {
-    const auto ref = (__bridge CFTypeRef)value;
-    return CFGetTypeID(ref) == TypeID() ? (__bridge_retained Ref)value : nullptr;
-}
-
-template <auto Copy>
-auto copy_names(AXUIElementRef element, void(CF_NOESCAPE ^ handler)(NSArray<NSString*>* names)) noexcept -> AXError {
-    @autoreleasepool {
-        ca::CfRef<CFArrayRef> names;
-        const AXError error = Copy(element, std::out_ptr(names));
-        if (error == kAXErrorSuccess && names) {
-            handler(static_cast<NSArray<NSString*>*>(bridge_release(std::move(names))));
-        }
-        return error;
-    }
-}
-
-template <AXValueType Type, typename Value>
-auto make_ax_value(const Value& value) noexcept -> ca::CfRef<AXValueRef> {
-    return ca::CfRef<AXValueRef>{AXValueCreate(Type, &value)};
-}
-
 auto cf_string_in(CFStringRef _Nullable value, std::initializer_list<CFStringRef> matches) noexcept -> bool {
     return value != nullptr && std::ranges::any_of(matches, [value](CFStringRef candidate) noexcept { return CFEqual(value, candidate) != 0U; });
 }
@@ -316,7 +282,7 @@ auto read_actions(AXUIElementRef element, ActionVisitor on_action, DescriptionFi
                                                                const AXError error = state == kAXErrorSuccess && needs_description(name)
                                                                                          ? AXUIElementCopyActionDescription(element, action, std::out_ptr(description))
                                                                                          : state;
-                                                               on_action(name, error == kAXErrorSuccess && description ? static_cast<NSString*>(bridge_release(std::move(description))) : nil);
+                                                               on_action(name, error == kAXErrorSuccess && description ? static_cast<NSString*>(CFBridgingRelease(description.release())) : nil);
                                                                return error == kAXErrorCannotComplete ? error : state;
                                                            })
                                   : kAXErrorSuccess;
@@ -327,22 +293,23 @@ auto read_role_fact(AXUIElementRef element, RoleFact fact) noexcept -> CAAXEleme
     const auto reported = [](AXError error) noexcept { return error == kAXErrorCannotComplete ? error : kAXErrorSuccess; };
     switch (fact) {
     case RoleFact::None:
-        return CAAXElementMeta{.row_count = 0, .window = kCGNullWindowID, .error = kAXErrorSuccess, .settable = -1, .flags = 0U};
+        return CAAXElementMeta{.row_count = 0, .window = kCGNullWindowID, .error = kAXErrorSuccess, .flags = 0U, .settable = false};
     case RoleFact::Settable: {
         Boolean writable = 0U;
         const AXError error = AXUIElementIsAttributeSettable(element, kAXValueAttribute, &writable);
-        return CAAXElementMeta{.row_count = 0, .window = kCGNullWindowID, .error = reported(error), .settable = error != kAXErrorSuccess ? -1 : writable != 0U ? 1 : 0, .flags = 0U};
+        const bool answered = error == kAXErrorSuccess;
+        return CAAXElementMeta{.row_count = 0, .window = kCGNullWindowID, .error = reported(error), .flags = answered ? CAAXElementMetaFlagsHasSettable : 0U, .settable = answered && writable != 0U};
     }
     case RoleFact::Rows: {
         CFIndex rows = 0;
         const AXError error = AXUIElementGetAttributeValueCount(element, kAXRowsAttribute, &rows);
         const bool counted = error == kAXErrorSuccess;
-        return CAAXElementMeta{.row_count = counted ? rows : 0, .window = kCGNullWindowID, .error = reported(error), .settable = -1, .flags = counted ? CAAXElementMetaFlagsHasRowCount : 0U};
+        return CAAXElementMeta{.row_count = counted ? rows : 0, .window = kCGNullWindowID, .error = reported(error), .flags = counted ? CAAXElementMetaFlagsHasRowCount : 0U, .settable = false};
     }
     case RoleFact::Window: {
         CGWindowID window = kCGNullWindowID;
         const bool found = _AXUIElementGetWindow(element, &window) == kAXErrorSuccess;
-        return CAAXElementMeta{.row_count = 0, .window = found ? window : kCGNullWindowID, .error = kAXErrorSuccess, .settable = -1, .flags = found ? CAAXElementMetaFlagsHasWindow : 0U};
+        return CAAXElementMeta{.row_count = 0, .window = found ? window : kCGNullWindowID, .error = kAXErrorSuccess, .flags = found ? CAAXElementMetaFlagsHasWindow : 0U, .settable = false};
     }
     }
 }
@@ -351,58 +318,6 @@ auto read_role_fact(AXUIElementRef element, RoleFact fact) noexcept -> CAAXEleme
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-// --- [ACCESSIBILITY]
-
-extern "C" CAAXPIDResult ca_ax_pid(AXUIElementRef element) noexcept {
-    pid_t pid = 0;
-    const AXError error = AXUIElementGetPid(element, &pid);
-    return CAAXPIDResult{.error = error, .pid = pid};
-}
-
-extern "C" CAAXPIDResult ca_ax_actual_pid(AXUIElementRef element) noexcept {
-    pid_t pid = 0;
-    const AXError error = _AXUIElementGetActualPid(element, &pid);
-    return CAAXPIDResult{.error = error, .pid = pid};
-}
-
-extern "C" CAAXWindowResult ca_ax_window_number(AXUIElementRef element) noexcept {
-    CGWindowID window = kCGNullWindowID;
-    const AXError error = _AXUIElementGetWindow(element, &window);
-    return CAAXWindowResult{.error = error, .window = window};
-}
-
-extern "C" CAAXFrameResult ca_ax_read_frame(AXUIElementRef element) noexcept {
-    CAAXFrameResult result{.frame = CGRectZero, .error = kAXErrorSuccess, .has_frame = 0U};
-    std::array<const void*, 2> attrs{kAXPositionAttribute, kAXSizeAttribute};
-    const ca::CfRef<CFArrayRef> requested{CFArrayCreate(kCFAllocatorDefault, attrs.data(), static_cast<CFIndex>(attrs.size()), &kCFTypeArrayCallBacks)};
-    ca::CfRef<CFArrayRef> values;
-    result.error = AXUIElementCopyMultipleAttributeValues(element, requested.get(), 0U, std::out_ptr(values));
-    if (result.error == kAXErrorSuccess && values && CFArrayGetCount(values.get()) == 2) {
-        const CFTypeRef raw_pos = CFArrayGetValueAtIndex(values.get(), 0);
-        const CFTypeRef raw_size = CFArrayGetValueAtIndex(values.get(), 1);
-        CGPoint origin = CGPointZero;
-        CGSize size = CGSizeZero;
-        if (raw_pos != nullptr && raw_size != nullptr && CFGetTypeID(raw_pos) == AXValueGetTypeID() && CFGetTypeID(raw_size) == AXValueGetTypeID()
-            && AXValueGetValue(static_cast<AXValueRef>(raw_pos), kAXValueTypeCGPoint, &origin) != 0U && AXValueGetValue(static_cast<AXValueRef>(raw_size), kAXValueTypeCGSize, &size) != 0U) {
-            result.frame = CGRect{.origin = origin, .size = size};
-            result.has_frame = 1U;
-        }
-    }
-    return result;
-}
-
-extern "C" CAAXBoolResult ca_ax_is_attribute_settable(AXUIElementRef element, NSAccessibilityAttributeName attribute) noexcept {
-    Boolean settable = 0U;
-    const AXError error = AXUIElementIsAttributeSettable(element, (__bridge CFStringRef)attribute, &settable);
-    return CAAXBoolResult{.error = error, .value = settable != 0U ? 1U : 0U};
-}
-
-extern "C" CAAXCountResult ca_ax_attribute_value_count(AXUIElementRef element, NSAccessibilityAttributeName attribute) noexcept {
-    CFIndex count = 0;
-    const AXError error = AXUIElementGetAttributeValueCount(element, (__bridge CFStringRef)attribute, &count);
-    return CAAXCountResult{.count = static_cast<std::int64_t>(count), .error = error, .reserved = 0U};
-}
-
 extern "C" CAAXElementMeta ca_ax_read_element(AXUIElementRef element,
                                               void(CF_NOESCAPE ^ on_attribute)(NSAccessibilityAttributeName name, id value),
                                               void(CF_NOESCAPE ^ on_action)(NSAccessibilityActionName action, NSString* _Nullable description),
@@ -410,135 +325,6 @@ extern "C" CAAXElementMeta ca_ax_read_element(AXUIElementRef element,
     @autoreleasepool {
         const auto fact =
             read_attributes(element, on_attribute).and_then([&](RoleFact read) { return read_actions(element, on_action, needs_description).transform([read] noexcept { return read; }); });
-        return fact ? read_role_fact(element, *fact) : CAAXElementMeta{.row_count = 0, .window = kCGNullWindowID, .error = fact.error(), .settable = -1, .flags = 0U};
+        return fact ? read_role_fact(element, *fact) : CAAXElementMeta{.row_count = 0, .window = kCGNullWindowID, .error = fact.error(), .flags = 0U, .settable = false};
     }
 }
-
-extern "C" AXError ca_ax_copy_attribute_value(AXUIElementRef element, NSAccessibilityAttributeName attribute, void(CF_NOESCAPE ^ handler)(id value)) noexcept {
-    @autoreleasepool {
-        ca::CfRef<CFTypeRef> value;
-        const AXError error = AXUIElementCopyAttributeValue(element, (__bridge CFStringRef)attribute, std::out_ptr(value));
-        if (error == kAXErrorSuccess && value) {
-            handler(bridge_release(std::move(value)));
-        }
-        return error;
-    }
-}
-
-extern "C" AXError ca_ax_copy_multiple_attribute_values(AXUIElementRef element,
-                                                        NSArray<NSAccessibilityAttributeName>* attributes,
-                                                        AXCopyMultipleAttributeOptions options,
-                                                        void(CF_NOESCAPE ^ handler)(NSArray<id>* values)) noexcept {
-    @autoreleasepool {
-        ca::CfRef<CFArrayRef> values;
-        const AXError error = AXUIElementCopyMultipleAttributeValues(element, (__bridge CFArrayRef)attributes, options, std::out_ptr(values));
-        if (error == kAXErrorSuccess && values) {
-            handler(static_cast<NSArray<id>*>(bridge_release(std::move(values))));
-        }
-        return error;
-    }
-}
-
-extern "C" AXError
-ca_ax_copy_attribute_values(AXUIElementRef element, NSAccessibilityAttributeName attribute, int64_t index, int64_t max_values, void(CF_NOESCAPE ^ handler)(NSArray<id>* values)) noexcept {
-    @autoreleasepool {
-        if (index < 0 || max_values < 0) {
-            return kAXErrorIllegalArgument;
-        }
-        ca::CfRef<CFArrayRef> values;
-        const AXError error = AXUIElementCopyAttributeValues(element, (__bridge CFStringRef)attribute, static_cast<CFIndex>(index), static_cast<CFIndex>(max_values), std::out_ptr(values));
-        if (error == kAXErrorSuccess && values) {
-            handler(static_cast<NSArray<id>*>(bridge_release(std::move(values))));
-        }
-        return error;
-    }
-}
-
-extern "C" AXError ca_ax_copy_action_names(AXUIElementRef element, void(CF_NOESCAPE ^ handler)(NSArray<NSString*>* names)) noexcept { return copy_names<AXUIElementCopyActionNames>(element, handler); }
-
-extern "C" AXError ca_ax_copy_parameterized_attribute_names(AXUIElementRef element, void(CF_NOESCAPE ^ handler)(NSArray<NSString*>* names)) noexcept {
-    return copy_names<AXUIElementCopyParameterizedAttributeNames>(element, handler);
-}
-
-extern "C" AXError ca_ax_copy_parameterized_attribute_value(AXUIElementRef element, NSAccessibilityParameterizedAttributeName attribute, id parameter, void(CF_NOESCAPE ^ handler)(id value)) noexcept {
-    @autoreleasepool {
-        ca::CfRef<CFTypeRef> value;
-        const AXError error = AXUIElementCopyParameterizedAttributeValue(element, (__bridge CFStringRef)attribute, (__bridge CFTypeRef)parameter, std::out_ptr(value));
-        if (error == kAXErrorSuccess && value) {
-            handler(bridge_release(std::move(value)));
-        }
-        return error;
-    }
-}
-
-extern "C" AXError ca_ax_copy_element_at_position(AXUIElementRef element, float pos_x, float pos_y, void(CF_NOESCAPE ^ handler)(AXUIElementRef found)) noexcept {
-    @autoreleasepool {
-        ca::CfRef<AXUIElementRef> found;
-        const AXError error = AXUIElementCopyElementAtPosition(element, pos_x, pos_y, std::out_ptr(found));
-        if (error == kAXErrorSuccess && found) {
-            handler(found.get());
-        }
-        return error;
-    }
-}
-
-// --- [VALUES]
-
-extern "C" AXValueRef _Nullable ca_ax_value_from_point(CGPoint value) noexcept { return make_ax_value<kAXValueTypeCGPoint>(value).release(); }
-
-extern "C" AXValueRef _Nullable ca_ax_value_from_size(CGSize value) noexcept { return make_ax_value<kAXValueTypeCGSize>(value).release(); }
-
-extern "C" AXValueRef _Nullable ca_ax_value_from_rect(CGRect value) noexcept { return make_ax_value<kAXValueTypeCGRect>(value).release(); }
-
-extern "C" AXValueRef _Nullable ca_ax_value_from_range(CFRange value) noexcept { return make_ax_value<kAXValueTypeCFRange>(value).release(); }
-
-extern "C" CAAXDecodedValue ca_ax_decode_value(AXValueRef value) noexcept {
-    CAAXDecodedValue decoded{
-        .rect = CGRectZero,
-        .point = CGPointZero,
-        .size = CGSizeZero,
-        .range = CFRangeMake(0, 0),
-        .error = kAXErrorSuccess,
-        .type = kAXValueTypeIllegal,
-    };
-    switch (AXValueGetType(value)) {
-    case kAXValueTypeCGPoint:
-        if (AXValueGetValue(value, kAXValueTypeCGPoint, &decoded.point) != 0U) {
-            decoded.type = kAXValueTypeCGPoint;
-        }
-        return decoded;
-    case kAXValueTypeCGSize:
-        if (AXValueGetValue(value, kAXValueTypeCGSize, &decoded.size) != 0U) {
-            decoded.type = kAXValueTypeCGSize;
-        }
-        return decoded;
-    case kAXValueTypeCGRect:
-        if (AXValueGetValue(value, kAXValueTypeCGRect, &decoded.rect) != 0U) {
-            decoded.type = kAXValueTypeCGRect;
-        }
-        return decoded;
-    case kAXValueTypeCFRange:
-        if (AXValueGetValue(value, kAXValueTypeCFRange, &decoded.range) != 0U) {
-            decoded.type = kAXValueTypeCFRange;
-        }
-        return decoded;
-    case kAXValueTypeAXError:
-        if (AXValueGetValue(value, kAXValueTypeAXError, &decoded.error) != 0U) {
-            decoded.type = kAXValueTypeAXError;
-        }
-        return decoded;
-    case kAXValueTypeIllegal:
-        return decoded;
-    }
-    return decoded;
-}
-
-extern "C" AXUIElementRef _Nullable ca_cast_ax_ui_element(id value) noexcept { return cast_cf<AXUIElementRef, AXUIElementGetTypeID>(value); }
-
-extern "C" AXValueRef _Nullable ca_cast_ax_value(id value) noexcept { return cast_cf<AXValueRef, AXValueGetTypeID>(value); }
-
-extern "C" CGColorRef _Nullable ca_cast_cg_color(id value) noexcept { return cast_cf<CGColorRef, CGColorGetTypeID>(value); }
-
-extern "C" AXTextMarkerRangeRef _Nullable ca_cast_ax_text_marker_range(id value) noexcept { return cast_cf<AXTextMarkerRangeRef, AXTextMarkerRangeGetTypeID>(value); }
-
-extern "C" AXTextMarkerRef _Nullable ca_cast_ax_text_marker(id value) noexcept { return cast_cf<AXTextMarkerRef, AXTextMarkerGetTypeID>(value); }

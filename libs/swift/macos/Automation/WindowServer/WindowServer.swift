@@ -1,10 +1,13 @@
 import AppKit
 import CAutomation
-import CDarwin
 import Darwin
 import Files
 import Foundation
 import OrderedCollections
+import Processes
+import SPI.AppKit
+import SPI.LaunchServices
+import SPI.SkyLight
 import Synchronization
 import System
 
@@ -54,18 +57,19 @@ enum WindowNotification: String, CaseIterable, Encodable, Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 extension ProcessSerialNumber {
+    init?(process: pid_t) {
+        self.init()
+        guard unsafe SLPSFindProcessByPID(process, &self) else { return nil }
+    }
+
     fileprivate var number: UInt64 { UInt64(highLongOfPSN) << 32 | UInt64(lowLongOfPSN) }
 
-    fileprivate var applicationName: String {
-        processOfSerial(self).flatMap { pid in processName(of: pid) } ?? "process"
-    }
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-extension ApplicationFailure {
-    fileprivate init(_ answer: CGError, subject: String) {
-        self.init(subject: subject, reason: .windowServer(answer))
+    func owner() throws(ApplicationFailure) -> (process: pid_t, version: UInt32)? {
+        var (serial, connection): (ProcessSerialNumber, SLSConnectionID) = (self, 0)
+        let answer: CGError = unsafe SLSGetConnectionIDForPSN(SLSMainConnectionID(), &serial, &connection)
+        return try present(answer, connection, subject: "connection of serial \(number)").flatMap { (connection: SLSConnectionID) throws(ApplicationFailure) -> (process: pid_t, version: UInt32)? in
+            try WindowServerConnection.owner(of: connection)
+        }
     }
 }
 
@@ -103,10 +107,7 @@ package final class ForegroundGrant: Sendable {
             let focused = focusedSerials()
             let holders: [ProcessSerialNumber] = [try focused.front.get(), try focused.keyFocus.get()].compactMap(\.self)
             let running: [ProcessSerialNumber] = NSWorkspace.shared.runningApplications.filter { application in application.activationPolicy != .prohibited && permits(application) }
-                .compactMap { application in
-                    let found = wsTarget(pid: application.processIdentifier, resolveVersion: false)
-                    return found.found != 0 ? found.serial : nil
-                }
+                .compactMap { application in ProcessSerialNumber(process: application.processIdentifier) }
             let wanted: OrderedDictionary<UInt64, ProcessSerialNumber> = OrderedDictionary((holders + running).map { serial in (serial.number, serial) }) { first, _ in first }
             let removed: OrderedDictionary<UInt64, ProcessSerialNumber> = listed.filter { number, _ in wanted[number] == nil }
             let added: OrderedDictionary<UInt64, ProcessSerialNumber> = wanted.filter { number, _ in listed[number] == nil }
@@ -123,7 +124,15 @@ package final class ForegroundGrant: Sendable {
 
     private init() {}
 
-    private static var entries: Int { Int(wsPermittedFrontCount()) }
+    private static func entries() throws(ApplicationFailure) -> Int {
+        switch _LSCopyMetaApplicationInformationItem(kLSDefaultSessionID, _kLSPermittedFrontASNsArrayKey) {
+            case nil: return 0
+            case let listed as [AnyObject]: return listed.count
+            case let other?:
+                let mismatch = DecodingError.typeMismatch([AnyObject].self, DecodingError.Context(codingPath: [], debugDescription: CFCopyTypeIDDescription(CFGetTypeID(other)) as String))
+                throw ApplicationFailure(subject: "permitted front list", cause: mismatch)
+        }
+    }
 
     package static func recover() throws(ApplicationFailure) {
         do throws(ApplicationFailure) { try clear(try open([.exclusiveLock, .nonBlocking])) } catch  where error.reason == .system(.wouldBlock) {}
@@ -193,7 +202,7 @@ package final class ForegroundGrant: Sendable {
         let journal: FileHandle
         do throws(ApplicationFailure) { journal = try open([.exclusiveLock, .nonBlocking]) } catch  where error.reason == .system(.wouldBlock) { return nil }
         try clear(journal)
-        let listed: Int = entries
+        let listed: Int = try entries()
         guard listed == 0 else { throw ApplicationFailure(subject: "permitted front list", reason: .frontListHeld(entries: listed)) }
         return journal
     }
@@ -210,20 +219,21 @@ package final class ForegroundGrant: Sendable {
 
     private static func add(_ serials: [ProcessSerialNumber], to journal: FileHandle) throws(ApplicationFailure) {
         try append(serials, to: journal)
-        for serial in serials {
-            let answer: CGError = wsPermittedFrontAdd(serial)
-            guard answer == .success else { throw ApplicationFailure(answer, subject: "permitted front add \(serial.applicationName)") }
+        for var serial in serials {
+            let answer: CGError = unsafe SLPSAddToPermittedFrontPSNList(&serial)
+            guard answer == .success else { throw ApplicationFailure(subject: "permitted front add of serial \(serial.number)", reason: .windowServer(answer)) }
         }
     }
 
     private static func remove(_ serials: [ProcessSerialNumber]) -> (kept: [ProcessSerialNumber], removed: Result<Void, ApplicationFailure>) {
         let refusals: [(serial: ProcessSerialNumber, answer: CGError)] = serials.compactMap { serial in
-            let answer: CGError = wsPermittedFrontRemove(serial)
+            var removing: ProcessSerialNumber = serial
+            let answer: CGError = unsafe SLPSRemoveFromPermittedFrontPSNList(&removing)
             return answer == .success ? nil : (serial, answer)
         }
         let removed: Result<Void, ApplicationFailure> =
             refusals.first.map { refusal -> Result<Void, ApplicationFailure> in
-                .failure(ApplicationFailure(refusal.answer, subject: "permitted front remove \(refusal.serial.applicationName)"))
+                .failure(ApplicationFailure(subject: "permitted front remove of serial \(refusal.serial.number)", reason: .windowServer(refusal.answer)))
             } ?? .success(())
         return (refusals.map(\.serial), removed)
     }
@@ -248,7 +258,6 @@ package final class ForegroundGrant: Sendable {
         } catch {
             throw ApplicationFailure(subject: path, reason: .foundation(error as NSError))
         }
-        let focused = wsFocusedProcesses()
         let stride: Int = MemoryLayout<ProcessSerialNumber>.stride
         let word: Int = MemoryLayout<UInt32>.size
         let recorded: [ProcessSerialNumber] = (0..<journaled.count / stride).map { index in
@@ -258,12 +267,26 @@ package final class ForegroundGrant: Sendable {
             )
         }
         let serials: OrderedDictionary<UInt64, ProcessSerialNumber> = OrderedDictionary(recorded.reversed().map { serial in (serial.number, serial) }) { first, _ in first }
-        let last: UInt64? = focused.flags.contains(.hasFrontSerial) ? focused.frontSerial.number : nil
+        let (last, unordered): (UInt64?, ApplicationFailure?) =
+            switch focusedSerials().front {
+                case .success(let serial): (serial?.number, nil)
+                case .failure(let failure): (nil, failure)
+            }
         let ordered: [ProcessSerialNumber] = serials.filter { number, _ in number != last }.values.elements + serials.filter { number, _ in number == last }.values.elements
         let removal: (kept: [ProcessSerialNumber], removed: Result<Void, ApplicationFailure>) = remove(ordered)
         do { try journal.truncate(atOffset: 0) } catch { throw ApplicationFailure(subject: path, reason: .foundation(error as NSError)) }
         try append(removal.kept, to: journal)
-        try removal.removed.get()
+        let unremoved: ApplicationFailure? =
+            switch removal.removed {
+                case .success: nil
+                case .failure(let failure): failure
+            }
+        let failures: [ApplicationFailure] = [unremoved, unordered].compactMap(\.self)
+        switch failures.count {
+            case 0: return
+            case 1: throw failures[0]
+            default: throw ApplicationFailure(subject: "permitted front list", reason: .attempts(failures))
+        }
     }
 }
 
@@ -315,7 +338,9 @@ final class WindowServerConnection: Sendable {
             state.held.withLock { held in
                 if notification == .created, let window, held.owners[window] == nil, let observer = state.observer.withLock({ box in box.value }) { held.request(on: observer) }
                 let owner: pid_t? = addressed ?? window.flatMap { window in held.owners[window] }
-                let responsible: pid_t? = owner.map(processResponsiblePID)
+                let responsible: pid_t? = owner.flatMap { (owner: pid_t) -> pid_t? in
+                    if case .success(let responsible) = Result(catching: { () throws(Errno) -> pid_t in try ProcessInstance.responsible(for: owner) }) { responsible } else { nil }
+                }
                 let broadcast: Bool = window == nil && addressed == nil
                 let reached = held.subscribers.values.filter { subscriber in
                     subscriber.notifications.contains(notification) && (broadcast || subscriber.owner.map { process in process == owner || process == responsible } != false)
@@ -335,11 +360,16 @@ final class WindowServerConnection: Sendable {
     }
 
     static func focusedProcesses() -> (front: Result<pid_t?, ApplicationFailure>, keyFocus: Result<pid_t?, ApplicationFailure>) {
-        let focused = wsFocusedProcesses()
-        return (
-            classifyFocus(focused.frontError, value: focused.flags.contains(.hasFrontPID) ? focused.frontPID : nil, subject: "front process"),
-            classifyFocus(focused.keyError, value: focused.flags.contains(.hasKeyPID) ? focused.keyPID : nil, subject: "key-focus process"),
-        )
+        let focused = focusedSerials()
+        let process = { (serial: ProcessSerialNumber?) -> Result<pid_t?, ApplicationFailure> in Result { () throws(ApplicationFailure) -> pid_t? in try serial?.owner()?.process } }
+        return (focused.front.flatMap(process), focused.keyFocus.flatMap(process))
+    }
+
+    static func window(at point: CGPoint) throws(ApplicationFailure) -> (number: CGWindowID, connection: SLSConnectionID)? {
+        var (screen, local, window, connection): (CGPoint, CGPoint, CGWindowID, SLSConnectionID) = (point, .zero, kCGNullWindowID, 0)
+        let answer: CGError = unsafe SLSFindWindowAndOwner(SLSMainConnectionID(), 0, 1, 0, &screen, &local, &window, &connection)
+        guard answer == .success else { throw ApplicationFailure(subject: "window at \(Int(point.x)),\(Int(point.y))", reason: .windowServer(answer)) }
+        return window == kCGNullWindowID ? nil : (window, connection)
     }
 
     func notices(of notifications: Set<WindowNotification>, from owner: pid_t? = nil) -> AsyncStream<Result<Notice, ApplicationFailure>> {
@@ -354,33 +384,36 @@ final class WindowServerConnection: Sendable {
         }
         return stream
     }
+
+    static func owner(of connection: SLSConnectionID) throws(ApplicationFailure) -> (process: pid_t, version: UInt32)? {
+        var (process, version): (pid_t, UInt32) = (0, 0)
+        let answer: CGError = unsafe SLSConnectionGetPIDAndVersion(connection, &process, &version)
+        return try present(answer, (process, version), subject: "connection \(connection)")
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 func pendingEventAge(of serial: ProcessSerialNumber) throws(ApplicationFailure) -> Duration? {
-    let status = wsUnresponsiveStatus(of: serial)
-    guard status.error == .success else { throw ApplicationFailure(subject: "unresponsive status", reason: .windowServer(status.error)) }
-    return status.flags == 0 ? nil : .seconds(status.seconds)
+    var (serial, seconds, flags): (ProcessSerialNumber, Double, SLSApplicationResponsiveness) = (serial, 0, [])
+    let answer: CGError = unsafe SLSEventAppUnresponsiveStatus(SLSMainConnectionID(), &serial, &seconds, &flags)
+    guard answer == .success else { throw ApplicationFailure(subject: "unresponsive status of serial \(serial.number)", reason: .windowServer(answer)) }
+    return flags.contains(.unresponsive) ? .seconds(seconds) : nil
 }
 
-private func classifyFocus<Value>(_ error: CGError, value: Value?, subject: String) -> Result<Value?, ApplicationFailure> {
-    switch (error, error.rawValue) {
-        case (.success, _): .success(value)
-        case (_, Int32(procNotFound)): .success(nil)
-        case (_, _): .failure(ApplicationFailure(error, subject: subject))
+private func present<Value>(_ answer: CGError, _ value: Value, subject: @autoclosure () -> String) throws(ApplicationFailure) -> Value? {
+    switch (answer, answer.rawValue) {
+        case (.success, _): value
+        case (.invalidConnection, _), (_, Int32(procNotFound)): nil
+        case (_, _): throw ApplicationFailure(subject: subject(), reason: .windowServer(answer))
     }
 }
 
 private func focusedSerials() -> (front: Result<ProcessSerialNumber?, ApplicationFailure>, keyFocus: Result<ProcessSerialNumber?, ApplicationFailure>) {
-    let focused = wsFocusedProcesses()
+    var (front, keyFocus, flag): (ProcessSerialNumber, ProcessSerialNumber, UInt8) = (ProcessSerialNumber(), ProcessSerialNumber(), 0)
+    let answers: (front: CGError, keyFocus: CGError) = unsafe (SLPSGetFrontProcess(&front), SLPSGetKeyFocusProcess(&keyFocus, &flag))
     return (
-        classifyFocus(focused.frontError, value: focused.flags.contains(.hasFrontSerial) ? focused.frontSerial : nil, subject: "front process"),
-        classifyFocus(focused.keyError, value: focused.flags.contains(.hasKeySerial) ? focused.keySerial : nil, subject: "key-focus process"),
+        Result { () throws(ApplicationFailure) in try present(answers.front, front, subject: "front process") },
+        Result { () throws(ApplicationFailure) in try present(answers.keyFocus, keyFocus, subject: "key-focus process") },
     )
-}
-
-private func processOfSerial(_ serial: ProcessSerialNumber) -> pid_t? {
-    let resolved = wsPID(of: serial)
-    return resolved.error == .success ? resolved.pid : nil
 }

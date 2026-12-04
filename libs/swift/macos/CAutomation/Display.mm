@@ -2,8 +2,15 @@
 #import <AppKit/AppKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <CoreGraphics/CoreGraphics.h>
-#import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
+#if defined(__has_feature) && __has_feature(modules)
+@import SPI.AppKit;
+@import SPI.HIServices;
+#else
+#import <AppKit.h>
+#import <HIServices.h>
+#endif
+#include <ptrcheck.h>
 #include <simd/simd.h>
 
 #include <algorithm>
@@ -16,7 +23,6 @@
 #include <flat_set>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -33,7 +39,7 @@ namespace {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 using Sha256Digest = std::array<std::uint8_t, CC_SHA256_DIGEST_LENGTH>;
-using CursorCatalog = std::flat_map<Sha256Digest, std::string>;
+using CursorNames = std::flat_map<Sha256Digest, std::string>;
 
 enum class CursorKind : std::uint8_t {
     Global,
@@ -60,6 +66,12 @@ struct CachedCursor {
     CursorBitmap bitmap;
     std::optional<std::string> system_name;
     int seed;
+};
+
+struct CursorCatalog {
+    std::optional<CachedCursor> shown;
+    std::flat_map<std::optional<std::uint32_t>, CursorNames> scales;
+    std::vector<std::byte> scratch;
 };
 
 struct CoreCursorEntry {
@@ -162,52 +174,6 @@ struct Rgba8 {
     PixelLayout layout;
 };
 
-class CursorStore {
-public:
-    CursorStore() noexcept = default;
-    CursorStore(const CursorStore&) = delete("cursor store owns its mutex");
-    CursorStore(CursorStore&&) = delete("cursor store owns its mutex");
-    auto operator=(const CursorStore&) -> CursorStore& = delete("cursor store owns its mutex");
-    auto operator=(CursorStore&&) -> CursorStore& = delete("cursor store owns its mutex");
-    ~CursorStore() = default;
-
-    static auto shared() noexcept -> CursorStore& {
-        dispatch_once(&once, ^{
-            instance = std::make_unique<CursorStore>().release();
-        });
-        return *instance;
-    }
-
-    __attribute__((locks_excluded(mutex_))) auto cached_for_seed(int seed) const noexcept -> std::optional<CachedCursor> {
-        const std::scoped_lock lock{mutex_};
-        return cached_ && cached_->seed == seed ? cached_ : std::nullopt;
-    }
-
-    __attribute__((locks_excluded(mutex_))) auto catalog_for(std::uint32_t scale_key) const noexcept -> std::shared_ptr<const CursorCatalog> {
-        const std::scoped_lock lock{mutex_};
-        const auto it = catalogs_.find(scale_key);
-        return it != catalogs_.end() ? it->second : nullptr;
-    }
-
-    __attribute__((locks_excluded(mutex_))) auto store_catalog(std::uint32_t scale_key, std::shared_ptr<const CursorCatalog> catalog) noexcept -> std::shared_ptr<const CursorCatalog> {
-        const std::scoped_lock lock{mutex_};
-        auto [it, _] = catalogs_.try_emplace(scale_key, std::move(catalog));
-        return it->second;
-    }
-
-    __attribute__((locks_excluded(mutex_))) auto store_cached(const CachedCursor& next) noexcept -> void {
-        const std::scoped_lock lock{mutex_};
-        cached_ = next;
-    }
-
-private:
-    mutable std::mutex mutex_;
-    std::optional<CachedCursor> cached_ __attribute__((guarded_by(mutex_)));
-    std::flat_map<std::uint32_t, std::shared_ptr<const CursorCatalog>> catalogs_ __attribute__((guarded_by(mutex_)));
-    static inline constinit dispatch_once_t once = 0;
-    static inline constinit CursorStore* _Nullable instance = nullptr;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto named_cursors = std::to_array<NamedCursorEntry>({
@@ -247,7 +213,7 @@ constexpr auto frame_directions = std::to_array<FrameDirectionEntry>({
 });
 
 auto read_cursor_bitmap(int connection, CursorKind kind, int identifier, std::vector<std::byte>& scratch) noexcept -> std::optional<CursorBitmap> {
-    std::size_t length = 0U;
+    int length = 0;
     CGError sized = kCGErrorFailure;
     switch (kind) {
     case CursorKind::Global:
@@ -260,16 +226,16 @@ auto read_cursor_bitmap(int connection, CursorKind kind, int identifier, std::ve
         sized = CoreCursorGetDataSize(connection, identifier, &length);
         break;
     }
-    if (sized != kCGErrorSuccess || length == 0U) {
+    if (sized != kCGErrorSuccess || length <= 0) {
         return std::nullopt;
     }
-    scratch.resize(length);
-    std::size_t row_bytes = 0U;
-    std::size_t depth = 0U;
-    std::size_t components = 0U;
-    std::size_t bits = 0U;
-    std::size_t frames = 0U;
-    std::size_t duration = 0U;
+    scratch.resize(static_cast<std::size_t>(length));
+    int row_bytes = 0;
+    int depth = 0;
+    int components = 0;
+    int bits = 0;
+    int frames = 0;
+    int duration = 0;
     CGRect bounds = CGRectZero;
     CGPoint hot_spot = CGPointZero;
     CGError read = kCGErrorFailure;
@@ -284,27 +250,27 @@ auto read_cursor_bitmap(int connection, CursorKind kind, int identifier, std::ve
         read = CoreCursorGetData(connection, identifier, scratch.data(), &length, &row_bytes, &bounds.size, &hot_spot, &depth, &components, &bits, &frames, &duration);
         break;
     }
-    if (read != kCGErrorSuccess || length == 0U) {
+    if (read != kCGErrorSuccess || length <= 0) {
         return std::nullopt;
     }
     Sha256Digest digest{};
-    CC_SHA256(scratch.data(), static_cast<CC_LONG>(std::min(length, scratch.size())), digest.data());
+    CC_SHA256(scratch.data(), static_cast<CC_LONG>(std::min(static_cast<std::size_t>(length), scratch.size())), digest.data());
     return CursorBitmap{.hot_spot = hot_spot, .size = bounds.size, .digest = digest};
 }
 
-auto build_cursor_catalog(int connection, std::vector<std::byte>& scratch) noexcept -> CursorCatalog {
+auto build_cursor_names(int connection, std::vector<std::byte>& scratch) noexcept -> CursorNames {
     auto system = std::views::iota(0)
                   | std::views::transform([](int id) noexcept { return std::pair{id, SLSCursorNameForSystemCursor(id)}; })
                   | std::views::take_while([](const auto& named) noexcept { return named.second != nullptr; })
-                  | std::views::transform([connection, &scratch](const auto& named) noexcept -> std::optional<CursorCatalog::value_type> {
+                  | std::views::transform([connection, &scratch](const auto& named) noexcept -> std::optional<CursorNames::value_type> {
                         const auto bitmap = read_cursor_bitmap(connection, CursorKind::System, named.first, scratch);
-                        return bitmap ? std::optional{CursorCatalog::value_type{bitmap->digest, std::string{named.second}}} : std::nullopt;
+                        return bitmap ? std::optional{CursorNames::value_type{bitmap->digest, std::string{named.second}}} : std::nullopt;
                     })
                   | std::ranges::to<std::vector>()
-                  | std::views::filter([](const std::optional<CursorCatalog::value_type>& entry) noexcept { return entry.has_value(); })
-                  | std::views::transform([](const std::optional<CursorCatalog::value_type>& entry) noexcept { return *entry; })
+                  | std::views::filter([](const std::optional<CursorNames::value_type>& entry) noexcept { return entry.has_value(); })
+                  | std::views::transform([](const std::optional<CursorNames::value_type>& entry) noexcept { return *entry; })
                   | std::ranges::to<std::vector>();
-    std::ranges::sort(system, {}, &CursorCatalog::value_type::first);
+    std::ranges::sort(system, {}, &CursorNames::value_type::first);
     std::vector<CoreCursorEntry> core_types;
     std::flat_set<NSInteger> seen_types;
     const auto record_core = [&core_types, &seen_types](NSCursor* cursor, std::string name) {
@@ -329,16 +295,38 @@ auto build_cursor_catalog(int connection, std::vector<std::byte>& scratch) noexc
             record_core([NSCursor frameResizeCursorFromPosition:edge.position inDirections:dir.directions], std::move(label));
         }
     }
-    CursorCatalog catalog;
+    CursorNames names;
     for (const CoreCursorEntry& entry : core_types) {
         if (const auto bitmap = read_cursor_bitmap(connection, CursorKind::Core, static_cast<int>(entry.type), scratch)) {
-            catalog.try_emplace(bitmap->digest, entry.name);
+            names.try_emplace(bitmap->digest, entry.name);
         }
     }
-    catalog.insert_range(system
-                         | std::views::chunk_by([](const auto& left, const auto& right) noexcept { return left.first == right.first; })
-                         | std::views::filter([](const auto& named) noexcept { return std::ranges::distance(named) == 1; })
-                         | std::views::transform([](const auto& named) noexcept { return named.front(); }));
+    names.insert_range(system
+                       | std::views::chunk_by([](const auto& left, const auto& right) noexcept { return left.first == right.first; })
+                       | std::views::filter([](const auto& named) noexcept { return std::ranges::distance(named) == 1; })
+                       | std::views::transform([](const auto& named) noexcept { return named.front(); }));
+    return names;
+}
+
+auto identify_cursor(CursorCatalog catalog) noexcept -> CursorCatalog {
+    const int seed = SLSCurrentCursorSeed();
+    if (catalog.shown && catalog.shown->seed == seed) {
+        return catalog;
+    }
+    const int connection = SLSMainConnectionID();
+    const std::optional<CursorBitmap> bitmap = read_cursor_bitmap(connection, CursorKind::Global, 0, catalog.scratch);
+    if (!bitmap || SLSCurrentCursorSeed() != seed) {
+        catalog.shown = std::nullopt;
+        return catalog;
+    }
+    float scale = 0.0F;
+    const std::optional<std::uint32_t> scale_key = SLSGetCursorScale(connection, &scale) == kCGErrorSuccess ? std::optional{std::bit_cast<std::uint32_t>(scale)} : std::nullopt;
+    const auto names = [&catalog, connection, scale_key] noexcept {
+        const auto found = catalog.scales.find(scale_key);
+        return found != catalog.scales.end() ? found : catalog.scales.emplace(scale_key, build_cursor_names(connection, catalog.scratch)).first;
+    }();
+    const auto named = names->second.find(bitmap->digest);
+    catalog.shown = CachedCursor{.bitmap = *bitmap, .system_name = named != names->second.end() ? std::optional{named->second} : std::nullopt, .seed = seed};
     return catalog;
 }
 
@@ -349,7 +337,7 @@ auto color_spaces_equal(CGColorSpaceRef _Nullable left, CGColorSpaceRef _Nullabl
     return left != nullptr && right != nullptr && CFEqual(left, right) != 0U;
 }
 
-auto direct_rgba8_layout(CGImageRef image, bool allow_straight_alpha) noexcept -> std::optional<PixelLayout> {
+auto direct_rgba8_layout(CGImageRef image) noexcept -> std::optional<PixelLayout> {
     const CGBitmapInfo info = CGImageGetBitmapInfo(image);
     if ((info & kCGBitmapFloatComponents) != 0U || CGImageGetBitsPerComponent(image) != 8U || CGImageGetBitsPerPixel(image) != 32U) {
         return std::nullopt;
@@ -361,8 +349,8 @@ auto direct_rgba8_layout(CGImageRef image, bool allow_straight_alpha) noexcept -
     if (!big_order && !little_order) {
         return std::nullopt;
     }
-    const bool alpha_last = alpha == kCGImageAlphaPremultipliedLast || alpha == kCGImageAlphaNoneSkipLast || (allow_straight_alpha && alpha == kCGImageAlphaLast);
-    const bool alpha_first = alpha == kCGImageAlphaPremultipliedFirst || alpha == kCGImageAlphaNoneSkipFirst || (allow_straight_alpha && alpha == kCGImageAlphaFirst);
+    const bool alpha_last = alpha == kCGImageAlphaPremultipliedLast || alpha == kCGImageAlphaNoneSkipLast;
+    const bool alpha_first = alpha == kCGImageAlphaPremultipliedFirst || alpha == kCGImageAlphaNoneSkipFirst;
     if (big_order && alpha_last) {
         return PixelLayout{.r = 0U, .g = 1U, .b = 2U, .a = 3U};
     }
@@ -392,7 +380,7 @@ auto direct_format(CGImageRef first, CGImageRef second, CGImageRef after) noexce
     };
     const CGImageAlphaInfo alpha = CGImageGetAlphaInfo(after);
     const bool skip_alpha = alpha == kCGImageAlphaNoneSkipFirst || alpha == kCGImageAlphaNoneSkipLast;
-    const auto layout = skip_alpha ? direct_rgba8_layout(after, false) : std::nullopt;
+    const auto layout = skip_alpha ? direct_rgba8_layout(after) : std::nullopt;
     if (bits < 8U || bits % 8U != 0U || !shares(first) || !shares(second) || (skip_alpha && !layout)) {
         return std::nullopt;
     }
@@ -439,19 +427,14 @@ auto read_changed(CGImageRef first, CGImageRef second, CGImageRef after, Read re
     return read_first && read_second && read_after ? std::optional{rows_changed(*read_first, *read_second, *read_after, lane_mask)} : std::nullopt;
 }
 
-auto rgba8(CGImageRef image, bool allow_straight_alpha) noexcept -> std::optional<Rgba8> {
-    return direct_rgba8_layout(image, allow_straight_alpha)
+auto rgba8(CGImageRef image) noexcept -> std::optional<Rgba8> {
+    return direct_rgba8_layout(image)
         .and_then([image](PixelLayout layout) noexcept {
             return Raster::direct(CGImageGetWidth(image) * 4U, image).transform([layout](Raster raster) noexcept { return Rgba8{.raster = std::move(raster), .layout = layout}; });
         })
         .or_else([image] noexcept {
             return Raster::decoded(image).transform([](Raster raster) noexcept { return Rgba8{.raster = std::move(raster), .layout = PixelLayout{.r = 0U, .g = 1U, .b = 2U, .a = 3U}}; });
         });
-}
-
-auto alpha_nonzero(const Rgba8& pixels) noexcept -> bool {
-    auto vectors = pixels.raster.rows() | std::views::transform([](std::span<const std::byte> row) noexcept { return vector_chunks(row) | std::views::transform(load_u8x16); }) | std::views::join;
-    return std::ranges::any_of(vectors, [mask = alpha_lanes(pixels.layout.a)](simd_uchar16 lanes) noexcept { return simd_any((lanes & mask) != 0U); });
 }
 
 auto region_contrast(const Rgba8& pixels, CGRect bounds, CGRect region) noexcept -> float {
@@ -479,53 +462,38 @@ auto region_contrast(const Rgba8& pixels, CGRect bounds, CGRect region) noexcept
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" bool
-ca_resolve_cursor(NSArray<NSNumber*>* windows, void(CF_NOESCAPE ^ on_system)(NSString* name), void(CF_NOESCAPE ^ on_custom)(NSString* digest_base64, CGPoint hot_spot, CGSize size)) noexcept {
+@interface CACursorCatalog ()
+@property (nonatomic, readonly) std::shared_ptr<CursorCatalog> catalog;
+@end
+
+@implementation CACursorCatalog
+
+- (instancetype)init {
+    self = [super init];
+    if (self != nil) {
+        _catalog = std::make_shared<CursorCatalog>();
+    }
+    return self;
+}
+
+- (void)identifySystem:(void(CF_NOESCAPE ^)(NSString* name))on_system custom:(void(CF_NOESCAPE ^)(NSData* digest, CGPoint hot_spot, CGSize size))on_custom {
     @autoreleasepool {
-        const ca::CfRef<CGEventRef> event{CGEventCreate(nullptr)};
-        if (!event) {
-            return false;
+        CursorCatalog& catalog = *self.catalog;
+        catalog = identify_cursor(std::move(catalog));
+        if (!catalog.shown) {
+            return;
         }
-        CGPoint point = CGEventGetLocation(event.get());
-        CGPoint local = CGPointZero;
-        CGWindowID hit_window = kCGNullWindowID;
-        int owner_conn = 0;
-        if (SLSFindWindowAndOwner(SLSMainConnectionID(), 0, 1, 0, &point, &local, &hit_window, &owner_conn) != kCGErrorSuccess) {
-            return false;
-        }
-        if (![windows containsObject:@(hit_window)]) {
-            return false;
-        }
-        auto& store = CursorStore::shared();
-        const int seed = SLSCurrentCursorSeed();
-        std::optional<CachedCursor> resolved = store.cached_for_seed(seed);
-        if (!resolved) {
-            const int connection = SLSMainConnectionID();
-            std::vector<std::byte> scratch;
-            const auto bitmap = read_cursor_bitmap(connection, CursorKind::Global, 0, scratch);
-            if (!bitmap || SLSCurrentCursorSeed() != seed) {
-                return false;
-            }
-            float scale = 0.0F;
-            const std::uint32_t scale_key = SLSGetCursorScale(connection, &scale) == kCGErrorSuccess ? std::bit_cast<std::uint32_t>(scale) : 0xFFFFFFFFU;
-            std::shared_ptr<const CursorCatalog> catalog = store.catalog_for(scale_key);
-            if (!catalog) {
-                catalog = store.store_catalog(scale_key, std::make_shared<CursorCatalog>(build_cursor_catalog(connection, scratch)));
-            }
-            const auto named = catalog->find(bitmap->digest);
-            resolved = CachedCursor{.bitmap = *bitmap, .system_name = named != catalog->end() ? std::optional{named->second} : std::nullopt, .seed = seed};
-            store.store_cached(*resolved);
-        }
-        if (resolved->system_name) {
-            NSString* const _Nullable name = [[NSString alloc] initWithBytes:resolved->system_name->data() length:resolved->system_name->size() encoding:NSUTF8StringEncoding];
-            on_system(name != nil ? name : @"");
+        const CachedCursor& shown = *catalog.shown;
+        NSString* const name = shown.system_name ? [[NSString alloc] initWithBytes:shown.system_name->data() length:shown.system_name->size() encoding:NSUTF8StringEncoding] : nil;
+        if (name != nil) {
+            on_system(name);
         } else {
-            NSData* const digest_data = [NSData dataWithBytes:resolved->bitmap.digest.data() length:resolved->bitmap.digest.size()];
-            on_custom([digest_data base64EncodedStringWithOptions:0U], resolved->bitmap.hot_spot, resolved->bitmap.size);
+            on_custom([NSData dataWithBytes:shown.bitmap.digest.data() length:shown.bitmap.digest.size()], shown.bitmap.hot_spot, shown.bitmap.size);
         }
-        return true;
     }
 }
+
+@end
 
 extern "C" bool ca_images_changed(CGImageRef first, CGImageRef second, CGImageRef after) noexcept {
     const std::size_t width = CGImageGetWidth(after);
@@ -542,55 +510,17 @@ extern "C" bool ca_images_changed(CGImageRef first, CGImageRef second, CGImageRe
         .value_or(true);
 }
 
-extern "C" bool ca_image_has_alpha(CGImageRef image) noexcept {
-    if (CGImageGetWidth(image) == 0U || CGImageGetHeight(image) == 0U) {
-        return false;
-    }
-    const CGImageAlphaInfo alpha_info = CGImageGetAlphaInfo(image);
-    if (alpha_info == kCGImageAlphaNone || alpha_info == kCGImageAlphaNoneSkipFirst || alpha_info == kCGImageAlphaNoneSkipLast) {
-        return true;
-    }
-    return rgba8(image, true).transform(alpha_nonzero).value_or(false);
-}
-
-extern "C" void ca_image_region_contrasts(CGImageRef image, const CGRect* _Nullable rects, size_t count, float* _Nullable out_contrasts) noexcept {
-    if (rects == nullptr || out_contrasts == nullptr || count == 0U) {
-        return;
-    }
+extern "C" void ca_image_region_contrasts(CGImageRef image,
+                                          size_t count,
+                                          const CGRect* __counted_by(count) __attribute__((noescape)) regions,
+                                          float* __counted_by(count) __attribute__((noescape)) contrasts) noexcept {
 #pragma clang unsafe_buffer_usage begin
-    const std::span<const CGRect> regions{rects, count};
-    const std::span<float> results{out_contrasts, count};
+    const std::span<const CGRect> areas{regions, count};
+    const std::span<float> results{contrasts, count};
 #pragma clang unsafe_buffer_usage end
     std::ranges::fill(results, 0.0F);
     const CGRect bounds = CGRectMake(0.0, 0.0, static_cast<CGFloat>(CGImageGetWidth(image)), static_cast<CGFloat>(CGImageGetHeight(image)));
-    if (CGRectIsEmpty(bounds)) {
-        return;
-    }
-    if (const auto pixels = rgba8(image, false)) {
-        std::ranges::transform(regions, results.begin(), std::bind_front(region_contrast, std::cref(*pixels), bounds));
-    }
-}
-
-extern "C" CGDirectDisplayID ca_display_for_rect(CGRect rect) noexcept {
-    CGDirectDisplayID display = kCGNullDirectDisplay;
-    std::uint32_t count = 0U;
-    return CGGetDisplaysWithRect(rect, 1U, &display, &count) == kCGErrorSuccess && count > 0U ? display : kCGNullDirectDisplay;
-}
-
-extern "C" CATypographicBounds ca_line_typographic_bounds(CTLineRef line) noexcept {
-    CGFloat ascent = 0.0;
-    CGFloat descent = 0.0;
-    CGFloat leading = 0.0;
-    const double advance = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
-    return CATypographicBounds{.advance = advance, .ascent = ascent, .descent = descent, .leading = leading};
-}
-
-extern "C" void ca_enumerate_attributed_runs(NSAttributedString* string, void(CF_NOESCAPE ^ visitor)(NSRange range, NSDictionary<NSAttributedStringKey, id>* attributes)) noexcept {
-    @autoreleasepool {
-        [string enumerateAttributesInRange:NSMakeRange(0U, string.length)
-                                   options:0U
-                                usingBlock:^(NSDictionary<NSAttributedStringKey, id>* const attributes, NSRange range, BOOL*) {
-                                    visitor(range, attributes);
-                                }];
+    if (const std::optional<Rgba8> pixels = areas.empty() || CGRectIsEmpty(bounds) ? std::nullopt : rgba8(image)) {
+        std::ranges::transform(areas, results.begin(), std::bind_front(region_contrast, std::cref(*pixels), bounds));
     }
 }

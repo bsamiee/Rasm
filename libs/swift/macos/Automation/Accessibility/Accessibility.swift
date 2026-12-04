@@ -1,10 +1,58 @@
 import AppKit
-@unsafe @preconcurrency package import ApplicationServices
+package import ApplicationServices
 import CAutomation
-import CDarwin
 package import CasePaths
 package import Encoding
 package import Foundation
+import Processes
+import SPI.HIServices
+import System
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+protocol CoreFoundationType: AnyObject {
+    static var typeID: CFTypeID { get }
+}
+
+extension CoreFoundationType {
+    static func decode(_ value: CFTypeRef) -> Self? { unsafe CFGetTypeID(value) == typeID ? unsafeDowncast(value, to: Self.self) : nil }
+}
+
+extension AXUIElement: CoreFoundationType {
+    static var typeID: CFTypeID { AXUIElementGetTypeID() }
+}
+
+extension AXTextMarker: CoreFoundationType {
+    static var typeID: CFTypeID { AXTextMarkerGetTypeID() }
+}
+
+extension AXTextMarkerRange: CoreFoundationType {
+    static var typeID: CFTypeID { AXTextMarkerRangeGetTypeID() }
+}
+
+protocol AXValueContent {
+    static var valueType: AXValueType { get }
+}
+
+extension CGPoint: AXValueContent {
+    static var valueType: AXValueType { .cgPoint }
+}
+
+extension CGSize: AXValueContent {
+    static var valueType: AXValueType { .cgSize }
+}
+
+extension CGRect: AXValueContent {
+    static var valueType: AXValueType { .cgRect }
+}
+
+extension CFRange: AXValueContent {
+    static var valueType: AXValueType { .cfRange }
+}
+
+extension AXError: AXValueContent {
+    static var valueType: AXValueType { .axError }
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -28,7 +76,7 @@ extension NSAccessibility.Attribute {
     static let menuItemMarkChar = Self(rawValue: kAXMenuItemMarkCharAttribute)
     static let menuItemPrimaryUIElement = Self(rawValue: kAXMenuItemPrimaryUIElementAttribute)
     static let valueWraps = Self(rawValue: kAXValueWrapsAttribute)
-    static let manualAccessibility: Self = manualAccessibilityAttribute
+    static let manualAccessibility = Self(rawValue: kAXManualAccessibilityAttribute)
 }
 
 extension NSAccessibility.Role {
@@ -54,7 +102,7 @@ extension NSAccessibility.ParameterizedAttribute {
     static let textMarkerRangeForUIElement = Self(rawValue: kAXTextMarkerRangeForUIElementParameterizedAttribute)
     static let indexForTextMarker = Self(rawValue: kAXIndexForTextMarkerParameterizedAttribute)
     static let textMarkerForIndex = Self(rawValue: kAXTextMarkerForIndexParameterizedAttribute)
-    static let selectTextWithCriteria: Self = selectTextWithCriteriaParameterizedAttribute
+    static let selectTextWithCriteria = Self(rawValue: kAXSelectTextWithCriteriaParameterizedAttribute)
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -149,46 +197,46 @@ extension [NSAccessibility.Attribute: AttributeValue] {
 }
 
 extension AttributeValue {
-    init?(_ value: Any, interning intern: (AXUIElement) -> Int) {
-        let object = value as AnyObject
-        let decoded: Self? =
-            switch CFGetTypeID(object) {
-                case CFBooleanGetTypeID(): (object as? Bool).map(Self.bool(value:))
-                case CFNumberGetTypeID():
-                    (object as? NSNumber).map { number in CFNumberIsFloatType(number as CFNumber) ? .real(value: number.doubleValue) : .integer(value: number.intValue) }
-                case CFStringGetTypeID(): (object as? String).map(Self.text(value:))
-                case CFAttributedStringGetTypeID(): (object as? NSAttributedString).map { text in .text(value: text.string) }
-                case CFDateGetTypeID(): (object as? Date).map(Self.date(value:))
-                case CFURLGetTypeID(): (object as? URL).map(Self.url(value:))
-                case CFArrayGetTypeID(): (object as? [Any]).map { items in .list(values: items.compactMap { item in Self(item, interning: intern) }) }
-                case CFDictionaryGetTypeID(): (object as? [String: Any]).map { fields in .record(fields: fields.compactMapValues { field in Self(field, interning: intern) }) }
-                case CGColor.typeID:
-                    CGColorSpace(name: CGColorSpace.sRGB).flatMap { (space: CGColorSpace) -> [CGFloat]? in
-                        castCGColor(object)?.converted(to: space, intent: .defaultIntent, options: nil)?.components
+    init?(_ value: CFTypeRef, interning intern: (AXUIElement) -> Int) {
+        switch CFGetTypeID(value) {
+            case CFBooleanGetTypeID(): self = .bool(value: CFBooleanGetValue(unsafe unsafeDowncast(value, to: CFBoolean.self)))
+            case CFNumberGetTypeID():
+                let number = unsafe unsafeDowncast(value, to: CFNumber.self)
+                self = CFNumberIsFloatType(number) ? .real(value: (number as NSNumber).doubleValue) : .integer(value: (number as NSNumber).intValue)
+            case CFStringGetTypeID(): self = .text(value: unsafe unsafeDowncast(value, to: CFString.self) as String)
+            case CFAttributedStringGetTypeID(): self = .text(value: CFAttributedStringGetString(unsafe unsafeDowncast(value, to: CFAttributedString.self)) as String)
+            case CFDateGetTypeID(): self = .date(value: unsafe unsafeDowncast(value, to: CFDate.self) as Date)
+            case CFURLGetTypeID(): self = .url(value: unsafe unsafeDowncast(value, to: CFURL.self) as URL)
+            case CFArrayGetTypeID():
+                guard let items = value as? [AnyObject] else { return nil }
+                self = .list(values: items.compactMap { item in Self(item, interning: intern) })
+            case CFDictionaryGetTypeID():
+                guard let fields = value as? [String: AnyObject] else { return nil }
+                self = .record(fields: fields.compactMapValues { field in Self(field, interning: intern) })
+            case CGColor.typeID:
+                let color = unsafe unsafeDowncast(value, to: CGColor.self)
+                guard let space = CGColorSpace(name: CGColorSpace.sRGB), let parts = color.converted(to: space, intent: .defaultIntent, options: nil)?.components, parts.count == 4 else { return nil }
+                self = .color(red: parts[0], green: parts[1], blue: parts[2], alpha: parts[3])
+            case AXUIElement.typeID: self = .element(id: intern(unsafe unsafeDowncast(value, to: AXUIElement.self)))
+            case AXValueGetTypeID():
+                let boxed = unsafe unsafeDowncast(value, to: AXValue.self)
+                let decoded: Self? =
+                    switch AXValueGetType(boxed) {
+                        case .cgPoint: boxed.decode(CGPoint.zero).map { point in .point(value: point) }
+                        case .cgSize: boxed.decode(CGSize.zero).map { size in .size(value: size) }
+                        case .cgRect: boxed.decode(CGRect.zero).map { rect in .rect(value: rect) }
+                        case .cfRange: boxed.decode(CFRange()).map { range in .range(location: range.location, length: range.length) }
+                        case .axError:
+                            boxed.decode(AXError.success).flatMap { (error: AXError) -> Self? in
+                                [AXError.noValue, .attributeUnsupported].contains(error) ? nil : .refused(error: Lenient(rawValue: error.rawValue))
+                            }
+                        case .illegal: nil
+                        @unknown default: nil
                     }
-                    .flatMap { (parts: [CGFloat]) -> Self? in parts.count == 4 ? .color(red: parts[0], green: parts[1], blue: parts[2], alpha: parts[3]) : nil }
-                case AXUIElementGetTypeID(): castAXUIElement(object).map { element in .element(id: intern(element)) }
-                case AXValueGetTypeID(): castAXValue(object).flatMap(Self.init)
-                default: nil
-            }
-        guard let decoded else { return nil }
-        self = decoded
-    }
-
-    init?(_ boxed: AXValue) {
-        let decoded = axDecodeValue(boxed)
-        let value: Self? =
-            switch decoded.type {
-                case .cgPoint: .point(value: decoded.point)
-                case .cgSize: .size(value: decoded.size)
-                case .cgRect: .rect(value: decoded.rect)
-                case .cfRange: .range(location: decoded.range.location, length: decoded.range.length)
-                case .axError: ![.noValue, .attributeUnsupported].contains(decoded.error) ? .refused(error: Lenient(rawValue: decoded.error.rawValue)) : nil
-                case .illegal: nil
-                @unknown default: nil
-            }
-        guard let value else { return nil }
-        self = value
+                guard let decoded else { return nil }
+                self = decoded
+            default: return nil
+        }
     }
 }
 
@@ -225,8 +273,20 @@ extension AttributeValue.Scalar: CustomStringConvertible {
             case .number(let number): number as NSNumber
             case .text(let text): text as NSString
             case .date(let date): date
-            case .rect(let frame): axValue(rect: frame)
+            case .rect(let frame): AXValue.encode(frame)
         }
+    }
+}
+
+extension AXValue {
+    static func encode<Content: AXValueContent & BitwiseCopyable>(_ content: Content) -> AXValue? {
+        var structure = content
+        return unsafe AXValueCreate(Content.valueType, &structure)
+    }
+
+    func decode<Content: AXValueContent & BitwiseCopyable>(_ zero: Content) -> Content? {
+        var content = zero
+        return unsafe AXValueGetValue(self, Content.valueType, &content) ? content : nil
     }
 }
 
@@ -234,18 +294,18 @@ extension AXUIElement {
     // --- [IDENTITY]
 
     var process: pid_t? {
-        let result = axPID(of: self)
-        return result.error == .success ? result.pid : nil
+        var pid: pid_t = 0
+        return unsafe AXUIElementGetPid(self, &pid) == .success ? pid : nil
     }
 
     var actualProcess: pid_t? {
-        let result = axActualPID(of: self)
-        return result.error == .success ? result.pid : nil
+        var pid: pid_t = 0
+        return unsafe _AXUIElementGetActualPid(self, &pid) == .success ? pid : nil
     }
 
     var drawingWindow: CGWindowID? {
-        let result = axWindowNumber(of: self)
-        return result.error == .success ? result.window : nil
+        var window: CGWindowID = kCGNullWindowID
+        return unsafe _AXUIElementGetWindow(self, &window) == .success ? window : nil
     }
 
     var window: CGWindowID? {
@@ -254,45 +314,39 @@ extension AXUIElement {
 
     private func resolveWindow(drawing number: CGWindowID) -> CGWindowID {
         guard let process, let answering = actualProcess else { return number }
-        let served: pid_t = answering == process ? processResponsiblePID(process) : process
-        guard served != answering else { return number }
+        let responsible: pid_t? = Result(catching: { () throws(Errno) -> pid_t in try ProcessInstance.responsible(for: process) })[case: \.success]
+        guard let served: pid_t = answering == process ? responsible : process, served != answering else { return number }
         return InstanceState.Window.all(.optionAll, of: served, options: [.remote]).first { row in row.remote == number }?.number ?? number
     }
 
     // --- [READS]
 
-    func rawAttribute(_ attribute: NSAccessibility.Attribute) -> (error: AXError, value: Any?) {
-        var found: Any?
-        let error = axCopyAttribute(self, attribute: attribute) { value in found = value }
-        return (error, found)
+    func rawAttribute(_ attribute: NSAccessibility.Attribute) -> (error: AXError, value: CFTypeRef?) {
+        var value: CFTypeRef?
+        let error = unsafe AXUIElementCopyAttributeValue(self, attribute.rawValue as CFString, &value)
+        return (error, value)
     }
 
     func attributes(_ requested: [NSAccessibility.Attribute], interning intern: (AXUIElement) -> Int = { _ in 0 }) -> (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) {
-        var values: [NSAccessibility.Attribute: AttributeValue] = [:]
-        let error = axCopyAttributes(self, attributes: requested, options: []) { slots in
-            for (attribute, slot) in zip(requested, slots) {
-                if let decoded = AttributeValue(slot, interning: intern), values[attribute] == nil {
-                    values[attribute] = decoded
-                }
-            }
+        var slots: CFArray?
+        let error = unsafe AXUIElementCopyMultipleAttributeValues(self, requested.map(\.rawValue) as CFArray, [], &slots)
+        let entries: [(NSAccessibility.Attribute, AttributeValue)] = zip(requested, (slots as? [AnyObject]) ?? []).compactMap { attribute, slot in
+            AttributeValue(slot, interning: intern).map { value in (attribute, value) }
         }
-        return (error, values)
+        return (error, Dictionary(entries) { first, _ in first })
     }
 
     func actions() -> (answer: AXError, actions: [NSAccessibility.Action]) {
-        var actions: [NSAccessibility.Action] = []
-        let error = axCopyActionNames(self) { names in actions = names.map(NSAccessibility.Action.init(rawValue:)) }
-        return (error, actions)
+        var names: CFArray?
+        let error = unsafe AXUIElementCopyActionNames(self, &names)
+        return (error, ((names as? [String]) ?? []).map(NSAccessibility.Action.init(rawValue:)))
     }
 
     var role: NSAccessibility.Role? { (rawAttribute(.role).value as? String).map(NSAccessibility.Role.init(rawValue:)) }
 
-    var frame: CGRect? {
-        let read = axReadFrame(of: self)
-        return read.hasFrame != 0 ? read.frame : nil
-    }
+    var frame: CGRect? { attributes([.position, .size]).values.frame }
 
-    var parent: AXUIElement? { rawAttribute(.parent).value.flatMap(castAXUIElement) }
+    var parent: AXUIElement? { rawAttribute(.parent).value.flatMap(Self.decode) }
 
     var ancestors: UnfoldFirstSequence<AXUIElement> { sequence(first: self) { current in current.parent } }
 
@@ -303,7 +357,7 @@ extension AXUIElement {
         let meta = axReadElement(
             self,
             onAttribute: { attribute, slot in
-                if let decoded = AttributeValue(slot, interning: intern), values[attribute] == nil {
+                if let decoded = AttributeValue(slot as CFTypeRef, interning: intern), values[attribute] == nil {
                     values[attribute] = decoded
                 }
             },
@@ -313,10 +367,15 @@ extension AXUIElement {
             },
             needsDescription: { action in action.description == nil },
         )
-        var read = Element(id: id, values: values, actions: actions, window: meta.flags.contains(.hasWindow) ? resolveWindow(drawing: meta.window) : nil)
-        read.descriptions = descriptions
-        if meta.settable >= 0 { read.settable = meta.settable != 0 }
-        if meta.flags.contains(.hasRowCount) { read.rows = Int(meta.rowCount) }
+        let read = Element(
+            id: id,
+            values: values,
+            actions: actions,
+            window: meta.flags.contains(.hasWindow) ? resolveWindow(drawing: meta.window) : nil,
+            descriptions: descriptions,
+            settable: meta.flags.contains(.hasSettable) ? meta.settable : nil,
+            rows: meta.flags.contains(.hasRowCount) ? Int(meta.rowCount) : nil,
+        )
         return (meta.error, read)
     }
 
@@ -341,41 +400,44 @@ extension AXUIElement {
     func elements(_ attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> [AXUIElement] {
         let result = rawAttribute(attribute)
         return switch result.error {
-            case .success, .noValue, .attributeUnsupported: ((result.value as? [Any]) ?? result.value.map { slot in [slot] } ?? []).compactMap(castAXUIElement)
+            case .success, .noValue, .attributeUnsupported: ((result.value as? [AnyObject]) ?? result.value.map { slot in [slot] } ?? []).compactMap(Self.decode)
             case let error: throw failure(error, reading: attribute.rawValue)
         }
     }
 
-    func parameterized(_ attribute: NSAccessibility.ParameterizedAttribute, _ parameter: Any) throws(ApplicationFailure) -> Any? {
-        var found: Any?
-        let error = axCopyParameterizedAttribute(self, attribute: attribute, parameter: parameter) { value in found = value }
+    func parameterized(_ attribute: NSAccessibility.ParameterizedAttribute, _ parameter: CFTypeRef) throws(ApplicationFailure) -> CFTypeRef? {
+        var value: CFTypeRef?
+        let error = unsafe AXUIElementCopyParameterizedAttributeValue(self, attribute.rawValue as CFString, parameter, &value)
         return switch error {
-            case .success, .noValue: found
+            case .success, .noValue: value
             case let error: throw failure(error, reading: attribute.rawValue)
         }
     }
 
     func runs(of read: Element, interning intern: (AXUIElement) -> Int) throws(ApplicationFailure) -> [Control.Run] {
         guard case .range(let start, let length) = read.values[.visibleCharacterRange] else { return [] }
-        guard let span = axValue(range: CFRange(location: start, length: length)), let styled = try parameterized(.attributedStringForRange, span) as? NSAttributedString else { return [] }
+        guard let span = AXValue.encode(CFRange(location: start, length: length)), let styled = try parameterized(.attributedStringForRange, span) as? NSAttributedString else { return [] }
         var collected: [(range: NSRange, attributes: [NSAttributedString.Key: Any])] = []
-        enumerateAttributedRuns(of: styled) { range, attributes in collected.append((range, attributes)) }
+        unsafe styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length)) { attributes, range, _ in collected.append((range, attributes)) }
         return try collected.map { run throws(ApplicationFailure) in
             let bounds = CFRange(location: start + run.range.location, length: run.range.length)
-            let frame: Any? = try axValue(range: bounds).flatMap { boxed throws(ApplicationFailure) in try parameterized(.boundsForRange, boxed) }
+            let frame: CFTypeRef? = try AXValue.encode(bounds).flatMap { boxed throws(ApplicationFailure) in try parameterized(.boundsForRange, boxed) }
             return Control.Run(
                 range: Control.TextRange(location: bounds.location, length: bounds.length),
                 text: styled.attributedSubstring(from: run.range).string,
-                attributes: Dictionary(uniqueKeysWithValues: run.attributes.compactMap { key, value in AttributeValue(value, interning: intern).map { value in (key.rawValue, value) } }),
+                attributes: Dictionary(
+                    uniqueKeysWithValues: run.attributes.compactMap { key, value in AttributeValue(value as CFTypeRef, interning: intern).map { value in (key.rawValue, value) } }
+                ),
                 frame: frame.flatMap { value in AttributeValue(value, interning: intern)?.rect },
             )
         }
     }
 
     func settable(_ attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> Bool {
-        let result = axIsAttributeSettable(self, attribute: attribute)
-        return switch result.error {
-            case .success: result.value != 0
+        var settable: DarwinBoolean = false
+        let error = unsafe AXUIElementIsAttributeSettable(self, attribute.rawValue as CFString, &settable)
+        return switch error {
+            case .success: settable.boolValue
             case .noValue, .attributeUnsupported: false
             case let error: throw failure(error, reading: attribute.rawValue)
         }
@@ -389,8 +451,8 @@ extension AXUIElement {
     }
 
     func failure(_ error: AXError, reading attribute: String) -> ApplicationFailure {
-        let application: String = process.flatMap { pid in processName(of: pid) } ?? "application"
-        return ApplicationFailure(error, subject: "\(attribute) of \(application)", process: process) {
+        let subject: String = process.flatMap(ProcessInstance.name(of:)).map { application in "\(attribute) of \(application)" } ?? attribute
+        return ApplicationFailure(error, subject: subject, process: process) {
             ApplicationFailure(subject: "\(attribute) of \(self.name)", reason: .accessibility(error))
         }
     }

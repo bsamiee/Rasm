@@ -18,7 +18,7 @@ package struct Updater {
         }
 
         func updater(_: SPUUpdater, didFinishUpdateCycleFor _: SPUUpdateCheck, error _: (any Error)?) {
-            let running = Result { () throws in try ProcessInstance(of: getpid()).runsInstalledCode() }
+            let running = Result { () throws(ProcessFailure) in try ProcessInstance.current().runsInstalledCode() }
             if case .failure(let error) = running { logger.notice("Running code could not be checked against the installed bundle, so the bundle is not reopened", error: error) }
             guard case .success(false) = running else { return }
             let background = NSWorkspace.OpenConfiguration()

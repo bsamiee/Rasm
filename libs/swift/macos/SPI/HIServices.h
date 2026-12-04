@@ -1,0 +1,34 @@
+#pragma once
+#pragma clang system_header
+
+#include <ApplicationServices/ApplicationServices.h>
+
+CF_EXTERN_C_BEGIN
+CF_ASSUME_NONNULL_BEGIN
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+#define kAXManualAccessibilityAttribute CFSTR("AXManualAccessibility")
+#define kAXSelectTextWithCriteriaParameterizedAttribute CFSTR("AXSelectTextWithCriteria")
+#define kAXSelectTextActivity CFSTR("AXSelectTextActivity")
+#define kAXSelectTextActivityFindAndReplace CFSTR("AXSelectTextActivityFindAndReplace")
+#define kAXSelectTextReplacementString CFSTR("AXSelectTextReplacementString")
+#define kAXSelectTextSearchStrings CFSTR("AXSelectTextSearchStrings")
+
+static const AXMenuItemModifiers kAXMenuItemModifierFunction CF_SWIFT_NAME(functionModifier) = (AXMenuItemModifiers)(1U << 4U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ELEMENTS]
+
+AXError _AXUIElementGetActualPid(AXUIElementRef element, pid_t* process);
+AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID* window);
+
+// --- [CURSORS]
+
+CGError CoreCursorGetDataSize(int connection, int cursor, int* length);
+CGError
+CoreCursorGetData(int connection, int cursor, void* _Nullable data, int* length, int* rowBytes, CGSize* size, CGPoint* hotSpot, int* depth, int* components, int* bits, int* frames, int* duration);
+
+CF_ASSUME_NONNULL_END
+CF_EXTERN_C_END

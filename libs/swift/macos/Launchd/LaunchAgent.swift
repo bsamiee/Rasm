@@ -1,4 +1,3 @@
-import CDarwin
 package import CasePaths
 import Configuration
 package import Encoding
@@ -141,10 +140,7 @@ extension LaunchAgent {
                 throw LaunchdFailure(subject: subject, reason: .system(error))
             }
             guard let executable else { return nil }
-            var identifier: String?
-            let status = codeStaticIdentifier(at: URL(filePath: executable.string)) { found in identifier = found }
-            guard status == errSecSuccess else { throw LaunchdFailure(subject: subject, reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))) }
-            return (executable, identifier)
+            do throws(ProcessFailure) { return try (executable, ProcessInstance.signingIdentifier(of: executable)) } catch { throw LaunchdFailure(subject: label, reason: .process(error)) }
         }
     }
 
@@ -176,18 +172,10 @@ extension LaunchAgent {
         }
     }
 
-    private static func currentUniqueSignature(for identity: ProgramIdentity) throws(LaunchdFailure) -> Data {
-        var unique: Data?
-        let status = codeSelfSignature { _, cdhash in unique = cdhash }
-        guard status == errSecSuccess, let unique else {
-            throw LaunchdFailure(subject: identity.identifier, reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status))))
-        }
-        return unique
-    }
-
     @concurrent
     package func register(for identity: ProgramIdentity) async throws(LaunchdFailure) {
-        let installed = try Self.currentUniqueSignature(for: identity)
+        let installed: Data?
+        do throws(ProcessFailure) { installed = try ProcessInstance.current().cdHash() } catch { throw LaunchdFailure(subject: identity.identifier, reason: .process(error)) }
         let keys = (plist: ConfigKey("agents.registered.\(label).plist"), program: ConfigKey("agents.registered.\(label).program"))
         let rewritten = identity.settings.bytes(forKey: keys.plist).map(Data.init) != contents
         let replaced = identity.settings.bytes(forKey: keys.program).map(Data.init) != installed

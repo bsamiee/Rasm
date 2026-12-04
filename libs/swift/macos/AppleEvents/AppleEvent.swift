@@ -1,10 +1,10 @@
-import CDarwin
 import Carbon.OpenScripting
 package import CasePaths
 import CoreServices
 package import Encoding
 package import Foundation
 import Privacy
+import Processes
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -66,7 +66,7 @@ extension NSAppleEventDescriptor {
         let pid: pid_t? = address.flatMap { address in
             address.descriptorType == DescType(typeKernelProcessID) && address.data.count == MemoryLayout<pid_t>.size ? address.data.bytes.load(fromByteOffset: 0, as: pid_t.self) : nil
         }
-        return pid.flatMap(processName(of:)).map { name in "\(code) (\(name))" } ?? code
+        return pid.flatMap(ProcessInstance.name(of:)).map { name in "\(code) (\(name))" } ?? code
     }
 
     private func classifyFailure(

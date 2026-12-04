@@ -129,11 +129,17 @@ extension AppleEventValue: Codable {
             self = .null
             return
         }
-        if let scalar: Self = try value.decodeIfMatching(Bool.self).map(Self.bool) ?? value.decodeIfMatching(Double.self).map(Self.number)
-            ?? value.decodeIfMatching(String.self).map(Self.text) ?? value.decodeIfMatching([Self].self).map(Self.list)
-        {
-            self = scalar
-            return
+        let scalars: [() throws -> Self?] = [
+            { () throws -> Self? in try value.decodeIfMatching(Bool.self).map(Self.bool) },
+            { () throws -> Self? in try value.decodeIfMatching(Double.self).map(Self.number) },
+            { () throws -> Self? in try value.decodeIfMatching(String.self).map(Self.text) },
+            { () throws -> Self? in try value.decodeIfMatching([Self].self).map(Self.list) },
+        ]
+        for scalar in scalars {
+            if let decoded = try scalar() {
+                self = decoded
+                return
+            }
         }
         let fields = try decoder.container(keyedBy: Key.self)
         self =

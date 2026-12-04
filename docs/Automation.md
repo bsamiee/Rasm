@@ -56,18 +56,17 @@ Swift also pushes a stream the Node server keeps current: installed applications
 | [INDEX] | [FOLDER]                   | [HOLDS]                                                                        |
 | :-----: | :------------------------- | :----------------------------------------------------------------------------- |
 |  [01]   | `Automation/Accessibility` | Accessibility reads, action steps, one session per running instance                         |
-|  [02]   | `Automation/Input`         | Unified keyboard, Unicode text, smoothstep pointer, and hover-entry event delivery          |
+|  [02]   | `Automation/Input`         | Keystrokes from the active keyboard layout, Unicode text, pointer paths, and event delivery |
 |  [03]   | `Automation/Interface`     | Interface tree, locators, pointer placement, `InterfaceSnapshot` records                    |
-|  [04]   | `Automation/ScreenCapture` | Screenshots, recordings, integrated Vision OCR (`RecognizedText`)                           |
+|  [04]   | `Automation/ScreenCapture` | Screenshots, recordings, and Vision text recognition (`RecognizedText`)                     |
 |  [05]   | `Automation/WindowServer`  | Window changes and hangs of every application, `ForegroundGrant` holds                      |
 |  [06]   | `Automation/Workspace`     | Installations, running instances, launches, events, pasteboard, search                      |
 |  [07]   | `AutomationServer`         | Entry point (`EntryPoint.swift`) and request table (`AutomationRequest.swift`)              |
-|  [08]   | `CAutomation`              | C++26/ObjC++ bridge over AX, lock-free TIS/cursor stores, SIMD image diffs, and CoreText    |
-|  [09]   | `CDarwin`                  | Mach, `proc_pidinfo`, `libproc`, Security/SecCode, LaunchServices, and Darwin ABI checks    |
-|  [10]   | `AppleEvents`              | Apple Events, scripting dictionaries, Automation consent                                    |
-|  [11]   | `Launchd`                  | Launch agent registration, program identity, grant requests                                 |
-|  [12]   | `Privacy`                  | Privacy grants (Accessibility, Screen Recording, Post Event)                                |
-|  [13]   | `SPI`                      | Canonical SkyLight and private macOS declarations in `SPI.h`                                |
+|  [08]   | `CAutomation`              | Objective-C++ observers, element reads, keyboard layout tables, cursor identity, SIMD scans |
+|  [09]   | `AppleEvents`              | Apple Events, scripting dictionaries, Automation consent                                    |
+|  [10]   | `Launchd`                  | Launch agent registration, program identity, grant requests                                 |
+|  [11]   | `Privacy`                  | Privacy grants (Accessibility, Screen Recording, Post Event)                                |
+|  [12]   | `SPI`                      | Private declarations, one submodule per exporting image, SkyLight alone linked              |
 
 Key files:
 - `Automation/Accessibility/ApplicationSession.swift` watches one running instance: its windows, dialogs, controls, status, and exit, and sends each change as an event (`SessionQuit.swift` handles quit flows)
@@ -84,9 +83,9 @@ TypeScript holds the protocol and the tools:
 | [INDEX] | [PACKAGE]                 | [FOLDER]                                | [HOLDS]                                                      |
 | :-----: | :------------------------ | :-------------------------------------- | :----------------------------------------------------------- |
 |  [01]   | `@rasm/macos-automation`  | `libs/typescript/macos/automation`      | Swift server client, wire shapes, app listing, interface map                                         |
-|  [02]   | `@rasm/darwin`            | `libs/typescript/macos/darwin`          | Darwin `node:ffi` modules (`ffi`, `core-foundation`, `log`, `metrics`, `launchd`, `telemetry`)       |
+|  [02]   | `@rasm/darwin`            | `libs/typescript/macos/darwin`          | Core Foundation values, the launchd job, and the unified log and system counters behind telemetry   |
 |  [03]   | `@rasm/mcp`               | `libs/typescript/ai/protocol/mcp`       | MCP server: handles, notices, early answers, stored state                                            |
-|  [04]   | `@rasm/application-tools` | `libs/typescript/ai/tools/applications` | Six tools (`view` with integrated OCR, `act` with unified keyboard/lazy batching, `inspect`, etc.)   |
+|  [04]   | `@rasm/application-tools` | `libs/typescript/ai/tools/applications` | Six tools: `applications`, `inspect`, `view` with text recognition, `act`, `execute_script`, `diagnostics` |
 
 Key files in `libs/typescript/macos/automation`:
 - `client.ts` lists every request the Swift server answers and keeps the pushed state

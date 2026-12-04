@@ -106,14 +106,14 @@ extension LogEntry.Source {
             switch self {
                 case .process(let pid):
                     try Result { () throws(Errno) in try URL(filePath: ProcessInstance(of: pid).executable().string) }
-                        .mapError { error in ProcessFailure(subject: "Executable of the logging process", reason: .system(error)) }.get()
+                        .mapError { error in ProcessFailure(subject: String(pid), reason: .system(error)) }.get()
                 case .executable(let url): url
             }
         var (code, location): (SecStaticCode?, CFURL?) = (nil, nil)
         let created = unsafe SecStaticCodeCreateWithPath(executable as CFURL, [], &code)
         let status = code.map { code in unsafe SecCodeCopyPath(code, [], &location) } ?? created
         guard status == errSecSuccess, let location else {
-            throw ProcessFailure(subject: "Code at \(executable.path(percentEncoded: false))", reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status))))
+            throw ProcessFailure(subject: executable.path(percentEncoded: false), reason: .security(ProcessFailure.Status(security: status)))
         }
         let path = FilePath((location as URL).path(percentEncoded: false)).string
         let sender = NSPredicate(format: "senderImagePath == %@ OR senderImagePath BEGINSWITH %@", path, path + "/")

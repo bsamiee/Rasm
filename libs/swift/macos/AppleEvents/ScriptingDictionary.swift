@@ -1,4 +1,3 @@
-import CDarwin
 import Carbon.OpenScripting
 import CasePathsCore
 package import CoreServices
@@ -378,9 +377,10 @@ extension ScriptingDictionary {
             switch staged {
                 case .success:
                     await withTaskExecutorPreference(appleEventQueue) {
-                        var copied: Data?
-                        let code = osaCopyScriptingDefinition(at: bundle) { data in copied = data }
-                        return (code, copied)
+                        var copied: Unmanaged<CFData>?
+                        let code: OSStatus = unsafe OSACopyScriptingDefinitionFromURL(bundle as CFURL, Int32(kOSAModeNull), &copied)
+                        let definition: Data? = unsafe copied?.takeRetainedValue() as Data?
+                        return (code, definition)
                     }
                 case .failure: (noErr, nil)
             }
