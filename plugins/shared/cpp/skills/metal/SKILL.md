@@ -39,7 +39,7 @@ API Validation and Shader Validation each find what the other misses, and read t
 |  [07]   | Call through a function table entry of an unlinked function        | Undefined value    | None              |
 |  [08]   | Same buffer bound at different indices of a kernel                 | Stale reads        | None              |
 |  [09]   | Texture read after write without `fence()`                         | Old texel          | None              |
-|  [10]   | Barrier missing between dependent Metal 4 or concurrent dispatches | Some stale reads   | None              |
+|  [10]   | Barrier missing between dependent Metal 4 or concurrent dispatches | Any share stale    | None              |
 |  [11]   | Relaxed atomic flag publishing other memory                        | Stale reads        | None              |
 
 ## [02]-[COMPILATION]

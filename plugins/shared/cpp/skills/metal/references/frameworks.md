@@ -13,7 +13,7 @@ Padding modes refuse by process abort where `MPSGraph` documents no limit:
 
 - Periodic padding takes `concatTensors:dimension:name:` over slices
 - `encodeToCommandBuffer:` can commit the buffer its `MPSCommandBuffer` wraps and continue on another
-- Handlers, GPU times, and errors of a buffer read before that call cover its committed part, and `rootCommandBuffer` read after it the rest
+- `rootCommandBuffer` read after that call returns its current command buffer, which a reference held from before is not
 - Results and graph hold GPU memory until released, and `MPSCommandBuffer.heapProvider` receives part of a run's allocations
 - `MPSGraphExecutable` compiled with a -1 dimension accepts another size at run time
 - `runWithMTL4CommandQueue:` runs an executable on a Metal 4 queue, and no call encodes a graph into an `MTL4CommandBuffer`

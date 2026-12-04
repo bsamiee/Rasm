@@ -39,7 +39,6 @@ using Matrix = tensor<device float, dextents<int, 2>>;
 - Dispatches of `execution_simdgroups<N>` hold `N` SIMD-groups per threadgroup, any other count is undefined behavior
 - `requiredThreadsPerThreadgroup` of a pipeline descriptor states that size, and API Validation checks dispatches against it alone
 - `[[required_threads_per_threadgroup]]` caps `maxTotalThreadsPerThreadgroup` and stops no smaller dispatch, as that property stays 0
-- Device and threadgroup results need a barrier of their thread scope before another thread reads them
 
 ## [02]-[TENSOR_RESOURCES]
 
@@ -63,4 +62,3 @@ Core ML networks run between other Metal 4 passes:
 
 - `could not find coremlcompiler` means its toolchain has no `XcodeDefault.xctoolchain` beside it, as a downloaded Metal toolchain has none
 - Copy that tool into `<dir>/Metal.xctoolchain/usr/bin`, link its toolchain's other entries around it, and link `XcodeDefault.xctoolchain` in `<dir>`
-- System picks GPU or Neural Engine per network, so a pass's time compares only with the same choice
