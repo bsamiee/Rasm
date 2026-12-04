@@ -1,6 +1,4 @@
-import { Buffer } from 'node:buffer';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
-import { closeSync, constants, fstatSync, mkdirSync, openSync, renameSync, rmSync, type Stats, statSync, writeSync } from 'node:fs';
 import { availableParallelism, type CpuInfo, cpus, freemem, totalmem } from 'node:os';
 import { dirname, join, parse } from 'node:path';
 import { type EventLoopUtilization, type Histogram, monitorEventLoopDelay, PerformanceObserver, constants as performanceConstants, performance } from 'node:perf_hooks';
@@ -85,9 +83,10 @@ import {
     V8JS_GC_TYPE_VALUE_MINOR,
     V8JS_GC_TYPE_VALUE_WEAKCB,
 } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, ByteSize, Cause, Config, Duration, Effect, Exit, FileSystem, Formatter, Function, flow, Layer, Logger, LogLevel, Match, Metric, MutableRef, Option, Predicate, Queue, Record, Ref, References, Result, Runtime, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, ByteSize, Cause, Config, Duration, Effect, Exit, FileSystem, Formatter, Function, flow, Layer, Logger, LogLevel, Match, Metric, MutableRef, Option, Predicate, Queue, Record, Ref, References, Runtime, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
 import envPaths from 'env-paths';
 import { Logging } from '#/logging';
+import { RotatingFile } from '#/rotating-file';
 import { SystemLog } from '#/system-log';
 import { SystemSamples } from '#/system-samples';
 
@@ -156,12 +155,6 @@ const metricReading = Config.all({
     timing: Config.all({ exportIntervalMillis: Config.option(Config.Int('OTEL_METRIC_EXPORT_INTERVAL')), exportTimeoutMillis: Config.option(Config.Int('OTEL_METRIC_EXPORT_TIMEOUT')) }),
 });
 
-const Count = Schema.Int.check(Schema.isGreaterThan(0));
-const Rotation = Schema.Struct({
-    size: Count.pipe(Schema.withConstructorDefault(Effect.succeed(8 << 20))),
-    age: Count.pipe(Schema.withConstructorDefault(Effect.succeed(86_400))),
-    backups: Count.pipe(Schema.withConstructorDefault(Effect.succeed(7))),
-});
 const Level = Schema.Literals(['trace', 'debug', 'info', 'notice', 'warning', 'error', 'critical', 'warn', 'fatal']).transform(['Trace', 'Debug', 'Info', 'Info', 'Warn', 'Error', 'Fatal', 'Warn', 'Fatal']);
 const Scope = Schema.String.pipe(Schema.decodeTo(Schema.Array(Schema.String), { decode: SchemaGetter.split({ separator: '=' }), encode: SchemaGetter.transform((entry) => entry.join('=')) }), Schema.decodeTo(Schema.Tuple([Schema.Trim, Schema.Trim.pipe(Schema.decodeTo(Level))])));
 const Target = Schema.Literals(['file', 'stderr']);
@@ -172,64 +165,6 @@ const Work = Schema.Struct({ enqueued: Schema.Finite, started: Schema.Finite, en
 
 const interrupted = <A, E>(exit: Exit.Exit<A, E>) => Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause);
 const propagator = new W3CTraceContextPropagator();
-const toRotatingFile = Effect.fnUntraced(function* <Message>(self: Logger.Logger<Message, string>, file: string, { size, age, backups }: typeof Rotation.Type) {
-    const writer = yield* Effect.acquireRelease(
-        Effect.sync(() => MutableRef.make(Option.none<{ readonly fd: number; readonly ino: number }>())),
-        (held) => Effect.sync(() => MutableRef.getAndSet(held, Option.none())).pipe(Effect.map(Option.map(({ fd }) => closeSync(fd)))),
-    );
-    const failing = MutableRef.make(false);
-    const lock = process.platform === 'darwin' ? 0x20 : 0;
-    const backup = (index: number) => (index === 0 ? file : `${file}.${index}`);
-    const open = (flags: number) => {
-        mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-        const fd = openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | flags, 0o600);
-        return { fd, stat: fstatSync(fd) };
-    };
-    const due = (stat: Stats, bytes: number, expiry: number) => stat.size > 0 && (stat.size + bytes > size || stat.birthtimeMs <= expiry);
-    const rotate = (bytes: number, expiry: number, stale?: number) => {
-        if (stale !== undefined) {
-            closeSync(stale);
-        }
-        {
-            using held = new DisposableStack();
-            const locked = held.adopt(open(lock), ({ fd }) => closeSync(fd));
-            const shifting = due(locked.stat, bytes, expiry) && statSync(file, { throwIfNoEntry: false })?.ino === locked.stat.ino;
-            const [kept, expired] = Array.partition(
-                Array.makeBy(shifting ? backups + 1 : backups, (step) => backups - step),
-                (index) => ((index < backups || !shifting) && (statSync(backup(index), { throwIfNoEntry: false })?.mtimeMs ?? expiry) > expiry ? Result.succeed(index) : Result.fail(index)),
-            );
-            expired.forEach((index) => rmSync(backup(index), { force: true }));
-            (shifting ? kept : []).forEach((index) => renameSync(backup(index), backup(index + 1)));
-        }
-        return open(0);
-    };
-    const append = (line: string, now: number) => {
-        const [bytes, expiry, found] = [Buffer.byteLength(line), now - Duration.seconds(age).pipe(Duration.toMillis), statSync(file, { throwIfNoEntry: false })];
-        const opened = MutableRef.getAndSet(writer, Option.none()).pipe(
-            Option.match({
-                onNone: () => rotate(bytes, expiry),
-                onSome: (held) => {
-                    if (found !== undefined && found.ino === held.ino) {
-                        return { fd: held.fd, stat: found };
-                    }
-                    closeSync(held.fd);
-                    return open(0);
-                },
-            }),
-        );
-        const current = due(opened.stat, bytes, expiry) ? rotate(bytes, expiry, opened.fd) : opened;
-        MutableRef.set(writer, Option.some({ fd: current.fd, ino: current.stat.ino }));
-        writeSync(current.fd, line);
-    };
-    return Logger.make((entry: Logger.Options<Message>) => {
-        Result.try(() => append(`${self.log(entry)}\n`, entry.date.getTime())).pipe(
-            Result.match({
-                onSuccess: () => MutableRef.set(failing, false),
-                onFailure: (cause) => MutableRef.getAndSet(failing, true) || process.stderr.write(`${file}: log record append failed, ${Formatter.format(cause)}\n`),
-            }),
-        );
-    });
-});
 const toSystemLog = Effect.fnUntraced(function* (self: ReturnType<typeof Logging.record>, subsystem: string, log: SystemLog['Service']) {
     const write = yield* log.open(subsystem);
     return Logger.make((entry: Logger.Options<unknown>) => {
@@ -470,7 +405,7 @@ const layerRuntimeMetrics = Effect.gen(function* () {
         Effect.forkScoped,
     );
 }).pipe(Layer.effectDiscard);
-const layerNode = ({ resource, level, filter, file }: { readonly resource: Parameters<typeof layerNodeSdk>[0]; readonly level: LogLevel.LogLevel; readonly filter: Parameters<typeof Logging.filter>[1]; readonly file?: readonly [path: string, rotation: typeof Rotation.Type] }) => {
+const layerNode = ({ resource, level, filter, file }: { readonly resource: Parameters<typeof layerNodeSdk>[0]; readonly level: LogLevel.LogLevel; readonly filter: Parameters<typeof Logging.filter>[1]; readonly file?: readonly [path: string, rotation: RotatingFile] }) => {
     const record = Logging.record({ ...resource, attributes: { [ATTR_PROCESS_PID]: process.pid } });
     const json = Logger.map(record, Formatter.formatJson);
     const report = {
@@ -505,7 +440,7 @@ const layerNode = ({ resource, level, filter, file }: { readonly resource: Param
         Layer.provideMerge(system),
         Layer.provideMerge(Logging.filter(level, filter, { enforceFloor: true })),
         Layer.provideMerge(layerNodeSdk(resource)),
-        Layer.provideMerge([Logging.layer(file === undefined ? [Logger.withConsoleError(json)] : [toRotatingFile(json, ...file), ...(process.stderr.isTTY ? [stderrWarnings] : [])]), Layer.succeed(Logger.LogToStderr, true), layerFromEnvironment]),
+        Layer.provideMerge([Logging.layer(file === undefined ? [Logger.withConsoleError(json)] : [file[1].toLogger(json, file[0]), ...(process.stderr.isTTY ? [stderrWarnings] : [])]), Layer.succeed(Logger.LogToStderr, true), layerFromEnvironment]),
     );
 };
 const layerNodeFromConfig = Effect.fnUntraced(function* ({ resource, target, level, file }: { readonly resource: Parameters<typeof layerNode>[0]['resource']; readonly target: typeof Target.Type; readonly level?: LogLevel.LogLevel; readonly file?: string }) {
@@ -516,9 +451,9 @@ const layerNodeFromConfig = Effect.fnUntraced(function* ({ resource, target, lev
         level: read('level', Config.schema(Level)),
         filter: read('filter', Config.Array(Scope).pipe(Config.map(Record.fromEntries))),
         target: read('target', Config.schema(Target)),
-        size: read('size', Config.schema(Rotation.fields.size)),
-        age: read('age', Config.schema(Rotation.fields.age)),
-        backups: read('backups', Config.schema(Rotation.fields.backups)),
+        size: read('size', Config.schema(RotatingFile.fields.size)),
+        age: read('age', Config.schema(RotatingFile.fields.age)),
+        backups: read('backups', Config.schema(RotatingFile.fields.backups)),
     });
     const path = file ?? join(envPaths(resource.serviceName, { suffix: '' }).log, `${resource.serviceName}.log`);
     return Ref.get(refused).pipe(
@@ -534,7 +469,7 @@ const layerNodeFromConfig = Effect.fnUntraced(function* ({ resource, target, lev
                 resource,
                 level: level ?? Option.getOrElse(stated.level, () => 'Info' as const),
                 filter: Option.getOrElse(stated.filter, Record.empty<string, LogLevel.LogLevel>),
-                ...(Option.getOrElse(stated.target, () => target) === 'stderr' ? {} : { file: [path, Rotation.make(Record.getSomes(Struct.pick(stated, ['size', 'age', 'backups'])))] as const }),
+                ...(Option.getOrElse(stated.target, () => target) === 'stderr' ? {} : { file: [path, RotatingFile.make(Record.getSomes(Struct.pick(stated, ['size', 'age', 'backups'])))] as const }),
             }),
         ),
     );
@@ -543,4 +478,4 @@ const teardown: Runtime.Teardown = (exit, onExit) => (interrupted(exit) ? onExit
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { layerErrorReported, layerFromEnvironment, layerNode, layerNodeFromConfig, layerNodeSdk, layerUncaughtExceptionMonitor, Rotation, teardown, toRotatingFile };
+export { layerErrorReported, layerFromEnvironment, layerNode, layerNodeFromConfig, layerNodeSdk, layerUncaughtExceptionMonitor, teardown };

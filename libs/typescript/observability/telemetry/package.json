@@ -20,6 +20,7 @@
     "exports": {
         "./logging": "./logging.ts",
         "./otlp": "./otlp.ts",
+        "./rotating-file": "./rotating-file.ts",
         "./node": "./node.ts",
         "./system-log": "./system-log.ts",
         "./system-samples": "./system-samples.ts",
@@ -32,6 +33,7 @@
         "exports": {
             "./logging": "./dist/logging.js",
             "./otlp": "./dist/otlp.js",
+            "./rotating-file": "./dist/rotating-file.js",
             "./node": "./dist/node.js",
             "./system-log": "./dist/system-log.js",
             "./system-samples": "./dist/system-samples.js",
