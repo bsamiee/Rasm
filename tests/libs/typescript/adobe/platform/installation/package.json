@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-adobe-installation",
     "private": true,
-    "description": "@rasm/adobe-installation suites over a registry database written per run, settings folders written per run, and trimmed copies of the curated catalogs installed Adobe builds keep",
+    "description": "@rasm/adobe-installation suites over registry databases, settings folders, and curated catalogs",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",

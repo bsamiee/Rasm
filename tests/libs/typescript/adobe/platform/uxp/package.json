@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-uxp",
     "private": true,
-    "description": "@rasm/uxp suites over manifest icon and addon rules, plug-in builds, body stack lines and dialogs, and dialog suppression over served requests",
+    "description": "@rasm/uxp suites over manifests, plugin builds, script bodies, and dialog suppression",
     "type": "module",
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",

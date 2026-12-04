@@ -130,7 +130,7 @@ describe(lower, () => {
         { named: 'a ternary in the alternate of a ternary', code: 'x = a ? b : c ? d : e;', grouped: 'x = a ? b : (c ? d : e);\n' },
         { named: 'a ternary in the consequent of a ternary', code: 'x = a ? b ? c : d : e;', grouped: 'x = a ? (b ? c : d) : e;\n' },
     ])(
-        'parenthesizes $named, which ExtendScript groups otherwise',
+        'parenthesizes $named',
         Effect.fnUntraced(function* ({ code, grouped }) {
             assert.strictEqual((yield* lower(code, lower.extendscript)).code, grouped);
         }),

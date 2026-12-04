@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-illustrator",
     "private": true,
-    "description": "@rasm/illustrator suites over trimmed copies of the preferences and preset shortcut set an Illustrator build keeps",
+    "description": "@rasm/illustrator suites over preferences and shortcut sets",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",

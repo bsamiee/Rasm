@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-premierepro",
     "private": true,
-    "description": "@rasm/premierepro suites over sequence references, frame exports, and refused exports against a host module double",
+    "description": "@rasm/premierepro suites over sequence references and frame exports against a host double",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

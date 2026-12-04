@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-indesign",
     "private": true,
-    "description": "@rasm/indesign suites over do script bodies run through the built host runtime against a host double, and the Default shortcut set of a trimmed InDesign preset folder",
+    "description": "@rasm/indesign suites over do script bodies against a host double, and shortcut sets",
     "type": "module",
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",

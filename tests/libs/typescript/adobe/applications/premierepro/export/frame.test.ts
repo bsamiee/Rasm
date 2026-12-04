@@ -21,7 +21,7 @@ it.effect('exports the frame at the player position into the folder of the writt
     );
 });
 
-it.effect('refuses a project target, as Premiere exports frames from a sequence alone', () =>
+it.effect('refuses a project target', () =>
     hosted(true).run(
         Effect.gen(function* () {
             const failed = yield* Effect.flip(render(yield* requested('/project'), WRITTEN));
@@ -31,7 +31,7 @@ it.effect('refuses a project target, as Premiere exports frames from a sequence 
     ),
 );
 
-it.effect('fails a render whose export answers false, as Premiere returns a refused export as a value', () =>
+it.effect('fails a render whose export answers false', () =>
     hosted(false).run(
         Effect.gen(function* () {
             const failed = yield* Effect.flip(render(yield* requested('/project/sequence[0]'), WRITTEN));

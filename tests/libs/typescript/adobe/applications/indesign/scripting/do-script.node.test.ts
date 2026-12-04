@@ -99,7 +99,7 @@ it.layer(HostLibrary.layer)('InDesign do script body', (methods) => {
     );
 
     methods.effect(
-        'refuses a body returning a promise, as do script runs a body synchronously',
+        'refuses a body returning a promise',
         Effect.fnUntraced(function* () {
             const { answers } = yield* scripted('return Promise.resolve(7);', ran);
             assert.deepStrictEqual(Array.map(answers, Struct.get('_tag')), ['IllegalArgument']);

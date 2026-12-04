@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-mediaencoder",
     "private": true,
-    "description": "@rasm/mediaencoder suites over job references, render queue events, and refused event subscriptions against a host module double, and declarations read from a scripting API manifest",
+    "description": "@rasm/mediaencoder suites over job references and queue events against a host double, and declarations",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

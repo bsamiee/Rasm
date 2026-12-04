@@ -24,7 +24,7 @@ it.effect('names a completed job by the specifier of its group and batch item, i
     );
 });
 
-it.effect('fails with a refusal and adds no listener where subscribeToEvent answers false, as Media Encoder returns a refused subscription as a value', () => {
+it.effect('fails with a refusal and adds no listener where subscribeToEvent answers false', () => {
     const host = hosted(false);
     return host.run(
         Effect.gen(function* () {

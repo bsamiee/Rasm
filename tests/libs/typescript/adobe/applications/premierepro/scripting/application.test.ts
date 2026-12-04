@@ -9,7 +9,7 @@ import { hosted } from '#/fixtures';
 vi.mock(import('adobe:uxp'), () => ({}));
 vi.mock(import('adobe:fs'), () => ({}));
 
-it.effect('answers a sequence a body returns by its guid, the key a rename or reorder of the sequence list keeps', () =>
+it.effect('answers a sequence a body returns by its guid', () =>
     hosted(true).run(
         Effect.map(execute("(function body() {\n    return resolve('/project/sequence[1]');\n})"), (result) => {
             assert.deepStrictEqual(result, Option.some({ type: 'Sequence', specifier: '/project/sequence[@guid="b2"]', valid: true, name: 'Final' }));

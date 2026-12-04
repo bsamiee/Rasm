@@ -72,7 +72,7 @@ describe(UxpManifest, () => {
         assert.strictEqual(Result.isSuccess(decoded), width === height && species.every((kind) => kind === 'generic' || width === ADOBE[kind]));
     });
 
-    it('refuses a host naming no minVersion, the floor each plugin manifest states', () => {
+    it('refuses a host naming no minVersion', () => {
         assert.isTrue(Result.isFailure(Schema.decodeUnknownResult(UxpManifest)({ ...STATED, host: { app: STATED.host.app }, entrypoints: [] })));
     });
 

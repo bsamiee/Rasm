@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-photoshop",
     "private": true,
-    "description": "@rasm/photoshop suites over trimmed copies of the shortcut set and toolbar settings a Photoshop build keeps, read alone and folded into a toolbar description",
+    "description": "@rasm/photoshop suites over shortcut sets and toolbar settings",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
