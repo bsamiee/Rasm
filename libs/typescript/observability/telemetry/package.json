@@ -21,13 +21,12 @@
         "./browser": "./browser.ts",
         "./log-filter": "./log-filter.ts",
         "./log-record": "./log-record.ts",
-        "./logging": "./logging.ts",
+        "./node": "./node.ts",
+        "./node-metrics": "./node-metrics.ts",
+        "./os-counters": "./os-counters.ts",
         "./otlp": "./otlp.ts",
         "./rotating-file": "./rotating-file.ts",
-        "./node-metrics": "./node-metrics.ts",
-        "./node": "./node.ts",
         "./system-log": "./system-log.ts",
-        "./os-counters": "./os-counters.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -38,13 +37,12 @@
             "./browser": "./dist/browser.js",
             "./log-filter": "./dist/log-filter.js",
             "./log-record": "./dist/log-record.js",
-            "./logging": "./dist/logging.js",
+            "./node": "./dist/node.js",
+            "./node-metrics": "./dist/node-metrics.js",
+            "./os-counters": "./dist/os-counters.js",
             "./otlp": "./dist/otlp.js",
             "./rotating-file": "./dist/rotating-file.js",
-            "./node-metrics": "./dist/node-metrics.js",
-            "./node": "./dist/node.js",
             "./system-log": "./dist/system-log.js",
-            "./os-counters": "./dist/os-counters.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -56,11 +54,10 @@
         "@opentelemetry/browser-instrumentation": "catalog:",
         "@opentelemetry/browser-sdk": "catalog:",
         "@opentelemetry/core": "catalog:",
-        "@opentelemetry/exporter-logs-otlp-http": "catalog:",
         "@opentelemetry/exporter-metrics-otlp-grpc": "catalog:",
         "@opentelemetry/exporter-metrics-otlp-http": "catalog:",
         "@opentelemetry/exporter-metrics-otlp-proto": "catalog:",
-        "@opentelemetry/exporter-trace-otlp-http": "catalog:",
+        "@opentelemetry/exporter-prometheus": "catalog:",
         "@opentelemetry/instrumentation": "catalog:",
         "@opentelemetry/instrumentation-runtime-node": "catalog:",
         "@opentelemetry/propagator-env-carrier": "catalog:",
@@ -80,11 +77,10 @@
         "@opentelemetry/browser-instrumentation": "catalog:peers",
         "@opentelemetry/browser-sdk": "catalog:peers",
         "@opentelemetry/core": "catalog:peers",
-        "@opentelemetry/exporter-logs-otlp-http": "catalog:peers",
         "@opentelemetry/exporter-metrics-otlp-grpc": "catalog:peers",
         "@opentelemetry/exporter-metrics-otlp-http": "catalog:peers",
         "@opentelemetry/exporter-metrics-otlp-proto": "catalog:peers",
-        "@opentelemetry/exporter-trace-otlp-http": "catalog:peers",
+        "@opentelemetry/exporter-prometheus": "catalog:peers",
         "@opentelemetry/instrumentation": "catalog:peers",
         "@opentelemetry/instrumentation-runtime-node": "catalog:peers",
         "@opentelemetry/propagator-env-carrier": "catalog:peers",
@@ -112,9 +108,6 @@
         "@opentelemetry/core": {
             "optional": true
         },
-        "@opentelemetry/exporter-logs-otlp-http": {
-            "optional": true
-        },
         "@opentelemetry/exporter-metrics-otlp-grpc": {
             "optional": true
         },
@@ -124,7 +117,7 @@
         "@opentelemetry/exporter-metrics-otlp-proto": {
             "optional": true
         },
-        "@opentelemetry/exporter-trace-otlp-http": {
+        "@opentelemetry/exporter-prometheus": {
             "optional": true
         },
         "@opentelemetry/instrumentation": {
