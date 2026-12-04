@@ -137,6 +137,7 @@ Symbols of native code:
 Cleanup removes what the session added:
 - Signals go to a pid the session started or attached to, by number, never a name or pattern
 - Reports, cores, samples, and scratch files written leave with the session, and `/cores` takes back its mode
+- Crash reports `~/Library/Logs/DiagnosticReports/<process>-*.ips`, one per abort or trap of a run, sanitizer and hardening aborts included
 - `session` `list` answers `sessions: none` at the end
 
 `detach` answer row `program:` and its next action:
