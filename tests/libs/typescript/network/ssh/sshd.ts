@@ -2,11 +2,13 @@ import { connect, type NetConnectOpts } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { fromReadable } from '@effect/platform-node/NodeStream';
+import { ExitError } from '@rasm/process';
 import { Ssh } from '@rasm/ssh/client';
-import { Host, SshError } from '@rasm/ssh/host';
+import { SshError } from '@rasm/ssh/error';
+import { Host } from '@rasm/ssh/host';
 import { Mux } from '@rasm/ssh/mux';
 import { containers } from '@rasm/testing/containers';
-import { Array, Cause, Context, Deferred, Effect, Fiber, FileSystem, Formatter, Layer, Option, Path, pipe, Queue, Record, Schema, Stream, String } from 'effect';
+import { Array, Cause, Context, Deferred, Effect, Fiber, FileSystem, Formatter, Layer, Match, Option, Path, pipe, Queue, Record, Schema, Stream, String } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { GenericContainer, Wait } from 'testcontainers';
 
@@ -23,30 +25,6 @@ const policy = [
         (option, value) => ['-o', `${option}=${value}`],
     ).flat(),
 ];
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const held = Effect.fnUntraced(function* (options: NetConnectOpts, sent: Uint8Array = new Uint8Array()) {
-    const first = yield* Deferred.make<Option.Option<string>>();
-    const answers = fromReadable({
-        evaluate: () => {
-            const socket = connect(options);
-            socket.write(sent);
-            return socket;
-        },
-    });
-    const read = Stream.runForEach(answers, (chunk) => Deferred.succeed(first, Option.some(new TextDecoder('latin1').decode(chunk))));
-    const closed = yield* Effect.forkScoped(Effect.matchEffect(read, { onSuccess: () => Deferred.succeed(first, Option.some('')), onFailure: () => Deferred.succeed(first, Option.none()) }));
-    return { first: yield* Deferred.await(first), closed: Fiber.join(closed) };
-});
-const heard = (options: NetConnectOpts, sent?: Uint8Array) => Effect.scoped(Effect.map(held(options, sent), ({ first }) => first));
-const reasoned = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Effect.match(effect, {
-        onSuccess: () => 'reached',
-        onFailure: (error) => (Schema.is(SshError)(error) ? SshError.fields.reason.matchOrElse(error.reason, { Exit: ({ exit }) => `Exit ${exit.code}` }, ({ _tag }) => _tag) : Formatter.format(error)),
-    });
-const printed = (handle: ChildProcessSpawner.ChildProcessHandle, subject: string) =>
-    pipe(handle.stdout, Stream.decodeText, Stream.splitLines, Stream.runHead, Effect.flatMap(Effect.fromOption), Effect.raceFirst(Effect.flatMap(handle.exitCode, (code) => Effect.fail(new Cause.UnknownError(code, `${subject} exited ${code} before it printed a line`)))));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -113,6 +91,35 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
 }) {
     static readonly layer = Layer.provideMerge(Layer.effect(this, this.make), layer);
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const held = Effect.fnUntraced(function* (options: NetConnectOpts, sent: Uint8Array = new Uint8Array()) {
+    const first = yield* Deferred.make<Option.Option<string>>();
+    const answers = fromReadable({
+        evaluate: () => {
+            const socket = connect(options);
+            socket.write(sent);
+            return socket;
+        },
+    });
+    const read = Stream.runForEach(answers, (chunk) => Deferred.succeed(first, Option.some(new TextDecoder('latin1').decode(chunk))));
+    const closed = yield* Effect.forkScoped(Effect.matchEffect(read, { onSuccess: () => Deferred.succeed(first, Option.some('')), onFailure: () => Deferred.succeed(first, Option.none()) }));
+    return { first: yield* Deferred.await(first), closed: Fiber.join(closed) };
+});
+const heard = (options: NetConnectOpts, sent?: Uint8Array) => Effect.scoped(Effect.map(held(options, sent), ({ first }) => first));
+const reasoned = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.match(effect, {
+        onSuccess: () => 'reached',
+        onFailure: (error) =>
+            Match.value<unknown>(error).pipe(
+                Match.when(Schema.is(ExitError), ({ code }) => `Exit ${code}`),
+                Match.when(Schema.is(SshError), ({ reason }) => reason._tag),
+                Match.orElse(Formatter.format),
+            ),
+    });
+const printed = (handle: ChildProcessSpawner.ChildProcessHandle, subject: string) =>
+    pipe(handle.stdout, Stream.decodeText, Stream.splitLines, Stream.runHead, Effect.flatMap(Effect.fromOption), Effect.raceFirst(Effect.flatMap(handle.exitCode, (code) => Effect.fail(new Cause.UnknownError(code, `${subject} exited ${code} before it printed a line`)))));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,8 +1,8 @@
 import { makeNet } from '@effect/platform-node/NodeSocket';
 import { Array, Bytes, Duration, Effect, Match, Number, Option, Predicate, Result, Schema } from 'effect';
 import { Socket } from 'effect/socket';
+import { SshError } from '#/error';
 import { Forward } from '#/forward';
-import { SshError } from '#/host';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,7 +57,7 @@ const readFrame = (pull: Effect.Effect<Array.NonEmptyReadonlyArray<Uint8Array>, 
     Effect.fnUntraced(function* (held: Uint8Array) {
         const headed = Bytes.concat(yield* gather(pull, 4)([held]));
         const length = new DataView(headed.buffer, headed.byteOffset, 4).getUint32(0);
-        yield* length > mux.limit ? SshError.of({ _tag: 'Protocol', received: `frame length ${length}` }, subject)() : Effect.void;
+        yield* length > mux.limit ? SshError.of({ _tag: 'Protocol', detail: `frame length ${length}` }, subject)() : Effect.void;
         const whole = Bytes.concat(yield* gather(pull, 4 + length)([headed]));
         return [whole.subarray(4, 4 + length), whole.subarray(4 + length)] as const;
     });
@@ -87,7 +87,7 @@ const decode = ([frame, rest]: readonly [Uint8Array, Uint8Array]) =>
     });
 const connect = Effect.fnUntraced(
     function* (control: string, subject: string, _within: Duration.Input, type: number, ...body: readonly (number | string)[]) {
-        const protocol = (received: string) => SshError.of({ _tag: 'Protocol', received }, subject)();
+        const protocol = (detail: string) => SshError.of({ _tag: 'Protocol', detail }, subject)();
         yield* Effect.annotateCurrentSpan('server.address', subject);
         const socket = yield* makeNet({ path: control });
         const reader = yield* socket.reader;
@@ -104,19 +104,15 @@ const connect = Effect.fnUntraced(
         );
         return { reply, reader, socket };
     },
-    (effect, _control, subject, within) =>
-        effect.pipe(
-            Effect.timeout(within),
-            Effect.catchTag(['SocketError', 'TimeoutError'], (cause) => SshError.of({ _tag: 'Unreachable', output: Option.none() }, subject)(cause)),
-        ),
+    (effect, _control, subject, within) => effect.pipe(Effect.timeout(within), Effect.catchTag(['SocketError', 'TimeoutError'], SshError.of({ _tag: 'Unreachable' }, subject))),
 );
 const reject = (subject: string) =>
     Reply.matchOrElse(
         {
-            Refused: ({ answer }) => SshError.of({ _tag: 'Refused', answer }, subject)(),
-            Closed: () => SshError.of({ _tag: 'Unreachable', output: Option.none() }, subject)(),
+            Refused: ({ answer }) => SshError.of({ _tag: 'Refused', detail: answer }, subject)(),
+            Closed: () => SshError.of({ _tag: 'Unreachable' }, subject)(),
         },
-        ({ _tag }) => SshError.of({ _tag: 'Protocol', received: `reply ${_tag}` }, subject)(),
+        ({ _tag }) => SshError.of({ _tag: 'Protocol', detail: `reply ${_tag}` }, subject)(),
     );
 const Mux = {
     pack,

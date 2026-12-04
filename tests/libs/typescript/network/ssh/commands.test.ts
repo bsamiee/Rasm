@@ -1,7 +1,7 @@
 import { hash } from 'node:crypto';
 import { assert, it } from '@effect/vitest';
+import { ExitError } from '@rasm/process';
 import { Forward } from '@rasm/ssh/forward';
-import { SshError } from '@rasm/ssh/host';
 import { Effect, FileSystem, Option, Path, pipe, Schema, Struct } from 'effect';
 import { reasoned, Sshd } from '#/sshd';
 
@@ -12,13 +12,7 @@ const summed = { top: hash('sha256', files.top), nested: hash('sha256', files.ne
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const exited = (failed: unknown) =>
-    pipe(
-        Option.liftPredicate(failed, Schema.is(SshError)),
-        Option.map(({ reason }) => reason),
-        Option.filter(SshError.fields.reason.guards.Exit),
-        Option.map(({ exit }) => Struct.pick(exit, ['code', 'stdout', 'stderr'])),
-    );
+const exited = (failed: unknown) => pipe(Option.liftPredicate(failed, Schema.is(ExitError)), Option.map(Struct.pick(['code', 'stdout', 'stderr'])));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

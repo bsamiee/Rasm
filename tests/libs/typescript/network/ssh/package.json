@@ -9,6 +9,7 @@
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
+        "@rasm/process": "workspace:*",
         "@rasm/ssh": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",

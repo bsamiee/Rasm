@@ -10,6 +10,9 @@
         },
         {
             "path": "../../../../../libs/typescript/network/ssh"
+        },
+        {
+            "path": "../../../../../libs/typescript/system/process"
         }
     ]
 }

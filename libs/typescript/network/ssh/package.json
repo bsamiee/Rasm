@@ -21,6 +21,7 @@
     "exports": {
         "./channel": "./channel.ts",
         "./client": "./client.ts",
+        "./error": "./error.ts",
         "./forward": "./forward.ts",
         "./host": "./host.ts",
         "./mux": "./mux.ts",
@@ -33,6 +34,7 @@
         "exports": {
             "./channel": "./dist/channel.js",
             "./client": "./dist/client.js",
+            "./error": "./dist/error.js",
             "./forward": "./dist/forward.js",
             "./host": "./dist/host.js",
             "./mux": "./dist/mux.js",

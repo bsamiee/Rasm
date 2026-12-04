@@ -5,8 +5,9 @@ import { Host as Address, NetAddress } from 'effect/net';
 import { type ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { Socket } from 'effect/socket';
 import { Channel } from '#/channel';
+import { SshError } from '#/error';
 import { Forward } from '#/forward';
-import { type Host, Line, SshError } from '#/host';
+import { type Host, Line } from '#/host';
 import { Mux } from '#/mux';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -43,8 +44,11 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
                 const starts = yield* Effect.fromResult(Result.all(host.dials.map((options) => host.command(path, root, options, ['exit']))));
                 yield* Effect.firstSuccessOf(starts.map((words) => local(run(words, { within: within(host), env: withheld })))).pipe(
                     Effect.catchTags({
-                        ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: Option.liftPredicate(exit.stderr.trim(), String.isNonEmpty) }, host.name)(exit),
-                        TimeoutError: (timeout) => SshError.of({ _tag: 'Unreachable', output: Option.none() }, host.name)(timeout),
+                        ExitError: (exit) => {
+                            const output = exit.stderr.trim();
+                            return SshError.of({ _tag: 'Unreachable', ...(String.isNonEmpty(output) ? { output } : {}) }, host.name)(exit);
+                        },
+                        TimeoutError: SshError.of({ _tag: 'Unreachable' }, host.name),
                     }),
                     Effect.when(Effect.map(Mux.alive(control(host), host.name, within(host)), Option.isNone)),
                 );
@@ -64,7 +68,7 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
                 yield* opened(shared, host);
                 const { stdout, stderr, exit } = yield* Channel.exec(control(host), host, words, options);
                 const [out, err, code] = yield* Effect.all([stdout.pipe(Stream.decodeText, Stream.mkString), stderr.pipe(Stream.decodeText, Stream.mkString), exit], { concurrency: 'unbounded' });
-                return code === 0 ? out : yield* SshError.of({ _tag: 'Exit', exit: ExitError.of({ command: CommandLine.display(words, { format: host.shell }), code, stdout: out, stderr: err }) }, host.name)();
+                return code === 0 ? out : yield* ExitError.of({ command: CommandLine.display(words, { format: host.shell }), code, stdout: out, stderr: err });
             }, Effect.scoped),
             spawn: Effect.fn('Ssh.spawn')(function* (host: Host, words: Array.NonEmptyReadonlyArray<string>, options?: ChildProcess.CommandOptions) {
                 const sent = Record.keys(Record.filter(options?.env ?? {}, Predicate.isNotUndefined)).flatMap((name) => ['-o', `SendEnv=${name}`]);
@@ -75,7 +79,7 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
             copy: Effect.fn('Ssh.copy')(function* (host: Host, direction: keyof typeof transfer, from: string, to: string, deadline?: Duration.Input) {
                 yield* opened(shared, host);
                 const [source, target] = transfer[direction](path.resolve(from), host.remote(to));
-                yield* local(run(host.copy(path, root, source, target), { within: deadline, env: withheld })).pipe(Effect.catchTag('ExitError', (exit) => SshError.of({ _tag: 'Exit', exit }, host.name)()));
+                yield* local(run(host.copy(path, root, source, target), { within: deadline, env: withheld }));
             }),
             forward: Effect.fn('Ssh.forward')(function* (host: Host, wanted: typeof Forward.Type) {
                 yield* opened(shared, host);
@@ -84,7 +88,7 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
                     return yield* Effect.acquireRelease(Mux.forward(control(host), host.name, wanted, within(host)), () => Effect.ignore(Mux.cancel(control(host), host.name, wanted, within(host))));
                 }
                 const [bound, shown] = Match.valueTags(wanted.bind, { HostPort: (at) => [{ host: Address.formatHost(at.host), port: at.port }, Address.formatHostPort(at)] as const, UnixPathAddress: (at) => [{ path: at.path }, NetAddress.formatUnixPath(at)] as const });
-                const server = yield* listen({ ...bound, allowHalfOpen: true }).pipe(Effect.mapError(SshError.of({ _tag: 'Refused', answer: `bind ${shown}` }, host.name)));
+                const server = yield* listen({ ...bound, allowHalfOpen: true }).pipe(Effect.mapError(SshError.of({ _tag: 'Refused', detail: `bind ${shown}` }, host.name)));
                 yield* Effect.forkScoped(server.run((inbound) => carry(inbound, dial(host, wanted.connect))));
                 return wanted;
             }),

@@ -1,6 +1,6 @@
 import { make as socketServer } from '@effect/platform-node/NodeSocketServer';
 import { assert, it } from '@effect/vitest';
-import { SshError } from '@rasm/ssh/host';
+import { SshError } from '@rasm/ssh/error';
 import { Array, Effect, Exit, FileSystem, Path, Schema, Scope, Struct } from 'effect';
 import { NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';

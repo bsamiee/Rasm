@@ -1,6 +1,5 @@
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
-import { ExitError } from '@rasm/process';
 import { Array, Duration, Effect, flow, Function, Option, type Path, Predicate, Record, Result, Schema } from 'effect';
 import { Base64 } from 'effect/encoding';
 import { Host as Address } from 'effect/net';
@@ -120,39 +119,6 @@ class Host extends Schema.Class<Host, { readonly brand: unique symbol }>('Host')
     }
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-class SshError extends Schema.TaggedError<SshError, { readonly brand: unique symbol }>()('SshError', {
-    reason: Schema.TaggedUnion({
-        Exit: { exit: ExitError },
-        Signal: { signal: Schema.String },
-        Unreachable: { output: Schema.OptionFromOptionalKey(Schema.String) },
-        Refused: { answer: Schema.String },
-        Protocol: { received: Schema.String },
-    }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
-    static readonly of = (reason: SshError['reason'], subject: string) => (cause?: unknown) =>
-        SshError.make({
-            reason,
-            subject,
-            ...(cause === undefined ? {} : { cause }),
-            message: [
-                subject,
-                reason._tag.toLowerCase(),
-                ...SshError.fields.reason.match(reason, {
-                    Exit: ({ exit }) => [exit.message],
-                    Signal: ({ signal }) => [signal],
-                    Unreachable: ({ output }) => Option.toArray(output),
-                    Refused: ({ answer }) => [answer],
-                    Protocol: ({ received }) => [received],
-                }),
-            ].join(' '),
-        });
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const section = ({ name, user, identity, host, port }: Pick<Host, 'name' | 'user' | 'identity' | 'host' | 'port'>, agent: string) => ({
@@ -169,4 +135,4 @@ const section = ({ name, user, identity, host, port }: Pick<Host, 'name' | 'user
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ControlPath, Host, Line, SshError };
+export { ControlPath, Host, Line };

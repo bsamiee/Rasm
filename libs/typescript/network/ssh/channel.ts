@@ -2,7 +2,8 @@ import { type Array, Cause, Data, Deferred, Duration, Effect, Fiber, Function, M
 import { Host as Address, type NetAddress } from 'effect/net';
 import { type ChildProcess, CommandLine } from 'effect/process';
 import { Socket } from 'effect/socket';
-import { type Host, SshError } from '#/host';
+import { SshError } from '#/error';
+import type { Host } from '#/host';
 import { Mux } from '#/mux';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -73,7 +74,7 @@ const decode = (frame: Uint8Array) =>
 const open = Effect.fnUntraced(
     function* (control: string, host: Pick<Host, 'name' | 'timeout'>, kind: string, fields: readonly Field[], batches: readonly (readonly { readonly answer: string; readonly name: string; readonly fields: readonly Field[] }[])[]) {
         const subject = host.name;
-        const lost = (cause: unknown) => SshError.of({ _tag: 'Unreachable', output: Option.none() }, subject)(cause);
+        const lost = SshError.of({ _tag: 'Unreachable' }, subject);
         yield* Effect.annotateCurrentSpan('server.address', subject);
         const socket = yield* Mux.proxy(control, subject);
         const [pull, writer, opened, replies, data, extended, status, window, consumed] = yield* Effect.all([
@@ -92,12 +93,12 @@ const open = Effect.fnUntraced(
         const ended = Effect.all([Queue.end(data), Queue.end(extended)], { discard: true });
         const dispatch = Message.$match({
             OpenConfirmation: ({ remote, window: granted, packet }) => Effect.andThen(TxRef.set(window, Result.succeed(granted)), Deferred.succeed(opened, { remote, packet })),
-            OpenFailure: ({ answer }) => Deferred.fail(opened, SshError.of({ _tag: 'Refused', answer }, subject)()),
+            OpenFailure: ({ answer }) => Deferred.fail(opened, SshError.of({ _tag: 'Refused', detail: answer }, subject)()),
             WindowAdjust: ({ bytes }) => TxRef.update(window, (held) => Result.map(held, (left) => left + bytes)),
             Data: ({ bytes }) => Queue.offer(data, bytes),
             ExtendedData: ({ bytes }) => Queue.offer(extended, bytes),
             Eof: () => ended,
-            Close: () => Effect.andThen(ended, settle(SshError.of({ _tag: 'Protocol', received: 'close' }, subject)())),
+            Close: () => Effect.andThen(ended, settle(SshError.of({ _tag: 'Protocol', detail: 'close' }, subject)())),
             ExitStatus: ({ code }) => Deferred.succeed(status, code),
             ExitSignal: ({ signal }) => Deferred.fail(status, SshError.of({ _tag: 'Signal', signal }, subject)()),
             Request: ({ reply }) =>
@@ -113,7 +114,7 @@ const open = Effect.fnUntraced(
             Stream.runForEach(dispatch),
             Effect.catch((error) =>
                 Match.value(error).pipe(
-                    Match.when(Predicate.isString, (received) => SshError.of({ _tag: 'Protocol', received }, subject)()),
+                    Match.when(Predicate.isString, (detail) => SshError.of({ _tag: 'Protocol', detail }, subject)()),
                     Match.when(Socket.isSocketError, lost),
                     Match.orElse(Function.identity<SshError>),
                     settle,
@@ -128,7 +129,7 @@ const open = Effect.fnUntraced(
             (batch) =>
                 Effect.andThen(
                     Effect.forEach(batch, ({ name, fields: values }) => send(ssh.message.request, remote, name, true, ...values), { discard: true }),
-                    Effect.forEach(batch, ({ answer }) => Effect.filterOrFail(Queue.take(replies), Function.identity, Function.constant(SshError.of({ _tag: 'Refused', answer }, subject)())), { discard: true }),
+                    Effect.forEach(batch, ({ answer }) => Effect.filterOrFail(Queue.take(replies), Function.identity, Function.constant(SshError.of({ _tag: 'Refused', detail: answer }, subject)())), { discard: true }),
                 ),
             { discard: true },
         );
@@ -155,11 +156,7 @@ const open = Effect.fnUntraced(
             stderr: Stream.tap(Stream.fromQueue(extended), ({ length }) => credit(length)),
         };
     },
-    (effect, _control, host) =>
-        effect.pipe(
-            Effect.timeout(Option.getOrElse(host.timeout, () => Duration.infinity)),
-            Effect.catchTag('TimeoutError', (cause) => SshError.of({ _tag: 'Unreachable', output: Option.none() }, host.name)(cause)),
-        ),
+    (effect, _control, host) => effect.pipe(Effect.timeout(Option.getOrElse(host.timeout, () => Duration.infinity)), Effect.catchTag('TimeoutError', SshError.of({ _tag: 'Unreachable' }, host.name))),
 );
 const Channel = {
     exec: Effect.fn('Channel.exec')(function* <E = never, R = never>(control: string, host: Pick<Host, 'name' | 'shell' | 'timeout'>, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: { readonly env?: ChildProcess.CommandOptions['env']; readonly stdin?: Stream.Stream<Uint8Array, E, R> }) {
