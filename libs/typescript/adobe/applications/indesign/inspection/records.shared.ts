@@ -11,10 +11,8 @@ import { Font, Story, Text } from '#/text/records.shared';
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Slice extends Schema.Class<Slice, { readonly brand: unique symbol }>('Slice')({
-    offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-        .pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)))
-        .annotate({ description: 'Items skipped' }),
-    limit: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0)).annotate({ description: 'Items returned' })),
+    offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+    limit: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
 }) {
     static readonly Every = Slice.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 

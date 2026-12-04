@@ -43,7 +43,7 @@ const encoding: Encoder = {
         Match.when(Option.isOption, Option.getOrUndefined),
         Match.when(Result.isResult, Result.match({ onSuccess: (success) => ({ _tag: 'Success', success }), onFailure: (failure) => ({ _tag: 'Failure', failure }) })),
         Match.when(Predicate.isPromise, () => {
-            throw new Cause.IllegalArgumentError('Value is a promise, and a read answers before it settles');
+            throw new Cause.IllegalArgumentError('Promise value: reads are synchronous');
         }),
         Match.when(Schema.is(UxpHost.Entry), ({ url }) => String(url)),
         Match.when(Schema.is(TextStyle), flow(Schema.encodeOption(Schema.toCodecJson(TextStyle)), Option.getOrUndefined)),

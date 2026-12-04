@@ -100,7 +100,7 @@ const operate = Effect.fn('operate')(function* (payload: Parameters<Source['oper
                 Effect.filterOrFail(owning('invoke'), () => Unmatched.of({ subject: 'menu action', query: Option.some(Array.lastNonEmpty(identifiers)) })),
                 Effect.filterOrFail(
                     (action) => to === undefined || (Predicate.isBoolean(to) && Option.isNone(unavailable(action, 'checked', false))),
-                    () => new Cause.IllegalArgumentError(`${text} invokes with no value, or takes the boolean its checked state turns to`),
+                    () => new Cause.IllegalArgumentError(`${text} takes no value, or a boolean where its action holds a checked state`),
                 ),
                 Effect.flatMap((action) => (to === undefined || to !== action.checked ? Effect.try({ try: action.invoke.bind(action), catch: refused }) : Effect.void)),
             ),

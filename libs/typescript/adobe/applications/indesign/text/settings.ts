@@ -118,7 +118,7 @@ const numberingSystem = Schema.Struct({ digitsType: Schema.Literals(Struct.keys(
         }),
     }),
 );
-const kashidaWidth = Schema.Literals(Object.values(KASHIDA_WIDTHS)).annotate({ description: 'Fixed elongation read as the point interval [width, width]' });
+const kashidaWidth = Schema.Literals(Object.values(KASHIDA_WIDTHS));
 const elongate = Effect.fnUntraced(function* (elongation: Exclude<TextStyle['kashida'], { readonly _tag: 'None' }>) {
     const width = Option.filter(Option.liftPredicate(elongation.lower, Schema.is(kashidaWidth)), (lower) => lower === elongation.upper);
     const paragraphKashidaWidth = yield* Effect.fromOption(width, () => new SchemaIssue.InvalidValue({ message: `No paragraphKashidaWidth for [${elongation.lower}, ${elongation.upper}]` }, elongation));

@@ -70,37 +70,30 @@ class Text extends Schema.TaggedClass<Text, { readonly brand: unique symbol }>()
 } satisfies Fields<indesign.Text, 'overrides' | 'runs'>) {}
 const StyleRuns = Reference.mapFields(
     Struct.assign({
-        start: Schema.Int.annotate({ description: 'Target offset in container text' }),
-        length: Schema.Int.annotate({ description: 'Target length' }),
+        start: Schema.Int,
+        length: Schema.Int,
         runs: Schema.Array(
             Schema.Struct({
-                text: Schema.String.annotate({ description: 'Contents, one line feed per special character' }),
-                font: Schema.String.annotate({ description: 'Applied font name' }),
-                axes: Schema.Array(Schema.Finite).annotate({ description: 'Design axis values in fvar order, empty for static faces' }),
+                text: Schema.String,
+                font: Schema.String,
+                axes: Schema.Array(Schema.Finite),
                 pointSize: Schema.Finite.check(Schema.isGreaterThan(0)),
-                settings: TextStyle.annotate({ description: 'Typesetting of the range, its direction the paragraph direction' }),
+                settings: TextStyle,
             }),
-        ).annotate({ description: 'Style ranges of container text in order, one empty range of text defaults' }),
+        ),
     }),
-).annotate({ description: 'Container holding target text or text defaults, with its style ranges' });
+);
 
 // --- [KERNING]
 
-const Run = Schema.Struct({ index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({ description: 'Insertion point index in target before run' }), length: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({ description: 'Character count of run' }) });
-const KernRow = Run.mapFields(
-    Struct.assign({
-        kerning: Schema.Finite.annotate({ description: 'Em of the character size ahead of the run at the gap before it, in place of the face metrics kerning there, negative tightens, unwritten where no insertion point kerns that gap' }),
-        baselineShift: Schema.Finite.annotate({ description: 'Em of run point size, up positive, 0 writes none' }),
-    }),
-);
+const Run = Schema.Struct({ index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), length: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) });
+const KernRow = Run.mapFields(Struct.assign(Struct.Record(['kerning', 'baselineShift'], Schema.Finite)));
 const KerningDeltas = Schema.Struct({
-    kerning: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em added to the kerning of the gap after the text, negative tightens' })),
-    tracking: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em, negative tightens' })),
-    baselineShift: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em of each style run point size, up positive' })),
+    kerning: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em added to kerning of the gap after text, negative tightens' })),
+    tracking: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em added to each style run, negative tightens' })),
+    baselineShift: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em of point size added to each style run, up positive' })),
     marks: Schema.optionalKey(TextStyle.fields.marks.schema),
-})
-    .check(Schema.isMinProperties(1))
-    .annotate({ description: 'Added to each style run value' });
+}).check(Schema.isMinProperties(1));
 
 // --- [FONTS]
 
@@ -124,7 +117,7 @@ class Font extends Schema.TaggedClass<Font, { readonly brand: unique symbol }>()
         } satisfies Fields<indesign.Font, 'uses' | 'installed'>),
     ),
 ) {}
-const FontFile = FontSource.mapFields(Struct.omit(['data'])).mapFields(Struct.assign({ file: Schema.String.annotate({ description: 'Installed face file, or subset written to the requested file' }) }));
+const FontFile = FontSource.mapFields(Struct.omit(['data'])).mapFields(Struct.assign({ file: Schema.String }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

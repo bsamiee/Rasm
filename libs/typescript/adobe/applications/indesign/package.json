@@ -2,7 +2,7 @@
     "name": "@rasm/indesign",
     "version": "0.1.0",
     "private": true,
-    "description": "InDesign object model for UXP plugins and scripts: the InDesign service with specifiers, guarded reads and writes, undo steps, and the do script envelope, documents, text settings onto @rasm/typography styles, kerning, fonts, styles, swatches, find/change, preflight, PNG export, panels, menus, the toolbox, Default shortcut sets, and the specifier-keyed requests another process sends",
+    "description": "InDesign object model for UXP plugins and scripts: reads, writes, undo steps, text, styles, find/change, preflight, PNG export, and interface",
     "license": "MIT",
     "repository": {
         "type": "git",
