@@ -180,9 +180,10 @@ const enumerator = <const Name extends string, Value extends number | string>(gr
         },
     );
 const mask = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, members: readonly (Name | number)[]) => Array.reduce(members, 0, (bits, member) => (bits | (Predicate.isNumber(member) ? member : group[member])) >>> 0);
-const flags = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, bits: number) => {
-    const named = Array.filterMap(Record.toEntries(group), ([name, flag]) => (flag !== 0 && (bits & flag) >>> 0 === flag ? Result.succeed(name) : Result.failVoid));
-    const unnamed = Array.unfold((bits & ~mask(group, named)) >>> 0, (rest) => (rest === 0 ? Option.none() : Option.some([(rest & -rest) >>> 0, (rest & (rest - 1)) >>> 0] as const)));
+const flags = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, bits: number | bigint) => {
+    const value = Predicate.isBigInt(bits) ? BigInt.asUintN(64, bits) : BigInt(bits < 0 ? bits >>> 0 : bits);
+    const named = Array.filterMap(Record.toEntries(group), ([name, flag]) => (flag !== 0 && (value & BigInt(flag)) === BigInt(flag) ? Result.succeed(name) : Result.failVoid));
+    const unnamed = Array.unfold(value & ~BigInt(mask(group, named)), (rest) => (rest === 0n ? Option.none() : Option.some([Number(rest & -rest), rest & (rest - 1n)] as const)));
     return [...named, ...unnamed];
 };
 const text = (record: Uint8Array, { offset, size }: { readonly offset: number; readonly size: number }) => {

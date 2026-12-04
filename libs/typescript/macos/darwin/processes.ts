@@ -196,7 +196,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 const { ri_flags: bits, ...counts } = decodeUsage(usage);
                 return {
                     ...Record.map(counts, BigInt),
-                    ri_flags: flags(usageFlags, Number(bits)),
+                    ri_flags: flags(usageFlags, bits),
                     ...Record.map(decodeTicks(usage), (ticks) => Duration.nanos((BigInt(ticks) * BigInt(numer)) / BigInt(denom))),
                     ...Record.map(decodeBytes(usage), ByteSize.bytes),
                 };
