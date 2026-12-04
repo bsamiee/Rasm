@@ -65,7 +65,7 @@ Swift also pushes a stream the Node server keeps current: installed applications
 |  [08]   | `AppleEvents`              | Apple Events, scripting dictionaries, Automation consent                                    |
 |  [09]   | `Launchd`                  | Launch agent registration, program identity, grant requests                                 |
 |  [10]   | `Privacy`                  | Privacy grants (Accessibility, Screen Recording, Post Event)                                |
-|  [11]   | `SPI`                      | Private declarations, one submodule per exporting image, SkyLight alone linked              |
+|  [11]   | `SPI`                      | Private declarations, one submodule per exporting image, SkyLight and TCC linked            |
 
 Key files:
 - `Automation/Accessibility/ApplicationSession.swift` watches one running instance: its windows, dialogs, controls, status, and exit, and sends each change as an event (`SessionQuit.swift` handles quit flows)
