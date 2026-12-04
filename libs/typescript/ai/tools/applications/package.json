@@ -1,7 +1,7 @@
 {
     "name": "@rasm/application-tools",
     "version": "0.1.0",
-    "description": "Six MCP tools driving Mac applications through an application server, applications, view, inspect, act, execute_script, and diagnostics, with the target, notices, addresses, and outline a handle holds",
+    "description": "MCP tools driving Mac applications through an automation server",
     "license": "MIT",
     "repository": {
         "type": "git",

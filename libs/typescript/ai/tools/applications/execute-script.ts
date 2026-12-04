@@ -16,7 +16,7 @@ const Script = Context.Reference<{
     readonly run: (aim: Effect.Success<typeof Target.current>, code: string) => Effect.Effect<{ readonly result: Option.Option<Schema.Json>; readonly written?: typeof Action.Written.Type; readonly released?: Error }, Error, AutomationClient>;
 }>('@rasm/application-tools/execute-script/Script', {
     defaultValue: () => ({
-        description: "Runs code through the target's scripting dictionary script command.",
+        description: 'code is the direct parameter of the script command in the target dictionary',
         run: Effect.fnUntraced(function* ({ row, live }, code) {
             const server = yield* AutomationClient;
             const { script, command } = yield* server.dictionary({ url: row.url });

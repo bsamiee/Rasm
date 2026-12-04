@@ -139,7 +139,7 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
                     Effect.tap((read) => SubscriptionRef.update(replies, HashMap.set(row.instance, { mode, read }))),
                     Effect.tap(Result.match({ onSuccess: () => Effect.void, onFailure: (failure) => PubSub.publish(failed, { row, failure }) })),
                 );
-            const release = (instance: Instance['instance']) => server.release({ instance }).pipe(Effect.ignore({ log: 'Warn', message: `Release of ${instance} failed, the server observes it until it exits` }), Effect.andThen(SubscriptionRef.update(replies, HashMap.remove(instance))));
+            const release = (instance: Instance['instance']) => server.release({ instance }).pipe(Effect.ignore({ log: 'Warn', message: `${instance}: release failed, observed until exit` }), Effect.andThen(SubscriptionRef.update(replies, HashMap.remove(instance))));
             const follow = (instance: Instance['instance']) =>
                 SubscriptionRef.changes(plan).pipe(
                     Stream.takeWhile(({ rows: listed }) => Record.has(listed, instance)),

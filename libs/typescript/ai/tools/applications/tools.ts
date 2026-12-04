@@ -17,25 +17,25 @@ const LIMIT = 50;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const At = Schema.NonEmptyString.annotate({ description: 'Element reference (@a12) or label path joined by >' });
+const At = Schema.NonEmptyString.annotate({ description: 'Reference (@a12) or label path (File > Export)' });
 const Position = Schema.Union([At, Action.Input.fields.pointer]);
 const seconds = (description: string) =>
     Schema.optionalKey(Schema.Finite.annotate({ description }).pipe(Schema.decodeTo(Action.Step.cases.hold.fields.hold, SchemaTransformation.transform({ decode: (given: number) => Duration.toMillis(Duration.seconds(given)), encode: (millis: number) => Duration.toSeconds(Duration.millis(millis)) }))));
 const timing = {
-    hold: seconds('Hold duration in seconds'),
-    every: seconds('Seconds between repeated presses'),
-    jitter: seconds('Random start jitter in seconds'),
-    count: Action.Timing.count.annotate({ description: 'Repeat count (2 for double click)' }),
-    edge: Action.Timing.edge.annotate({ description: 'Single edge to post (down or up)' }),
+    hold: seconds('Seconds from down to up'),
+    every: seconds('Seconds between press starts'),
+    jitter: seconds('Seconds each start varies by, with every'),
+    count: Action.Timing.count.annotate({ description: 'Presses, 2 a double click' }),
+    edge: Action.Timing.edge.annotate({ description: 'Posts that edge alone' }),
 };
 const bodies = {
     key: Action.Step.cases.key.mapFields(
         (fields) => ({
             ...Struct.omit(fields, ['from']),
             _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
-            key: fields.key.annotate({ description: 'Character, key name, or virtual key code (mutually exclusive with text)' }),
-            text: fields.text.annotate({ description: 'Text to type directly (mutually exclusive with key)' }),
-            at: Schema.optionalKey(At.annotate({ description: 'Target element (defaults to key window)' })),
+            key: fields.key.annotate({ description: 'Character, key name, or virtual key code' }),
+            text: fields.text.annotate({ description: 'Typed in place of key' }),
+            at: Schema.optionalKey(At.annotate({ description: 'Element typed into, key window when absent' })),
             ...timing,
         }),
         { unsafePreserveChecks: true },
@@ -44,13 +44,13 @@ const bodies = {
         (fields) => ({
             ...Struct.omit(fields, ['from', 'windows']),
             _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
-            pointer: Position.annotate({ description: 'Element or [x, y] image pixel (optional pressure 0..1, tiltX, tiltY -1..1)' }),
-            path: Schema.optionalKey(Schema.Array(Position).annotate({ description: 'Drag, stroke, or hover path positions' })),
-            button: fields.button.annotate({ description: 'Mouse button (default left, none to hover)' }),
-            by: fields.by.annotate({ description: 'Scroll delta [horizontal, vertical]' }),
-            unit: fields.unit.annotate({ description: 'Scroll unit (default pixel)' }),
+            pointer: Position.annotate({ description: 'Element, or window image pixel [x, y, pen pressure, tilt x, tilt y]' }),
+            path: Schema.optionalKey(Schema.Array(Position).annotate({ description: 'Positions moved through after pointer' })),
+            button: fields.button.annotate({ description: 'left when absent, none hovers' }),
+            by: fields.by.annotate({ description: 'Scroll distance [horizontal, vertical]' }),
+            unit: fields.unit.annotate({ description: 'pixel when absent' }),
             ...timing,
-            in: Schema.optionalKey(At.annotate({ description: 'Window for pixel coordinates when multiple were viewed' })),
+            in: Schema.optionalKey(At.annotate({ description: 'Window of the pixels, among several viewed' })),
         }),
         { unsafePreserveChecks: true },
     ),
@@ -59,13 +59,13 @@ const bodies = {
             ...Struct.omit(fields, ['from']),
             _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
             at: At,
-            action: fields.action.annotate({ description: 'Accessibility action (default press)' }),
-            to: fields.to.annotate({ description: 'Value to set, option label, window frame, or clipboard text' }),
-            range: fields.range.annotate({ description: 'Text range [location, length] or substring to select/replace' }),
+            action: fields.action.annotate({ description: 'Accessibility action inspect prints, press when absent' }),
+            to: fields.to.annotate({ description: 'Value set, dates in ISO 8601, choices by option label, window frames as [[x, y], [width, height]]; text on the clipboard reference copies it' }),
+            range: fields.range.annotate({ description: 'Text selected, or replaced by to, as [location, length] or itself' }),
         }),
         { unsafePreserveChecks: true },
     ),
-    hold: Action.Step.cases.hold.mapFields((fields) => ({ _tag: Schema.tagDefaultOmit(fields._tag.schema.literal), modifiers: fields.modifiers.annotate({ description: 'Modifiers to hold' }), hold: timing.hold.schema })),
+    hold: Action.Step.cases.hold.mapFields((fields) => ({ _tag: Schema.tagDefaultOmit(fields._tag.schema.literal), modifiers: fields.modifiers, hold: timing.hold.schema })),
 };
 const Step = Schema.Union([bodies.key, bodies.pointer, bodies.press, bodies.hold]).pipe(Schema.toTaggedUnion('_tag'));
 const Shown = Schema.Literals(['front', 'all', 'document', 'object']);
@@ -79,14 +79,14 @@ const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Sho
                 shown,
                 At,
                 Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]).check(Schema.makeFilter(([x, y, wide, high]: readonly [number, number, number, number]) => x >= 0 && y >= 0 && wide > 0 && high > 0, { expected: 'rectangle [x, y, width, height] with positive size' })),
-            ]).annotate({ description: `front (default), all, ${Report.format.list(named, 'disjunction')} (with id), element ref/path, or [x, y, w, h] pixel crop` }),
+            ]).annotate({ description: `front when absent, ${Report.format.list(named, 'disjunction')} by id, or rectangle [x, y, width, height] of window image pixels` }),
         ),
-        in: Schema.optionalKey(At.annotate({ description: 'Window for pixel crop when multiple were viewed' })),
-        id: Schema.optionalKey(Schema.String.annotate({ description: objects ? 'Document or object id' : 'Document id' })),
-        annotations: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Overlay control frames and references' })),
-        seconds: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 60, exclusiveMinimum: true })).annotate({ description: 'Record duration in seconds, returning key frames' })),
-        frames: Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Max recording key frames', default: FRAMES }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(FRAMES))),
-        into: Schema.optionalKey(ApplicationCatalog.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'absolute file path or file URL' })).pipe(Schema.annotateEncoded({ description: 'Output movie path (.mov or .mp4)' }))),
+        in: Schema.optionalKey(At.annotate({ description: 'Window of the rectangle, among several viewed' })),
+        id: Schema.optionalKey(Schema.String.annotate({ description: objects ? 'Document URL a result prints, or object specifier' : 'Document URL a result prints' })),
+        annotations: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Draws the frame and reference of each control' })),
+        seconds: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 60, exclusiveMinimum: true })).annotate({ description: 'Recording length, returned as key frames' })),
+        frames: Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Most key frames, 1 the last state', default: FRAMES }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(FRAMES))),
+        into: Schema.optionalKey(ApplicationCatalog.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'absolute file path or file URL' })).pipe(Schema.annotateEncoded({ description: 'Path the recording is also written to, .mov or .mp4' }))),
     }).check(
         Schema.makeFilter(({ of, id, annotations = false, seconds: span, into }: { readonly of?: unknown; readonly id?: string; readonly annotations?: boolean; readonly seconds?: number; readonly into?: URL }) => [
             ...(span !== undefined && (annotations || of === 'object') ? [{ path: ['seconds'], issue: `not taken with ${Report.format.list(['annotations', ...(objects ? ['of:"object"'] : [])], 'disjunction')}` }] : []),
@@ -106,71 +106,71 @@ const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Sho
     );
 };
 const applications = Tool.make('applications', {
-    description: 'Lists, opens, or closes macOS applications. open launches or targets an application for later calls; close quits one or all handle-opened apps.',
+    description: 'Lists running applications or describes one, opens one behind as target of later calls, or closes one or every one this handle opened',
     parameters: Schema.Struct({
-        action: Schema.optionalKey(Schema.Literals(['list', 'open', 'close']).annotate({ description: 'Action (default list)' })),
-        application: Schema.optionalKey(Schema.String.annotate({ description: 'Application name, bundle id, or bundle path' })),
-        installed: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Include all installed application names' })),
-        documents: Schema.optionalKey(Schema.Array(ApplicationCatalog.Location).annotate({ description: 'File paths/URLs to open or match openers for' })),
-        arguments: Schema.optionalKey(Schema.Array(Schema.String).annotate({ description: 'Launch arguments for a new instance' })),
-        environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.String).annotate({ description: 'Environment variables for a new instance' })),
-        new: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Launch a separate instance' })),
-        activate: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Bring application to foreground' })),
-        opening: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Finite, Schema.String])).annotate({ description: 'Open command parameters' })),
-        mode: Schema.optionalKey(Instance.QuitMode.annotate({ description: 'Quit behavior for unsaved documents (default asking)' })),
-        wait: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0)).annotate({ description: 'Max seconds to wait for quit' })),
+        action: Schema.optionalKey(Schema.Literals(['list', 'open', 'close']).annotate({ description: 'list when absent' })),
+        application: Schema.optionalKey(Schema.String.annotate({ description: 'Name, bundle identifier, or bundle path' })),
+        installed: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Names every installed application' })),
+        documents: Schema.optionalKey(Schema.Array(ApplicationCatalog.Location).annotate({ description: 'Absolute paths or URLs to open, in their default application where none is named; list shows openers' })),
+        arguments: Schema.optionalKey(Schema.Array(Schema.String).annotate({ description: 'Process arguments of a new instance' })),
+        environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.String).annotate({ description: 'Of a new instance' })),
+        new: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Opens an instance beside running ones' })),
+        activate: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Brings the application in front' })),
+        opening: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Finite, Schema.String])).annotate({ description: 'Open command parameters a described application lists' })),
+        mode: Schema.optionalKey(Instance.QuitMode.annotate({ description: 'Unsaved documents at close, asking when absent, forcing kills the process' })),
+        wait: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0)).annotate({ description: 'Most seconds close waits' })),
     }),
     success: Report.schema,
     failure: Schema.ErrorInstance(),
     dependencies: [Handle],
 })
     .annotateMerge(Context.make(Tool.Destructive, true).pipe(Context.add(Tool.Idempotent, false), Context.add(Tool.OpenWorld, false)))
-    .annotate(Handles.Instructions, ['Start with applications: list running apps or open one to set the target.', 'Results prepend recent events, prompts, hangs, and exits for attached apps.']);
+    .annotate(Handles.Instructions, ['Start with applications, open sets the target of later calls.', 'Results open with events, dialogs, hangs, and exits of attached applications since the last call.']);
 const view = Tool.make('view', {
-    description: 'Captures images or key-frame recordings of windows, elements, documents, or pixel crops. Act pixel coordinates reference the last whole window image.',
+    description: 'Shows windows, elements, documents, or pixel rectangles as images or key frames; act points count pixels of the last whole window image',
     parameters: parameters(Shown.pick(['front', 'all', 'document'])),
     success: Report.schema,
     failure: Schema.ErrorInstance(),
     dependencies: [Handle],
 }).annotate(Tool.Destructive, false);
 const inspect = Tool.make('inspect', {
-    description: 'Reads the target UI tree as an outline with references for act/view, or searches live and remembered interface map items.',
+    description: 'Reads the target interface as an outline with references act and view take, or searches its shown and remembered items',
     parameters: Schema.Struct({
-        in: Schema.optionalKey(Schema.Union([Clipboard, At]).annotate({ description: `Scope ref/path (menu, collection ${ROWS} rows, text runs, control details, or clipboard)` })),
-        find: Schema.optionalKey(Schema.String.annotate({ description: 'Search text across labels, values, and help' })),
-        kind: Schema.optionalKey(Element.cases.control.fields.kind.annotate({ description: 'Filter by control kind' })),
-        unopened: Schema.optionalKey(Schema.Boolean.annotate({ description: 'List controls whose menu/dialog/options were never seen open' })),
-        after: Schema.optionalKey(At.annotate({ description: 'Resume listing after this reference' })),
-        wait: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 60, exclusiveMinimum: true })).annotate({ description: 'Max seconds to wait for a change' })),
+        in: Schema.optionalKey(Schema.Union([Clipboard, At]).annotate({ description: `Container or control read in full: menu items, ${ROWS} rows of a collection, text runs, control actions` })),
+        find: Schema.optionalKey(Schema.String.annotate({ description: 'Text of labels, values, and help' })),
+        kind: Schema.optionalKey(Element.cases.control.fields.kind.annotate({ description: 'Works with or without find' })),
+        unopened: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Lists openers of menus, dialogs, or options never seen open' })),
+        after: Schema.optionalKey(At.annotate({ description: 'Reference a cut listing continues after' })),
+        wait: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 60, exclusiveMinimum: true })).annotate({ description: 'Most seconds to wait for a change since the last read' })),
     }),
     success: Report.schema,
     failure: Schema.ErrorInstance(),
     dependencies: [Handle],
-}).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Handles.Instructions, ['Use inspect find to search remembered menus/dialogs before opening them; act accepts printed paths directly.'])));
+}).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Handles.Instructions, ['Search with inspect find before opening a menu or dialog, act takes the paths it prints.'])));
 const act = Tool.make('act', {
-    description: 'Runs ordered interaction steps (press/set, key/text, pointer, or modifier hold) on the target, stopping at the first failure.',
+    description: 'Runs steps on the target in order and stops at the first failure; at alone presses its element',
     parameters: Schema.Struct({
         steps: Schema.Array(Step).check(Schema.isMinLength(1)),
-        record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Record key frames while steps run' })),
+        record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Returns key frames of the run' })),
     }),
     success: Report.schema,
     failure: Schema.ErrorInstance(),
     dependencies: [Handle],
 }).annotateMerge(Context.make(Tool.Destructive, true).pipe(Context.add(Tool.OpenWorld, false)));
 const executeScript = Tool.make('execute_script', {
-    description: 'Runs script code in the target and returns its result; prompts, hangs, or exits return early.',
-    parameters: Schema.Struct({ code: Schema.String.annotate({ description: 'Script source to execute' }) }),
+    description: 'Runs code in the target and returns its result, or returns early at a prompt, hang, or exit',
+    parameters: Schema.Struct({ code: Schema.String }),
     success: Report.schema,
     failure: Schema.ErrorInstance(),
     dependencies: [Handle],
 }).annotate(Tool.OpenWorld, false);
 const diagnostics = Tool.make('diagnostics', {
-    description: 'Reads newest server logs, or for an application its crash/hang reports, samples, and unified log entries.',
+    description: 'Reads newest log lines of this server, or of an application beside its crash and hang reports, samples, and unified log entries',
     parameters: Schema.Struct({
-        application: Schema.optionalKey(Schema.String.annotate({ description: 'Application name/id/path (defaults to server logs)' })),
-        since: AutomationClient.Diagnostics.fields.since.annotate({ description: 'Lookback seconds (defaults to instance launch)' }),
-        limit: AutomationClient.Diagnostics.fields.limit.annotate({ description: 'Max entries per category', default: LIMIT }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(LIMIT))),
-        find: AutomationClient.Diagnostics.fields.find.annotate({ description: 'Case-insensitive text filter' }),
+        application: Schema.optionalKey(Schema.String.annotate({ description: 'This server when absent' })),
+        since: AutomationClient.Diagnostics.fields.since.annotate({ description: 'Seconds back, at most to instance launch' }),
+        limit: AutomationClient.Diagnostics.fields.limit.annotate({ description: 'Most entries of each kind', default: LIMIT }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(LIMIT))),
+        find: AutomationClient.Diagnostics.fields.find.annotate({ description: 'Text in log lines and entries, ignoring case' }),
     }),
     success: Report.schema,
     failure: Schema.ErrorInstance(),
