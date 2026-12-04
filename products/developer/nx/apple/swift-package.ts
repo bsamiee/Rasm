@@ -12,16 +12,19 @@ import type { Container } from '#/xcode-project';
 
 const Strings = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 const PackageFiles = Schema.fromJsonString(Schema.Struct({ files: Strings }));
+const Payload = <S extends Schema.Top>(value: S) => Schema.optionalKey(Schema.Struct({ value }).pipe(Schema.encodeKeys({ value: '_0' })));
+const Setting = Schema.Struct({ tool: Schema.String, condition: Schema.optionalKey(Schema.Struct({ config: Schema.optionalKey(Schema.String), platformNames: Strings })), kind: Schema.Struct({ define: Payload(Schema.String), headerSearchPath: Payload(Schema.String), unsafeFlags: Payload(Strings) }) });
+const Compiled = { publicHeadersPath: Schema.optionalKey(Schema.String), settings: Schema.Array(Setting) };
 const SwiftPackage = Schema.Struct({
     described: Schema.Struct({
         name: Schema.String,
         dependencies: Schema.Array(Schema.Struct({ url: Schema.optionalKey(Schema.String), requirement: Schema.optionalKey(Schema.Struct({ range: Schema.Struct({ lower_bound: Schema.SemVerFromString, upper_bound: Schema.SemVerFromString }).pipe(Schema.Array, Schema.optionalKey) })) })),
-        targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String, path: Schema.String, target_dependencies: Strings, product_dependencies: Strings, resources: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey) })),
+        targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String, module_type: Schema.String, path: Schema.String, sources: Strings, target_dependencies: Strings, product_dependencies: Strings, resources: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey) })),
         products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Record(Schema.String, Schema.Unknown) })),
     }).pipe(Schema.fromJsonString),
     dumped: Schema.Struct({
         dependencies: Schema.Array(Schema.Struct({ fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) })),
-        targets: Schema.Array(Schema.Struct({ name: Schema.String, exclude: Strings, dependencies: Schema.Array(Schema.Struct({ product: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])) })) })),
+        targets: Schema.Array(Schema.Struct({ name: Schema.String, exclude: Strings, ...Compiled, dependencies: Schema.Array(Schema.Struct({ product: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])) })) })),
     }).pipe(Schema.fromJsonString),
     debug: Schema.String,
     release: Schema.String,
@@ -37,7 +40,7 @@ const describe = (file: string, { described, dumped, ...bins }: typeof SwiftPack
     const stated = new Map(dumped.targets.map((target) => [target.name, target] as const));
     const targets = described.targets.map((target) => {
         const at = join(folder, target.path);
-        const { exclude = [], dependencies = [] } = stated.get(target.name) ?? {};
+        const { exclude = [], dependencies = [], publicHeadersPath = 'include', settings = [] } = stated.get(target.name) ?? {};
         const owners = Array.groupBy(
             dependencies.flatMap(({ product }) => Array.fromNullishOr(product)),
             ([used]) => used,
@@ -50,6 +53,10 @@ const describe = (file: string, { described, dumped, ...bins }: typeof SwiftPack
             plist: bundled.find((held) => held === join(at, 'Info.plist')),
             entitlements: bundled.filter((held) => held === join(at, `${target.name}.entitlements`)),
             uses: target.product_dependencies.flatMap((used) => (owners[used] ?? [[used, null]]).map(([, owner]) => ({ used, owner }))),
+            headers: target.module_type === 'ClangTarget' ? [`-I${join(at, publicHeadersPath)}`] : [],
+            flags: settings
+                .filter(({ tool, condition: { config = 'debug', platformNames = [] } = {} }) => (tool === 'c' || tool === 'cxx') && config === 'debug' && (platformNames.length === 0 || platformNames.includes('macos')))
+                .flatMap(({ kind: { define, headerSearchPath, unsafeFlags } }) => [...Array.fromNullishOr(define).map(({ value }) => `-D${value}`), ...Array.fromNullishOr(headerSearchPath).map(({ value }) => `-I${join(at, value)}`), ...(unsafeFlags?.value ?? [])]),
             inputs: [join(workspacePath(at), '**/*'), ...exclude.map((row) => workspacePath(join(at, row))).flatMap((row) => [`!${row}`, `!${join(row, '**/*')}`])],
         };
     });
@@ -79,14 +86,16 @@ const relate = (workspaceRoot: string, packages: readonly ReturnType<typeof desc
     const nodes = [...packages, ...packages.flatMap(({ targets }) => targets)];
     const graph = Graph.fromSnapshot({ type: 'directed', nodes: nodes.map((data, index) => ({ index, data })), edges: links.map(({ from, to }, index) => ({ index, source: nodes.indexOf(from), target: nodes.indexOf(to), data: undefined })) });
     const edges = links.map(({ from, to, ...edge }) => ({ ...edge, source: from.root, target: to.root }));
+    const reach = (start: readonly (typeof nodes)[number][]) => [...Graph.values(Graph.dfs(graph, { start: start.map((node) => nodes.indexOf(node)) }))];
     return {
         packageAt: (at: string) => Array.fromNullishOr(placed.get(resolve(workspaceRoot, at))),
         edges: Array.dedupeWith(edges, (left, right) => left.source === right.source && left.target === right.target),
-        inputs: (local: (typeof packages)[number], products?: readonly string[]) => [...Graph.values(Graph.dfs(graph, { start: [local, ...(products === undefined ? local.targets : findProductTargets(local, products))].map((node) => nodes.indexOf(node)) }))].flatMap((node) => node.inputs),
+        inputs: (local: (typeof packages)[number], products?: readonly string[]) => reach([local, ...(products === undefined ? local.targets : findProductTargets(local, products))]).flatMap((node) => node.inputs),
+        reach,
     };
 };
 
-const packageParts = ({ file, folder, name, root, title, built, products, published, targets, requirements, ...bins }: ReturnType<typeof describe>, read: readonly string[], outputPath: string | undefined) => {
+const packageParts = ({ file, folder, name, root, title, built, products, published, targets, requirements, ...bins }: ReturnType<typeof describe>, read: readonly string[], reach: ReturnType<typeof relate>['reach'], outputPath: string | undefined) => {
     const inputs = [...read, join(workspacePath(folder), 'Package.resolved')];
     const whole = Array.isReadonlyArrayNonEmpty(products) && products.every(({ type }) => 'executable' in type) && targets.every(({ resources = [] }) => resources.length === 0);
     const listOutputs = (bin: string) => (whole ? products.map((product) => workspacePath(join(bin, product.name))) : []);
@@ -131,15 +140,24 @@ const packageParts = ({ file, folder, name, root, title, built, products, publis
             },
         },
     };
+    const tidy = (target: (typeof targets)[number]) => {
+        const reached = reach([target]);
+        const lint = (...options: readonly string[]) => ({ runs: [['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', ...options, ...target.sources.map((source) => join(target.at, source)), '--', ...reached.flatMap((node) => ('headers' in node ? node.headers : [])), ...target.flags]] });
+        return {
+            'check--clang-tidy': { executor: 'run', cache: true, inputs: [...bins.inputs, ...reached.flatMap((node) => node.inputs), ...ancestorDirectories(target.at).map((at) => workspacePath(join(at, '.clang-tidy'))), { runtime: 'clang-tidy --version' }], options: lint() },
+            'fix--clang-tidy': { executor: 'run', options: lint('--fix', '--warnings-as-errors=-*') },
+        };
+    };
     const modules = targets.filter((target) => target.type !== 'test' && target.name !== title).map((target) => ({ name: target.name, root: target.at, target, rows: {} }));
     return [{ name, root, target: targets.find((target) => target.name === title), rows }, ...modules].map(({ target, ...part }) => {
         const [product, plist, entitlements = []] = [target?.product, target?.plist, target?.entitlements];
         const held = { file, name: part.name, root: part.root, technology: 'swift' };
+        const own = { ...part.rows, ...(target !== undefined && target.headers.length > 0 && tidy(target)) };
         if (product === undefined) {
-            return { ...held, manifest: undefined, targets: part.rows };
+            return { ...held, manifest: undefined, targets: own };
         }
         const signed = { run: [...release, '--product', product], sign: ['codesign', '--force', '--options', 'runtime', ...entitlements.flatMap((at) => ['--entitlements', at])] };
-        const installed = { ...part.rows, 'install--swift-package': { inputs, options: { ...signed, product }, metadata: { help: { command: 'swift build --help', example: { args: ['--jobs', '4'] } } } } };
+        const installed = { ...own, 'install--swift-package': { inputs, options: { ...signed, product }, metadata: { help: { command: 'swift build --help', example: { args: ['--jobs', '4'] } } } } };
         if (plist === undefined) {
             return { ...held, manifest: undefined, targets: installed };
         }
@@ -180,7 +198,7 @@ const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, options: { o
     const nested = Array.cartesian(folders, manifests).filter(([{ file, at }, inner]) => inner !== file && ancestorDirectories(inner).includes(at));
     yield* Effect.forEach(nested, ([{ file }, inner]) => Effect.logWarning(`${inner}: compiled into a target of ${file}, exclude or move it`), { discard: true });
     const related = relate(workspaceRoot, packages);
-    return { ...related, parts: packages.flatMap((local) => packageParts(local, related.inputs(local), outputPath)) };
+    return { ...related, parts: packages.flatMap((local) => packageParts(local, related.inputs(local), related.reach, outputPath)) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -10,7 +10,7 @@ const execute = executor(
         runs: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Invocations as argument lists' }),
         results: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Result bundle path of each invocation by index, replaced by each run' }),
         outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Paths the target outputs name as {options.outputs.<n>}' }),
-    }).annotate({ description: 'Runs swift and xcodebuild invocations in order without NX_ variables and with git status.branch off, stopping at the first failure' }),
+    }).annotate({ description: 'Runs invocations in order without NX_ variables and with git status.branch off, stopping at the first failure' }),
     function* ({ runs, results = [], __unparsed__: words }, { root: cwd }) {
         const [fs, count] = yield* Effect.all([FileSystem.FileSystem, Config.withDefault(Config.Int('GIT_CONFIG_COUNT'), 0)]);
         const stage = yield* fs.makeTempDirectoryScoped();

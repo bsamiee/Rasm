@@ -24,7 +24,7 @@
         "run": {
             "implementation": "./dist/executors/run/executor#execute",
             "schema": "./executors/run/schema.json",
-            "description": "Runs swift and xcodebuild invocations in order without NX_ variables and with git status.branch off, stopping at the first failure"
+            "description": "Runs invocations in order without NX_ variables and with git status.branch off, stopping at the first failure"
         },
         "upgrade": {
             "implementation": "./dist/executors/upgrade/executor#execute",

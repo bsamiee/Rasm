@@ -47,5 +47,5 @@
     },
     "required": ["runs"],
     "additionalProperties": true,
-    "description": "Runs swift and xcodebuild invocations in order without NX_ variables and with git status.branch off, stopping at the first failure"
+    "description": "Runs invocations in order without NX_ variables and with git status.branch off, stopping at the first failure"
 }
