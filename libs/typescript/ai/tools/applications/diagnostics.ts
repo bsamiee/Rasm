@@ -3,7 +3,7 @@ import { Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
 import { ApplicationEntry } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { Folders } from '@rasm/mcp/cli';
+import { Cli } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
 import { Array, BigDecimal, Context, DateTime, Effect, Formatter, Option, Order, Predicate, Record, Result, Schema, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
@@ -56,7 +56,7 @@ const coalesce = (entries: readonly { readonly at: Option.Option<DateTime.Utc>; 
 const Diagnostics = {
     Logs,
     run: Effect.fnUntraced(function* ({ application, ...query }: Tool.Parameters<typeof Tools.diagnostics>) {
-        const [server, { logs: logFolder }] = yield* Effect.all([AutomationClient, Folders]);
+        const [server, { logs: logFolder }] = yield* Effect.all([AutomationClient, Cli]);
         const read = yield* UndefinedOr.match(application, {
             onUndefined: () => Effect.succeed({ folders: [{ url: pathToFileURL(logFolder), glob: '*.log' }] }),
             onDefined: Effect.fnUntraced(function* (given: string) {

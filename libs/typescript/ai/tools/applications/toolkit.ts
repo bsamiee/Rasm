@@ -1,5 +1,5 @@
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
-import { Folders } from '@rasm/mcp/cli';
+import { Cli } from '@rasm/mcp/cli';
 import { type Handle, Handles } from '@rasm/mcp/server';
 import { Context, Effect, Layer, Option } from 'effect';
 import { Toolkit } from 'effect/ai';
@@ -50,7 +50,7 @@ const ApplicationTools = Object.assign(tools, {
                     ),
                 ),
             ),
-            Layer.provide(Layer.unwrap(Effect.map(Folders, ({ state }) => InterfaceMap.layer(state)))),
+            Layer.provide(Layer.unwrap(Effect.map(Cli, ({ state }) => InterfaceMap.layer(state)))),
         );
     },
 });

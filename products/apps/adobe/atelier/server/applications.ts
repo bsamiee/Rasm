@@ -9,16 +9,15 @@ import { readShortcuts as illustratorShortcuts } from '@rasm/illustrator/workspa
 import { readShortcuts as indesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
 import { ApplicationCatalog, ApplicationEntry } from '@rasm/macos-automation/application/catalog';
 import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
-import { setting } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
 import type { Upstream } from '@rasm/mcp/upstream';
 import { readShortcuts as photoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
 import { Link } from '@rasm/rpc/link';
 import { UxpLogs } from '@rasm/uxp/logs';
 import { UXP_HOSTS } from '@rasm/uxp/manifest';
-import { Array, Cache, Context, Duration, Effect, Exit, type FileSystem, HashMap, Layer, Option, Predicate, Record, Schema } from 'effect';
+import { Array, Cache, Config, Context, Duration, Effect, Exit, type FileSystem, HashMap, Layer, Option, Predicate, Record } from 'effect';
 import { McpSchema } from 'effect/ai';
-import { Flag } from 'effect/cli';
+import { Flag, GlobalFlag } from 'effect/cli';
 
 // --- [TABLES] --------------------------------------------------------------------------
 
@@ -48,7 +47,9 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
         };
     }),
 }) {
-    static readonly Registry = setting('registry', Schema.String, Flag.withDefault('/Library/Application Support/Adobe/caps/hdpim.db'), 'Adobe registry database of installed applications');
+    static readonly Registry = GlobalFlag.Setting('registry')({
+        flag: Flag.File('registry').pipe(Flag.withFallbackConfig(Config.String('registry')), Flag.withDefault('/Library/Application Support/Adobe/caps/hdpim.db'), Flag.withDescription('Adobe registry database of installed applications')),
+    });
     static readonly layer = Layer.effect(Applications, Applications.make).pipe(Layer.provideMerge(ApplicationCatalog.layer(ProductRegistry.fromInstallations)), Layer.provideMerge([Layer.effect(ProductRegistry, Applications.Registry), Layer.succeed(PreferencesFolder, join(homedir(), 'Library', 'Preferences'))]));
 }
 

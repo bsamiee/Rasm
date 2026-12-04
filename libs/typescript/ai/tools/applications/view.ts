@@ -5,12 +5,11 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
-import { Count, setting } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Array, Cause, Context, DateTime, Duration, Effect, Equal, Match, Option, Predicate, Record, Result, Struct, SubscriptionRef, Tuple } from 'effect';
+import { Array, Cause, Config, Context, DateTime, Duration, Effect, Equal, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
-import { Flag } from 'effect/cli';
+import { Flag, GlobalFlag } from 'effect/cli';
 import { InterfaceIndex } from '#/interface-index';
 import { Outline } from '#/outline';
 import { Target } from '#/target';
@@ -18,7 +17,10 @@ import { Tools } from '#/tools';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Side = setting('longest-side', Count, Flag.withDefault(1568), 'Longest side in pixels of each image a view returns');
+const Pixels = Schema.Int.check(Schema.isGreaterThan(0));
+const Side = GlobalFlag.Setting('longest-side')({
+    flag: Flag.Int('longest-side').pipe(Flag.withSchema(Pixels), Flag.withFallbackConfig(Config.schema(Pixels, ['longest', 'side'])), Flag.withDefault(1568), Flag.withDescription('Longest side in pixels of each image a view returns')),
+});
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

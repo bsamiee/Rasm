@@ -11,7 +11,7 @@ import { FontName, Typeset } from '@rasm/indesign/requests/records';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { serve } from '@rasm/mcp/cli';
+import { Cli } from '@rasm/mcp/cli';
 import { LinkedTools } from '@rasm/mcp/linked-tools';
 import { Upstream } from '@rasm/mcp/upstream';
 import { Specifier } from '@rasm/object-model/specifier';
@@ -87,21 +87,22 @@ Effect.gen(function* () {
     const { identifier, version, executable, address, descriptors, exitTimeout, preferences } = yield* Job;
     const exitWindow = Option.map(exitTimeout, Duration.divideUnsafe(2));
     const { layer: application, ended } = yield* AutomationClient.fromBundle(executable, exitWindow);
-    return yield* serve(
-        { description: manifest.description, version, identifier },
-        {
-            instructions: [
-                'Atelier drives Adobe InDesign, Photoshop, Illustrator, After Effects, Premiere Pro, Media Encoder, and Acrobat on this Mac. Search for its tools for any task in one of them, and open a year release only for a file its Beta cannot serve.',
-                Declarations.instruction,
-                'Change document content through scripts, and drive the interface only where scripts cannot reach.',
-                'An application comes forward to show a save dialog: save or close its documents through a script before closing it.',
-                'InDesign adds document and typography tools while its plugin is linked.',
-                Native.instruction,
-            ],
-            settings: [...ApplicationTools.settings, Applications.Registry],
-        },
-        { address, descriptors, gracefulShutdownTimeout: exitWindow, provider: preferences },
-        tools(identifier).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Applications.layer)), Layer.provide([layerNodeHttpOptions({ keepAlive: true }), layerDigest]), Layer.provideMerge(application)),
-        ended,
-    );
+    return yield* Cli.serve({
+        manifest: { description: manifest.description, version, identifier },
+        instructions: [
+            'Atelier drives Adobe InDesign, Photoshop, Illustrator, After Effects, Premiere Pro, Media Encoder, and Acrobat on this Mac. Search for its tools for any task in one of them, and open a year release only for a file its Beta cannot serve.',
+            Declarations.instruction,
+            'Change document content through scripts, and drive the interface only where scripts cannot reach.',
+            'An application comes forward to show a save dialog: save or close its documents through a script before closing it.',
+            'InDesign adds document and typography tools while its plugin is linked.',
+            Native.instruction,
+        ],
+        settings: [...ApplicationTools.settings, Applications.Registry],
+        address,
+        descriptors,
+        gracefulShutdownTimeout: exitWindow,
+        provider: preferences,
+        app: tools(identifier).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Applications.layer)), Layer.provide([layerNodeHttpOptions({ keepAlive: true }), layerDigest]), Layer.provideMerge(application)),
+        ending: ended,
+    });
 }).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Job.layer, UnifiedLog, KernelStatistics), layer)), runMain({ teardown }));

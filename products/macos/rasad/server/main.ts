@@ -6,7 +6,7 @@ import { UnifiedLog } from '@rasm/darwin/log';
 import { KernelStatistics } from '@rasm/darwin/metrics';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { serve } from '@rasm/mcp/cli';
+import { Cli } from '@rasm/mcp/cli';
 import { teardown } from '@rasm/telemetry/node';
 import { Duration, Effect, Layer, Option } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
@@ -17,14 +17,15 @@ Effect.gen(function* () {
     const { identifier, version, executable, address, descriptors, exitTimeout, preferences } = yield* Job;
     const exitWindow = Option.map(exitTimeout, Duration.divideUnsafe(2));
     const { layer: application, ended } = yield* AutomationClient.fromBundle(executable, exitWindow);
-    return yield* serve(
-        { description: manifest.description, version, identifier },
-        {
-            instructions: ['Rasad drives applications on this Mac that no dedicated MCP server claims: windows, dialogs, menus, documents, and scripting dictionaries. Use its tools for work in them in place of osascript and System Events.'],
-            settings: ApplicationTools.settings,
-        },
-        { address, descriptors, gracefulShutdownTimeout: exitWindow, provider: preferences },
-        ApplicationTools.layer().pipe(Layer.provideMerge(ApplicationCatalog.layer(ApplicationCatalog.fromInstallations)), Layer.provideMerge(application)),
-        ended,
-    );
+    return yield* Cli.serve({
+        manifest: { description: manifest.description, version, identifier },
+        instructions: ['Rasad drives applications on this Mac that no dedicated MCP server claims: windows, dialogs, menus, documents, and scripting dictionaries. Use its tools for work in them in place of osascript and System Events.'],
+        settings: ApplicationTools.settings,
+        address,
+        descriptors,
+        gracefulShutdownTimeout: exitWindow,
+        provider: preferences,
+        app: ApplicationTools.layer().pipe(Layer.provideMerge(ApplicationCatalog.layer(ApplicationCatalog.fromInstallations)), Layer.provideMerge(application)),
+        ending: ended,
+    });
 }).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Job.layer, UnifiedLog, KernelStatistics), layer)), runMain({ teardown }));
