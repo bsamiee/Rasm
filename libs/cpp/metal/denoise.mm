@@ -6,6 +6,7 @@
 #include <expected>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "metal/bridge.h"
 
@@ -13,6 +14,7 @@
 
 struct RasmMetalDenoiser {
     oidn::DeviceRef device;
+    std::vector<oidn::FilterRef> submitted;
 };
 
 namespace rasm::metal {
@@ -73,7 +75,7 @@ constexpr auto quality_of(RasmMetalDenoiseQuality quality) noexcept -> std::expe
 
 constexpr auto has_flag(RasmMetalDenoiseFlags flags, RasmMetalDenoiseFlags bit) noexcept -> bool { return (flags & bit) != 0U; }
 
-auto denoise(const oidn::DeviceRef& device, const RasmMetalDenoiseRequest& request, Role role, oidn::Quality quality) -> void {
+auto denoise(const oidn::DeviceRef& device, const RasmMetalDenoiseRequest& request, Role role, oidn::Quality quality) -> oidn::FilterRef {
     constexpr std::size_t pixel_stride = 4U * sizeof(float);
     oidn::FilterRef filter = device.newFilter(role.filter);
     const auto bind = [&](const char* _Nonnull name, const oidn::BufferRef& buffer) {
@@ -100,6 +102,7 @@ auto denoise(const oidn::DeviceRef& device, const RasmMetalDenoiseRequest& reque
     filter.set("quality", quality);
     filter.commit();
     filter.executeAsync();
+    return filter;
 }
 
 }
@@ -128,12 +131,17 @@ extern "C" RasmMetalStatus rasm_metal_denoiser_execute(RasmMetalDenoiser* denois
         *message = nullptr;
         return RasmMetalStatusInvalid;
     }
-    denoise(denoiser->device, *request, *role, *quality);
-    return status_of(denoiser->device.getError(*message));
+    oidn::FilterRef filter = denoise(denoiser->device, *request, *role, *quality);
+    const RasmMetalStatus status = status_of(denoiser->device.getError(*message));
+    if (status == RasmMetalStatusDone) {
+        denoiser->submitted.push_back(std::move(filter));
+    }
+    return status;
 }
 
 extern "C" RasmMetalStatus rasm_metal_denoiser_sync(RasmMetalDenoiser* denoiser, const char* _Nullable* _Nonnull message) noexcept {
     denoiser->device.sync();
+    denoiser->submitted.clear();
     return status_of(denoiser->device.getError(*message));
 }
 

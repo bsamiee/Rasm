@@ -78,7 +78,6 @@
         <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode-asan/$(NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" NxImplicitDependency="$(_NativeLibrary)" />
         <NativeAsset Include="@(_OidnModule->'$(RepositoryRoot).artifacts/cmake/xcode/$(_OidnInstalled)lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_OidnPort)" />
         <BindingHeader Include="$(RepositoryRoot)$(NativeMember)bridge.h" Namespace="$(RootNamespace).Pipelines" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$([MSBuild]::NormalizePath('$(RepositoryRoot)', '$(NativeMember)', '..'))" />
-        <BindingRemap Include="DenoiseQuality" Declaration="RasmMetalDenoiseQuality" Namespace="Rasm.Imaging.Filtering" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files">

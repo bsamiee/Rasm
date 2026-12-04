@@ -146,7 +146,7 @@ internal static unsafe class Denoiser {
              width = (uint)extent.Width,
              height = (uint)extent.Height,
              kind = kind,
-             quality = quality,
+             quality = quality.Code(),
              flags = flags,
          }))
          from awaited in IO.lift(() => scope.Buffer.Awaiting(completion))

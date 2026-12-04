@@ -8,6 +8,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
+using Rasm.Metal.Pipelines;
 using Riok.Mapperly.Abstractions;
 using TinyEXR;
 using UnitsNet;
@@ -262,6 +263,9 @@ internal static partial class ParameterMaps {
 
     [MapEnum(EnumMappingStrategy.ByName)]
     internal static partial MTLFXSpatialScalerColorProcessingMode Code(this UpscaleColorMode value);
+
+    [MapEnum(EnumMappingStrategy.ByName)]
+    internal static partial RasmMetalDenoiseQuality Code(this DenoiseQuality value);
 
     internal static partial SeedParameters Map(HashSeed source);
 

@@ -61,7 +61,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/de
  
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/graph.cpp oidn-p/core/graph.cpp
 --- oidn-251/core/graph.cpp	2026-08-13 18:50:58
-+++ oidn-p/core/graph.cpp	2026-12-03 20:26:12
++++ oidn-p/core/graph.cpp	2026-12-03 22:07:10
 @@ -376,6 +376,9 @@
        srcAllocIDs.push_back(tensorAllocs[srcOp.get()]->id);
      tensorScratchPlanner.addDepAllocs(opID, srcAllocIDs, concatSrcs);
@@ -72,7 +72,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/gr
      ops.push_back(op);
      workAmount += op->getWorkAmount();
      dirty = true;
-@@ -397,6 +400,8 @@
+@@ -397,29 +400,96 @@
      tensorAllocs[op.get()] = dstAlloc;
  
      addOp(op, srcOps, concatSrcs);
@@ -81,25 +81,47 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/gr
      return dstAlloc;
    }
  
-@@ -417,9 +422,72 @@
-     // Compute the total scratch size
-     scratchByteSize = opScratchByteSize + tensorScratchByteSize;
+   void Graph::planAllocs()
+   {
+-    tensorScratchPlanner.commit();
+-
+     // Compute the size of the operation scratch
+     size_t opScratchByteSize = 0;
+     for (const auto& op : ops)
+       opScratchByteSize = max(opScratchByteSize, op->getScratchByteSize());
+-    opScratchByteSize = round_up(opScratchByteSize, tensorScratchPlanner.getByteAlignment());
  
+-    // Compute the size of the tensor scratch
+-    tensorScratchByteOffset = opScratchByteSize;
+-    size_t tensorScratchByteSize = round_up(tensorScratchPlanner.getByteSize(), memoryAlignment);
++    // Compute the size of the tensor scratch, streamed tensors holding the rows a strip reads
++    size_t tensorScratchByteSize = 0;
 +    if (const int strip = engine->getDevice()->getStreamRows())
 +    {
 +      planStream(strip, 16);
-+      size_t size = 0;
++      size_t tensorAlignment = 1;
 +      for (auto& node : nodes) if (node.dst)
 +      {
-+        node.dst->byteOffset = size;
 +        const auto sa = engine->getBufferByteSizeAndAlignment(node.dst->desc.getByteSize(), Storage::Device);
-+        size = round_up(size, sa.alignment);
-+        node.dst->byteOffset = size;
-+        size += sa.size;
++        tensorScratchByteSize = round_up(tensorScratchByteSize, sa.alignment);
++        node.dst->byteOffset = tensorScratchByteSize;
++        tensorScratchByteSize += sa.size;
++        tensorAlignment = max(tensorAlignment, sa.alignment);
 +      }
-+      scratchByteSize = opScratchByteSize + round_up(size, memoryAlignment);
++      opScratchByteSize = round_up(opScratchByteSize, tensorAlignment);
 +    }
-+
++    else
++    {
++      tensorScratchPlanner.commit();
++      opScratchByteSize = round_up(opScratchByteSize, tensorScratchPlanner.getByteAlignment());
++      tensorScratchByteSize = tensorScratchPlanner.getByteSize();
++    }
+ 
+     // Compute the total scratch size
+-    scratchByteSize = opScratchByteSize + tensorScratchByteSize;
++    tensorScratchByteOffset = opScratchByteSize;
++    scratchByteSize = opScratchByteSize + round_up(tensorScratchByteSize, memoryAlignment);
+ 
      dirty = false;
    }
  
@@ -154,7 +176,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/gr
    bool Graph::isSupported() const
    {
      for (const auto& opTensorAllocPair : tensorAllocs)
-@@ -460,6 +528,8 @@
+@@ -460,6 +530,8 @@
        throw std::logic_error("graph cannot be cleared after finalization");
  
      cleanup();
@@ -163,20 +185,19 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/gr
      ops.clear();
      scratch.reset();
      scratchByteSize = 0;
-@@ -478,7 +548,7 @@
+@@ -477,7 +549,7 @@
+     for (const auto& opTensorAllocPair : tensorAllocs)
      {
        auto& alloc = opTensorAllocPair.second;
-       const size_t byteOffset = tensorScratchPlanner.getAllocByteOffset(alloc->id);
--      alloc->tensor = scratch->newTensor(alloc->desc, tensorScratchByteOffset + byteOffset);
-+      alloc->tensor = scratch->newTensor(alloc->desc, tensorScratchByteOffset + (steps.empty() ? byteOffset : alloc->byteOffset));
+-      const size_t byteOffset = tensorScratchPlanner.getAllocByteOffset(alloc->id);
++      const size_t byteOffset = steps.empty() ? tensorScratchPlanner.getAllocByteOffset(alloc->id) : alloc->byteOffset;
+       alloc->tensor = scratch->newTensor(alloc->desc, tensorScratchByteOffset + byteOffset);
      }
  
-     for (auto& lazyInit : lazyInits)
-@@ -501,6 +571,27 @@
-   {
+@@ -502,6 +574,27 @@
      if (!finalized)
        throw std::logic_error("graph not finalized");
-+
+ 
 +    if (!steps.empty())
 +    {
 +      size_t done = 0, reported = 0;
@@ -197,9 +218,10 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/gr
 +      }
 +      return;
 +    }
- 
++
    #if defined(OIDN_MICROBENCH)
      double totalTime = 0;
+     std::cerr << std::endl;
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/graph.h oidn-p/core/graph.h
 --- oidn-251/core/graph.h	2026-08-13 18:50:58
 +++ oidn-p/core/graph.h	2026-12-03 20:25:55
@@ -245,10 +267,43 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/in
          tile.wDstBegin + tile.W > dst->getW())
        throw std::out_of_range("input processing source/destination out of bounds");
    }
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/kernel.h oidn-p/core/kernel.h
+--- oidn-251/core/kernel.h	2026-08-13 18:50:58
++++ oidn-p/core/kernel.h	2026-12-03 22:10:20
+@@ -43,8 +43,7 @@
+   public:
+     oidn_host_device_inline WorkDim(int dim0) : dim{dim0} {}
+     oidn_host_device_inline operator int() const { return dim[0]; }
+-    oidn_host_device_inline const oidn_private int& operator [](int i) const { return dim[i]; }
+-    oidn_host_device_inline oidn_private int& operator [](int i) { return dim[i]; }
++    oidn_host_device_inline int operator [](int i) const { return dim[i]; }
+ 
+   #if defined(OIDN_COMPILE_SYCL)
+     oidn_inline operator sycl::range<1>() const { return sycl::range<1>(dim[0]); }
+@@ -65,8 +64,7 @@
+   {
+   public:
+     oidn_host_device_inline WorkDim(int dim0, int dim1) : dim{dim0, dim1} {}
+-    oidn_host_device_inline const oidn_private int& operator [](int i) const { return dim[i]; }
+-    oidn_host_device_inline oidn_private int& operator [](int i) { return dim[i]; }
++    oidn_host_device_inline int operator [](int i) const { return dim[i]; }
+ 
+   #if defined(OIDN_COMPILE_SYCL)
+     oidn_inline operator sycl::range<2>() const { return sycl::range<2>(dim[0], dim[1]); }
+@@ -87,8 +85,7 @@
+   {
+   public:
+     oidn_host_device_inline WorkDim(int dim0, int dim1, int dim2) : dim{dim0, dim1, dim2} {}
+-    oidn_host_device_inline const oidn_private int& operator [](int i) const { return dim[i]; }
+-    oidn_host_device_inline oidn_private int& operator [](int i) { return dim[i]; }
++    oidn_host_device_inline int operator [](int i) const { return dim[i]; }
+ 
+   #if defined(OIDN_COMPILE_SYCL)
+     oidn_inline operator sycl::range<3>() const { return sycl::range<3>(dim[0], dim[1], dim[2]); }
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/op.h oidn-p/core/op.h
 --- oidn-251/core/op.h	2026-08-13 18:50:58
-+++ oidn-p/core/op.h	2026-12-03 20:25:55
-@@ -32,6 +32,14 @@
++++ oidn-p/core/op.h	2026-12-03 22:07:10
+@@ -32,6 +32,13 @@
      // Returns the estimated amount of work for progress monitoring
      virtual size_t getWorkAmount() const { return 1; }
  
@@ -256,7 +311,6 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/op
 +    virtual int getRowCount() const { return 0; }
 +    virtual int getSrcRowBegin(int src, int begin) const { return begin; }
 +    virtual int getSrcRowEnd(int src, int end) const { return end; }
-+    virtual int getDstRowEnd(int end) const { return end; }
 +    virtual int getDstRowScale() const { return 1; }
 +    virtual void setRows(int begin, int end) {}
 +
@@ -346,7 +400,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
  
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/gpu/gpu_input_process.h oidn-p/devices/gpu/gpu_input_process.h
 --- oidn-251/devices/gpu/gpu_input_process.h	2026-08-13 18:50:58
-+++ oidn-p/devices/gpu/gpu_input_process.h	2026-12-03 20:25:59
++++ oidn-p/devices/gpu/gpu_input_process.h	2026-12-03 22:10:20
 @@ -28,6 +28,7 @@
  
      // Tile
@@ -364,7 +418,44 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
        const int wDst = it.getGlobalID<1>();
  
        const int h = hDst - tile.hDstBegin;
-@@ -170,7 +171,7 @@
+@@ -100,19 +101,25 @@
+         values[1] = inputValue.y;
+         values[2] = inputValue.z;
+ 
+-        if (dstPaddedC >= 6 && albedo.ptr)
++        if constexpr (dstPaddedC >= 6)
+         {
+-          const vec3f albedoValue = getAlbedo(hSrc, wSrc);
+-          values[3] = albedoValue.x;
+-          values[4] = albedoValue.y;
+-          values[5] = albedoValue.z;
+-
+-          if (dstPaddedC >= 9 && normal.ptr)
++          if (albedo.ptr)
+           {
+-            const vec3f normalValue = getNormal(hSrc, wSrc);
+-            values[6] = normalValue.x;
+-            values[7] = normalValue.y;
+-            values[8] = normalValue.z;
++            const vec3f albedoValue = getAlbedo(hSrc, wSrc);
++            values[3] = albedoValue.x;
++            values[4] = albedoValue.y;
++            values[5] = albedoValue.z;
++
++            if constexpr (dstPaddedC >= 9)
++            {
++              if (normal.ptr)
++              {
++                const vec3f normalValue = getNormal(hSrc, wSrc);
++                values[6] = normalValue.x;
++                values[7] = normalValue.y;
++                values[8] = normalValue.z;
++              }
++            }
+           }
+         }
+       }
+@@ -170,7 +177,7 @@
        {
          #pragma unroll
          for (int c = 0; c < dstPaddedC; ++c)
@@ -373,7 +464,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
        }
      #endif
      }
-@@ -198,7 +199,7 @@
+@@ -198,7 +205,7 @@
      {
        const std::string kernelName = "inputProcess_" + toString(DataTypeOf<DstT>::value) +
                                       "_" + toString(dstLayout) + "_" + toString(dst->getC());
@@ -382,7 +473,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
      }
    #endif
  
-@@ -247,10 +248,11 @@
+@@ -247,10 +254,11 @@
        kernel.dst    = *dst;
        kernel.tile   = tile;
        kernel.transferFunc = *transferFunc;
@@ -395,7 +486,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
        const WorkDim<2> groupSize{1, subgroupSize};
  
      #if defined(OIDN_COMPILE_SYCL)
-@@ -267,6 +269,11 @@
+@@ -267,6 +275,11 @@
      #endif
      }
  
@@ -403,13 +494,13 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +    int getRowCount() const override { return dstDesc.getH(); }
 +    void setRows(int b, int e) override { row0 = b; row1 = e; }
 +  private:
-+    int row0 = 0, row1 = 0;
++    int row0 = 0, row1 = dstDesc.getH();
      EngineT* engine;
  
    #if defined(OIDN_COMPILE_METAL)
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/gpu/gpu_output_process.h oidn-p/devices/gpu/gpu_output_process.h
 --- oidn-251/devices/gpu/gpu_output_process.h	2026-08-13 18:50:58
-+++ oidn-p/devices/gpu/gpu_output_process.h	2026-12-03 20:25:59
++++ oidn-p/devices/gpu/gpu_output_process.h	2026-12-03 22:07:10
 @@ -26,6 +26,7 @@
  
      // Tile
@@ -436,7 +527,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
  
        // The CNN output may contain negative values or even NaNs, so it must be sanitized
        value = math::clamp(math::nan_to_zero(value), 0.f, FLT_MAX);
-@@ -95,31 +96,39 @@
+@@ -95,31 +96,38 @@
      {
        const std::string kernelName = "outputProcess_" + toString(DataTypeOf<SrcT>::value) +
                                       "_" + toString(srcLayout);
@@ -470,12 +561,11 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
      #endif
      }
  
-   private:
 +  public:
 +    int getRowCount() const override { return srcDesc.getH(); }
 +    void setRows(int b, int e) override { row0 = b; row1 = e; }
-+  private:
-+    int row0 = 0, row1 = 0;
+   private:
++    int row0 = 0, row1 = srcDesc.getH();
      EngineT* engine;
  
    #if defined(OIDN_COMPILE_METAL)
@@ -532,7 +622,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
                           toBuffer: buffer
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_common.h oidn-p/devices/metal/metal_common.h
 --- oidn-251/devices/metal/metal_common.h	2026-08-13 18:50:59
-+++ oidn-p/devices/metal/metal_common.h	2026-12-03 20:26:12
++++ oidn-p/devices/metal/metal_common.h	2026-12-03 22:02:47
 @@ -8,8 +8,6 @@
  
  #include <Foundation/Foundation.h>
@@ -542,11 +632,10 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
  
  OIDN_NAMESPACE_BEGIN
  
-@@ -18,14 +16,6 @@
-   struct ConvDesc;
+@@ -19,14 +17,6 @@
  
    MTLResourceOptions toMTLResourceOptions(Storage storage);
--
+ 
 -  MPSDataType toMPSDataType(DataType dataType);
 -  MPSShape* toMPSShape(const TensorDesc& td);
 -
@@ -554,9 +643,10 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 -  MPSGraphTensor* toMPSGraphPlaceholder(MPSGraph* graph, TensorDesc td);
 -  MPSGraphTensor* toMPSGraphPlaceholder(MPSGraph* graph, ImageDesc imd);
 -  MPSGraphTensorData* newMPSGraphTensorData(const Ref<Tensor>& tensor);
- 
+-
    id<MTLBuffer> getMTLBuffer(Ref<Buffer> buffer);
  
+ OIDN_NAMESPACE_END
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_common.mm oidn-p/devices/metal/metal_common.mm
 --- oidn-251/devices/metal/metal_common.mm	2026-08-13 18:50:59
 +++ oidn-p/devices/metal/metal_common.mm	2026-12-03 22:00:00
@@ -643,11 +733,10 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
      if (!buffer)
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_concat_conv.h oidn-p/devices/metal/metal_concat_conv.h
 --- oidn-251/devices/metal/metal_concat_conv.h	2026-08-13 18:50:59
-+++ oidn-p/devices/metal/metal_concat_conv.h	2026-12-03 20:25:59
-@@ -1,33 +1,22 @@
--// Copyright 2026 Intel Corporation
--// SPDX-License-Identifier: Apache-2.0
--
++++ oidn-p/devices/metal/metal_concat_conv.h	2026-12-03 22:07:10
+@@ -2,32 +2,24 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
  #pragma once
 -
 -#include "metal_engine.h"
@@ -682,18 +771,17 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 -    MPSGraphTensor* mpsSrc1 = nullptr;
 -    MPSGraphTensor* mpsDst  = nullptr;
 +    Ref<MetalPipeline> pipeline;
-+    id<MTLBuffer> w0 = nil, w1 = nil, b = nil;
-+    int row0 = 0, row1 = 0;
++    Ref<Buffer> w0, w1, b;
++    int row0 = 0, row1 = src1Desc.getH();
    };
 -
  OIDN_NAMESPACE_END
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_concat_conv.mm oidn-p/devices/metal/metal_concat_conv.mm
 --- oidn-251/devices/metal/metal_concat_conv.mm	2026-08-13 18:50:59
-+++ oidn-p/devices/metal/metal_concat_conv.mm	2026-12-03 20:25:59
-@@ -1,117 +1,20 @@
--// Copyright 2026 Intel Corporation
--// SPDX-License-Identifier: Apache-2.0
--
++++ oidn-p/devices/metal/metal_concat_conv.mm	2026-12-03 22:07:10
+@@ -2,116 +2,21 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
  #include "metal_concat_conv.h"
 -#include "metal_common.h"
 -
@@ -790,7 +878,6 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +    w0 = engine->getLayerWeights(weight0, true);
 +    w1 = engine->getLayerWeights(weight1, false);
 +    b = engine->getLayerBias(bias);
-+    row1 = src1Desc.getH();
    }
 -
    void MetalConcatConv2::submitKernels(const Ref<CancellationToken>& ct)
@@ -811,7 +898,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 -    [mpsSrc1Data release];
 -    [mpsDstData release];
 +    MetalLayerParams p{};
-+    p.srcA = uint64_t(src1->getPtr()); p.srcB = uint64_t(src0->getPtr()); p.wA = w1.gpuAddress; p.wB = w0.gpuAddress; p.bias = b.gpuAddress; p.dst = uint64_t(dst->getPtr());
++    p.srcA = uint64_t(src1->getPtr()); p.srcB = uint64_t(src0->getPtr()); p.wA = uint64_t(w1->getPtr()); p.wB = uint64_t(w0->getPtr()); p.bias = uint64_t(b->getPtr()); p.dst = uint64_t(dst->getPtr());
 +    p.W = src1Desc.getW(); p.H = src1Desc.getH(); p.row0 = row0; p.row1 = row1;
 +    p.c0 = src1Desc.getPaddedC(); p.c1 = src0Desc.getPaddedC(); p.co = dstDesc.getPaddedC(); p.R0 = src1->getH(); p.R1 = src0->getH(); p.Rd = dst->getH();
 +    p.lo = activation == Activation::ReLU ? 0.f : -INFINITY;
@@ -821,11 +908,10 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
  OIDN_NAMESPACE_END
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_conv.h oidn-p/devices/metal/metal_conv.h
 --- oidn-251/devices/metal/metal_conv.h	2026-08-13 18:50:59
-+++ oidn-p/devices/metal/metal_conv.h	2026-12-03 20:25:59
-@@ -1,32 +1,23 @@
--// Copyright 2023 Intel Corporation
--// SPDX-License-Identifier: Apache-2.0
--
++++ oidn-p/devices/metal/metal_conv.h	2026-12-03 22:07:10
+@@ -2,31 +2,24 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
  #pragma once
 -
 -#include "core/conv.h"
@@ -846,7 +932,6 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +    int getRowCount() const override { return srcDesc.getH(); }
 +    int getSrcRowEnd(int, int end) const override { return end + 1; }
 +    int getSrcRowBegin(int, int begin) const override { return begin - 1; }
-+    int getDstRowEnd(int end) const override { return fusion == Fusion::PoolDst ? end / 2 : end; }
 +    int getDstRowScale() const override { return fusion == Fusion::PoolDst ? 2 : 1; }
 +    void setRows(int b, int e) override { row0 = b; row1 = e; }
      void finalize() override;
@@ -861,19 +946,17 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 -    MPSGraphTensor* mpsSrc = nullptr;
 -    MPSGraphTensor* mpsDst = nullptr;
 +    Ref<MetalPipeline> pipeline;
-+    id<MTLBuffer> w = nil, b = nil;
-+    int row0 = 0, row1 = 0;
++    Ref<Buffer> w, b;
++    int row0 = 0, row1 = srcDesc.getH();
    };
 -
  OIDN_NAMESPACE_END
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_conv.mm oidn-p/devices/metal/metal_conv.mm
 --- oidn-251/devices/metal/metal_conv.mm	2026-08-13 18:50:59
-+++ oidn-p/devices/metal/metal_conv.mm	2026-12-03 20:25:59
-@@ -1,118 +1,19 @@
--// Copyright 2023 Intel Corporation
--// Copyright 2023 Apple Inc.
--// SPDX-License-Identifier: Apache-2.0
--
++++ oidn-p/devices/metal/metal_conv.mm	2026-12-03 22:07:10
+@@ -3,116 +3,20 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
  #include "metal_conv.h"
 -
  OIDN_NAMESPACE_BEGIN
@@ -971,7 +1054,6 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +    pipeline = engine->getPipeline(std::string(fusion == Fusion::PoolDst ? "pool_" : "conv_") + std::to_string(layerWidth(dstDesc.getPaddedC())));
 +    w = engine->getLayerWeights(weight, false);
 +    b = engine->getLayerBias(bias);
-+    row1 = srcDesc.getH();
    }
 -
    void MetalConv::submitKernels(const Ref<CancellationToken>& ct)
@@ -990,11 +1072,11 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 -    [mpsSrcData release];
 -    [mpsDstData release];
 +    MetalLayerParams p{};
-+    p.srcA = uint64_t(src->getPtr()); p.wA = w.gpuAddress; p.bias = b.gpuAddress; p.dst = uint64_t(dst->getPtr());
++    p.srcA = uint64_t(src->getPtr()); p.wA = uint64_t(w->getPtr()); p.bias = uint64_t(b->getPtr()); p.dst = uint64_t(dst->getPtr());
 +    p.W = srcDesc.getW(); p.H = srcDesc.getH(); p.row0 = row0; p.row1 = row1;
 +    p.c0 = srcDesc.getPaddedC(); p.co = dstDesc.getPaddedC(); p.R0 = src->getH(); p.Rd = dst->getH();
 +    p.lo = activation == Activation::ReLU ? 0.f : -INFINITY;
-+    engine->submitLayer(p, pipeline, {src->getBuffer(), dst->getBuffer()}, w, nil, b, dstDesc.getPaddedC() / 8 / layerWidth(dstDesc.getPaddedC()));
++    engine->submitLayer(p, pipeline, {src->getBuffer(), dst->getBuffer()}, w, nullptr, b, dstDesc.getPaddedC() / 8 / layerWidth(dstDesc.getPaddedC()));
    }
 -
 -OIDN_NAMESPACE_END
@@ -1029,7 +1111,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
        managedMemorySupported = false; // unsupported due to manual synchronization
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_engine.h oidn-p/devices/metal/metal_engine.h
 --- oidn-251/devices/metal/metal_engine.h	2026-08-13 18:50:59
-+++ oidn-p/devices/metal/metal_engine.h	2026-12-03 22:00:00
++++ oidn-p/devices/metal/metal_engine.h	2026-12-03 22:07:10
 @@ -6,6 +6,11 @@
  
  #include "core/engine.h"
@@ -1052,10 +1134,10 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +    void endEncoder();
 +    void addHostFunc(std::function<void()>&& f);
 +    Ref<MetalPipeline> getPipeline(const std::string& name);
-+    id<MTLBuffer> getLayerWeights(const Ref<Tensor>& t, bool upsampled);
-+    id<MTLBuffer> getLayerBias(const Ref<Tensor>& t);
++    Ref<Buffer> getLayerWeights(const Ref<Tensor>& t, bool upsampled);
++    Ref<Buffer> getLayerBias(const Ref<Tensor>& t);
 +    void submitLayer(const struct MetalLayerParams& p, const Ref<MetalPipeline>& pipeline, const std::vector<Ref<Buffer>>& buffers,
-+                     id<MTLBuffer> w0, id<MTLBuffer> w1, id<MTLBuffer> b, int groupsC);
++                     const Ref<Buffer>& w0, const Ref<Buffer>& w1, const Ref<Buffer>& b, int groupsC);
  
      // Heap
      Ref<Heap> newHeap(size_t byteSize, Storage storage) override;
@@ -1097,7 +1179,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
      }
  
      // Enqueues a host function
-@@ -132,9 +139,20 @@
+@@ -132,9 +139,19 @@
      void wait() override;
  
    private:
@@ -1109,19 +1191,18 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +    id<MTLCommandBuffer> commandBuffer = nil;
 +    id<MTLComputeCommandEncoder> encoder = nil;
 +    std::unordered_map<std::string, Ref<MetalPipeline>> pipelines;
-+    std::unordered_map<Tensor*, std::pair<Ref<Tensor>, id<MTLBuffer>>> layerTensors[3];
++    std::unordered_map<Tensor*, std::pair<Ref<Tensor>, Ref<Buffer>>> layerTensors[3];
 +    std::vector<std::function<void()>> hostFuncs;
 +    std::mutex completionMutex;
 +    std::condition_variable completion;
 +    size_t issued = 0;
 +    size_t completed = 0;
-+    std::string errorText;
      id<MTLLibrary> library;
    };
  
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_engine.mm oidn-p/devices/metal/metal_engine.mm
 --- oidn-251/devices/metal/metal_engine.mm	2026-08-13 18:50:59
-+++ oidn-p/devices/metal/metal_engine.mm	2026-12-03 22:00:00
++++ oidn-p/devices/metal/metal_engine.mm	2026-12-03 22:07:10
 @@ -5,6 +5,7 @@
  #include "metal_engine.h"
  #include "metal_heap.h"
@@ -1130,13 +1211,12 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
  #include "metal_conv.h"
  #include "metal_concat_conv.h"
  #include "devices/metal/metal_kernels.h" // generated
-@@ -42,24 +43,82 @@
+@@ -42,24 +43,81 @@
  
    MetalEngine::~MetalEngine()
    {
 +    endEncoder();
 +    awaitCompleted(issued);
-+    for (auto& m : layerTensors) for (auto& [k, v] : m) [v.second release];
      [library release];
 -    if (commandBuffer)
 -      [commandBuffer release];
@@ -1189,14 +1269,14 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +    return p;
 +  }
 +
-+  id<MTLBuffer> MetalEngine::getLayerWeights(const Ref<Tensor>& t, bool upsampled)
++  Ref<Buffer> MetalEngine::getLayerWeights(const Ref<Tensor>& t, bool upsampled)
 +  {
 +    auto& e = layerTensors[upsampled][t.get()];
 +    if (!e.second) e = {t, newLayerWeights(this, *t, upsampled)};
 +    return e.second;
 +  }
 +
-+  id<MTLBuffer> MetalEngine::getLayerBias(const Ref<Tensor>& t)
++  Ref<Buffer> MetalEngine::getLayerBias(const Ref<Tensor>& t)
 +  {
 +    auto& e = layerTensors[2][t.get()];
 +    if (!e.second) e = {t, newLayerBias(this, *t)};
@@ -1204,23 +1284,34 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +  }
 +
 +  void MetalEngine::submitLayer(const MetalLayerParams& p, const Ref<MetalPipeline>& pipeline, const std::vector<Ref<Buffer>>& buffers,
-+                                id<MTLBuffer> w0, id<MTLBuffer> w1, id<MTLBuffer> b, int groupsC)
++                                const Ref<Buffer>& w0, const Ref<Buffer>& w1, const Ref<Buffer>& b, int groupsC)
 +  {
 +    auto e = getEncoder();
 +    [e setComputePipelineState: pipeline->getMTLPipelineState()];
 +    [e setBytes: &p length: sizeof(p) atIndex: 0];
 +    for (auto& buffer : buffers)
 +      [e useResource: getMTLBuffer(buffer) usage: MTLResourceUsageRead | MTLResourceUsageWrite];
-+    if (w0) [e useResource: w0 usage: MTLResourceUsageRead];
-+    if (w1) [e useResource: w1 usage: MTLResourceUsageRead];
-+    [e useResource: b usage: MTLResourceUsageRead];
++    if (w0) [e useResource: getMTLBuffer(w0) usage: MTLResourceUsageRead];
++    if (w1) [e useResource: getMTLBuffer(w1) usage: MTLResourceUsageRead];
++    [e useResource: getMTLBuffer(b) usage: MTLResourceUsageRead];
 +    [e dispatchThreadgroups: MTLSizeMake((p.W + 15) / 16, ((p.row1 - p.row0 + 1) / 2 + 1) / 2, groupsC) threadsPerThreadgroup: MTLSizeMake(64, 1, 1)];
 +  }
 +
    Ref<Heap> MetalEngine::newHeap(size_t byteSize, Storage storage)
    {
      return makeRef<MetalHeap>(this, byteSize, storage);
-@@ -107,15 +166,12 @@
+@@ -97,25 +155,17 @@
+   Ref<Tensor> MetalEngine::newTensor(const Ref<Buffer>& buffer, const TensorDesc& desc,
+                                      size_t byteOffset)
+   {
+-    // MPS requires the tensor to be in its own buffer so we suballocate a new buffer from the
+-    // provided one, if possible
+-    if (buffer->getArena())
+-      return makeRef<DeviceTensor>(buffer->newBuffer(desc.getByteSize(), byteOffset), desc);
+-    else
+-      return makeRef<DeviceTensor>(buffer, desc, byteOffset);
++    return makeRef<DeviceTensor>(buffer, desc, byteOffset);
+   }
  
    bool MetalEngine::isConvSupported(Fusion fusion) const
    {
@@ -1238,7 +1329,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
    }
  
    Ref<Conv> MetalEngine::newConv(const ConvDesc& desc)
-@@ -145,7 +201,7 @@
+@@ -145,7 +195,7 @@
  
    Ref<InputProcess> MetalEngine::newInputProcess(const InputProcessDesc& desc)
    {
@@ -1247,7 +1338,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
    }
  
    Ref<OutputProcess> MetalEngine::newOutputProcess(const OutputProcessDesc& desc)
-@@ -160,16 +216,10 @@
+@@ -160,16 +210,10 @@
  
    void MetalEngine::submitHostFunc(std::function<void()>&& f, const Ref<CancellationToken>& ct)
    {
@@ -1267,7 +1358,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
    }
  
    Ref<MetalPipeline> MetalEngine::newPipeline(const std::string& kernelName)
-@@ -193,19 +243,42 @@
+@@ -193,19 +237,38 @@
  
    void MetalEngine::flush()
    {
@@ -1282,12 +1373,11 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +      std::unique_ptr<std::vector<std::function<void()>>> owned(funcs);
 +      for (auto& f : *owned)
 +        f();
-+      {
-+        std::lock_guard<std::mutex> lock(completionMutex);
-+        if (b.status == MTLCommandBufferStatusError && errorText.empty())
-+          errorText = b.error.localizedDescription.UTF8String;
-+        ++completed;
-+      }
++      if (b.status == MTLCommandBufferStatusError)
++        device->setAsyncError(b.error.code == MTLCommandBufferErrorOutOfMemory ? Error::OutOfMemory : Error::Unknown,
++                              b.error.localizedDescription.UTF8String);
++      std::lock_guard<std::mutex> lock(completionMutex);
++      ++completed;
 +      completion.notify_all();
 +    }];
 +    ++issued;
@@ -1307,9 +1397,6 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 -    }
 +    flush();
 +    awaitCompleted(issued);
-+    std::lock_guard<std::mutex> lock(completionMutex);
-+    if (!errorText.empty())
-+      throw Exception(Error::Unknown, std::exchange(errorText, {}));
    }
  
 +  void MetalEngine::awaitCompleted(size_t count)
@@ -1337,7 +1424,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
  
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_layer.h oidn-p/devices/metal/metal_layer.h
 --- oidn-251/devices/metal/metal_layer.h	1969-12-31 18:00:00
-+++ oidn-p/devices/metal/metal_layer.h	2026-12-03 20:25:59
++++ oidn-p/devices/metal/metal_layer.h	2026-12-03 22:07:10
 @@ -0,0 +1,17 @@
 +#pragma once
 +#include "metal_engine.h"
@@ -1352,37 +1439,32 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +    float lo;
 +  };
 +  // Winograd F(2x2,3x3) transform, or the nine point form of a convolution after nearest upsampling
-+  id<MTLBuffer> newLayerWeights(MetalEngine* engine, const Tensor& oihw, bool upsampled);
-+  id<MTLBuffer> newLayerBias(MetalEngine* engine, const Tensor& bias);
++  Ref<Buffer> newLayerWeights(MetalEngine* engine, const Tensor& oihw, bool upsampled);
++  Ref<Buffer> newLayerBias(MetalEngine* engine, const Tensor& bias);
 +  int layerWidth(int paddedO);
 +OIDN_NAMESPACE_END
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_layer.mm oidn-p/devices/metal/metal_layer.mm
 --- oidn-251/devices/metal/metal_layer.mm	1969-12-31 18:00:00
-+++ oidn-p/devices/metal/metal_layer.mm	2026-12-03 20:25:59
-@@ -0,0 +1,51 @@
++++ oidn-p/devices/metal/metal_layer.mm	2026-12-03 22:07:10
+@@ -0,0 +1,48 @@
 +#include "metal_layer.h"
 +#include "core/tensor_accessor.h"
-+#ifndef RND
-+#define RND(x,i,j) (x)
-+#endif
-+#ifndef WT
-+#define WT _Float16
-+#endif
++#include <cstring>
 +OIDN_NAMESPACE_BEGIN
 +  int layerWidth(int paddedO)
 +  {
 +    const int n = paddedO / 8;
 +    return n % 4 == 0 ? 4 : n % 2 == 0 ? 2 : 1;
 +  }
-+  id<MTLBuffer> newLayerWeights(MetalEngine* engine, const Tensor& t, bool upsampled)
++  Ref<Buffer> newLayerWeights(MetalEngine* engine, const Tensor& t, bool upsampled)
 +  {
 +    static const float G[4][3] = {{1,0,0},{.5f,.5f,.5f},{.5f,-.5f,.5f},{0,0,1}};
 +    static const float U[3][3] = {{1,1,1},{1,0,0},{0,0,1}};
 +    const int F = upsampled ? 3 : 4;
 +    const float (*g)[3] = upsampled ? U : G;
 +    const int O = t.getPaddedO(), I = t.getPaddedI(), Q = layerWidth(O), qn = O / 8, cn = I / 8;
-+    id<MTLBuffer> buffer = [engine->getMTLDevice() newBufferWithLength: size_t(qn)*cn*(F*F*64*2 + 64*4) options: MTLResourceStorageModeShared];
-+    auto out = static_cast<WT*>(buffer.contents);
++    Ref<Buffer> buffer = engine->newBuffer(size_t(qn)*cn*(F*F*64*2 + 64*4), Storage::Host);
++    auto out = static_cast<_Float16*>(buffer->getHostPtr());
 +    auto dc = reinterpret_cast<float*>(out + size_t(qn)*cn*F*F*64);
 +    const int d = upsampled ? 0 : 1;
 +    auto in = static_cast<const _Float16*>(t.getPtr());
@@ -1406,70 +1488,56 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +          }
 +    return buffer;
 +  }
-+  id<MTLBuffer> newLayerBias(MetalEngine* engine, const Tensor& bias)
++  Ref<Buffer> newLayerBias(MetalEngine* engine, const Tensor& bias)
 +  {
-+    return [engine->getMTLDevice() newBufferWithBytes: bias.getPtr() length: size_t(bias.getPaddedX())*2 options: MTLResourceStorageModeShared];
++    Ref<Buffer> buffer = engine->newBuffer(size_t(bias.getPaddedX())*2, Storage::Host);
++    std::memcpy(buffer->getHostPtr(), bias.getPtr(), buffer->getByteSize());
++    return buffer;
 +  }
 +OIDN_NAMESPACE_END
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_unet.metal oidn-p/devices/metal/metal_unet.metal
 --- oidn-251/devices/metal/metal_unet.metal	1969-12-31 18:00:00
-+++ oidn-p/devices/metal/metal_unet.metal	2026-12-03 20:25:59
-@@ -0,0 +1,86 @@
++++ oidn-p/devices/metal/metal_unet.metal	2026-12-03 22:07:10
+@@ -0,0 +1,70 @@
 +#include <metal_stdlib>
 +using namespace metal;
 +#define UNROLL _Pragma("clang loop unroll(full)")
-+#ifndef ACC
-+#define ACC float
-+#endif
 +#define SY 2
-+#ifndef TV
-+#define TV float
-+#endif
-+#ifndef MV
-+#define MV float
-+#endif
-+#ifndef WT
-+#define WT half
-+#endif
-+typedef vec<TV,2> tv2;
-+typedef vec<ACC,2> acc2;
 +struct Params { device const half* srcA; device const half* srcB; device const half* wA; device const half* wB; device const half* bias; device half* dst; int W,H,row0,row1; int c0,c1,co; int R0,R1,Rd; float lo; };
 +template<typename T> static inline simdgroup_matrix<T,8,8> M8(vec<T,2> v){ simdgroup_matrix<T,8,8> m; reinterpret_cast<thread vec<T,2>&>(m.thread_elements())=v; return m; }
 +template<typename T> static inline vec<T,2> F2(simdgroup_matrix<T,8,8> m){ return reinterpret_cast<thread vec<T,2>&>(m.thread_elements()); }
-+static inline acc2 mma(tv2 a, vec<WT,2> b, acc2 c){ simdgroup_matrix<ACC,8,8> d; simdgroup_multiply_accumulate(d,M8<MV>(vec<MV,2>(a)),M8<WT>(b),M8<ACC>(c)); return F2<ACC>(d); }
-+static inline acc2 mmaf(tv2 a, float2 b, acc2 c){ simdgroup_matrix<ACC,8,8> d; simdgroup_multiply_accumulate(d,M8<float>(float2(a)),M8<float>(b),M8<ACC>(c)); return F2<ACC>(d); }
-+static inline vec<WT,2> ldw(device const half* w, int i){ return vec<WT,2>(*(device const packed_vec<WT,2>*)((device const WT*)w+i)); }
++template<typename T> static inline float2 mma(float2 a, vec<T,2> b, float2 c){ simdgroup_matrix<float,8,8> d; simdgroup_multiply_accumulate(d,M8<float>(a),M8<T>(b),M8<float>(c)); return F2<float>(d); }
 +static inline half2 ld(device const half* p){ return half2(*(device const packed_half2*)p); }
 +// F(2x2,3x3) over src (conv-res W,H), accumulates into y[Q][2][2]
-+template<int Q,bool E> static inline void winograd(thread acc2 (&y)[Q][2][2], device const half* s0, thread const int (&ro)[4], int C, int cbN, device const half* w0, device const float* wd, bool4 okx, bool4 oky){
++template<int Q,bool E> static inline void winograd(thread float2 (&y)[Q][2][2], device const half* s0, thread const int (&ro)[4], int C, int cbN, device const half* w0, device const float* wd, bool4 okx, bool4 oky){
 +  UNROLL for(short i=0;i<4;i++){
 +    const short ra=i==0?0:1, rb=i==3?3:2;
-+    acc2 m[Q][4]; UNROLL for(short q=0;q<Q;q++) UNROLL for(short f=0;f<4;f++) m[q][f]=0;
++    float2 m[Q][4]; UNROLL for(short q=0;q<Q;q++) UNROLL for(short f=0;f<4;f++) m[q][f]=0;
 +    for(int cb=0;cb<cbN;cb++){
-+      tv2 a[4],b[4],t[4];
-+      UNROLL for(short s=0;s<4;s++) a[s]=(!E||(okx[s]&&oky[ra])) ? (tv2)ld(s0+cb*8+ro[ra]+s*C) : tv2(0);
-+      UNROLL for(short s=0;s<4;s++) b[s]=(!E||(okx[s]&&oky[rb])) ? (tv2)ld(s0+cb*8+ro[rb]+s*C) : tv2(0);
++      float2 a[4],b[4],t[4];
++      UNROLL for(short s=0;s<4;s++) a[s]=(!E||(okx[s]&&oky[ra])) ? (float2)ld(s0+cb*8+ro[ra]+s*C) : float2(0);
++      UNROLL for(short s=0;s<4;s++) b[s]=(!E||(okx[s]&&oky[rb])) ? (float2)ld(s0+cb*8+ro[rb]+s*C) : float2(0);
 +      UNROLL for(short s=0;s<4;s++) t[s]= i==1 ? a[s]+b[s] : i==2 ? b[s]-a[s] : a[s]-b[s];
-+      tv2 v[4]={t[0]-t[2],t[1]+t[2],t[2]-t[1],t[1]-t[3]};
-+      UNROLL for(short q=0;q<Q;q++) UNROLL for(short f=0;f<4;f++) m[q][f]=(i==1&&f==1)?mmaf(v[f],float2(*(device const packed_float2*)(wd+(cb*Q+q)*64)),m[q][f]):mma(v[f],ldw(w0,(((i*cbN+cb)*Q+q)*4+f)*64),m[q][f]);
++      float2 v[4]={t[0]-t[2],t[1]+t[2],t[2]-t[1],t[1]-t[3]};
++      UNROLL for(short q=0;q<Q;q++) UNROLL for(short f=0;f<4;f++) m[q][f]=(i==1&&f==1)?mma(v[f],float2(*(device const packed_float2*)(wd+(cb*Q+q)*64)),m[q][f]):mma(v[f],ld(w0+(((i*cbN+cb)*Q+q)*4+f)*64),m[q][f]);
 +    }
-+    UNROLL for(short q=0;q<Q;q++){ acc2 c0=m[q][0]+m[q][1]+m[q][2], c1=m[q][1]-m[q][2]-m[q][3];
++    UNROLL for(short q=0;q<Q;q++){ float2 c0=m[q][0]+m[q][1]+m[q][2], c1=m[q][1]-m[q][2]-m[q][3];
 +      if(i<3){ y[q][0][0]+=c0; y[q][0][1]+=c1; } if(i==1){ y[q][1][0]+=c0; y[q][1][1]+=c1; } if(i>=2){ y[q][1][0]-=c0; y[q][1][1]-=c1; } }
 +  }
 +}
 +// nearest-upsampled 3x3: 9 products per 2x2 outputs
-+template<int Q,bool E> static inline void upsampled(thread acc2 (&y)[Q][2][2], device const half* s0, thread const int (&ro)[3], int C, int cbN, device const half* w0, device const float* wd, bool3 okx, bool3 oky){
++template<int Q,bool E> static inline void upsampled(thread float2 (&y)[Q][2][2], device const half* s0, thread const int (&ro)[3], int C, int cbN, device const half* w0, device const float* wd, bool3 okx, bool3 oky){
 +  UNROLL for(short i=0;i<3;i++){
-+    acc2 m[Q][3]; UNROLL for(short q=0;q<Q;q++) UNROLL for(short f=0;f<3;f++) m[q][f]=0;
++    float2 m[Q][3]; UNROLL for(short q=0;q<Q;q++) UNROLL for(short f=0;f<3;f++) m[q][f]=0;
 +    const short rb= i==1?0:2;
 +    for(int cb=0;cb<cbN;cb++){
-+      tv2 t[3];
-+      UNROLL for(short s=0;s<3;s++) t[s]=(!E||(okx[s]&&oky[1])) ? (tv2)ld(s0+cb*8+ro[1]+s*C) : tv2(0);
-+      if(i>0) UNROLL for(short s=0;s<3;s++) t[s]=((!E||(okx[s]&&oky[rb])) ? (tv2)ld(s0+cb*8+ro[rb]+s*C) : tv2(0))-t[s];
-+      tv2 v[3]={t[1],t[0]-t[1],t[2]-t[1]};
-+      UNROLL for(short q=0;q<Q;q++) UNROLL for(short f=0;f<3;f++) m[q][f]=(i==0&&f==0)?mmaf(v[f],float2(*(device const packed_float2*)(wd+(cb*Q+q)*64)),m[q][f]):mma(v[f],ldw(w0,(((i*cbN+cb)*Q+q)*3+f)*64),m[q][f]);
++      float2 t[3];
++      UNROLL for(short s=0;s<3;s++) t[s]=(!E||(okx[s]&&oky[1])) ? (float2)ld(s0+cb*8+ro[1]+s*C) : float2(0);
++      if(i>0) UNROLL for(short s=0;s<3;s++) t[s]=((!E||(okx[s]&&oky[rb])) ? (float2)ld(s0+cb*8+ro[rb]+s*C) : float2(0))-t[s];
++      float2 v[3]={t[1],t[0]-t[1],t[2]-t[1]};
++      UNROLL for(short q=0;q<Q;q++) UNROLL for(short f=0;f<3;f++) m[q][f]=(i==0&&f==0)?mma(v[f],float2(*(device const packed_float2*)(wd+(cb*Q+q)*64)),m[q][f]):mma(v[f],ld(w0+(((i*cbN+cb)*Q+q)*3+f)*64),m[q][f]);
 +    }
-+    UNROLL for(short q=0;q<Q;q++){ acc2 c0=m[q][0]+m[q][1], c1=m[q][0]+m[q][2];
++    UNROLL for(short q=0;q<Q;q++){ float2 c0=m[q][0]+m[q][1], c1=m[q][0]+m[q][2];
 +      if(i!=2){ y[q][0][0]+=c0; y[q][0][1]+=c1; } if(i!=1){ y[q][1][0]+=c0; y[q][1][1]+=c1; } }
 +  }
 +}
@@ -1481,7 +1549,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +  const int g0=int(tg.x)*8, tx=g0+fm, ty=int(tg.y)*SY+int(sg)+p.row0/2;
 +  const int x0=tx*2,y0=ty*2; const int z=int(tg.z), q0=z*Q;
 +  if(y0>=p.row1) return;
-+  acc2 y[Q][2][2]; UNROLL for(short q=0;q<Q;q++) { y[q][0][0]=0;y[q][0][1]=0;y[q][1][0]=0;y[q][1][1]=0; }
++  float2 y[Q][2][2]; UNROLL for(short q=0;q<Q;q++) { y[q][0][0]=0;y[q][0][1]=0;y[q][1][0]=0;y[q][1][1]=0; }
 +  const bool interior = g0>0 && (g0+8)*2+1<p.W && y0>0 && y0+2<p.H;
 +  if(UP){
 +    const int cbN=p.c1/8; const int sw=p.W/2; int ro[3]; UNROLL for(short r=0;r<3;r++) ro[r]=((ty-1+r+p.R1)%p.R1)*sw*p.c1;
@@ -1493,16 +1561,16 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +    device const half* s0=p.srcA+(x0-1)*p.c0+fn; device const half* w0=p.wA+z*cbN*Q*16*64+fm*8+fn; device const float* wd=(device const float*)(p.wA+p.co/8*cbN*16*64)+z*cbN*Q*64+fm*8+fn;
 +    if(interior) winograd<Q,false>(y,s0,ro,p.c0,cbN,w0,wd,true,true);
 +    else winograd<Q,true>(y,s0,ro,p.c0,cbN,w0,wd,bool4(x0-1>=0,x0<p.W,x0+1<p.W,x0+2<p.W),bool4(y0-1>=0,y0<p.H,y0+1<p.H,y0+2<p.H)); }
-+  UNROLL for(short q=0;q<Q;q++){ const int oc=(q0+q)*8+fn; const acc2 b=acc2(ld(p.bias+oc));
-+    if(POOL){ half2 v=half2(max(max(max(y[q][0][0],y[q][0][1]),max(y[q][1][0],y[q][1][1]))+b,acc2(p.lo))); if(x0<p.W && y0<p.H) *(device packed_half2*)(p.dst+((ty%p.Rd)*(p.W/2)+tx)*p.co+oc)=v; }
-+    else UNROLL for(short i=0;i<2;i++) UNROLL for(short j=0;j<2;j++) if(y0+i<p.H && x0+j<p.W) *(device packed_half2*)(p.dst+(((y0+i)%p.Rd)*p.W+(x0+j))*p.co+oc)=half2(max(y[q][i][j]+b,acc2(p.lo))); }
++  UNROLL for(short q=0;q<Q;q++){ const int oc=(q0+q)*8+fn; const float2 b=float2(ld(p.bias+oc));
++    if(POOL){ half2 v=half2(max(max(max(y[q][0][0],y[q][0][1]),max(y[q][1][0],y[q][1][1]))+b,float2(p.lo))); if(x0<p.W && y0<p.H) *(device packed_half2*)(p.dst+((ty%p.Rd)*(p.W/2)+tx)*p.co+oc)=v; }
++    else UNROLL for(short i=0;i<2;i++) UNROLL for(short j=0;j<2;j++) if(y0+i<p.H && x0+j<p.W) *(device packed_half2*)(p.dst+(((y0+i)%p.Rd)*p.W+(x0+j))*p.co+oc)=half2(max(y[q][i][j]+b,float2(p.lo))); }
 +}
 +#define INST(N,Q,U,P) template [[host_name(N)]] kernel void layer<Q,U,P>(constant Params&, uint3, uint, uint);
 +INST("conv_1",1,false,false) INST("conv_2",2,false,false) INST("conv_4",4,false,false)
 +INST("pool_1",1,false,true) INST("pool_2",2,false,true) INST("pool_4",4,false,true)
 +INST("up_1",1,true,false) INST("up_2",2,true,false) INST("up_4",4,true,false)
 --- oidn-251/devices/metal/CMakeLists.txt	2026-08-13 18:50:58
-+++ oidn-p/devices/metal/CMakeLists.txt	2026-12-03 20:26:12
++++ oidn-p/devices/metal/CMakeLists.txt	2026-12-03 22:07:10
 @@ -17,6 +17,8 @@
    metal_conv.h
    metal_concat_conv.mm
@@ -1522,7 +1590,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
      ${PROJECT_BINARY_DIR} # for the generated config.h
    COMPILE_OPTIONS
 -    -std=metal3.0 -fno-fast-math -m${OIDN_APPLE_SDK}-version-min=${OIDN_APPLE_SDK_VERSION_MIN}
-+    -std=metal3.2 -fno-fast-math -m${OIDN_APPLE_SDK}-version-min=${OIDN_APPLE_SDK_VERSION_MIN}
++    -fno-fast-math -m${OIDN_APPLE_SDK}-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}
  )
  
  set_target_properties(OpenImageDenoise_device_metal PROPERTIES
