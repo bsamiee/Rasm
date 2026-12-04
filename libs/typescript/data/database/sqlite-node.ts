@@ -11,7 +11,7 @@ const sqliteNodeEngine = (config: Omit<SqliteClient.SqliteClientConfig, keyof Di
     Layer.mergeAll(Layer.succeed(Engine, { ...Sqlite, names, plan: Sqlite.plan([]) }), Layer.succeed(Rows, Sqlite), SqliteClient.layer({ ...config, ...names })).pipe(
         Layer.provide(
             FileSystem.FileSystem.use((files) => files.makeDirectory(dirname(config.filename), { recursive: true })).pipe(
-                Effect.mapError((cause) => SqlError.SqlError.make({ reason: SqlError.ConnectionError.make({ cause, message: 'Failed to open database', operation: 'connect' }) })),
+                Effect.mapError((cause) => SqlError.SqlError.make({ reason: SqlError.ConnectionError.make({ cause, message: `Cannot create folder of ${config.filename}`, operation: 'connect' }) })),
                 Effect.when(Effect.succeed(config.filename !== ':memory:' && config.readonly !== true)),
                 Layer.effectDiscard,
             ),

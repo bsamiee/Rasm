@@ -186,7 +186,7 @@ const queries = <F extends Fields>(schema: Schema.Struct<F>, relation: Pick<Rela
                     Effect.result(newest(row)),
                     Result.match({
                         onFailure: (issue) =>
-                            Effect.as(Effect.annotateLogs(Effect.logInfo('Stored row dropped, its document decodes in no declared form', issue), { table: relation.name, ...Record.filter(row, (_, field) => Option.exists(Record.get(relation.columns, field), ({ name }) => relation.key.includes(name))) }), Option.none()),
+                            Effect.as(Effect.annotateLogs(Effect.logInfo('row left out of result, document decodes in no declared form', issue), { table: relation.name, ...Record.filter(row, (_, field) => Option.exists(Record.get(relation.columns, field), ({ name }) => relation.key.includes(name))) }), Option.none()),
                         onSuccess: (stored) => Effect.map(decode({ ...row, ...Record.fromEntries(stored) }), (held) => Option.some({ row: held, earlier: true })),
                     }),
                 ),

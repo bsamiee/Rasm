@@ -8,7 +8,7 @@ const refusals = {
     reserved: 'names a SQLite rowid alias',
     projected: 'PostgreSQL refuses virtual column in key or reference',
     tenant: 'tenant scope needs PostgreSQL row security',
-    search: 'FTS5 search needs one Schema.Int key column as rowid',
+    search: 'FTS5 search needs one integer key column as rowid',
     casefold: 'SQLite NOCASE folds ASCII alone, declare isAscii',
     opclass: 'index method has no operator class for column kind',
     generated: 'rebuild drops undeclared generated column',
@@ -17,9 +17,9 @@ const refusals = {
     mergeTree: 'MergeTree options need ClickHouse',
     reference: 'ClickHouse has no foreign key',
     unique: 'ClickHouse has no unique, partial, or gist index',
-    fulltext: 'ClickHouse has no declared text search',
+    fulltext: 'text search needs SQLite or PostgreSQL',
     collection: 'ClickHouse collection column takes no Nullable, default, or JSON path projection',
-    mergeTreeColumn: 'ClickHouse expires needs an instant column, version an integer or instant column, and a codec a stored column',
+    mergeTreeColumn: 'mergeTree expires takes an instant column, version an integer or instant, codecs a stored one',
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
