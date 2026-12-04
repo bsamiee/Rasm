@@ -198,6 +198,16 @@ struct Control: Encodable, Equatable, Sendable {
         let text: String
         let attributes: [String: AttributeValue]
         let frame: CGRect?
+
+        func referring(to refs: [Int: Int], in held: [Int: Element]) -> Self {
+            let attachment: Element? = attributes[NSAttributedString.Key.accessibilityAttachment.rawValue]?.element.flatMap { (id: Int) -> Element? in held[id] }
+            return Run(
+                range: range,
+                text: text,
+                attributes: attributes.compactMapValues { (value: AttributeValue) -> AttributeValue? in value.referring(to: refs) },
+                frame: frame ?? attachment?.frame,
+            )
+        }
     }
 
     struct Scroll: Encodable, Equatable, Sendable {
@@ -227,8 +237,8 @@ struct Control: Encodable, Equatable, Sendable {
     let range: Range?
     let mark: String?
     let shortcut: Shortcut?
-    let keyEquivalent: String?
     let opens: Int?
+    let opensPopup: Bool
     let separated: Bool?
     let alternate: Int?
     let placeholder: String?
@@ -252,7 +262,7 @@ struct Control: Encodable, Equatable, Sendable {
     let current: Current?
 
     private enum CodingKeys: CodingKey {
-        case ref, locator, kind, group, label, labels, section, value, settable, enabled, focused, selected, help, frame, positional, range, mark, shortcut, keyEquivalent, opens, separated,
+        case ref, locator, kind, group, label, labels, section, value, settable, enabled, focused, selected, help, frame, positional, range, mark, shortcut, opens, separated,
             alternate, placeholder, level, index, expanded, actions, alternateUIVisible, disclosedBy, total, sort, column, scroll, selectedTextRanges, numberOfCharacters,
             insertionPointLineNumber, runs, invalid, required, current
     }
@@ -332,13 +342,14 @@ struct Container: Encodable, Equatable, Sendable {
     let close: Int?
     let windowButtons: [Int]?
     let text: [String]
+    let runs: [Control.Run]?
     let truncated: Bool
     let opaque: Bool
     var controls: [Control]
 
     private enum CodingKeys: CodingKey {
         case ref, locator, kind, title, help, document, edited, fullScreen, loaded, loadingProgress, window, frame, layer, closed, modal, prompting, focused, `default`, cancel, close, windowButtons,
-            text, truncated, opaque
+            text, runs, truncated, opaque
     }
 }
 
@@ -466,11 +477,13 @@ extension Element {
     }
 
     var children: [Int] {
-        switch role {
-            case .some(.table), .some(.outline): values[.visibleRows].map { rows in rows.elements + columns } ?? values[.children]?.elements ?? []
-            case .some(.list): (values[.visibleChildren] ?? values[.children])?.elements ?? []
+        let stated: [Int] = values[.children]?.elements ?? []
+        let ordered: [Int] = Array(OrderedSet(values[.childrenInNavigationOrderAttribute]?.elements ?? []).intersection(stated).union(stated))
+        return switch role {
+            case .some(.table), .some(.outline): values[.visibleRows].map { rows in rows.elements + columns } ?? ordered
+            case .some(.list): values[.visibleChildren]?.elements ?? ordered
             case .some(.column): []
-            case .some, .none: values[.children]?.elements ?? []
+            case .some, .none: ordered
         }
     }
 
@@ -587,41 +600,28 @@ extension InterfaceTree {
         let geometry = { (frame: CGRect) -> [NSAccessibility.Attribute: AttributeValue] in [.position: .point(value: frame.origin), .size: .size(value: frame.size)] }
         return snapshot.undescribed.map { row in
             let id: Int = ~(Int(row.number) << 32)
-            let recognized: [RecognizedText] = (snapshot.recognized[row.number] ?? []).sorted { first, second in (first.frame.minY, first.frame.minX) < (second.frame.minY, second.frame.minX) }
-            let column: CGFloat? = recognized.map { line in
-                (shared: recognized.count { other in abs(other.frame.minX - line.frame.minX) < line.frame.height }, edge: line.frame.minX)
-            }.max { first, second in (first.shared, second.edge) < (second.shared, first.edge) }?.edge
             let menu: Bool = popUps.contains(row.number)
-            let lines: [(line: RecognizedText, heading: Bool, section: String?)] = (menu ? recognized : []).reduce(
-                into: (section: String?.none, members: [(line: RecognizedText, heading: Bool, section: String?)]())
-            ) { walk, line in
-                let heading: Bool = line.isTitle || column.map { edge in line.frame.minX < edge - line.frame.height } == true
-                if heading { walk.section = line.text }
-                walk.members.append((line: line, heading: heading, section: heading ? nil : walk.section))
-            }.members
+            let items: [RecognizedText] = (menu ? snapshot.recognized[row.number] ?? [] : [])
+                .filter { (line: RecognizedText) -> Bool in !line.trailing }
+                .sorted { (first: RecognizedText, second: RecognizedText) -> Bool in (first.frame.minY, first.frame.minX) < (second.frame.minY, second.frame.minX) }
             let shown: [Element] =
                 menu
-                ? lines.enumerated().map { offset, entry in
-                    let stated: [NSAccessibility.Attribute: AttributeValue] =
-                        entry.heading
-                        ? [.role: .text(value: NSAccessibility.Role.staticText.rawValue), .value: .text(value: entry.line.text)]
-                        : [.role: .text(value: NSAccessibility.Role.menuItem.rawValue), .enabled: .bool(value: entry.line.enabled)]
-                    return Element(
+                ? items.enumerated().map { (offset: Int, line: RecognizedText) -> Element in
+                    Element(
                         id: id - 1 - offset,
-                        values: stated.merging(geometry(entry.line.frame)) { kept, _ in kept },
+                        values: geometry(line.frame).merging([.role: .text(value: NSAccessibility.Role.menuItem.rawValue), .enabled: .bool(value: line.enabled)]) {
+                            (_: AttributeValue, stated: AttributeValue) -> AttributeValue in stated
+                        },
                         actions: [],
                         window: row.number,
                         descriptions: [:],
                         settable: nil,
                         rows: nil,
-                        recognized: entry.heading ? nil : entry.line,
+                        recognized: line,
                     )
                 }
                 : [Element(id: id - 1, values: geometry(row.frame), actions: [], window: row.number, descriptions: [:], settable: nil, rows: nil)]
-            let sections: [AttributeValue] = lines.enumerated().compactMap { offset, entry in
-                entry.section.map { section in .record(fields: [sectionObjectKey: .element(id: id - 1 - offset), sectionDescriptionKey: .text(value: section)]) }
-            }
-            let content: [NSAccessibility.Attribute: AttributeValue] = [.children: .list(values: shown.map { member in .element(id: member.id) }), .sections: .list(values: sections)]
+            let content: [NSAccessibility.Attribute: AttributeValue] = [.children: .list(values: shown.map { member in .element(id: member.id) })]
             let window: [NSAccessibility.Attribute: AttributeValue?] = [
                 .role: .text(value: (menu ? NSAccessibility.Role.menu : .window).rawValue), .title: row.title.map(AttributeValue.text(value:)),
                 .position: .point(value: row.frame.origin), .size: .size(value: row.frame.size),
@@ -947,8 +947,8 @@ extension InterfaceTree {
                 range: range.minimum == nil && range.maximum == nil && range.step == nil && range.wraps == nil ? nil : range,
                 mark: kind == .item ? element.text(.menuItemMarkChar) : nil,
                 shortcut: kind == .item ? key.map { key in Control.Shortcut(key: key, modifiers: modifiers) } : nil,
-                keyEquivalent: element.recognized?.shortcut,
                 opens: opens,
+                opensPopup: element.opensPopup,
                 separated: separated.contains(element.id) ? true : nil,
                 alternate: primary,
                 placeholder: element.text(.placeholderValue),
@@ -966,7 +966,7 @@ extension InterfaceTree {
                 selectedTextRanges: textRanges.isEmpty ? nil : textRanges,
                 numberOfCharacters: element.values[.numberOfCharacters]?.integer,
                 insertionPointLineNumber: element.values[.insertionPointLineNumber]?.integer.flatMap { line in line == NSNotFound ? nil : line },
-                runs: snapshot.runs[element.id],
+                runs: snapshot.runs[element.id]?.map { (run: Control.Run) -> Control.Run in run.referring(to: refs, in: held) },
                 invalid: element.text(.invalid).flatMap(Control.Invalid.init(rawValue:)),
                 required: element.flag(.required),
                 current: element.text(.ariaCurrent).flatMap(Control.Current.init(rawValue:)),
@@ -1045,6 +1045,7 @@ extension InterfaceTree {
                 close: element.values[.closeButton]?.element.flatMap { button in refs[button] },
                 windowButtons: buttons.isEmpty ? nil : buttons,
                 text: shownText,
+                runs: snapshot.runs[element.id]?.map { (run: Control.Run) -> Control.Run in run.referring(to: refs, in: held) },
                 truncated: cut,
                 opaque: regionHeads.contains(element.id),
                 controls: controls[element.id] ?? [],

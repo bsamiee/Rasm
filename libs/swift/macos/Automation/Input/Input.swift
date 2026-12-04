@@ -69,8 +69,8 @@ extension SIMD2 where Scalar == Double {
 extension Input {
     func timeline(
         doubleClick interval: Duration,
-        keyRepeat: (delay: Duration, interval: Duration),
-        frame: Duration,
+        keyRepeat: (delay: Duration, interval: Duration)?,
+        frame: (SIMD2<Double>?) throws(ApplicationFailure) -> Duration,
         layout: (Character, Set<Modifier>) -> [Stroke]?,
         clickState first: Int64,
         using generator: inout some RandomNumberGenerator,
@@ -81,16 +81,19 @@ extension Input {
         }
         let travel: Double = contact[case: \.wheel].map { wheel in max(wheel.by.x.magnitude, wheel.by.y.magnitude) } ?? walked.last ?? 0
         let isDrag: Bool = contact.is(\.button) && !walked.isEmpty
+        let moving: Bool = !walked.isEmpty || contact.is(\.wheel)
+        let located: [SIMD2<Double>?] = path.isEmpty ? [nil] : path.map(\.at)
+        let refresh: Duration = try moving ? located.map(frame).reduce(Duration.zero, max) : .zero
         let dragMinimum: Int = isDrag && hold == .zero && travel > 0 ? min(12, max(3, Int((travel / 24).rounded(.up)))) : 0
-        let paced: Int = max(contact.is(\.wheel) ? 1 : max(walked.count, dragMinimum), Int(min(hold / frame, travel.rounded())))
-        let span: Duration = max(hold, frame * paced)
-        let dragSettle: Duration = isDrag ? frame : .zero
+        let paced: Int = moving ? max(contact.is(\.wheel) ? 1 : max(walked.count, dragMinimum), Int(min(hold / refresh, travel.rounded()))) : 0
+        let span: Duration = max(hold, refresh * paced)
+        let dragSettle: Duration = isDrag ? refresh : .zero
         let pressDuration: Duration = span + dragSettle
         let step: Duration = span / max(paced, 1)
         let every: Duration =
             schedule.every
             ?? (contact.is(\.key) || contact.is(\.text)
-                ? max(pressDuration, keyRepeat.interval)
+                ? max(pressDuration, keyRepeat?.interval ?? .zero)
                 : max(pressDuration, min(interval / 4, .milliseconds(80))))
         let least: Duration = max(every - schedule.jitter, pressDuration) * (schedule.count - 1) + pressDuration
         guard least <= NSAppleEventDescriptor.replyDeadline else {
@@ -136,7 +139,7 @@ extension Input {
                     (index: Int) -> [(offset: Duration, type: CGEventType, point: Int, press: Int)] in
                     let press = presses[index]
                     let lifted: [(offset: Duration, type: CGEventType, point: Int, press: Int)] =
-                        (press.edges.contains(.up) ? types.up : nil).map { up in [(press.start + span + dragSettle, up, points.count - 1, index)] } ?? []
+                        if press.edges.contains(.up), let up = types.up { [(press.start + span + dragSettle, up, points.count - 1, index)] } else { [] }
                     let moved: [(offset: Duration, type: CGEventType, point: Int, press: Int)] = points.indices.dropFirst().map { point in (press.start + step * point, types.drag, point, index) }
                     return [(press.start, press.edges.contains(.down) ? types.down : types.drag, 0, index)] + moved + lifted
                 }
@@ -176,7 +179,9 @@ extension Input {
                 }
             case .key(let key):
                 let strokes: [Stroke] = try key.strokes(holding: modifiers, on: layout)
-                let repeats: [Duration] = Array(sequence(first: keyRepeat.delay) { offset in offset + keyRepeat.interval }.prefix { offset in offset <= hold })
+                let repeats: [Duration] = keyRepeat.map { (keyRepeat: (delay: Duration, interval: Duration)) -> [Duration] in
+                    Array(sequence(first: keyRepeat.delay) { offset in offset + keyRepeat.interval }.prefix { offset in offset <= hold })
+                } ?? []
                 let typings: [(press: Int, order: Int)] = presses.indices.flatMap { (press: Int) -> [(press: Int, order: Int)] in
                     strokes.indices.map { (order: Int) -> (press: Int, order: Int) in (press, order) }
                 }

@@ -1,4 +1,4 @@
-import Darwin
+package import Darwin
 import Encoding
 import Foundation
 import IOKit.pwr_mgt
@@ -17,23 +17,19 @@ package struct ResourceUsage: Encodable, Equatable, Sendable {
             case idle
         }
 
-        private enum CodingKeys: CodingKey {
-            case cause, duration, cpu, runnable, pageWait, diskBytesRead, diskBytesWritten, end
-        }
-
         package let start: ResourceUsage
         let end: ResourceUsage
 
         var duration: Duration { start.at.duration(to: end.at) }
-        var cpu: Duration { end.cpu - start.cpu }
-        var runnable: Duration { end.runnable - start.runnable }
-        var pageWait: Duration { end.pageWait - start.pageWait }
-        var diskBytesRead: UInt64 { end.diskBytesRead - start.diskBytesRead }
-        var diskBytesWritten: UInt64 { end.diskBytesWritten - start.diskBytesWritten }
+        var cpu: Duration { ResourceUsage.cpu(grown) }
+
+        package func grown(_ counter: KeyPath<rusage_info_current, UInt64>) -> UInt64 { end.usage[keyPath: counter] - start.usage[keyPath: counter] }
 
         package var cause: Cause {
-            let spent: [(cause: Cause, time: Duration)] = [(.running, cpu), (.runnable, runnable), (.paging, pageWait)]
-            return switch (spent.max { left, right in left.time < right.time }, diskBytesRead, diskBytesWritten) {
+            let spent: [(cause: Cause, time: Duration)] = [
+                (.running, cpu), (.runnable, ResourceUsage.elapsed(grown(\.ri_runnable_time))), (.paging, ResourceUsage.elapsed(grown(\.ri_page_wait_time_mach))),
+            ]
+            return switch (spent.max { left, right in left.time < right.time }, grown(\.ri_diskio_bytesread), grown(\.ri_diskio_byteswritten)) {
                 case (.some(let longest), _, _) where longest.time > .zero && longest.time * 2 >= duration: longest.cause
                 case (_, 0, 0): .idle
                 case (_, let read, let written): read >= written ? .reading : .writing
@@ -42,33 +38,71 @@ package struct ResourceUsage: Encodable, Equatable, Sendable {
 
         package func encode(to encoder: any Encoder) throws {
             var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode([
-                .cause: cause, .duration: duration / .milliseconds(1), .cpu: cpu / .milliseconds(1), .runnable: runnable / .milliseconds(1),
-                .pageWait: pageWait / .milliseconds(1), .diskBytesRead: diskBytesRead, .diskBytesWritten: diskBytesWritten, .end: end,
-            ])
+            try fields.encode([.cause: cause, .duration: duration / .milliseconds(1)])
+            try ResourceUsage.encode(counters: grown, into: &fields)
+            try fields.encode(end, forKey: .end)
         }
     }
 
     private enum CodingKeys: CodingKey {
-        case cpu, runnable, pageWait, diskBytesRead, diskBytesWritten, footprint, powerAssertions
+        case cause, duration, cpu, runnable, pageWait, cpuByQoS, diskBytesRead, diskBytesWritten, logicalBytesWritten, pageins, idleWakeups, interruptWakeups
+        case instructions, cycles, performanceInstructions, performanceCycles, energyNanojoules, footprint, peakFootprint, neuralFootprint, threads, runningThreads, powerAssertions, end
     }
 
-    let cpu: Duration
-    let runnable: Duration
-    let pageWait: Duration
-    let diskBytesRead: UInt64
-    let diskBytesWritten: UInt64
-    let footprint: Int
+    private enum QoSClass: CodingKey, CaseIterable {
+        case userInteractive
+        case userInitiated
+        case `default`
+        case utility
+        case background
+        case maintenance
+        case legacy
+
+        var counter: KeyPath<rusage_info_current, UInt64> {
+            switch self {
+                case .userInteractive: \.ri_cpu_time_qos_user_interactive
+                case .userInitiated: \.ri_cpu_time_qos_user_initiated
+                case .default: \.ri_cpu_time_qos_default
+                case .utility: \.ri_cpu_time_qos_utility
+                case .background: \.ri_cpu_time_qos_background
+                case .maintenance: \.ri_cpu_time_qos_maintenance
+                case .legacy: \.ri_cpu_time_qos_legacy
+            }
+        }
+    }
+
+    package let usage: rusage_info_current
     let threads: Int
     let runningThreads: Int
-    let powerAssertions: Result<[String], ProcessFailure>
+    let powerAssertions: Result<[String: [String]], ProcessFailure>
     let at: SuspendingClock.Instant
+
+    package static func == (left: Self, right: Self) -> Bool {
+        let counted: Bool = withUnsafeBytes(of: left.usage) { bytes in withUnsafeBytes(of: right.usage) { others in unsafe bytes.elementsEqual(others) } }
+        return counted && (left.threads, left.runningThreads, left.at) == (right.threads, right.runningThreads, right.at) && left.powerAssertions == right.powerAssertions
+    }
 
     package func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
+        try Self.encode(counters: { counter in usage[keyPath: counter] }, into: &fields)
         try fields.encode([
-            .cpu: cpu / .milliseconds(1), .runnable: runnable / .milliseconds(1), .pageWait: pageWait / .milliseconds(1), .diskBytesRead: diskBytesRead,
-            .diskBytesWritten: diskBytesWritten, .footprint: footprint, .powerAssertions: EncodedResult(powerAssertions),
+            .footprint: usage.ri_phys_footprint, .peakFootprint: usage.ri_lifetime_max_phys_footprint, .neuralFootprint: usage.ri_neural_footprint,
+            .threads: threads, .runningThreads: runningThreads, .powerAssertions: EncodedResult(powerAssertions),
+        ])
+    }
+
+    private static func encode(counters counter: (KeyPath<rusage_info_current, UInt64>) -> UInt64, into fields: inout KeyedEncodingContainer<CodingKeys>) throws {
+        try fields.encode([
+            .cpu: cpu(counter) / .milliseconds(1), .runnable: elapsed(counter(\.ri_runnable_time)) / .milliseconds(1),
+            .pageWait: elapsed(counter(\.ri_page_wait_time_mach)) / .milliseconds(1),
+        ])
+        var cpuByQoS = fields.nestedContainer(keyedBy: QoSClass.self, forKey: .cpuByQoS)
+        for qos in QoSClass.allCases { try cpuByQoS.encode(elapsed(counter(qos.counter)) / .milliseconds(1), forKey: qos) }
+        try fields.encode([
+            .diskBytesRead: counter(\.ri_diskio_bytesread), .diskBytesWritten: counter(\.ri_diskio_byteswritten), .logicalBytesWritten: counter(\.ri_logical_writes),
+            .pageins: counter(\.ri_pageins), .idleWakeups: counter(\.ri_pkg_idle_wkups), .interruptWakeups: counter(\.ri_interrupt_wkups),
+            .instructions: counter(\.ri_instructions), .cycles: counter(\.ri_cycles), .performanceInstructions: counter(\.ri_pinstructions),
+            .performanceCycles: counter(\.ri_pcycles), .energyNanojoules: counter(\.ri_energy_nj),
         ])
     }
 }
@@ -87,6 +121,10 @@ extension ResourceUsage {
         _ = unsafe mach_timebase_info(&timebase)
         return timebase
     }()
+
+    package static func elapsed(_ ticks: UInt64) -> Duration { .nanoseconds(ticks) * timebase.numer / timebase.denom }
+
+    private static func cpu(_ counter: (KeyPath<rusage_info_current, UInt64>) -> UInt64) -> Duration { elapsed(counter(\.ri_user_time) + counter(\.ri_system_time)) }
 
     private static func assertions() -> Result<[NSNumber: AnyObject], ProcessFailure> {
         var table: Unmanaged<CFDictionary>?
@@ -113,26 +151,20 @@ extension ResourceUsage {
         let task = try information(of: instance.pid, PROC_PIDTASKALLINFO, proc_taskallinfo())
         guard ProcessInstance(task.pbsd) == instance else { throw .noSuchProcess }
         guard status == 0 else { throw failure }
-        let elapsed = { (ticks: UInt64) -> Duration in .nanoseconds(ticks) * Self.timebase.numer / Self.timebase.denom }
         self.init(
-            cpu: elapsed(usage.ri_user_time + usage.ri_system_time),
-            runnable: elapsed(usage.ri_runnable_time),
-            pageWait: elapsed(usage.ri_page_wait_time_mach),
-            diskBytesRead: usage.ri_diskio_bytesread,
-            diskBytesWritten: usage.ri_diskio_byteswritten,
-            footprint: Int(usage.ri_phys_footprint),
+            usage: usage,
             threads: Int(task.ptinfo.pti_threadnum),
             runningThreads: Int(task.ptinfo.pti_numrunning),
-            powerAssertions: assertions.map { table in
-                Set(
-                    (table[NSNumber(value: instance.pid)] as? [[String: Any]] ?? []).compactMap { (assertion: [String: Any]) -> String? in
-                        switch (assertion[kIOPMAssertionTypeKey], assertion[kIOPMAssertionNameKey], assertion[kIOPMAssertionLevelKey]) {
-                            case (.some(let type as String), .some(let name as String), .some(let level as Int)) where level == kIOPMAssertionLevelOn: "\(type) named \(name)"
-                            case _: nil
-                        }
+            powerAssertions: assertions.map { (table: [NSNumber: AnyObject]) -> [String: [String]] in
+                let held: [(type: String, name: String)] = (table[NSNumber(value: instance.pid)] as? [[String: Any]] ?? []).compactMap {
+                    (assertion: [String: Any]) -> (type: String, name: String)? in
+                    switch (assertion[kIOPMAssertionTypeKey], assertion[kIOPMAssertionNameKey], assertion[kIOPMAssertionLevelKey]) {
+                        case (.some(let type as String), .some(let name as String), .some(let level as Int)) where level == kIOPMAssertionLevelOn: (type, name)
+                        case _: nil
                     }
-                )
-                .sorted()
+                }
+                return Dictionary(grouping: held) { (entry: (type: String, name: String)) -> String in entry.type }
+                    .mapValues { (entries: [(type: String, name: String)]) -> [String] in Set(entries.map(\.name)).sorted() }
             },
             at: .now,
         )

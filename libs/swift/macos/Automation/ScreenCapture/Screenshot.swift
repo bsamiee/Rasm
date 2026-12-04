@@ -63,11 +63,36 @@ package struct Annotation: Decodable, Sendable {
 }
 
 struct RecognizedText: Encodable, Hashable, Sendable {
+    private enum CodingKeys: CodingKey {
+        case text, frame, enabled
+    }
+
     let text: String
     let frame: CGRect
-    let shortcut: String?
-    let isTitle: Bool
     let enabled: Bool
+    let trailing: Bool
+}
+
+struct RecognizedBarcode: Encodable, Sendable {
+    private enum CodingKeys: CodingKey {
+        case payload, symbology, frame
+    }
+
+    let payload: String?
+    let symbology: BarcodeSymbology
+    let frame: CGRect
+
+    func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encodeIfPresent(payload, forKey: .payload)
+        try fields.encode(String(describing: symbology), forKey: .symbology)
+        try fields.encode(frame, forKey: .frame)
+    }
+}
+
+struct Recognition: Sendable {
+    let text: [RecognizedText]
+    let barcodes: [RecognizedBarcode]
 }
 
 package struct RecordingOptions: Decodable, Sendable {
@@ -109,7 +134,7 @@ package enum CaptureMode: TaggedDecoding, Sendable {
 
 package struct Screenshot: Encodable, Sendable {
     private enum CodingKeys: CodingKey {
-        case png, width, height, frame, windows, backingStore, document, activation, text
+        case png, width, height, frame, windows, backingStore, document, activation, text, barcodes
     }
 
     let image: CGImage
@@ -118,7 +143,7 @@ package struct Screenshot: Encodable, Sendable {
     let backingStore: Bool
     let document: URL?
     var activation: ApplicationSession.ActivationState?
-    let recognizedText: [RecognizedText]?
+    let recognized: Recognition?
 
     package func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
@@ -130,7 +155,8 @@ package struct Screenshot: Encodable, Sendable {
         try fields.encode(backingStore, forKey: .backingStore)
         try fields.encodeIfPresent(document, forKey: .document)
         try fields.encodeIfPresent(activation, forKey: .activation)
-        if let lines = recognizedText, !lines.isEmpty { try fields.encode(lines, forKey: .text) }
+        if let lines = recognized?.text, !lines.isEmpty { try fields.encode(lines, forKey: .text) }
+        if let codes = recognized?.barcodes, !codes.isEmpty { try fields.encode(codes, forKey: .barcodes) }
     }
 }
 
@@ -404,7 +430,7 @@ extension Data {
 extension Screenshot {
     private static let languageCache: Mutex<[Locale.Language: Locale.Language?]> = Mutex([:])
 
-    private static func recognitionLanguage(for language: Locale.Language, from request: RecognizeTextRequest) -> Locale.Language? {
+    private static func recognitionLanguage(for language: Locale.Language, from request: RecognizeDocumentsRequest) -> Locale.Language? {
         languageCache.withLock { cache in
             if let matched = cache[language] { return matched }
             let languages: [Locale.Language] = request.supportedRecognitionLanguages
@@ -418,37 +444,53 @@ extension Screenshot {
         }
     }
 
-    static func recognizeText(in image: CGImage, frame: CGRect, language: Locale.Language, labels: Set<String> = []) async throws(ApplicationFailure) -> [RecognizedText] {
-        var request = RecognizeTextRequest()
+    static func recognize(in image: CGImage, frame: CGRect, language: Locale.Language, labels: Set<String> = []) async throws(ApplicationFailure) -> Recognition {
+        var request = RecognizeDocumentsRequest()
         if let matched = recognitionLanguage(for: language, from: request) {
-            request.recognitionLanguages = [matched]
+            request.textRecognitionOptions.recognitionLanguages = [matched]
         } else {
-            request.automaticallyDetectsLanguage = true
+            request.textRecognitionOptions.automaticallyDetectLanguage = true
         }
-        request.minimumTextHeightFraction = 0
+        request.textRecognitionOptions.minimumTextHeightFraction = 0
+        request.textRecognitionOptions.maximumCandidateCount = 10
+        request.barcodeDetectionOptions.enabled = true
         let subject = "ocr \(SIMD2<Double>(frame.minX, frame.minY).coordinates)"
-        let observations: [RecognizedTextObservation]
-        do { observations = try await request.perform(on: image) } catch VisionError.requestCancelled, is CancellationError {
+        let documents: [DocumentObservation.Container]
+        do { documents = try await request.perform(on: image).map(\.document) } catch VisionError.requestCancelled, is CancellationError {
             throw ApplicationFailure(subject: subject, reason: .cancelled)
         } catch {
             throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
         }
-        guard !observations.isEmpty else { return [] }
-        let lines: [[RecognizedTextObservation]] =
-            observations
-            .sorted { first, second in first.boundingBox.cgRect.midY > second.boundingBox.cgRect.midY }
-            .reduce(into: []) { lines, observation in
-                let band: ClosedRange<CGFloat>? = lines.last?.first.map { leading in leading.boundingBox.cgRect.minY...leading.boundingBox.cgRect.maxY }
-                if band?.contains(observation.boundingBox.cgRect.midY) == true { lines[lines.count - 1].append(observation) } else { lines.append([observation]) }
+        let tableRows: [[DocumentObservation.Container.Table.Cell]] = documents.flatMap(\.tables).flatMap(\.rows)
+        let trailing: Set<NormalizedRect> = Set(
+            tableRows.flatMap { (cells: [DocumentObservation.Container.Table.Cell]) -> [NormalizedRect] in
+                let filled: [[RecognizedTextObservation]] = cells.map(\.content.text.lines).filter { (lines: [RecognizedTextObservation]) -> Bool in !lines.isEmpty }
+                return filled.dropFirst().joined().map(\.boundingBox)
             }
-        let rows: [(title: RecognizedTextObservation, label: String?, trailing: [String])] = lines.map { line in
-            let ordered: [RecognizedTextObservation] = line.sorted { first, second in first.boundingBox.cgRect.minX < second.boundingBox.cgRect.minX }
-            let labelled: [String?] =
-                labels.isEmpty
-                ? Array(repeating: nil, count: ordered.count)
-                : ordered.map { observation in observation.topCandidates(10).first { candidate in labels.contains(candidate.string) }?.string }
-            let title: Int = labelled.firstIndex { label in label != nil } ?? 0
-            return (ordered[title], labelled[title], ordered[(title + 1)...].map(\.transcript))
+        )
+        let reach: Int = labels.map { (label: String) -> Int in label.split(whereSeparator: \.isWhitespace).count }.max() ?? 0
+        let rows: [(text: String, box: NormalizedRect, trailing: Bool)] = documents.flatMap(\.text.lines).flatMap {
+            (line: RecognizedTextObservation) -> [(text: String, box: NormalizedRect, trailing: Bool)] in
+            let marked: Bool = trailing.contains(line.boundingBox)
+            let matched: (candidate: Vision.RecognizedText, text: String, spans: [Range<String.Index>])? = line.topCandidates(request.textRecognitionOptions.maximumCandidateCount).lazy
+                .map { (candidate: Vision.RecognizedText) -> (candidate: Vision.RecognizedText, text: String, spans: [Range<String.Index>]) in
+                    let text: String = candidate.string
+                    let words: [Substring] = text.split(whereSeparator: \.isWhitespace)
+                    let spans: [Range<String.Index>] = words.indices
+                        .flatMap { (first: Int) -> Zip2Sequence<Repeated<Int>, Range<Int>> in zip(repeatElement(first, count: reach), words.indices[first...]) }
+                        .map { (first: Int, last: Int) -> Range<String.Index> in words[first].startIndex..<words[last].endIndex }
+                        .filter { (span: Range<String.Index>) -> Bool in labels.contains(String(text[span])) }
+                    return (candidate: candidate, text: text, spans: spans)
+                }
+                .first { (match: (candidate: Vision.RecognizedText, text: String, spans: [Range<String.Index>])) -> Bool in !match.spans.isEmpty }
+            guard let matched else { return [(text: line.transcript, box: line.boundingBox, trailing: marked)] }
+            return matched.spans
+                .filter { (span: Range<String.Index>) -> Bool in
+                    !matched.spans.contains { (other: Range<String.Index>) -> Bool in other != span && other.lowerBound <= span.lowerBound && span.upperBound <= other.upperBound }
+                }
+                .map { (span: Range<String.Index>) -> (text: String, box: NormalizedRect, trailing: Bool) in
+                    (text: String(matched.text[span]), box: matched.candidate.boundingBox(for: span)?.boundingBox ?? line.boundingBox, trailing: marked)
+                }
         }
         let pixels = CGSize(width: image.width, height: image.height)
         let matrix = vImage_ARGBToYpCbCrMatrix.itu_R_709_2
@@ -459,10 +501,10 @@ extension Screenshot {
         luma.gVector = weights
         luma.bVector = weights
         let plane: CIImage? = luma.outputImage
-        let contrasts: [Float] = try rows.map { row throws(ApplicationFailure) -> Float in
+        let contrasts: [Float] = try rows.map { (row: (text: String, box: NormalizedRect, trailing: Bool)) throws(ApplicationFailure) -> Float in
             let range = CIFilter.areaMinMaxRed()
             range.inputImage = plane
-            range.extent = row.title.boundingBox.toImageCoordinates(pixels).integral
+            range.extent = row.box.toImageCoordinates(pixels).integral
             guard let output = range.outputImage else { throw ApplicationFailure(subject: subject, reason: .refused) }
             var pixel: SIMD4<Float> = .zero
             unsafe rendering.render(output, toBitmap: &pixel, rowBytes: MemoryLayout<SIMD4<Float>>.size, bounds: output.extent, format: .RGBAf, colorSpace: nil)
@@ -470,19 +512,23 @@ extension Screenshot {
         }
         let full: CGFloat = NSColor.controlTextColor.alphaComponent
         let threshold: Float = (contrasts.max() ?? 0) * Float((full + NSColor.disabledControlTextColor.alphaComponent) / (2 * full))
-        return zip(rows, contrasts).map { row, contrast in
-            RecognizedText(
-                text: row.label ?? row.title.transcript,
-                frame: row.title.boundingBox.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY),
-                shortcut: row.trailing.isEmpty ? nil : row.trailing.joined(separator: " "),
-                isTitle: row.title.isTitle,
-                enabled: contrast >= threshold,
-            )
-        }
-    }
-
-    func recognizeText(in language: Locale.Language, labels: Set<String> = []) async throws(ApplicationFailure) -> [RecognizedText] {
-        try await Self.recognizeText(in: image, frame: frame, language: language, labels: labels)
+        return Recognition(
+            text: zip(rows, contrasts).map { (row: (text: String, box: NormalizedRect, trailing: Bool), contrast: Float) -> RecognizedText in
+                RecognizedText(
+                    text: row.text,
+                    frame: row.box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY),
+                    enabled: contrast >= threshold,
+                    trailing: row.trailing,
+                )
+            },
+            barcodes: documents.flatMap(\.barcodes).map { (code: BarcodeObservation) -> RecognizedBarcode in
+                RecognizedBarcode(
+                    payload: code.payloadString,
+                    symbology: code.symbology,
+                    frame: code.boundingBox.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY),
+                )
+            },
+        )
     }
 }
 
@@ -589,16 +635,16 @@ extension ApplicationSession {
         async let documents: [CGWindowID: URL] = self.documents()
         let targetLanguage: Locale.Language? = recognizeText ? await language : nil
         let (taken, activation, restored) = try await presenting(source.ref) {
-            (menus: [Container]) async throws(ApplicationFailure) -> [Result<(image: CGImage, plan: CapturePlan, text: [RecognizedText]?), ApplicationFailure>] in
-            var captured: [Result<(image: CGImage, plan: CapturePlan, text: [RecognizedText]?), ApplicationFailure>] = []
+            (menus: [Container]) async throws(ApplicationFailure) -> [Result<(image: CGImage, plan: CapturePlan, recognized: Recognition?), ApplicationFailure>] in
+            var captured: [Result<(image: CGImage, plan: CapturePlan, recognized: Recognition?), ApplicationFailure>] = []
             for plan in try await capturePlan(source, showing: menus) {
                 captured.append(
-                    await Result { () async throws(ApplicationFailure) -> (image: CGImage, plan: CapturePlan, text: [RecognizedText]?) in
+                    await Result { () async throws(ApplicationFailure) -> (image: CGImage, plan: CapturePlan, recognized: Recognition?) in
                         let planned: CapturePlan = try plan.get()
                         let raw: CGImage = try await planned.capture(longestSide: longestSide)
-                        let recognized: [RecognizedText]? =
+                        let recognized: Recognition? =
                             if let targetLanguage {
-                                try await Screenshot.recognizeText(in: raw, frame: planned.frame, language: targetLanguage)
+                                try await Screenshot.recognize(in: raw, frame: planned.frame, language: targetLanguage)
                             } else {
                                 nil
                             }
@@ -618,7 +664,7 @@ extension ApplicationSession {
                     backingStore: shot.plan.backingStore,
                     document: shot.plan.windows.lazy.compactMap { number in shown[number] }.first,
                     activation: activation,
-                    recognizedText: shot.text,
+                    recognized: shot.recognized,
                 )
             }
         }
@@ -642,7 +688,14 @@ extension ApplicationSession {
         let targetLanguage = await language
         return try await withTaskGroup(of: (CGWindowID, Result<[RecognizedText], ApplicationFailure>).self) { group -> Result<[CGWindowID: [RecognizedText]], ApplicationFailure> in
             for (window, screenshot) in shots {
-                group.addTask { (window, await Result { () async throws(ApplicationFailure) in try await screenshot.recognizeText(in: targetLanguage, labels: labels) }) }
+                group.addTask {
+                    (
+                        window,
+                        await Result { () async throws(ApplicationFailure) in
+                            try await Screenshot.recognize(in: screenshot.image, frame: screenshot.frame, language: targetLanguage, labels: labels).text
+                        },
+                    )
+                }
             }
             var found: [CGWindowID: [RecognizedText]] = [:]
             for await (window, result) in group {

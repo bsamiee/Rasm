@@ -20,7 +20,14 @@ class Installation extends Schema.Class<Installation, { readonly brand: unique s
     documentTypes: Schema.Struct({ role: Schema.optionalKey(Schema.String), extensions: Schema.Array(Schema.String) }).pipe(Schema.Array, Schema.OptionFromOptionalKey),
     urlSchemes: Schema.String.pipe(Schema.Array, Schema.OptionFromOptionalKey),
     multipleInstancesProhibited: Schema.OptionFromOptionalKey(Schema.Boolean),
-    quarantine: Schema.OptionFromOptionalKey(Schema.Struct({ agentName: Schema.optionalKey(Schema.String), originURL: Schema.optionalKey(Schema.String) })),
+    quarantine: Schema.OptionFromOptionalKey(
+        Schema.Struct({
+            type: Schema.optionalKey(Schema.String),
+            agentName: Schema.optionalKey(Schema.String),
+            agentBundleIdentifier: Schema.optionalKey(Schema.String),
+            timeStamp: Schema.optionalKey(Schema.DateTimeUtcFromString),
+        }),
+    ),
     claim: Schema.OptionFromOptionalKey(Schema.Struct({ prefixes: Schema.Array(Schema.String), server: Schema.String, scope: Schema.String })),
     appIntents: Schema.Struct({
         identifier: Schema.String,

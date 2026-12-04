@@ -77,6 +77,8 @@ extension NSAccessibility.Attribute {
     static let menuItemPrimaryUIElement = Self(rawValue: kAXMenuItemPrimaryUIElementAttribute)
     static let valueWraps = Self(rawValue: kAXValueWrapsAttribute)
     static let manualAccessibility = Self(rawValue: kAXManualAccessibilityAttribute)
+    static let editableAncestor = Self(rawValue: kAXEditableAncestorAttribute)
+    static let hasPopup = Self(rawValue: kAXHasPopupAttribute)
 }
 
 extension NSAccessibility.Role {
@@ -102,6 +104,7 @@ extension NSAccessibility.ParameterizedAttribute {
     static let textMarkerRangeForUIElement = Self(rawValue: kAXTextMarkerRangeForUIElementParameterizedAttribute)
     static let indexForTextMarker = Self(rawValue: kAXIndexForTextMarkerParameterizedAttribute)
     static let textMarkerForIndex = Self(rawValue: kAXTextMarkerForIndexParameterizedAttribute)
+    static let attributedStringForTextMarkerRange = Self(rawValue: kAXAttributedStringForTextMarkerRangeParameterizedAttribute)
     static let selectTextWithCriteria = Self(rawValue: kAXSelectTextWithCriteriaParameterizedAttribute)
 }
 
@@ -156,6 +159,15 @@ package enum AttributeValue: CaseTagged, Hashable, Sendable {
 
     var elements: [Int] { self.list?.compactMap(\.element) ?? self.element.map { id in [id] } ?? [] }
 
+    func referring(to refs: [Int: Int]) -> Self? {
+        switch self {
+            case .element(let id): refs[id].map { (ref: Int) -> Self in .element(id: ref) }
+            case .list(let values): .list(values: values.compactMap { (value: Self) -> Self? in value.referring(to: refs) })
+            case .record(let fields): .record(fields: fields.compactMapValues { (value: Self) -> Self? in value.referring(to: refs) })
+            case .bool, .integer, .real, .text, .date, .url, .point, .size, .rect, .color, .range, .refused: self
+        }
+    }
+
     var scalar: Scalar? {
         switch self {
             case .bool(let flag): .bool(flag)
@@ -188,6 +200,13 @@ struct Element: Hashable, Sendable {
     var frame: CGRect? { values.frame }
 
     var activation: CGPoint? { values[.activationPoint]?.point }
+
+    var opensPopup: Bool {
+        switch (role, values[.hasPopup]) {
+            case (.some(.menuBarItem), _), (.some(.popUpButton), _), (.some(.menuButton), _), (_, .some(.bool(value: true))): true
+            case (_, _): false
+        }
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -435,9 +454,10 @@ extension AXUIElement {
         let role: NSAccessibility.Role? = described.answer == .success ? read.values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)) : nil
         var writable: DarwinBoolean = false
         let settableRead: AXError? =
-            switch role {
-                case .some(.textField), .some(.textArea): unsafe AXUIElementIsAttributeSettable(self, NSAccessibility.Attribute.value.rawValue as CFString, &writable)
-                case .some, .none: nil
+            switch (role, read.values[.editableAncestor]) {
+                case (.some(.textField), _), (.some(.textArea), _), (.some, .some(.element)):
+                    unsafe AXUIElementIsAttributeSettable(self, NSAccessibility.Attribute.value.rawValue as CFString, &writable)
+                case (.some, _), (.none, _): nil
             }
         var count: CFIndex = 0
         let rowsRead: AXError? =
@@ -494,21 +514,71 @@ extension AXUIElement {
         }
     }
 
+    func parameterizedAttributes() throws(ApplicationFailure) -> Set<NSAccessibility.ParameterizedAttribute> {
+        var names: CFArray?
+        let error: AXError = unsafe AXUIElementCopyParameterizedAttributeNames(self, &names)
+        guard [.success, .noValue, .attributeUnsupported, .notImplemented].contains(error) else { throw failure(error, reading: "parameterized attributes") }
+        return Set(((names as? [String]) ?? []).map(NSAccessibility.ParameterizedAttribute.init(rawValue:)))
+    }
+
+    func elements(matching keys: [NSAccessibilitySearchKey], containing text: String?, visibleOnly: Bool) throws(ApplicationFailure) -> [AXUIElement] {
+        let stated: [String: Any] = [NSAccessibilitySearchIdentifiersKey: keys.map(\.rawValue), NSAccessibilitySearchResultsLimitKey: UInt32.max, kAXVisibleOnlyKey: visibleOnly]
+        let predicate: [String: Any] = stated.merging(text.map { text in [NSAccessibilitySearchTextKey: text] } ?? [:]) { first, _ in first }
+        let found: CFTypeRef? = try parameterized(.uiElementsForSearchPredicateParameterizedAttribute, predicate as CFDictionary)
+        return ((found as? [AnyObject]) ?? []).compactMap(Self.decode)
+    }
+
     func runs(of read: Element, interning intern: (AXUIElement) -> Int) throws(ApplicationFailure) -> [Control.Run] {
-        guard case .range(let start, let length) = read.values[.visibleCharacterRange] else { return [] }
-        guard let span = AXValue.encode(CFRange(location: start, length: length)), let styled = try parameterized(.attributedStringForRange, span) as? NSAttributedString else { return [] }
+        let listed: Set<NSAccessibility.ParameterizedAttribute> = try parameterizedAttributes()
+        let visible: CFRange? = read.values[.visibleCharacterRange]?.range.map { (range: (location: Int, length: Int)) -> CFRange in CFRange(location: range.location, length: range.length) }
+        let source: (start: Int, styled: CFTypeRef?, indexed: Bool) =
+            switch (read.role, visible) {
+                case (.some(.webAreaRole), _) where listed.isSuperset(of: [.textMarkerRangeForUIElement, .attributedStringForTextMarkerRange]):
+                    (
+                        0,
+                        try parameterized(.textMarkerRangeForUIElement, self).flatMap { (whole: CFTypeRef) throws(ApplicationFailure) -> CFTypeRef? in
+                            try parameterized(.attributedStringForTextMarkerRange, whole)
+                        },
+                        false,
+                    )
+                case (_, .some(let visible)):
+                    (
+                        visible.location,
+                        try AXValue.encode(visible).flatMap { (span: AXValue) throws(ApplicationFailure) -> CFTypeRef? in try parameterized(.attributedStringForRange, span) },
+                        true,
+                    )
+                case (_, .none): (0, nil, true)
+            }
+        guard let styled = source.styled as? NSAttributedString else { return [] }
+        let start: Int = source.start
+        let ends: [Int] = source.indexed && listed.isSuperset(of: [.lineForIndex, .rangeForLine]) ? [start, start + max(styled.length - 1, 0)] : []
+        let lines: [Int] = try ends.map { (index: Int) throws(ApplicationFailure) -> Int? in
+            (try parameterized(.lineForIndex, index as NSNumber) as? NSNumber).map(\.intValue).flatMap { (line: Int) -> Int? in line == NSNotFound ? nil : line }
+        }.compactMap(\.self)
+        let following: [Int] = lines.count == 2 ? Array(stride(from: lines[0] + 1, through: lines[1], by: 1)) : []
+        let breaks: [Int] = try following.map { (line: Int) throws(ApplicationFailure) -> Int? in
+            try parameterized(.rangeForLine, line as NSNumber).flatMap { (value: CFTypeRef) -> Int? in
+                AttributeValue(value, interning: intern)?.range.map { (range: (location: Int, length: Int)) -> Int in range.location - start }
+            }
+        }.compactMap(\.self)
         var collected: [(range: NSRange, attributes: [NSAttributedString.Key: Any])] = []
-        unsafe styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length)) { attributes, range, _ in collected.append((range, attributes)) }
+        unsafe styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length)) { attributes, range, _ in
+            let cuts: [Int] = [range.location] + breaks.filter { (cut: Int) -> Bool in range.location < cut && cut < NSMaxRange(range) } + [NSMaxRange(range)]
+            collected += zip(cuts, cuts.dropFirst()).map { (pair: (Int, Int)) -> (range: NSRange, attributes: [NSAttributedString.Key: Any]) in
+                (NSRange(location: pair.0, length: pair.1 - pair.0), attributes)
+            }
+        }
         return try collected.map { run throws(ApplicationFailure) in
             let bounds = CFRange(location: start + run.range.location, length: run.range.length)
-            let frame: CFTypeRef? = try AXValue.encode(bounds).flatMap { boxed throws(ApplicationFailure) in try parameterized(.boundsForRange, boxed) }
+            let frame: CFTypeRef? =
+                try source.indexed ? AXValue.encode(bounds).flatMap { (boxed: AXValue) throws(ApplicationFailure) -> CFTypeRef? in try parameterized(.boundsForRange, boxed) } : nil
             return Control.Run(
                 range: Control.TextRange(location: bounds.location, length: bounds.length),
                 text: styled.attributedSubstring(from: run.range).string,
                 attributes: Dictionary(
                     uniqueKeysWithValues: run.attributes.compactMap { key, value in AttributeValue(value as CFTypeRef, interning: intern).map { value in (key.rawValue, value) } }
                 ),
-                frame: frame.flatMap { value in AttributeValue(value, interning: intern)?.rect },
+                frame: frame.flatMap { value in AttributeValue(value, interning: intern)?.rect }.flatMap { (rect: CGRect) -> CGRect? in rect.isEmpty ? nil : rect },
             )
         }
     }

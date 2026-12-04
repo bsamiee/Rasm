@@ -18,24 +18,29 @@ import System
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 private let notifications: [NSAccessibility.Notification] = [
-    .mainWindowChanged, .focusedWindowChanged, .focusedUIElementChanged, .windowCreated, .windowMoved, .windowResized, .windowMiniaturized, .windowDeminiaturized, .drawerCreated,
-    .sheetCreated, .helpTagCreated, .valueChanged, .uiElementDestroyed, .elementBusyChanged, .menuOpened, .menuClosed,
+    .mainWindowChanged, .focusedWindowChanged, .focusedTabChanged, .focusedUIElementChanged, .windowCreated, .windowMoved, .windowResized, .windowMiniaturized, .windowDeminiaturized,
+    .drawerCreated, .sheetCreated, .helpTagCreated, .valueChanged, .uiElementDestroyed, .elementBusyChanged, .menuOpened, .menuClosed,
     .menuItemSelected, .rowCountChanged, .rowExpanded, .rowCollapsed, .selectedCellsChanged, .unitsChanged,
     .selectedChildrenMoved, .selectedChildrenChanged, .resized, .moved, .created, .selectedRowsChanged, .selectedColumnsChanged, .selectedTextChanged, .titleChanged, .layoutChanged,
-    .announcementRequested, .layoutComplete, .loadComplete, .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved,
+    .announcementRequested, .layoutComplete, .loadComplete, .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved, .eventProcessed, .mainThreadIdle,
 ]
 private let passiveNotifications: Set<NSAccessibility.Notification> = [.windowCreated, .drawerCreated, .sheetCreated]
+private let processedNotifications: [NSAccessibility.Attribute: NSAccessibility.Notification] = [
+    .supportsEventProcessedNotification: .eventProcessed, .supportsMainThreadIdleNotification: .mainThreadIdle,
+]
+private let windowNaming: Set<NSAccessibility.Notification> = [
+    .windowCreated, .mainWindowChanged, .focusedWindowChanged, .focusedTabChanged, .windowMoved, .windowResized, .windowMiniaturized, .windowDeminiaturized,
+]
 private let invalidating: Set<NSAccessibility.Notification> = [
     .windowCreated, .drawerCreated, .sheetCreated, .created, .uiElementDestroyed, .layoutChanged, .rowCountChanged, .rowExpanded, .rowCollapsed, .titleChanged, .windowMiniaturized,
     .windowDeminiaturized, .unitsChanged, .selectedChildrenChanged, .selectedRowsChanged, .selectedCellsChanged, .layoutComplete, .loadComplete, .remoteApplicationElementsAdded,
     .remoteApplicationElementsRemoved,
 ]
-private let windowSelection: Set<NSAccessibility.Notification> = [.mainWindowChanged, .focusedWindowChanged]
+private let windowSelection: Set<NSAccessibility.Notification> = [.mainWindowChanged, .focusedWindowChanged, .focusedTabChanged]
 private let menuVisibility: Set<NSAccessibility.Notification> = [.menuOpened, .menuClosed]
 private let moving: Set<NSAccessibility.Notification> = [.windowMoved, .windowResized, .moved, .resized]
 private let menuRoles: Set<NSAccessibility.Role> = [.menuBar, .menuBarItem, .menu, .menuItem]
 private let budget: (nodes: Int, time: Duration) = (4000, .seconds(3))
-let pressOpened: Set<NSAccessibility.Role> = [.menuBarItem, .popUpButton, .menuButton]
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -66,6 +71,7 @@ package actor ApplicationSession {
         ([], [:])
     )
     private let subscribers: Mutex<[UUID: AsyncStream<Message>.Continuation]?> = Mutex([:])
+    private let processing: Mutex<[UUID: AsyncStream<Processed>.Continuation]> = Mutex([:])
     private let windowUpdates: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     private var deferredNotifications: [AXUIElement: Set<NSAccessibility.Notification>] = [:]
     private var reordered: Bool = false
@@ -79,6 +85,8 @@ package actor ApplicationSession {
     private var manual: Bool?
     private var observations: [NSKeyValueObservation] = []
     private var answered: Set<NSAccessibility.Notification> = []
+    private var supported: Set<NSAccessibility.Notification>?
+    private var notifiedWindows: OrderedDictionary<CGWindowID, AXUIElement> = [:]
     private var table: [AXUIElement: Int] = [:]
     private var handles: [AXUIElement?] = []
     private var locators: OrderedSet<Locator>
@@ -146,10 +154,16 @@ package actor ApplicationSession {
 
     func start(windows notices: AsyncStream<Result<WindowServerConnection.Notice, ApplicationFailure>>, ending: @escaping @Sendable () async -> Void) {
         let process: pid_t = instance.process.pid
+        let own: pid_t = getpid()
         do throws(ApplicationFailure) {
             observer = .success(
                 try AXNotificationObserver(process: process) { [weak self] element, name, fields in
                     guard let self else { return }
+                    let processed: Bool = processedNotifications.values.contains(name)
+                    if processed, let report = Processed(name, fields: fields, from: own) {
+                        for span in processing.withLock({ held in Array(held.values) }) { span.yield(report) }
+                    }
+                    guard !processed else { return }
                     let named: [AXUIElement] = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements]
                         .flatMap { key in (fields[key] as? [AnyObject])?.compactMap(AXUIElement.decode) ?? [] }
                     let announcement: String? = name == .announcementRequested ? (fields[.announcement] as? NSAttributedString)?.string ?? (fields[.announcement] as? String) : nil
@@ -203,15 +217,27 @@ package actor ApplicationSession {
 
     private func register() {
         guard case .success(let observer) = observer else { return }
-        let wanted: Set<NSAccessibility.Notification> = mode == .active ? Set(notifications) : passiveNotifications
-        let added: [(notification: NSAccessibility.Notification, answer: AXError)] = notifications.filter { notification in
+        if mode == .active, supported == nil {
+            let read = applicationElement.attributes(Array(processedNotifications.keys))
+            supported = read.answer == .success ? Set(processedNotifications.filter { attribute, _ in read.values[attribute]?.bool == true }.values) : nil
+        }
+        let spanning: Bool = processing.withLock { held in !held.isEmpty }
+        let unwanted: Set<NSAccessibility.Notification> = Set(processedNotifications.values).subtracting(supported ?? []).union(spanning ? [] : [.mainThreadIdle])
+        let wanted: Set<NSAccessibility.Notification> = mode == .active ? Set(notifications).subtracting(unwanted) : passiveNotifications
+        let adding: [NSAccessibility.Notification] = notifications.filter { (notification: NSAccessibility.Notification) -> Bool in
             wanted.contains(notification) && !answered.contains(notification)
         }
-        .map { notification in (notification, observer.addNotification(notification, for: applicationElement)) }
-        let removed: [(notification: NSAccessibility.Notification, answer: AXError)] =
-            steps.running > 0
-            ? []
-            : answered.subtracting(wanted).map { notification in (notification, observer.removeNotification(notification, for: applicationElement)) }
+        let added: [(notification: NSAccessibility.Notification, answer: AXError)] = adding.map {
+            (notification: NSAccessibility.Notification) -> (notification: NSAccessibility.Notification, answer: AXError) in
+            (notification, observer.addNotification(notification, for: applicationElement))
+        }
+        let removing: [NSAccessibility.Notification] = answered.subtracting(wanted).filter { (notification: NSAccessibility.Notification) -> Bool in
+            steps.running == 0 || notification == .mainThreadIdle
+        }
+        let removed: [(notification: NSAccessibility.Notification, answer: AXError)] = removing.map {
+            (notification: NSAccessibility.Notification) -> (notification: NSAccessibility.Notification, answer: AXError) in
+            (notification, observer.removeNotification(notification, for: applicationElement))
+        }
         let addedNotifications: [NSAccessibility.Notification] = added.filter { entry in entry.answer != .cannotComplete }.map(\.notification)
         let removedNotifications: [NSAccessibility.Notification] = removed.filter { entry in entry.answer != .cannotComplete }.map(\.notification)
         answered.formUnion(addedNotifications)
@@ -247,7 +273,7 @@ package actor ApplicationSession {
 
     private func manuallyAccessible(_ enabled: Bool) -> ApplicationFailure? {
         let answer = AXUIElementSetAttributeValue(applicationElement, NSAccessibility.Attribute.manualAccessibility.rawValue as CFString, enabled as NSNumber)
-        return [.success, .attributeUnsupported].contains(answer) ? nil : applicationElement.failure(answer, reading: NSAccessibility.Attribute.manualAccessibility.rawValue)
+        return answer == .success ? nil : applicationElement.failure(answer, reading: NSAccessibility.Attribute.manualAccessibility.rawValue)
     }
 
     func report(_ found: Result<DiagnosticReport, ProcessFailure>) { emit(found.map(InstanceEvent.Change.reported(report:))) }
@@ -281,6 +307,8 @@ package actor ApplicationSession {
         let blocking: Bool = state[case: \.running]?.status.is(\.unresponsive) == true
         let before: [CGWindowID: InstanceState.Window] = Dictionary(windows(blocking: blocking).map { row in (row.number, row) }) { first, _ in first }
         rows = listed
+        let numbered: Set<CGWindowID> = Set(listed.map(\.number))
+        notifiedWindows = notifiedWindows.filter { number, _ in numbered.contains(number) }
         let shown: [InstanceState.Window] = windows(blocking: blocking)
         let after: [CGWindowID: InstanceState.Window] = Dictionary(shown.map { row in (row.number, row) }) { first, _ in first }
         let numbers: OrderedSet<CGWindowID> = OrderedSet(shown.map(\.number) + before.keys.sorted())
@@ -367,6 +395,8 @@ package actor ApplicationSession {
         for subscriber in ending.values { subscriber.finish() }
         let waiting: [NSAccessibility.Notification: [UUID: AsyncStream<Void>.Continuation]] = noticed.withLock { noticed in exchange(&noticed.waiting, with: [:]) }
         for waiter in waiting.values.flatMap(\.values) { waiter.finish() }
+        let spans: [UUID: AsyncStream<Processed>.Continuation] = processing.withLock { held in exchange(&held, with: [:]) }
+        for span in spans.values { span.finish() }
         let running: [Task<Void, Never>] = exchange(&tasks, with: []) + [exchange(&sampling, with: nil)?.task].compactMap(\.self)
         for task in running { task.cancel() }
         for task in running { await task.value }
@@ -380,6 +410,19 @@ package actor ApplicationSession {
         case event(InstanceEvent)
         case observation(SessionSnapshot)
         case failure(ApplicationFailure)
+    }
+
+    enum Processed: Sendable {
+        case event(userData: Int64, stateID: Int64)
+        case idle
+
+        init?(_ name: NSAccessibility.Notification, fields: [NSAccessibility.NotificationUserInfoKey: Any], from process: pid_t) {
+            switch (name, fields[.eventSourceProcessID] as? pid_t, fields[.eventSourceUserData] as? Int64, fields[.eventSourceStateID] as? Int64) {
+                case (.mainThreadIdle, _, _, _): self = .idle
+                case (.eventProcessed, .some(process), .some(let userData), .some(let stateID)): self = .event(userData: userData, stateID: stateID)
+                case (_, _, _, _): return nil
+            }
+        }
     }
 
     package struct SessionSnapshot: Encodable, Sendable {
@@ -427,6 +470,42 @@ package actor ApplicationSession {
         continuation.onTermination = { _ in self.noticed.withLock { noticed in noticed.waiting[name]?[id] = nil } }
         noticed.withLock { noticed in noticed.waiting[name, default: [:]][id] = continuation }
         return stream
+    }
+
+    func processed() -> (reports: AsyncStream<Processed>, idling: Bool)? {
+        guard case .success = observer, answered.contains(.eventProcessed) else { return nil }
+        let (reports, continuation) = AsyncStream<Processed>.makeStream()
+        let id = UUID()
+        continuation.onTermination = { _ in
+            self.processing.withLock { held in held[id] = nil }
+            Task { await self.register() }
+        }
+        processing.withLock { held in held[id] = continuation }
+        register()
+        return (reports, answered.contains(.mainThreadIdle))
+    }
+
+    nonisolated func delivered(
+        _ proving: (userData: ClosedRange<Int64>, stateID: Int64)?,
+        in reports: AsyncStream<Processed>?,
+        clock: some Clock<Duration>,
+    ) async throws(ApplicationFailure) -> Bool {
+        guard let proving, let reports else { return false }
+        let subject = "events delivered to \(instance.application.name)"
+        return try await Task.withTimeout(messagingTimeout, expired: ApplicationFailure(subject: subject, reason: .unansweredMayHaveRun), clock: clock) {
+            () async throws(ApplicationFailure) -> Bool in
+            for await case .event(proving.userData, proving.stateID) in reports { return true }
+            throw ApplicationFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+        }
+    }
+
+    nonisolated func drained(_ reports: AsyncStream<Processed>?, clock: some Clock<Duration>, within limit: Duration) async throws(ApplicationFailure) -> Bool {
+        guard let reports else { return false }
+        let subject = "main thread of \(instance.application.name)"
+        return try await Task.withTimeout(limit, clock: clock) { () async throws(ApplicationFailure) -> Bool in
+            for await case .idle in reports { return true }
+            throw ApplicationFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+        } ?? false
     }
 
     package var current: InstanceState { state }
@@ -525,6 +604,7 @@ package actor ApplicationSession {
     private enum Reach {
         case window
         case menu
+        case web
     }
 
     private func read(_ element: AXUIElement) -> (answer: AXError, element: Element) {
@@ -543,7 +623,11 @@ package actor ApplicationSession {
     private func application() throws(ApplicationFailure) -> Element {
         let (answer, app) = read(applicationElement)
         guard answer == .success else { throw applicationElement.failure(answer, reading: NSAccessibility.Attribute.windows.rawValue) }
-        return app
+        guard let listed = app.values[.windows]?.list, !notifiedWindows.isEmpty else { return app }
+        let windows: OrderedSet<Int> = OrderedSet(listed.compactMap(\.element) + notifiedWindows.values.map { element in intern(element) })
+        var shown: Element = app
+        shown.values[.windows] = .list(values: windows.map { id in AttributeValue.element(id: id) })
+        return shown
     }
 
     private func walk(_ starts: [(id: Int, reach: Reach, depth: Int)], page: AccessibilitySnapshot.Page?) throws(ApplicationFailure) -> (elements: [Int: Element], truncated: [Int]) {
@@ -562,8 +646,17 @@ package actor ApplicationSession {
             }
             let reach: Reach = next.reach == .menu && node.role.map(menuRoles.contains) == false ? .window : next.reach
             let depth: Int = reach == next.reach ? next.depth : Int.max
-            let children: [Int] = depth > 0 ? node.children(paging: page) : []
-            pending += children.reversed().map { child in (child, next.id, reach, depth - 1) }
+            let searched: Bool =
+                try depth > 0 && node.role == .webAreaRole ? element.parameterizedAttributes().contains(.uiElementsForSearchPredicateParameterizedAttribute) : false
+            let (children, below): ([Int], Reach) =
+                switch (depth > 0, searched, reach, page?.collection == next.id) {
+                    case (false, _, _, _), (true, false, .web, false): ([], reach)
+                    case (true, true, _, _):
+                        (try element.elements(matching: [.anyTypeSearchKey], containing: nil, visibleOnly: true).map { (found: AXUIElement) -> Int in intern(found) }, .web)
+                    case (true, false, .web, true): (node.children(paging: page), .window)
+                    case (true, false, .window, _), (true, false, .menu, _): (node.children(paging: page), reach)
+                }
+            pending += children.reversed().map { child in (child, next.id, below, depth - 1) }
             if let parent = node.values[.parent]?.element, reach != .menu, parent != top, elements[parent] == nil { pending.append((parent, nil, .window, 0)) }
         }
         return (elements, [])
@@ -698,6 +791,10 @@ package actor ApplicationSession {
 
     private func reconcile(_ marked: [AXUIElement: Set<NSAccessibility.Notification>]) throws(ApplicationFailure) {
         register()
+        notifiedWindows = notifiedWindows.filter { _, element in marked[element]?.contains(.uiElementDestroyed) != true }
+        for (element, names) in marked where !names.isDisjoint(with: windowNaming) && !notifiedWindows.values.contains(element) && element.role == .window {
+            if let number = element.window { notifiedWindows[number] = element }
+        }
         for (element, names) in marked where !names.isDisjoint(with: moving) {
             guard let ref = table[element].flatMap({ id in owners[id] }), let container = open[ref], let frame = element.frame else { continue }
             emit(.moved(container: ref, kind: container.kind, frame: frame))
@@ -707,6 +804,10 @@ package actor ApplicationSession {
             shut(menu)
         }
         for (element, names) in marked where names.contains(.menuOpened) { try track(element) }
+        for (element, names) in marked where names.contains(.selectedTextChanged) {
+            guard let ref = table[element].flatMap({ id in owners[id] }), let held = controls[ref] else { continue }
+            emit(.selection(control: ref, kind: held.control.kind, evidence: .attribute))
+        }
         let changed: [AXUIElement: Element] = Dictionary(
             uniqueKeysWithValues: marked.compactMap { entry -> (AXUIElement, Element)? in
                 guard entry.value.contains(.valueChanged), entry.value.isDisjoint(with: invalidating) else { return nil }
@@ -794,9 +895,10 @@ package actor ApplicationSession {
             do throws(ApplicationFailure) {
                 if !held, instance.application.activationPolicy != .prohibited || !marked.isEmpty { try reconcile(marked) }
                 let writes: Bool = !held && mode == .active && manual == nil
-                let refused: ApplicationFailure? = writes ? manuallyAccessible(true) : nil
+                let accepts: Bool = try writes ? applicationElement.settable(.manualAccessibility) : false
+                let refused: ApplicationFailure? = accepts ? manuallyAccessible(true) : nil
                 if let refused, refused.reason.is(\.unanswered) || refused.reason.is(\.unansweredMayHaveRun) || refused.reason == .system(.noSuchProcess) { throw refused }
-                if writes { manual = refused == nil }
+                if writes { manual = accepts && refused == nil }
                 if let refused { send(.failure(refused)) }
             } catch  where error.reason.is(\.unanswered) || error.reason.is(\.unansweredMayHaveRun) {
                 deferredNotifications = marked
@@ -900,12 +1002,15 @@ package actor ApplicationSession {
                 }
                 return InterfaceTree(sequence: sequence, containers: tree.containers.filter { read in read.ref == held.container }, located: tree.located)
             case .text(let ref):
-                guard let id = located[ref], let element = handles[id], let held = controls[ref], let root = root(of: held.control.locator) else { throw stale(ref) }
+                let scope: (locator: Locator, container: Int)? =
+                    controls[ref].map { (held: (control: Control, container: Int)) -> (locator: Locator, container: Int) in (held.control.locator, held.container) }
+                    ?? open[ref].map { (held: Container) -> (locator: Locator, container: Int) in (held.locator, held.ref) }
+                guard let id = located[ref], let element = handles[id], let scope, let root = root(of: scope.locator) else { throw stale(ref) }
                 var read = try snapshot(of: try application(), full: [root])
                 let record: Element? = read.elements.first { record in record.id == id }
                 read.runs[id] = try record.map { (record: Element) throws(ApplicationFailure) in try element.runs(of: record, interning: intern) } ?? []
                 let tree = InterfaceTree(read, sequence: sequence, ref: intern)
-                return InterfaceTree(sequence: sequence, containers: tree.containers.filter { container in container.ref == held.container }, located: tree.located)
+                return InterfaceTree(sequence: sequence, containers: tree.containers.filter { container in container.ref == scope.container }, located: tree.located)
             case .menus:
                 return InterfaceTree(sequence: sequence, containers: bars + levels.values, located: [:])
         }
@@ -1196,7 +1301,7 @@ package actor ApplicationSession {
             let control: Control? = self.locators.firstIndex(of: Locator(steps: Array(steps[...index]))).flatMap { ref in self.controls[ref]?.control }
             return switch (control, index < steps.count - 1, opening) {
                 case (.some(let control), false, .some(let action)): (control, action)
-                case (.some(let control), _, _) where control.opens != nil || pressOpened.contains(control.role): (control, .press)
+                case (.some(let control), _, _) where control.opens != nil || control.opensPopup: (control, .press)
                 case (.some(let control), true, _) where steps[index + 1].role == .element(.menu): (control, .showMenu)
                 case (.some, _, _), (.none, _, _): nil
             }

@@ -71,14 +71,14 @@ const Step = Schema.Union([
     Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Element.Modifier), hold: Milliseconds }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
 const StepOutcome = Schema.Struct({
-    proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'posted', 'unanswered', 'exit', 'unchanged']),
+    proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'delivered', 'posted', 'unanswered', 'exit', 'unchanged']),
     route: Schema.optionalKey(Route),
     tried: Schema.Array(Schema.Struct({ route: Kind, failure: ApplicationFailure.Stated })),
     activation: Schema.optionalKey(Instance.ActivationState),
     popUps: Schema.Array(Schema.Struct({ window: Element.WindowNumber, closed: Schema.Boolean })),
     scrolled: Schema.optionalKey(Schema.Struct({ horizontal: Schema.optionalKey(Schema.Finite), vertical: Schema.optionalKey(Schema.Finite), rows: Schema.optionalKey(Schema.Int), showing: Schema.Array(Schema.Struct({ index: Schema.Int, label: Schema.optionalKey(Schema.String) })) })),
     resolved: Schema.optionalKey(Schema.Struct({ ref: Element.Ref, effect: Schema.Literals(['pressed', 'selected', 'focused']) })),
-    evidence: Schema.optionalKey(Schema.Struct({ ref: Schema.optionalKey(Element.Ref) })),
+    evidence: Schema.optionalKey(Schema.Struct({ ref: Schema.optionalKey(Element.Ref), change: Schema.Literals(['value', 'selection', 'title', 'expanded', 'focused', 'opened', 'closed', 'window', 'drawn']) })),
     openedContainer: Schema.optionalKey(Element.Ref),
     restored: Schema.optionalKey(ApplicationFailure.Stated),
 });
@@ -91,15 +91,17 @@ const Pasteboard = Schema.Struct({
     content: Schema.optionalKey(Schema.TaggedUnion({ text: { value: Schema.String }, withheld: {}, concealed: {} })),
 });
 const LogEntry = Schema.Struct({
-    timestamp: Schema.DateTimeUtcFromString,
-    messageType: Schema.Literals(['Debug', 'Info', 'Default', 'Error', 'Fault']),
-    processID: Schema.Int,
-    processImagePath: Schema.String,
-    senderImagePath: Schema.String,
+    date: Schema.DateTimeUtcFromString,
+    level: Schema.Literals(['debug', 'info', 'notice', 'error', 'fault']),
+    processIdentifier: Schema.Int,
+    process: Schema.String,
+    sender: Schema.String,
     subsystem: Schema.String,
     category: Schema.String,
-    eventMessage: Schema.String,
+    composedMessage: Schema.String,
 });
+const Fields = Schema.Record(Schema.String, Schema.Finite);
+const SystemLoad = Schema.Struct({ vmStatistics: Fields, swapUsage: Fields, loadAverage: Schema.Array(Schema.Finite) });
 const Written = ApplicationFailure.read(Schema.Array(Schema.URL));
 const Action = {
     Route,
@@ -116,8 +118,8 @@ const Action = {
         diagnosis: Schema.optionalKey(
             Schema.Struct({
                 usage: Instance.State.cases.running.fields.usage.schema,
-                load: ApplicationFailure.read(Schema.Struct({ processorIdle: Schema.optionalKey(Schema.Finite), swapins: Schema.optionalKey(Schema.Finite), swapouts: Schema.optionalKey(Schema.Finite) })),
-                faults: ApplicationFailure.read(Schema.Array(Schema.Struct(Struct.pick(LogEntry.fields, ['messageType', 'subsystem', 'category', 'eventMessage'])))),
+                load: ApplicationFailure.read(Schema.Struct({ processorIdle: Schema.optionalKey(Schema.Finite), processorsIdle: Schema.Finite.pipe(Schema.NullOr, Schema.Array), vmStatistics: Fields, end: SystemLoad })),
+                faults: ApplicationFailure.read(Schema.Array(Schema.Struct(Struct.pick(LogEntry.fields, ['level', 'subsystem', 'category', 'composedMessage'])))),
             }),
         ),
         written: Schema.optionalKey(Written),

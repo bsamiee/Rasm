@@ -1,4 +1,3 @@
-import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
@@ -80,10 +79,10 @@ const Diagnostics = {
         const logged = Result.match(unified, {
             onFailure: ({ message }) => [{ value: message }],
             onSuccess: (events) => {
-                const entries = events.map(({ timestamp, messageType, subsystem, category, processImagePath, senderImagePath, eventMessage }) => ({
-                    process: basename(processImagePath),
-                    at: Option.some(timestamp),
-                    text: [messageType, subsystem, category, ...(senderImagePath === processImagePath ? [] : [`from ${basename(senderImagePath)}`]), eventMessage].filter(String.isNonEmpty).join(' '),
+                const entries = events.map(({ date, level, subsystem, category, process, sender, composedMessage }) => ({
+                    process,
+                    at: Option.some(date),
+                    text: [level, subsystem, category, ...(sender === process ? [] : [`from ${sender}`]), composedMessage].filter(String.isNonEmpty).join(' '),
                 }));
                 return Record.collect(
                     Array.groupBy(entries, ({ process }) => process),

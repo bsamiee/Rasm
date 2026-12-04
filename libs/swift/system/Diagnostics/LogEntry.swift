@@ -1,199 +1,208 @@
-import Darwin
-import DequeModule
-import Encoding
 package import Foundation
+import OSLog
 package import Processes
 import Security
 import Subprocess
 import System
 import os
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let timestampFormat = Date.ISO8601FormatStyle(dateTimeSeparator: .space, includingFractionalSeconds: true)
-private let decoder = JSONDecoder()
-private let windowLead = 1
-private let firstWindow: TimeInterval = 60
-private let logger = Logger()
-private let ticksPerSecond: Double = {
-    var timebase = mach_timebase_info_data_t()
-    unsafe mach_timebase_info(&timebase)
-    return Double(NSEC_PER_SEC) * Double(timebase.denom) / Double(timebase.numer)
-}()
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct LogEntry: Codable, Sendable {
+package struct LogEntry: Encodable, Sendable {
     package enum Source: Sendable {
         case process(pid_t)
         case executable(URL)
     }
 
-    package enum Level: String, Codable, Sendable {
-        case debug = "Debug"
-        case info = "Info"
-        case notice = "Default"
-        case error = "Error"
-        case fault = "Fault"
-    }
+    package enum Level: String, CaseIterable, Encodable, Sendable {
+        case debug
+        case info
+        case notice
+        case error
+        case fault
 
-    fileprivate enum CodingKeys: String, CodingKey {
-        case date = "timestamp"
-        case level = "messageType"
-        case processIdentifier = "processID"
-        case processImagePath
-        case senderImagePath
-        case subsystem
-        case category
-        case composedMessage = "eventMessage"
+        private static let levels: [OSLogEntryLog.Level: Self] = Dictionary(uniqueKeysWithValues: allCases.map { level in (level.codes.level, level) })
+        private static let messageTypes: [String: Self] = Dictionary(uniqueKeysWithValues: allCases.map { level in (level.codes.messageType, level) })
+
+        init?(_ level: OSLogEntryLog.Level) {
+            guard let known = Self.levels[level] else { return nil }
+            self = known
+        }
+
+        init?(messageType: String) {
+            guard let known = Self.messageTypes[messageType] else { return nil }
+            self = known
+        }
+
+        var codes: (level: OSLogEntryLog.Level, logType: OSLogType, messageType: String) {
+            switch self {
+                case .debug: (.debug, .debug, "Debug")
+                case .info: (.info, .info, "Info")
+                case .notice: (.notice, .default, "Default")
+                case .error: (.error, .error, "Error")
+                case .fault: (.fault, .fault, "Fault")
+            }
+        }
     }
 
     let date: Date
     let level: Level
     let processIdentifier: pid_t
-    let processImagePath: String
-    let senderImagePath: String
+    let process: String
+    let sender: String
     let subsystem: String
     let category: String
     let composedMessage: String
+}
 
-    package init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        level = try fields.decode(Level.self, forKey: .level)
-        date = try Date(fields.decode(String.self, forKey: .date), strategy: timestampFormat)
-        processIdentifier = try fields.decode(pid_t.self, forKey: .processIdentifier)
-        processImagePath = try fields.decode(String.self, forKey: .processImagePath)
-        senderImagePath = try fields.decode(String.self, forKey: .senderImagePath)
-        subsystem = try fields.decode(String.self, forKey: .subsystem)
-        category = try fields.decode(String.self, forKey: .category)
-        composedMessage = try fields.decode(String.self, forKey: .composedMessage)
-    }
-
-    package func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(date, forKey: .date)
-        try fields.encode(level, forKey: .level)
-        try fields.encode(processIdentifier, forKey: .processIdentifier)
-        try fields.encode(processImagePath, forKey: .processImagePath)
-        try fields.encode(senderImagePath, forKey: .senderImagePath)
-        try fields.encode(subsystem, forKey: .subsystem)
-        try fields.encode(category, forKey: .category)
-        try fields.encode(composedMessage, forKey: .composedMessage)
+extension LogEntry {
+    init?(_ entry: OSLogEntryLog) {
+        guard let level = Level(entry.level) else { return nil }
+        self.init(
+            date: entry.date,
+            level: level,
+            processIdentifier: entry.processIdentifier,
+            process: entry.process,
+            sender: entry.sender,
+            subsystem: entry.subsystem,
+            category: entry.category,
+            composedMessage: entry.composedMessage,
+        )
     }
 }
 
-private struct Line: Decodable {
-    let level: Lenient<LogEntry.Level>?
-    let entry: LogEntry?
+extension LogEntry: Decodable {
+    private enum Event: String, CodingKey {
+        case timestamp
+        case messageType
+        case processID
+        case processImagePath
+        case senderImagePath
+        case subsystem
+        case category
+        case eventMessage
+    }
 
-    init(from decoder: any Decoder) throws {
-        level = try decoder.container(keyedBy: LogEntry.CodingKeys.self).decodeIfPresent(Lenient<LogEntry.Level>.self, forKey: .level)
-        entry =
-            switch level {
-                case .some(.known): try LogEntry(from: decoder)
-                case .some(.unknown), .none: nil
-            }
+    private static let timestamp = Date.ISO8601FormatStyle(dateTimeSeparator: .space, includingFractionalSeconds: true)
+
+    package init(from decoder: any Decoder) throws {
+        let event = try decoder.container(keyedBy: Event.self)
+        let messageType = try event.decode(String.self, forKey: .messageType)
+        guard let level = Level(messageType: messageType) else {
+            throw DecodingError.dataCorruptedError(forKey: .messageType, in: event, debugDescription: messageType)
+        }
+        try self.init(
+            date: Date(event.decode(String.self, forKey: .timestamp), strategy: Self.timestamp),
+            level: level,
+            processIdentifier: event.decode(pid_t.self, forKey: .processID),
+            process: NSString(string: event.decode(String.self, forKey: .processImagePath)).lastPathComponent,
+            sender: NSString(string: event.decode(String.self, forKey: .senderImagePath)).lastPathComponent,
+            subsystem: event.decode(String.self, forKey: .subsystem),
+            category: event.decode(String.self, forKey: .category),
+            composedMessage: event.decode(String.self, forKey: .eventMessage),
+        )
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LogEntry.Source {
-    fileprivate func filter(levels: [LogEntry.Level]?) throws(ProcessFailure) -> NSPredicate {
-        let shown = (levels ?? [.error, .fault]).map { level in NSPredicate(format: "logType == %@", level.rawValue.lowercased()) }
-        guard levels == nil else { return NSCompoundPredicate(orPredicateWithSubpredicates: shown) }
+    var subject: String {
+        switch self {
+            case .process(let pid): String(pid)
+            case .executable(let url): url.path(percentEncoded: false)
+        }
+    }
+
+    fileprivate func predicate(levels: [LogEntry.Level]?, containing text: String?) throws(ProcessFailure) -> NSPredicate {
+        let process: NSPredicate =
+            switch self {
+                case .process(let pid): NSPredicate(format: "processIdentifier == %d", pid)
+                case .executable(let url): NSPredicate(format: "processImagePath == %@", url.path(percentEncoded: false))
+            }
+        let scope: [NSPredicate] = [NSPredicate(format: "type == logEvent"), process]
+        let types = NSCompoundPredicate(
+            orPredicateWithSubpredicates: (levels ?? [.error, .fault]).map { (level: LogEntry.Level) -> NSPredicate in
+                NSPredicate(format: "logType == %@", NSNumber(value: level.codes.logType.rawValue))
+            }
+        )
+        let asked: [NSPredicate?] = [levels == nil ? nil : types, text.map { (text: String) -> NSPredicate in NSPredicate(format: "composedMessage CONTAINS[c] %@", text) }]
+        guard levels == nil, text == nil else { return NSCompoundPredicate(andPredicateWithSubpredicates: scope + asked.compactMap(\.self)) }
         let executable: URL =
             switch self {
                 case .process(let pid):
                     try Result { () throws(Errno) in try URL(filePath: ProcessInstance(of: pid).executable().string) }
-                        .mapError { error in ProcessFailure(subject: String(pid), reason: .system(error)) }.get()
+                        .mapError { (error: Errno) -> ProcessFailure in ProcessFailure(subject: subject, reason: .system(error)) }.get()
                 case .executable(let url): url
             }
         var (code, location): (SecStaticCode?, CFURL?) = (nil, nil)
         let created = unsafe SecStaticCodeCreateWithPath(executable as CFURL, [], &code)
         let status = code.map { code in unsafe SecCodeCopyPath(code, [], &location) } ?? created
         guard status == errSecSuccess, let location else {
-            throw ProcessFailure(subject: executable.path(percentEncoded: false), reason: .security(ProcessFailure.Status(security: status)))
+            throw ProcessFailure(subject: executable.path(percentEncoded: false), reason: .security(ProcessFailure.Status(security: status), nil))
         }
         let path = FilePath((location as URL).path(percentEncoded: false)).string
         let sender = NSPredicate(format: "senderImagePath == %@ OR senderImagePath BEGINSWITH %@", path, path + "/")
         let subsystem = Bundle(url: location as URL)?.bundleIdentifier.map { identifier in NSPredicate(format: "subsystem == %@ OR subsystem BEGINSWITH %@", identifier, identifier + ".") }
-        return NSCompoundPredicate(orPredicateWithSubpredicates: shown + [sender, subsystem].compactMap(\.self))
+        return NSCompoundPredicate(andPredicateWithSubpredicates: scope + [NSCompoundPredicate(orPredicateWithSubpredicates: [types, sender] + [subsystem].compactMap(\.self))])
     }
 }
 
 extension LogEntry {
+    private static let queue = DispatchQueue(label: String(reflecting: Self.self), attributes: .concurrent)
+
+    @concurrent
     package static func history(of source: Source, since start: Date?, limit: Int, levels: [Level]? = nil, containing text: String? = nil) async throws(ProcessFailure) -> [Self] {
-        let (now, tick) = (Date.now, Int64(mach_continuous_time()))
-        let earliest = min(max(0, start.map { start in tick - Int64(now.timeIntervalSince(start) * ticksPerSecond) } ?? 0), tick)
-        let windows = sequence(first: max(earliest, tick - Int64(firstWindow * ticksPerSecond))..<tick) { window in
-            window.lowerBound > earliest ? max(earliest, 2 * window.lowerBound - tick)..<window.lowerBound : nil
-        }
-        var entries: [Self] = []
-        for window in windows where entries.count < limit {
-            var held = Deque<Self>()
-            let wanted = limit - entries.count
-            try await read(during: window, of: source, levels: levels, containing: text) { (line: String) throws(ProcessFailure) in
-                if let entry = try entry(in: line)?.get() {
-                    held.append(entry)
-                    held.removeFirst(max(0, held.count - wanted))
-                }
+        let clock = ContinuousClock()
+        let earliest: Date = start ?? Date.now.addingTimeInterval(-(clock.systemEpoch.duration(to: clock.now) / .seconds(1)))
+        return try await withTaskExecutorPreference(queue) { () throws(ProcessFailure) -> [Self] in
+            let predicate = try NSCompoundPredicate(
+                orPredicateWithSubpredicates: [source.predicate(levels: levels, containing: text), NSPredicate(format: "date < %@", argumentArray: [earliest])]
+            )
+            do {
+                let store: OSLogStore =
+                    switch source {
+                        case .process(let pid) where pid == getpid(): try OSLogStore(scope: .currentProcessIdentifier)
+                        case .process, .executable: try OSLogStore.local()
+                    }
+                let entries = try store.getEntries(with: .reverse, at: store.position(timeIntervalSinceEnd: 0), matching: predicate)
+                let found: [Self] = Array(
+                    entries.lazy
+                        .prefix { (entry: OSLogEntry) -> Bool in entry.date >= earliest && !Task.isCancelled }
+                        .compactMap { (entry: OSLogEntry) -> Self? in (entry as? OSLogEntryLog).flatMap(Self.init(_:)) }
+                        .prefix(limit)
+                )
+                try Task.checkCancellation()
+                return found
+            } catch {
+                throw ProcessFailure(subject: source.subject, error)
             }
-            entries += held.reversed()
-        }
-        return entries
-    }
-
-    private static func entry(in line: String) -> Result<Self, ProcessFailure>? {
-        do {
-            let decoded = try decoder.decode(Line.self, from: Data(line.utf8))
-            if case .some(.unknown(let level)) = decoded.level { logger.error("Unified log event left out, as log names its level \(level, privacy: .public)") }
-            return decoded.entry.map(Result.success)
-        } catch {
-            let key: (any CodingKey)? =
-                switch error as? DecodingError {
-                    case .some(.keyNotFound(let key, _)): key
-                    case .some(.typeMismatch(_, let context)), .some(.valueNotFound(_, let context)), .some(.dataCorrupted(let context)): context.codingPath.last
-                    case .some, .none: nil
-                }
-            return .failure(ProcessFailure(subject: key.map { key in "Unified log event field \(key.stringValue)" } ?? "Unified log event", error))
         }
     }
 
-    private static func read(
-        during window: Range<Int64>,
-        of source: Source,
-        levels: [Level]?,
-        containing text: String?,
-        into sink: (String) throws(ProcessFailure) -> Void,
-    ) async throws(ProcessFailure) {
-        let process: NSPredicate =
-            switch source {
-                case .process(let pid): NSPredicate(format: "processIdentifier == %d", pid)
-                case .executable(let url): NSPredicate(format: "processImagePath == %@", url.path(percentEncoded: false))
+    package static func stream(of source: Source, levels: [Level]? = nil, containing text: String? = nil) throws(ProcessFailure) -> some AsyncSequence<Result<Self, ProcessFailure>, Never> & Sendable {
+        let included: [String] = [Level.info, .debug].filter { (level: Level) -> Bool in levels?.contains(level) ?? true }.map { (level: Level) -> String in "--\(level.rawValue)" }
+        let format: String = try source.predicate(levels: levels, containing: text).predicateFormat
+        let log = Configuration(executable: .path("/usr/bin/log"), arguments: Arguments(["stream", "--style", "ndjson", "--predicate", format] + included))
+        let (lines, continuation) = AsyncStream<Result<String, ProcessFailure>>.makeStream()
+        let reading = Task { () async -> Result<Void, ProcessFailure> in
+            await Result { () async throws(ProcessFailure) -> Void in
+                try await log.run(input: .none, output: .sequence) { execution in
+                    for try await line in execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])) where line.hasPrefix("{") { continuation.yield(.success(line)) }
+                }
             }
-        let filter: NSPredicate =
-            switch text {
-                case .some(let text): NSPredicate(format: "composedMessage CONTAINS[c] %@", text)
-                case .none: try source.filter(levels: levels)
+        }
+        continuation.onTermination = { _ in reading.cancel() }
+        Task {
+            if case .failure(let error) = await reading.value { continuation.yield(.failure(error)) }
+            continuation.finish()
+        }
+        let decoder = JSONDecoder()
+        return lines.map { (read: Result<String, ProcessFailure>) -> Result<Self, ProcessFailure> in
+            read.flatMap { (line: String) -> Result<Self, ProcessFailure> in
+                Result { () throws(any Error) -> Self in try decoder.decode(Self.self, from: Data(line.utf8)) }
+                    .mapError { (error: any Error) -> ProcessFailure in ProcessFailure(subject: source.subject, error) }
             }
-        let clauses: [NSPredicate] = [
-            NSPredicate(format: "type == logEvent"),
-            process,
-            NSPredicate(format: "machContinuousTimestamp >= %@ AND machContinuousTimestamp < %@", argumentArray: [window.lowerBound, window.upperBound]),
-            filter,
-        ]
-        let boot = Date.now.timeIntervalSince1970 - Double(mach_continuous_time()) / ticksPerSecond
-        let command = [
-            "show",
-            "--start", "@\(Int(boot + Double(window.lowerBound) / ticksPerSecond) - windowLead)",
-            "--end", "@\(Int((boot + Double(window.upperBound) / ticksPerSecond).rounded(.up)) + windowLead)",
-        ]
-        let shown = [Level.info, .debug].filter { level in levels?.contains(level) ?? true }.map { level in "--\(level.rawValue.lowercased())" }
-        let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: clauses)
-        let log = Configuration(executable: .path("/usr/bin/log"), arguments: Arguments(command + shown + ["--predicate", predicate.predicateFormat, "--style", "ndjson"]))
-        try await log.run(input: .none, output: .sequence) { execution in
-            for try await line in execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])) where line.hasPrefix("{") { try sink(line) }
         }
     }
 }

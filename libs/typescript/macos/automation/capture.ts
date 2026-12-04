@@ -9,9 +9,12 @@ import { ApplicationFailure } from '#/failure';
 const RecognizedText = Schema.Struct({
     text: Schema.String,
     frame: Element.Frame,
-    shortcut: Schema.optionalKey(Schema.String),
-    isTitle: Schema.Boolean,
     enabled: Schema.Boolean,
+});
+const RecognizedBarcode = Schema.Struct({
+    payload: Schema.optionalKey(Schema.String),
+    symbology: Schema.String,
+    frame: Element.Frame,
 });
 const Frame = Schema.Struct({
     png: Schema.Uint8Array,
@@ -23,6 +26,7 @@ const Frame = Schema.Struct({
     document: Schema.optionalKey(Schema.String),
     activation: Schema.optionalKey(Instance.ActivationState),
     text: RecognizedText.pipe(Schema.Array, Schema.optionalKey),
+    barcodes: RecognizedBarcode.pipe(Schema.Array, Schema.optionalKey),
     at: Schema.optionalKey(Schema.DateTimeUtcFromString),
     changed: Schema.optionalKey(Element.Frame),
     markers: Schema.Union([Schema.TaggedStruct('step', { index: Schema.Int, at: Schema.DateTimeUtcFromString }), Schema.TaggedStruct('event', Event.InstanceEvent.fields)]).pipe(Schema.Array, Schema.optionalKey),

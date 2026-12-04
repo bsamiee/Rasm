@@ -135,31 +135,6 @@ package struct Installation: Encodable, Hashable, Sendable {
         let extensions: [String]
     }
 
-    package struct Quarantine: CustomStringConvertible, Encodable, Hashable, Sendable {
-        private enum CodingKeys: CodingKey {
-            case agentName, originURL
-        }
-
-        let agentName: String?
-        let type: String?
-        let originURL: URL?
-        let timeStamp: Date?
-
-        init(_ properties: [String: Any]) {
-            agentName = properties[kLSQuarantineAgentNameKey as String] as? String
-            type = properties[kLSQuarantineTypeKey as String] as? String
-            originURL = properties[kLSQuarantineOriginURLKey as String] as? URL
-            timeStamp = properties[kLSQuarantineTimeStampKey as String] as? Date
-        }
-
-        package var description: String {
-            let facts: [String?] = [
-                type, agentName.map { agent in "by \(agent)" }, originURL.map { origin in "from \(origin.absoluteString)" }, timeStamp.map { stamp in "at \(stamp.ISO8601Format())" },
-            ]
-            return facts.compactMap(\.self).joined(separator: " ")
-        }
-    }
-
     package struct Claim: Codable, Hashable, Sendable {
         let prefixes: [String]
         let server: String

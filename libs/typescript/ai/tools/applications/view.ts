@@ -90,15 +90,15 @@ const formatFrames = ({ instance, state, before = state }: Pick<Instance, 'insta
             ...Array.fromNullishOr(frame.document).map((url) => `document: ${url}`),
         ];
         const [[x, y], [across, down]] = frame.frame;
-        const recognized = (frame.text ?? []).map(({ text: read, frame: [[left, top], [wide, high]], shortcut, isTitle, enabled }) => {
+        const center = ([[left, top], [wide, high]]: typeof Element.Frame.Type) => {
             const cx = across > 0 && frame.width > 0 ? Math.min(frame.width - 1, Math.max(0, Math.round(((left + wide / 2 - x) * frame.width) / across))) : 0;
             const cy = down > 0 && frame.height > 0 ? Math.min(frame.height - 1, Math.max(0, Math.round(((top + high / 2 - y) * frame.height) / down))) : 0;
-            return new Row({
-                head: [`[${cx},${cy}]`],
-                value: Format.quoted(read),
-                facts: [...Array.fromNullishOr(shortcut).map(Format.quoted), ...(enabled ? [] : ['disabled']), ...(isTitle ? ['title'] : [])],
-            });
-        });
+            return `[${cx},${cy}]`;
+        };
+        const recognized = [
+            ...(frame.text ?? []).map(({ text: read, frame: box, enabled }) => new Row({ head: [center(box)], value: Format.quoted(read), facts: enabled ? [] : ['disabled'] })),
+            ...(frame.barcodes ?? []).map(({ payload, symbology, frame: box }) => new Row({ head: [center(box)], ...(payload === undefined ? {} : { value: Format.quoted(payload) }), facts: [symbology] })),
+        ];
         const captured = Record.getSomes(Record.fromIterableWith(whole ? frame.windows : [], (number) => [`${number}`, Record.get(initial, `${number}`)]));
         const moved = Record.some(captured, (rectangle, id) => !Equal.equals(rectangle, final[id]));
         const placement = whole ? Array.take(frame.windows, 1).map((number) => Tuple.make(`${number}`, { instance, named: caption, bounds: captured, moved: moved || !Record.has(captured, `${number}`), ...Struct.pick(frame, ['frame', 'windows', 'width', 'height']) })) : [];

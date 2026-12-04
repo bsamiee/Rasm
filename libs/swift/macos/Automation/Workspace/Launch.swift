@@ -66,7 +66,7 @@ extension NSWorkspace {
                         try await documents.isEmpty
                         ? openApplication(at: installation.url, configuration: configuration) : open(documents, withApplicationAt: installation.url, configuration: configuration)
                 } catch {
-                    let quarantine: Result<Installation.Quarantine?, ApplicationFailure> = Result { () throws(ApplicationFailure) in try installation.quarantine }
+                    let quarantine: Result<Quarantine?, ApplicationFailure> = Result { () throws(ApplicationFailure) in try installation.quarantine }
                     if case .failure(let unread) = quarantine { output.yield(.failed(failure: unread)) }
                     throw ApplicationFailure(
                         subject: installation.url.path(percentEncoded: false),

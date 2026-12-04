@@ -5,15 +5,15 @@ import CasePaths
 import CasePathsCore
 import Concurrency
 import CoreGraphics
-import DequeModule
 import Diagnostics
 package import Encoding
 import Files
 import Host
+import IOKit
+import IOKit.hidsystem
 import Processes
 import SPI.AppKit
 import SPI.HIServices
-import Synchronization
 import System
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -21,7 +21,7 @@ import System
 private let once = Input.Schedule(count: 1, every: nil, jitter: .zero)
 private let everyEdge: Set<Input.Edge> = Set(Input.Edge.allCases)
 private let downs: Set<CGEventType> = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-private let selections: [NSAccessibility.Role: NSAccessibility.Attribute] = [.outline: .selectedRows, .table: .selectedRows, .list: .selectedChildren, .browser: .selectedChildren]
+private let selecting: [NSAccessibility.Attribute] = [.selectedRows, .selectedChildren, .selectedCells]
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -125,7 +125,7 @@ package struct ActionStep: TaggedDecoding, Hashable, Sendable, CustomStringConve
 
     struct StepOutcome: Encodable, Equatable, Sendable {
         enum Proof: String, Encodable, Sendable {
-            case accepted, change, value, scrollLimit, posted, unanswered, exit, unchanged
+            case accepted, change, value, scrollLimit, delivered, posted, unanswered, exit, unchanged
         }
 
         struct Attempt: Encodable, Equatable, Sendable {
@@ -426,64 +426,16 @@ extension ActionStep {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-private final class InputTimings: Sendable {
-    struct Values: Sendable {
-        let doubleClick: Duration
-        let keyRepeat: (delay: Duration, interval: Duration)
-        let frames: [CGDirectDisplayID: Duration]
-    }
-
-    static let shared = InputTimings()
-
-    private let cached: Mutex<Values?> = Mutex(nil)
-    private let observers: Mutex<[any NSObjectProtocol]> = Mutex([])
-
-    private init() {
-        observers.withLock { tokens in
-            tokens = [UserDefaults.didChangeNotification, NSApplication.didChangeScreenParametersNotification].map { name in
-                NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
-                    self?.cached.withLock { $0 = nil }
-                }
-            }
-        }
-    }
-
-    deinit {
-        observers.withLock { tokens in
-            for observer in tokens { NotificationCenter.default.removeObserver(observer) }
-            tokens.removeAll()
-        }
-    }
-
-    func current() async -> Values {
-        if let hit = cached.withLock({ $0 }) { return hit }
-        let read: Values = await MainActor.run { () -> Values in
-            let frames: [CGDirectDisplayID: Duration] = Dictionary(
-                NSScreen.screens.compactMap { (screen: NSScreen) -> (CGDirectDisplayID, Duration)? in
-                    guard let display = screen.cgDirectDisplayID, screen.minimumRefreshInterval > 0 else { return nil }
-                    return (display, Duration.seconds(screen.minimumRefreshInterval))
-                }
-            ) { first, _ in first }
-            return Values(
-                doubleClick: Duration.seconds(NSEvent.doubleClickInterval),
-                keyRepeat: (delay: Duration.seconds(NSEvent.keyRepeatDelay), interval: Duration.seconds(NSEvent.keyRepeatInterval)),
-                frames: frames,
-            )
-        }
-        cached.withLock { $0 = read }
-        return read
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ActionStep {
     fileprivate typealias Plan = (window: CGWindowID?, plan: ExecutionPlan, tried: [StepOutcome.Attempt])
     fileprivate typealias Read = (element: Element, handles: [AXUIElement])
     fileprivate typealias InputEnvironment = (
-        layout: @Sendable (Character, Set<Modifier>) -> [Stroke]?, frames: [CGDirectDisplayID: Duration], doubleClick: Duration, keyRepeat: (delay: Duration, interval: Duration)
+        layout: @Sendable (Character, Set<Modifier>) -> [Stroke]?,
+        frame: @Sendable (SIMD2<Double>?) throws(ApplicationFailure) -> Duration,
+        doubleClick: Duration,
+        keyRepeat: (delay: Duration, interval: Duration)?,
     )
     fileprivate typealias Scroll = (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?)
     fileprivate typealias HitTarget = (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect?)
@@ -582,7 +534,7 @@ extension ActionStep {
                 throw ApplicationFailure(subject: element.name, reason: .unmatched(Unmatched(subject: "item", query: nil, candidates: pressable.map(\.name))))
             case (.press(_, NSAccessibility.Action.press), _) where hosted: return try (read.element.window, click.get(), [])
             case (.press(_, let action), _)
-            where action == .showMenu || accessible && action == .press && read.element.actions.contains(action) && read.element.role.map(pressOpened.contains) == true:
+            where action == .showMenu || accessible && action == .press && read.element.actions.contains(action) && read.element.opensPopup:
                 return (read.element.window, .opening(action: action), [])
             case (.press(_, NSAccessibility.Action.press), _) where accessible && read.element.role == .row && !read.element.actions.contains(.press):
                 return try select(element, read: read, click: click)
@@ -607,8 +559,20 @@ extension ActionStep {
                 guard let position = AXValue.encode(frame.origin), let extent = AXValue.encode(frame.size) else {
                     throw ApplicationFailure(subject: "frame value", reason: .refused)
                 }
+                let assisted: Bool = NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
+                let enhanced: AXUIElement? =
+                    try assisted
+                    ? nil
+                    : element.process.map(AXUIElementCreateApplication).flatMap { (application: AXUIElement) throws(ApplicationFailure) -> AXUIElement? in
+                        try application.value(.enhancedUserInterface)?.bool == true ? application : nil
+                    }
+                if let enhanced { AXUIElementSetAttributeValue(enhanced, NSAccessibility.Attribute.enhancedUserInterface.rawValue as CFString, false as NSNumber) }
                 let writes: [(attribute: NSAccessibility.Attribute, value: AXValue)] = [(.size, extent), (.position, position), (.size, extent)]
                 let answer: AXError? = writes.map { attribute, value in AXUIElementSetAttributeValue(element, attribute.rawValue as CFString, value) }.first { answer in answer != .success }
+                if let enhanced { AXUIElementSetAttributeValue(enhanced, NSAccessibility.Attribute.enhancedUserInterface.rawValue as CFString, true as NSNumber) }
+                if let enhanced, try enhanced.value(.enhancedUserInterface)?.bool != true {
+                    throw ApplicationFailure(subject: "\(NSAccessibility.Attribute.enhancedUserInterface.rawValue) of \(enhanced.name)", reason: .readBack(.bool(false)))
+                }
                 let after: CGRect? = try element.value(.position)?.point.flatMap { origin throws(ApplicationFailure) in
                     try element.value(.size)?.size.map { size in CGRect(origin: origin, size: size) }
                 }
@@ -627,21 +591,38 @@ extension ActionStep {
     }
 
     private func select(_ row: AXUIElement, read: Read, click: Result<ExecutionPlan, ApplicationFailure>) throws(ApplicationFailure) -> Plan {
-        let owner: (element: AXUIElement, attribute: NSAccessibility.Attribute)? = row.ancestors.dropFirst().lazy.compactMap { ancestor in
-            ancestor.role.flatMap { role in selections[role] }.map { attribute in (ancestor, attribute) }
-        }.first
-        let written: AXError? = try owner.flatMap { owner throws(ApplicationFailure) in
-            try owner.element.settable(owner.attribute) ? AXUIElementSetAttributeValue(owner.element, owner.attribute.rawValue as CFString, [row] as CFArray) : nil
+        var owner: (element: AXUIElement, listed: [NSAccessibility.Attribute])?
+        for ancestor in row.ancestors.dropFirst() {
+            var listing: CFArray?
+            let answer: AXError = unsafe AXUIElementCopyAttributeNames(ancestor, &listing)
+            guard answer == .success else { throw ancestor.failure(answer, reading: "attributes") }
+            let names: Set<NSAccessibility.Attribute> = Set(((listing as? [String]) ?? []).map(NSAccessibility.Attribute.init(rawValue:)))
+            let listed: [NSAccessibility.Attribute] = selecting.filter { attribute in names.contains(attribute) }
+            owner = listed.isEmpty ? nil : (ancestor, listed)
+            if owner != nil { break }
         }
-        let selected: Bool = try owner.map { owner throws(ApplicationFailure) in try owner.element.elements(owner.attribute).contains { chosen in CFEqual(chosen, row) } } ?? false
-        guard !(written == .success && selected) else { return (read.element.window, .proven(.value), []) }
+        let settable: [Bool] =
+            try owner.map { (owner: (element: AXUIElement, listed: [NSAccessibility.Attribute])) throws(ApplicationFailure) -> [Bool] in
+                try owner.listed.map { (attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> Bool in try owner.element.settable(attribute) }
+            } ?? []
+        let chosen: (element: AXUIElement, attribute: NSAccessibility.Attribute)? = owner.flatMap { (owner: (element: AXUIElement, listed: [NSAccessibility.Attribute])) in
+            settable.firstIndex(of: true).map { (index: Int) -> (element: AXUIElement, attribute: NSAccessibility.Attribute) in (owner.element, owner.listed[index]) }
+        }
+        let written: (element: AXUIElement, answer: AXError)? = chosen.map { (chosen: (element: AXUIElement, attribute: NSAccessibility.Attribute)) -> (element: AXUIElement, answer: AXError) in
+            (chosen.element, AXUIElementSetAttributeValue(chosen.element, chosen.attribute.rawValue as CFString, [row] as CFArray))
+        }
+        let selected: Bool =
+            try chosen.map { (chosen: (element: AXUIElement, attribute: NSAccessibility.Attribute)) throws(ApplicationFailure) -> Bool in
+                try chosen.element.elements(chosen.attribute).contains { (held: AXUIElement) -> Bool in CFEqual(held, row) }
+            } ?? false
+        guard !(written?.answer == .success && selected) else { return (read.element.window, .proven(.value), []) }
         let subject = "selection of \(row.name)"
         let refusal: ApplicationFailure =
             switch (owner, written) {
-                case (.none, _): ApplicationFailure(subject: subject, reason: .unmatched(Unmatched(subject: "list", query: nil, candidates: selections.keys.map(\.rawValue).sorted())))
+                case (.none, _): ApplicationFailure(subject: subject, reason: .unmatched(Unmatched(subject: "list", query: nil, candidates: selecting.map(\.rawValue))))
                 case (.some, .none): ApplicationFailure(subject: subject, reason: .refused)
-                case (.some, .some(.success)): ApplicationFailure(subject: subject, reason: .readBack(nil))
-                case (.some(let owner), .some(let answer)): ApplicationFailure(answer, subject: subject, process: owner.element.process, call: .action)
+                case (.some, .some((_, .success))): ApplicationFailure(subject: subject, reason: .readBack(nil))
+                case (.some, .some((let element, let answer))): ApplicationFailure(answer, subject: subject, process: element.process, call: .action)
             }
         return try (read.element.window, click.get(), [StepOutcome.Attempt(route: .accessibility, failure: refusal)])
     }
@@ -655,8 +636,10 @@ extension ActionStep {
         if case .text(let sought) = range, parameterized.contains(.selectTextWithCriteria) {
             let replacing: [String: Any] = text.map { text in [kAXSelectTextActivity: kAXSelectTextActivityFindAndReplace, kAXSelectTextReplacementString: text] } ?? [:]
             let criteria: [String: Any] = replacing.merging([kAXSelectTextSearchStrings: [sought]]) { first, _ in first }
-            let chosen: CFTypeRef? = try element.parameterized(.selectTextWithCriteria, criteria as CFDictionary)
-            guard (chosen as? String).map({ chosen in !chosen.isEmpty }) == true else { throw unmatched }
+            let chosen: String? = try element.parameterized(.selectTextWithCriteria, criteria as CFDictionary) as? String
+            guard let chosen, !chosen.isEmpty else { throw unmatched }
+            let shown: String? = try element.value(.selectedText)?.text
+            guard shown == chosen else { throw ApplicationFailure(subject: "selection of \(element.name)", reason: .readBack(shown.map(AttributeValue.Scalar.text))) }
             return (read.element.window, .proven(.value), [])
         }
         let value: String = read.element.text(.value) ?? ""
@@ -674,33 +657,36 @@ extension ActionStep {
             try window.map { window throws(ApplicationFailure) -> AXError in
                 try window.settable(.main) ? AXUIElementSetAttributeValue(window, NSAccessibility.Attribute.main.rawValue as CFString, true as NSNumber) : .success
             } ?? .success
-        let focused: AXError =
-            main != .success || read.element.values[.focused]?.bool == true
-            ? main : AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.focused.rawValue as CFString, true as NSNumber)
         let marked: Bool = parameterized.contains(.textMarkerRangeForUIElement)
-        let whole: CFTypeRef? = try marked ? element.parameterized(.textMarkerRangeForUIElement, element) : nil
+        let ranged: Bool = try element.settable(.selectedTextRange)
+        let whole: CFTypeRef? = try marked && !ranged ? element.parameterized(.textMarkerRangeForUIElement, element) : nil
         let start: AXTextMarker? = whole.flatMap(AXTextMarkerRange.decode).map(AXTextMarkerRangeCopyStartMarker)
-        let base: Int? = try start.flatMap { start throws(ApplicationFailure) in (try element.parameterized(.indexForTextMarker, start) as? NSNumber)?.intValue }
+        let base: Int? = try start.flatMap { (start: AXTextMarker) throws(ApplicationFailure) -> Int? in
+            (try element.parameterized(.indexForTextMarker, start) as? NSNumber).map(\.intValue).flatMap { (index: Int) -> Int? in index == NSNotFound ? nil : index }
+        }
         let offsets: [Int] = base.map { base in [base + span.location, base + span.location + span.length] } ?? []
         let markers: [AXTextMarker] = try offsets.map { index throws(ApplicationFailure) in try element.parameterized(.textMarkerForIndex, index as NSNumber) }.compactMap { raw in
             raw.flatMap(AXTextMarker.decode)
         }
         let marking: AXTextMarkerRange? = markers.count == 2 ? AXTextMarkerRangeCreate(nil, markers[0], markers[1]) : nil
+        let webProcess: Bool = marked && element.actualProcess != element.process
+        let focused: AXError =
+            main != .success || read.element.values[.focused]?.bool == true || webProcess
+            ? main : AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.focused.rawValue as CFString, true as NSNumber)
         let selected: AXError =
-            switch (focused, marked, marking) {
-                case (.success, false, _): AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedTextRange.rawValue as CFString, boxed)
-                case (.success, true, .some(let marking)): AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedTextMarkerRange.rawValue as CFString, marking)
-                case (.success, true, .none): .noValue
-                case (let refused, _, _): refused
+            switch (focused, marking) {
+                case (.success, .some(let marking)): AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedTextMarkerRange.rawValue as CFString, marking)
+                case (.success, .none): AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedTextRange.rawValue as CFString, boxed)
+                case (let refused, _): refused
             }
-        let selection: AXTextMarkerRange? = marked ? element.rawAttribute(.selectedTextMarkerRange).value.flatMap(AXTextMarkerRange.decode) : nil
+        let selection: AXTextMarkerRange? = marking == nil ? nil : element.rawAttribute(.selectedTextMarkerRange).value.flatMap(AXTextMarkerRange.decode)
         let ends: [AXTextMarker] = selection.map { selection in [AXTextMarkerRangeCopyStartMarker(selection), AXTextMarkerRangeCopyEndMarker(selection)] } ?? []
         let indexes: [Int] = try ends.map { marker throws(ApplicationFailure) in (try element.parameterized(.indexForTextMarker, marker) as? NSNumber)?.intValue }.compactMap(\.self)
         let shown: (location: Int, length: Int)? =
-            switch (marked, base, indexes.count) {
-                case (true, .some(let origin), 2): (indexes[0] - origin, indexes[1] - indexes[0])
-                case (true, _, _): nil
-                case (false, _, _): try element.value(.selectedTextRange)?.range
+            switch (marking, base, indexes.count) {
+                case (.some, .some(let origin), 2): (indexes[0] - origin, indexes[1] - indexes[0])
+                case (.some, _, _): nil
+                case (.none, _, _): try element.value(.selectedTextRange)?.range
             }
         guard selected == .success, shown?.location == span.location, shown?.length == span.length else {
             throw selected == .success
@@ -773,18 +759,14 @@ extension ActionStep {
         let showing = { () throws(ApplicationFailure) -> StepOutcome.Scrolled? in
             guard scrolling != .reading else { return nil }
             let values: [Double?] = try scrollBarAttributes.indices.map { axis throws(ApplicationFailure) in try Self.scrollBar(of: area.element, axis: axis)?.value(.value)?.number }
-            let holders: Set<NSAccessibility.Role> = [.group, .scrollArea, .splitGroup, .layoutArea]
-            var queue: Deque<AXUIElement> = Deque(try area.element.elements(.children))
-            var list: (rows: [AXUIElement], total: Int?)?
-            while list == nil, let current = queue.popFirst() {
-                let visibleRows: [AXUIElement] = try current.elements(.visibleRows)
-                if !visibleRows.isEmpty {
-                    var total: CFIndex = 0
-                    let answer: AXError = unsafe AXUIElementGetAttributeValueCount(current, NSAccessibility.Attribute.rows.rawValue as CFString, &total)
-                    list = (rows: visibleRows, total: answer == .success ? total : nil)
-                } else if current.role.map(holders.contains) == true {
-                    queue.append(contentsOf: try current.elements(.children))
-                }
+            let documents: [(document: AXUIElement, rows: [AXUIElement])] = try area.element.elements(.contents).map {
+                (document: AXUIElement) throws(ApplicationFailure) -> (document: AXUIElement, rows: [AXUIElement]) in (document, try document.elements(.visibleRows))
+            }
+            let list: (rows: [AXUIElement], total: Int?)? = documents.first { (entry: (document: AXUIElement, rows: [AXUIElement])) -> Bool in !entry.rows.isEmpty }.map {
+                (entry: (document: AXUIElement, rows: [AXUIElement])) -> (rows: [AXUIElement], total: Int?) in
+                var total: CFIndex = 0
+                let answer: AXError = unsafe AXUIElementGetAttributeValueCount(entry.document, NSAccessibility.Attribute.rows.rawValue as CFString, &total)
+                return (rows: entry.rows, total: answer == .success ? total : nil)
             }
             let rows: [StepOutcome.Scrolled.Row] = try (list?.rows ?? []).map { row throws(ApplicationFailure) -> StepOutcome.Scrolled.Row? in
                 let placed: Element = try row.element().element
@@ -953,7 +935,9 @@ extension ActionStep {
         let before: AttributeValue.Scalar? = read.element.values[.value]?.scalar
         let listed = try items(menus)
         let opening: NSAccessibility.Action? = listed.isEmpty && !presented ? action : nil
-        if let opening, opening == .showMenu || read.element.role.map(pressOpened.contains) == true { return (read.element.window, .opening(action: opening), []) }
+        if let opening, opening == .showMenu || read.element.opensPopup {
+            return (read.element.window, .opening(action: opening), [])
+        }
         if let opening { try ApplicationSession.press(element, action: opening) }
         let opened = try opening == nil ? menus : element.menus()
         let shown = try opening == nil ? listed : items(opened)
@@ -996,12 +980,20 @@ extension ActionStep {
             try window.map { window throws(ApplicationFailure) -> AXError in
                 try (accessible ? window.settable(.main) : false) ? AXUIElementSetAttributeValue(window, NSAccessibility.Attribute.main.rawValue as CFString, true as NSNumber) : .success
             } ?? .success
+        let webProcess: Bool = try element.actualProcess == element.process ? false : element.parameterizedAttributes().contains(.textMarkerRangeForUIElement)
+        let selection: AXValue? = read.element.values[.selectedTextRange]?.range.flatMap { range in AXValue.encode(CFRange(location: range.location, length: range.length)) }
         let written: AXError =
-            accessible && main == .success ? AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.focused.rawValue as CFString, true as NSNumber) : main
-        let application: AXUIElement? = written == .success && accessible ? element.process.map(AXUIElementCreateApplication) : nil
+            switch (accessible && main == .success, webProcess, selection) {
+                case (false, _, _): main
+                case (true, false, _): AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.focused.rawValue as CFString, true as NSNumber)
+                case (true, true, .some(let selection)): AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedTextRange.rawValue as CFString, selection)
+                case (true, true, .none): .attributeUnsupported
+            }
+        let application: AXUIElement? = written == .success && accessible && !webProcess ? element.process.map(AXUIElementCreateApplication) : nil
         let holder: AXUIElement? = try application?.elements(.focusedUIElement).first
         let editor: AXUIElement? = holder?.parent
-        guard ![holder, editor].compactMap(\.self).contains(where: { held in CFEqual(held, element) }) else {
+        let focused: Bool = try written == .success && accessible && webProcess ? element.value(.focused)?.bool == true : false
+        guard !focused, ![holder, editor].compactMap(\.self).contains(where: { held in CFEqual(held, element) }) else {
             return (read.element.window, keyed, tried)
         }
         guard case .success(.posting(let route, let clicked, _)) = click else {
@@ -1016,7 +1008,7 @@ extension ActionStep {
         on session: ApplicationSession,
         clipboard: Int,
         environment: InputEnvironment,
-        held: inout [Input.Contact: (clickState: Int64, route: InputRoute, path: [Input.Sample], frame: Duration)],
+        held: inout [Input.Contact: (clickState: Int64, route: InputRoute, path: [Input.Sample])],
         source: CGEventSource,
         using generator: inout some RandomNumberGenerator,
         clock: some Clock<Duration> & Sendable,
@@ -1184,12 +1176,21 @@ extension ActionStep {
                 kind: InputRoute.Kind,
                 values: AsyncStream<Void>?,
                 stills: (first: CGImage, second: CGImage)?,
-                fallback: Bool
+                fallback: Bool,
+                processed: (reports: AsyncStream<ApplicationSession.Processed>, idling: Bool)?,
+                proving: (userData: ClosedRange<Int64>, stateID: Int64)?
             ) async throws(ApplicationFailure) -> (proof: StepOutcome.Proof, evidence: StepOutcome.Evidence?, note: StepOutcome.Attempt?) in
-            let undrawn: StepOutcome.Proof = kind == .accessibility ? .accepted : .posted
             let started = clock.now
+            let delivered: Bool = try await session.delivered(proving, in: processed?.reports, clock: clock)
+            let idles: AsyncStream<ApplicationSession.Processed>? = delivered && processed?.idling == true ? processed?.reports : nil
+            let undrawn: StepOutcome.Proof =
+                switch (kind, delivered) {
+                    case (.accessibility, _): .accepted
+                    case (_, true): .delivered
+                    case (_, false): .posted
+                }
             switch readBack {
-                case .posting: return (.posted, nil, nil)
+                case .posting: return (undrawn, nil, nil)
                 case .change:
                     if let found = try await session.next(heard, in: events, clock: clock) {
                         await session.prove(after: started.duration(to: clock.now))
@@ -1210,6 +1211,9 @@ extension ActionStep {
                 case .value(let attribute, let before, let after):
                     let deadline = started.advanced(by: messagingTimeout)
                     var read: AttributeValue.Scalar? = try await reading(attribute)
+                    if read == before, read?.states(after) != true, try await session.drained(idles, clock: clock, within: clock.now.duration(to: deadline)) {
+                        read = try await reading(attribute)
+                    }
                     while read == before, read?.states(after) != true, clock.now < deadline,
                         try await session.next(heard, in: events, clock: clock, within: clock.now.duration(to: deadline)) != nil
                     {
@@ -1227,6 +1231,7 @@ extension ActionStep {
                     let reached: [Double]? = try await Task.withTimeout(answer, clock: clock) { () async throws(ApplicationFailure) -> [Double] in
                         var notices: AsyncStream<Void>.Iterator? = values?.makeAsyncIterator()
                         var read: [Double] = try await scrolling(.reading)?.position ?? before
+                        if read == before, try await session.drained(idles, clock: clock, within: answer) { read = try await scrolling(.reading)?.position ?? before }
                         while read == before, await notices?.next() != nil { read = try await scrolling(.reading)?.position ?? before }
                         return read
                     }
@@ -1253,7 +1258,7 @@ extension ActionStep {
             let confirmed: (proof: StepOutcome.Proof, evidence: StepOutcome.Evidence?, note: StepOutcome.Attempt?) =
                 switch planned.plan {
                     case .proven(let proof): (asked == nil ? proof : .change, nil, nil)
-                    case .answered(let readBack): try await confirming(readBack, changes, .accessibility, nil, nil, false)
+                    case .answered(let readBack): try await confirming(readBack, changes, .accessibility, nil, nil, false, nil, nil)
                     case .opening, .posting: (.change, nil, nil)
                 }
             return StepOutcome(
@@ -1267,29 +1272,7 @@ extension ActionStep {
                 restored: unrestored,
             )
         }
-        let located: [SIMD2<Double>] = Array(
-            try inputs.map { (input: Input) throws(ApplicationFailure) -> [SIMD2<Double>] in
-                guard input.path.isEmpty else { return input.path.map(\.at) }
-                guard let pointer = CGEvent(source: nil)?.location else { throw ApplicationFailure(subject: "pointer location", reason: .refused) }
-                return [SIMD2(pointer.x, pointer.y)]
-            }.joined()
-        )
-        let frame: Duration = try located.map { (at: SIMD2<Double>) throws(ApplicationFailure) -> Duration in
-            let point = CGPoint(x: at.x, y: at.y)
-            var count: UInt32 = 0
-            let counted: CGError = unsafe CGGetDisplaysWithPoint(point, 0, nil, &count)
-            var displays: [CGDirectDisplayID] = Array(repeating: kCGNullDirectDisplay, count: Int(count))
-            let listed: CGError = unsafe counted == .success ? CGGetDisplaysWithPoint(point, count, &displays, nil) : counted
-            let interval: Duration? = displays.compactMap { display in environment.frames[display] }.max()
-            let subject = "input at \(at.coordinates)"
-            return switch (listed, count, interval) {
-                case (.success, 0, _): throw ApplicationFailure(subject: subject, reason: .outsideDisplays)
-                case (.success, _, .some(let interval)): interval
-                case (.success, _, .none): throw ApplicationFailure(subject: "frame interval of \(subject)", reason: .absent)
-                case (let refused, _, _): throw ApplicationFailure(subject: subject, reason: .windowServer(refused))
-            }
-        }.reduce(Duration.zero, max)
-        let lifted: (clickState: Int64, route: InputRoute, path: [Input.Sample], frame: Duration)? = inputs.count == 1 && inputs[0].edges == [.up] ? held[inputs[0].contact] : nil
+        let lifted: (clickState: Int64, route: InputRoute, path: [Input.Sample])? = inputs.count == 1 && inputs[0].edges == [.up] ? held[inputs[0].contact] : nil
         let below: Set<InputRoute.Kind> = Set(InputRoute.Kind.allCases.prefix { kind in kind != from && from != nil })
         let barred: Bool =
             foreign
@@ -1321,7 +1304,7 @@ extension ActionStep {
                     let next = try input.timeline(
                         doubleClick: environment.doubleClick,
                         keyRepeat: environment.keyRepeat,
-                        frame: frame,
+                        frame: environment.frame,
                         layout: environment.layout,
                         clickState: lifted?.clickState ?? 1,
                         using: &generator,
@@ -1362,8 +1345,10 @@ extension ActionStep {
                     }
                 let fallback: Bool = route.kind == .window && !foreign && pressing && fronted != process
                 let seen: AsyncStream<ApplicationSession.Message> = await session.messages()
-                let (confirmed, restored) = try await route.post(timeline, to: process, from: source, frame: frame, clock: clock) {
-                    () async throws(ApplicationFailure) in try await confirming(readBack, seen, route.kind, values, stills, fallback)
+                let processed: (reports: AsyncStream<ApplicationSession.Processed>, idling: Bool)? = await session.processed()
+                let (confirmed, restored) = try await route.post(timeline, to: process, from: source, clock: clock) {
+                    (proving: (userData: ClosedRange<Int64>, stateID: Int64)?) async throws(ApplicationFailure) in
+                    try await confirming(readBack, seen, route.kind, values, stills, fallback, processed, proving)
                 }
                 let notes: [StepOutcome.Attempt] = [missed, confirmed.note].compactMap(\.self)
                 guard summoning else { return (confirmed.proof, clickState, restored, notes, confirmed.evidence) }
@@ -1378,12 +1363,12 @@ extension ActionStep {
                         case (false, false, true): .restored(back: true)
                         case (_, _, _): activation
                     }
-                return (shown == listed ? .posted : .change, clickState, restored, notes, nil)
+                return (shown == listed ? confirmed.proof : .change, clickState, restored, notes, nil)
             }
             switch attempt {
                 case .success(let reached):
                     let down: Input? = inputs.last { input in input.edges == [.down] }
-                    if partial { held[inputs[0].contact] = down.map { down in (reached.clickState, route, Array(down.path.suffix(1)), frame) } }
+                    if partial { held[inputs[0].contact] = down.map { down in (reached.clickState, route, Array(down.path.suffix(1))) } }
                     delivered = StepOutcome(
                         proof: reached.proof,
                         route: route,
@@ -1420,6 +1405,7 @@ extension ActionStep {
         guard let element else { throw ApplicationFailure(subject: "ref \(ref)", reason: .notOpen(nearest: [])) }
         let aimed: CGRect? = element.frame
         var scrolled: StepOutcome.Scrolled?
+        var descended: [StepOutcome.Attempt] = []
         if let aimed,
             let area = scrollArea(
                 from: element,
@@ -1430,8 +1416,28 @@ extension ActionStep {
                 },
             ), let frame = area.frame, let content = area.content
         {
+            var answered: CFTypeRef?
+            let shown: AXError = unsafe AXUIElementCopyParameterizedAttributeValue(
+                area.element,
+                NSAccessibility.ParameterizedAttribute.scrollToShowDescendant.rawValue as CFString,
+                element,
+                &answered,
+            )
+            let refusal: ApplicationFailure? =
+                switch shown {
+                    case .success, .illegalArgument, .parameterizedAttributeUnsupported, .attributeUnsupported: nil
+                    case let answer:
+                        ApplicationFailure(
+                            answer,
+                            subject: "\(NSAccessibility.ParameterizedAttribute.scrollToShowDescendant.rawValue) of \(area.element.name)",
+                            process: area.element.process,
+                            call: .action,
+                        )
+                }
+            descended = refusal.map { failure in [StepOutcome.Attempt(route: .accessibility, failure: failure)] } ?? []
             let moved: [Double?] = try scrollBarAttributes.indices.map { axis throws(ApplicationFailure) -> Double? in
                 guard let bar = Self.scrollBar(of: area.element, axis: axis) else { return nil }
+                guard shown != .success else { return try bar.value(.value)?.number }
                 let (start, size, extent, center): (Double, Double, Double, Double) =
                     axis == 0 ? (frame.minX, frame.width, content.width, aimed.midX) : (frame.minY, frame.height, content.height, aimed.midY)
                 guard extent > size, let value = try bar.value(.value)?.number else { return nil }
@@ -1459,7 +1465,7 @@ extension ActionStep {
                     failure: ApplicationFailure(revealed, subject: "\(NSAccessibility.Action.showAlternateUI.rawValue) on \(element.name)", process: element.process, call: .action),
                 )
             ]
-        return (Input.Sample(at: SIMD2(point.x, point.y), pressure: nil, tilt: nil), element.window, tried, scrolled)
+        return (Input.Sample(at: SIMD2(point.x, point.y), pressure: nil, tilt: nil), element.window, descended + tried, scrolled)
     }
 }
 
@@ -1526,17 +1532,49 @@ extension ApplicationSession {
                     case .press, .select, .replace, .input: false
                 }
             }
-            let timings = await InputTimings.shared.current()
+            let system: io_service_t = unsafe IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(kIOHIDSystemClass))
+            guard system != IO_OBJECT_NULL else { throw ApplicationFailure(subject: kIOHIDSystemClass, reason: .absent) }
+            let parameters: [String: Any]? = unsafe IORegistryEntryCreateCFProperty(system, kIOHIDParametersKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any]
+            _ = IOObjectRelease(system)
+            let timing = { (key: String) throws(ApplicationFailure) -> Duration in
+                guard let nanoseconds = parameters?[key] as? Int64 else { throw ApplicationFailure(subject: "\(kIOHIDParametersKey) \(key)", reason: .absent) }
+                return .nanoseconds(nanoseconds)
+            }
+            let (doubleClick, delay, interval): (Duration, Duration, Duration) = try (timing(kIOHIDClickTimeKey), timing(kIOHIDInitialKeyRepeatKey), timing(kIOHIDKeyRepeatKey))
+            let frames: [CGDirectDisplayID: Duration] = await MainActor.run { () -> [CGDirectDisplayID: Duration] in
+                Dictionary(
+                    NSScreen.screens.compactMap { (screen: NSScreen) -> (CGDirectDisplayID, Duration)? in
+                        guard let display = screen.cgDirectDisplayID, screen.minimumRefreshInterval > 0 else { return nil }
+                        return (display, Duration.seconds(screen.minimumRefreshInterval))
+                    }
+                ) { first, _ in first }
+            }
             let layout: @Sendable (Character, Set<Modifier>) -> [Stroke]? = if typing { try await KeyboardLayout.current(keyboardType: keyboardType).strokes(typing:holding:) } else { { _, _ in nil } }
             let environment: ActionStep.InputEnvironment = (
                 layout: layout,
-                frames: timings.frames,
-                doubleClick: timings.doubleClick,
-                keyRepeat: timings.keyRepeat,
+                frame: { (at: SIMD2<Double>?) throws(ApplicationFailure) -> Duration in
+                    guard let point = at.map({ (at: SIMD2<Double>) -> CGPoint in CGPoint(x: at.x, y: at.y) }) ?? CGEvent(source: nil)?.location else {
+                        throw ApplicationFailure(subject: "pointer location", reason: .refused)
+                    }
+                    var count: UInt32 = 0
+                    let counted: CGError = unsafe CGGetDisplaysWithPoint(point, 0, nil, &count)
+                    var displays: [CGDirectDisplayID] = Array(repeating: kCGNullDirectDisplay, count: Int(count))
+                    let listed: CGError = unsafe counted == .success ? CGGetDisplaysWithPoint(point, count, &displays, nil) : counted
+                    let refresh: Duration? = displays.compactMap { display in frames[display] }.max()
+                    let subject = "input at \(SIMD2<Double>(point.x, point.y).coordinates)"
+                    return switch (listed, count, refresh) {
+                        case (.success, 0, _): throw ApplicationFailure(subject: subject, reason: .outsideDisplays)
+                        case (.success, _, .some(let refresh)): refresh
+                        case (.success, _, .none): throw ApplicationFailure(subject: "frame interval of \(subject)", reason: .absent)
+                        case (let refused, _, _): throw ApplicationFailure(subject: subject, reason: .windowServer(refused))
+                    }
+                },
+                doubleClick: doubleClick,
+                keyRepeat: delay == .zero || interval == .zero ? nil : (delay: delay, interval: interval),
             )
             let clipboard: Int = await intern([Pasteboard.locator(of: .general)])[0]
             var outcomes: [Result<ActionStep.StepOutcome, ApplicationFailure>] = []
-            var held: [Input.Contact: (clickState: Int64, route: InputRoute, path: [Input.Sample], frame: Duration)] = [:]
+            var held: [Input.Contact: (clickState: Int64, route: InputRoute, path: [Input.Sample])] = [:]
             var generator = SystemRandomNumberGenerator()
             let popUps = { () -> [CGWindowID] in
                 InstanceState.Window.all(.optionOnScreenOnly, of: process.pid).filter { row in row.layer >= CGWindowLevelForKey(.popUpMenuWindow) }.map(\.number)
@@ -1588,12 +1626,12 @@ extension ApplicationSession {
                         let timeline = try release.timeline(
                             doubleClick: environment.doubleClick,
                             keyRepeat: environment.keyRepeat,
-                            frame: hold.frame,
+                            frame: environment.frame,
                             layout: environment.layout,
                             clickState: hold.clickState,
                             using: &generator,
                         )
-                        return try await hold.route.post(timeline, to: process.pid, from: source, frame: hold.frame, clock: clock, observing: { () }).restoration
+                        return try await hold.route.post(timeline, to: process.pid, from: source, clock: clock, observing: { _ in () }).restoration
                     }
                     switch posted {
                         case .success(let restoration): failures += [restoration].compactMap(\.self)

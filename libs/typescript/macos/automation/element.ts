@@ -68,7 +68,6 @@ const stated = {
     range: Schema.Struct({ minimum: Schema.optionalKey(Schema.Finite), maximum: Schema.optionalKey(Schema.Finite), step: Schema.optionalKey(Schema.Finite), wraps: Schema.optionalKey(Schema.Boolean) }),
     mark: Schema.String,
     shortcut: Shortcut,
-    keyEquivalent: Schema.String,
     separated: Schema.Boolean,
 };
 const control = {

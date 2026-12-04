@@ -30,7 +30,7 @@ struct LogEntryTests {
         expectNoDifference(entry.processIdentifier, 640)
         expectNoDifference(entry.composedMessage, "Display 1 commitBrightness")
         let encoded = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(entry)) as? [String: Any])
-        expectNoDifference(encoded["messageType"] as? String, "Default")
+        expectNoDifference(encoded["level"] as? String, "notice")
     }
 
     @Test

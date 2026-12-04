@@ -31,6 +31,7 @@ const PROOFS = {
     change: 'changed',
     value: 'verified',
     scrollLimit: 'scroll limit',
+    delivered: 'delivered',
     posted: 'posted',
     unanswered: 'unanswered, may have run',
     exit: 'exited',
@@ -199,15 +200,26 @@ const executeBatch = (target: Current, record: boolean) =>
 const reportUsage = ({ usage, load }: NonNullable<(typeof Action.Outcome.Type)['diagnosis']>) => [
     Result.match(usage, {
         onFailure: unread('usage'),
-        onSuccess: ({ cause, duration, end, ...spent }) => {
-            const kept = Record.filter(spent, (held) => (Duration.isDuration(held) ? !Duration.isZero(held) : held > 0));
-            const asserted = Array.getSuccesses([end.powerAssertions]).flat();
+        onSuccess: ({ cause, duration, end, cpuByQoS, instructions, cycles, performanceInstructions, performanceCycles, energyNanojoules, ...spent }) => {
+            const counted = { ...spent, ...Record.mapKeys(cpuByQoS, (qos) => `${qos}Cpu`), ...Struct.pick(end, ['footprint', 'peakFootprint', 'neuralFootprint', 'threads', 'runningThreads']) };
+            const shown = Record.getSomes(
+                Record.map(counted, (held) =>
+                    Match.value(held).pipe(
+                        Match.when(Duration.isDuration, (time) => Option.map(Option.liftPredicate(time, Predicate.not(Duration.isZero)), Report.format.duration)),
+                        Match.when(ByteSize.isByteSize, (size) => Option.map(Option.liftPredicate(size, Predicate.not(ByteSize.isZero)), Report.format.bytes)),
+                        Match.orElse((amount) => Option.map(Option.liftPredicate(amount, Number.isGreaterThan(0)), (each) => Report.format.count(each))),
+                    ),
+                ),
+            );
+            const asserted = Array.flatMap(Array.getSuccesses([end.powerAssertions]), (held) => Record.collect(held, (type, names) => `${type} (${Report.format.list(names)})`));
             return new Row({
                 head: ['usage'],
                 value: cause,
                 facts: [
                     Report.format.duration(duration),
-                    ...Record.collect(kept, (key, held) => `${String.noCase()(key)}: ${Duration.isDuration(held) ? Report.format.duration(held) : ByteSize.format(ByteSize.bytes(held))}`),
+                    ...Record.collect(shown, (key, text) => `${String.noCase()(key)}: ${text}`),
+                    ...(cycles > 0 && instructions > 0 ? [`instructions per cycle: ${Report.format.count(instructions / cycles)}`, `performance core instructions: ${Report.format.percent(performanceInstructions / instructions)}`, `performance core cycles: ${Report.format.percent(performanceCycles / cycles)}`] : []),
+                    ...(energyNanojoules > 0 ? [`energy: ${Report.format.count(energyNanojoules / 1e9)} J`] : []),
                     ...(Array.isReadonlyArrayEmpty(asserted) ? [] : [`power assertions: ${Report.format.list(asserted)}`]),
                 ],
             });
@@ -215,7 +227,7 @@ const reportUsage = ({ usage, load }: NonNullable<(typeof Action.Outcome.Type)['
     }),
     Result.match(load, {
         onFailure: unread('load'),
-        onSuccess: ({ processorIdle, swapins = 0, swapouts = 0 }) =>
+        onSuccess: ({ processorIdle, vmStatistics: { swapins = 0, swapouts = 0 } }) =>
             new Row({ head: ['load'], facts: [...Array.fromNullishOr(processorIdle).map((idle) => `processor idle: ${Report.format.percent(idle)}`), ...Record.collect(Record.filter({ swapins, swapouts }, Number.isGreaterThan(0)), (key, pages) => `${key}: ${Report.format.count(pages)}`)] }),
     }),
 ];
@@ -235,7 +247,7 @@ const line = ({ shown, numbered, remedies: offered }: { readonly shown: Interfac
             const proved = Array.fromNullishOr(evidence?.ref).filter((ref) => !Option.contains(aimed, ref));
             const status = Match.value({ resolved, proof, hover: !wheel && Option.exists(pointing, ({ button }) => button === 'none') }).pipe(
                 Match.when({ resolved: Match.defined }, ({ resolved: found }) => [found.effect, ...name(found.ref)]),
-                Match.when({ proof: 'posted', hover: true }, Array.empty<string>),
+                Match.when({ proof: Match.is('delivered', 'posted'), hover: true }, Array.empty<string>),
                 Match.orElse(() => [PROOFS[proof], ...[...Array.fromNullishOr(openedContainer), ...proved].flatMap(name)]),
             );
             const routeFact = Action.Route.match({
@@ -251,6 +263,7 @@ const line = ({ shown, numbered, remedies: offered }: { readonly shown: Interfac
                 head,
                 ...Array.match(status, { onEmpty: () => ({}), onNonEmpty: (words) => ({ value: words.join(' ') }) }),
                 facts: [
+                    ...Array.fromNullishOr(evidence).map(({ change }) => `evidence: ${change}`),
                     ...Array.fromNullishOr(scrolled).flatMap((held) => Outline.scroll(held, wheel)),
                     ...Option.match(Option.fromUndefinedOr(route), { onNone: () => (accessible ? ['via Accessibility'] : []), onSome: routeFact }),
                     ...Array.fromNullishOr(activation).flatMap(
@@ -324,7 +337,7 @@ const Act = {
                 ...(answering && !unanswered ? [] : Option.toArray(Option.flatMapNullishOr(Array.last(acted), (held) => held.diagnosis)).flatMap(reportUsage)),
                 ...Array.match(faults, {
                     onEmpty: Array.empty,
-                    onNonEmpty: (held) => [new Row({ head: ['faults'], rows: held.map(({ messageType, subsystem, category, eventMessage }) => new Row({ head: [String.toLowerCase(messageType), subsystem, category].filter(String.isNonEmpty), value: Format.quoted(eventMessage) })) })],
+                    onNonEmpty: (held) => [new Row({ head: ['faults'], rows: held.map(({ level, subsystem, category, composedMessage }) => new Row({ head: [level, subsystem, category].filter(String.isNonEmpty), value: Format.quoted(composedMessage) })) })],
                 }),
                 ...Array.getFailures(diagnosed).map(unread('faults')),
                 ...acted.flatMap(({ released }) => released).map(({ message }) => new Row({ head: ['cleanup'], value: 'failed', facts: [message] })),

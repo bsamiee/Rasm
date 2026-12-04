@@ -20,8 +20,8 @@ typedef CF_OPTIONS(uint64_t, SLSWindowQueryOptions) {
     kSLSWindowQuerySpaces = 1ULL << 2,
 };
 
-typedef CF_OPTIONS(uint64_t, SLSSpaceAttributes) {
-    kSLSSpaceOrderedIn = 1ULL << 0,
+typedef CF_OPTIONS(uint64_t, SLSWindowTags) {
+    kSLSWindowTagMinimized CF_SWIFT_NAME(minimized) = 1ULL << 60,
 };
 
 typedef CF_OPTIONS(uint32_t, SLSApplicationResponsiveness) {
@@ -120,12 +120,17 @@ SLSWindowIteratorRef _Nullable SLSWindowQueryResultCopyWindows(SLSWindowQueryRef
 bool SLSWindowIteratorAdvance(SLSWindowIteratorRef iterator);
 CGWindowID SLSWindowIteratorGetWindowID(SLSWindowIteratorRef iterator);
 CGWindowID SLSWindowIteratorGetParentID(SLSWindowIteratorRef iterator);
-SLSSpaceAttributes SLSWindowIteratorGetSpaceAttributes(SLSWindowIteratorRef iterator);
+SLSWindowTags SLSWindowIteratorGetTags(SLSWindowIteratorRef iterator);
 SLSSpaceIteratorRef _Nullable SLSWindowIteratorCopySpaces(SLSWindowIteratorRef iterator) CF_RETURNS_RETAINED;
 bool SLSSpaceIteratorAdvance(SLSSpaceIteratorRef iterator);
 uint64_t SLSSpaceIteratorGetSpaceID(SLSSpaceIteratorRef iterator);
 CGError SLSFindWindowAndOwner(SLSConnectionID connection, int zero, int one, int other, CGPoint* screen, CGPoint* local, CGWindowID* window, SLSConnectionID* owner);
 CFArrayRef _Nullable SLSHWCaptureWindowList(SLSConnectionID connection, const CGWindowID* windows, int count, SLSWindowCaptureOptions options) CF_RETURNS_RETAINED;
+
+// --- [SPACES]
+
+CFArrayRef _Nullable SLSCopyManagedDisplaySpaces(SLSConnectionID connection) CF_RETURNS_RETAINED;
+uint64_t SLSGetActiveSpace(void);
 
 // --- [CURSORS]
 

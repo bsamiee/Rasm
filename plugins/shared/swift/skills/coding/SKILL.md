@@ -359,7 +359,7 @@ Delivery shape selects source and operator:
 |  [12]   | Elements until an event                    | `merge` with the event as `nil`, `prefix(while:)`                      |
 |  [13]   | One event an act causes, or a timeout      | `first { _ in true }` of a stream opened before the act, `withTimeout` |
 
-`flatMapLatest` traps at a state precondition when an outer element races its inner sequence's end, and row [12] replaces it. Request-response work and one-shot waits stay an `async throws(E)` function. One-shot waits whose typed failure has no cancelled case (`Errno`) are a one-element stream, and a cancelled consumer ends it with no element.
+`flatMapLatest` traps at a state precondition when an outer element races its inner sequence's end, and row [12] replaces it. Request-response work and one-shot waits stay an `async throws(E)` function. One-shot waits whose typed failure has no cancelled case (`AXError`, as `Errno` holds `.canceled`) are a one-element stream, and a cancelled consumer ends it with no element.
 
 ## [07]-[BOUNDARIES]
 

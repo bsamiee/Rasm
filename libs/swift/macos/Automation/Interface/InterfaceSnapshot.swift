@@ -17,7 +17,6 @@ struct InterfaceSnapshot: Encodable, Sendable {
         let range: Control.Range?
         let options: [String]?
         let shortcut: Control.Shortcut?
-        let keyEquivalent: String?
         let mark: String?
         let opens: Locator?
         let separated: Bool?
@@ -35,7 +34,6 @@ struct InterfaceSnapshot: Encodable, Sendable {
             range = control.range
             options = control.options?.map(\.label)
             shortcut = control.shortcut
-            keyEquivalent = control.keyEquivalent
             mark = control.mark
             opens = control.opens.map(locator)
             separated = control.separated

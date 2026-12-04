@@ -5,6 +5,7 @@ import { Option, type PlatformError, Record } from 'effect';
 
 const TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
     ENOENT: 'NotFound',
+    ESRCH: 'NotFound',
     EACCES: 'PermissionDenied',
     EPERM: 'PermissionDenied',
     EEXIST: 'AlreadyExists',

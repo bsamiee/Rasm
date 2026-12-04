@@ -14,6 +14,7 @@ CF_ASSUME_NONNULL_BEGIN
 #define kAXSelectTextActivityFindAndReplace CFSTR("AXSelectTextActivityFindAndReplace")
 #define kAXSelectTextReplacementString CFSTR("AXSelectTextReplacementString")
 #define kAXSelectTextSearchStrings CFSTR("AXSelectTextSearchStrings")
+#define kAXVisibleOnlyKey CFSTR("AXVisibleOnly")
 
 static const AXMenuItemModifiers kAXMenuItemModifierFunction CF_SWIFT_NAME(functionModifier) = (AXMenuItemModifiers)(1U << 4U);
 

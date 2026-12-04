@@ -41,7 +41,7 @@ let modules: [Target] = [
 
     // --- [SYSTEM]
 
-    .target(name: "Concurrency", path: "libs/swift/system/Concurrency"),
+    .target(name: "Concurrency", dependencies: ["Encoding", .product(name: "CasePaths", package: "swift-case-paths")], path: "libs/swift/system/Concurrency"),
     .target(
         name: "Files",
         dependencies: [
@@ -64,19 +64,20 @@ let modules: [Target] = [
         name: "Diagnostics",
         dependencies: [
             "Concurrency", "Encoding", "Files", "Processes", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
-            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "DequeModule", package: "swift-collections"),
+            .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "Subprocess", package: "swift-subprocess"),
         ],
         path: "libs/swift/system/Diagnostics",
     ),
-    .target(name: "Host", dependencies: ["Processes", "SPI", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms")], path: "libs/swift/system/Host"),
+    .target(name: "Host", dependencies: ["Concurrency", "Encoding", "Processes", "SPI", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms")], path: "libs/swift/system/Host"),
 
     // --- [OBSERVABILITY]
 
     .target(
         name: "Telemetry",
         dependencies: [
-            "Diagnostics", "Encoding", "Files", "Host", .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Configuration", package: "swift-configuration"),
+            "Diagnostics", "Encoding", "Files", "Host", "Processes", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Configuration", package: "swift-configuration"),
             .product(name: "CoreMetrics", package: "swift-metrics"), .product(name: "Instrumentation", package: "swift-distributed-tracing"), .product(name: "Logging", package: "swift-log"),
             .product(name: "OTel", package: "swift-otel"), .product(name: "OTelSemanticConventions", package: "swift-otel-semantic-conventions"),
             .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"), .product(name: "SystemMetrics", package: "swift-system-metrics"),
@@ -94,10 +95,9 @@ let modules: [Target] = [
     .systemLibrary(name: "SPI", path: "libs/swift/macos/SPI"),
     .target(
         name: "Privacy",
-        dependencies: [
-            "Encoding", "Processes", "Telemetry", .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "Configuration", package: "swift-configuration"),
-        ],
+        dependencies: ["Encoding", "Processes", "SPI", .product(name: "CasePaths", package: "swift-case-paths")],
         path: "libs/swift/macos/Privacy",
+        linkerSettings: [.unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"])],
     ),
     .target(
         name: "Launchd",
@@ -121,7 +121,7 @@ let modules: [Target] = [
             "AppleEvents", "Concurrency", "Diagnostics", "Encoding", "Files", "Host", "Privacy", "Processes", "SPI", "Telemetry",
             .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
-            .product(name: "DequeModule", package: "swift-collections"), .product(name: "Logging", package: "swift-log"),
+            .product(name: "Logging", package: "swift-log"),
             .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "Subprocess", package: "swift-subprocess"),
         ],
         path: "libs/swift/macos/Automation",

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/darwin",
     "version": "0.1.0",
-    "description": "macOS system calls of a Node process through node:ffi: Core Foundation values, the launchd job and its sockets, unified log writes, and network, memory, and task counters",
+    "description": "macOS system calls of a Node process through node:ffi: Core Foundation values and preferences, Darwin notifications, host pressure and power state, keychain items, the launchd job and its sockets, process inspection and code signing, unified log writes, and network, memory, and task counters",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -24,9 +24,13 @@
     },
     "exports": {
         "./core-foundation": "./core-foundation.ts",
+        "./host": "./host.ts",
+        "./keychain": "./keychain.ts",
         "./launchd": "./launchd.ts",
         "./log": "./log.ts",
         "./metrics": "./metrics.ts",
+        "./notify": "./notify.ts",
+        "./processes": "./processes.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -36,9 +40,13 @@
         },
         "exports": {
             "./core-foundation": "./dist/core-foundation.js",
+            "./host": "./dist/host.js",
+            "./keychain": "./dist/keychain.js",
             "./launchd": "./dist/launchd.js",
             "./log": "./dist/log.js",
             "./metrics": "./dist/metrics.js",
+            "./notify": "./dist/notify.js",
+            "./processes": "./dist/processes.js",
             "./package.json": "./package.json"
         },
         "access": "public"

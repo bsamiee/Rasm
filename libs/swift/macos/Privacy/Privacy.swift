@@ -1,13 +1,14 @@
 @unsafe @preconcurrency import ApplicationServices
 package import CasePaths
-import Configuration
 import CoreGraphics
 import Darwin
+import Dispatch
 package import Encoding
 import Foundation
-package import Processes
-import System
-package import Telemetry
+package import IOKit.hidsystem
+import Processes
+import SPI.TCC
+package import System
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,62 +16,67 @@ private let privacySettingsBase = "x-apple.systempreferences:com.apple.settings.
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package enum Permission: String, CaseIterable, Sendable {
+package enum Permission: CaseIterable, Sendable {
+    // --- [ACCESS]
+
     case accessibility
     case screenCapture
     case postEvent
+    case listenEvent
 
     package static let automationSettingsURI: String = privacySettingsBase + "Privacy_Automation"
 
-    private var settingsURI: String {
+    private var host: (access: () -> IOHIDAccessType, request: () -> Bool, anchor: String) {
         switch self {
-            case .accessibility, .postEvent: privacySettingsBase + "Privacy_Accessibility"
-            case .screenCapture: privacySettingsBase + "Privacy_ScreenCapture"
+            case .accessibility:
+                (
+                    { () -> IOHIDAccessType in TCCAccessPreflight(kTCCServiceAccessibility, nil) },
+                    { () -> Bool in unsafe AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) },
+                    "Privacy_Accessibility",
+                )
+            case .screenCapture: ({ () -> IOHIDAccessType in TCCAccessPreflight(kTCCServiceScreenCapture, nil) }, CGRequestScreenCaptureAccess, "Privacy_ScreenCapture")
+            case .postEvent: ({ () -> IOHIDAccessType in IOHIDCheckAccess(kIOHIDRequestTypePostEvent) }, { () -> Bool in IOHIDRequestAccess(kIOHIDRequestTypePostEvent) }, "Privacy_Accessibility")
+            case .listenEvent: ({ () -> IOHIDAccessType in IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) }, { () -> Bool in IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) }, "Privacy_ListenEvent")
         }
     }
 
-    private func isHeld(asking: Bool) -> Bool {
-        switch (self, asking) {
-            case (.accessibility, _): unsafe AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): asking] as CFDictionary)
-            case (.screenCapture, false): CGPreflightScreenCaptureAccess()
-            case (.screenCapture, true): CGRequestScreenCaptureAccess()
-            case (.postEvent, false): CGPreflightPostEventAccess()
-            case (.postEvent, true): CGRequestPostEventAccess()
-        }
-    }
+    package var access: IOHIDAccessType { host.access() }
 
     package var missing: PrivacyFailure? {
-        guard !isHeld(asking: false) else { return nil }
+        let state: IOHIDAccessType = access
+        guard state != kIOHIDAccessTypeGranted else { return nil }
         let process: pid_t = getpid()
         let parent: String? = Result(catching: { () throws(Errno) -> pid_t in try ProcessInstance.responsible(for: process) })[case: \.success].flatMap { (responsible: pid_t) -> String? in
             responsible == process ? nil : ProcessInstance.name(of: responsible)
         }
-        return PrivacyFailure(subject: rawValue, reason: .denied(responsible: parent, settings: settingsURI))
+        let settings: String = privacySettingsBase + host.anchor
+        let reason: PrivacyFailure.Reason =
+            switch state {
+                case kIOHIDAccessTypeDenied: .denied(responsible: parent, settings: settings)
+                default: .unknown(responsible: parent, settings: settings)
+            }
+        return PrivacyFailure(subject: String(describing: self), reason: reason)
     }
 
     package func check() throws(PrivacyFailure) {
         if let missing { throw missing }
     }
 
-    package static func requestMissing(for identity: ProgramIdentity) throws(AggregateError<PrivacyFailure>) {
-        let missing = allCases.filter { permission in !permission.isHeld(asking: false) }
-        guard !missing.isEmpty else { return }
-        let process: pid_t = getpid()
-        let designated: Result<Data, PrivacyFailure>? =
-            switch Result(catching: { () throws(Errno) -> pid_t in try ProcessInstance.responsible(for: process) }) {
-                case .success(process):
-                    Result { () throws(ProcessFailure) -> Data in try ProcessInstance.current().designatedRequirement() }
-                        .mapError { (error: ProcessFailure) -> PrivacyFailure in PrivacyFailure(subject: identity.identifier, reason: .process(error)) }
-                case .success: nil
-                case .failure(let error): .failure(PrivacyFailure(subject: identity.identifier, reason: .process(ProcessFailure(subject: String(process), reason: .system(error)))))
+    // --- [REQUESTS]
+
+    private static let requests = DispatchSerialQueue(label: String(reflecting: Self.self))
+
+    @concurrent
+    package static func request(_ permissions: [Self]) async throws(AggregateError<PrivacyFailure>) {
+        let failures: [PrivacyFailure] = await withTaskExecutorPreference(requests) { () -> [PrivacyFailure] in
+            let process: pid_t = getpid()
+            let responsible: Result<pid_t, Errno> = Result(catching: { () throws(Errno) -> pid_t in try ProcessInstance.responsible(for: process) })
+            for permission in permissions where responsible == .success(process) && permission.access == kIOHIDAccessTypeUnknown {
+                _ = permission.host.request()
             }
-        for permission in missing {
-            let key: ConfigKey = ["grants", "requested", permission.rawValue]
-            guard case .success(let requirement) = designated, identity.settings.bytes(forKey: key).map(Data.init) != requirement else { continue }
-            _ = permission.isHeld(asking: true)
-            identity.store(requirement, forKey: key)
+            let unread: PrivacyFailure? = responsible[case: \.failure].map { (error: Errno) -> PrivacyFailure in PrivacyFailure(subject: String(process), reason: .system(error)) }
+            return [unread].compactMap(\.self) + permissions.compactMap(\.missing)
         }
-        let failures: [PrivacyFailure] = [designated?[case: \.failure]].compactMap(\.self) + missing.compactMap(\.missing)
         if let aggregated = AggregateError(failures) { throw aggregated }
     }
 }
@@ -81,7 +87,8 @@ package struct PrivacyFailure: ModuleError, Equatable {
     @CasePathable
     package enum Reason: Equatable, Sendable {
         case denied(responsible: String?, settings: String)
-        case process(ProcessFailure)
+        case unknown(responsible: String?, settings: String)
+        case system(Errno)
     }
 
     package let subject: String
@@ -89,8 +96,8 @@ package struct PrivacyFailure: ModuleError, Equatable {
 
     package var errorUserInfo: [String: Any] {
         switch reason {
-            case .denied: [:]
-            case .process(let failure): [NSUnderlyingErrorKey: failure]
+            case .denied, .unknown: [:]
+            case .system(let error): [NSUnderlyingErrorKey: error]
         }
     }
 }

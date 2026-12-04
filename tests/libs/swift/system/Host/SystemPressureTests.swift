@@ -13,14 +13,14 @@ struct SystemPressureTests {
     func encodesLevelsInTheWireSpellingsAndOmitsAnUnreadAdvisory() throws {
         let combined = kIOSystemLoadAdvisoryCombinedLevelKey as String
         let user = kIOSystemLoadAdvisoryUserLevelKey as String
-        let read = SystemPressure(memory: .warning, thermal: .serious, advisory: [combined: kIOSystemLoadAdvisoryLevelBad, user: 7])
-        let unread = SystemPressure(memory: .critical, thermal: .nominal, advisory: nil)
+        let read = SystemPressure(memory: .warning, memoryFreePercentage: 40, thermal: .serious, advisory: [combined: kIOSystemLoadAdvisoryLevelBad, user: 7])
+        let unread = SystemPressure(memory: .critical, memoryFreePercentage: 5, thermal: .nominal, advisory: nil)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let encoded: [String] = try [read, unread].map { pressure in try String(decoding: encoder.encode(pressure), as: UTF8.self) }
         let expected: [String] = [
-            #"{"advisory":{"\#(combined)":"bad","\#(user)":"7"},"memory":"warning","thermal":"serious"}"#,
-            #"{"memory":"critical","thermal":"nominal"}"#,
+            #"{"advisory":{"\#(combined)":"bad","\#(user)":"7"},"memory":"warning","memoryFreePercentage":40,"thermal":"serious"}"#,
+            #"{"memory":"critical","memoryFreePercentage":5,"thermal":"nominal"}"#,
         ]
         expectNoDifference(encoded, expected)
     }
@@ -38,12 +38,19 @@ struct SystemPressureTests {
             let processor = SIMD4<UInt32>(UInt32(reading.processor.0), UInt32(reading.processor.1), UInt32(reading.processor.2), 0)
             var memory = vm_statistics64()
             (memory.swapins, memory.swapouts, memory.faults) = reading.paging
-            return SystemLoad(processor: processor, memory: memory)
+            return SystemLoad(processors: [processor], vmStatistics: memory, swapUsage: xsw_usage(), loadAverage: .zero)
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let encoded = try String(decoding: encoder.encode(SystemLoad.Interval(start: loads[0], end: loads[1])), as: UTF8.self)
-        expectNoDifference(encoded, #"{"processorIdle":0.6,"swapins":2,"swapouts":3}"#)
+        struct Wire: Decodable, Equatable {
+            let processorIdle: Double
+            let processorsIdle: [Double]
+            let vmStatistics: [String: Int64]
+        }
+        let wire = try JSONDecoder().decode(Wire.self, from: JSONEncoder().encode(SystemLoad.Interval(start: loads[0], end: loads[1])))
+        let grown: [String: Int64] = wire.vmStatistics.filter { (counter: (key: String, value: Int64)) -> Bool in counter.value != 0 }
+        expectNoDifference(
+            Wire(processorIdle: wire.processorIdle, processorsIdle: wire.processorsIdle, vmStatistics: grown),
+            Wire(processorIdle: 0.6, processorsIdle: [0.6], vmStatistics: ["faults": 40, "swapins": 2, "swapouts": 3]),
+        )
     }
 
     @Test

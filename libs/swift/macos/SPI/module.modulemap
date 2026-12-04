@@ -3,6 +3,11 @@ module SPI [system] {
         header "AppKit.h"
         export *
     }
+    module CoreGraphics {
+        header "CoreGraphics.h"
+        link framework "CoreGraphics"
+        export *
+    }
     module HIServices {
         header "HIServices.h"
         export *
@@ -22,6 +27,11 @@ module SPI [system] {
     module SkyLight {
         header "SkyLight.h"
         link framework "SkyLight"
+        export *
+    }
+    module TCC {
+        header "TCC.h"
+        link framework "TCC"
         export *
     }
 }

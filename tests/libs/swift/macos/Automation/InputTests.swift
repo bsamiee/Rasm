@@ -118,7 +118,7 @@ private func input(_ shape: Shape, _ draw: Draw, edges: Set<Input.Edge> = [.down
 
 private func timeline(of input: Input, _ host: Host) throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] {
     var generator = Xoshiro(seed: (host.seed, 1, 2, 3))
-    return try input.timeline(doubleClick: host.interval, keyRepeat: (host.delay, host.repeatInterval), frame: host.frame, layout: layout, clickState: 1, using: &generator)
+    return try input.timeline(doubleClick: host.interval, keyRepeat: (host.delay, host.repeatInterval), frame: { _ in host.frame }, layout: layout, clickState: 1, using: &generator)
 }
 
 private func at(_ event: CGEvent) -> SIMD2<Double> { SIMD2(event.location.x, event.location.y) }
@@ -141,7 +141,7 @@ struct InputTests {
         let timed = try release.timeline(
             doubleClick: .milliseconds(500),
             keyRepeat: (.milliseconds(250), .milliseconds(33)),
-            frame: .seconds(1) / 120,
+            frame: { _ in .seconds(1) / 120 },
             layout: layout,
             clickState: 2,
             using: &generator,
@@ -325,7 +325,7 @@ struct InputTests {
         let timed = try tab.timeline(
             doubleClick: .milliseconds(500),
             keyRepeat: (.milliseconds(250), .milliseconds(33)),
-            frame: .seconds(1) / 120,
+            frame: { _ in .seconds(1) / 120 },
             layout: layout,
             clickState: 1,
             using: &generator,

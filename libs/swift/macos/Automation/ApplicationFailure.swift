@@ -2,6 +2,7 @@ package import AppleEvents
 package import ApplicationServices
 package import CasePaths
 package import Encoding
+package import Files
 package import Foundation
 package import Privacy
 package import Processes
@@ -15,7 +16,7 @@ package struct ApplicationFailure: ModuleError, Equatable {
         case privacy(PrivacyFailure)
         case alreadyRunning
         case outsideClaim
-        case quarantined(Installation.Quarantine, NSError)
+        case quarantined(Quarantine, NSError)
         case unanswered
         case unansweredMayHaveRun
         case notOpen(nearest: [String])

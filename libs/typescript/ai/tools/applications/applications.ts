@@ -78,7 +78,8 @@ const describe = Effect.fnUntraced(function* (given: string) {
         {
             path: Option.some(Format.path(row.url)),
             activationPolicy: Option.liftPredicate(row.activationPolicy, (policy) => policy !== 'regular'),
-            ...Struct.pick(row, ['scriptable', 'multipleInstancesProhibited', 'urlSchemes', 'quarantine']),
+            ...Struct.pick(row, ['scriptable', 'multipleInstancesProhibited', 'urlSchemes']),
+            quarantine: Option.map(row.quarantine, Struct.evolve({ timeStamp: UndefinedOr.map(DateTime.formatIso) })),
             documents: Option.map(row.documentTypes, (types) => types.flatMap(Struct.get('extensions'))),
             openTakes: Option.map(Option.flatMap(Result.getSuccess(dictionary), Struct.get('open')), ({ parameters }) => parameters.map(Struct.get('name'))),
             appIntents: Option.map(row.appIntents, (intents) =>
@@ -101,7 +102,17 @@ const describe = Effect.fnUntraced(function* (given: string) {
                 return new Row({ head: ['map', ...(Record.size(languages) > 1 ? [language] : [])], value: Report.format.list(kinds), facts: gaps });
             }),
             ...matched.map((each) => {
-                const usage = Array.fromNullishOr(each.usage).flatMap(Result.match({ onFailure: (failure) => [unread('usage', failure)], onSuccess: ({ footprint, cpu }) => [`memory ${ByteSize.format(ByteSize.bytes(footprint))}`, `processor time ${Report.format.duration(cpu)}`] }));
+                const usage = Array.fromNullishOr(each.usage).flatMap(
+                    Result.match({
+                        onFailure: (failure) => [unread('usage', failure)],
+                        onSuccess: ({ footprint, peakFootprint, neuralFootprint, cpu }) => [
+                            `memory ${Report.format.bytes(footprint)}`,
+                            `peak memory ${Report.format.bytes(peakFootprint)}`,
+                            ...(ByteSize.isZero(neuralFootprint) ? [] : [`neural engine memory ${Report.format.bytes(neuralFootprint)}`]),
+                            `processor time ${Report.format.duration(cpu)}`,
+                        ],
+                    }),
+                );
                 return new Row({ head: [each.state._tag], facts: [...describeInstance(row, Option.some(target), each), ...usage, ...Array.fromNullishOr(each.launchDate).map((launched) => `up ${Report.format.duration(DateTime.distance(launched, now))}`)] });
             }),
         ],

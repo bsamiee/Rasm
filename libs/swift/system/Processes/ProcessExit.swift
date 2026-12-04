@@ -1,3 +1,4 @@
+@unsafe @preconcurrency package import Dispatch
 import Foundation
 package import Subprocess
 package import System
@@ -81,5 +82,24 @@ extension ProcessInstance {
                 exit.finish()
         }
         return exits
+    }
+
+    package func events(eventMask: DispatchSource.ProcessEvent) -> AsyncStream<DispatchSource.ProcessEvent> {
+        let (events, continuation) = AsyncStream<DispatchSource.ProcessEvent>.makeStream()
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: eventMask.union(.exit))
+        source.setRegistrationHandler {
+            let exited = hasExited
+            continuation.yield(exited ? eventMask.intersection(.exit) : [])
+            if exited { continuation.finish() }
+        }
+        source.setEventHandler {
+            let happened: DispatchSource.ProcessEvent = source.data
+            let reported = happened.intersection(eventMask)
+            if !reported.isEmpty { continuation.yield(reported) }
+            if happened.contains(.exit) { continuation.finish() }
+        }
+        continuation.onTermination = { _ in source.cancel() }
+        source.activate()
+        return events
     }
 }

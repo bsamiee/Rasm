@@ -4,8 +4,18 @@ import { ApplicationFailure } from '#/failure';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const spent = { cpu: Schema.DurationFromMillis, runnable: Schema.DurationFromMillis, pageWait: Schema.DurationFromMillis, diskBytesRead: Schema.Finite, diskBytesWritten: Schema.Finite };
-const Usage = Schema.Struct({ ...spent, footprint: Schema.Finite, powerAssertions: Schema.String.pipe(Schema.Array, ApplicationFailure.read) });
+const spent = {
+    ...Struct.Record(['cpu', 'runnable', 'pageWait'], Schema.DurationFromMillis),
+    cpuByQoS: Schema.Record(Schema.String, Schema.DurationFromMillis),
+    ...Struct.Record(['diskBytesRead', 'diskBytesWritten', 'logicalBytesWritten'], Schema.ByteSizeFromNumber),
+    ...Struct.Record(['pageins', 'idleWakeups', 'interruptWakeups', 'instructions', 'cycles', 'performanceInstructions', 'performanceCycles', 'energyNanojoules'], Schema.Finite),
+};
+const Usage = Schema.Struct({
+    ...spent,
+    ...Struct.Record(['footprint', 'peakFootprint', 'neuralFootprint'], Schema.ByteSizeFromNumber),
+    ...Struct.Record(['threads', 'runningThreads'], Schema.Int),
+    powerAssertions: Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(ApplicationFailure.read),
+});
 const Report = Schema.Struct({
     url: Schema.URLFromString,
     kind: Schema.Literals(['crash', 'hang', 'diag', 'spin']),
@@ -44,6 +54,7 @@ const State = Object.assign(
                     frame: Element.Frame,
                     onScreen: Schema.Boolean,
                     hidden: Schema.Boolean,
+                    minimized: Schema.Boolean,
                     container: Schema.optionalKey(Element.Ref),
                     kind: Schema.optionalKey(Element.cases.container.fields.kind),
                     document: Schema.optionalKey(Schema.String),

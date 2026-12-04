@@ -59,7 +59,7 @@ package enum AutomationServer {
     }
 
     private static func registrationService(
-        agents: Result<[LaunchAgent], LaunchdFailure>,
+        agents: Result<[Job], LaunchdFailure>,
         identity: ProgramIdentity,
         logger: Logger,
     ) -> ClosureService {
@@ -77,7 +77,7 @@ package enum AutomationServer {
                     return outcomes
                 }
                 _ = try AggregateError.traverse(registered) { outcome in outcome.aggregated(\.self) }.get()
-            } catch let refused as AggregateError<LaunchdFailure> where refused.errors.allSatisfy({ failure in failure.reason.is(\.awaitsLoginItemApproval) }) {
+            } catch let refused as AggregateError<LaunchdFailure> where refused.errors.allSatisfy({ failure in failure.reason.is(\.requiresApproval) }) {
                 SMAppService.openSystemSettingsLoginItems()
                 logger.notice("approval required", error: refused)
             }
@@ -86,7 +86,6 @@ package enum AutomationServer {
 
     private static func requestService(
         disclaimed: Result<Void, Errno>,
-        identity: ProgramIdentity,
         logger: Logger,
         cachedDefinition: @escaping @Sendable (Installation) -> URL?,
     ) -> ClosureService {
@@ -94,7 +93,7 @@ package enum AutomationServer {
             do {
                 try disclaimed.get()
                 let claim = try Installation(at: Bundle.main.bundleURL).claim
-                do { try Permission.requestMissing(for: identity) } catch { logger.notice("missing permissions", error: error) }
+                do { try await Permission.request([.accessibility, .screenCapture]) } catch { logger.notice("missing permissions", error: error) }
                 do { try ForegroundGrant.recover() } catch { logger.error("front list recovery failed", error: error) }
                 let updater = Updater()
                 let dictionaries = ScriptingDictionaries(cachedDefinition: cachedDefinition)
@@ -129,10 +128,10 @@ package enum AutomationServer {
         let logger = Logger(label: String(reflecting: AutomationRequest.self))
         var context = InstrumentationContext.topLevel
         InstrumentationSystem.instrument.extract(ProcessInfo.processInfo.environment, into: &context, using: EnvironmentCarrier())
-        let agents = Result { () throws(LaunchdFailure) in try LaunchAgent.declared(in: Bundle.main.bundleURL) }
+        let agents = Result { () throws(LaunchdFailure) in try Job.declared(in: Bundle.main.bundleURL) }
         let primary =
             serving
-            ? requestService(disclaimed: disclaimed, identity: identity, logger: logger, cachedDefinition: cachedDefinition)
+            ? requestService(disclaimed: disclaimed, logger: logger, cachedDefinition: cachedDefinition)
             : registrationService(agents: agents, identity: identity, logger: logger)
         let quitting = ClosureService { _ = await quits.cancelOnGracefulShutdown().first { _ in true } }
         let services: [ServiceGroupConfiguration.ServiceConfiguration] =

@@ -7,6 +7,7 @@ import Foundation
 import OrderedCollections
 import Processes
 import SPI.AppKit
+import SPI.CoreGraphics
 import SPI.LaunchServices
 import SPI.SkyLight
 import Synchronization
@@ -60,6 +61,12 @@ enum WindowNotification: String, CaseIterable, Encodable, Sendable {
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+struct ManagedDisplay: Equatable, Sendable {
+    let display: CGDirectDisplayID?
+    let spaces: [UInt64]
+    let currentSpace: UInt64
+}
 
 extension ProcessSerialNumber {
     init?(process: pid_t) {
@@ -412,6 +419,33 @@ final class WindowServerConnection: Sendable {
         let answer: CGError = unsafe SLSFindWindowAndOwner(SLSMainConnectionID(), 0, 1, 0, &screen, &local, &window, &connection)
         guard answer == .success else { throw ApplicationFailure(subject: "window at \(Int(point.x)),\(Int(point.y))", reason: .windowServer(answer)) }
         return window == kCGNullWindowID ? nil : (window, connection)
+    }
+
+    static func managedDisplaySpaces() throws(ApplicationFailure) -> (displays: [ManagedDisplay], activeSpace: UInt64) {
+        let subject: String = "managed display Spaces"
+        let connection: SLSConnectionID = SLSMainConnectionID()
+        guard connection != 0 else { throw ApplicationFailure(subject: subject, reason: .windowServer(.invalidConnection)) }
+        guard let listed = SLSCopyManagedDisplaySpaces(connection) as? [AnyObject] else { throw ApplicationFailure(subject: subject, reason: .refused) }
+        let displays: [ManagedDisplay] = try listed.map { (entry: AnyObject) throws(ApplicationFailure) -> ManagedDisplay in
+            let fields: [String: Any]? = entry as? [String: Any]
+            let spaces: [[String: Any]]? = fields?[kCGSPackagesSpacesKey as String] as? [[String: Any]]
+            let ordered: [UInt64]? = spaces?.compactMap { (space: [String: Any]) -> UInt64? in space[kCGSWorkspaceSpaceIDKey as String] as? UInt64 }
+            let current: [String: Any]? = fields?[kCGSPackagesCurrentSpaceKey as String] as? [String: Any]
+            guard let identifier = fields?[kCGSPackagesDisplayIdentifierKey as String] as? String, let ordered, ordered.count == spaces?.count,
+                let currentSpace = current?[kCGSWorkspaceSpaceIDKey as String] as? UInt64
+            else {
+                throw ApplicationFailure(subject: subject, cause: DecodingError.typeMismatch([String: Any].self, DecodingError.Context(codingPath: [], debugDescription: String(describing: entry))))
+            }
+            let display: CGDirectDisplayID? =
+                switch (identifier == kCGSPackagesMainDisplayIdentifier as String, UUID(uuidString: identifier)) {
+                    case (true, _): nil
+                    case (false, .some): CGDisplayGetDisplayIDFromUUID(CFUUIDCreateFromString(nil, identifier as CFString))
+                    case (false, .none): throw ApplicationFailure(subject: subject, cause: DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: identifier)))
+                }
+            guard display != kCGNullDirectDisplay else { throw ApplicationFailure(subject: "display \(identifier)", reason: .absent) }
+            return ManagedDisplay(display: display, spaces: ordered, currentSpace: currentSpace)
+        }
+        return (displays, SLSGetActiveSpace())
     }
 
     func notices(of notifications: Set<WindowNotification>, from owner: pid_t? = nil) -> AsyncStream<Result<Notice, ApplicationFailure>> {

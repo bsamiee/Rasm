@@ -1,4 +1,5 @@
 package import CasePaths
+package import Concurrency
 package import Encoding
 package import Foundation
 import Security
@@ -31,9 +32,8 @@ package struct ProcessFailure: ModuleError, Equatable {
         case corrupt(NSError)
         case system(Errno)
         case mach(Status)
-        case security(Status)
-        case notify(UInt32)
-        case authorization(right: String, Status)
+        case security(Status, NSError?)
+        case notify(DarwinNotificationFailure)
         case foundation(NSError)
     }
 
@@ -58,11 +58,12 @@ package struct ProcessFailure: ModuleError, Equatable {
 
     package var errorUserInfo: [String: Any] {
         switch reason {
-            case .subprocess(let error as any Error), .corrupt(let error as any Error), .system(let error as any Error), .foundation(let error as any Error): [NSUnderlyingErrorKey: error]
+            case .subprocess(let error as any Error), .corrupt(let error as any Error), .system(let error as any Error), .notify(let error as any Error), .foundation(let error as any Error):
+                [NSUnderlyingErrorKey: error]
             case .mach(let status): [NSUnderlyingErrorKey: NSError(domain: NSMachErrorDomain, code: Int(status.code))]
-            case .security(let status), .authorization(_, let status):
-                [NSUnderlyingErrorKey: NSError(domain: NSOSStatusErrorDomain, code: Int(status.code), userInfo: [NSLocalizedDescriptionKey: status.name])]
-            case .exit, .timedOut, .cancelled, .notFound, .notify: [:]
+            case .security(let status, let error):
+                [NSUnderlyingErrorKey: error ?? NSError(domain: NSOSStatusErrorDomain, code: Int(status.code), userInfo: [NSLocalizedDescriptionKey: status.name])]
+            case .exit, .timedOut, .cancelled, .notFound: [:]
         }
     }
 }

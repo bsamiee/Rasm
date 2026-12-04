@@ -8,19 +8,39 @@ package import System
 package struct FileEvent: Sendable {
     package struct Flags: OptionSet, Sendable {
         package static let mustScanSubDirs = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs))
+        package static let userDropped = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagUserDropped))
+        package static let kernelDropped = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagKernelDropped))
+        package static let eventIdsWrapped = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagEventIdsWrapped))
+        package static let historyDone = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagHistoryDone))
         package static let rootChanged = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagRootChanged))
+        package static let mount = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagMount))
+        package static let unmount = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagUnmount))
         package static let itemCreated = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated))
         package static let itemRemoved = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemRemoved))
+        package static let itemInodeMetaMod = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemInodeMetaMod))
         package static let itemRenamed = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemRenamed))
         package static let itemModified = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemModified))
+        package static let itemFinderInfoMod = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemFinderInfoMod))
+        package static let itemChangeOwner = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemChangeOwner))
+        package static let itemXattrMod = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemXattrMod))
         package static let itemIsFile = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile))
         package static let itemIsDir = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir))
+        package static let itemIsSymlink = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsSymlink))
+        package static let ownEvent = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagOwnEvent))
+        package static let itemIsHardlink = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsHardlink))
+        package static let itemIsLastHardlink = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsLastHardlink))
+        package static let itemCloned = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagItemCloned))
 
         package let rawValue: FSEventStreamEventFlags
 
         package init(rawValue: FSEventStreamEventFlags) {
             self.rawValue = rawValue
         }
+    }
+
+    package struct History: Codable, Hashable, Sendable {
+        package let id: FSEventStreamEventId
+        package let devices: Set<UUID>
     }
 
     package let url: URL
@@ -30,10 +50,15 @@ package struct FileEvent: Sendable {
 
     package var mustScanSubDirs: Bool { !flags.isDisjoint(with: [.mustScanSubDirs, .rootChanged]) }
 
-    package static func events(of files: [URL]) -> AsyncStream<Result<[Self], FileFailure>> {
+    package static func events(
+        of files: [URL],
+        since history: History? = nil,
+        excluding exclusions: [URL] = [],
+        ignoringSelf: Bool = false,
+    ) -> AsyncStream<Result<[Self], FileFailure>> {
         let (events, continuation) = AsyncStream<Result<[Self], FileFailure>>.makeStream()
         let watcher = Watcher(continuation: continuation)
-        watcher.enqueue { watcher in watcher.start(files) }
+        watcher.enqueue { watcher in watcher.start(files, since: history, excluding: exclusions, ignoringSelf: ignoringSelf) }
         continuation.onTermination = { _ in watcher.enqueue { watcher in watcher.stream = nil } }
         return events
     }
@@ -112,14 +137,23 @@ package struct FileEvent: Sendable {
             queue.async { [self] in assumeIsolated(work) }
         }
 
-        func start(_ files: [URL]) {
+        func start(_ files: [URL], since history: History?, excluding exclusions: [URL], ignoringSelf: Bool) {
             guard !files.isEmpty else {
                 continuation.finish()
                 return
             }
-            stream = Stream(watching: files, for: self)
+            let resumed: History?
+            do throws(FileFailure) {
+                resumed = try history.flatMap { (history: History) throws(FileFailure) -> History? in
+                    try History(of: files, after: [])?.devices == history.devices ? history : nil
+                }
+            } catch {
+                continuation.yield(.failure(error))
+                resumed = nil
+            }
+            stream = Stream(watching: files, since: resumed, excluding: exclusions, ignoringSelf: ignoringSelf, for: self)
             guard stream == nil else {
-                continuation.yield(.success([]))
+                if resumed == nil { continuation.yield(.success([])) }
                 return
             }
             for file in files { continuation.yield(.failure(FileFailure(file: file, reason: .unwatched))) }
@@ -129,7 +163,10 @@ package struct FileEvent: Sendable {
         @safe struct Stream: ~Copyable {
             let handle: FSEventStreamRef
 
-            init?(watching files: [URL], for watcher: Watcher) {
+            init?(watching files: [URL], since history: History?, excluding exclusions: [URL], ignoringSelf: Bool, for watcher: Watcher) {
+                let flags: Int = kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagUseExtendedData | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot
+                let own: Int = kFSEventStreamCreateFlagMarkSelf | (ignoringSelf ? kFSEventStreamCreateFlagIgnoreSelf : 0)
+                let replay: Int = history == nil ? 0 : kFSEventStreamCreateFlagFullHistory
                 var context = unsafe FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(watcher).toOpaque(), retain: nil, release: nil, copyDescription: nil)
                 guard
                     let created = unsafe FSEventStreamCreate(
@@ -148,15 +185,17 @@ package struct FileEvent: Sendable {
                         },
                         &context,
                         files.map { (file: URL) -> String in file.path(percentEncoded: false) } as CFArray,
-                        FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+                        history?.id ?? FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
                         0,
-                        FSEventStreamCreateFlags(
-                            kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagUseExtendedData | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot
-                        ),
+                        FSEventStreamCreateFlags(flags | own | replay),
                     )
                 else { return nil }
                 unsafe FSEventStreamSetDispatchQueue(created, watcher.queue)
-                guard unsafe FSEventStreamStart(created) else {
+                guard
+                    unsafe exclusions.isEmpty
+                        || FSEventStreamSetExclusionPaths(created, exclusions.map { (file: URL) -> String in file.path(percentEncoded: false) } as CFArray),
+                    unsafe FSEventStreamStart(created)
+                else {
                     unsafe FSEventStreamInvalidate(created)
                     unsafe FSEventStreamRelease(created)
                     return nil
@@ -170,5 +209,17 @@ package struct FileEvent: Sendable {
                 unsafe FSEventStreamRelease(handle)
             }
         }
+    }
+}
+
+extension FileEvent.History {
+    package init?(of files: [URL], after events: [FileEvent]) throws(FileFailure) {
+        let devices: [UUID?] = try files.map { (file: URL) throws(FileFailure) -> UUID? in
+            let device: dev_t? = try FileFailure.ifPresent(file) { try FilePath(file.path(percentEncoded: false)).stat().deviceID.rawValue }
+            return device.flatMap(FSEventsCopyUUIDForDevice).map { (uuid: CFUUID) -> UUID in unsafe UUID(uuid: unsafeBitCast(CFUUIDGetUUIDBytes(uuid), to: uuid_t.self)) }
+        }
+        guard !devices.contains(nil) else { return nil }
+        let delivered: FSEventStreamEventId? = events.map(\.id).filter { (id: FSEventStreamEventId) -> Bool in id != 0 }.max()
+        self.init(id: delivered ?? FSEventsGetCurrentEventId(), devices: Set(devices.compactMap(\.self)))
     }
 }

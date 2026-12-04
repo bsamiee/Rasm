@@ -1,3 +1,4 @@
+import AsyncAlgorithms
 import CasePathsCore
 package import Configuration
 import CoreMetrics
@@ -5,10 +6,12 @@ import Diagnostics
 import Encoding
 import Files
 package import Foundation
+import Host
 import Instrumentation
 import Logging
 import OTel
 import OTelSemanticConventions
+import Processes
 package import ServiceLifecycle
 import Synchronization
 import System
@@ -282,6 +285,39 @@ extension ProgramIdentity {
         }
     }
 
+    private func processUsage(every interval: Duration, reporting logger: Logging.Logger) -> ClosureService {
+        ClosureService {
+            let cpuTime: [(counter: FloatingPointCounter, ticks: KeyPath<rusage_info_current, UInt64>)] = [
+                (FloatingPointCounter(label: "process.cpu.time", dimensions: [(OTelAttribute.cpu.mode, "user"), ("unit", "s")]), \.ri_user_time),
+                (FloatingPointCounter(label: "process.cpu.time", dimensions: [(OTelAttribute.cpu.mode, "system"), ("unit", "s")]), \.ri_system_time),
+            ]
+            let diskIO: [(counter: Counter, bytes: KeyPath<rusage_info_current, UInt64>)] = [
+                (Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, "read"), ("unit", "By")]), \.ri_diskio_bytesread),
+                (Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, "write"), ("unit", "By")]), \.ri_diskio_byteswritten),
+            ]
+            let contextSwitches: [(counter: Counter, count: KeyPath<rusage, Int>)] = [
+                (Counter(label: "process.context_switches", dimensions: [(OTelAttribute.process.contextSwitch.type, "voluntary"), ("unit", "{context_switch}")]), \.ru_nvcsw),
+                (Counter(label: "process.context_switches", dimensions: [(OTelAttribute.process.contextSwitch.type, "involuntary"), ("unit", "{context_switch}")]), \.ru_nivcsw),
+            ]
+            let instance = Result { () throws(ProcessFailure) in try ProcessInstance.current() }
+            var last: (usage: ResourceUsage?, switches: rusage) = (nil, rusage())
+            for await _ in AsyncTimerSequence(interval: interval, clock: .continuous).cancelOnGracefulShutdown() {
+                var switches = rusage()
+                do {
+                    let now = try ResourceUsage(of: instance.get())
+                    guard unsafe getrusage(RUSAGE_SELF, &switches) == 0 else { throw Errno(rawValue: errno) }
+                    let delta: ResourceUsage.Interval? = last.usage.map(now.since)
+                    for (counter, ticks) in cpuTime { counter.increment(by: ResourceUsage.elapsed(delta?.grown(ticks) ?? now.usage[keyPath: ticks]) / .seconds(1)) }
+                    for (counter, bytes) in diskIO { counter.increment(by: delta?.grown(bytes) ?? now.usage[keyPath: bytes]) }
+                    for (counter, count) in contextSwitches { counter.increment(by: switches[keyPath: count] - last.switches[keyPath: count]) }
+                    last = (now, switches)
+                } catch {
+                    logger.warning("Process resource usage read failed", error: error)
+                }
+            }
+        }
+    }
+
     // --- [PROCESS]
 
     package func telemetry(scopes: [Any.Type], age: Duration? = nil) -> ServiceGroup {
@@ -298,11 +334,20 @@ extension ProgramIdentity {
             let named = stated[signal.exporter]?.split(separator: ",").map { name in name.trimmingCharacters(in: .whitespaces) } ?? []
             gated[keyPath: signal.enabled] = !disabled && !named.isEmpty && !named.contains("none")
         }
-        if configuration.logs.enabled || configuration.metrics.enabled || configuration.traces.enabled {
+        if let milliseconds = stated["OTEL_METRIC_EXPORT_INTERVAL"].flatMap({ (text: String) -> Int? in Int(text) }), milliseconds >= 0 {
+            configuration.metrics.exportInterval = .milliseconds(milliseconds)
+        }
+        let exporting: Bool = configuration.logs.enabled || configuration.metrics.enabled || configuration.traces.enabled
+        let host = exporting ? Result(catching: HostInfo.init) : nil
+        if exporting {
+            let hostInfo: HostInfo? = host?[case: \.success]
+            let arch: String? = hostInfo?.cpuType == CPU_TYPE_ARM64 ? "arm64" : nil
             let attributes: [String: String?] = [
                 OTelAttribute.service.version: version, OTelAttribute.service.instance.id: UUID().uuidString, OTelAttribute.process.pid: String(process.processIdentifier),
                 OTelAttribute.process.executable.name: process.processName, OTelAttribute.process.runtime.name: "swift", OTelAttribute.host.name: process.hostName,
-                OTelAttribute.os.type: "darwin", OTelAttribute.os.description: process.operatingSystemVersionString,
+                OTelAttribute.host.id: hostInfo?.platformUUID.uuidString, OTelAttribute.host.type: hostInfo?.product, OTelAttribute.host.arch: arch,
+                OTelAttribute.os.type: "darwin", OTelAttribute.os.description: process.operatingSystemVersionString, OTelAttribute.os.buildId: hostInfo?.buildVersion,
+                OTelAttribute.os.version: hostInfo?.productVersion,
             ]
             (configuration.serviceName, configuration.resourceAttributes) = (identifier, attributes.compactMapValues(\.self))
         }
@@ -365,9 +410,19 @@ extension ProgramIdentity {
         InstrumentationSystem.bootstrap(SignpostTracer(signposter: OSSignposter(subsystem: identifier, category: .pointsOfInterest), tracer: traced?.factory ?? NoOpTracer()))
         let logger = Logging.Logger(label: String(reflecting: ProgramIdentity.self))
         for case .failure(let error)? in [logs?.map { _ in }, metrics?.map { _ in }, traces?.map { _ in }] { logger.warning("OpenTelemetry signal start failed", error: error) }
+        if case .failure(let failure)? = host { logger.warning("Host information read failed", error: failure) }
         unrecognized.log(to: logger)
-        let monitor: (any Service)? = measured.map { _ in SystemMetricsMonitor(logger: Logging.Logger(label: String(reflecting: SystemMetricsMonitor.self))) }
-        let exports: [any Service] = [exported?.service, measured?.service, traced?.service, monitor].compactMap(\.self) + [reloadSettings(filter, reporting: logger)]
+        let monitors: [any Service] =
+            measured == nil
+            ? []
+            : [
+                SystemMetricsMonitor(
+                    configuration: SystemMetricsMonitor.Configuration(pollInterval: configuration.metrics.exportInterval),
+                    logger: Logging.Logger(label: String(reflecting: SystemMetricsMonitor.self)),
+                ),
+                processUsage(every: configuration.metrics.exportInterval, reporting: logger),
+            ]
+        let exports: [any Service] = [exported?.service, measured?.service, traced?.service].compactMap(\.self) + monitors + [reloadSettings(filter, reporting: logger)]
         return ServiceGroup(
             configuration: ServiceGroupConfiguration(
                 services: exports.map { service in .init(service: service) } + [.init(service: crashReports(to: logger), successTerminationBehavior: .ignore, failureTerminationBehavior: .ignore)],
