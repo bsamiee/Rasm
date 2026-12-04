@@ -4,7 +4,7 @@ const CHUNK = 9000;
 const HELD = 60_000;
 
 function plain(key, value) {
-    return key === 'press' || key === 'part' ? undefined : value;
+    return key === 'press' || key === 'part' || key === 'uuid' ? undefined : value;
 }
 
 function same(left, right) {

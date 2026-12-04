@@ -172,7 +172,7 @@ Stderr rows:
 - `"<hub>": group split, <reason>` -> each member of that group asks alone
 - `skipped`, `no changes`, `keys: ... names no front matter leaf` -> that file, tree, or key gets nothing
 - `previews: none, ...` -> the host or flag draws the plain layout
-- `ask: refused` with exit 65, 66, or 69 -> each row's field fixed in the spec before one more run, which can report checks the first held back
+- `ask: refused` -> each row's field fixed in the spec before one more run, which can report checks the first held back
 - Owner's next message saying the dialog took no keys -> the same spec again with `--plain`
 
 ## [07]-[ANSWERS]
