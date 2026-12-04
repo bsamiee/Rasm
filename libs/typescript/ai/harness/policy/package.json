@@ -2,7 +2,7 @@
     "name": "@rasm/agent-policy",
     "version": "0.1.0",
     "private": true,
-    "description": "Decisions on what an agent attempts by named rule tables, answered as allow, deny, or rewrite",
+    "description": "Allow, deny, or rewrite verdicts of named rules on what an agent attempts",
     "license": "MIT",
     "repository": {
         "type": "git",

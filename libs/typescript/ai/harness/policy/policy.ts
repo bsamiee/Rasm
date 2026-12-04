@@ -175,7 +175,7 @@ const evaluate = (rule: string) => {
             return Effect.isEffect(given) ? given : Effect.succeed(given);
         }).pipe(
             Effect.map((given) => Tally.combineAll(given.map((verdict) => ({ ...Tally.initialValue, ...lift(verdict) })))),
-            Effect.catchCause((cause) => Effect.succeed({ ...Tally.initialValue, faults: [`${rule}: failed and judged nothing: ${message(cause)}`] })),
+            Effect.catchCause((cause) => Effect.succeed({ ...Tally.initialValue, faults: [`${rule}: no verdict, ${message(cause)}`] })),
         );
 };
 const flagEdits =
@@ -285,7 +285,7 @@ const decideShell = Effect.fnUntraced(function* <E, R>(action: Call['action'], r
             return Match.value({ joined, alone, idle: Option.exists(held.script, ({ source }) => source === script.source) }).pipe(
                 Match.when({ joined: Exit.isSuccess }, ({ joined: { value } }): Edits => ({ ...held, edits: [...held.edits, edit], script: Option.some(value) })),
                 Match.when({ alone: Exit.isSuccess, idle: true }, ({ alone: { value } }): Edits => ({ ...held, edits: [edit], script: Option.some(value) })),
-                Match.when({ alone: Exit.isFailure }, ({ alone: { cause } }): Edits => ({ ...held, failed: [...held.failed, edit.rule], faults: [...held.faults, `${edit.rule}: its rewrite could not apply, so the call ran without it: ${message(cause)}`] })),
+                Match.when({ alone: Exit.isFailure }, ({ alone: { cause } }): Edits => ({ ...held, failed: [...held.failed, edit.rule], faults: [...held.faults, `${edit.rule}: rewrite not applied, ${message(cause)}`] })),
                 Match.orElse(() => held),
             );
         });
@@ -301,14 +301,14 @@ const decideShell = Effect.fnUntraced(function* <E, R>(action: Call['action'], r
         const rewritten = Option.filter(edited.script, ({ source }) => source !== script.source);
         const sources = [...trail.map((seen) => seen.script.source), ...Option.toArray(rewritten).map(({ source }) => source)];
         const revert = (how: string) =>
-            [[{ move: withdraw(editors, kept.move, asked), notes: kept.notes.filter(Predicate.not(isFrom(editors))), script: Array.headNonEmpty(trail).script, reasons: [], rules: [], faults: [...held.faults, `${editors.join(', ')}: rewrites ${how}, so the call ran as written.`] }], Option.none()] as const;
+            [[{ move: withdraw(editors, kept.move, asked), notes: kept.notes.filter(Predicate.not(isFrom(editors))), script: Array.headNonEmpty(trail).script, reasons: [], rules: [], faults: [...held.faults, `${editors.join(', ')}: rewrites ${how}, call ran as written`] }], Option.none()] as const;
         return Match.value({ denied: Array.isReadonlyArrayNonEmpty(sum.reasons), rewritten: Option.getOrUndefined(rewritten), cycled: new Set(sources).size < sources.length, endless: trail.length >= editors.length * Math.max(1, words) + 2, moved: held.move.run !== reached.run }).pipe(
             Match.when(
                 { denied: true },
                 () => [[{ ...held, notes: sum.notes, script, rules: [], reasons: Array.match(before, { onEmpty: () => sum.reasons, onNonEmpty: (rules) => [Outcome.of(rules, { subject: 'call', reason: 'refused after rewrite', values: { rewrite: script.source } }), ...sum.reasons] }) }], Option.none()] as const,
             ),
             Match.when({ rewritten: Match.defined, cycled: true }, () => revert(`undo each other (${sources.join(' then ')})`)),
-            Match.when({ rewritten: Match.defined, endless: true }, () => revert(`never settle (${trail.length} rounds, the last ${sources.at(-1)})`)),
+            Match.when({ rewritten: Match.defined, endless: true }, () => revert(`never settle (${trail.length} rounds, last ${sources.at(-1)})`)),
             Match.when({ rewritten: Match.defined }, ({ rewritten: next }) => [[], Option.some({ ...held, written: Option.some(kept), trail: Array.append(trail, { script: next, by }) })] as const),
             Match.when({ moved: true }, () => [[], Option.some({ ...held, written: Option.some(kept), trail })] as const),
             Match.orElse(() => [[{ ...held, script, rules: before, reasons: [] }], Option.none()] as const),
