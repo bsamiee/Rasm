@@ -5,17 +5,16 @@
     "properties": {
         "answerTimeout": {
             "type": "string",
-            "description": "Longest wait for a host's answer to each request the development server sends it, as a number and a unit",
+            "description": "Longest wait for a host to answer a request, as a number and a unit",
             "default": "5 seconds"
         },
         "reloadDebounce": {
             "type": "string",
-            "description": "Quiet time after the build's last write before the development server reloads it in each host, as a number and a unit",
+            "description": "Quiet time after the last write before hosts reload the build, as a number and a unit",
             "default": "1 second"
         },
         "__unparsed__": {
             "type": "array",
-            "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
@@ -28,5 +27,5 @@
     },
     "required": ["answerTimeout", "reloadDebounce"],
     "additionalProperties": true,
-    "description": "Serves what the project's build wrote to the running hosts that load it, through the development server its host row names, until the run ends"
+    "description": "Serves the build to running hosts until the run ends"
 }

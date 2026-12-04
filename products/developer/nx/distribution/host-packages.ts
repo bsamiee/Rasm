@@ -106,7 +106,7 @@ const Plugin = Schema.fromJsonString(
 const setVersion = (text: string, version: string, file: string) =>
     Effect.fromResult(SemVer.parse(version)).pipe(
         Effect.filterOrFail((parsed) => !(SemVer.isPrerelease(parsed) || SemVer.hasBuild(parsed))),
-        Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} takes a major.minor.patch version alone, which ${version} is not`)),
+        Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} takes a major.minor.patch version alone, not ${version}`)),
         Effect.as(applyEdits(text, modify(text, ['version'], version, {}))),
     );
 
@@ -275,7 +275,7 @@ const HOSTS: readonly Host[] = [
         build: { executor: 'package', command: 'a .ccx zip' },
         pack: zip,
         install: {
-            command: "a copy swapped into the per-user UXP plug-in folder, with the plug-in's row swapped into the PluginsInfo registry of a host that reads one, then the removal of its earlier folders and CEP extension, loaded at the next start",
+            command: 'a copy into the per-user UXP plug-in folder and a row in the PluginsInfo registry its host reads, replacing its earlier folders and CEP extension, loaded at the next start',
             platforms: UxpPackage.platforms,
             unpacked: true,
             run: Effect.fnUntraced(function* (found) {
@@ -289,7 +289,7 @@ const HOSTS: readonly Host[] = [
                 yield* Effect.forEach(earlier, (at) => fs.remove(at, { recursive: true, force: true }), { discard: true });
             }),
         },
-        serve: 'a client of the UXP Developer Tools service that loads the build into each running host its manifest names, prints the debugger address of each session, reloads it on each rebuild, and unloads it at exit',
+        serve: 'UXP Developer Tools, printing a debugger address per host, reloading on each rebuild, and unloading at exit',
     },
     {
         manifest: 'manifest.json',
@@ -300,7 +300,7 @@ const HOSTS: readonly Host[] = [
         build: { executor: 'package', command: 'a zip of the extension folder' },
         pack: zip,
         install: {
-            command: 'chrome-devtools install_extension, then chrome.runtime.reload(), which keeps it past the next start, loaded at once',
+            command: 'chrome-devtools install_extension and chrome.runtime.reload(), loaded at once and kept past the next start',
             help: 'chrome-devtools --help',
             unpacked: true,
             run: Effect.fnUntraced(function* ({ at }) {

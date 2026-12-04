@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-distribution",
     "version": "0.1.0",
-    "description": "Nx plugin inferring build, install, attach, and publish targets of host packages (Blender, Yak, UXP, Chrome, Unreal) from their manifests, with the executors that build, pack, install, and publish them",
+    "description": "Nx plugin building, installing, and publishing host packages (Blender, Yak, UXP, Chrome, Claude Code, Unreal) from their manifests",
     "license": "MIT",
     "repository": {
         "type": "git",

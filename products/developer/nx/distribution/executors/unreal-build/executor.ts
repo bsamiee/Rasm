@@ -46,20 +46,17 @@ const check = ({ FabURL, Modules }: typeof Manifest.Type, dependencies: readonly
 
 const execute = executor(
     Schema.Struct({
-        descriptor: Schema.String.annotate({ description: 'Project .uproject or plug-in .uplugin, relative to the workspace root' }),
-        hosts: Schema.Array(Schema.String).annotate({ description: '.uproject files loading the descriptor, whose engine associations name each engine it builds, tests, and packs on', default: [] }),
-        dependencies: Schema.Array(Schema.String).annotate({ description: 'Workspace plug-ins a .uplugin names, passed to BuildPlugin as -Dependencies', default: [] }),
-        arguments: Schema.Array(Schema.String).annotate({ description: 'Build configuration, then UnrealBuildTool arguments, the editor target of each host is built with, none building no editor', default: [] }),
-        databases: Schema.Array(Schema.String).annotate({ description: 'Plug-in folders, relative to the folder of a .uproject, each existing one outside it receiving the compile_commands.json written beside the .uproject, none writing no database', default: [] }),
-        package: Schema.optionalKey(Schema.String).annotate({ description: 'Workspace-relative folder BuildPlugin packages a .uplugin into, one folder per engine release, absent packaging nothing' }),
-        report: Schema.optionalKey(Schema.String).annotate({ description: 'Workspace-relative folder receiving the automation report and editor log of each host, absent running no tests' }),
-        archive: Schema.optionalKey(Schema.String).annotate({ description: 'Workspace-relative folder receiving the source archive of each engine, emptied first, absent archiving nothing' }),
-        builds: Schema.String.annotate({ description: 'Workspace-relative folder of BuildPlugin packages archives and installs read', default: '.' }),
-        users: Schema.Array(Schema.String).annotate({ description: '.uproject files enabling a plug-in outside their plug-in folders, each receiving the package of its engine', default: [] }),
-    }).annotate({
-        description:
-            "Runs each operation its target states over a .uproject or .uplugin: UnrealBuildTool over the editor target of each host, the compile database of a .uproject, a package through AutomationTool's BuildPlugin with strict includes once per engine after each install target the .uplugin maps to a folder under nx.packages runs through nx run there, with UNREAL_ENGINE_ROOT naming the engine, CMAKE_SYSTEM_ENVIRONMENT_ID extended by its Build.version and the first --version line of its compiler, its install folder under --prefix holding a .gitignore of *, and configure--cmake first recording the tree of its configuration, the automation tests named after a plug-in through UnrealEditor-Cmd in each host read from the exported report, a zip of the tracked sources with those installed packages and the engine's EngineVersion once per engine after the Fab store checks pass, and a copy of the package into the Plugins folder of each user project, swapped in for the one installed there; a host whose engine is absent is skipped where another loads",
-    }),
+        descriptor: Schema.String.annotate({ description: '.uproject or .uplugin, relative to the workspace root as each other path' }),
+        hosts: Schema.Array(Schema.String).annotate({ description: '.uproject files loading the descriptor, their engine associations naming its engines', default: [] }),
+        dependencies: Schema.Array(Schema.String).annotate({ description: 'Plug-ins passed to BuildPlugin as -Dependencies', default: [] }),
+        arguments: Schema.Array(Schema.String).annotate({ description: 'Build configuration, then UnrealBuildTool arguments, for the editor target of each host, none building no editor', default: [] }),
+        databases: Schema.Array(Schema.String).annotate({ description: 'Plug-in folders relative to the .uproject, those outside it receiving a copy of its compile_commands.json, none writing no database', default: [] }),
+        package: Schema.optionalKey(Schema.String).annotate({ description: 'Folder BuildPlugin writes a package per engine release into, after each nx.packages target installs with UNREAL_ENGINE_ROOT set, absent packaging nothing' }),
+        report: Schema.optionalKey(Schema.String).annotate({ description: 'Folder receiving the automation report and editor log of each host, absent running no tests' }),
+        archive: Schema.optionalKey(Schema.String).annotate({ description: 'Folder emptied, then receiving a source archive per engine, absent archiving nothing' }),
+        builds: Schema.String.annotate({ description: 'Folder of BuildPlugin packages that archives and installs read', default: '.' }),
+        users: Schema.Array(Schema.String).annotate({ description: '.uproject files enabling a plug-in from elsewhere, each receiving the package of its engine', default: [] }),
+    }).annotate({ description: 'Runs each operation its options state, skipping a host without its engine where another has one' }),
     function* ({ descriptor, hosts, dependencies, arguments: configuration, databases, package: output, report, archive, builds, users, __unparsed__: words }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const plugin = resolve(root, descriptor);
@@ -67,7 +64,7 @@ const execute = executor(
         const text = yield* fs.readFileString(plugin);
         const { packages = {} } = yield* Effect.flatMap(route(text, descriptor), Effect.fromOption);
         const [editors, skips] = yield* Effect.partition(hosts, (at) => Effect.mapError(findEngine(resolve(root, at)), (error) => ({ at, error })));
-        yield* Effect.forEach(skips, ({ at, error }) => (editors.length === 0 ? Effect.fail(error) : Console.log(`Skipped ${at}: ${error.message}`)), { discard: true });
+        yield* Effect.forEach(skips, ({ at, error }) => (editors.length === 0 ? Effect.fail(error) : Console.log(`skipped ${at}: ${error.message}`)), { discard: true });
         const engines = Array.dedupeWith(editors, (one, other) => one.root === other.root);
         if (configuration.length > 0) {
             const flags = ['-WaitMutex', '-NoHotReload', ...configuration, ...(databases.length > 0 ? [`-OutputDir=${folder}`] : []), ...(report === undefined ? words : [])];
@@ -121,7 +118,7 @@ const execute = executor(
                         ...(unsuccessful.length > 0 ? [new Cause.UnknownError(unsuccessful, `${name} automation tests ended without success: ${unsuccessful.map(({ fullTestPath, state }) => [fullTestPath, state].join(' ')).join(', ')}`)] : []),
                         ...Array.getFailures([run, Result.mapError(tests, (cause) => new Cause.UnknownError(cause, `${reportFolder} holds no automation test named ${name}`))]),
                     ];
-                    yield* failures.length === 0 ? Effect.void : new Cause.UnknownError(failures[0], crashFolders.length === 0 ? `${host} logged its ${name} automation run to ${log}` : `${host} logged its ${name} automation run to ${log} and left crash folders ${crashFolders.join(', ')}`);
+                    yield* failures.length === 0 ? Effect.void : new Cause.UnknownError(failures[0], crashFolders.length === 0 ? `${host} automation log: ${log}` : `${host} automation log: ${log}\ncrash folders: ${crashFolders.join(', ')}`);
                 }),
                 { discard: true },
             );
@@ -146,7 +143,7 @@ const execute = executor(
                     const ignoreFiles = new Set(Record.keys(packages).map((at) => posix.join(name, at, platform, '.gitignore')));
                     const entries = new Map([...libraries.flat().filter(([file]) => !ignoreFiles.has(file)), ...place(folder)(sources), [posix.join(name, base), manifestFile]]);
                     const findings = check(manifest, dependencies, Record.keys(packages), code, [...entries.keys()], filter);
-                    yield* findings.length === 0 ? zip({ entries: [...entries] }, resolve(root, archive, `${name}-${version}.zip`)) : new Cause.UnknownError(findings, `${descriptor} fails the Fab store checks: ${findings.join('; ')}`);
+                    yield* findings.length === 0 ? zip({ entries: [...entries] }, resolve(root, archive, `${name}-${version}.zip`)) : new Cause.UnknownError(findings, `${descriptor} fails Fab store checks:\n${findings.join('\n')}`);
                 }),
                 { discard: true },
             );

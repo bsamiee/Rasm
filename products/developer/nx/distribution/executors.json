@@ -8,12 +8,12 @@
         "install": {
             "implementation": "./dist/executors/install/executor#execute",
             "schema": "./executors/install/schema.json",
-            "description": "Installs what the project's build wrote in the run's configuration where its host loads it: each package built for this platform through the host's own installer, or the unpacked build folder for a host loading one"
+            "description": "Installs packages built for this platform, or the unpacked build where its host loads one"
         },
         "package": {
             "implementation": "./dist/executors/package/executor#execute",
             "schema": "./executors/package/schema.json",
-            "description": "Packs each host package the project's other builds wrote, else its tracked source folder: a .ccx zip for an Adobe UXP manifest.json, a .zip for a Chrome Manifest V3 manifest.json, a .zip for a Claude Code .claude-plugin/plugin.json, a .yak through yak build for a manifest.yml"
+            "description": "Packs host packages other builds of the project wrote, else its tracked sources"
         },
         "release-publish": {
             "implementation": "./dist/executors/release-publish/executor#execute",
@@ -24,12 +24,12 @@
         "serve": {
             "implementation": "./dist/executors/serve/executor#execute",
             "schema": "./executors/serve/schema.json",
-            "description": "Serves what the project's build wrote to the running hosts that load it, through the development server its host row names, until the run ends"
+            "description": "Serves the build to running hosts until the run ends"
         },
         "unreal-build": {
             "implementation": "./dist/executors/unreal-build/executor#execute",
             "schema": "./executors/unreal-build/schema.json",
-            "description": "Runs each operation its target states over a .uproject or .uplugin: UnrealBuildTool over the editor target of each host, the compile database of a .uproject, a package through AutomationTool's BuildPlugin with strict includes once per engine after each install target the .uplugin maps to a folder under nx.packages runs through nx run there, with UNREAL_ENGINE_ROOT naming the engine, CMAKE_SYSTEM_ENVIRONMENT_ID extended by its Build.version and the first --version line of its compiler, its install folder under --prefix holding a .gitignore of *, and configure--cmake first recording the tree of its configuration, the automation tests named after a plug-in through UnrealEditor-Cmd in each host read from the exported report, a zip of the tracked sources with those installed packages and the engine's EngineVersion once per engine after the Fab store checks pass, and a copy of the package into the Plugins folder of each user project, swapped in for the one installed there; a host whose engine is absent is skipped where another loads"
+            "description": "Runs each operation its options state, skipping a host without its engine where another has one"
         }
     }
 }

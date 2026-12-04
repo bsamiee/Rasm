@@ -15,7 +15,7 @@ const HostVersionActions = versionActions(import.meta.url, {
         const { write } = yield* locate(text, file);
         const written = yield* write(text, next, file);
         const { version } = yield* locate(written, file);
-        return version === next ? { [file]: written } : yield* new Cause.UnknownError(version, `Cannot update ${file}: its version resolves to ${version} instead of ${next}`);
+        return version === next ? { [file]: written } : yield* new Cause.UnknownError(version, `${file} states version ${version} once ${next} is written`);
     }),
 });
 

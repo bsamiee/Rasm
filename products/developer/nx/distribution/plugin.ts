@@ -85,13 +85,13 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
             ...(folders !== undefined && {
                 build: { ...cached, command: 'UnrealBuildTool', outputs: ['Binaries', ...folders.map((folder) => posix.join(folder, '**', 'Binaries'))].map((output) => posix.join('{workspaceRoot}', root, output)), options: { ...editor, arguments: ['Development'] } },
                 typegen: { command: 'UnrealBuildTool -Mode=GenerateClangDatabase', inputs: ['default', '^default'], options: { ...editor, arguments: ['DebugGame', '-Mode=GenerateClangDatabase'], databases: folders } },
-                check: { ...cached, command: "UnrealBuildTool's Clang static analyzer", options: { ...editor, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] } },
+                check: { ...cached, command: 'UnrealBuildTool -StaticAnalyzer=Default', options: { ...editor, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] } },
             }),
             ...(packages !== undefined && {
                 build: { ...cached, command: 'AutomationTool BuildPlugin -StrictIncludes', outputs: ['{options.package}', ...Record.keys(packages).map((folder) => posix.join('{workspaceRoot}', root, folder, '*'))], options: { ...packaging, package: posix.join(outputPath, 'package') } },
                 test: {
                     ...cached,
-                    command: 'UnrealEditor-Cmd -ExecCmds="Automation RunTests ^<plug-in name>.;Quit" in each project loading it',
+                    command: 'UnrealEditor-Cmd Automation RunTests in each project loading it',
                     inputs: [...inputs, ...loaders.map((other) => ({ input: input(other.root), projects: other.name }))],
                     dependsOn: [`install--${technology}`],
                     outputs: ['{options.report}'],
@@ -99,7 +99,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
                 },
                 pack: {
                     ...cached,
-                    command: 'the Fab store checks, then one zip per engine of its tracked sources, installed packages, and EngineVersion',
+                    command: 'Fab store checks, then a zip per engine of tracked sources, installed packages, and EngineVersion',
                     dependsOn: [builder],
                     outputs: ['{options.archive}'],
                     options: { ...packaging, builds: posix.join(outputPath, 'package'), archive: posix.join(outputPath, 'archive') },
@@ -107,7 +107,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
             }),
             ...(users.length > 0 && {
                 install: {
-                    command: 'a copy of its BuildPlugin package in the Plugins folder of each project enabling it outside its folders',
+                    command: 'a copy of its package into the Plugins folder of each project enabling it from elsewhere',
                     dependsOn: [builder, ...builds],
                     inputs: ['default', '^default'],
                     options: { descriptor: file, users: users.map((other) => other.file), builds: posix.join(outputPath, 'package') },
@@ -116,25 +116,25 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
         };
         const targets = {
             ...(build === undefined && {
-                [`check--${technology}`]: { executor: 'nx:noop', dependsOn: [builder], inputs, metadata: describe(`Checks the ${technology} project with its ${builder} compile`) },
-                [`install--${technology}`]: { executor: 'nx:noop', dependsOn: builds, inputs: ['default', '^default'], metadata: describe(`Builds ${builds.flatMap(Struct.get('projects')).join(', ')}, the host the result loads in, with its build target`) },
+                [`check--${technology}`]: { executor: 'nx:noop', dependsOn: [builder], inputs, metadata: describe(`Checks through the ${builder} compile`) },
+                [`install--${technology}`]: { executor: 'nx:noop', dependsOn: builds, inputs: ['default', '^default'], metadata: describe(`Builds ${builds.flatMap(Struct.get('projects')).join(', ')}, where it loads`) },
             }),
             ...Record.mapEntries(Record.filter(operations, Predicate.isNotUndefined), ({ command, help, ...target }, verb) => [
                 `${verb}--${technology}`,
-                { ...(build === undefined && { executor: 'unreal-build', parallelism: false }), ...target, metadata: describe(`Runs the ${verb} of the ${technology} project its ${manifest} declares through ${command}`, help) },
+                { ...(build === undefined && { executor: 'unreal-build', parallelism: false }), ...target, metadata: describe(`Runs ${verb} of ${manifest} through ${command}`, help) },
             ]),
             ...UndefinedOr.map(host.install, ({ command, help, unpacked }) => ({
-                [`install--${technology}`]: { dependsOn: [unpacked === true ? `build--!(${technology})` : builder], ...variants, metadata: describe(`Installs what build wrote in the run's configuration where its host loads it with ${command}`, help) },
+                [`install--${technology}`]: { dependsOn: [unpacked === true ? `build--!(${technology})` : builder], ...variants, metadata: describe(`Installs the build through ${command}`, help) },
             })),
             ...UndefinedOr.map(host.serve, (command) => ({
-                [`serve--${technology}`]: { continuous: true, dependsOn: [`build--!(${technology})`], metadata: describe(`Serves what build wrote to the running hosts that load it with ${command}, until the run ends`) },
+                [`serve--${technology}`]: { continuous: true, dependsOn: [`build--!(${technology})`], metadata: describe(`Serves the build to running hosts through ${command}`) },
             })),
             ...UndefinedOr.map(archive, () => ({ 'attach--gh': { dependsOn: [packer, ...(dependents.length > 0 ? [{ projects: dependents, target: 'pack--*' }] : [])], inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }] } })),
             ...UndefinedOr.map(host.publish, ({ store, command, credential }) => ({
                 'nx-release-publish': {
                     dependsOn: [packer],
                     options: { credential: storeCredentials[technology] ?? credential },
-                    metadata: { description: `Publishes the ${archive} packages of the project to ${store} with ${command}, under the credential its credential option names`, help: { command: `${exec} nx run --help`, example: { options: { dryRun: true } } } },
+                    metadata: { description: `Publishes ${archive} packages to ${store} with ${command}`, help: { command: `${exec} nx run --help`, example: { options: { dryRun: true } } } },
                 },
             })),
         };

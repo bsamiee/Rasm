@@ -5,16 +5,11 @@ import { find } from '#/host-packages';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
-    Schema.Struct({}).annotate({
-        description: "Installs what the project's build wrote in the run's configuration where its host loads it: each package built for this platform through the host's own installer, or the unpacked build folder for a host loading one",
-    }),
-    function* ({ __unparsed__: words }, context) {
-        const loaded = yield* find(context, ({ host: { install }, packed, foreign }) => (foreign === true || packed === (install?.unpacked === true) ? undefined : install));
-        yield* Effect.forEach(loaded, ([{ at, host }, { platforms = [platform] }]) => (platforms.includes(platform) ? Effect.void : new Cause.UnknownError(platforms, `${at}: ${host.technology} installs on ${platforms.join(', ')}, and this machine runs ${platform}`)), { discard: true });
-        yield* Effect.forEach(loaded, ([found, { command, run }]) => Effect.andThen(run(found, words), Console.log(`Installed ${found.at} through ${command}`)), { discard: true });
-    },
-);
+const execute = executor(Schema.Struct({}).annotate({ description: 'Installs packages built for this platform, or the unpacked build where its host loads one' }), function* ({ __unparsed__: words }, context) {
+    const loaded = yield* find(context, ({ host: { install }, packed, foreign }) => (foreign === true || packed === (install?.unpacked === true) ? undefined : install));
+    yield* Effect.forEach(loaded, ([{ at, host }, { platforms = [platform] }]) => (platforms.includes(platform) ? Effect.void : new Cause.UnknownError(platforms, `${at}: ${host.technology} installs on ${platforms.join(', ')}, not ${platform}`)), { discard: true });
+    yield* Effect.forEach(loaded, ([found, { command, run }]) => Effect.andThen(run(found, words), Console.log(`installed: ${found.at} through ${command}`)), { discard: true });
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

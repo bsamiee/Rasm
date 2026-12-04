@@ -5,11 +5,11 @@
     "properties": {
         "descriptor": {
             "type": "string",
-            "description": "Project .uproject or plug-in .uplugin, relative to the workspace root"
+            "description": ".uproject or .uplugin, relative to the workspace root as each other path"
         },
         "hosts": {
             "type": "array",
-            "description": ".uproject files loading the descriptor, whose engine associations name each engine it builds, tests, and packs on",
+            "description": ".uproject files loading the descriptor, their engine associations naming its engines",
             "default": [],
             "items": {
                 "type": "string"
@@ -17,7 +17,7 @@
         },
         "dependencies": {
             "type": "array",
-            "description": "Workspace plug-ins a .uplugin names, passed to BuildPlugin as -Dependencies",
+            "description": "Plug-ins passed to BuildPlugin as -Dependencies",
             "default": [],
             "items": {
                 "type": "string"
@@ -25,7 +25,7 @@
         },
         "arguments": {
             "type": "array",
-            "description": "Build configuration, then UnrealBuildTool arguments, the editor target of each host is built with, none building no editor",
+            "description": "Build configuration, then UnrealBuildTool arguments, for the editor target of each host, none building no editor",
             "default": [],
             "items": {
                 "type": "string"
@@ -33,7 +33,7 @@
         },
         "databases": {
             "type": "array",
-            "description": "Plug-in folders, relative to the folder of a .uproject, each existing one outside it receiving the compile_commands.json written beside the .uproject, none writing no database",
+            "description": "Plug-in folders relative to the .uproject, those outside it receiving a copy of its compile_commands.json, none writing no database",
             "default": [],
             "items": {
                 "type": "string"
@@ -41,24 +41,24 @@
         },
         "package": {
             "type": "string",
-            "description": "Workspace-relative folder BuildPlugin packages a .uplugin into, one folder per engine release, absent packaging nothing"
+            "description": "Folder BuildPlugin writes a package per engine release into, after each nx.packages target installs with UNREAL_ENGINE_ROOT set, absent packaging nothing"
         },
         "report": {
             "type": "string",
-            "description": "Workspace-relative folder receiving the automation report and editor log of each host, absent running no tests"
+            "description": "Folder receiving the automation report and editor log of each host, absent running no tests"
         },
         "archive": {
             "type": "string",
-            "description": "Workspace-relative folder receiving the source archive of each engine, emptied first, absent archiving nothing"
+            "description": "Folder emptied, then receiving a source archive per engine, absent archiving nothing"
         },
         "builds": {
             "type": "string",
-            "description": "Workspace-relative folder of BuildPlugin packages archives and installs read",
+            "description": "Folder of BuildPlugin packages that archives and installs read",
             "default": "."
         },
         "users": {
             "type": "array",
-            "description": ".uproject files enabling a plug-in outside their plug-in folders, each receiving the package of its engine",
+            "description": ".uproject files enabling a plug-in from elsewhere, each receiving the package of its engine",
             "default": [],
             "items": {
                 "type": "string"
@@ -66,7 +66,6 @@
         },
         "__unparsed__": {
             "type": "array",
-            "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
@@ -79,5 +78,5 @@
     },
     "required": ["descriptor", "hosts", "dependencies", "arguments", "databases", "builds", "users"],
     "additionalProperties": true,
-    "description": "Runs each operation its target states over a .uproject or .uplugin: UnrealBuildTool over the editor target of each host, the compile database of a .uproject, a package through AutomationTool's BuildPlugin with strict includes once per engine after each install target the .uplugin maps to a folder under nx.packages runs through nx run there, with UNREAL_ENGINE_ROOT naming the engine, CMAKE_SYSTEM_ENVIRONMENT_ID extended by its Build.version and the first --version line of its compiler, its install folder under --prefix holding a .gitignore of *, and configure--cmake first recording the tree of its configuration, the automation tests named after a plug-in through UnrealEditor-Cmd in each host read from the exported report, a zip of the tracked sources with those installed packages and the engine's EngineVersion once per engine after the Fab store checks pass, and a copy of the package into the Plugins folder of each user project, swapped in for the one installed there; a host whose engine is absent is skipped where another loads"
+    "description": "Runs each operation its options state, skipping a host without its engine where another has one"
 }

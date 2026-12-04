@@ -58,7 +58,7 @@ describe('version actions the inferred release names', () => {
     it.for([MANIFESTS.UXP, MANIFESTS.Chrome])('refuses a prerelease version $file cannot hold, writing nothing', async ({ file, text, name }, { versioned }) => {
         const { actions, tree } = await versioned(file, text('1.0.0'), name);
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0-beta.0')).rejects.toThrow(`${file} takes a major.minor.patch version alone, which 1.1.0-beta.0 is not`);
+        await expect(actions.updateProjectVersion(tree, '1.1.0-beta.0')).rejects.toThrow(`${file} takes a major.minor.patch version alone, not 1.1.0-beta.0`);
         expect(tree.read(file, 'utf-8')).toBe(text('1.0.0'));
     });
 
@@ -69,7 +69,7 @@ describe('version actions the inferred release names', () => {
     ])('refuses to version a $host manifest whose version a duplicate key shadows, writing nothing', async ({ file, input, name }, { versioned }) => {
         const { actions, tree } = await versioned(file, input, name);
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`Cannot update ${file}: its version resolves to 5.5.5 instead of 1.1.0`);
+        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`${file} states version 5.5.5 once 1.1.0 is written`);
         expect(tree.read(file, 'utf-8')).toBe(input);
     });
 });

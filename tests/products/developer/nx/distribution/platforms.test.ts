@@ -47,7 +47,7 @@ describe('platforms a host runs on', () => {
         host.platform = 'linux';
         const graph = await workspace.write(files).graph({ createNodes });
 
-        await expect(install({}, workspace.context(graph, 'com.example.panel', 'install--uxp'))).rejects.toThrow(/: uxp installs on darwin, win32, and this machine runs linux$/u);
+        await expect(install({}, workspace.context(graph, 'com.example.panel', 'install--uxp'))).rejects.toThrow(/: uxp installs on darwin, win32, not linux$/u);
     });
 
     it('refuses to build an Unreal project on a machine without the engine it associates, naming where that engine should be', async ({ workspace }) => {
