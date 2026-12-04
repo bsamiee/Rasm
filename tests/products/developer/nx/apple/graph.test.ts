@@ -87,14 +87,7 @@ const it = nx
         const calls = () => (existsSync(join(folder, 'calls.log')) ? readFileSync(join(folder, 'calls.log'), 'utf-8').split('\n').filter(Boolean) : []);
         return { shim, calls, described: () => calls().filter((call) => call.startsWith('package ') && call.includes(' describe ')) };
     })
-    .extend('warned', ({}) => {
-        const warned = vi.spyOn(console, 'warn').mockReturnValue(undefined);
-        return () =>
-            warned.mock.calls
-                .flat()
-                .map(String)
-                .filter((said) => said.includes(' is inferred from '));
-    })
+    .extend('warned', ({}) => vi.spyOn(console, 'warn').mockReturnValue(undefined))
     .extend('core', ({}, { onCleanup }) => {
         onCleanup(() => {
             Option.toArray(Option.fromUndefinedOr(placed.folder)).forEach((folder) => rmSync(folder, { recursive: true, force: true }));
@@ -263,7 +256,7 @@ describe('hosts lacking a tool the plugin reads', () => {
 
         const graph = await workspace.graph({ createNodes, createDependencies });
 
-        expect({ projects: Record.keys(graph.nodes), warnings: warned() }).toStrictEqual({ projects: [], warnings: ['no project from other/Package.swift, proj/Package.swift: no Swift toolchain'] });
+        expect({ projects: Record.keys(graph.nodes), warnings: warned.mock.calls }).toStrictEqual({ projects: [], warnings: [['no project from other/Package.swift, proj/Package.swift: no Swift toolchain']] });
     });
 
     it.for([
@@ -287,7 +280,7 @@ describe('hosts lacking a tool the plugin reads', () => {
             xcodeOnly: 'Other' in graph.nodes,
             compiles: swift.calls().filter((call) => call.startsWith('build') && !call.includes('--show-bin-path')),
             ran: existsSync(join(workspace.root, 'analyzed')),
-            warnings: warned(),
-        }).toStrictEqual({ swiftTargets: true, xcodeTargets: [], xcodeOnly: false, compiles: [], ran, warnings: [expect.stringMatching(new RegExp(`^no Xcode target from ${CONTAINERS}: ${RegExp.escape(reason)}`, 'u'))] });
+            warnings: warned.mock.calls,
+        }).toStrictEqual({ swiftTargets: true, xcodeTargets: [], xcodeOnly: false, compiles: [], ran, warnings: [[expect.stringMatching(new RegExp(`^no Xcode target from ${CONTAINERS}: ${RegExp.escape(reason)}`, 'u'))]] });
     });
 });
