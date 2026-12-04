@@ -202,7 +202,7 @@ final class WindowServerConnection: Sendable {
             let state: State = unsafe Unmanaged<State>.fromOpaque(context).takeUnretainedValue()
             let payload: RawSpan = unsafe UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : length).bytes
             let fields: Result<(window: CGWindowID?, owner: pid_t?, space: UInt64?), ApplicationFailure> = notification.fields(of: payload)
-            let read: (window: CGWindowID?, owner: pid_t?, space: UInt64?)? = fields[case: \.success]
+            let read: (window: CGWindowID?, owner: pid_t?, space: UInt64?)? = if case .success(let read) = fields { read } else { nil }
             let owner: pid_t? = read?.owner ?? read?.window.flatMap { window in state.owner(of: window, after: notification) }
             let notice: Result<Notice, ApplicationFailure> = fields.map { fields in Notice(notification: notification, window: fields.window, owner: owner, space: fields.space) }
             let broadcast: Bool = read.map { read in read.window == nil && read.owner == nil } ?? true
