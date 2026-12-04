@@ -1,5 +1,6 @@
 import { Array, Cache, Combiner, Effect, Equal, Option, Record, Schema, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
+import type { ShellError } from '#/error';
 import { Chunk, describe, release } from '#/programs/carapace';
 import { signatures } from '#/programs/signatures';
 import { Usage } from '#/programs/usage';
@@ -12,7 +13,7 @@ const merger = Option.makeReducer(Combiner.make((base: Usage, over: Usage) => ba
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const catalog = Effect.fnUntraced(function* (rows: readonly (typeof Usage.Encoded)[] = []) {
+const catalog: (rows?: readonly (typeof Usage.Encoded)[]) => Effect.Effect<(program: string) => Effect.Effect<Option.Option<Usage>, ShellError>, Schema.SchemaError, ChildProcessSpawner.ChildProcessSpawner> = Effect.fnUntraced(function* (rows = []) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const carried = yield* Effect.orDie(Schema.decodeEffect(Carried)(chunks));
     const signed = yield* Effect.forEach([...signatures, ...rows], (row) => Schema.decodeEffect(Usage)(row));

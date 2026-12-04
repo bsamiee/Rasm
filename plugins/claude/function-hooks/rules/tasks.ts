@@ -260,8 +260,8 @@ const readSteps = Effect.fnUntraced(function* (root: string) {
 const argvOf = (mode: Steps[string]['check']): readonly string[] => (mode === null || mode === undefined || Predicate.isString(mode.command) ? [] : mode.command.argv);
 const spellingsOf = (invocation: Invocation, word: string): readonly string[] =>
     Option.match(
-        Array.findFirst(invocation.flags, ({ flag, spelled }) => spelled.spells(word) && flag.spells(word)),
-        { onNone: () => [word], onSome: ({ flag }) => flag.spellings },
+        Array.findFirst(invocation.flags, (bound) => bound.spelled.spells(word) && bound.spells(word)),
+        { onNone: () => [word], onSome: ({ spellings }) => spellings },
     );
 const matchSteps = (steps: Steps, invocation: Invocation, asked: readonly string[]) =>
     Array.dedupeWith(

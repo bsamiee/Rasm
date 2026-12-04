@@ -188,7 +188,7 @@ const flagEdits =
         const respelled = (Array.isReadonlyArrayNonEmpty(placed) ? Array.groupWith(placed, (left, right) => Equal.equals(left.word, right.word)) : []).flatMap((group) => {
             const { word, bound: first } = Array.headNonEmpty(group);
             const parts = Array.map(group, ({ bound }) => {
-                const to = Array.findFirst(Record.toEntries(said.rename), ([from, name]) => (bound.flag.spells(from) && name !== bound.spelling ? Option.some(name) : Option.none()));
+                const to = Array.findFirst(Record.toEntries(said.rename), ([from, name]) => (bound.spells(from) && name !== bound.spelling ? Option.some(name) : Option.none()));
                 const [name, value] = [
                     Option.getOrElse(to, () => bound.spelling),
                     Option.toArray(
@@ -198,7 +198,7 @@ const flagEdits =
                         ),
                     ),
                 ];
-                return Match.value({ dropped: bound.flag.spells(...said.drop), short: !bound.spelling.startsWith('--') && !name.startsWith('--'), long: name.startsWith('--') }).pipe(
+                return Match.value({ dropped: bound.spells(...said.drop), short: !bound.spelling.startsWith('--') && !name.startsWith('--'), long: name.startsWith('--') }).pipe(
                     Match.when({ dropped: true }, () => ({ changed: true, name, letters: '', words: Array.empty<string>(), gone: Array.getSomes(bound.values.map(Struct.get('node'))) })),
                     Match.when({ short: true }, () => ({ changed: Option.isSome(to), name, letters: [name.slice(1), ...value].join(''), words: [], gone: [] })),
                     Match.when({ long: true }, () => ({ changed: Option.isSome(to), name, letters: '', words: [[name, ...value].join('=')], gone: [] })),
@@ -216,7 +216,7 @@ const flagEdits =
                 Option.filter(Array.head(word.parts), (part) => part.type === 'Lit' && part.value === `${first.spelling}=`),
                 (part) => (editor: Editor) => editor.replace(part, [name.startsWith('--') ? `${name}=` : name]),
             );
-            return Match.value({ changed: parts.some(Struct.get('changed')), literal: Option.isSome(first.spelled.text), dropped: first.flag.spells(...said.drop) }).pipe(
+            return Match.value({ changed: parts.some(Struct.get('changed')), literal: Option.isSome(first.spelled.text), dropped: first.spells(...said.drop) }).pipe(
                 Match.when({ changed: false }, () => []),
                 Match.whenOr({ literal: true }, { dropped: true }, () => [written]),
                 Match.orElse(() => Option.toArray(prefixed)),
@@ -245,8 +245,8 @@ const compileProgram = (rule: string, { program, aliases = [], path = [], ...row
         Match.when({ decide: Predicate.isFunction }, (given) => given.decide),
         Match.when({ deny: Match.string }, ({ when = [], unless = [], ...denial }) => (invocation: Invocation) => {
             const own = invocation.flags.filter(({ depth }) => depth >= path.length);
-            const flags = Array.dedupe(own.filter(({ flag }) => flag.spells(...when)).flatMap(({ spelled }) => Option.toArray(spelled.text)));
-            return (Array.isReadonlyArrayEmpty(when) || own.some(({ flag }) => flag.spells(...when))) && !own.some(({ flag }) => flag.spells(...unless)) ? [{ ...denial, subject: [...Option.toArray(invocation.name), ...Array.getSomes(stated(invocation).map(({ text }) => text)), ...flags].join(' ') }] : [];
+            const flags = Array.dedupe(own.filter((bound) => bound.spells(...when)).flatMap(({ spelled }) => Option.toArray(spelled.text)));
+            return (Array.isReadonlyArrayEmpty(when) || own.some((bound) => bound.spells(...when))) && !own.some((bound) => bound.spells(...unless)) ? [{ ...denial, subject: [...Option.toArray(invocation.name), ...Array.getSomes(stated(invocation).map(({ text }) => text)), ...flags].join(' ') }] : [];
         }),
         Match.orElse((flagEdit) => () => [flagEdit]),
     );

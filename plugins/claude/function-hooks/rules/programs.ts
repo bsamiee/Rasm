@@ -50,7 +50,7 @@ const programs: Table = {
         program: 'sed',
         decide: (sed) =>
             sed.flags
-                .filter(({ flag, values }) => flag.spells('-i') && values.some((value) => value.test(/^-/u) || value.test(SED_SUBSTITUTION)))
+                .filter((bound) => bound.spells('-i') && bound.values.some((value) => value.test(/^-/u) || value.test(SED_SUBSTITUTION)))
                 .flatMap(({ spelled, values }) => {
                     const value = Option.flatMap(Array.head(values), ({ node }) => node);
                     const expression = Option.flatMap(Array.head(values), ({ text }) => text);

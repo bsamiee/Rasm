@@ -1,10 +1,11 @@
 import { Array, Data, Function, Glob, Match, Option, Record } from 'effect';
 import { Written } from '#/analysis/invocation';
 import { Field, Matching, Origin, Piece, Unmatched } from '#/evaluation/value';
-import { Flag, Usage } from '#/programs/usage';
+import { Usage } from '#/programs/usage';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Flag = Usage['flags'][number];
 type Slot = Usage['values'][string];
 interface Argument {
     readonly slot: Slot;
@@ -30,10 +31,23 @@ const valued = /^--?[^-=][^=]*=/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+class BoundFlag extends Data.Class<{
+    readonly spellings: Flag['spellings'];
+    readonly arity: Flag['arity'];
+    readonly spelling: string;
+    readonly spelled: Written;
+    readonly values: readonly Written[];
+    readonly depth: number;
+}> {
+    spells(...names: readonly string[]): boolean {
+        return this.spellings.some((spelling) => names.includes(spelling));
+    }
+}
+
 class Arguments extends Data.Class<{
     readonly usage: Option.Option<Usage>;
     readonly subcommands: readonly Written[];
-    readonly flags: readonly { readonly flag: Flag; readonly spelling: string; readonly spelled: Written; readonly values: readonly Written[]; readonly depth: number }[];
+    readonly flags: readonly BoundFlag[];
     readonly positional: readonly Argument[];
     readonly extras: readonly Written[];
     readonly rest: readonly Written[];
@@ -122,7 +136,7 @@ class Arguments extends Data.Class<{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const meets = (flags: Arguments['flags']) => {
-    const spelled = (names: readonly string[]) => flags.some(({ flag }) => flag.spells(...names));
+    const spelled = (names: readonly string[]) => flags.some((bound) => bound.spells(...names));
     return (slot: Slot) => (Array.isReadonlyArrayEmpty(slot.when) || spelled(slot.when)) && !spelled(slot.unless);
 };
 const reach =
@@ -138,11 +152,11 @@ const reach =
         });
 const gather = Function.memoize((held: Arguments): readonly Argument[] => [
     ...held.positional,
-    ...held.flags.flatMap(({ flag, values }) =>
+    ...held.flags.flatMap((bound) =>
         Option.toArray(
             Option.map(
-                Option.flatMap(held.usage, (usage) => usage.value(flag)),
-                (slot) => ({ slot, words: values }),
+                Option.flatMap(held.usage, (usage) => usage.value(bound)),
+                (slot) => ({ slot, words: bound.values }),
             ),
         ),
     ),
@@ -159,10 +173,10 @@ const substitute = ({ text, found }: { readonly text: string; readonly found: re
 const open = (state: Reading, flag: Flag, spelling: string, spelled: Written, attached: Option.Option<Written>): Reading => {
     const values = Array.take(Option.toArray(attached), arities[flag.arity].attached);
     const ends = Option.match(state.usage.value(flag), { onNone: () => [], onSome: (slot) => slot.ends });
-    return { ...state, flags: [...state.flags, { flag, spelling, spelled, values, depth: state.subcommands.length }], taking: arities[flag.arity].following - values.length, ends };
+    return { ...state, flags: [...state.flags, new BoundFlag({ spellings: flag.spellings, arity: flag.arity, spelling, spelled, values, depth: state.subcommands.length })], taking: arities[flag.arity].following - values.length, ends };
 };
-const doubt = (state: Reading, spelled: Written, name: string, attached: Option.Option<Written>): Reading => ({ ...open(state, Flag.make({ spellings: Array.of(name), arity: 'optional' }), name, spelled, attached), doubted: Option.isNone(attached) });
-const fill = (state: Reading, word: Written): Reading => (word.spells(...state.ends) ? { ...state, taking: 0 } : { ...state, taking: state.taking - 1, flags: state.flags.map((held, at) => (at === state.flags.length - 1 ? { ...held, values: [...held.values, word] } : held)) });
+const doubt = (state: Reading, spelled: Written, name: string, attached: Option.Option<Written>): Reading => ({ ...open(state, { spellings: Array.of(name), arity: 'optional' }, name, spelled, attached), doubted: Option.isNone(attached) });
+const fill = (state: Reading, word: Written): Reading => (word.spells(...state.ends) ? { ...state, taking: 0 } : { ...state, taking: state.taking - 1, flags: state.flags.map((held, at) => (at === state.flags.length - 1 ? new BoundFlag({ ...held, values: [...held.values, word] }) : held)) });
 const place = (state: Reading, word: Written): Reading =>
     Option.match(
         Option.flatMap(
@@ -189,7 +203,7 @@ const uncluster = (state: Reading, spelled: Written, letters: readonly string[])
         { read: state, open: true },
     ).read;
 const spell = (state: Reading, word: Written): Reading => {
-    const isLong = (name: string) => name.startsWith('--') || Option.exists(state.usage.flag(name), (flag) => flag.spells(`-${name}`));
+    const isLong = (name: string) => name.startsWith('--') || Option.exists(state.usage.flag(name), ({ spellings }) => spellings.includes(`-${name}`));
     const lead = Option.fromNullishOr(valued.exec(word.field.prefix)?.[0]).pipe(
         Option.filter((opening) => Option.isNone(word.text) && isLong(opening.slice(0, -1))),
         Option.getOrElse(() => ''),

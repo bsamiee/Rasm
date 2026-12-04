@@ -1,7 +1,7 @@
 import { run } from '@rasm/process/run';
 import { Array, Effect, Order, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { ShellError } from '#/error';
-import { Flag, overlay, Usage } from '#/programs/usage';
+import { Usage } from '#/programs/usage';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,12 +20,12 @@ const switches: ReadonlySet<string> = new Set(['bool', 'boolfunc', 'boolSlice', 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Pflag = Schema.Struct({ Longhand: Schema.optionalKey(Schema.String), Shorthand: Schema.optionalKey(Schema.String), Type: Schema.String, NoOptDefVal: Schema.optionalKey(Schema.String) }).pipe(
-    Schema.decodeTo(Schema.toType(Flag), {
+    Schema.decodeTo(Usage.fields.flags.schema.to.value.to, {
         decode: SchemaGetter.transformEffect((declared) => {
             const valued = declared.NoOptDefVal === undefined ? ('one' as const) : ('optional' as const);
             return Array.match([...Array.fromNullishOr(declared.Longhand).map((name) => `--${name}`), ...Array.fromNullishOr(declared.Shorthand).map((name) => `-${name}`)], {
                 onEmpty: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'expected long or short spelling' }, declared)),
-                onNonEmpty: (spellings) => Effect.succeed(Flag.make({ spellings, arity: switches.has(declared.Type) ? 'none' : valued })),
+                onNonEmpty: (spellings) => Effect.succeed({ spellings, arity: switches.has(declared.Type) ? 'none' : valued }),
             });
         }),
         encode: SchemaGetter.forbidden(() => 'carapace exports are read, never written'),
@@ -39,12 +39,7 @@ const Command: Schema.Codec<Usage, Export> = Schema.Struct({
     Commands: Schema.suspend(() => Command).pipe(Schema.Array, Schema.optionalKey),
 }).pipe(
     Schema.decodeTo(Schema.toType(Usage), {
-        decode: SchemaGetter.transform((command) => {
-            const inherited = overlay([], command.PersistentFlags ?? [], true);
-            const persistent = new Set(inherited.flatMap(({ spellings }) => spellings));
-            const flags = overlay([], command.LocalFlags ?? [], true).filter(({ spellings }) => persistent.isDisjointFrom(new Set(spellings)));
-            return Usage.make({ ...Usage.blank, name: command.Name, aliases: command.Aliases ?? [], flags, inherited, commands: command.Commands ?? [] });
-        }),
+        decode: SchemaGetter.transform((command) => Usage.from({ name: command.Name, aliases: command.Aliases, flags: command.LocalFlags, inherited: command.PersistentFlags, commands: command.Commands })),
         encode: SchemaGetter.forbidden(() => 'carapace exports are read, never written'),
     }),
 );

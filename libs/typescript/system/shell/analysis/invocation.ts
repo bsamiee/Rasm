@@ -166,15 +166,15 @@ class Invocation extends Data.Class<{
     }
 
     has(...spellings: readonly string[]): boolean {
-        return this.flags.some(({ flag }) => flag.spells(...spellings));
+        return this.flags.some((bound) => bound.spells(...spellings));
     }
 
     only(...spellings: readonly string[]): boolean {
-        return this.flags.every(({ flag }) => flag.spells(...spellings));
+        return this.flags.every((bound) => bound.spells(...spellings));
     }
 
     values(...spellings: readonly string[]): readonly Written[] {
-        return this.flags.filter(({ flag }) => flag.spells(...spellings)).flatMap(({ values }) => values);
+        return this.flags.filter((bound) => bound.spells(...spellings)).flatMap(({ values }) => values);
     }
 
     // --- [EFFECTS]

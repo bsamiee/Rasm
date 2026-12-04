@@ -54,7 +54,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('programs', (suite) => {
             const found = yield* Effect.result(Effect.flatMap(shell.read(source, { dialect: named.bash }), (script) => script.invocations));
             const ran = yield* Effect.orElseSucceed(fs.readFileString(path.join(folder, 'calls')), () => '');
             const invocations = Result.getOrElse(found, (): readonly Invocation[] => []);
-            const observed = [invocations.flatMap(Struct.get('flags')).map(({ flag }) => Array.sort(flag.spellings, Order.String)), invocations.flatMap(Struct.get('operands')).flatMap(({ word }) => Option.toArray(word.field.text))];
+            const observed = [invocations.flatMap(Struct.get('flags')).map(({ spellings }) => Array.sort(spellings, Order.String)), invocations.flatMap(Struct.get('operands')).flatMap(({ word }) => Option.toArray(word.field.text))];
             const bound = Result.map(found, () => observed);
             assert.deepStrictEqual<unknown>([Result.mapError(bound, ({ reason, subject }) => `${reason._tag} ${subject}`), ran.split('\n').filter((line) => line !== '')], [answer, calls]);
         }, Effect.scoped),

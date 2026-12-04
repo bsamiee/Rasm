@@ -69,11 +69,11 @@ const search: Table = {
                 aliases: walker.aliases,
                 decide: Effect.fnUntraced(function* (invocation: Invocation) {
                     const clauses = invocation.flags
-                        .filter(({ flag }) => flag.spells(...walker.each))
+                        .filter((bound) => bound.spells(...walker.each))
                         .map((bound) => parseExec(invocation, bound))
                         .filter(({ terminator }) => !walker.terminated || Option.isSome(terminator));
                     const batched = clauses.map((clause) => (clause.batches ? walker.batch(clause) : Option.none()));
-                    const among = (names: readonly string[]) => invocation.flags.filter(({ flag }) => flag.spells(...names));
+                    const among = (names: readonly string[]) => invocation.flags.filter((bound) => bound.spells(...names));
                     const dropped = new Set([...among(walker.execs).flatMap((bound) => [bound.spelled, ...bound.values, ...Option.toArray(parseExec(invocation, bound).terminator)]), ...among(walker.nul).map(({ spelled }) => spelled)]);
                     const words = Option.filter(Option.all(invocation.words.filter((word) => !dropped.has(word)).map(({ text }) => text)), Array.isArrayNonEmpty);
                     const folder = Option.filter(invocation.cwd, () => batched.some(Option.isNone) && !invocation.has('-delete', '-ok', '-okdir', '-fprint', '-fprint0', '-fls'));
