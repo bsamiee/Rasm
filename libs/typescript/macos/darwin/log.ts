@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
-import { SystemLog, TelemetryError } from '@rasm/telemetry/system';
-import { Array, Cause, Effect, Layer, type LogLevel, Option } from 'effect';
+import { SystemLog } from '@rasm/telemetry/system-log';
+import { Array, Effect, Layer, type LogLevel, Option, PlatformError } from 'effect';
 import { DarwinFfi, scopedStack } from '#/ffi';
 import { sdk } from '#/sdk';
 
@@ -33,29 +33,24 @@ const UnifiedLog = Layer.effect(
             return at === -1 ? Option.none() : Option.some({ dso, format: strings + BigInt(at) });
         });
         return {
-            open: (subsystem: string) =>
-                Effect.fromOption(located, () => new Cause.NoSuchElementError(`no loaded image holds ${sdk.os_log.format} in ${segment},${section}`)).pipe(
-                    Effect.mapBoth({
-                        onSuccess: ({ dso, format }) => {
-                            const categories = new Map<string, bigint>();
-                            return (category: string, severity: LogLevel.Severity, message: () => string) => {
-                                if (handles.disposed) {
-                                    return;
-                                }
-                                const log = categories.getOrInsertComputed(category, (named) => handles.adopt(native.os_log_create(subsystem, named), native.os_release));
-                                const type = LOG_TYPES[severity];
-                                if (native.os_log_type_enabled(log, type) === 0) {
-                                    return;
-                                }
-                                const record = Buffer.concat([buffer, Buffer.from(`${message()}\0`)]);
-                                const at = ffi.getRawPointer(record);
-                                ffi.setUint64(at, argument, at + BigInt(buffer.length));
-                                _os_log_impl(dso, log, type, format, record, buffer.length);
-                            };
-                        },
-                        onFailure: TelemetryError.unavailable(`unified log ${subsystem}`),
-                    }),
-                ),
+            open: Effect.fnUntraced(function* (subsystem: string) {
+                const { dso, format } = yield* Effect.fromOption(located, () => PlatformError.systemError({ _tag: 'NotFound', module: SystemLog.key, method: 'open', pathOrDescriptor: subsystem, description: `no loaded image holds ${sdk.os_log.format} in ${segment},${section}` }));
+                const categories = new Map<string, bigint>();
+                return (category: string, severity: LogLevel.Severity, message: () => string) => {
+                    if (handles.disposed) {
+                        return;
+                    }
+                    const log = categories.getOrInsertComputed(category, (named) => handles.adopt(native.os_log_create(subsystem, named), native.os_release));
+                    const type = LOG_TYPES[severity];
+                    if (native.os_log_type_enabled(log, type) === 0) {
+                        return;
+                    }
+                    const record = Buffer.concat([buffer, Buffer.from(`${message()}\0`)]);
+                    const at = ffi.getRawPointer(record);
+                    ffi.setUint64(at, argument, at + BigInt(buffer.length));
+                    _os_log_impl(dso, log, type, format, record, buffer.length);
+                };
+            }),
         };
     }),
 ).pipe(Layer.provide(DarwinFfi.layer));

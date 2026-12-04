@@ -1,4 +1,4 @@
-import { type ByteSize, Context, type Effect, type LogLevel, type PlatformError, Record, Schema, String, Struct } from 'effect';
+import { type ByteSize, Context, type Effect, type PlatformError } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -9,21 +9,8 @@ interface Traffic {
     readonly dropped: number;
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-class TelemetryError extends Schema.TaggedError<TelemetryError, { readonly brand: unique symbol }>()('TelemetryError', {
-    reason: Schema.TaggedUnion({ Unavailable: {} }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
-    static readonly of = (reason: TelemetryError['reason'], subject: string) => (cause?: unknown) => TelemetryError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, String.toLowerCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag']))].join(' ') });
-    static readonly unavailable = (subject: string) => TelemetryError.of({ _tag: 'Unavailable' }, subject);
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class SystemLog extends Context.Service<SystemLog, { readonly open: (subsystem: string) => Effect.Effect<(category: string, severity: LogLevel.Severity, message: () => string) => void, TelemetryError> }>()('@rasm/telemetry/system/SystemLog') {}
 class SystemSamples extends Context.Service<
     SystemSamples,
     {
@@ -35,4 +22,4 @@ class SystemSamples extends Context.Service<
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { SystemLog, SystemSamples, TelemetryError };
+export { SystemSamples };

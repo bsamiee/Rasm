@@ -88,7 +88,8 @@ import {
 import { Array, ByteSize, Cause, Config, Duration, Effect, ErrorReporter, Exit, FileSystem, Formatter, Function, flow, Layer, Logger, LogLevel, Match, Metric, MutableRef, Option, Order, Predicate, Queue, Record, Ref, References, Result, Runtime, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
 import envPaths from 'env-paths';
 import { errorReporter, exporters, layerMinimumLogLevels, layerWithoutDefaultLogger, logRecord } from '#/otlp';
-import { SystemLog, SystemSamples, TelemetryError } from '#/system';
+import { SystemSamples } from '#/system';
+import { SystemLog } from '#/system-log';
 
 // --- [TABLES] --------------------------------------------------------------------------
 
@@ -373,7 +374,7 @@ const started = Effect.fnUntraced(function* (named: Config.Success<typeof export
         ...(Array.isReadonlyArrayEmpty(named.logs) ? { logRecordProcessors: [] } : {}),
     };
     return yield* Effect.acquireRelease(Effect.sync(() => startNodeSdk(options)).pipe(Effect.tap(() => Effect.sync(() => diag.setLogger(diagnostics, { logLevel: level, suppressOverrideMessage: true })))), (sdk) =>
-        Effect.tryPromise({ try: () => sdk.shutdown(), catch: TelemetryError.unavailable('OpenTelemetry SDK shutdown') }).pipe(Effect.ignore({ log: 'Warn' }), Effect.andThen(Effect.sync(() => diag.disable()))),
+        Effect.promise(() => sdk.shutdown()).pipe(Effect.ignoreCause({ log: 'Warn', message: 'OpenTelemetry SDK shutdown failed' }), Effect.andThen(Effect.sync(() => diag.disable()))),
     );
 });
 

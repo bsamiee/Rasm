@@ -21,6 +21,7 @@
         "./otlp": "./otlp.ts",
         "./node": "./node.ts",
         "./system": "./system.ts",
+        "./system-log": "./system-log.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -31,6 +32,7 @@
             "./otlp": "./dist/otlp.js",
             "./node": "./dist/node.js",
             "./system": "./dist/system.js",
+            "./system-log": "./dist/system-log.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -43,7 +45,6 @@
         "@opentelemetry/exporter-metrics-otlp-http": "catalog:",
         "@opentelemetry/exporter-metrics-otlp-proto": "catalog:",
         "@opentelemetry/propagator-env-carrier": "catalog:",
-        "@opentelemetry/resources": "catalog:",
         "@opentelemetry/sdk-logs": "catalog:",
         "@opentelemetry/sdk-metrics": "catalog:",
         "@opentelemetry/sdk-node": "catalog:",
@@ -60,7 +61,6 @@
         "@opentelemetry/exporter-metrics-otlp-http": "catalog:peers",
         "@opentelemetry/exporter-metrics-otlp-proto": "catalog:peers",
         "@opentelemetry/propagator-env-carrier": "catalog:peers",
-        "@opentelemetry/resources": "catalog:peers",
         "@opentelemetry/sdk-logs": "catalog:peers",
         "@opentelemetry/sdk-metrics": "catalog:peers",
         "@opentelemetry/sdk-node": "catalog:peers",
@@ -85,9 +85,6 @@
             "optional": true
         },
         "@opentelemetry/propagator-env-carrier": {
-            "optional": true
-        },
-        "@opentelemetry/resources": {
             "optional": true
         },
         "@opentelemetry/sdk-logs": {
