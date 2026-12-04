@@ -381,6 +381,28 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
             assert.deepStrictEqual({ highlights, followed }, { highlights: { words: [Option.some({ title: '[Café] [crème]', body: 'Voûte mince' })], fragments: [Option.some({ title: 'Timber frame', body: 'G[lulam] beams' })] }, followed: [[], ['Concrete shell']] });
         }),
     );
+    it.effect(
+        'highlights short trigram queries and returns no matches for empty or whitespace queries',
+        Effect.fnUntraced(function* () {
+            yield* Catalog.reconcile(declared([notes, fragments]));
+            yield* Table.insert(notes, written);
+            yield* Table.insert(fragments, written);
+            const results = yield* Effect.all({
+                shortMarked: Effect.map(Table.search(fragments, 'am', written.length, marks), Array.map(Struct.get('highlight'))),
+                emptyWords: Table.search(notes, '', written.length, marks),
+                blankWords: Table.search(notes, '   ', written.length, marks),
+                emptyTrigram: Table.search(fragments, '', written.length, marks),
+                blankTrigram: Table.search(fragments, '   ', written.length, marks),
+            });
+            assert.deepStrictEqual(results, {
+                shortMarked: [Option.some({ title: 'Timber fr[am]e', body: 'Glul[am] be[am]s' })],
+                emptyWords: [],
+                blankWords: [],
+                emptyTrigram: [],
+                blankTrigram: [],
+            });
+        }),
+    );
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

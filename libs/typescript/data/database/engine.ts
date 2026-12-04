@@ -311,7 +311,15 @@ const buildFragments = (sql: SqlClient.SqlClient, rows: RowDialect, { name, colu
         ensure: (body) => (rows.ensure === undefined || Option.isNone(batch) ? unsupported(sql.driver, 'ensure') : rows.ensure(batch.value, body)),
         update: (rules, patch) => compileUpdate(parts, rows, all, written, rules, patch),
         remove: (rules) => (rows.remove === undefined ? unsupported(sql.driver, 'remove') : rows.remove(parts, where(rules))),
-        search: (searchable, text, marks, count) => (rows.search === undefined ? unsupported(sql.driver, 'search') : Effect.map(rows.search(parts, searchable, text, `%${text.replaceAll(/[\\%_]/gu, String.raw`\$&`)}%`, marks, count), Array.map(extractSearchRow))),
+        search: (searchable, text, marks, count) => {
+            if (rows.search === undefined) {
+                return unsupported(sql.driver, 'search');
+            }
+            if (text.trim().length === 0) {
+                return Effect.succeed([]);
+            }
+            return Effect.map(rows.search(parts, searchable, text, `%${text.replaceAll(/[\\%_]/gu, String.raw`\$&`)}%`, marks, count), Array.map(extractSearchRow));
+        },
     };
 };
 

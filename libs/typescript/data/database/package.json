@@ -52,7 +52,8 @@
     "dependencies": {
         "@pgsql/traverse": "catalog:",
         "@pgsql/types": "catalog:",
-        "pgsql-parser": "catalog:"
+        "pgsql-parser": "catalog:",
+        "sqlite3-parser": "catalog:"
     },
     "devDependencies": {
         "@effect/sql-clickhouse": "catalog:",

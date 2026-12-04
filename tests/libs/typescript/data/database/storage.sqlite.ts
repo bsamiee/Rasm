@@ -141,6 +141,34 @@ const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store:
             );
         }),
     );
+    it.effect(
+        'rebuilds a renamed table with consecutive comments and a column named autoincrement without enabling AUTOINCREMENT, refusing retained columns under case-insensitive CHECK or UNIQUE constraints without flagging function names',
+        Effect.fnUntraced(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const named = Table.make('named_auto', { id: Schema.Int, autoincrement: Schema.String });
+            const guarded = Table.make('guarded_table', { id: Schema.String });
+            yield* sql`CREATE TABLE old_auto /* user note */ /* {"origin":"named_auto","generation":0} */ (id INTEGER NOT NULL PRIMARY KEY, "autoincrement" TEXT NOT NULL)`;
+            yield* sql`INSERT INTO old_auto (id, "autoincrement") VALUES (1, 'v')`;
+            yield* Catalog.reconcile(declared([named]));
+            yield* sql`DELETE FROM named_auto`;
+            yield* sql`INSERT INTO named_auto ("autoincrement") VALUES ('next')`;
+            const sequenceRows = yield* sql`SELECT name FROM sqlite_schema WHERE name = 'sqlite_sequence'`;
+            yield* sql`CREATE TABLE guarded_table (id TEXT NOT NULL PRIMARY KEY, length TEXT, extra TEXT, alias TEXT, CHECK (length(EXTRA) > 0), UNIQUE (Alias COLLATE NOCASE))`;
+            const refused = yield* Effect.flip(Catalog.reconcile(declared([guarded])));
+            assert.deepStrictEqual(
+                {
+                    rebuilt: yield* stored('named_auto'),
+                    sequenceRows,
+                    refused: refused._tag === 'ReconcileError' ? refused.findings : refused,
+                },
+                {
+                    rebuilt: [{ id: 1, autoincrement: 'next' }],
+                    sequenceRows: [],
+                    refused: [{ table: 'guarded_table', columns: ['extra', 'alias'], reason: { _tag: 'Unsupported', refusal: 'retained' } }],
+                },
+            );
+        }),
+    );
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
