@@ -1,4 +1,4 @@
-import { systemErrorTag } from '@rasm/process/errno';
+import { classifyErrno } from '@rasm/process/errno';
 import type { EngineInterface, EventName, FsStat, FsStatOptions } from 'claude-code';
 import { Array, Bytes, ByteSize, Cause, Clock, ConfigProvider, DateTime, Effect, Exit, Fiber, FileSystem, Formatter, Function, Layer, Logger, Match, Option, Path, PlatformError, Predicate, Queue, Record, Redacted, Result, Scheduler, Sink, Stream, String } from 'effect';
 import { FetchHttpClient } from 'effect/http';
@@ -30,9 +30,9 @@ class TimeSliced extends Scheduler.MixedScheduler {
 
 const engineError = (event: EventName, subject: string) => (cause: unknown) => {
     const [module, ...method] = String.split(event, '.');
-    const description = Predicate.isError(cause) ? cause.message : Formatter.format(cause);
+    const description = Error.isError(cause) ? cause.message : Formatter.format(cause);
     return PlatformError.systemError({
-        _tag: Option.fromNullishOr(/ failed(?: to start)?: (?<code>E[A-Z]+)/u.exec(description)?.groups?.['code']).pipe(Option.match({ onNone: (): PlatformError.SystemErrorTag => 'Unknown', onSome: systemErrorTag })),
+        _tag: classifyErrno(/ failed(?: to start)?: (?<code>E[A-Z0-9]+)\b/u.exec(description)?.groups?.['code']),
         module,
         method: method.join('.'),
         pathOrDescriptor: subject,

@@ -1,5 +1,5 @@
 import type { constants } from 'node:os';
-import { Option, type PlatformError, Record } from 'effect';
+import type { PlatformError, Record } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -9,19 +9,25 @@ const TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
     EACCES: 'PermissionDenied',
     EPERM: 'PermissionDenied',
     EEXIST: 'AlreadyExists',
+    EBADF: 'BadResource',
     EISDIR: 'BadResource',
     ENOTDIR: 'BadResource',
     ELOOP: 'BadResource',
+    ENOTSOCK: 'BadResource',
     EBUSY: 'Busy',
+    ETXTBSY: 'Busy',
     ENOTEMPTY: 'DirectoryNotEmpty',
+    EBADMSG: 'InvalidData',
+    EILSEQ: 'InvalidData',
     ETIMEDOUT: 'TimedOut',
     EAGAIN: 'WouldBlock',
-} satisfies { readonly [Name in keyof typeof constants.errno]?: PlatformError.SystemErrorTag };
+    EWOULDBLOCK: 'WouldBlock',
+} satisfies Partial<Record.ReadonlyRecord<keyof typeof constants.errno, PlatformError.SystemErrorTag>>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const systemErrorTag = (errno: string): PlatformError.SystemErrorTag => Option.getOrElse(Record.get(TAGS, errno), () => 'Unknown');
+const classifyErrno = (code: string | undefined): PlatformError.SystemErrorTag => (code !== undefined && Object.hasOwn(TAGS, code) ? TAGS[code] : undefined) ?? 'Unknown';
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { systemErrorTag };
+export { classifyErrno };

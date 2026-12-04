@@ -1,8 +1,8 @@
 import { Buffer } from 'node:buffer';
 import type { FunctionSignature, WrappedFunctionFromSignature } from 'node:ffi';
-import { endianness } from 'node:os';
+import { constants, endianness } from 'node:os';
 import { getSystemErrorMap } from 'node:util';
-import { systemErrorTag } from '@rasm/process/errno';
+import { classifyErrno } from '@rasm/process/errno';
 import { Array, Context, Effect, Layer, Option, PlatformError, Predicate, Record, Result, Struct } from 'effect';
 import { sdk } from '#/sdk';
 
@@ -58,12 +58,17 @@ class DarwinFfi extends Context.Service<DarwinFfi>()('@rasm/darwin/ffi/DarwinFfi
                 return (receiver, ...rest): unknown => message(receiver, named, ...rest);
             }),
         );
-        const names = getSystemErrorMap();
+        const names = new Map([
+            ...Record.collect(constants.errno, (name, value) => [value, name] as const),
+            ...getSystemErrorMap()
+                .entries()
+                .map(([negative, [name]]) => [-negative, name] as const),
+        ]);
         const location = native.__error();
         const errno = () => ffi.getInt32(location);
         const refused = (call: Call, code = errno()) => {
-            const [name] = names.get(-code) ?? [];
-            return PlatformError.systemError({ _tag: name === undefined ? 'Unknown' : systemErrorTag(name), ...call, description: `${ffi.toString(native.strerror(code))} (${name ?? code})` });
+            const name = names.get(code);
+            return PlatformError.systemError({ _tag: classifyErrno(name), ...call, description: `${ffi.toString(native.strerror(code))} (${name ?? code})` });
         };
         const { kern_return_t: kernReturns } = sdk.enumerations;
         const machRefused = (call: Call, code: number) => {
