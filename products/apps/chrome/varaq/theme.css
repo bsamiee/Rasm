@@ -65,8 +65,8 @@
     --ink: light-dark(oklch(22.7% 0.0133 285deg), oklch(97.8% 0.0083 107deg));
     --line: light-dark(oklch(0% 0 0deg / 0.1), oklch(100% 0 0deg / 0.12));
     --shadow: light-dark(oklch(0% 0 0deg / 0.16), oklch(0% 0 0deg / 0.4));
-    --material: linear-gradient(in oklab, light-dark(oklch(from var(--seed) 98% 0.01 h / 0.76), oklch(from var(--seed) 14% 0.02 h / 0.76)), light-dark(oklch(from var(--seed) 93% 0.025 h / 0.76), oklch(from var(--seed) 23% 0.045 h / 0.76)));
-    --backdrop: blur(24px) saturate(1.6);
+    --material: linear-gradient(in oklab, light-dark(oklch(from var(--seed) 98% 0.01 h / 0.5), oklch(from var(--seed) 14% 0.02 h / 0.5)), light-dark(oklch(from var(--seed) 93% 0.025 h / 0.5), oklch(from var(--seed) 23% 0.045 h / 0.5)));
+    --backdrop: blur(12px) saturate(1.6);
     --base: transparent;
 
     /* --- [MOTION] */

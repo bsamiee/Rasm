@@ -84,6 +84,7 @@ body {
     block-size: var(--card-block);
     padding: 0;
     margin: 0;
+    pointer-events: none;
     list-style-type: '';
     isolation: isolate;
 }
@@ -97,6 +98,7 @@ body {
     margin: 0;
     font-size: 1rem;
     text-align: center;
+    pointer-events: none;
 
     #cards:not(:empty) ~ & {
         display: none;
@@ -127,6 +129,7 @@ body {
     padding-inline: 16px;
     margin-inline: auto;
     text-align: center;
+    pointer-events: auto;
     cursor: pointer;
     counter-set: beyond var(--beyond);
     background: var(--card-fill);

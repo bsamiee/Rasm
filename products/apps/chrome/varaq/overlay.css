@@ -72,6 +72,14 @@
         border: 0;
     }
 
+    @media (prefers-reduced-motion: reduce) {
+        --fade: 140ms step-start;
+
+        &:popover-open:not([inert]) {
+            --fade: 160ms step-end;
+        }
+    }
+
     @media (forced-colors: active) {
         &::before,
         &::after {
