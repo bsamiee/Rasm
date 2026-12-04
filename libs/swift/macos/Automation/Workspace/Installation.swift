@@ -242,13 +242,11 @@ extension Installation {
             info.typeDeclarations.map { (declaration: BundleInfo.TypeDeclaration) -> (String, [String]) in (declaration.identifier, declaration.extensions) },
             uniquingKeysWith: { (first: [String], _: [String]) -> [String] in first },
         )
-        let extensions: (String) -> [String] = { (type: String) -> [String] in
-            let system: [String]? = UTType(type)?.tags[.filenameExtension]
-            return declared[type] ?? system ?? []
-        }
         let documentTypes: [DocumentType]? = info.documentTypes.map { (types: [BundleInfo.DocumentType]) -> [DocumentType] in
             OrderedDictionary<String?, [BundleInfo.DocumentType]>(grouping: types, by: \.role).map { (role: String?, entries: [BundleInfo.DocumentType]) -> DocumentType in
-                let tags: [String] = entries.flatMap { (type: BundleInfo.DocumentType) -> [String] in (type.extensions ?? []) + (type.contentTypes ?? []).flatMap(extensions) }
+                let tags: [String] = entries.flatMap { (type: BundleInfo.DocumentType) -> [String] in
+                    (type.extensions ?? []) + (type.contentTypes ?? []).flatMap { (content: String) -> [String] in declared[content] ?? UTType(content)?.tags[.filenameExtension] ?? [] }
+                }
                 return DocumentType(role: role, extensions: Array(tags.map { tag in tag.lowercased() }.uniqued()))
             }
         }

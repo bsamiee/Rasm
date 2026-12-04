@@ -60,12 +60,10 @@ package struct Lockfile: Sendable {
     }
 
     private func waitForRelease<C: Clock<Duration> & Sendable>(until ends: C.Instant, clock: C) async throws(FileFailure) {
-        guard
-            let watched = try FileFailure.ifPresent(
-                url,
-                { try FileHandle(fileDescriptor: FileDescriptor.open(FilePath(url.path(percentEncoded: false)), .readOnly, options: [.eventOnly, .closeOnExec]).rawValue, closeOnDealloc: true) },
-            )
-        else { return }
+        let opened: FileHandle? = try FileFailure.ifPresent(url) {
+            try FileHandle(fileDescriptor: FileDescriptor.open(FilePath(url.path(percentEncoded: false)), .readOnly, options: [.eventOnly, .closeOnExec]).rawValue, closeOnDealloc: true)
+        }
+        guard let watched = opened else { return }
         let held: Stat
         do { held = try FileDescriptor(rawValue: watched.fileDescriptor).stat() } catch { throw FileFailure(file: url, reason: .filesystem(error)) }
         let remaining: Duration = Duration(held.st_mtim) + stale - .seconds(Date.now.timeIntervalSince1970)
