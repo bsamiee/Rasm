@@ -41,12 +41,12 @@ Cards list every tab of every window, most recent first:
 - Incognito windows hold their own order and previews, once Allow in Incognito is on
 
 Panels follow Chrome and the system:
-- Glass draws in the panel color, light or dark with Chrome's color scheme, and dark in Incognito windows
+- Panel and bar draw in the panel color, half see-through, light or dark with Chrome's color scheme, and dark in Incognito windows
 - Options set the panel color and the color of the selected card's ring and the caret
 - Rings take a lighter or darker tone of that color where the scheme needs one
 - Panels keep their size at any page zoom, and follow zoom changes while they show
 - Layouts mirror in right-to-left languages, and titles keep their own direction
-- Reduced transparency replaces glass with an opaque fill, and more contrast and forced colors draw system colors and borders
+- Reduced transparency fills panel and bar solid, and more contrast and forced colors draw system colors and borders
 - Reduced motion draws the panel with no transition
 
 ## [02]-[STORE]
