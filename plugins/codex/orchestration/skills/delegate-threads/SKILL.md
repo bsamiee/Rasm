@@ -16,7 +16,7 @@ Send an agent a task whose result this turn needs. Start a separate chat for a d
 
 ## [02]-[PROMPT]
 
-Your prompt is the thread's first user message and all it knows: the outcome and why it matters, the plan file path, what is already decided, and what done means.
+Your prompt is the thread's first user message and all it knows: the outcome and why it matters, the plan file path, what is decided, and what done means.
 
 ## [03]-[TARGET]
 

@@ -2,8 +2,7 @@
 
 @README.md
 
-- Tasks and sessions delete scratch files and session work (downloads, extractions, captures, conversions, probes, etc) before session completion
-- Tasks and sessions close tabs they opened and quit apps they ran before session completion
+- Tasks and sessions end by deleting session work (scratch files, downloads, extractions, captures, conversions, probes, tabs opened, apps run, etc)
 - Every language uses functional programming: domain logic stays pure and expression-oriented, imperative code stays at system boundaries
 - Refactoring and removals delete every mention and adjust each consumer to the absence, nothing stands in for removed content
 - Defects and findings are fixed at their cause, never suppressed, lowered, or guarded

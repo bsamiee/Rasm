@@ -32,8 +32,7 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 - `Owner` refuses a request with a body when its `Sec-Fetch-Site` is not `same-origin`
 - Asset `read` types its path and failures in `Api` and answers with the ranged `HttpServerResponse` from `ObjectStorage.serve`
 - Rendered page is the only `HttpRouter` route
-- Asset `begin` records an upload attempt and its object keys, and `sign` presigns each storage request for a key of an open attempt
-- Asset `complete` checks every object and publishes the asset
+- Asset `begin` records an upload attempt and its object keys, `sign` presigns requests for an open attempt's keys, `complete` checks every object and publishes the asset
 
 ## [03]-[WORKER]
 
@@ -71,10 +70,8 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 [STYLE]: `site/theme.css` holds tokens, base rules, and site and media styles, and each lazy chunk imports its own stylesheet (`editor/editor.css`, `media/pdf-sheet.css`):
 - Class names name visual roles, React Aria default classes and `data-*` state attributes select control styles and states
 - `site/theme.css` declares layer order `reset, tokens, base, vendor, components, editor`, every rule sits in one, and third-party stylesheets enter through `@import … layer(vendor)`
-- Styles use only features current Chrome, Safari, and Firefox all ship, and a feature one engine lacks sits in `@supports` where pages read correctly without it
-- Figures and compositions pass continuous media values (ratio, focus) as registered custom properties in `style`
-- Figures and compositions pass closed sets (alignment, scale, framing) as `data-*` attributes
-- Server markup sizes each figure from its custom properties and `data-*` attributes before media loads
+- Styles use only features current Chrome, Safari, and Firefox all support, a feature one engine lacks sits in `@supports` where pages read correctly without it
+- Figures and compositions pass continuous values (ratio, focus) as registered `style` properties, closed sets (alignment, scale, framing) as `data-*` for SSR sizing
 - Theme rules hold visual choices and every formula over media values
 - Editor control rules apply inside `@scope (.editor) to (.media-figure)`, leaving site controls and hosted figures to site rules
 - `react-aria-components` owns composite controls, focus, selection, and overlays sized to its `--visual-viewport-height`
@@ -117,8 +114,7 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 
 [UPLOADS]: Uppy owns the upload queue from one instance in an `Atom.keepAlive` atom with a finalizer:
 - Preprocessing measures each file and renders image renditions through `Inspection`, then decodes an `Asset` before upload
-- `processUploads` runs in the `PortfolioClient` runtime atom the uploads view mounts: preprocessing begins the attempt and puts each rendition, postprocessing completes it
-- `processUploads` scope removes both processors
+- `processUploads` runs in the uploads view's `PortfolioClient` runtime atom: preprocessing begins the attempt and puts renditions, postprocessing completes it, its scope removes both
 - Preprocessing failures name their remedy: an unlocked export for a protected PDF, a new export for a refused file, a retry for a failed load
 - Each file's destination stays editable until its processing starts, PDF sheets are chosen after upload
 - Success places compositions at their destination in queue order under concurrent uploads
