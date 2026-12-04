@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { X509Certificate } from 'node:crypto';
 import { Array, Cause, Context, DateTime, Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record } from 'effect';
 import { type Call, DarwinFfi } from '#/ffi';
-import sdk from '#/sdk.json' with { type: 'json' };
+import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -13,7 +13,7 @@ type Value = PropertyList<URL | X509Certificate>;
 
 class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/core-foundation/CoreFoundation', {
     make: Effect.gen(function* () {
-        const { ffi, lib, native } = yield* DarwinFfi;
+        const { ffi, lib, native, send } = yield* DarwinFfi;
         const { kCFStringEncodingUTF16LE, kCFNumberFloat64Type, kCFNumberSInt64Type, kCFCompareGreaterThan, kCFURLPOSIXPathStyle, kCFPropertyListImmutable, errSecSuccess } = sdk.constants;
         const { errSecItemNotFound, errSecDuplicateItem, errSecAuthFailed, errSecInteractionNotAllowed, errSecMissingEntitlement } = sdk.constants;
         const { errSecCSStaticCodeNotFound, errSecCSNoSuchCode, errSecCSUnsigned, errSecCSSignatureFailed, errSecCSReqFailed } = sdk.constants;
@@ -26,7 +26,6 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
             }).flatMap(([tag, statuses]) => statuses.map((status) => [status, tag] as const)),
         );
         const epoch = ffi.getFloat64(lib.getSymbol('kCFAbsoluteTimeIntervalSince1970'));
-        const sendUnsignedLongLong = lib.toFunction(lib.getSymbol('objc_msgSend'), { arguments: ['pointer', 'pointer', 'u64'], return: 'pointer' });
         const zero = yield* Effect.acquireRelease(
             Effect.sync(() => native.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(0n))),
             (number) => Effect.sync(() => native.CFRelease(number)),
@@ -114,7 +113,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                             return native.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(integer));
                         }
                         if (BigInt.asUintN(64, integer) === integer) {
-                            return sendUnsignedLongLong(native.objc_msgSend(native.objc_getClass('NSNumber'), native.sel_registerName('alloc')), native.sel_registerName('initWithUnsignedLongLong:'), integer);
+                            return send['initWithUnsignedLongLong:'](send.alloc(native.objc_getClass('NSNumber'), native.sel_registerName('alloc')), native.sel_registerName('initWithUnsignedLongLong:'), integer);
                         }
                         throw new Cause.IllegalArgumentError(`${integer} lies outside ${-(2n ** 63n)} to ${2n ** 64n - 1n}, the integers a CFNumber holds`);
                     }),

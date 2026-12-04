@@ -3,7 +3,7 @@ import { constants } from 'node:os';
 import { Array, ByteSize, Context, Data, DateTime, Duration, Effect, Equal, flow, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, UndefinedOr } from 'effect';
 import { CoreFoundation } from '#/core-foundation';
 import { type Call, DarwinFfi, decoder, enumerator, flags, mask, scopedStack, text } from '#/ffi';
-import sdk from '#/sdk.json' with { type: 'json' };
+import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,7 +38,11 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
         const { CTL_KERN, KERN_ARGMAX, KERN_PROC, KERN_PROC_PID, KERN_PROCARGS2, PROC_PIDVNODEPATHINFO, PROC_PIDARCHINFO, PROC_PIDPATHINFO_MAXSIZE, RUSAGE_INFO_V6, TASK_AUDIT_TOKEN, TASK_AUDIT_TOKEN_COUNT, errSecSuccess } = sdk.constants;
         const { kinfo_proc: kinfo, proc_vnodepathinfo: vnodepathinfo, proc_archinfo: archinfo, rusage_info_v6: rusage } = sdk.structs;
         const { p_stat, ri_flags: usageFlags, SecCodeCopySigningInformation: informationFlags, SecCSFlags, SecStaticCodeCheckValidity, SecCodeSignatureFlags, kSecCodeInfoStatus, SecCSDigestAlgorithm } = sdk.enumerations;
-        const [decodeKinfo, decodeArchitecture, decodeUsage, decodeTicks, decodeBytes] = yield* Effect.all([decoder(kinfo.fields), decoder(archinfo.fields), decoder(rusage.fields), decoder(rusage.units.mach_absolute_time), decoder(rusage.units.bytes)]);
+        const decodeKinfo = decoder(kinfo.fields);
+        const decodeArchitecture = decoder(archinfo.fields);
+        const decodeUsage = decoder(rusage.fields);
+        const decodeTicks = decoder(rusage.units.mach_absolute_time);
+        const decodeBytes = decoder(rusage.units.bytes);
         const call = (method: string, syscall: string, pathOrDescriptor: number | string): Call => ({ module: Processes.key, method, syscall, pathOrDescriptor });
         const task = ffi.getUint32(lib.getSymbol('mach_task_self_'));
         const timebase = new Uint32Array(2);

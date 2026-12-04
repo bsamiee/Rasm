@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { SystemLog, TelemetryError } from '@rasm/telemetry/system';
 import { Array, Cause, Effect, Layer, type LogLevel, Option } from 'effect';
 import { DarwinFfi, scopedStack } from '#/ffi';
-import sdk from '#/sdk.json' with { type: 'json' };
+import { sdk } from '#/sdk';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

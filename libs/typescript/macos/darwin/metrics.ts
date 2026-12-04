@@ -4,7 +4,7 @@ import { SystemSamples } from '@rasm/telemetry/system';
 import { Array, ByteSize, Effect, flow, Layer, PlatformError, Record, Result } from 'effect';
 import { DarwinFfi, decoder, text } from '#/ffi';
 import { Processes } from '#/processes';
-import sdk from '#/sdk.json' with { type: 'json' };
+import { sdk } from '#/sdk';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -20,7 +20,12 @@ const KernelStatistics = Layer.effect(
     Effect.gen(function* () {
         const [{ ffi, lib, native, refused, machRefused }, processes] = yield* Effect.all([DarwinFfi, Processes]);
         const { ifmibdata, vm_statistics64: vm, proc_taskinfo: taskinfo, proc_fdinfo: fdinfo } = sdk.structs;
-        const [decodeInterface, decodeTraffic, decodeStatistics, decodePages, decodeTask, decodeSizes] = yield* Effect.all([decoder(ifmibdata.fields), decoder(ifmibdata.units.bytes), decoder(vm.fields), decoder(vm.units.vm_kernel_page_size), decoder(taskinfo.fields), decoder(taskinfo.units.bytes)]);
+        const decodeInterface = decoder(ifmibdata.fields);
+        const decodeTraffic = decoder(ifmibdata.units.bytes);
+        const decodeStatistics = decoder(vm.fields);
+        const decodePages = decoder(vm.units.vm_kernel_page_size);
+        const decodeTask = decoder(taskinfo.fields);
+        const decodeSizes = decoder(taskinfo.units.bytes);
         const { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT, IFMIB_IFDATA, IFDATA_GENERAL, IFF_UP, IFF_RUNNING, HOST_VM_INFO64, HOST_VM_INFO64_COUNT, PROC_PIDLISTFDS, PROC_PIDTASKINFO } = sdk.constants;
         const self = yield* processes.instance(process.pid);
         const page = ByteSize.bytes(ffi.getUint64(lib.getSymbol('vm_kernel_page_size')));

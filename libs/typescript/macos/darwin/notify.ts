@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { Socket } from 'node:net';
 import { Array, Context, Effect, Layer, PlatformError, Record, Stream } from 'effect';
 import { type Call, DarwinFfi, enumerator, scopedStack } from '#/ffi';
-import sdk from '#/sdk.json' with { type: 'json' };
+import { sdk } from '#/sdk';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

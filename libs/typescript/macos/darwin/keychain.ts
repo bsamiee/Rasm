@@ -1,7 +1,7 @@
 import { Array, Context, Effect, Layer, Match, Option, Predicate, Record, Result } from 'effect';
 import { CoreFoundation, type PropertyList, type Value } from '#/core-foundation';
 import { type Call, DarwinFfi } from '#/ffi';
-import sdk from '#/sdk.json' with { type: 'json' };
+import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

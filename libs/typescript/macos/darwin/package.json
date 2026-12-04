@@ -10,8 +10,7 @@
     },
     "files": [
         "dist/**/*.js",
-        "dist/**/*.d.ts",
-        "sdk.json"
+        "dist/**/*.d.ts"
     ],
     "os": [
         "darwin"
@@ -19,7 +18,6 @@
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*.json": "./*.json",
         "#/*": "./*.ts"
     },
     "exports": {
@@ -35,7 +33,6 @@
     },
     "publishConfig": {
         "imports": {
-            "#/*.json": "./*.json",
             "#/*": "./dist/*.js"
         },
         "exports": {
@@ -73,8 +70,8 @@
                     "commands": [
                         "git clean -dffxq -- .cache",
                         "mkdir .cache",
-                        "xcrun clang -std=c23 -Wall -Wextra -Werror -framework CoreFoundation -framework Security -o .cache/sdk sdk.c",
-                        ".cache/sdk > sdk.json",
+                        "xcrun clang++ -std=c++2c -fobjc-arc -DOS_OBJECT_USE_OBJC=0 -Wall -Wextra -Werror -framework CoreFoundation -framework Security -o .cache/sdk sdk.mm",
+                        ".cache/sdk > sdk.ts",
                         "git clean -dffxq -- .cache"
                     ],
                     "cwd": "{projectRoot}",
@@ -82,7 +79,7 @@
                 },
                 "cache": true,
                 "inputs": [
-                    "{projectRoot}/sdk.c",
+                    "{projectRoot}/sdk.mm",
                     {
                         "runtime": "xcrun clang --version"
                     },
@@ -98,10 +95,10 @@
                     }
                 ],
                 "outputs": [
-                    "{projectRoot}/sdk.json"
+                    "{projectRoot}/sdk.ts"
                 ],
                 "metadata": {
-                    "description": "Compiles sdk.c against the macOS SDK and writes the struct layouts, constants, key and notification names, and os_log argument encoding it prints to sdk.json"
+                    "description": "Compiles sdk.mm against the macOS SDK and writes the struct layouts, constants, key and notification names, os_log argument encoding, and node:ffi signatures of each function and objc_msgSend method it prints to sdk.ts"
                 }
             }
         }

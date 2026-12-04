@@ -3,7 +3,7 @@ import { SecureRandom } from 'effect/crypto';
 import { CoreFoundation } from '#/core-foundation';
 import { type Call, DarwinFfi, enumerator, mask, scopedStack } from '#/ffi';
 import { DarwinNotification } from '#/notify';
-import sdk from '#/sdk.json' with { type: 'json' };
+import { sdk } from '#/sdk';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -17,14 +17,13 @@ const Advisory = Schema.Record(Schema.String, Schema.Int);
 
 class Host extends Context.Service<Host>()('@rasm/darwin/host', {
     make: Effect.gen(function* () {
-        const [{ lib, native, refused }, cf, notification, random] = yield* Effect.all([DarwinFfi, CoreFoundation, DarwinNotification, SecureRandom.SecureRandom]);
+        const [{ lib, native, send, refused }, cf, notification, random] = yield* Effect.all([DarwinFfi, CoreFoundation, DarwinNotification, SecureRandom.SecureRandom]);
         const { DISPATCH_QUEUE_PRIORITY_DEFAULT, kIOPSTimeRemainingUnknown, kIOPSTimeRemainingUnlimited } = sdk.constants;
         const { dispatch_source_memorypressure_flags_t: pressures, OSThermalPressureLevel, IOSystemLoadAdvisoryLevel, IOPSLowBatteryWarningLevel } = sdk.enumerations;
         const { notify, IOPSGetProvidingPowerSourceType, IOPSGetPowerSourceDescription, IOPSCopyExternalPowerAdapterDetails } = sdk.strings;
         const call = (method: string, syscall: string, pathOrDescriptor?: string): Call => ({ module: Host.key, method, syscall, pathOrDescriptor });
         const thermal = notify.kOSThermalNotificationPressureLevelName;
-        const processInfo = native.objc_msgSend(native.objc_getClass('NSProcessInfo'), native.sel_registerName('processInfo'));
-        const lowPowerModeEnabled = lib.toFunction(lib.getSymbol('objc_msgSend'), { arguments: ['pointer', 'pointer'], return: 'bool' });
+        const processInfo = send.processInfo(native.objc_getClass('NSProcessInfo'), native.sel_registerName('processInfo'));
         const isLowPowerModeEnabled = native.sel_registerName('isLowPowerModeEnabled');
         yield* Effect.when(PlatformError.systemError({ _tag: 'NotFound', ...call('make', 'objc_getClass', 'NSProcessInfo') }), Effect.succeed(processInfo === 0n));
         const memory = <A, E>(name: string, decode: (value: number, called: Call) => Effect.Effect<A, E>) => {
@@ -54,7 +53,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                 const levels = yield* Schema.decodeUnknownEffect(Advisory)(cf.readValue(stack.adopt(detailed, native.CFRelease)));
                 return yield* Effect.all(Record.map(levels, (level, factor) => enumerator(IOSystemLoadAdvisoryLevel, level, call('advisory', 'IOCopySystemLoadAdvisoryDetailed', factor))));
             }),
-            lowPowerMode: Effect.sync(() => lowPowerModeEnabled(processInfo, isLowPowerModeEnabled) === 1),
+            lowPowerMode: Effect.sync(() => send.isLowPowerModeEnabled(processInfo, isLowPowerModeEnabled) === 1),
             power: Effect.gen(function* () {
                 using stack = new DisposableStack();
                 const blob = native.IOPSCopyPowerSourcesInfo();
