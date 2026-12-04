@@ -95,6 +95,16 @@
         "resolved": "0.1.0-alpha.1",
         "contentHash": "wMQFxum4orO8bz4X1QdFWgquduQmqhH76B7BLMd2JKbGSAkrhnSOM3BQwUzOCMKssolYK3qD92lbfyGhZcsm5Q=="
       },
+      "Rhino.Inside": {
+        "type": "Direct",
+        "requested": "[9.0.26322.17400-beta, )",
+        "resolved": "9.0.26322.17400-beta",
+        "contentHash": "meD1saVT1J2gA5NkOIRGxwpTUltsyTwXyD1TT3TmYD3imbEBEzoPyPvGafcHsF6KjvQjKyBXmUPh3PNDVKCYPw==",
+        "dependencies": {
+          "Grasshopper": "9.0.26300.9401",
+          "RhinoCommon": "9.0.26300.9401"
+        }
+      },
       "RhinoCommon": {
         "type": "Direct",
         "requested": "[9.1.26315.13001, )",
@@ -392,6 +402,15 @@
         "contentHash": "FOa1AGPTtYEcYV0JTa+OHX0VvmMv3aJx0dnwto+qpggFX8VUYqmjr1C2e2aCcINxAd6HZpurc22QbSNoMi+ULg==",
         "dependencies": {
           "QuikGraph": "2.3.0"
+        }
+      },
+      "Grasshopper": {
+        "type": "CentralTransitive",
+        "requested": "[9.1.26315.13001, )",
+        "resolved": "9.1.26315.13001",
+        "contentHash": "9orvgf87nphdcFfapnnEkVIa67JPBTtOK51kyTT4y4PlUOik90G2CNePtrP8PCN2PgJRg0zZcdzhiRjCf2Ko2g==",
+        "dependencies": {
+          "RhinoCommon": "[9.1.26315.13001]"
         }
       },
       "HiraokaHyperTools.sqlite-vec": {

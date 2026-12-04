@@ -45,7 +45,7 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
     public async ValueTask InitializeAsync() {
         await RhinoProcess.BootAsync().ConfigureAwait(false);
         HostUtils.OnExceptionReport += Reported;
-        TestContext.Current.SendDiagnosticMessage($"Rhino {RhinoApp.Version} in {RhinoProcess.Mode} mode, license validated {RhinoApp.IsLicenseValidated}, headless {RhinoApp.IsRunningHeadless}");
+        TestContext.Current.SendDiagnosticMessage($"Rhino {RhinoApp.Version} in {RhinoProcess.Mode} mode, license validated {RhinoApp.IsLicenseValidated}, headless {RhinoApp.IsRunningHeadless}, batch {RhinoApp.IsRunningBatchMode}, unattended {RhinoApp.IsRunningUnattended}");
     }
 
     public async ValueTask DisposeAsync() {
@@ -87,11 +87,7 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
         return (doc.Audit(log, attemptRepair: false), log.ToString());
     }
 
-    private static IO<Unit> Released(RhinoDoc doc) =>
-        RhinoProcess.Mode switch {
-            RhinoMode.Headless => IO.lift(doc.Dispose),
-            RhinoMode.Interface => IO.lift(() => { doc.Modified = false; }),
-        };
+    private static IO<Unit> Released(RhinoDoc doc) => IO.lift(() => RhinoProcess.Close(doc));
 
     private static IO<Unit> Attached(RhinoDoc doc) =>
         (from folder in use(static () => Directory.CreateTempSubdirectory(), static folder => IO.lift(() => folder.Delete(recursive: true)))
@@ -138,5 +134,7 @@ public static partial class RhinoProcess {
     private static partial Task RequestedAsync();
 
     internal static partial RhinoDoc? Untitled();
+
+    internal static partial void Close(RhinoDoc doc);
 
 }

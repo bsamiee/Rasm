@@ -42,7 +42,7 @@ public static partial class RhinoProcess {
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static RhinoCore Cored() {
-        RhinoCore core = new([], Mode switch { RhinoMode.Headless => WindowStyle.NoWindow, RhinoMode.Interface => WindowStyle.Hidden });
+        RhinoCore core = new(["/batchmode", "/nosplash", "/notemplate"], Mode switch { RhinoMode.Headless => WindowStyle.NoWindow, RhinoMode.Interface => WindowStyle.Hidden });
         ignore(Captured());
         return core;
     }
@@ -53,6 +53,11 @@ public static partial class RhinoProcess {
     }
 
     internal static partial RhinoDoc? Untitled() => RhinoDoc.Create(modelTemplateFileName: null);
+
+    internal static partial void Close(RhinoDoc doc) {
+        doc.Modified = false;
+        doc.Dispose();
+    }
 
     [LibraryImport("kernel32")]
     private static partial nint GetCurrentProcess();

@@ -35,7 +35,7 @@ public static partial class RhinoProcess {
     private static void Pumped(TaskCompletionSource booted, Task tests) {
         RhinoCore core;
         try {
-            core = new RhinoCore([], Mode is RhinoMode.Interface ? WindowStyle.Hidden : WindowStyle.NoWindow);
+            core = new RhinoCore(["/batchmode", "/nosplash", "/notemplate"], Mode is RhinoMode.Interface ? WindowStyle.Hidden : WindowStyle.NoWindow);
             Captured();
         } catch (Exception exception) {
             booted.SetException(exception);
@@ -54,6 +54,11 @@ public static partial class RhinoProcess {
     }
 
     public static partial RhinoDoc? Untitled() => RhinoDoc.Create(modelTemplateFileName: null);
+
+    public static partial void Close(RhinoDoc doc) {
+        doc.Modified = false;
+        doc.Dispose();
+    }
 
     [LibraryImport("kernel32")]
     private static partial nint GetCurrentProcess();

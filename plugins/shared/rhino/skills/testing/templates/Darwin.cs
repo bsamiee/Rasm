@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
-using System.Diagnostics;
+using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
@@ -8,6 +9,8 @@ using AppKit;
 using Foundation;
 using ObjCRuntime;
 using Rhino;
+using Rhino.Runtime.InProcess;
+using RhinoInside;
 using Xunit;
 using Xunit.MicrosoftTestingPlatform;
 
@@ -19,19 +22,6 @@ namespace Tests;
 
 public static partial class RhinoProcess {
 
-    // --- [BUNDLE]
-
-    private static readonly string Frameworks = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory()[..System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory().IndexOf("/RhCore.framework/", StringComparison.Ordinal)];
-    private static readonly string Resources = Path.Combine(Frameworks, "RhCore.framework", "Resources");
-
-    [ModuleInitializer]
-    internal static void Resolving() => AssemblyLoadContext.Default.Resolving += static (context, name) =>
-        Directory.EnumerateDirectories(Path.Combine(Resources, "ManagedPlugIns"), "*.rhp").Prepend(Resources)
-            .Select(folder => Path.Combine(folder, $"{name.Name}.dll"))
-            .Where(File.Exists)
-            .Select(context.LoadFromAssemblyPath)
-            .FirstOrDefault();
-
     // --- [PROCESS]
 
     private const string CoreFoundation = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
@@ -39,21 +29,30 @@ public static partial class RhinoProcess {
     private const int Lazy = 0x1;
     private const int Global = 0x8;
     private const int SignalAction = 16;
+    private const int NoSuchProcess = 3;
 
     private static readonly ImmutableArray<string> Libraries = ["OpenNURBS.framework/Versions/A/OpenNURBS", "libresvg_rhino.dylib", "CustomViews.framework/Versions/A/CustomViews", "Sparkle.framework/Versions/B/Sparkle", "libOpenImageIORH.dylib", "libOpenImageIO_UtilRH.dylib", "RhCore.framework/Versions/A/RhCore"];
     private static readonly ImmutableArray<int> Signals = [4, 6, 10, 11];
+    private static readonly TimeSpan Queued = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(250);
+    private static readonly string Major = AppContext.GetData("RhinoVersion") is string version ? version.Split('.')[0] : throw new InvalidOperationException("RhinoVersion");
     private static readonly nint Source = Sourced();
+
+    private static FileStream? hostLock;
+    private static object? coreInstance;
 
     private static Task Main(string[] args) {
         string owner = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        string release = AppContext.GetData("RhinoVersion") is string version ? $"{version.Split('.')[0]}.0" : throw new InvalidOperationException("RhinoVersion");
-        DirectoryInfo home = Directory.CreateTempSubdirectory(AppDomain.CurrentDomain.FriendlyName);
+        string profiles = Path.Combine(Path.GetTempPath(), "rhino-test-profiles");
+        PruneProfiles(profiles);
+        DirectoryInfo home = Directory.CreateDirectory(Path.Combine(profiles, Environment.ProcessId.ToString(CultureInfo.InvariantCulture)));
         DirectoryInfo data = home.CreateSubdirectory(Path.Combine("Library", "Application Support"));
+        string release = $"{Major}.0";
         string[] seeds = [Path.Combine("McNeel", "RegInfo.json"), Path.Combine("McNeel", "Rhinoceros", release, "License Manager"), Path.Combine("McNeel", "Rhinoceros", release, "keypairs")];
-        foreach (string file in seeds.Select(seed => Path.Combine(owner, seed)).SelectMany(static seed => File.Exists(seed) ? [seed] : Directory.EnumerateFiles(seed, "*", SearchOption.AllDirectories))) {
+        foreach (string file in seeds.Select(seed => Path.Combine(owner, seed)).SelectMany(static seed => File.Exists(seed) ? [seed] : Directory.Exists(seed) ? Directory.EnumerateFiles(seed, "*", SearchOption.AllDirectories) : [])) {
             FileInfo copy = new(Path.Combine(data.FullName, Path.GetRelativePath(owner, file)));
             copy.Directory?.Create();
-            File.Copy(file, copy.FullName);
+            File.Copy(file, copy.FullName, overwrite: true);
         }
         (string Name, string Value)[] variables = [("HOME", home.FullName), ("CFFIXED_USER_HOME", home.FullName),
             ("RHINO_TEST_PREFERENCES", Path.Combine(home.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName)),
@@ -62,14 +61,32 @@ public static partial class RhinoProcess {
             Environment.SetEnvironmentVariable(name, value);
             Export(name, value, overwrite: 1);
         }
+        Resolver.Initialize(ResolveApplication());
         CFRunLoopAddSource(CFRunLoopGetMain(), Source, Marshal.ReadIntPtr(NativeLibrary.GetExport(NativeLibrary.Load(CoreFoundation), "kCFRunLoopCommonModes")));
         Task tests = Task.Run(async () => {
             int status = await TestPlatformTestFramework.RunAsync(args, SelfRegisteredExtensions.AddSelfRegisteredExtensions).ConfigureAwait(false);
-            home.Delete(recursive: true);
+            try { home.Delete(recursive: true); } catch (IOException) { }
             Terminate(status);
         }, CancellationToken.None);
         CFRunLoopRun();
         return tests;
+    }
+
+    private static string ResolveApplication() =>
+        AppContext.GetData("RhinoApplication") is string app && Directory.Exists(app)
+            ? app
+            : System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory() switch {
+                var runtime when runtime.IndexOf("/Contents/", StringComparison.Ordinal) is > 0 and var at => runtime[..at],
+                var runtime => throw new DirectoryNotFoundException($"Rhino application bundle absent from RhinoApplication and runtime path '{runtime}'"),
+            };
+
+    private static void PruneProfiles(string profiles) {
+        if (!Directory.Exists(profiles))
+            return;
+        foreach (string folder in Directory.EnumerateDirectories(profiles)) {
+            if (int.TryParse(Path.GetFileName(folder), NumberStyles.Integer, CultureInfo.InvariantCulture, out int pid) && pid != Environment.ProcessId && Probe(pid, 0) < 0 && Marshal.GetLastPInvokeError() == NoSuchProcess)
+                try { Directory.Delete(folder, recursive: true); } catch (IOException) { }
+        }
     }
 
     private static unsafe nint Sourced() {
@@ -92,24 +109,22 @@ public static partial class RhinoProcess {
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static unsafe void Boot() {
-        nint clr = NativeLibrary.Load("libcoreclr.dylib");
-        Guid runtime = new(0x64F6D366, 0xD7C2, 0x4F1F, 0xB4, 0xB2, 0xE8, 0x16, 0x0C, 0xAC, 0x43, 0xAF);
-        nint handle;
-        Marshal.ThrowExceptionForHR(((delegate* unmanaged<Guid*, nint*, int>)NativeLibrary.GetExport(clr, "GetCLRRuntimeHost"))(&runtime, &handle));
-        nint xamarin = NativeLibrary.Load(Path.Combine(Frameworks, "libxamarin-dotnet-coreclr.dylib"));
-        Marshal.WriteIntPtr(NativeLibrary.GetExport(xamarin, "coreclr_handle"), handle);
-        Marshal.WriteInt32(NativeLibrary.GetExport(xamarin, "coreclr_domainId"), AppDomain.CurrentDomain.Id);
-        nint core = Libraries.Aggregate((nint)0, static (_, library) => Opened(Path.Combine(Frameworks, library), Lazy | Global) is not 0 and var opened ? opened : throw new DllNotFoundException(Marshal.PtrToStringUTF8(Unopened())));
-        ((delegate* unmanaged<delegate* unmanaged<void>, void>)NativeLibrary.GetExport(core, "RhSetDotNetStartProc"))(&Initialized);
+        nint core = Libraries.Aggregate((nint)0, static (_, library) => Opened(Path.Combine(Resolver.RhinoSystemDirectory, library), Lazy | Global) is not 0 and var opened ? opened : throw new DllNotFoundException(Marshal.PtrToStringUTF8(Unopened())));
+        ((delegate* unmanaged<byte, void>)NativeLibrary.GetExport(core, "_Z14RhSetBatchModeb"))(1);
         if (Mode is RhinoMode.Interface)
             Launched(core);
         else
-            ((delegate* unmanaged<int, void>)NativeLibrary.GetExport(core, "RhinoMacLibraryStart"))(1);
+            Headless();
         Captured();
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Headless() => coreInstance = new RhinoCore();
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static unsafe void Launched(nint core) {
+        ((delegate* unmanaged<delegate* unmanaged<void>, void>)NativeLibrary.GetExport(core, "RhSetDotNetStartProc"))(&Initialized);
+        Send(Send(Class.GetHandle("MRDocumentController"), "alloc"), "init");
         nint application = Send(Class.GetHandle("MRApplication"), "sharedApplication");
         nint controller = Signalled(static () => Send(Send(Class.GetHandle("AppController"), "alloc"), "init"));
         ((delegate* unmanaged<int, void>)NativeLibrary.GetExport(core, "RhinoMacLibraryStart"))(0);
@@ -130,38 +145,64 @@ public static partial class RhinoProcess {
         byte[] held = new byte[Signals.Length * SignalAction];
         fixed (byte* saved = held) {
             for (int at = 0; at < Signals.Length; at++)
-                Marshal.ThrowExceptionForHR(Action(Signals[at], action: null, saved + (at * SignalAction)));
+                if (Action(Signals[at], action: null, saved + (at * SignalAction)) < 0)
+                    throw new Win32Exception(Marshal.GetLastPInvokeError());
             nint result = work();
             for (int at = 0; at < Signals.Length; at++)
-                Marshal.ThrowExceptionForHR(Action(Signals[at], saved + (at * SignalAction), previous: null));
+                if (Action(Signals[at], saved + (at * SignalAction), previous: null) < 0)
+                    throw new Win32Exception(Marshal.GetLastPInvokeError());
             return result;
         }
     }
 
     [UnmanagedCallersOnly]
     private static void Initialized() =>
-        AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(Resources, $"dotnetstart.{Environment.Version.Major}.dll"))
+        AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(Resolver.RhinoSystemDirectory, "RhCore.framework", "Resources", string.Create(CultureInfo.InvariantCulture, $"dotnetstart.{Environment.Version.Major}.dll")))
             .GetType("dotnetstart.DotNetInitialization")?.GetMethod("Start")?.Invoke(null, [Mode is RhinoMode.Headless ? "headless" : ""]);
 
     private static async partial Task RequestedAsync() {
-        Process[] running = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Environment.ProcessPath));
-        try {
-            await Task.WhenAll(running
-                .Where(static other => other.Id != Environment.ProcessId && other.Id != Parent() && string.Equals(other.MainModule?.FileName, Environment.ProcessPath, StringComparison.Ordinal))
-                .Select(static other => other.WaitForExitAsync(TestContext.Current.CancellationToken))).ConfigureAwait(false);
-        } finally {
-            Array.ForEach(running, static other => other.Dispose());
-        }
+        NSRunningApplication[] interactive = NSRunningApplication.GetRunningApplications($"com.mcneel.rhinoceros.{Major}");
+        if (interactive.Length > 0)
+            throw new InvalidOperationException($"Interactive Rhino {Major} is already running (PID {string.Join(", ", interactive.Select(static app => app.ProcessIdentifier))}); close it before running Rhino tests so Cloud Zoo licensing does not prompt");
+        hostLock = await AcquireLockAsync(Path.Combine(Path.GetTempPath(), "rhino-test-host.lock"), TestContext.Current.CancellationToken).ConfigureAwait(false);
         CFRunLoopSourceSignal(Source);
         CFRunLoopWakeUp(CFRunLoopGetMain());
     }
 
+    private static async Task<FileStream> AcquireLockAsync(string path, CancellationToken cancellation) {
+        long start = TimeProvider.System.GetTimestamp();
+        using PeriodicTimer timer = new(Poll);
+        while (true) {
+            try {
+                return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            } catch (IOException) when (TimeProvider.System.GetElapsedTime(start) < Queued) {
+                await timer.WaitForNextTickAsync(cancellation).ConfigureAwait(false);
+            } catch (IOException waited) {
+                throw new TimeoutException($"Another Rhino test host held '{path}' for {Queued}; one Rhino boots at a time on a machine", waited);
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public static partial RhinoDoc? Untitled() {
         using NSString key = new("runtimeSerialNumber");
         return NSDocumentController.SharedDocumentController.OpenUntitledDocument(displayDocument: false, out NSError _)?.ValueForKey(key) is NSNumber serial
             ? RhinoDoc.FromRuntimeSerialNumber(serial.UInt32Value)
             : null;
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static partial void Close(RhinoDoc doc) {
+        if (Mode is RhinoMode.Headless) {
+            doc.Dispose();
+            return;
+        }
+        doc.Modified = false;
+        if (Sent(Class.GetHandle("MRDocument"), Selector.GetHandle("documentFromRuntimeSerialNumber:"), doc.RuntimeSerialNumber) is not 0 and var document)
+            Send(document, "close");
+    }
+
+    // --- [INTEROP]
 
     private static nint Send(nint receiver, string selector) => Sent(receiver, Selector.GetHandle(selector));
 
@@ -173,20 +214,23 @@ public static partial class RhinoProcess {
     [LibraryImport(Objective, EntryPoint = "objc_msgSend")]
     private static partial nint Sent(nint receiver, nint selector, nint argument);
 
+    [LibraryImport(Objective, EntryPoint = "objc_msgSend")]
+    private static partial nint Sent(nint receiver, nint selector, uint argument);
+
     [LibraryImport("libc", EntryPoint = "dlopen", StringMarshalling = StringMarshalling.Utf8)]
     private static partial nint Opened(string path, int mode);
 
     [LibraryImport("libc", EntryPoint = "dlerror")]
     private static partial nint Unopened();
 
-    [LibraryImport("libc", EntryPoint = "sigaction")]
+    [LibraryImport("libc", EntryPoint = "sigaction", SetLastError = true)]
     private static unsafe partial int Action(int signal, byte* action, byte* previous);
+
+    [LibraryImport("libc", EntryPoint = "kill", SetLastError = true)]
+    private static partial int Probe(int pid, int signal);
 
     [LibraryImport("libc", EntryPoint = "setenv", StringMarshalling = StringMarshalling.Utf8)]
     private static partial int Export(string name, string value, int overwrite);
-
-    [LibraryImport("libc", EntryPoint = "getppid")]
-    private static partial int Parent();
 
     [LibraryImport("libc", EntryPoint = "_exit")]
     private static partial void Terminate(int status);

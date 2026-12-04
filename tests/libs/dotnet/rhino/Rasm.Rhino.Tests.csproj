@@ -19,15 +19,20 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino Test Host" Condition="'$(_RhinoBoot)' == ''">
-        <RhinoApplication>$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/Applications/Rhino $(_RhinoMajor).app</RhinoApplication>
-        <RhinoApplication Condition="!Exists('$(RhinoApplication)')">/Applications/Rhino $(_RhinoMajor).app</RhinoApplication>
+        <RhinoApplication Condition="'$(RhinoApplication)' == ''">$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/Applications/Rhino $(_RhinoMajor).app</RhinoApplication>
+        <RhinoApplication Condition="!Exists('$(RhinoApplication)') and Exists('/Applications/Rhino $(_RhinoMajor).app')">/Applications/Rhino $(_RhinoMajor).app</RhinoApplication>
+        <_RhinoResources>$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/</_RhinoResources>
         <_IsHostTargetFramework>$([MSBuild]::IsOSPlatform(`OSX`))</_IsHostTargetFramework>
+        <IsTestProject Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestProject>
         <IsTestingPlatformApplication Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestingPlatformApplication>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino Test Host" Condition="'$(_RhinoBoot)' == 'windows'">
-        <RhinoApplication>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\McNeel\Rhinoceros\$(_RhinoMajor).0\Install', 'CoreDllPath', '', RegistryView.Registry64))</RhinoApplication>
+        <RhinoApplication Condition="'$(RhinoApplication)' == ''">$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\McNeel\Rhinoceros\$(_RhinoMajor).0\Install', 'CoreDllPath', '', RegistryView.Registry64))</RhinoApplication>
+        <_RhinoResources Condition="'$(RhinoApplication)' != ''">$([System.IO.Path]::GetDirectoryName('$(RhinoApplication)'))\netcore\</_RhinoResources>
+        <_RhinoResources Condition="'$(_RhinoResources)' == ''"></_RhinoResources>
         <_IsHostTargetFramework>$([MSBuild]::IsOSPlatform(`Windows`))</_IsHostTargetFramework>
+        <IsTestProject Condition="!$([MSBuild]::IsOSPlatform(`Windows`))">false</IsTestProject>
         <IsTestingPlatformApplication Condition="!$([MSBuild]::IsOSPlatform(`Windows`))">false</IsTestingPlatformApplication>
     </PropertyGroup>
 
@@ -35,6 +40,7 @@
 
     <ItemGroup Label="Rhino">
         <PackageReference Include="Grasshopper2" />
+        <PackageReference Include="Rhino.Inside" />
         <PackageReference Include="RhinoCommon" />
     </ItemGroup>
 
@@ -56,11 +62,11 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.Rhino.Modeling/Rasm.Rhino.Modeling.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Plug-Ins">
@@ -72,16 +78,17 @@
         <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute">
             <_Parameter1>5f0c9b8e-3d2a-4c61-9a7e-2b1d6e4f8a03</_Parameter1>
         </AssemblyAttribute>
+        <RuntimeHostConfigurationOption Include="RhinoApplication" Value="$(RhinoApplication)" />
         <RuntimeHostConfigurationOption Include="RhinoVersion" Value="$(RhinoVersion)" />
         <RuntimeHostConfigurationOption Include="RhinoMode" Value="$(RhinoMode)" />
         <Using Include="Rasm.Rhino.Tests.Host" />
-        <NxRuntimeInput Include="xcrun clang --version" /> <!-- Release whose sanitizer runtime and Main Thread Checker the host inserts -->
         <NxTag Include="host:rhino" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Test Host" Condition="'$(_RhinoBoot)' == ''">
         <Compile Remove="Host/Windows.cs" />
-        <UpToDateCheckInput Include="$(RhinoApplication)/Contents/Info.plist" />
+        <NxRuntimeInput Include="xcrun clang --version" /> <!-- Release whose sanitizer runtime and Main Thread Checker the host inserts -->
+        <UpToDateCheckInput Include="$(RhinoApplication)/Contents/Info.plist" Condition="Exists('$(RhinoApplication)/Contents/Info.plist')" />
     </ItemGroup>
 
     <ItemGroup Label="Address Sanitizer" Condition="'$(Configuration)' == 'xcode-asan'">
@@ -98,17 +105,21 @@
     <ItemGroup Label="Rhino Test Host" Condition="'$(_RhinoBoot)' == 'windows'">
         <Compile Remove="Host/Darwin.cs" />
         <NxEnvironmentInput Include="RHINO_INSTALLER" />
-        <PackageReference Include="Rhino.Inside" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ResolveRhinoApplication" AfterTargets="ResolvePackageAssets" BeforeTargets="ComputeRunArguments" DependsOnTargets="ResolvePackageAssets" Condition="'$(_IsHostTargetFramework)' == 'true'">
+    <Target Name="FilterRhinoRuntimeAssets" AfterTargets="ResolvePackageAssets" Condition="'$(_IsHostTargetFramework)' == 'true'">
+        <ItemGroup Condition="'$(_RhinoResources)' != '' and Exists('$(_RhinoResources)')">
+            <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="Exists('$(_RhinoResources)%(Filename)%(Extension)')" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" Condition="'$(_IsHostTargetFramework)' == 'true'">
         <PropertyGroup>
             <_RhinoArchitecture>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</_RhinoArchitecture>
         </PropertyGroup>
         <PropertyGroup Condition="'$(_RhinoBoot)' == ''">
-            <_RhinoResources>$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/</_RhinoResources>
             <RunCommand>$(_RhinoResources)dotnet/$(_RhinoArchitecture)/dotnet</RunCommand>
         </PropertyGroup>
         <Exec Command="xcrun clang -print-file-name=libclang_rt.asan_osx_dynamic.dylib &amp;&amp; echo &quot;`xcode-select --print-path`/usr/lib/libMainThreadChecker.dylib&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low" Condition="'$(Configuration)' == 'xcode-asan'">
@@ -119,16 +130,17 @@
             <RuntimeEnvironmentVariable Include="DYLD_INSERT_LIBRARIES" Value="@(_InsertedLibrary, ':')" />
         </ItemGroup>
         <PropertyGroup Condition="'$(_RhinoBoot)' == 'windows'">
-            <_RhinoResources>$([System.IO.Path]::GetDirectoryName('$(RhinoApplication)'))\netcore\</_RhinoResources>
             <RunCommand>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\dotnet\Setup\InstalledVersions\$(_RhinoArchitecture)', 'InstallLocation', '', RegistryView.Registry32))dotnet.exe</RunCommand>
         </PropertyGroup>
         <PropertyGroup>
             <RunArguments>exec &quot;$(TargetPath)&quot; $(RunArguments)</RunArguments>
         </PropertyGroup>
-        <Error Condition="!Exists('$(RhinoApplication)') or !Exists('$(RunCommand)')" Text="$(MSBuildProjectName) builds and runs against Rhino $(_RhinoMajor), absent at '$(RhinoApplication)' with its .NET runtime at '$(RunCommand)'" />
-        <ItemGroup>
-            <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="Exists('$(_RhinoResources)%(Filename)%(Extension)')" />
+        <Error Condition="!Exists('$(RhinoApplication)') or !Exists('$(RunCommand)')" Text="$(MSBuildProjectName) runs against Rhino $(_RhinoMajor), absent at '$(RhinoApplication)' with its .NET runtime at '$(RunCommand)'" />
+        <ItemGroup Condition="Exists('$(_RhinoResources)') and Exists('$(TargetDir)')">
+            <_TargetOutputAssembly Include="$(TargetDir)*.dll" />
+            <_StaleRhinoCopy Include="@(_TargetOutputAssembly)" Condition="Exists('$(_RhinoResources)%(Filename)%(Extension)')" />
         </ItemGroup>
+        <Error Condition="'@(_StaleRhinoCopy)' != ''" Text="$(MSBuildProjectName) output holds assemblies Rhino ships (@(_StaleRhinoCopy->'%(Filename)%(Extension)', ', ')); rebuild with Rhino installed at '$(RhinoApplication)'" />
     </Target>
 
     <Target Name="ListRhinoPlugIns" AfterTargets="ResolveProjectReferences">
@@ -137,11 +149,12 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="BuildBackground" BeforeTargets="CopyFilesToOutputDirectory" Inputs="Host/Background.m;$(MSBuildProjectFullPath);$(XcodeConfigFile)" Outputs="$(TargetDir)libbackground.dylib" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoBoot)' == ''">
+    <Target Name="BuildBackground" BeforeTargets="AssignTargetPaths" Inputs="Host/Background.m;$(MSBuildProjectFullPath);$(XcodeConfigFile)" Outputs="$(IntermediateOutputPath)libbackground.dylib" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoBoot)' == '' and '$(DesignTimeBuild)' != 'true'">
         <Error Condition="'$(MacOSDeploymentTarget)' == ''" Text="$(MSBuildProjectName) lacks MACOSX_DEPLOYMENT_TARGET, which .config/xcode.xcconfig states" />
-        <Exec Command="xcrun clang -dynamiclib -fobjc-arc -O2 -Wall -Werror -mmacosx-version-min=$(MacOSDeploymentTarget) -framework AppKit -framework ApplicationServices -o &quot;$(TargetDir)libbackground.dylib&quot; Host/Background.m" />
+        <Exec Command="xcrun clang -dynamiclib -fobjc-arc -O2 -Wall -Werror -mmacosx-version-min=$(MacOSDeploymentTarget) -framework AppKit -framework ApplicationServices -o &quot;$(IntermediateOutputPath)libbackground.dylib&quot; Host/Background.m" />
         <ItemGroup>
-            <FileWrites Include="$(TargetDir)libbackground.dylib" />
+            <None Include="$(IntermediateOutputPath)libbackground.dylib" Link="libbackground.dylib" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+            <FileWrites Include="$(IntermediateOutputPath)libbackground.dylib" />
         </ItemGroup>
     </Target>
 </Project>

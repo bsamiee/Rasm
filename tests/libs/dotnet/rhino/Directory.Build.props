@@ -21,4 +21,10 @@
         <RhinoMode Condition="'$(Configuration)' == 'Headless'">Headless</RhinoMode>
         <DebugSymbols>true</DebugSymbols> <!-- Test output never packs, so every configuration copies each native library's dSYM beside it for LLDB and crash reports -->
     </PropertyGroup>
+
+    <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
+
+    <ItemDefinitionGroup Label="Workspace Projects" Condition="'$(Configuration)' == 'Interface' or '$(Configuration)' == 'Headless' or '$(Configuration)' == 'guard-malloc'">
+        <ProjectReference SetConfiguration="Configuration=Release" /> <!-- Test host modes share Release binaries of workspace libraries instead of building a separate copy per test configuration -->
+    </ItemDefinitionGroup>
 </Project>

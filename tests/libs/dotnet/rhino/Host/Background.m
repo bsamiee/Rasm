@@ -103,17 +103,37 @@ static NSString* Texts(NSView* view) {
     return [texts componentsJoinedByString:@" | "];
 }
 
+static BOOL IsDocumentWindow(NSWindow* window) {
+    const char* name = object_getClassName(window);
+    return strncmp(name, "MRDocument", 10) == 0;
+}
+
+static void OrderOffscreen(NSWindow* self) {
+    self.alphaValue = 0.0;
+    self.ignoresMouseEvents = YES;
+    [self setFrameOrigin:NSMakePoint(-100000.0, -100000.0)];
+    ((void (*)(id, SEL, NSWindowOrderingMode, NSInteger))OrderWindow)(self, @selector(orderWindow:relativeTo:), NSWindowBelow, 0);
+}
+
 static void Unordered(NSWindow* self, SEL _cmd, NSWindowOrderingMode place, NSInteger relativeTo) {
     if (place == NSWindowOut) {
         ((void (*)(id, SEL, NSWindowOrderingMode, NSInteger))OrderWindow)(self, _cmd, place, relativeTo);
+    } else if (IsDocumentWindow(self)) {
+        OrderOffscreen(self);
     }
 }
 
-static void Unshown(NSWindow* self, SEL _cmd, ...) {}
+static void Unshown(NSWindow* self, SEL _cmd, ...) {
+    if (IsDocumentWindow(self)) {
+        OrderOffscreen(self);
+    }
+}
 
 static void Invisible(NSWindow* self, SEL _cmd, BOOL visible) {
     if (!visible) {
         ((void (*)(id, SEL, BOOL))SetIsVisible)(self, _cmd, visible);
+    } else if (IsDocumentWindow(self)) {
+        OrderOffscreen(self);
     }
 }
 

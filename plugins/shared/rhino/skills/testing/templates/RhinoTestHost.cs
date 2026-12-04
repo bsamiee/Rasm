@@ -45,7 +45,7 @@ public sealed class RhinoTestHost : IAsyncLifetime, INotifyTestLifecycleAsync {
     public async ValueTask InitializeAsync() {
         await RhinoProcess.BootAsync().ConfigureAwait(false);
         HostUtils.OnExceptionReport += Report;
-        TestContext.Current.SendDiagnosticMessage($"Rhino {RhinoApp.Version} in {RhinoProcess.Mode} mode, license validated {RhinoApp.IsLicenseValidated}");
+        TestContext.Current.SendDiagnosticMessage($"Rhino {RhinoApp.Version} in {RhinoProcess.Mode} mode, license validated {RhinoApp.IsLicenseValidated}, headless {RhinoApp.IsRunningHeadless}, batch {RhinoApp.IsRunningBatchMode}, unattended {RhinoApp.IsRunningUnattended}");
     }
 
     public async ValueTask DisposeAsync() {
@@ -94,4 +94,6 @@ public static partial class RhinoProcess {
     private static partial Task RequestedAsync();
 
     public static partial RhinoDoc? Untitled();
+
+    public static partial void Close(RhinoDoc doc);
 }
