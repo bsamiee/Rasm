@@ -6,7 +6,7 @@ import { run } from '#/runtime';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const WORDS = Schema.optionalKey(Schema.Array(Schema.String)).annotate({ $default: { $source: 'unparsed' }, hidden: true, 'x-priority': 'internal' });
+const WORDS = Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ $default: { $source: 'unparsed' }, hidden: true, 'x-priority': 'internal' });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
