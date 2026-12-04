@@ -108,12 +108,13 @@ private final class Copying: Sendable {
     let destination: FilePath
     let options: FilePath.CopyOptions
     let progress: ProgressManager?
+    let elapsed: @Sendable () -> Duration
     let cancelled = Atomic<Bool>(false)
     let finished = Atomic<UInt64>(0)
     let failure = Mutex<FileFailure?>(nil)
 
-    init(_ source: FilePath, to destination: FilePath, options: FilePath.CopyOptions, progress: ProgressManager?) {
-        (self.source, self.destination, self.options, self.progress) = (source, destination, options, progress)
+    init(_ source: FilePath, to destination: FilePath, options: FilePath.CopyOptions, progress: ProgressManager?, elapsed: @escaping @Sendable () -> Duration) {
+        (self.source, self.destination, self.options, self.progress, self.elapsed) = (source, destination, options, progress, elapsed)
     }
 
     var totals: (bytes: UInt64, files: Int) {
@@ -127,10 +128,10 @@ private final class Copying: Sendable {
                 unread = FileFailure(file: entry, reason: .filesystem(error))
                 return false
             }
+            let urls: [URL] = (entries?.allObjects ?? []).compactMap { (entry: Any) -> URL? in entry as? URL }
             let values: [URLResourceValues]
             do {
-                values = try (entries?.allObjects ?? []).compactMap { (entry: Any) -> URL? in entry as? URL }.map { (entry: URL) throws -> URLResourceValues in try entry.resourceValues(forKeys: keys)
-                }
+                values = try urls.map { (entry: URL) throws -> URLResourceValues in try entry.resourceValues(forKeys: keys) }
             } catch {
                 throw FileFailure(file: URL(filePath: source.string), reason: .filesystem(error))
             }
@@ -140,6 +141,16 @@ private final class Copying: Sendable {
                 totals.files += entry.isDirectory == true ? 0 : 1
             }
         }
+    }
+
+    func advance(to bytes: UInt64) {
+        guard let progress else { return }
+        let spent: Duration = elapsed()
+        progress.completedByteCount = bytes
+        progress.setCounts { (completed: inout Int, _: inout Int?) -> Void in completed = Int(bytes) }
+        guard bytes > 0, let throughput = UInt64(exactly: (Double(bytes) / (spent / .seconds(1))).rounded(.towardZero)) else { return }
+        progress.throughput = throughput
+        progress.estimatedTimeRemaining = spent * (Double(progress.totalByteCount - min(bytes, progress.totalByteCount)) / Double(bytes))
     }
 
     func copy() throws(FileFailure) {
@@ -175,15 +186,11 @@ private final class Copying: Sendable {
                             copying.failure.withLock { (failure: inout FileFailure?) -> Void in failure = failure ?? failed }
                             return COPYFILE_QUIT
                         case (false, COPYFILE_COPY_DATA, COPYFILE_PROGRESS):
-                            let bytes: UInt64 = copying.finished.load(ordering: .relaxed) + UInt64(copied)
-                            copying.progress?.completedByteCount = bytes
-                            copying.progress?.setCounts { (completed: inout Int, _: inout Int?) -> Void in completed = Int(bytes) }
+                            copying.advance(to: copying.finished.load(ordering: .relaxed) + UInt64(copied))
                             return COPYFILE_CONTINUE
                         case (false, COPYFILE_RECURSE_FILE, COPYFILE_FINISH):
-                            let bytes: UInt64 = copying.finished.add(UInt64(copied), ordering: .relaxed).newValue
-                            copying.progress?.completedByteCount = bytes
                             copying.progress?.completedFileCount += 1
-                            copying.progress?.setCounts { (completed: inout Int, _: inout Int?) -> Void in completed = Int(bytes) }
+                            copying.advance(to: copying.finished.add(UInt64(copied), ordering: .relaxed).newValue)
                             return COPYFILE_CONTINUE
                         case (false, _, _): return COPYFILE_CONTINUE
                     }
@@ -214,9 +221,8 @@ private final class Copying: Sendable {
         switch (failed, freed) {
             case (nil, 0):
                 guard let progress, let expected else { return }
-                progress.completedByteCount = expected.bytes
                 progress.completedFileCount = expected.files
-                progress.setCounts { (completed: inout Int, total: inout Int?) -> Void in completed = total ?? completed }
+                advance(to: expected.bytes)
             case (let failed?, 0): throw failed
             case (nil, _): throw closing
             case (let failed?, _): throw FileFailure(file: URL(filePath: source.string), reason: .filesystem(AggregateError(first: failed, remaining: [closing])))
@@ -322,13 +328,14 @@ extension FilePath {
     }
 
     @concurrent
-    package func copy(to destination: FilePath, options: CopyOptions, subprogress: consuming Subprogress? = nil) async throws(FileFailure) {
+    package func copy(to destination: FilePath, options: CopyOptions, subprogress: consuming Subprogress? = nil, clock: some Clock<Duration> & Sendable = ContinuousClock()) async throws(FileFailure) {
         let progress: ProgressManager? =
             switch consume subprogress {
                 case .some(let subprogress): subprogress.start(totalCount: nil)
                 case .none: nil
             }
-        let copying = Copying(self, to: destination, options: options, progress: progress)
+        let start = clock.now
+        let copying = Copying(self, to: destination, options: options, progress: progress) { () -> Duration in start.duration(to: clock.now) }
         try await withTaskExecutorPreference(Copying.queue) { () async throws(FileFailure) -> Void in
             try await withTaskCancellationHandler { () async throws(FileFailure) -> Void in
                 try copying.copy()
