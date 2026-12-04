@@ -6,10 +6,7 @@ import { registerToolkit, ToolCall } from '#/toolkit';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Rpcs = RpcGroup.make(
-    McpSchema.ListTools,
-    McpSchema.CallTool.setPayload(Schema.Struct({ ...McpSchema.CallTool.payloadSchema.fields, context: Schema.Struct({ clientId: Schema.Int, protocolVersion: Schema.String, clientCapabilities: McpSchema.ClientCapabilities }) })),
-);
+const Rpcs = RpcGroup.make(McpSchema.ListTools, McpSchema.CallTool.setPayload(Schema.Struct({ ...McpSchema.CallTool.payloadSchema.fields, context: Schema.Struct({ clientId: Schema.Int, protocolVersion: Schema.String, clientCapabilities: McpSchema.ClientCapabilities }) })));
 const LinkedTools = {
     Rpcs,
     toLayer: <Served extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown> }>>(toolkit: Toolkit.Toolkit<Served>) =>
