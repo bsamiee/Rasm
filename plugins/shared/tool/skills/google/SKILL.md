@@ -5,7 +5,7 @@ description: "Use when work reads or writes any Google account or service (Gmail
 
 # [TOOL_GOOGLE]
 
-Google work runs through `gog` for every account and service, GAM for Workspace administration `gog` lacks, and Drive for desktop mounts for file reads. Accounts holding every scope (`--services all-user`, delegation of each scope) take commands with no consent, guard, or read-only flag.
+Google work runs through `gog` for every account and service, GAM for Workspace administration `gog` lacks, `gcloud` for Cloud projects, and Drive for desktop mounts for file reads. Commands take no guard or read-only flag.
 
 [REFERENCES]:
 - [01]-[CHROME](references/chrome.md): Connection, pages, settings, flags, and extensions of the owner's signed-in Chrome
@@ -13,32 +13,35 @@ Google work runs through `gog` for every account and service, GAM for Workspace 
 ## [01]-[ACCOUNTS]
 
 Accounts route by flag, `gog auth list` naming each account and alias:
-- No `-a` -> default personal account, OAuth with every user service
+- No `-a` -> account or alias `GOG_ACCOUNT` names, else the only stored OAuth account, else exit 2 with `missing --account`
 - `-a <workspace>` -> Workspace account alias, a service account with domain-wide delegation and no OAuth
 - Chat, Keep, Groups, Admin, directory, Drive labels, and Gmail delegates answer under a Workspace alias alone, a personal account refuses them
+- `gcloud auth login --update-adc` signs in `gcloud` and application-default credentials in one consent, held by grant `Google Cloud SDK`
+- `gcloud auth application-default set-quota-project <project>` follows each sign-in, which clears the quota project client libraries bill
 - Google connectors of claude.ai reach the account they signed in with alone, a file of another account through them returns `Permission denied`
 - `~/Library/CloudStorage/GoogleDrive-<email>/` holds `My Drive` and `Shared drives` of each account as plain files, native Docs files as stubs
 
 Errors naming a missing token or `gog auth add` have causes other than an expired token:
 - `GOG_KEYRING_PASSWORD` absent from the process -> `gog auth doctor --check --json --no-input` names it in row `keyring.password`, the fix is the variable
-- `api call` under a Workspace alias without `--scope` -> asks for the narrowest Discovery scope delegation lacks, pass the scope the method needs
+- `api call` under a Workspace alias -> scope asked is outside the delegation, `--scope` names a delegated scope the method accepts
 - Expired or revoked personal token -> browser reauth in [06]-[REAUTH]
 
 ## [02]-[ROUTING]
 
-| [INDEX] | [JOB]                                                         | [TOOL]                        | [REASON]                                |
-| :-----: | :------------------------------------------------------------ | :---------------------------- | :-------------------------------------- |
-|  [01]   | Gmail, Calendar, Drive, Docs, Sheets, Slides, Contacts, Tasks | `gog`                         | Typed commands for every account        |
-|  [02]   | Chat, Keep, Groups, users, org units                          | `gog -a <workspace>`          | Workspace services under delegation     |
-|  [03]   | Aliases, licenses, domains, devices, reports, tokens          | GAM                           | `gog admin` holds none of them          |
-|  [04]   | Other users' mail settings, calendar ACLs, bulk CSV changes   | GAM                           | Admin-side and bulk across users        |
-|  [05]   | Policy writes                                                 | `gog -a <workspace> api call` | GAM OAuth holds read-only policy scope  |
-|  [06]   | Any Google API without a command                              | `gog api call`                | Discovery methods with `cloud-platform` |
-|  [07]   | Reading a Drive file's bytes                                  | CloudStorage mount            | No API call                             |
-|  [08]   | Visual check of a slide                                       | Slides connector thumbnail    | Connector account's files alone         |
-|  [09]   | YouTube download, transcript                                  | `yt-dlp`, NotebookLM          | `gog youtube` holds no media            |
-|  [10]   | Read status, Split Inbox, snippets, reminders, shared threads | `superhuman-mail` MCP         | Superhuman state Gmail lacks            |
-|  [11]   | Chrome pages, settings, flags, extensions                     | `chrome-devtools`             | Owner's profile and `chrome://` pages   |
+| [INDEX] | [JOB]                                                         | [TOOL]                        | [REASON]                               |
+| :-----: | :------------------------------------------------------------ | :---------------------------- | :------------------------------------- |
+|  [01]   | Gmail, Calendar, Drive, Docs, Sheets, Slides, Contacts, Tasks | `gog`                         | Typed commands for every account       |
+|  [02]   | Chat, Keep, Groups, users, org units                          | `gog -a <workspace>`          | Workspace services under delegation    |
+|  [03]   | Aliases, licenses, domains, devices, reports, tokens          | GAM                           | `gog admin` holds none of them         |
+|  [04]   | Other users' mail settings, calendar ACLs, bulk CSV changes   | GAM                           | Admin-side and bulk across users       |
+|  [05]   | Policy writes                                                 | `gog -a <workspace> api call` | GAM OAuth holds read-only policy scope |
+|  [06]   | Any Google API without a command                              | `gog api call`                | Discovery methods of granted scopes    |
+|  [07]   | Cloud projects, IAM, API enablement, buckets, BigQuery        | `gcloud`, `bq`                | Typed commands and short-lived tokens  |
+|  [08]   | Reading a Drive file's bytes                                  | CloudStorage mount            | No API call                            |
+|  [09]   | Visual check of a slide                                       | Slides connector thumbnail    | Connector account's files alone        |
+|  [10]   | YouTube download, transcript                                  | `yt-dlp`, NotebookLM          | `gog youtube` holds no media           |
+|  [11]   | Read status, Split Inbox, snippets, reminders, shared threads | `superhuman-mail` MCP         | Superhuman state Gmail lacks           |
+|  [12]   | Chrome pages, settings, flags, extensions                     | `chrome-devtools`             | Owner's profile and `chrome://` pages  |
 
 ## [03]-[DISCOVERY]
 
@@ -71,11 +74,12 @@ Edits target stable anchors in place of computed positions:
 
 ## [06]-[REAUTH]
 
-Personal OAuth reauth keeps every service, consent completing in the signed-in Chrome:
+Personal OAuth reauth requests each scope the stored token holds, as `--services all-user` drops granted scopes and adds others, consent completing in the signed-in Chrome:
 
 ```bash
+read -r services scopes < <(gog auth list --json --no-input | jq -r '.accounts[] | select(.email == "<account>") | [.services, .scopes] | map(join(",")) | join(" ")')
 tmux -L gog-auth new-session -d -s auth -x 200 -y 50
-tmux -L gog-auth send-keys -t auth "gog auth add <account> --services all-user --force-consent --timeout 15m" Enter
+tmux -L gog-auth send-keys -t auth "gog auth add <account> --services $services --extra-scopes $scopes --force-consent --timeout 15m" Enter
 tmux -L gog-auth capture-pane -t auth -p -J -S - | rg -o 'https://accounts\.google\.com[^ ]+' | tail -n 1 > "$url_file"
 open -g "$(cat "$url_file")&login_hint=<account>"
 ```
