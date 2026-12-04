@@ -58,27 +58,25 @@ package enum AutomationServer {
         exit(EXIT_SUCCESS)
     }
 
-    private static func registrationService(
-        agents: Result<[Job], LaunchdFailure>,
-        logger: Logger,
-    ) -> ClosureService {
+    private static func registrationService(jobs: Result<[Job], LaunchdFailure>, logger: Logger) -> ClosureService {
         let installed: Bool = FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask).map(\.standardizedFileURL).contains(
             Bundle.main.bundleURL.deletingLastPathComponent().standardizedFileURL
         )
         return ClosureService {
-            guard installed else { return logger.notice("agent registration skipped") }
-            do {
-                let declared = try agents.get()
-                let registered: [Result<Void, LaunchdFailure>] = await withTaskGroup(of: Result<Void, LaunchdFailure>.self) { group in
-                    for agent in declared { group.addTask { await Result { () async throws(LaunchdFailure) in try await agent.register() } } }
-                    var outcomes: [Result<Void, LaunchdFailure>] = []
-                    for await outcome in group { outcomes.append(outcome) }
-                    return outcomes
-                }
-                _ = try AggregateError.traverse(registered) { outcome in outcome.aggregated(\.self) }.get()
-            } catch let refused as AggregateError<LaunchdFailure> where refused.errors.allSatisfy({ failure in failure.reason.is(\.requiresApproval) }) {
-                SMAppService.openSystemSettingsLoginItems()
-                logger.notice("approval required", error: refused)
+            guard installed else { return logger.notice("job registration skipped") }
+            let declared: [Job] = try jobs.get()
+            let failures: [LaunchdFailure] = await withTaskGroup(of: LaunchdFailure?.self) { group in
+                for job in declared { group.addTask { await Result { () async throws(LaunchdFailure) in try await job.register() }[case: \.failure] } }
+                return await group.compactMap(\.self).reduce(into: []) { (failures: inout [LaunchdFailure], failure: LaunchdFailure) in failures.append(failure) }
+            }
+            switch AggregateError(failures) {
+                case nil:
+                    break
+                case let refused? where refused.errors.allSatisfy({ (failure: LaunchdFailure) -> Bool in failure.reason.is(\.requiresApproval) }):
+                    SMAppService.openSystemSettingsLoginItems()
+                    logger.notice("approval required", error: refused)
+                case let refused?:
+                    throw refused
             }
         }
     }
@@ -121,16 +119,15 @@ package enum AutomationServer {
     }
 
     private static func serve(serving: Bool, disclaimed: Result<Void, Errno>, quits: AsyncStream<Void>, cachedDefinition: @escaping @Sendable (Installation) -> URL?) async -> Int32 {
-        let identity = ProgramIdentity.current
-        let telemetry = identity.telemetry(scopes: [AutomationRequest.self])
+        let telemetry = ProgramIdentity.current.telemetry(scopes: [AutomationRequest.self])
         let logger = Logger(label: String(reflecting: AutomationRequest.self))
         var context = InstrumentationContext.topLevel
         InstrumentationSystem.instrument.extract(ProcessInfo.processInfo.environment, into: &context, using: EnvironmentCarrier())
-        let agents = Result { () throws(LaunchdFailure) in try Job.declared(in: Bundle.main.bundleURL) }
+        let jobs = Result { () throws(LaunchdFailure) in try Job.declared(in: Bundle.main.bundleURL) }
         let primary =
             serving
             ? requestService(disclaimed: disclaimed, logger: logger, cachedDefinition: cachedDefinition)
-            : registrationService(agents: agents, logger: logger)
+            : registrationService(jobs: jobs, logger: logger)
         let permissions = ClosureService {
             do { try await Permission.request([.accessibility, .screenCapture]) } catch { logger.notice("missing permissions", error: error) }
         }
@@ -143,7 +140,7 @@ package enum AutomationServer {
             }
         do {
             var configuration = ServiceGroupConfiguration(services: services, gracefulShutdownSignals: [.sigterm, .sigint], logger: logger)
-            configuration.maximumGracefulShutdownDuration = try agents.get().compactMap { (job: Job) -> Duration? in job.exitTimeOut[case: \.bounded] }.min().map { (bound: Duration) -> Duration in
+            configuration.maximumGracefulShutdownDuration = try jobs.get().compactMap { (job: Job) -> Duration? in job.exitTimeOut[case: \.bounded] }.min().map { (bound: Duration) -> Duration in
                 bound / 2
             }
             try await InstrumentationContext.withValue(context) { try await ServiceGroup(configuration: configuration).run() }
