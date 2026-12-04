@@ -7,7 +7,7 @@ import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
-import { Array, DateTime, Effect, FileSystem, Layer, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, DateTime, Effect, FileSystem, HashMap, Layer, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { TestConsole } from 'effect/testing';
 
@@ -253,7 +253,7 @@ describe(InterfaceMap, () => {
         Effect.fnUntraced(function* (truth) {
             const world = app(truth);
             const reads = yield* Effect.forEach(world.readings, (read) => Schema.decodeEffect(Element.Observation)(world.observation(read)));
-            const states = Array.scan(reads, [[], InterfaceMap.empty] as ReturnType<InterfaceMap['fold']>, ([, map], read) => map.fold(read, world.user));
+            const states = Array.scan(reads, [[], InterfaceMap.empty] as ReturnType<InterfaceMap['observe']>, ([, map], read) => map.observe(read, world.user));
             const allChanges = states.flatMap(([changes]) => changes);
             const final = Array.lastNonEmpty(world.readings);
             const [, last] = Array.lastNonEmpty(states);
@@ -280,10 +280,10 @@ describe(InterfaceMap, () => {
                 const { condition, sightings, retirement, epochs } = world.oracle(index);
                 const entry = controls[key];
                 const live = entry !== undefined && Option.isNone(entry.retired);
-                const count = (tag: ReturnType<InterfaceMap['fold']>[0][number]['_tag']) => allChanges.filter((change) => change._tag === tag && change.at === key).length;
+                const count = (tag: ReturnType<InterfaceMap['observe']>[0][number]['_tag']) => allChanges.filter((change) => change._tag === tag && change.at === key).length;
                 if (condition !== 'Sometimes') {
                     assert.strictEqual(count('Appeared'), sightings.length > 0 ? 1 : 0, `${key} appears once when shown`);
-                    assert.strictEqual(count('Gone'), Option.isSome(retirement) ? 1 : 0, `${key} goes once when the rule retires it`);
+                    assert.strictEqual(count('Retired'), Option.isSome(retirement) ? 1 : 0, `${key} retires once when the rule retires it`);
                     if (Option.isSome(retirement)) {
                         const retired = entry === undefined ? world.generation(final) - world.generation(retirement.value) >= 2 : Option.contains(entry.retired, world.build(retirement.value));
                         assert.isTrue(retired, `${key} is retired under ${world.build(retirement.value)}`);
@@ -309,12 +309,12 @@ describe(InterfaceMap, () => {
             const opening = yield* Schema.decodeEffect(Element.Observation)(world.submenu(0));
             const menus = yield* Effect.forEach(world.readings, (read) => Effect.all([Schema.decodeEffect(Element.Observation)(world.level(read, read)), Schema.decodeEffect(Element.Observation)(world.level(read, read + 0.5))]));
             const leveled = menus.reduce((map, [first, again], read) => {
-                const [, once] = map.fold(first, world.user);
-                const [changes, twice] = once.fold(again, world.user);
+                const [, once] = map.observe(first, world.user);
+                const [changes, twice] = once.observe(again, world.user);
                 assert.deepStrictEqual(changes, [], 'a menu level read twice in one opening changes nothing');
                 assert.deepStrictEqual(Record.keys(twice.containers).toSorted(), Record.keys(once.containers).toSorted(), 'a menu level read twice stores one structure');
                 assert.deepStrictEqual(Record.map(twice.containers[MENU]?.controls ?? {}, Struct.omit(['stats'])), Record.map(once.containers[MENU]?.controls ?? {}, Struct.omit(['stats'])), 'a second read keeps every item as the first stored it');
-                return read === 0 ? twice.fold(opening, world.user)[1] : twice;
+                return read === 0 ? twice.observe(opening, world.user)[1] : twice;
             }, last);
             const items = leveled.containers[MENU]?.controls ?? {};
             assert.deepStrictEqual(items[RECENT]?.opens, Option.some(SUBMENU), 'the item keeps its submenu link through reads that omit it');
@@ -424,7 +424,7 @@ describe(InterfaceMap, () => {
         'starts a write at the route that last passed read-back in this build, keeps every route that failed there, and starts over once the build changes',
         Effect.fnUntraced(function* () {
             const observed = yield* newDocument;
-            const read = observed.reduce((map, each) => map.fold(each, OWNER)[1], InterfaceMap.empty);
+            const read = observed.reduce((map, each) => map.observe(each, OWNER)[1], InterfaceMap.empty);
             const at = { container: DIALOG, control: UNITS };
             const passed = read.prove({
                 at,
@@ -441,7 +441,7 @@ describe(InterfaceMap, () => {
             });
             const failed = passed.prove({ at, from: 'window', outcome: Result.fail(new Error('every route from window failed read-back')) });
             const dialog = yield* Effect.fromOption(Array.last(observed));
-            const [, rebuilt] = passed.fold({ ...dialog, build: Option.some(BUILDS[1]), opened: DateTime.add(dialog.at, { minutes: 5 }), at: DateTime.add(dialog.at, { minutes: 5 }) }, OWNER);
+            const [, rebuilt] = passed.observe({ ...dialog, build: Option.some(BUILDS[1]), opened: DateTime.add(dialog.at, { minutes: 5 }), at: DateTime.add(dialog.at, { minutes: 5 }) }, OWNER);
             const failures = (map: InterfaceMap) =>
                 Record.get(map.containers, DIALOG).pipe(
                     Option.flatMap(({ controls }) => Record.get(controls, UNITS)),
@@ -457,7 +457,7 @@ describe(InterfaceMap, () => {
         'learns no route from a step whose Accessibility call went unanswered, whose instance exited, or whose state was unchanged',
         Effect.fnUntraced(function* () {
             const observed = yield* newDocument;
-            const read = observed.reduce((map, each) => map.fold(each, OWNER)[1], InterfaceMap.empty);
+            const read = observed.reduce((map, each) => map.observe(each, OWNER)[1], InterfaceMap.empty);
             const at = { container: DIALOG, control: UNITS };
             const unproven = (['unanswered', 'exit', 'unchanged'] as const).map((proof) => read.prove({ at, from: 'accessibility', outcome: Result.succeed({ proof, tried: [], popUps: [] }) }));
             assert.deepStrictEqual(unproven, [read, read, read]);
@@ -487,11 +487,11 @@ describe(InterfaceMap, () => {
                 values: {},
             });
             const layout = yield* Effect.fromOption(Array.head(yield* newDocument));
-            const read = [layout, menu].reduce((map, each) => map.fold(each, OWNER)[1], InterfaceMap.empty);
-            const [, later] = read.fold({ ...layout, build: Option.some(BUILDS[1]), opened: DateTime.add(layout.at, { minutes: 9 }), at: DateTime.add(layout.at, { minutes: 9 }) }, OWNER);
-            assert.deepStrictEqual(Option.map(read.level(NEW), Struct.get('locator')), Option.some(MENU), 'the level its opener read in this build is served');
-            assert.isTrue(Option.isNone(read.level(RECENT)), 'an item that opened nothing serves no level');
-            assert.isTrue(Option.isNone(later.level(NEW)), 'a level read under an earlier build is read again');
+            const read = [layout, menu].reduce((map, each) => map.observe(each, OWNER)[1], InterfaceMap.empty);
+            const [, later] = read.observe({ ...layout, build: Option.some(BUILDS[1]), opened: DateTime.add(layout.at, { minutes: 9 }), at: DateTime.add(layout.at, { minutes: 9 }) }, OWNER);
+            assert.deepStrictEqual(Option.map(read.menu(NEW), Struct.get('locator')), Option.some(MENU), 'the level its opener read in this build is served');
+            assert.isTrue(Option.isNone(read.menu(RECENT)), 'an item that opened nothing serves no level');
+            assert.isTrue(Option.isNone(later.menu(NEW)), 'a level read under an earlier build is read again');
             assert.deepStrictEqual(
                 Option.map(read.known, ({ build, containers, labels }) => ({ build, containers: containers.toSorted(), labels: labels.toSorted() })),
                 Option.some({ build: Option.some(BUILDS[0]), containers: [LAYOUT, MENU].toSorted(), labels: ['Close', 'Recent'] }),
@@ -501,23 +501,23 @@ describe(InterfaceMap, () => {
     );
 
     it.effect(
-        'reports a container read for the first time and each control it holds as appeared, and a later read by each control that appeared, changed, was relabelled, or went',
+        'reports a container read for the first time and each control it holds as appeared, and a later read by each control that appeared, changed, was relabeled, or retired',
         Effect.fnUntraced(function* () {
             const observed = yield* newDocument;
             const [layout, dialog] = yield* Effect.all([Effect.fromOption(Array.get(observed, 0)), Effect.fromOption(Array.get(observed, 1))]);
-            const [first, map] = InterfaceMap.empty.fold(dialog, OWNER);
-            const [relabelled] = map.fold({ ...dialog, at: DateTime.add(dialog.at, { seconds: 30 }), controls: Record.map(dialog.controls, (control, at) => (at === UNITS ? { ...control, label: Option.some({ text: 'Unit' }) } : control)) }, OWNER);
-            const [again] = map.fold({ ...dialog, at: DateTime.add(dialog.at, { seconds: 30 }) }, OWNER);
-            const [window] = InterfaceMap.empty.fold(layout, OWNER);
+            const [first, map] = InterfaceMap.empty.observe(dialog, OWNER);
+            const [relabeled] = map.observe({ ...dialog, at: DateTime.add(dialog.at, { seconds: 30 }), controls: Record.map(dialog.controls, (control, at) => (at === UNITS ? { ...control, label: Option.some({ text: 'Unit' }) } : control)) }, OWNER);
+            const [again] = map.observe({ ...dialog, at: DateTime.add(dialog.at, { seconds: 30 }) }, OWNER);
+            const [window] = InterfaceMap.empty.observe(layout, OWNER);
             assert.deepStrictEqual(
-                { first, relabelled, again, window },
+                { first, relabeled, again, window },
                 {
                     first: [
                         { _tag: 'Appeared', at: DIALOG },
                         { _tag: 'Appeared', at: UNITS },
                         { _tag: 'Appeared', at: WIDTH },
                     ],
-                    relabelled: [{ _tag: 'Relabelled', at: UNITS, from: Option.some('Units'), to: Option.some('Unit') }],
+                    relabeled: [{ _tag: 'Relabeled', at: UNITS, from: Option.some('Units'), to: Option.some('Unit') }],
                     again: [],
                     window: [
                         { _tag: 'Appeared', at: LAYOUT },
@@ -552,15 +552,15 @@ describe(InterfaceMap, () => {
                 layout: {},
                 values: {},
             });
-            const [, first] = InterfaceMap.empty.fold(window, OWNER);
-            const [, opened] = first.fold(yield* Effect.fromNullishOr(dialog), OWNER);
-            const [, rebuilt] = opened.fold({ ...window, build: Option.some(BUILDS[1]), opened: DateTime.add(window.at, { minutes: 9 }), at: DateTime.add(window.at, { minutes: 9 }) }, OWNER);
+            const [, first] = InterfaceMap.empty.observe(window, OWNER);
+            const [, opened] = first.observe(yield* Effect.fromNullishOr(dialog), OWNER);
+            const [, rebuilt] = opened.observe({ ...window, build: Option.some(BUILDS[1]), opened: DateTime.add(window.at, { minutes: 9 }), at: DateTime.add(window.at, { minutes: 9 }) }, OWNER);
             assert.deepStrictEqual(
                 Record.map({ first, opened, rebuilt }, Struct.get('coverage')),
                 {
                     first: {
                         build: Option.some(BUILDS[0]),
-                        containers: { window: 1 },
+                        containers: HashMap.fromIterable<typeof Element.cases.container.fields.kind.Type, number>([['window', 1]]),
                         earlier: 0,
                         openers: [
                             { container: LAYOUT, control: NEW },
@@ -570,7 +570,10 @@ describe(InterfaceMap, () => {
                     },
                     opened: {
                         build: Option.some(BUILDS[0]),
-                        containers: { window: 1, dialog: 1 },
+                        containers: HashMap.fromIterable<typeof Element.cases.container.fields.kind.Type, number>([
+                            ['window', 1],
+                            ['dialog', 1],
+                        ]),
                         earlier: 0,
                         openers: [
                             { container: LAYOUT, control: RECENT },
@@ -579,7 +582,7 @@ describe(InterfaceMap, () => {
                     },
                     rebuilt: {
                         build: Option.some(BUILDS[1]),
-                        containers: { window: 1 },
+                        containers: HashMap.fromIterable<typeof Element.cases.container.fields.kind.Type, number>([['window', 1]]),
                         earlier: 1,
                         openers: [
                             { container: LAYOUT, control: RECENT },
@@ -589,7 +592,7 @@ describe(InterfaceMap, () => {
                 },
                 'an item ending in an ellipsis stays unopened until the dialog it opens is read, a menu item until its menu is, a choice until its options list, and a container read only in an earlier build counts apart',
             );
-            assert.deepStrictEqual(InterfaceMap.empty.coverage, { build: Option.none(), containers: {}, earlier: 0, openers: [] }, 'an application never read holds no build and no opener');
+            assert.deepStrictEqual(InterfaceMap.empty.coverage, { build: Option.none(), containers: HashMap.empty(), earlier: 0, openers: [] }, 'an application never read holds no build and no opener');
         }),
     );
 
@@ -597,7 +600,7 @@ describe(InterfaceMap, () => {
         'holds each build once, newest first, when an earlier build runs again',
         Effect.fnUntraced(function* () {
             const layout = yield* Effect.fromOption(Array.head(yield* newDocument));
-            const read = [BUILDS[0], BUILDS[1], BUILDS[0]].reduce((map, build, minute) => map.fold({ ...layout, build: Option.some(build), opened: DateTime.add(layout.at, { minutes: minute }), at: DateTime.add(layout.at, { minutes: minute }) }, OWNER)[1], InterfaceMap.empty);
+            const read = [BUILDS[0], BUILDS[1], BUILDS[0]].reduce((map, build, minute) => map.observe({ ...layout, build: Option.some(build), opened: DateTime.add(layout.at, { minutes: minute }), at: DateTime.add(layout.at, { minutes: minute }) }, OWNER)[1], InterfaceMap.empty);
             assert.deepStrictEqual(read.application.builds, [BUILDS[0], BUILDS[1]]);
         }),
     );
@@ -606,7 +609,7 @@ describe(InterfaceMap, () => {
         'counts one epoch per opening when reads alternate between two open documents of one type',
         Effect.fnUntraced(function* () {
             const layout = yield* Effect.fromOption(Array.head(yield* newDocument));
-            const read = [0, 1, 0, 1].reduce((map, opening, minute) => map.fold({ ...layout, container: DOCUMENT, opened: DateTime.add(layout.at, { minutes: opening }), at: DateTime.add(layout.at, { minutes: minute }) }, OWNER)[1], InterfaceMap.empty);
+            const read = [0, 1, 0, 1].reduce((map, opening, minute) => map.observe({ ...layout, container: DOCUMENT, opened: DateTime.add(layout.at, { minutes: opening }), at: DateTime.add(layout.at, { minutes: minute }) }, OWNER)[1], InterfaceMap.empty);
             const entry = yield* Effect.fromNullishOr(read.containers[DOCUMENT]);
             assert.deepStrictEqual({ container: entry.container.stats.seen, control: entry.controls[NEW]?.stats.seen }, { container: 2, control: 2 });
         }),

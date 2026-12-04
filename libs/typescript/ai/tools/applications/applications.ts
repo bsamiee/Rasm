@@ -4,12 +4,11 @@ import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import type { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Handle, Handles } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Array, ByteSize, Cause, Context, DateTime, Duration, Effect, Equivalence, HashSet, Option, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
+import { Array, ByteSize, Cause, Context, DateTime, Duration, Effect, Equivalence, HashMap, HashSet, Option, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Act } from '#/act';
 import { InterfaceIndex } from '#/interface-index';
@@ -98,7 +97,7 @@ const describe = Effect.fnUntraced(function* (given: string) {
             ...Report.of(facts).rows,
             ...Record.collect(failures, (reading, failed) => failed.map((failure) => new Row({ head: [unread(reading, failure)] }))).flat(),
             ...Record.collect(languages, (language, { coverage: { containers, earlier, openers } }) => {
-                const kinds = Record.toEntries(containers).flatMap(([kind, amount]) => (Schema.is(Element.cases.container.fields.kind)(kind) ? [Report.format.count(amount, Outline.noun(kind))] : []));
+                const kinds = Array.map(HashMap.toEntries(containers), ([kind, amount]) => Report.format.count(amount, Outline.noun(kind)));
                 const gaps = [[earlier, { other: 'of earlier builds' }] as const, [openers.length, { one: 'opener never seen open', other: 'openers never seen open' }] as const].flatMap(([amount, noun]) => (amount > 0 ? [Report.format.count(amount, noun)] : []));
                 return new Row({ head: ['map', ...(Record.size(languages) > 1 ? [language] : [])], value: Report.format.list(kinds), facts: gaps });
             }),

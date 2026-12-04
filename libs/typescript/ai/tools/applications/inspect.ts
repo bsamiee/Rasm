@@ -62,7 +62,7 @@ const Inspect = {
         const rememberedContainer = scope.pipe(
             Option.flatMap((node) => (node.live && node.element._tag === 'control' ? Option.some(node.element) : Option.none())),
             Option.filter(({ opens }) => opens !== undefined && !Option.exists(InterfaceIndex.get(read, opens), ({ element }) => element.ref === opens)),
-            Option.flatMap(({ locator }) => read.map.level(locator)),
+            Option.flatMap(({ locator }) => read.map.menu(locator)),
             Option.flatMap(({ locator }) => Array.findFirst(InterfaceIndex.locate(read, locator), (each) => !each.live)),
         );
         const offset = start.pipe(
