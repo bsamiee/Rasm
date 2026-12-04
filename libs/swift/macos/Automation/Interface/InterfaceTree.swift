@@ -226,7 +226,6 @@ struct Control: Encodable, Equatable, Sendable {
     let labels: [String]?
     let section: String?
     var value: AttributeValue?
-    let settable: Bool?
     let enabled: Bool?
     let focused: Bool?
     let selected: Evidence?
@@ -262,7 +261,7 @@ struct Control: Encodable, Equatable, Sendable {
     let current: Current?
 
     private enum CodingKeys: CodingKey {
-        case ref, locator, kind, group, label, labels, section, value, settable, enabled, focused, selected, help, frame, positional, range, mark, shortcut, opens, opensPopup, separated,
+        case ref, locator, kind, group, label, labels, section, value, enabled, focused, selected, help, frame, positional, range, mark, shortcut, opens, opensPopup, separated,
             alternate, placeholder, level, index, expanded, actions, alternateUIVisible, disclosedBy, total, sort, column, scroll, selectedTextRanges, numberOfCharacters,
             insertionPointLineNumber, runs, invalid, required, current
     }
@@ -427,7 +426,7 @@ package struct InterfaceTree: Encodable, Sendable {
     var drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:]
     var pointer: Pointer?
 
-    var elements: [Node] {
+    package func encode(to encoder: any Encoder) throws {
         let refs: Set<Int> = Set(containers.map(\.ref))
         let (inside, roots): ([Container], [Container]) = containers.reduce(into: ([], [])) { split, each in
             each.parent.map { parent in parent != each.ref && refs.contains(parent) } == true ? split.0.append(each) : split.1.append(each)
@@ -447,13 +446,9 @@ package struct InterfaceTree: Encodable, Sendable {
             }
             return .container(held, children: runs.map { run in control(run.held, cells: cells, rows: run.rows) } + (nested[held.ref] ?? []).map(container))
         }
-        return roots.map(container)
-    }
-
-    package func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(sequence, forKey: .sequence)
-        try fields.encode(elements, forKey: .elements)
+        try fields.encode(roots.map(container), forKey: .elements)
         try fields.encodeIfPresent(pointer, forKey: .pointer)
     }
 }
@@ -466,8 +461,6 @@ extension Element {
         let read: Control.Label? = stated ?? recognized.map { line in Control.Label(text: line.text, source: .recognized) }
         return read ?? labelled(.userInputLabels) ?? labelled(.filename)
     }
-
-    fileprivate var inputLabels: [String] { values[.userInputLabels]?.list?.compactMap(\.text).filter { text in !text.isEmpty } ?? [] }
 
     fileprivate var optionText: String? { label?.text ?? text(.value) }
 
@@ -531,74 +524,14 @@ extension Element {
 }
 
 extension InterfaceTree {
-    private typealias OpaqueRegion = (head: Element, members: [Element], hosted: Bool)
-    private typealias HierarchyGraph = (
-        walked: [Int: Int],
-        parents: [Int: Int],
-        lineage: [Int: (owner: Int?, inner: [Int])],
-        owners: [Int: Int],
-        grouped: [Element],
-        members: [Int: [Element]],
-        containers: [(element: Element, kind: Container.Kind)],
-    )
-    private typealias ContainerScope = (element: Element, kind: Container.Kind, locator: Locator)
+    private static let unitRegexCache: Mutex<[String: Regex<Substring>]> = Mutex([:])
 
     init(_ snapshot: AccessibilitySnapshot, sequence: Int, under: [Int: Locator] = [:], locale: Locale = .autoupdatingCurrent, ref intern: (Locator) -> Int) {
         let read: [Int: Element] = Dictionary(snapshot.elements.map { element in (element.id, element) }) { first, _ in first }
-        let regions: [OpaqueRegion] = Self.synthesizeOpaqueRegions(from: snapshot, read: read)
-        let drawnElements: [Element] = regions.flatMap { region in [region.head] + region.members }
-        let held: [Int: Element] = read.merging(drawnElements.map { element in (element.id, element) }) { _, drawn in drawn }
-        let withheld: (String) -> URL? = Self.withholding(documents: snapshot.documents, held: held)
-        let roots: OrderedSet<Int> = OrderedSet(snapshot.roots.filter { root in held[root] != nil } + regions.compactMap { region in region.hosted ? nil : region.head.id })
-        let graph: HierarchyGraph = Self.buildHierarchy(held: held, roots: roots, snapshot: snapshot)
-        let scopes: [ContainerScope] = Self.assignContainerLocators(containers: graph.containers, owners: graph.owners, held: held, under: under, withheld: withheld)
-        let locators: [Int: Locator] = Dictionary(uniqueKeysWithValues: scopes.map { scope in (scope.element.id, scope.locator) })
-        let titles: Set<Int> = Set(snapshot.elements.compactMap { element in element.values[.titleUIElement]?.element.flatMap { title in title == graph.parents[element.id] ? nil : title } })
-        let (built, refs, taken) = Self.buildControls(
-            operable: graph.grouped.filter { member in !titles.contains(member.id) },
-            held: held,
-            graph: graph,
-            scopes: scopes,
-            locators: locators,
-            snapshot: snapshot,
-            locale: locale,
-            withheld: withheld,
-            intern: intern,
-        )
-        let assembled: [Container] = Self.assembleContainers(
-            scopes: scopes,
-            members: graph.members,
-            controls: Dictionary(grouping: built, by: \.owner).mapValues { entries in entries.map(\.control) },
-            held: held,
-            owners: graph.owners,
-            refs: refs,
-            titles: titles,
-            taken: taken,
-            regionHeads: Set(regions.map(\.head.id)),
-            snapshot: snapshot,
-            intern: intern,
-        )
-        let shownElements: [Element] = regions.flatMap { (region: OpaqueRegion) -> [Element] in region.hosted ? region.members : [region.head] + region.members }
-        let shown: Set<Int> = Set(shownElements.map(\.id))
-        let located: [(ref: Int, element: Int)] = scopes.map { scope in (ref: intern(scope.locator), element: scope.element.id) } + built.flatMap(\.located)
-        self.init(
-            sequence: sequence,
-            containers: assembled,
-            located: Dictionary(located.filter { entry in !shown.contains(entry.element) }.map { entry in (entry.ref, entry.element) }) { first, _ in first },
-            drawn: Dictionary(
-                located.compactMap { entry -> (Int, (window: CGWindowID, frame: CGRect))? in
-                    guard shown.contains(entry.element), let element = held[entry.element], let window = element.window, let frame = element.frame else { return nil }
-                    return (entry.ref, (window: window, frame: frame))
-                }
-            ) { first, _ in first },
-        )
-    }
-
-    private static func synthesizeOpaqueRegions(from snapshot: AccessibilitySnapshot, read: [Int: Element]) -> [OpaqueRegion] {
         let popUps: Set<CGWindowID> = Set(snapshot.popUpWindows.map(\.number))
         let opaque: [CGWindowID: Int] = snapshot.opaqueContainers
         let geometry = { (frame: CGRect) -> [NSAccessibility.Attribute: AttributeValue] in [.position: .point(value: frame.origin), .size: .size(value: frame.size)] }
-        return snapshot.undescribed.map { row in
+        let regions: [(head: Element, members: [Element], hosted: Bool)] = snapshot.undescribed.map { row in
             let id: Int = ~(Int(row.number) << 32)
             let menu: Bool = popUps.contains(row.number)
             let items: [RecognizedText] = (menu ? snapshot.recognized[row.number] ?? [] : [])
@@ -644,26 +577,23 @@ extension InterfaceTree {
                 } ?? synthetic
             return (head: head, members: shown, hosted: host != nil)
         }
-    }
-
-    private static func withholding(documents: [URL], held: [Int: Element]) -> (String) -> URL? {
+        let drawnElements: [Element] = regions.flatMap { region in [region.head] + region.members }
+        let held: [Int: Element] = read.merging(drawnElements.map { element in (element.id, element) }) { _, drawn in drawn }
         func words(_ text: String) -> [Substring] {
             text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).split { character in !character.isLetter && !character.isNumber }
         }
         let home: URL = .homeDirectory
-        let allDocuments: OrderedSet<URL> = OrderedSet(documents + held.values.compactMap { element in element.text(.document).flatMap(URL.init(string:)) })
+        let allDocuments: OrderedSet<URL> = OrderedSet(snapshot.documents + held.values.compactMap { element in element.text(.document).flatMap(URL.init(string:)) })
         let names: [(text: String, url: URL)] =
             allDocuments.flatMap { url in [(text: url.lastPathComponent, url: url), (text: url.deletingPathExtension().lastPathComponent, url: url)] }
             + [home.lastPathComponent, NSUserName(), NSFullUserName()].map { name in (text: name, url: home) }
         let places: [(words: [Substring], url: URL)] = names.map { name in (words: words(name.text), url: name.url) }.filter { place in !place.words.isEmpty }
             .sorted { first, second in first.words.count > second.words.count }
-        return { text in
+        let withheld = { (text: String) -> URL? in
             let shown: [Substring] = words(text)
             return places.first { place in shown.contains(place.words) }?.url
         }
-    }
-
-    private static func buildHierarchy(held: [Int: Element], roots: OrderedSet<Int>, snapshot: AccessibilitySnapshot) -> HierarchyGraph {
+        let roots: OrderedSet<Int> = OrderedSet(snapshot.roots.filter { root in held[root] != nil } + regions.compactMap { region in region.hosted ? nil : region.head.id })
         var order: OrderedSet<Int> = []
         var walked: [Int: Int] = [:]
         var pending: [Int] = Array(roots.reversed())
@@ -680,50 +610,40 @@ extension InterfaceTree {
             return (owner: parents[inner.last ?? element.id].flatMap { owner in kinds[owner].map { _ in owner } }, inner: inner)
         }
         let owners: [Int: Int] = lineage.compactMapValues(\.owner)
-        let grouped: [Element] = order.compactMap { id in kinds[id] == nil ? held[id] : nil }
-        let members: [Int: [Element]] = Dictionary(grouping: grouped) { element in owners[element.id] ?? element.id }
+        let contents: [Element] = order.compactMap { id in kinds[id] == nil ? held[id] : nil }
+        let members: [Int: [Element]] = Dictionary(grouping: contents) { element in owners[element.id] ?? element.id }
         let containers: [(element: Element, kind: Container.Kind)] = held.values.compactMap { (element: Element) -> (place: Int, element: Element, kind: Container.Kind)? in
             kinds[element.id].map { kind in
                 (place: order.firstIndex(of: element.id) ?? members[element.id]?.first.flatMap { member in order.firstIndex(of: member.id) } ?? order.count, element: element, kind: kind)
             }
         }
         .sorted { first, second in (first.place, first.element.id) < (second.place, second.element.id) }.map { entry in (element: entry.element, kind: entry.kind) }
-        return (walked, parents, lineage, owners, grouped, members, containers)
-    }
-
-    private static func assignContainerLocators(
-        containers: [(element: Element, kind: Container.Kind)],
-        owners: [Int: Int],
-        held: [Int: Element],
-        under: [Int: Locator],
-        withheld: (String) -> URL?,
-    ) -> [ContainerScope] {
-        let siblings: [[Element]] = Array(Dictionary(grouping: containers.map(\.element)) { element in owners[element.id] }.values)
+        let siblingContainers: [[Element]] = Array(Dictionary(grouping: containers.map(\.element)) { element in owners[element.id] }.values)
         let placed: [Int: Locator.Step] = Dictionary(
-            uniqueKeysWithValues: siblings.flatMap { group in
+            uniqueKeysWithValues: siblingContainers.flatMap { group in
                 Array(zip(group.map(\.id), Locator.Step.distinguish(group.map { sibling in sibling.identify(by: sibling.label, withholding: withheld) })))
             }
         )
-        return containers.map { element, kind in
+        let scopes: [(element: Element, kind: Container.Kind, locator: Locator)] = containers.map { element, kind in
             let chain: [Int] = Swift.sequence(first: element.id) { scope in owners[scope] }.prefix(held.count).reversed()
             let named: Locator? = chain.first.flatMap { root in under[root] }
             let locator: Locator = chain.dropFirst(named == nil ? 0 : 1).compactMap { scope in placed[scope] }.reduce(named ?? Locator(steps: [])) { locator, step in locator.appending(step) }
-            return (element, kind, locator)
+            return (element: element, kind: kind, locator: locator)
         }
-    }
-
-    private static func buildControls(
-        operable: [Element],
-        held: [Int: Element],
-        graph: HierarchyGraph,
-        scopes: [ContainerScope],
-        locators: [Int: Locator],
-        snapshot: AccessibilitySnapshot,
-        locale: Locale,
-        withheld: (String) -> URL?,
-        intern: (Locator) -> Int,
-    ) -> (built: [(owner: Int, control: Control, located: [(ref: Int, element: Int)])], refs: [Int: Int], taken: Set<Int>) {
-        let unit = Self.unitRegex(for: locale)
+        let locators: [Int: Locator] = Dictionary(uniqueKeysWithValues: scopes.map { scope in (scope.element.id, scope.locator) })
+        let titles: Set<Int> = Set(snapshot.elements.compactMap { element in element.values[.titleUIElement]?.element.flatMap { title in title == parents[element.id] ? nil : title } })
+        let operable: [Element] = contents.filter { member in !titles.contains(member.id) }
+        let unit: Regex<Substring> = Self.unitRegexCache.withLock { cache in
+            if let existing = cache[locale.identifier] { return existing }
+            let pattern = Regex {
+                ZeroOrMore(.whitespace)
+                FloatingPointFormatStyle<Double>(locale: locale)
+                ZeroOrMore(.whitespace)
+                CharacterClass(.digit, .whitespace, .anyOf(".,+-")).inverted
+            }
+            cache[locale.identifier] = pattern
+            return pattern
+        }
         let measured: Set<Int> = Set(snapshot.elements.compactMap { element in element.text(.value)?.prefixMatch(of: unit).map { _ in element.id } })
         let sectionPairs: [(Int, String)] = held.values.flatMap { (element: Element) -> [AttributeValue] in element.values[.sections]?.list ?? [] }.compactMap {
             (section: AttributeValue) -> (Int, String)? in
@@ -739,7 +659,7 @@ extension InterfaceTree {
         let classes: [Int: Control.Kind] = own.merging(items) { kind, _ in kind }
         let marked: Set<Int> = Set(operable.filter { member in member.text(.value) != nil && !measured.contains(member.id) }.map(\.id))
         let tabs: [Int: Int] = Dictionary(operable.flatMap { member in (member.role == .tabGroup ? member.tabs(in: held) : []).map { tab in (tab.id, member.id) } }) { first, _ in first }
-        let columns: [Int: [Element]] = Dictionary(grouping: operable.filter { member in member.role == .column }) { column in graph.parents[column.id] ?? column.id }
+        let columns: [Int: [Element]] = Dictionary(grouping: operable.filter { member in member.role == .column }) { column in parents[column.id] ?? column.id }
         let headers: [Int: [Int: String]] = columns.mapValues { columns in
             Dictionary(
                 columns.compactMap { column in
@@ -749,14 +669,14 @@ extension InterfaceTree {
         }
         let headed: [Int: String] = Dictionary(
             uniqueKeysWithValues: operable.compactMap { cell -> (Int, String)? in
-                guard cell.role == .cell, let index = cell.values[.columnIndexRange]?.range?.location, let table = graph.parents[cell.id].flatMap({ row in graph.parents[row] }) else { return nil }
+                guard cell.role == .cell, let index = cell.values[.columnIndexRange]?.range?.location, let table = parents[cell.id].flatMap({ row in parents[row] }) else { return nil }
                 return headers[table]?[index].map { header in (cell.id, header) }
             }
         )
         let placements: [(element: Element, parent: Int?, consumer: Int?, column: String?)] = operable.map { member in
-            let inner: [Int] = graph.lineage[member.id]?.inner ?? []
+            let inner: [Int] = lineage[member.id]?.inner ?? []
             let parent: Int? = zip([member.id] + inner, inner).lazy.compactMap { below, scope in
-                classes[scope] == .row ? scope : held[below]?.role == .menu ? graph.walked[below].flatMap { opener in classes[opener] == nil ? nil : opener } : nil
+                classes[scope] == .row ? scope : held[below]?.role == .menu ? walked[below].flatMap { opener in classes[opener] == nil ? nil : opener } : nil
             }.first
             let consumer: Int? =
                 inner.first { scope in
@@ -775,7 +695,7 @@ extension InterfaceTree {
         let classified: [(element: Element, kind: Control.Kind)] = operable.compactMap { member in consumed.contains(member.id) ? nil : classes[member.id].map { kind in (member, kind) } }
         let taken: Set<Int> = consumed.union(classified.map(\.element.id))
         let candidates: [Element] = classified.filter { entry in entry.element.statesSelection || entry.kind == .action && entry.element.role == .button }.map(\.element)
-        let siblingGroups: [[Element]] = Array(Dictionary(grouping: candidates) { (element: Element) -> Int in graph.parents[element.id] ?? element.id }.values)
+        let siblingGroups: [[Element]] = Array(Dictionary(grouping: candidates) { (element: Element) -> Int in parents[element.id] ?? element.id }.values)
         let sets: [[Element]] = siblingGroups.flatMap { (siblings: [Element]) -> [[Element]] in
             Dictionary(grouping: siblings, by: \.role).values.filter { (set: [Element]) -> Bool in
                 set.count > 1 && (set.first?.statesSelection == true || set.count { (member: Element) -> Bool in marked.contains(member.id) } == 1)
@@ -799,7 +719,7 @@ extension InterfaceTree {
             return leaders[element.id].map { set in (element, .choice, set, caption) } ?? (element, kind, nil, label)
         }
         let grouped: [Int: [(element: Element, kind: Control.Kind, set: [Element]?, label: Control.Label?)]] = Dictionary(grouping: entries) { entry in
-            graph.owners[entry.element.id] ?? entry.element.id
+            owners[entry.element.id] ?? entry.element.id
         }
         let addressed: [(owner: Int, element: Element, kind: Control.Kind, set: [Element]?, label: Control.Label?, locator: Locator)] = grouped.flatMap {
             (
@@ -836,7 +756,7 @@ extension InterfaceTree {
             member.role == .menuItem && member.label == nil && member.children.isEmpty && member.flag(.enabled) == false
         }
         let separators: Set<Int> = Set(separatorElements.map(\.id))
-        let separatorParents: Set<Int> = Set(separators.compactMap { separator in graph.parents[separator] })
+        let separatorParents: Set<Int> = Set(separators.compactMap { separator in parents[separator] })
         let separated: Set<Int> = Set(
             separatorParents.compactMap { parent in held[parent]?.children }.flatMap { (siblings: [Int]) -> [Int] in
                 zip(siblings, siblings.dropFirst()).compactMap { before, after in separators.contains(before) ? after : nil }
@@ -850,7 +770,7 @@ extension InterfaceTree {
             let opens: Int? = opened?.ref
             let disclosable: Bool = beneath[element.id]?.contains { cell in cell.role == .disclosureTriangle } == true
             let role: NSAccessibility.Role = element.role ?? .unknown
-            let opensMenu: Bool = opens != nil || role == .popUpButton || role == .comboBox || role == .menuButton
+            let opensMenu: Bool = opens != nil || element.opensPopup || role == .comboBox
             let expandable: Bool = opensMenu || element.values[.linkedUIElements]?.elements.isEmpty == false || kind == .row || role == .disclosureTriangle
             let disclosing: Bool? = kind == .row ? element.flag(.disclosing).flatMap { open in open || disclosable ? open : nil } : nil
             let listed: [Element] =
@@ -864,7 +784,7 @@ extension InterfaceTree {
             let optionRefs: [Int] = Locator.Step.distinguish(
                 listed.map { option in (role: option.role ?? .unknown, keys: [option.optionText.flatMap { text in Locator.Step.Key.label(folding: text, withholding: withheld) }].compactMap(\.self)) }
             ).map { step in intern(locator.appending(step)) }
-            let area: Element? = graph.parents[element.id].flatMap { parent in held[parent] }.flatMap { parent in parent.role == .scrollArea ? parent : nil }
+            let area: Element? = parents[element.id].flatMap { parent in held[parent] }.flatMap { parent in parent.role == .scrollArea ? parent : nil }
             let room: (content: CGSize, shown: CGSize)? = area.flatMap { area in
                 guard let content = area.values[.contentSize]?.size, let shown = area.frame?.size else { return nil }
                 return (content, shown)
@@ -922,12 +842,12 @@ extension InterfaceTree {
                 ?? element.text(.menuItemCmdChar).flatMap(\.first).map(Key.character)
             let modifiers: [Modifier] = (mask.contains(.noCommand) ? [] : [.command]) + masks.filter { pair in mask.contains(pair.mask) }.map(\.modifier)
             let frames: [CGRect] = (set ?? [element]).compactMap { shown in
-                let ancestors: [Int] = Array(Swift.sequence(first: shown.id) { id in graph.parents[id] }.dropFirst().prefix(held.count))
+                let ancestors: [Int] = Array(Swift.sequence(first: shown.id) { id in parents[id] }.dropFirst().prefix(held.count))
                 let areas: [CGRect] = ancestors.compactMap { id in held[id].flatMap { scope in scope.role == .scrollArea ? scope.frame : nil } }
                 let visible: CGRect? = shown.frame.map { frame in areas.reduce(frame) { cut, area in cut.intersection(area) } }
                 return visible.flatMap { frame in frame.isEmpty ? nil : frame }
             }
-            let inputs: [String] = element.inputLabels.filter { text in text != label?.text }
+            let inputs: [String] = (element.values[.userInputLabels]?.list?.compactMap(\.text) ?? []).filter { text in !text.isEmpty && text != label?.text }
             let primary: Int? = element.values[.menuItemPrimaryUIElement]?.element.flatMap { item in item == element.id ? nil : refs[item] }
             let control = Control(
                 ref: intern(locator),
@@ -938,11 +858,10 @@ extension InterfaceTree {
                 group: role == .group ? true : nil,
                 label: label,
                 labels: inputs.isEmpty ? nil : inputs,
-                section: Swift.sequence(first: element.id) { child in graph.parents[child] }.prefix(held.count).prefix { scope in scope != parentOf[element.id] }.lazy.compactMap { scope in
+                section: Swift.sequence(first: element.id) { child in parents[child] }.prefix(held.count).prefix { scope in scope != parentOf[element.id] }.lazy.compactMap { scope in
                     sections[scope]
                 }.first,
                 value: value,
-                settable: element.settable,
                 enabled: element.flag(.enabled),
                 focused: element.flag(.focused) == true || snapshot.focused == element.id ? true : nil,
                 selected: selected,
@@ -983,25 +902,11 @@ extension InterfaceTree {
                 located: [(ref: control.ref, element: element.id)] + zip(optionRefs, listed.map(\.id)).map { ref, member in (ref: ref, element: member) } + [opened].compactMap(\.self),
             )
         }
-        return (built, refs, taken)
-    }
-
-    private static func assembleContainers(
-        scopes: [ContainerScope],
-        members: [Int: [Element]],
-        controls: [Int: [Control]],
-        held: [Int: Element],
-        owners: [Int: Int],
-        refs: [Int: Int],
-        titles: Set<Int>,
-        taken: Set<Int>,
-        regionHeads: Set<Int>,
-        snapshot: AccessibilitySnapshot,
-        intern: (Locator) -> Int,
-    ) -> [Container] {
         let truncated: Set<Int> = Set(snapshot.truncated)
         let windowRows: [CGWindowID: InstanceState.Window] = Dictionary(snapshot.windows.map { row in (row.number, row) }) { first, _ in first }
-        return scopes.map { element, kind, locator in
+        let heads: Set<Int> = Set(regions.map(\.head.id))
+        let controls: [Int: [Control]] = Dictionary(grouping: built, by: \.owner).mapValues { entries in entries.map(\.control) }
+        let assembled: [Container] = scopes.map { element, kind, locator in
             let inner: [Element] = members[element.id] ?? []
             let frame: CGRect? = element.frame.flatMap { frame in frame.isEmpty ? nil : frame }
             let closed: Bool = kind == .menu && frame == nil
@@ -1053,25 +958,23 @@ extension InterfaceTree {
                 text: shownText,
                 runs: snapshot.runs[element.id]?.map { (run: Control.Run) -> Control.Run in run.referring(to: refs, in: held) },
                 truncated: cut,
-                opaque: regionHeads.contains(element.id),
+                opaque: heads.contains(element.id),
                 controls: controls[element.id] ?? [],
             )
         }
-    }
-
-    private static let unitRegexCache: Mutex<[String: Regex<Substring>]> = Mutex([:])
-
-    private static func unitRegex(for locale: Locale) -> Regex<Substring> {
-        unitRegexCache.withLock { cache in
-            if let existing = cache[locale.identifier] { return existing }
-            let built = Regex {
-                ZeroOrMore(.whitespace)
-                FloatingPointFormatStyle<Double>(locale: locale)
-                ZeroOrMore(.whitespace)
-                CharacterClass(.digit, .whitespace, .anyOf(".,+-")).inverted
-            }
-            cache[locale.identifier] = built
-            return built
-        }
+        let shownElements: [Element] = regions.flatMap { region in region.hosted ? region.members : [region.head] + region.members }
+        let shown: Set<Int> = Set(shownElements.map(\.id))
+        let located: [(ref: Int, element: Int)] = scopes.map { scope in (ref: intern(scope.locator), element: scope.element.id) } + built.flatMap(\.located)
+        self.init(
+            sequence: sequence,
+            containers: assembled,
+            located: Dictionary(located.filter { entry in !shown.contains(entry.element) }.map { entry in (entry.ref, entry.element) }) { first, _ in first },
+            drawn: Dictionary(
+                located.compactMap { entry -> (Int, (window: CGWindowID, frame: CGRect))? in
+                    guard shown.contains(entry.element), let element = held[entry.element], let window = element.window, let frame = element.frame else { return nil }
+                    return (entry.ref, (window: window, frame: frame))
+                }
+            ) { first, _ in first },
+        )
     }
 }

@@ -89,7 +89,6 @@ package struct Locator: Codable, Hashable, Sendable {
     }
 
     private static let encoder: JSONEncoder = .jsonLines
-    private static let decoder = JSONDecoder()
 
     let steps: [Step]
 
@@ -114,5 +113,5 @@ package struct Locator: Codable, Hashable, Sendable {
 }
 
 extension Locator {
-    package init(from decoder: any Decoder) throws { steps = try Self.decoder.decode([Step].self, from: Data(decoder.singleValueContainer().decode(String.self).utf8)) }
+    package init(from decoder: any Decoder) throws { steps = try JSONDecoder().decode([Step].self, from: Data(decoder.singleValueContainer().decode(String.self).utf8)) }
 }

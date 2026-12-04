@@ -86,7 +86,6 @@ const control = {
     opensPopup: Schema.optionalKey(Schema.Boolean),
     alternate: Schema.optionalKey(Ref),
     placeholder: Schema.optionalKey(Schema.String),
-    settable: Schema.optionalKey(Schema.Boolean),
     level: Schema.optionalKey(Schema.Int),
     index: Schema.optionalKey(Schema.Natural),
     expanded: Schema.optionalKey(Schema.Boolean),
