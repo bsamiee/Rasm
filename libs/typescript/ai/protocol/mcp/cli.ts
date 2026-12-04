@@ -1,5 +1,5 @@
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
-import { createServer } from 'node:http';
+import { createServer, type Server as NodeHttpServer } from 'node:http';
 import { join, parse } from 'node:path';
 import process from 'node:process';
 import { layer as addressResolver } from '@effect/platform-node/NodeAddressResolver';
@@ -22,24 +22,19 @@ import { Server } from '#/server';
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 const Subscription = Schema.Struct({ method: Schema.Literal('subscriptions/listen') });
 const callProtocol = Option.getOrThrow(Array.findFirst(Server.protocols, (adapter): adapter is Extract<typeof adapter, { readonly runtime: McpProtocol.StatelessRuntimeDescriptor }> => adapter.runtime._tag === 'Stateless'));
-const option = <const Name extends string, A>(name: Name, build: (flag: Name, path: readonly string[]) => Flag.Flag<A>, description: string) => GlobalFlag.Setting(name)({ flag: build(name, name.split('-')).pipe(Flag.withDescription(description)) });
+const option = <const Name extends string, A>(name: Name, build: (flag: Name, path: readonly string[]) => Flag.Flag<A>, description: string) => GlobalFlag.Setting(name)({ flag: build(name, String.split(name, '-')).pipe(Flag.withDescription(description)) });
+const schemaOption = <const Name extends string, A, I>(name: Name, base: (flag: Name) => Flag.Flag<I>, schema: Schema.Codec<A, I>, fallback: A, description: string) =>
+    option(name, (flag, path) => base(flag).pipe(Flag.withSchema(schema), Flag.withFallbackConfig(Config.schema(schema, path)), Flag.withDefault(fallback)), description);
+const directoryOption = <const Name extends string>(name: Name, description: string) => option(name, (flag, path) => Flag.Directory(flag).pipe(Flag.withFallbackConfig(Config.schema(Schema.String, path)), Flag.optional), description);
+const trimHosts = (values: readonly string[]): readonly string[] => values.map(String.trim).filter(String.isNonEmpty);
 const Settings = {
-    output: option('output-dir', (flag, path) => Flag.Directory(flag).pipe(Flag.withFallbackConfig(Config.schema(Schema.String, path)), Flag.optional), 'Folder of logs and files per application, platform log and cache folders when absent'),
-    state: option('state-dir', (flag, path) => Flag.Directory(flag).pipe(Flag.withFallbackConfig(Config.schema(Schema.String, path)), Flag.optional), 'Folder of state kept across runs, platform data folder when absent'),
-    hosts: option(
-        'allowed-hosts',
-        (flag, path) =>
-            Flag.String(flag).pipe(
-                Flag.map((value): readonly string[] => (value === '' ? Array.empty<string>() : String.split(value, ','))),
-                Flag.withFallbackConfig(Config.Array(Schema.String, path)),
-                Flag.withDefault(Array.empty<string>()),
-            ),
-        'Comma-separated Host headers accepted beyond loopback and the bound address',
-    ),
-    retention: option('retention', (flag, path) => Flag.String(flag).pipe(Flag.withSchema(Schema.DurationFromString), Flag.withFallbackConfig(Config.schema(Schema.DurationFromString, path)), Flag.withDefault(Duration.hours(1))), 'How long an idle handle stays'),
-    limit: option('notices', (flag, path) => Flag.Int(flag).pipe(Flag.withSchema(PositiveInt), Flag.withFallbackConfig(Config.schema(PositiveInt, path)), Flag.withDefault(256)), 'Notices a handle keeps before the oldest drop'),
-    budget: option('notice-characters', (flag, path) => Flag.Int(flag).pipe(Flag.withSchema(PositiveInt), Flag.withFallbackConfig(Config.schema(PositiveInt, path)), Flag.withDefault(8000)), 'Characters of notices leading a result, the rest waiting for the next call'),
-    within: option('answer-within', (flag, path) => Flag.String(flag).pipe(Flag.withSchema(Schema.DurationFromString), Flag.withFallbackConfig(Config.schema(Schema.DurationFromString, path)), Flag.withDefault(Duration.seconds(50))), 'How long a call runs before it returns early, its result leading a later one'),
+    output: directoryOption('output-dir', 'Folder of logs and files per application, platform log and cache folders when absent'),
+    state: directoryOption('state-dir', 'Folder of state kept across runs, platform data folder when absent'),
+    hosts: option('allowed-hosts', (flag, path) => Flag.String(flag).pipe(Flag.map(String.split(',')), Flag.withFallbackConfig(Config.Array(Schema.String, path)), Flag.withDefault(Array.empty<string>()), Flag.map(trimHosts)), 'Comma-separated Host headers accepted beyond loopback and the bound address'),
+    retention: schemaOption('retention', Flag.String, Schema.DurationFromString, Duration.hours(1), 'How long an idle handle stays'),
+    limit: schemaOption('notices', Flag.Int, PositiveInt, 256, 'Notices a handle keeps before the oldest drop'),
+    budget: schemaOption('notice-characters', Flag.Int, PositiveInt, 8000, 'Characters of notices leading a result, the rest waiting for the next call'),
+    within: schemaOption('answer-within', Flag.String, Schema.DurationFromString, Duration.seconds(50), 'How long a call runs before it returns early, its result leading a later one'),
 };
 const CallArguments = {
     tool: Argument.String('tool').pipe(Argument.withDescription('Name listed under TOOLS')),
@@ -50,10 +45,20 @@ const CallArguments = {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: string) => string; readonly logs: string; readonly state: string }>()('@rasm/mcp/cli') {
-    static readonly serve = <E, R, E2, R2, const Declared extends Parameters<typeof Command.withGlobalFlags>[1]>(options: {
+    static readonly serve = <E, R, E2, R2, const Flags extends Parameters<typeof Command.withGlobalFlags>[1]>({
+        manifest: { identifier, ...manifest },
+        instructions,
+        settings,
+        address: defaultAddress,
+        descriptors,
+        gracefulShutdownTimeout,
+        provider,
+        app,
+        ending,
+    }: {
         readonly manifest: Pick<Parameters<typeof McpServer.layerHttp>[0], 'version' | 'description' | 'websiteUrl' | 'icons' | 'extensions' | 'cacheHints'> & { readonly identifier: string };
         readonly instructions: readonly string[];
-        readonly settings: Declared;
+        readonly settings: Flags;
         readonly address: Option.Option<Host.HostPort>;
         readonly descriptors: Option.Option<readonly number[]>;
         readonly gracefulShutdownTimeout: Option.Option<Duration.Duration>;
@@ -61,169 +66,156 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
         readonly app: Layer.Layer<never, E, R>;
         readonly ending: Effect.Effect<never, E2, R2>;
     }) => {
-        const {
-            manifest: { identifier, ...manifest },
-            instructions,
-            settings,
-            address: declared,
-            descriptors,
-            gracefulShutdownTimeout,
-            provider,
-            app,
-            ending,
-        } = options;
-        const name = identifier.slice(identifier.lastIndexOf('.') + 1);
+        const name = Array.lastNonEmpty(String.split(identifier, '.'));
         const listenFlag = Flag.String('listen').pipe(
             Flag.withSchema(Schema.HostPortFromString),
             Flag.withFallbackConfig(Config.schema(Schema.HostPortFromString, 'listen')),
             Flag.optional,
-            Flag.map(Option.orElse(() => declared)),
+            Flag.map(Option.orElse(Function.constant(defaultAddress))),
             Flag.withDescription('host:port or [IPv6]:port, every address a host name resolves to, service manager address when absent'),
         );
-        const folders = Effect.map(Effect.all([Settings.output, Settings.state]), ([output, state]) => {
-            const paths = envPaths(identifier, { suffix: '' });
-            return {
-                cache: (owner: string, kind: string) => Option.match(output, { onNone: () => join(paths.cache, kind), onSome: (root) => join(root, owner, kind) }),
-                logs: Option.match(output, { onNone: () => paths.log, onSome: (root) => join(root, name, 'logs') }),
-                state: Option.getOrElse(state, () => paths.data),
-            };
-        });
+        const folders = Effect.map(Effect.all([Settings.output, Settings.state]), resolveFolders(identifier, name));
         const telemetry = Effect.map(Effect.all([folders, GlobalFlag.LogLevel]), ([{ logs }, level]) => NodeTelemetry.layerFromConfig({ resource: { serviceName: identifier, serviceVersion: manifest.version }, target: 'file', file: join(logs, `${parse(process.execPath).name}.log`), ...Record.getSomes({ level }) }));
-        const connect = (bound: Host.HostPort) => McpClient.make({ name, version: manifest.version }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ url: `http://${Host.formatHostPort(bound)}/`, protocol: callProtocol })));
-        const call = Command.make(
-            'call',
-            { ...CallArguments, address: listenFlag },
-            Effect.fnUntraced(
-                function* ({ tool: wanted, given, handle, address }) {
-                    const bound = yield* Effect.fromOption(address, () => new Cause.NoSuchElementError('no server address, set --listen'));
-                    const [client, { cache }, files] = yield* Effect.all([connect(bound), folders, FileSystem.FileSystem]);
-                    const tool = yield* Unmatched.single(yield* client.listTools(), 'tool', Option.some(wanted), (each) => [each.name]);
-                    const result = yield* client.callTool({ tool, arguments: { ...given, ...Record.getSomes({ handle }) } });
-                    const results = cache(name, 'results');
-                    const save = (data: Uint8Array, mimeType: string | undefined) =>
-                        files.makeDirectory(results, { recursive: true }).pipe(
-                            Effect.andThen(
-                                files.makeTempFile({
-                                    directory: results,
-                                    prefix: `${tool.name}-`,
-                                    suffix: Option.fromUndefinedOr(mimeType).pipe(
-                                        Option.flatMap(Mime.getExtension),
-                                        Option.map((extension) => `.${extension}`),
-                                        Option.getOrUndefined,
-                                    ),
-                                }),
-                            ),
-                            Effect.tap((path) => files.writeFile(path, data)),
-                        );
-                    const lines = yield* Effect.forEach(
-                        result.content,
-                        Match.type<McpSchema.ContentBlock>().pipe(
-                            Match.discriminatorsExhaustive('type')({
-                                text: ({ text }) => Effect.succeed(text),
-                                image: ({ data, mimeType }) => save(data, mimeType),
-                                audio: ({ data, mimeType }) => save(data, mimeType),
-                                resource: ({ resource }) => (Schema.is(McpSchema.TextResourceContents)(resource) ? Effect.succeed(resource.text) : save(resource.blob, resource.mimeType)),
-                                resource_link: ({ uri }) => Effect.succeed(uri),
-                            }),
-                        ),
-                    );
-                    const text = lines.join('\n');
-                    return yield* result.isError === true ? CliError.UserError.make({ cause: result, userMessage: text }) : Console.log(text);
-                },
-                Effect.scoped,
-                Effect.provide(layerNodeHttpOptions({ keepAlive: true })),
-            ),
-        ).pipe(Command.withDescription('Calls a tool of the running server, printing binary result blocks as paths of files holding them'));
-        const described = Effect.fnUntraced(function* (doc: HelpDoc.HelpDoc) {
-            const [, address] = yield* listenFlag.parse({ flags: {}, arguments: [] });
-            const offered = yield* address.pipe(
-                Effect.fromOption,
-                Effect.flatMap(connect),
-                Effect.flatMap((client) => client.listTools()),
-                Effect.scoped,
-                Effect.provide(layerNodeHttpOptions({ keepAlive: true })),
-                Effect.option,
-            );
-            return Option.match(offered, {
-                onNone: () => ({ ...doc, description: [doc.description, Option.match(address, { onNone: () => 'No server address, set --listen', onSome: (bound) => `No server at ${Host.formatHostPort(bound)}, start one with ${name}` })].join('\n  ') }),
-                onSome: (tools) => {
-                    const commands = Array.map(tools, (tool) => ({ name: tool.name, alias: undefined, shortDescription: undefined, description: Array.headNonEmpty(String.split(tool.description ?? '', '\n')) }));
-                    return Array.isReadonlyArrayNonEmpty(commands) ? { ...doc, subcommands: [{ group: 'TOOLS', commands }] } : doc;
-                },
-            });
-        });
+        const call = Command.make('call', { ...CallArguments, address: listenFlag }, runToolCall(name, manifest.version, folders)).pipe(Command.withDescription('Calls a tool of the running server, printing binary result blocks as paths of files holding them'));
+        const help = describeCallHelp(name, manifest.version, listenFlag);
         const root = (scheme: Effect.Success<ReturnType<typeof Server.scheme>>) =>
             Command.make(
                 scheme,
                 { address: listenFlag },
                 Effect.fnUntraced(
                     function* ({ address }) {
-                        const [{ output, state, hosts, ...transport }, located, resolver, draining] = yield* Effect.all([Effect.all(Settings), folders, AddressResolver.AddressResolver, Deferred.make<void>()]);
-                        const exported = Record.getSomes(Record.mapKeys({ [Settings.output.id]: output, [Settings.state.id]: state }, (id) => String.constantCase(`${name}-${id}`)));
-                        yield* Effect.sync(() => Object.assign(process.env, exported));
-                        const named = { ...manifest, name: scheme };
-                        const appLayer = Layer.provide(app, Layer.succeed(Cli)(located));
-                        const handler = yield* Option.match(address, {
-                            onNone: () => HttpRouter.toHttpEffect(Server.layerStdio(named, { ...transport, instructions, state: located.state }, appLayer)),
-                            onSome: (bound) => HttpRouter.toHttpEffect(Server.layerHttp(named, { ...transport, instructions, state: located.state, draining, hosts, address: bound }, appLayer)),
+                        const [{ output, state, hosts, ...transport }, paths] = yield* Effect.all([Effect.all(Settings), folders]);
+                        const directoryEnv = Record.getSomes(Record.mapKeys({ [Settings.output.id]: output, [Settings.state.id]: state }, (id) => String.constantCase(`${name}-${id}`)));
+                        yield* Effect.sync(() => Object.assign(process.env, directoryEnv));
+                        const serverManifest = { ...manifest, name: scheme };
+                        const appLayer = Layer.provide(app, Layer.succeed(Cli)(paths));
+                        yield* Option.match(address, {
+                            onNone: () => Layer.build(Server.layerStdio(serverManifest, { ...transport, instructions, state: paths.state }, appLayer)),
+                            onSome: (hostPort) => serveHttp(serverManifest, { ...transport, instructions, state: paths.state, hosts, address: hostPort }, appLayer, descriptors, gracefulShutdownTimeout),
                         });
-                        const addresses = Option.isNone(descriptors) && Option.isSome(address) ? yield* resolver.resolve(address.value) : [];
-                        const listening = Option.match(descriptors, {
-                            onSome: Array.map((fd) => ({ fd })),
-                            onNone: () => Array.map(addresses, (resolved) => ({ host: NetAddress.formatHost(resolved), port: resolved.port })),
-                        });
-                        const servers = Array.map(listening, (listen) => ({ listen, server: createServer() }));
-                        const closeIdle = () => servers.filter(({ server }) => !server.listening).forEach(({ server }) => server.closeIdleConnections());
-                        yield* Effect.acquireRelease(
-                            Effect.sync(() => subscribe('http.server.response.finish', closeIdle)),
-                            Function.constant(Effect.sync(() => unsubscribe('http.server.response.finish', closeIdle))),
-                        );
-                        const served = Effect.gen(function* () {
-                            const response = yield* handler;
-                            const { body } = response;
-                            if (body._tag === 'Stream' && (yield* HttpServerRequest.schemaBodyJson(Subscription).pipe(Effect.isSuccess))) {
-                                return HttpServerResponse.setBody(response, HttpBody.stream(Stream.interruptWhen(body.stream, Deferred.await(draining)), body.contentType, body.contentLength));
-                            }
-                            return response;
-                        });
-                        yield* Effect.forEach(
-                            servers,
-                            Effect.fnUntraced(function* ({ listen, server }) {
-                                const http = yield* makeServer(Function.constant(server), { ...listen, ...Record.getSomes({ gracefulShutdownTimeout }) });
-                                yield* http.serve(served);
-                                yield* Effect.provideService(HttpServer.logAddress, HttpServer.HttpServer, http);
-                            }),
-                            { discard: true },
-                        );
-                        yield* Effect.addFinalizer(() => Effect.asVoid(Deferred.succeed(draining, undefined)));
                         return yield* ending;
                     },
                     Effect.scoped,
-                    Effect.provide([Layer.unwrap(telemetry), layerAead, layerSecureRandom, layerHttpServices, Layer.provide(addressResolver, dns)]),
+                    Effect.provide([Layer.unwrap(telemetry), layerAead, layerSecureRandom]),
                 ),
             );
         return Effect.gen(function* () {
             const [scheme, environment] = yield* Effect.all([Server.scheme(name), Effect.context<Command.Environment>()]);
-            const presenter: CliOutput.Presenter = {
-                present: (event) =>
-                    event._tag !== 'Version' && Option.contains(Array.last(event.commandPath), call.name)
-                        ? described(event.helpDoc).pipe(
-                              Effect.orElseSucceed(() => event.helpDoc),
-                              Effect.provideContext(environment),
-                              Effect.flatMap((helpDoc) => CliOutput.defaultPresenter.present({ ...event, helpDoc })),
-                          )
-                        : CliOutput.defaultPresenter.present(event),
-            };
             return yield* root(scheme).pipe(
                 Command.withSubcommands([call]),
                 Command.withGlobalFlags([...Object.values(Settings), ...settings]),
                 Command.run({ version: manifest.version }),
                 Effect.provideService(CliOutput.Formatter, CliOutput.defaultFormatter({ globalFlags: 'summary' })),
-                Effect.provideService(CliOutput.Presenter, presenter),
+                Effect.provideService(CliOutput.Presenter, callPresenter(call.name, help, environment)),
             );
         }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv().pipe(ConfigProvider.nested(name), ConfigProvider.constantCase, ConfigProvider.orElse(provider), ConfigProvider.orElse(ConfigProvider.fromEnv()))));
     };
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const resolveFolders =
+    (identifier: string, name: string) =>
+    ([output, state]: readonly [Option.Option<string>, Option.Option<string>]) => {
+        const paths = envPaths(identifier, { suffix: '' });
+        return {
+            cache: (owner: string, kind: string) => Option.match(output, { onNone: () => join(paths.cache, kind), onSome: (root) => join(root, owner, kind) }),
+            logs: Option.match(output, { onNone: () => paths.log, onSome: (root) => join(root, name, 'logs') }),
+            state: Option.getOrElse(state, () => paths.data),
+        };
+    };
+const formatExtension = (mimeType: string | undefined) =>
+    Option.fromUndefinedOr(mimeType).pipe(
+        Option.flatMap(Mime.getExtension),
+        Option.map((extension) => `.${extension}`),
+        Option.getOrUndefined,
+    );
+const connectClient = (name: string, version: string) => (hostPort: Host.HostPort) => McpClient.make({ name, version }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ url: `http://${Host.formatHostPort(hostPort)}/`, protocol: callProtocol })));
+const listClientTools = (client: McpClient.McpClient) => client.listTools();
+const formatToolCommand = (tool: McpSchema.Tool) => ({ name: tool.name, alias: undefined, shortDescription: undefined, description: Array.headNonEmpty(String.split(tool.description ?? '', '\n')) });
+const saveResultBlock = (files: FileSystem.FileSystem, results: string, toolName: string) => (data: Uint8Array, mimeType: string | undefined) =>
+    files.makeDirectory(results, { recursive: true }).pipe(
+        Effect.andThen(files.makeTempFile({ directory: results, prefix: `${toolName}-`, suffix: formatExtension(mimeType) })),
+        Effect.tap((path) => files.writeFile(path, data)),
+    );
+const formatContentBlock = <E, R>(save: (data: Uint8Array, mimeType: string | undefined) => Effect.Effect<string, E, R>) =>
+    Match.type<McpSchema.ContentBlock>().pipe(
+        Match.discriminatorsExhaustive('type')({
+            text: ({ text }) => Effect.succeed(text),
+            image: ({ data, mimeType }) => save(data, mimeType),
+            audio: ({ data, mimeType }) => save(data, mimeType),
+            resource: ({ resource }) => (Schema.is(McpSchema.TextResourceContents)(resource) ? Effect.succeed(resource.text) : save(resource.blob, resource.mimeType)),
+            resource_link: ({ uri }) => Effect.succeed(uri),
+        }),
+    );
+const runToolCall = <R>(name: string, version: string, folders: Effect.Effect<Cli['Service'], never, R>) =>
+    Effect.fnUntraced(
+        function* ({ tool: target, given, handle, address }: { readonly tool: string; readonly given: Record.ReadonlyRecord<string, Schema.Json>; readonly handle: Option.Option<string>; readonly address: Option.Option<Host.HostPort> }) {
+            const hostPort = yield* Effect.fromOption(address, () => new Cause.NoSuchElementError('no server address, set --listen'));
+            const [client, { cache }, files] = yield* Effect.all([connectClient(name, version)(hostPort), folders, FileSystem.FileSystem]);
+            const tool = yield* Unmatched.single(yield* client.listTools(), 'tool', Option.some(target), (each) => [each.name]);
+            const result = yield* client.callTool({ tool, arguments: { ...given, ...Record.getSomes({ handle }) } });
+            const text = (yield* Effect.forEach(result.content, formatContentBlock(saveResultBlock(files, cache(name, 'results'), tool.name)))).join('\n');
+            return yield* result.isError === true ? CliError.UserError.make({ cause: result, userMessage: text }) : Console.log(text);
+        },
+        Effect.scoped,
+        Effect.provide(layerNodeHttpOptions({ keepAlive: true })),
+    );
+const describeCallHelp = (name: string, version: string, listenFlag: Flag.Flag<Option.Option<Host.HostPort>>) =>
+    Effect.fnUntraced(function* (doc: HelpDoc.HelpDoc) {
+        const [, address] = yield* listenFlag.parse({ flags: {}, arguments: [] });
+        const availableTools = yield* address.pipe(Effect.fromOption, Effect.flatMap(connectClient(name, version)), Effect.flatMap(listClientTools), Effect.scoped, Effect.provide(layerNodeHttpOptions({ keepAlive: true })), Effect.option);
+        const missing = Option.match(address, { onNone: () => 'No server address, set --listen', onSome: (hostPort) => `No server at ${Host.formatHostPort(hostPort)}, start one with ${name}` });
+        return Option.match(availableTools, {
+            onNone: () => ({ ...doc, description: [doc.description, missing].join('\n  ') }),
+            onSome: (tools) => {
+                const commands = Array.map(tools, formatToolCommand);
+                return Array.isReadonlyArrayNonEmpty(commands) ? { ...doc, subcommands: [{ group: 'TOOLS', commands }] } : doc;
+            },
+        });
+    });
+const callPresenter = <E>(callName: string, help: (doc: HelpDoc.HelpDoc) => Effect.Effect<HelpDoc.HelpDoc, E, Command.Environment>, environment: Context.Context<Command.Environment>): CliOutput.Presenter => ({
+    present: (event) =>
+        event._tag !== 'Version' && Option.contains(Array.last(event.commandPath), callName)
+            ? help(event.helpDoc).pipe(
+                  Effect.orElseSucceed(() => event.helpDoc),
+                  Effect.provideContext(environment),
+                  Effect.flatMap((helpDoc) => CliOutput.defaultPresenter.present({ ...event, helpDoc })),
+              )
+            : CliOutput.defaultPresenter.present(event),
+});
+const fdListenOption = (fd: number) => ({ fd });
+const inetListenOption = (address: NetAddress.InetAddress & { readonly port: number }) => ({ host: NetAddress.formatHost(address), port: address.port });
+const closeStoppedIdle = (servers: readonly { readonly server: NodeHttpServer }[]) => () => servers.filter(({ server }) => !server.listening).forEach(({ server }) => server.closeIdleConnections());
+const serveHttp = Effect.fnUntraced(function* <E, R>(manifest: Parameters<typeof Server.layerHttp>[0], settings: Omit<Parameters<typeof Server.layerHttp>[1], 'draining'>, appLayer: Layer.Layer<never, E, R>, descriptors: Option.Option<readonly number[]>, gracefulShutdownTimeout: Option.Option<Duration.Duration>) {
+    const [httpServices, draining] = yield* Effect.all([Layer.build(layerHttpServices), Deferred.make<void>()]);
+    const handler = yield* HttpRouter.toHttpEffect(Server.layerHttp(manifest, { ...settings, draining }, appLayer)).pipe(Effect.provideContext(httpServices));
+    const listening = yield* Option.match(Option.filter(descriptors, Array.isReadonlyArrayNonEmpty), {
+        onSome: (fds) => Effect.succeed(Array.map(fds, fdListenOption)),
+        onNone: () => AddressResolver.AddressResolver.use((resolver) => Effect.map(resolver.resolve(settings.address), Array.map(inetListenOption))).pipe(Effect.provide(Layer.provide(addressResolver, dns))),
+    });
+    const servers = Array.map(listening, (listen) => ({ listen, server: createServer() }));
+    const closeIdle = closeStoppedIdle(servers);
+    yield* Effect.acquireRelease(
+        Effect.sync(() => subscribe('http.server.response.finish', closeIdle)),
+        Function.constant(Effect.sync(() => unsubscribe('http.server.response.finish', closeIdle))),
+    );
+    const handleRequest = Effect.gen(function* () {
+        const response = yield* handler;
+        const { body } = response;
+        if (body._tag === 'Stream' && (yield* HttpServerRequest.schemaBodyJson(Subscription).pipe(Effect.isSuccess))) {
+            return HttpServerResponse.setBody(response, HttpBody.stream(Stream.interruptWhen(body.stream, Deferred.await(draining)), body.contentType, body.contentLength));
+        }
+        return response;
+    });
+    const startServer = Effect.fnUntraced(function* ({ listen, server }: (typeof servers)[number]) {
+        const http = yield* makeServer(Function.constant(server), { ...listen, ...Record.getSomes({ gracefulShutdownTimeout }) }).pipe(Effect.provideContext(httpServices));
+        yield* http.serve(handleRequest);
+        yield* Effect.provideService(HttpServer.logAddress, HttpServer.HttpServer, http);
+    });
+    yield* Effect.forEach(servers, startServer, { discard: true });
+    yield* Effect.addFinalizer(() => Effect.asVoid(Deferred.succeed(draining, undefined)));
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
