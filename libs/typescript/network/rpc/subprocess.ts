@@ -55,8 +55,7 @@ const socket = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Handle, E
             }),
             Effect.forkScoped,
         );
-        const stopped = Effect.raceFirst(exited.pipe(Deferred.await, Effect.ignore), closed.pipe(Deferred.await, Effect.ignore));
-        const read = yield* Stream.toPull(Stream.interruptWhen(stdout, stopped));
+        const read = yield* Stream.toPull(Stream.interruptWhen(stdout, closed.pipe(Deferred.await, Effect.ignore)));
         yield* Effect.addFinalizer(() => Effect.all([open.close, Ref.set(active, Option.none()), close(closeError(1006))], { discard: true }));
         yield* Ref.set(active, Option.some({ outgoing, close, writeFailure }));
         yield* open.open;
@@ -65,7 +64,7 @@ const socket = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Handle, E
             if (Exit.isSuccess(exit)) {
                 return exit.value;
             }
-            const [ended, status] = yield* Effect.all([Deferred.poll(closed), Deferred.poll(exited)]);
+            const ended = yield* Deferred.poll(closed);
             if (Option.isSome(ended)) {
                 return yield* ended.value;
             }
@@ -74,7 +73,7 @@ const socket = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Handle, E
                 return yield* Effect.failCause(failed.failure);
             }
             if (Cause.isDone(failed.success)) {
-                return yield* Option.isSome(status) ? status.value : closeError(1000);
+                return yield* Effect.raceFirst(Deferred.await(exited), Deferred.await(closed));
             }
             return yield* Socket.SocketError.make({ reason: Socket.SocketReadError.make({ cause: failed.success }) });
         });
@@ -98,7 +97,8 @@ const socket = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Handle, E
     return Socket.make({ reader, writer });
 });
 const makeProtocol = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Handle, E, R | Scope.Scope>, options?: Parameters<typeof RpcClient.makeProtocolSocket>[0]) {
-    const channel = yield* socket(spawn);
+    const [channel, terminal] = yield* Effect.all([socket(spawn), Deferred.make<never, Socket.SocketError>()]);
+    yield* Effect.addFinalizer(() => Deferred.fail(terminal, closeError(1006)).pipe(Effect.asVoid));
     const reader = Effect.gen(function* () {
         const [{ pull, upgrade }, answered] = yield* Effect.all([channel.reader, Ref.make(false)]);
         return {
@@ -113,11 +113,29 @@ const makeProtocol = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Han
             ),
         };
     });
-    const retryPolicy = Schedule.min([Schedule.exponential('100 millis', 1.5), Schedule.spaced('5 seconds')]).pipe(
-        Schedule.setInputType<Socket.SocketError>(),
-        Schedule.while(({ input }) => !Schema.is(Socket.SocketOpenError)(input.reason)),
+    const writer = Effect.map(channel.writer, ({ write, writeAll }) => ({
+        write: (chunk: Uint8Array | string | Socket.CloseEvent) => Effect.raceFirst(Deferred.await(terminal), write(chunk)),
+        writeAll: (chunks: Array.NonEmptyReadonlyArray<Uint8Array | string>) => Effect.raceFirst(Deferred.await(terminal), writeAll(chunks)),
+    }));
+    const basePolicy =
+        options?.retryPolicy ??
+        Schedule.min([Schedule.exponential('100 millis', 1.5), Schedule.spaced('5 seconds')]).pipe(
+            Schedule.setInputType<Socket.SocketError>(),
+            Schedule.while(({ input }) => !Schema.is(Socket.SocketOpenError)(input.reason)),
+        );
+    const retryPolicy = Schedule.fromStep(
+        Effect.gen(function* () {
+            const step = yield* Schedule.toStep(basePolicy);
+            return Effect.fnUntraced(function* (now: number, input: Socket.SocketError) {
+                const exit = yield* Effect.exit(step(now, input));
+                if (Exit.isFailure(exit) && Option.exists(Cause.findErrorOption(exit.cause), Cause.isDone)) {
+                    yield* Deferred.fail(terminal, input);
+                }
+                return yield* exit;
+            });
+        }),
     );
-    return yield* RpcClient.makeProtocolSocket({ pingInterval: Duration.infinity, retryPolicy, ...options }).pipe(Effect.provideService(Socket.Socket, Socket.make({ reader, writer: channel.writer })));
+    return yield* RpcClient.makeProtocolSocket({ pingInterval: Duration.infinity, ...options, retryPolicy }).pipe(Effect.provideService(Socket.Socket, Socket.make({ reader, writer })));
 });
 const Subprocess = {
     socket,
