@@ -53,7 +53,7 @@ const { createNodes } = infer(import.meta.url, `**/.storybook/main{${supportedEx
                     options: { ...needs.options, command: [storybook.name, 'build', ...(workspace.options.outputPath === undefined ? [] : ['--output-dir', posix.relative(root, workspace.options.outputPath)])] },
                     cache: true,
                     outputs: [posix.join('{workspaceRoot}', written), ...['output-dir', 'o'].map((option) => `{projectRoot}/{options.${option}}`)],
-                    metadata: { description: `Builds the static Storybook of the project stories with ${storybook.name} build`, help: { command: `${workspace.exec} ${storybook.name} build --help`, example: { args: ['--test'] } } },
+                    metadata: { help: { command: `${workspace.exec} ${storybook.name} build --help`, example: { args: ['--test'] } } },
                 },
                 'preview--storybook': {
                     executor: `${web.name}:file-server`,
@@ -62,14 +62,14 @@ const { createNodes } = infer(import.meta.url, `**/.storybook/main{${supportedEx
                     readyWhen: { signal: true as const },
                     inputs,
                     options: { staticFilePath: written, watch: false, cors: false },
-                    metadata: { description: `Serves the static Storybook build--storybook writes with ${web.name}:file-server`, help: { command: `${workspace.exec} nx run --help`, example: { options: { port: 4400 } } } },
+                    metadata: { help: { command: `${workspace.exec} nx run --help`, example: { options: { port: 4400 } } } },
                 },
                 'serve--storybook': {
                     command: `${storybook.name} dev`,
                     ...needs,
                     continuous: true,
                     readyWhen: { logMatches: 'Storybook ready!' },
-                    metadata: { description: `Serves the project stories with ${storybook.name} dev`, help: { command: `${workspace.exec} ${storybook.name} dev --help`, example: { args: ['--port=<port>'] } } },
+                    metadata: { help: { command: `${workspace.exec} ${storybook.name} dev --help`, example: { args: ['--port=<port>'] } } },
                 },
             };
             return { projects: { [root]: { metadata: { technologies: [storybook.name] }, targets } } };
