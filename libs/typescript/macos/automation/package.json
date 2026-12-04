@@ -53,8 +53,8 @@
     },
     "dependencies": {
         "@effect/sql-sqlite-node": "catalog:",
+        "@rasm/darwin": "workspace:*",
         "@rasm/database": "workspace:*",
-        "@rasm/launchd": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/rpc": "workspace:*",
         "@rasm/search": "workspace:*"

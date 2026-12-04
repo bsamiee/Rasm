@@ -1469,12 +1469,12 @@ importers:
       '@effect/sql-sqlite-node':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d))
+      '@rasm/darwin':
+        specifier: workspace:*
+        version: link:../darwin
       '@rasm/database':
         specifier: workspace:*
         version: link:../../data/database
-      '@rasm/launchd':
-        specifier: workspace:*
-        version: link:../launchd
       '@rasm/process':
         specifier: workspace:*
         version: link:../../system/process
@@ -1497,19 +1497,6 @@ importers:
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../observability/telemetry
-    devDependencies:
-      '@types/node':
-        specifier: 'catalog:'
-        version: 26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735)
-      effect:
-        specifier: 'catalog:'
-        version: 4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d)
-
-  libs/typescript/macos/launchd:
-    dependencies:
-      '@rasm/darwin':
-        specifier: workspace:*
-        version: link:../darwin
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -2010,9 +1997,6 @@ importers:
       '@rasm/indesign':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/adobe/applications/indesign
-      '@rasm/launchd':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/macos/launchd
       '@rasm/macos-automation':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/macos/automation
@@ -2390,6 +2374,9 @@ importers:
       jsonc-parser:
         specifier: 'catalog:'
         version: 4.0.0-next.2
+      sharp:
+        specifier: 'catalog:'
+        version: 0.35.5(@types/node@26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735))
       yaml:
         specifier: 'catalog:'
         version: 3.0.0-2
@@ -2677,9 +2664,6 @@ importers:
       '@rasm/darwin':
         specifier: workspace:*
         version: link:../../../../libs/typescript/macos/darwin
-      '@rasm/launchd':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/macos/launchd
       '@rasm/macos-automation':
         specifier: workspace:*
         version: link:../../../../libs/typescript/macos/automation

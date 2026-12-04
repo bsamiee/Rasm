@@ -6,6 +6,13 @@ import { ApplicationFailure } from '#/failure';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const RecognizedText = Schema.Struct({
+    text: Schema.String,
+    frame: Element.Frame,
+    shortcut: Schema.optionalKey(Schema.String),
+    isTitle: Schema.Boolean,
+    enabled: Schema.Boolean,
+});
 const Frame = Schema.Struct({
     png: Schema.Uint8Array,
     width: Schema.Int,
@@ -15,6 +22,7 @@ const Frame = Schema.Struct({
     backingStore: Schema.Boolean,
     document: Schema.optionalKey(Schema.String),
     activation: Schema.optionalKey(Instance.ActivationState),
+    text: RecognizedText.pipe(Schema.Array, Schema.optionalKey),
     at: Schema.optionalKey(Schema.DateTimeUtcFromString),
     changed: Schema.optionalKey(Element.Frame),
     markers: Schema.Union([Schema.TaggedStruct('step', { index: Schema.Int, at: Schema.DateTimeUtcFromString }), Schema.TaggedStruct('event', Event.InstanceEvent.fields)]).pipe(Schema.Array, Schema.optionalKey),
@@ -24,13 +32,19 @@ class Capture extends Schema.Opaque<Capture>()(
         source: Schema.TaggedUnion({ windows: { numbers: Schema.NonEmptyArray(Element.WindowNumber) }, element: { ref: Element.Ref }, region: { frame: Element.Frame } }),
         longestSide: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
         mode: Schema.TaggedUnion({
-            still: { annotations: Schema.Array(Schema.Struct({ frame: Element.Frame, label: Schema.String })).pipe(Schema.withConstructorDefault(Effect.succeed([]))) },
+            still: {
+                annotations: Schema.Array(Schema.Struct({ frame: Element.Frame, label: Schema.String })).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
+                text: Schema.optionalKey(Schema.Boolean),
+            },
             recording: { keyFrameLimit: Schema.Int.check(Schema.isGreaterThan(0)), duration: Schema.DurationFromMillis, movie: Schema.optionalKey(Schema.URL) },
         }),
     }),
 ) {
     static readonly Frame = Frame;
-    static readonly Frames = Schema.Array(ApplicationFailure.read(Frame));
+    static readonly Result = Schema.Struct({
+        frames: Schema.Array(ApplicationFailure.read(Frame)),
+        restored: Schema.optionalKey(ApplicationFailure.Stated),
+    });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

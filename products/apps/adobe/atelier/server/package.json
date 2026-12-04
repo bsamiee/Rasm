@@ -21,7 +21,6 @@
         "@rasm/extendscript": "workspace:*",
         "@rasm/illustrator": "workspace:*",
         "@rasm/indesign": "workspace:*",
-        "@rasm/launchd": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@rasm/mcp": "workspace:*",
         "@rasm/mediaencoder": "workspace:*",

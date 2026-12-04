@@ -84,12 +84,13 @@ const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Sho
         in: Schema.optionalKey(At.annotate({ description: 'Window of the rectangle, among several viewed' })),
         id: Schema.optionalKey(Schema.String.annotate({ description: objects ? 'Document URL a result prints, or object specifier' : 'Document URL a result prints' })),
         annotations: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Draws the frame and reference of each control' })),
+        text: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Reads on-screen text with clickable coordinates; automatic on opaque windows' })),
         seconds: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 60, exclusiveMinimum: true })).annotate({ description: 'Recording length, returned as key frames' })),
         frames: Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Most key frames, 1 the last state', default: FRAMES }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(FRAMES))),
         into: Schema.optionalKey(ApplicationCatalog.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'absolute file path or file URL' })).pipe(Schema.annotateEncoded({ description: 'Path the recording is also written to, .mov or .mp4' }))),
     }).check(
-        Schema.makeFilter(({ of, id, annotations = false, seconds: span, into }: { readonly of?: unknown; readonly id?: string; readonly annotations?: boolean; readonly seconds?: number; readonly into?: URL }) => [
-            ...(span !== undefined && (annotations || of === 'object') ? [{ path: ['seconds'], issue: `not taken with ${Report.format.list(['annotations', ...(objects ? ['of:"object"'] : [])], 'disjunction')}` }] : []),
+        Schema.makeFilter(({ of, id, annotations = false, text = false, seconds: span, into }: { readonly of?: unknown; readonly id?: string; readonly annotations?: boolean; readonly text?: boolean; readonly seconds?: number; readonly into?: URL }) => [
+            ...(span !== undefined && (annotations || text || of === 'object') ? [{ path: ['seconds'], issue: `not taken with ${Report.format.list(['annotations', 'text', ...(objects ? ['of:"object"'] : [])], 'disjunction')}` }] : []),
             ...(into !== undefined && span === undefined ? [{ path: ['into'], issue: 'takes seconds' }] : []),
             ...(id === undefined && (of === 'document' || of === 'object')
                 ? [
@@ -176,7 +177,7 @@ const diagnostics = Tool.make('diagnostics', {
     failure: Schema.ErrorInstance(),
     dependencies: [Handle],
 }).annotate(Tool.Readonly, true);
-const Tools = { applications, view, rendering: view.setParameters(parameters(Shown)), inspect, act, execute_script: executeScript, diagnostics, frames: FRAMES, rows: ROWS } as const;
+const Tools = { applications, view, rendering: view.setParameters(parameters(Shown)), inspect, act, execute_script: executeScript, diagnostics, Clipboard, frames: FRAMES, rows: ROWS } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -315,9 +315,6 @@
             "path": "./libs/typescript/ai/harness/claude-code"
         },
         {
-            "path": "./libs/typescript/macos/launchd"
-        },
-        {
             "path": "./libs/typescript/ai/tools/applications"
         },
         {

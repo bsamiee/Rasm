@@ -77,7 +77,7 @@ const route = ({ instance, changed, before, after, targets }: NoticeInput, state
     const application = Option.getOrElse(named(instance), () => instance);
     const stalled = Option.flatMap(HashMap.get(before, instance), Struct.get('unresponsive'));
     const held = Option.filter(Context.get(state, InterfaceIndex.Last), (read) => read.instance === instance);
-    const stated = (container: number, sequence: number) => Option.exists(held, ({ reads }) => Option.exists(HashMap.get(reads, container), (read) => sequence <= read.sequence));
+    const stated = (container: number, sequence: number) => Option.exists(held, ({ snapshots }) => Option.exists(HashMap.get(snapshots, container), (read) => sequence <= read.sequence));
     const head = ({ _tag, kind, container, title }: Extract<(typeof Event.InstanceEvent.Type)['change'], { readonly container: number }>) => [application, _tag, ...Outline.caption(kind, container, title)];
     const ask = (prompted: HashMap.HashMap.Value<TrackedInstances>['secure'][number]) => {
         const roles = Record.fromEntries(Record.collect(Record.getSomes({ default: Option.fromUndefinedOr(prompted.default), cancel: Option.fromUndefinedOr(prompted.cancel) }), (role, ref) => [`${ref}`, role] as const));

@@ -7,6 +7,7 @@ import { ApplicationFailure } from '#/failure';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PLANE = 2_147_483_647;
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -26,8 +27,8 @@ const pointed = Schema.makeFilter(
 );
 const keyed = Schema.makeFilter(
     ({ key, text, modifiers, hold, edge }: { readonly key?: unknown; readonly text?: string; readonly modifiers?: readonly string[]; readonly hold?: number; readonly edge?: string }) =>
-        (key !== undefined) !== (text !== undefined) && (text === undefined || ((hold ?? 0) === 0 && edge === undefined && !(modifiers ?? []).some((modifier) => modifier === 'command' || modifier === 'control'))),
-    { expected: 'key or text, text without hold, edge, command, or control' },
+        (key !== undefined) !== (text !== undefined) && (text === undefined || Iterator.from(GRAPHEMES.segment(text)).take(2).toArray().length === 1 || ((hold ?? 0) === 0 && edge === undefined && !(modifiers ?? []).some((modifier) => modifier === 'command' || modifier === 'control'))),
+    { expected: 'key or text; multi-character text cannot use hold, edge, command, or control' },
 );
 const ranged = Schema.makeFilter(({ to, range }: { readonly to?: unknown; readonly range?: unknown }) => range === undefined || to === undefined || Predicate.isString(to), { expected: 'to as text beside range' });
 const timing = {
@@ -69,7 +70,7 @@ const Step = Schema.Union([
     }).check(ranged),
     Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Element.Modifier), hold: Milliseconds }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
-const Delivery = Schema.Struct({
+const StepOutcome = Schema.Struct({
     proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'posted', 'unanswered', 'exit', 'unchanged']),
     route: Schema.optionalKey(Route),
     tried: Schema.Array(Schema.Struct({ route: Kind, failure: ApplicationFailure.Stated })),
@@ -77,7 +78,7 @@ const Delivery = Schema.Struct({
     popUps: Schema.Array(Schema.Struct({ window: Element.WindowNumber, closed: Schema.Boolean })),
     scrolled: Schema.optionalKey(Schema.Struct({ horizontal: Schema.optionalKey(Schema.Finite), vertical: Schema.optionalKey(Schema.Finite), rows: Schema.optionalKey(Schema.Int), showing: Schema.Array(Schema.Struct({ index: Schema.Int, label: Schema.optionalKey(Schema.String) })) })),
     resolved: Schema.optionalKey(Schema.Struct({ ref: Element.Ref, effect: Schema.Literals(['pressed', 'selected', 'focused']) })),
-    evidence: Schema.optionalKey(Schema.Struct({ ref: Schema.optionalKey(Element.Ref), change: Schema.Literals(['value', 'selection', 'title', 'expanded', 'focused', 'opened', 'closed', 'window', 'drawn']) })),
+    evidence: Schema.optionalKey(Schema.Struct({ ref: Schema.optionalKey(Element.Ref) })),
     openedContainer: Schema.optionalKey(Element.Ref),
     restored: Schema.optionalKey(ApplicationFailure.Stated),
 });
@@ -110,7 +111,7 @@ const Action = {
     Written,
     Record: Schema.Struct({ ...Struct.pick(Capture.fields, ['source', 'longestSide']), ...Struct.pick(Capture.fields.mode.cases.recording.fields, ['keyFrameLimit']) }),
     Outcome: Schema.Struct({
-        outcomes: Schema.Array(ApplicationFailure.read(Delivery)),
+        outcomes: Schema.Array(ApplicationFailure.read(StepOutcome)),
         state: Instance.State,
         diagnosis: Schema.optionalKey(
             Schema.Struct({

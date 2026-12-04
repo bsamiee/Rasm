@@ -6,7 +6,7 @@ import { ApplicationEntry } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Folders } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
-import { Array, Context, DateTime, Effect, Formatter, Option, Order, Predicate, Record, Result, Schema, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
+import { Array, BigDecimal, Context, DateTime, Effect, Formatter, Option, Order, Predicate, Record, Result, Schema, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Outline } from '#/outline';
 import { Target } from '#/target';
@@ -14,7 +14,13 @@ import type { Tools } from '#/tools';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BY_VALUE = Order.mapInput(Order.Number, Number.parseFloat);
+const DIGITS: ReadonlyMap<string, string> = new Map(
+    Intl.supportedValuesOf('numberingSystem').flatMap((system) => {
+        const formatter = new Intl.NumberFormat('en', { numberingSystem: system, useGrouping: false });
+        return Array.makeBy(10, (digit) => [formatter.format(digit), `${digit}`] as const).filter(([rendered]) => /^\p{Nd}$/u.test(rendered));
+    }),
+);
+const BY_NUMERIC = Order.mapInput(BigDecimal.Order, ({ numeric }: { readonly numeric: BigDecimal.BigDecimal }) => numeric);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -26,14 +32,23 @@ const Logs = Context.Reference<(row: ApplicationEntry) => Effect.Effect<(typeof 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const parseNumeral = (value: string) => Option.map(BigDecimal.fromString([...value].map((char) => DIGITS.get(char) ?? char).join('')), (numeric) => ({ value, numeric }));
 const coalesce = (entries: readonly { readonly at: Option.Option<DateTime.Utc>; readonly text: string }[]): readonly Row[] => {
     const split = entries.map(({ at, text }) => ({ at, pieces: String.split(text, /(?<numeral>\p{Nd}+(?:\.\p{Nd}+)?)/u) }));
     const alike = Array.groupBy(split, ({ pieces }) => pieces.filter((_, index) => index % 2 === 0).join('\0'));
     return Record.collect(alike, (_, run) => {
         const text = Array.headNonEmpty(run).pieces.map((piece, index) => {
+            if (index % 2 === 0) {
+                return piece;
+            }
             const spelled = Array.map(run, ({ pieces }) => pieces[index] ?? piece);
-            const [low, high] = [Array.min(spelled, BY_VALUE), Array.max(spelled, BY_VALUE)];
-            return BY_VALUE(low, high) === 0 ? piece : `${low} to ${high}`;
+            return Option.match(Option.all(Array.map(spelled, parseNumeral)), {
+                onNone: () => (Array.dedupe(spelled).length === 1 ? piece : `${Array.headNonEmpty(spelled)} to ${Array.lastNonEmpty(spelled)}`),
+                onSome: (values) => {
+                    const [low, high] = [Array.min(values, BY_NUMERIC), Array.max(values, BY_NUMERIC)];
+                    return BigDecimal.equals(low.numeric, high.numeric) ? piece : `${low.value} to ${high.value}`;
+                },
+            });
         });
         const span = Option.map(Option.all([Array.lastNonEmpty(run).at, Array.headNonEmpty(run).at]), (ends) => Array.dedupe(ends.map(DateTime.formatIso)).join(' to '));
         return new Row({ head: [...Option.toArray(span), ...(run.length > 1 ? [Report.format.count(run.length, { other: 'times' })] : [])], value: text.join('') });

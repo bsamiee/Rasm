@@ -55,18 +55,19 @@ Swift also pushes a stream the Node server keeps current: installed applications
 
 | [INDEX] | [FOLDER]                   | [HOLDS]                                                                        |
 | :-----: | :------------------------- | :----------------------------------------------------------------------------- |
-|  [01]   | `Automation/Accessibility` | Accessibility reads, action steps, one session per running instance            |
-|  [02]   | `Automation/Input`         | Keyboard and pointer events posted to a background application                 |
-|  [03]   | `Automation/Interface`     | Interface tree, locators, pointer placement, observations                      |
-|  [04]   | `Automation/ScreenCapture` | Screenshots, recordings, text recognition                                      |
-|  [05]   | `Automation/WindowServer`  | Window changes and hangs of every application, front-list holds                |
-|  [06]   | `Automation/Workspace`     | Installations, running instances, launches, events, pasteboard, search         |
-|  [07]   | `AutomationServer`         | Entry point (`EntryPoint.swift`) and request table (`AutomationRequest.swift`) |
-|  [08]   | `CAutomation`              | ObjC++ bridge over public Accessibility, Carbon/TIS, CoreText, and AppKit APIs |
-|  [09]   | `AppleEvents`              | Apple Events, scripting dictionaries, Automation consent                       |
-|  [10]   | `Launchd`                  | Launch agent registration, program identity, grant requests                    |
-|  [11]   | `Privacy`                  | Privacy grants (Accessibility, Screen Recording, Post Event)                   |
-|  [12]   | `SPI`                      | Private macOS functions, declared in `SPI.h`                                   |
+|  [01]   | `Automation/Accessibility` | Accessibility reads, action steps, one session per running instance                         |
+|  [02]   | `Automation/Input`         | Unified keyboard, Unicode text, smoothstep pointer, and hover-entry event delivery          |
+|  [03]   | `Automation/Interface`     | Interface tree, locators, pointer placement, `InterfaceSnapshot` records                    |
+|  [04]   | `Automation/ScreenCapture` | Screenshots, recordings, integrated Vision OCR (`RecognizedText`)                           |
+|  [05]   | `Automation/WindowServer`  | Window changes and hangs of every application, `ForegroundGrant` holds                      |
+|  [06]   | `Automation/Workspace`     | Installations, running instances, launches, events, pasteboard, search                      |
+|  [07]   | `AutomationServer`         | Entry point (`EntryPoint.swift`) and request table (`AutomationRequest.swift`)              |
+|  [08]   | `CAutomation`              | C++26/ObjC++ bridge over AX, lock-free TIS/cursor stores, SIMD image diffs, and CoreText    |
+|  [09]   | `CDarwin`                  | Mach, `proc_pidinfo`, `libproc`, Security/SecCode, LaunchServices, and Darwin ABI checks    |
+|  [10]   | `AppleEvents`              | Apple Events, scripting dictionaries, Automation consent                                    |
+|  [11]   | `Launchd`                  | Launch agent registration, program identity, grant requests                                 |
+|  [12]   | `Privacy`                  | Privacy grants (Accessibility, Screen Recording, Post Event)                                |
+|  [13]   | `SPI`                      | Canonical SkyLight and private macOS declarations in `SPI.h`                                |
 
 Key files:
 - `Automation/Accessibility/ApplicationSession.swift` watches one running instance: its windows, dialogs, controls, status, and exit, and sends each change as an event (`SessionQuit.swift` handles quit flows)
@@ -82,11 +83,10 @@ TypeScript holds the protocol and the tools:
 
 | [INDEX] | [PACKAGE]                 | [FOLDER]                                | [HOLDS]                                                      |
 | :-----: | :------------------------ | :-------------------------------------- | :----------------------------------------------------------- |
-|  [01]   | `@rasm/macos-automation`  | `libs/typescript/macos/automation`      | Swift server client, wire shapes, app listing, interface map |
-|  [02]   | `@rasm/launchd`           | `libs/typescript/macos/launchd`         | Launch agent facts (identity, port, sockets, settings)       |
-|  [03]   | `@rasm/darwin`            | `libs/typescript/macos/darwin`          | Darwin system calls through `node:ffi`                       |
-|  [04]   | `@rasm/mcp`               | `libs/typescript/ai/protocol/mcp`       | MCP server: handles, notices, early answers, stored state    |
-|  [05]   | `@rasm/application-tools` | `libs/typescript/ai/tools/applications` | Six tools and the state a handle holds                       |
+|  [01]   | `@rasm/macos-automation`  | `libs/typescript/macos/automation`      | Swift server client, wire shapes, app listing, interface map                                         |
+|  [02]   | `@rasm/darwin`            | `libs/typescript/macos/darwin`          | Darwin `node:ffi` modules (`ffi`, `core-foundation`, `log`, `metrics`, `launchd`, `telemetry`)       |
+|  [03]   | `@rasm/mcp`               | `libs/typescript/ai/protocol/mcp`       | MCP server: handles, notices, early answers, stored state                                            |
+|  [04]   | `@rasm/application-tools` | `libs/typescript/ai/tools/applications` | Six tools (`view` with integrated OCR, `act` with unified keyboard/lazy batching, `inspect`, etc.)   |
 
 Key files in `libs/typescript/macos/automation`:
 - `client.ts` lists every request the Swift server answers and keeps the pushed state
@@ -123,8 +123,7 @@ Products hold what one product knows:
 |  [06]   | `.../atelier/server/native.ts`              | Adobe applications' own MCP servers                         |
 |  [07]   | `.../atelier/server/declarations.ts`        | Type declarations scripts are checked against               |
 |  [08]   | `.../atelier/server/applications.ts`        | Adobe listing, logs, and toolbars                           |
-|  [09]   | `.../atelier/server/aftereffects.mq`        | Reader building After Effects declarations from its docs    |
-|  [10]   | `server/vite.config.ts` of each product     | Server bundle build, Atelier's copying `tsc` into the app   |
+|  [09]   | `server/vite.config.ts` of each product     | Server bundle build, Atelier's copying `tsc` into the app   |
 
 Claims decide which server drives an application:
 - Atelier's `Info.plist` states `AutomationServerClaim` with prefix `com.adobe.`
@@ -150,7 +149,7 @@ Target and attachment decide what an agent hears:
 - Attached applications are every application a call names (`open`, `list` of one application, `close`, `diagnostics`), except one another server claims
 - Attachments last for the handle's life, by bundle, through target changes, quits, crashes, and relaunches by any route
 - Target instances and instances a running call holds use active observation mode: their session registers the full set of Accessibility notifications
-- `act` and `model` use active observation on any instance they reach
+- `act` and `inspect` use active observation on any instance they reach
 - Other attached instances use passive observation mode: their session registers only window, sheet, and drawer creation, so it stays cheap while idle
 - Passive sessions read a window when the window server reports it, which is how they see a new dialog
 - `Watches` in `target.ts` runs one watch per attached running instance, switches observation modes as handles change, and releases it when unattached

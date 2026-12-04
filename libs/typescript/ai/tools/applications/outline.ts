@@ -365,7 +365,7 @@ const changes = (before: InterfaceIndex, after: InterfaceIndex, touched: Readonl
                       facts: [
                           'closed',
                           ...Option.getOrElse(
-                              Option.flatMap(HashMap.get(after.left, element.ref), ({ gone: facts }) => facts),
+                              Option.flatMap(HashMap.get(after.unvisited, element.ref), ({ gone: facts }) => facts),
                               Array.empty<string>,
                           ),
                       ],

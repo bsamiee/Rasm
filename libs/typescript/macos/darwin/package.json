@@ -1,7 +1,7 @@
 {
     "name": "@rasm/darwin",
     "version": "0.1.0",
-    "description": "macOS system calls of a Node process through node:ffi: Core Foundation values, launchd sockets, unified log writes, and network, memory, and task counters, with a telemetry layer",
+    "description": "macOS system calls of a Node process through node:ffi: Core Foundation values, launchd job and sockets, unified log writes, and network, memory, and task counters, with a telemetry layer",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -14,13 +14,29 @@
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
-        ".": "./darwin.ts",
+        "./ffi": "./ffi.ts",
+        "./core-foundation": "./core-foundation.ts",
+        "./log": "./log.ts",
+        "./metrics": "./metrics.ts",
+        "./launchd": "./launchd.ts",
+        "./telemetry": "./telemetry.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
         "exports": {
-            ".": "./dist/darwin.js",
+            "./ffi": "./dist/ffi.js",
+            "./core-foundation": "./dist/core-foundation.js",
+            "./log": "./dist/log.js",
+            "./metrics": "./dist/metrics.js",
+            "./launchd": "./dist/launchd.js",
+            "./telemetry": "./dist/telemetry.js",
             "./package.json": "./package.json"
         },
         "access": "public"

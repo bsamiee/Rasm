@@ -58,6 +58,11 @@ private struct QuitResult: Encodable, Sendable {
     let released: ApplicationFailure?
 }
 
+private struct CaptureResult<Frame: Encodable & Sendable>: Encodable, Sendable {
+    let frames: [EncodedResult<Frame>]
+    let restored: ApplicationFailure?
+}
+
 private struct Scaled: Encodable, Sendable {
     let png: Data
     let width: Int
@@ -67,13 +72,6 @@ private struct Scaled: Encodable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AutomationRequest {
-    private static func captureFrames<Frame: Encodable & Sendable>(
-        _ frames: [Result<Frame, ApplicationFailure>],
-        restored: ApplicationFailure?,
-    ) -> [EncodedResult<Frame>] {
-        (frames + [restored].compactMap { failure in failure.map(Result.failure) }).map(EncodedResult.init)
-    }
-
     private static func subscriptions(
         matching: @escaping @Sendable () -> NSPredicate,
         sessions: SessionRegistry,
@@ -176,7 +174,7 @@ extension AutomationRequest {
                     case .still(let annotations, let text):
                         try LoginSession.require("capture")
                         let captured = try await session.capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text)
-                        return .value(Self.captureFrames(captured.frames, restored: captured.restored))
+                        return .value(CaptureResult(frames: captured.frames.map(EncodedResult.init), restored: captured.restored))
                     case .recording(let keyFrameLimit, let duration, let movie):
                         try LoginSession.require("recording")
                         let recorded = await session.record(source, keyFrames: keyFrameLimit, longestSide: longestSide, movie: movie) {
@@ -184,7 +182,7 @@ extension AutomationRequest {
                             do { try await Task.sleep(for: duration) } catch { throw ApplicationFailure(subject: "recording", reason: .cancelled) }
                         }
                         try recorded.value.get()
-                        return try .value(Self.captureFrames(recorded.frames.get().map(Result.success), restored: recorded.restored))
+                        return try .value(CaptureResult(frames: recorded.frames.get().map { frame in EncodedResult(Result<KeyFrame, Never>.success(frame)) }, restored: recorded.restored))
                 }
             case .scale(let image, let longestSide):
                 let scaled = try image.scale(longestSide: longestSide)

@@ -19,7 +19,7 @@ const Inspect = {
     run: Effect.fnUntraced(function* ({ in: within, after, wait, ...search }: Tool.Parameters<typeof Tools.inspect>) {
         const [server, target, handle] = yield* Effect.all([AutomationClient, Target.current, Handle]);
         const { row, live } = target;
-        if (within === Tools.inspect.parametersSchema.fields.in.schema.members[0].literal) {
+        if (within === Tools.Clipboard.literal) {
             const [subject, clipboard] = yield* Effect.all([Outline.subject(row.name, live), Effect.flatMap(server.pasteboard({ content: true }), (pasteboard) => Outline.clipboard(live.instance, pasteboard, true))]);
             return new Report({ rows: [...subject, ...clipboard] });
         }
@@ -39,11 +39,15 @@ const Inspect = {
             Effect.transposeOption,
         );
         const first = yield* InterfaceIndex.read(target).pipe(Effect.withSpan('Inspect.read', { attributes: { application: row.identifier } }));
-        const waiting = Option.filter(next, () => Option.exists(before, ({ tree }) => first.tree.sequence <= tree.sequence));
-        const event = Option.flatten(yield* Effect.transposeOption(Option.map(waiting, Fiber.join)));
-        const read = Option.isSome(waiting) ? yield* InterfaceIndex.read(target) : first;
+        const shouldWait = Option.match(before, { onNone: () => true, onSome: ({ tree }) => first.tree.sequence <= tree.sequence });
+        const event: Option.Option<typeof Event.InstanceEvent.Type> = yield* Option.match(next, {
+            onNone: () => Effect.succeedNone,
+            onSome: (fiber) => (shouldWait ? Fiber.join(fiber) : Effect.as(Fiber.interrupt(fiber), Option.none())),
+        });
+        const waited = Option.isSome(next) && shouldWait;
+        const read = waited ? yield* InterfaceIndex.read(target) : first;
         const idle = Option.fromUndefinedOr(wait).pipe(
-            Option.filter(() => Option.isSome(waiting) && Option.isNone(event)),
+            Option.filter(() => waited && Option.isNone(event)),
             Option.map((seconds) => `no change in ${Report.format.duration(Duration.seconds(seconds))}`),
         );
         const changed = event.pipe(

@@ -1,8 +1,8 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { ApplicationTools } from '@rasm/application-tools/toolkit';
-import { Darwin } from '@rasm/darwin';
-import { Job } from '@rasm/launchd';
+import { Job } from '@rasm/darwin/launchd';
+import { DarwinTelemetry } from '@rasm/darwin/telemetry';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { serve } from '@rasm/mcp/cli';
@@ -26,4 +26,4 @@ Effect.gen(function* () {
         ApplicationTools.layer().pipe(Layer.provideMerge(ApplicationCatalog.layer(ApplicationCatalog.fromInstallations)), Layer.provideMerge(application)),
         ended,
     );
-}).pipe(Effect.provide(Layer.provideMerge(Layer.merge(Job.layer, Darwin.layerTelemetry), layer)), runMain({ teardown }));
+}).pipe(Effect.provide(Layer.provideMerge(Layer.merge(Job.layer, DarwinTelemetry.layer), layer)), runMain({ teardown }));

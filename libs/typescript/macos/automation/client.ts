@@ -1,4 +1,4 @@
-import { Job } from '@rasm/launchd';
+import { Job } from '@rasm/darwin/launchd';
 import { spawn } from '@rasm/process';
 import { layerProtocolChildProcess } from '@rasm/rpc/transport';
 import { Array, Cause, Context, Deferred, type Duration, Effect, Fiber, Layer, Number, Option, Path, PubSub, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
@@ -69,7 +69,7 @@ const AutomationRpcs = RpcGroup.make(
         success: Schema.Struct({ reply: Schema.Json, written: Action.Written, released: Schema.optionalKey(ApplicationFailure.Stated) }),
         error: ApplicationFailure.Thrown,
     }),
-    Rpc.make('capture', { payload: { instance, ...Capture.fields }, success: Capture.Frames, error: ApplicationFailure.Thrown }),
+    Rpc.make('capture', { payload: { instance, ...Capture.fields }, success: Capture.Result, error: ApplicationFailure.Thrown }),
     Rpc.make('scale', {
         payload: { image: Schema.Uint8Array, longestSide: Schema.Int.check(Schema.isGreaterThan(0)) },
         success: Schema.Struct({ png: Schema.Uint8Array, width: Schema.Int, height: Schema.Int }),

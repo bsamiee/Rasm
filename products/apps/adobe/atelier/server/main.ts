@@ -4,9 +4,9 @@ import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Target } from '@rasm/application-tools/target';
 import { ApplicationTools } from '@rasm/application-tools/toolkit';
-import { Darwin } from '@rasm/darwin';
+import { Job } from '@rasm/darwin/launchd';
+import { DarwinTelemetry } from '@rasm/darwin/telemetry';
 import { FontName, Typeset } from '@rasm/indesign/requests/records';
-import { Job } from '@rasm/launchd';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
@@ -103,4 +103,4 @@ Effect.gen(function* () {
         tools(identifier).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Applications.layer)), Layer.provide([layerNodeHttpOptions({ keepAlive: true }), layerDigest]), Layer.provideMerge(application)),
         ended,
     );
-}).pipe(Effect.provide(Layer.provideMerge(Layer.merge(Job.layer, Darwin.layerTelemetry), layer)), runMain({ teardown }));
+}).pipe(Effect.provide(Layer.provideMerge(Layer.merge(Job.layer, DarwinTelemetry.layer), layer)), runMain({ teardown }));
