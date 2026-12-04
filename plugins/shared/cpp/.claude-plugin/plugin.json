@@ -1,13 +1,13 @@
 {
     "name": "cpp",
-    "description": "C++ and Objective-C++ interoperability and debugging, Metal shaders and their host code, and Unreal Engine modules and their debugging on macOS",
+    "description": "C++ and Objective-C++ builds, checks, interoperability, and debugging, Metal shaders and their host code, and Unreal Engine modules and their debugging on macOS",
     "author": {
         "name": "Bardia Samiee"
     },
-    "keywords": ["c++", "objective-c++", "metal", "unreal-mcp"],
+    "keywords": ["c++", "objective-c++", "cmake", "vcpkg", "clang-tidy", "metal", "unreal-mcp"],
     "interface": {
         "displayName": "C++",
-        "shortDescription": "C++ and Objective-C++ interoperability and debugging, Metal shaders and their host code, and Unreal Engine modules and their debugging on macOS",
+        "shortDescription": "C++ and Objective-C++ builds, checks, interoperability, and debugging, Metal shaders and their host code, and Unreal Engine modules and their debugging on macOS",
         "brandColor": "#090909"
     }
 }
