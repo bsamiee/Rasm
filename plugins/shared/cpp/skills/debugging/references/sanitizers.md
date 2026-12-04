@@ -1,63 +1,87 @@
 # [SANITIZERS]
 
-Covers programs built with a sanitizer runtime, from the sets one build takes to the stop and report each leaves under the `cpp` language.
+Covers checks a build adds: compiler sanitizers on arm64 macOS and Linux, and Clang's lifetime and effect warnings.
 
-## [01]-[BUILDS]
+## [01]-[SELECTION]
 
-Sanitizer builds compile optimized with `-g` and debug libc++ hardening, one set per build:
+One build takes one group, with `-g -O1 -fno-omit-frame-pointer`:
 
-| [INDEX] | [SET]                                         | [REPORTS]                                                                   |
-| :-----: | :-------------------------------------------- | :-------------------------------------------------------------------------- |
-|  [01]   | `address`, `undefined`                        | Out of bounds, use after free, return, or scope, leak, initialization order |
-|  [02]   | `implicit-conversion`, `float-divide-by-zero` | Value changed by a conversion, division by zero                             |
-|  [03]   | `nullability`, `local-bounds`                 | Null reaching `_Nonnull`, out of bounds in a local array                    |
-|  [04]   | `thread`                                      | Data race, lock order inversion                                             |
-|  [05]   | `realtime`                                    | Lock, allocation, or system call inside a `[[clang::nonblocking]]` function |
-|  [06]   | `fuzzer-no-link`, `address`, `undefined`      | Crash or `address` report on an input libFuzzer generates                   |
+| [INDEX] | [DEFECT]                                              | [FLAG]                                          | [COMPILERS]   |
+| :-----: | :---------------------------------------------------- | :---------------------------------------------- | :------------ |
+|  [01]   | Use after free or scope, overflow, double free        | `-fsanitize=address`                            | LLVM, Apple   |
+|  [02]   | Signed overflow, shift, alignment, null, `bool`, enum | `-fsanitize=undefined`                          | LLVM, Apple   |
+|  [03]   | Narrowing that changes a value                        | `-fsanitize=implicit-conversion`                | LLVM, Apple   |
+|  [04]   | Division of a float by zero                           | `-fsanitize=float-divide-by-zero`               | LLVM, Apple   |
+|  [05]   | Downcast or call on an object of another class        | `-fsanitize=vptr`                               | LLVM, Apple   |
+|  [06]   | Data race, lock order                                 | `-fsanitize=thread`                             | LLVM, Apple   |
+|  [07]   | Access through a type the object lacks                | `-fsanitize=type`                               | LLVM          |
+|  [08]   | Allocation, lock, or system call in real-time code    | `-fsanitize=realtime`, `[[clang::nonblocking]]` | LLVM          |
+|  [09]   | Leak                                                  | `-fsanitize=leak`, or `address`                 | LLVM          |
+|  [10]   | Uninitialized read                                    | `-fsanitize=memory`                             | LLVM on Linux |
 
-- `undefined` reports signed overflow, a misaligned load, and a load of an invalid `bool` or enumerator, and leaves out rows [02] and [03]
-- `integer` reports unsigned wrap, which hashes and random generators do on purpose, so it runs in a build of its own
-- `-fno-sanitize-recover=all` ends the process at the first `undefined` report, and `-fno-omit-frame-pointer` keeps every caller in a report
-- Clang refuses `address` beside `thread`, refuses `memory` on arm64 macOS, and Apple's clang refuses `realtime`
-- `fuzzer-no-link` builds link `-fsanitize=fuzzer` into their harness alone, and harnesses compile as an object library outside a fuzz build, so lint reads them
-- Libraries a package manager builds apart carry a sanitizer only when the toolchain file their build reads holds it
+- Rows [03] to [05] and `unsigned-integer-overflow` sit outside `undefined` on macOS, so a clean `undefined` run says nothing of them
+- `undefined` prints and continues to exit status 0, and `-fno-sanitize-recover=all` fails the run
+- `-fsanitize-trap=undefined` needs no runtime, and its stop and `.ips` name the check
+- `type` and `undefined` combine, `address` and `thread` do not
+- `-O0` in place of `-O1` keeps locals readable at a report's stop, where `-O1` answers `<variable not available>`
+- Apple clang accepts `type` and `fuzzer` at compile and fails at link
 
-## [02]-[STOPS]
+## [02]-[OPTIONS]
 
-LLDB stops at an `address`, `undefined`, or `thread` report on its own, with no breakpoint:
+`<SANITIZER>_OPTIONS=help=1` prints every option and value. Defaults that hide a defect:
 
-| [INDEX] | [SANITIZER] | [STOP]                                                       | [OPTIONS]       |
-| :-----: | :---------- | :----------------------------------------------------------- | :-------------- |
-|  [01]   | Address     | `exception, <kind>` (`exception, Use of deallocated memory`) | `ASAN_OPTIONS`  |
-|  [02]   | Undefined   | `exception, <kind>` (`exception, Invalid shift exponent`)    | `UBSAN_OPTIONS` |
-|  [03]   | Thread      | `exception, Data race detected`                              | `TSAN_OPTIONS`  |
-|  [04]   | Realtime    | `signal SIGABRT`                                             | `RTSAN_OPTIONS` |
-|  [05]   | Leak        | None, report printed at exit                                 | `LSAN_OPTIONS`  |
+| [INDEX] | [OPTION]                                                        | [HIDES]                                        |
+| :-----: | :-------------------------------------------------------------- | :--------------------------------------------- |
+|  [01]   | `ASAN_OPTIONS=detect_stack_use_after_return=1`                  | Pointer to a returned function's local, macOS  |
+|  [02]   | `ASAN_OPTIONS=alloc_dealloc_mismatch=1`                         | `new[]` freed by `delete`, macOS               |
+|  [03]   | `ASAN_OPTIONS=check_initialization_order=1:strict_init_order=1` | Global read before its initializer ran         |
+|  [04]   | `ASAN_OPTIONS=detect_leaks=1`                                   | Leak under LLVM's runtime, refused by Apple's  |
+|  [05]   | `TSAN_OPTIONS=ignore_noninstrumented_modules=0`                 | Lock-order inversion of `std::mutex`, macOS    |
+|  [06]   | `TSAN_OPTIONS=detect_deadlocks=1`                               | Lock-order inversion under Apple's runtime     |
+|  [07]   | `TYSAN_OPTIONS=halt_on_error=1`                                 | Stop at a report, which otherwise prints alone |
+|  [08]   | `RTSAN_OPTIONS=halt_on_error=0`                                 | Every report after the first, which aborts     |
 
-Reads at a report's stop, in order:
-1. Snapshot frames and locals open at the first frame with source, the line the report names
-2. `read` `exception` -> `runtime-instrumentation` with the structured report: address and kind, file, line, and column, or a race's accesses as JSON
-3. `read` `output` -> report text with use, free, and allocation stacks, which outrank any frame
+- `second_deadlock_stack=1` joins row [05] to print where each lock was taken
+- `TSAN_OPTIONS=enable_adaptive_delay=1` of LLVM 23 delays threads at synchronization to reach rarer interleavings
 
-## [03]-[OPTIONS]
+## [03]-[STOPS]
 
-`<SANITIZER>_OPTIONS=help=1` on an instrumented program prints every option with its current value. Options a debug run sets:
+LLDB stops at an `address`, `undefined`, and `thread` report and selects the program's frame, frame 0 sitting in the runtime:
+1. Stop reason names the kind (`Use of deallocated memory`, `Signed integer overflow`, `Data race detected`)
+2. Repl `thread info -s` prints the report as JSON: `summary`, `filename`, and `line` for `undefined`, and `description` and a decimal `address` for `address`
+3. Repl `memory history <address>` of that JSON prints freeing and allocating stacks, where an address of another run prints an unrelated stack
+4. Frames of those stacks name the owner, and the fix goes where it let the pointer outlive the object
 
-| [INDEX] | [OPTION]                     | [DEFAULT]                                     | [SET_IT_WHEN]                                   |
-| :-----: | :--------------------------- | :-------------------------------------------- | :---------------------------------------------- |
-|  [01]   | `abort_on_error`             | `true` on Apple and Android, else `false`     | Linux, so a report ends in `SIGABRT` and a core |
-|  [02]   | `disable_coredump`           | `true` on 64-bit                              | `0` with row [01] for a core of the report      |
-|  [03]   | `halt_on_error`              | `true` for Address and Realtime, else `false` | `1` so the first report ends the run            |
-|  [04]   | `detect_leaks`               | `false` on macOS, `true` on Linux             | `1` on macOS under LLVM's runtime               |
-|  [05]   | `check_initialization_order` | `false`                                       | `1` for initialization order across units       |
+- `realtime` stops as `SIGABRT`, its call the frame under `OnViolation`, and `type` stops alone under `halt_on_error=1`
+- `address` reports an Objective-C over-release as a `SEGV` on an unknown address, so `NSZombieEnabled=YES` replaces it
+- Batch LLDB counts a report's stop as a crash, so its commands take `-k`
+- Session `evaluate` calls name the program frame's index in `frame`, as they read frame 0 otherwise
+- Frames printed as `(<program>:arm64+0x...)` -> `ASAN_SYMBOLIZER_PATH` names `llvm-symbolizer`, which reads a dSYM alone, so run `dsymutil` or unset it
 
-- Apple's runtime ends with `detect_leaks is not supported on this platform` when asked for leaks
-- LeakSanitizer stops the world through `ptrace` on Linux, which a debugger already holds, so a run under a debugger takes `detect_leaks=0`
+## [04]-[STATIC_CHECKS]
 
-## [04]-[SYMBOLIZERS]
+Compile-time checks that run with `-fsyntax-only`:
 
-Report frames with no file or line have one of these causes:
-- Runtimes on macOS run `atos` first, which reads the debug map of a program without a dSYM
-- `ASAN_SYMBOLIZER_PATH` naming `llvm-symbolizer` prints `(<program>:arm64+<offset>)` for such a program, until `dsymutil` writes its dSYM
-- Linux runtimes run `llvm-symbolizer` from `PATH` over the DWARF of the ELF file
-- `clang++ -print-prog-name=llvm-symbolizer` names the compiler's own symbolizer
+| [INDEX] | [DEFECT]                                          | [CHECK]              | [COMPILERS] |
+| :-----: | :------------------------------------------------ | :------------------- | :---------- |
+|  [01]   | View, reference, or iterator outliving its object | `-Wlifetime-safety`  | LLVM        |
+|  [02]   | Nonblocking function calling one that can block   | `-Wfunction-effects` | LLVM, Apple |
+|  [03]   | Uninitialized read, null dereference on a path    | `clang++ --analyze`  | LLVM, Apple |
+
+- `-Wlifetime-safety` is outside `-Wall`, and finds a container invalidated under a live reference or range-`for` in one function, which `-Wdangling` misses
+- References a member function returns into its object's container stay unreported when a later call invalidates them, so `address` runs decide
+- Calls that return a view of their argument hide it until the parameter takes `[[clang::lifetimebound]]`, which `-Wlifetime-safety-all` suggests per parameter
+- Views of a moved-from string stay unreported, so `address` runs decide
+- `-Wfunction-effects` reports every call to a function without `nonblocking`, so the annotation spreads to callees until the rest are real
+- Apple clang accepts `-Wlifetime-safety` and reports nothing
+
+`[[clang::lifetimebound]]` ties a result to a parameter, and a caller keeping the result past the argument is reported:
+
+```cpp
+#include <string>
+#include <string_view>
+
+[[nodiscard]] constexpr auto longer(std::string_view first [[clang::lifetimebound]], std::string_view second [[clang::lifetimebound]]) -> std::string_view {
+    return first.size() >= second.size() ? first : second;
+}
+```
