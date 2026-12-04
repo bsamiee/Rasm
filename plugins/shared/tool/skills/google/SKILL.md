@@ -77,18 +77,18 @@ Edits target stable anchors in place of computed positions:
 
 ## [06]-[REAUTH]
 
-Personal OAuth reauth requests each scope the stored token holds, as `--services all-user` drops granted scopes and adds others. Flag `--remote` splits the flow into a consent URL and a code exchange, and the owner consents in the signed-in Chrome:
+Personal OAuth reauth requests each scope the stored token holds, and gog's listener flow ends by itself once the owner approves in the signed-in Chrome:
 
 ```bash
 read -r services scopes < <(gog auth list --json --no-input | jq -r '.accounts[] | select(.email == "<account>") | [.services, .scopes] | map(join(",")) | join(" ")')
-flow=(<account> --services "$services" --extra-scopes "$scopes" --force-consent --remote --no-input)
-open -g "$(gog auth add "${flow[@]}" --step 1 --json | jq -r .auth_url)&login_hint=<account>"
-read -r page callback < <(chrome-devtools list_pages --output-format json | jq -r '.pages[] | select(.url | contains("/oauth2/callback?")) | "\(.id) \(.url)"')
-gog auth add "${flow[@]}" --step 2 --auth-url "$callback"
-chrome-devtools close_page "$page"
+gog auth add <account> --services "$services" --extra-scopes "$scopes" --force-consent --dry-run --json --no-input
+gog auth add <account> --services "$services" --extra-scopes "$scopes" --force-consent --timeout 30m --no-input
 ```
 
-- Consent ends on a refused `http://127.0.0.1:<port>/oauth2/callback` page holding the code, so the callback read follows the owner's reply
-- Step 2 takes the flags of step 1 within 10 minutes of it, as gog keeps the flow's state that long and refuses a callback whose flags differ
-- `gog auth add` without `--remote` opens the consent page in front through `open` and waits on a listener
+- `--dry-run` prints the scopes a consent requests, which equal the stored ones before the consent runs
+- Read-only Gmail tokens take `--gmail-scope readonly`, narrowed Drive ones `--drive-scope <mode>`, and `--services all-user` adds and drops scopes
+- Consent runs as a background task, gog opening the page in front and exiting once Google redirects to its local listener
+- Exit 0 prints `email` and the account, a wrong account exits `authorized as <other>, expected <account>` and stores nothing
+- `--timeout` bounds the wait, which is 2 minutes without it
+- Hosts with no browser take `--remote --step 1`, then `--step 2 --auth-url <callback URL>` within 10 minutes of step 1
 - Unverified app screen -> `Continue` is the low-emphasis link, `Back to safety` aborts
