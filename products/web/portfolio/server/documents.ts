@@ -1,6 +1,6 @@
 import { Engine } from '@rasm/database/engine';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Enrollment } from '@rasm/web-hosting/identity';
+import { Identity } from '@rasm/web-hosting/identity';
 import { Template } from '@rasm/web-hosting/template';
 import { Array, Effect, Function, Match, Schema, SchemaGetter } from 'effect';
 import { HttpRouter } from 'effect/http';
@@ -101,11 +101,11 @@ const page = HttpRouter.add(
     '/',
     Effect.fn('page')(
         function* () {
-            const [{ data: published }, session, { origin }] = yield* Effect.all([readDocument('published'), Enrollment.session, ObjectStorage.use(({ endpoint }) => endpoint)], { concurrency: 'unbounded' });
+            const [{ data: published }, session, { origin }] = yield* Effect.all([readDocument('published'), Identity.session, ObjectStorage.use(({ endpoint }) => endpoint)], { concurrency: 'unbounded' });
             return yield* Template.render(sitePage, { published, session }, { 'connect-src': [origin] });
         },
         Effect.catchTag('UnknownError', unavailable),
-        Effect.map(Enrollment.unshared),
+        Effect.map(Identity.noStore),
     ),
 );
 

@@ -7,7 +7,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { routed } from '@rasm/testing/playwright';
 import { WebApp } from '@rasm/web-hosting/app';
-import { Access, Enrollment } from '@rasm/web-hosting/identity';
+import { Identity } from '@rasm/web-hosting/identity';
 import { Cause, Effect, FileSystem, Function, Layer, Schedule, Schema } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { ChildProcess } from 'effect/process';
@@ -31,7 +31,6 @@ const STORAGE = { binding: 'BUCKET', bucket: 'portfolio', accessKeyId: 'portfoli
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Upload = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Schema.Struct({ key: Schema.String })) });
-const Allowed = Schema.String.pipe(Schema.Array, Schema.fromJsonString);
 const Cleared = Schema.Struct({ script: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -80,15 +79,14 @@ const served = Effect.gen(function* () {
         Effect.sync(() => new Miniflare(emulated)),
         (held) => Effect.promise(() => held.dispose()),
     );
-    const [stored, port, access, allowed] = yield* Effect.all([
+    const [stored, port, identityEnv] = yield* Effect.all([
         Effect.promise(() => storage.ready),
         Effect.acquireUseRelease(
             Effect.sync(() => new BoundSocket({ host: '127.0.0.1' })),
             (socket) => Effect.sync(() => socket.address().port),
             (socket) => Effect.sync(() => socket.close()),
         ),
-        Schema.encodeEffect(Access.json)(Access.make({ source: { _tag: 'Forwarded', ...FORWARDED }, logout: '/' })),
-        Schema.encodeEffect(Allowed)([OWNER[FORWARDED.email]]),
+        Identity.env({ _tag: 'Forwarded', ...FORWARDED, logout: '/' }, [OWNER[FORWARDED.email]]),
     ]);
     const origin = `http://127.0.0.1:${port}`;
     const database = join(state, 'portfolio.sqlite');
@@ -101,8 +99,7 @@ const served = Effect.gen(function* () {
             AWS_REGION: 'auto',
             AWS_ACCESS_KEY_ID: STORAGE.accessKeyId,
             AWS_SECRET_ACCESS_KEY: STORAGE.secretAccessKey,
-            [Access.variable]: access,
-            [Enrollment.variable]: allowed,
+            ...identityEnv,
         },
         extendEnv: true,
         stdout: 'ignore',

@@ -4,7 +4,7 @@ import { getOutputsForTargetAndConfiguration, type ProjectGraphProjectNode, work
 import { all, getOrganization, getProject, secret, StackReference } from '@pulumi/pulumi';
 import { WebApp } from '@rasm/web-hosting/app';
 import { deploy } from '@rasm/web-hosting/deploy';
-import { Access, Enrollment } from '@rasm/web-hosting/identity';
+import { Identity } from '@rasm/web-hosting/identity';
 import { Array, ByteSize, Cause, ConfigProvider, Effect, Option, Record, Redacted, Schema, Struct } from 'effect';
 import type { Plugin } from 'vite';
 import manifest from '#/package.json' with { type: 'json' };
@@ -45,7 +45,10 @@ const hostingStacks = Effect.fnUntraced(function* (node: ProjectGraphProjectNode
                 catch: (cause) => new Cause.UnknownError(cause, `${project} holds no Vite config that resolves`),
             });
             const server = yield* Effect.fromOption(Record.get(environments, WebApp.bundle.environment), () => new Cause.NoSuchElementError(`${project} builds no ${WebApp.bundle.environment} environment`));
-            const [projected, access] = yield* Effect.all([deploy.Machine({ app, mode, port, bundle: resolve(root, server.build.outDir) }), Effect.orDie(Schema.encodeEffect(Access.json)(Access.make({ source: { _tag: 'Forwarded', ...Machine.forwarded }, logout: `https://${Machine.guard}.${machine.zone}/logout` })))]);
+            const [projected, identityEnv] = yield* Effect.all([
+                deploy.Machine({ app, mode, port, bundle: resolve(root, server.build.outDir) }),
+                Effect.orDie(Identity.env({ _tag: 'Forwarded', ...Machine.forwarded, logout: `https://${Machine.guard}.${machine.zone}/logout` }, Option.getOrUndefined(Option.map(owner, Array.of)))),
+            ]);
             const { address, named, labels } = machine.routed(name, port, { [`traefik.http.routers.${name}.middlewares`]: Machine.guard });
             const serving = machine.contained(
                 name,
@@ -55,8 +58,7 @@ const hostingStacks = Effect.fnUntraced(function* (node: ProjectGraphProjectNode
                     envs: all({
                         ...Record.map(projected.env, (value) => (Redacted.isRedacted(value) ? secret(value.pipe(Redacted.value)) : value)),
                         ...(Record.isEmptyRecord(projected.buckets) ? {} : { ...bucketed(name, storage, projected.buckets), S3_PUBLIC_ENDPOINT_URL: storage.origin }),
-                        ...Option.match(owner, { onNone: () => ({}), onSome: (email) => ({ [Enrollment.variable]: JSON.stringify([email]) }) }),
-                        [Access.variable]: access,
+                        ...identityEnv,
                     }).apply(Record.collect((variable, value) => `${variable}=${value}`)),
                     cpus: `${app.limits.cpus}`,
                     memory: ByteSize.toUnit(app.limits.memory, 'MiB'),

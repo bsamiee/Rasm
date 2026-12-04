@@ -27,9 +27,10 @@ import {
 } from '@pulumi/cloudflare';
 import { local } from '@pulumi/command';
 import { type CustomResourceOptions, jsonStringify, type Output, output, type Resource, secret } from '@pulumi/pulumi';
-import { Array, Cause, Config, Duration, Effect, flow, Match, Predicate, Record, Redacted, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Duration, Effect, flow, Match, Predicate, Record, Redacted, Result, String, Struct, UndefinedOr } from 'effect';
 import { WebApp } from '#/app';
-import { Access, Identity } from '#/app/identity';
+import { Identity } from '#/identity';
+import { Session } from '#/session';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -195,10 +196,10 @@ const deploy = {
                 onEmpty: () => ({}),
                 onNonEmpty: (addresses) => {
                     const policy = new ZeroTrustAccessPolicy(name, { accountId, name, decision: 'allow', includes: addresses.map((email) => ({ email: { email } })) }, options);
-                    const destinations = hosts.apply(Array.map((host) => ({ type: 'public', uri: `${host}${Identity.paths.signin}` })));
+                    const destinations = hosts.apply(Array.map((host) => ({ type: 'public', uri: `${host}${Session.paths.signin}` })));
                     const guarded = new ZeroTrustAccessApplication(name, { accountId, name, type: 'self_hosted', destinations, policies: [{ id: policy.id, precedence: 1 }], httpOnlyCookieAttribute: true, sameSiteCookieAttribute: 'lax' }, options);
-                    const source = { _tag: 'Cloudflare', teamDomain: getZeroTrustOrganizationOutput({ accountId }, options).authDomain, audience: guarded.aud } as const;
-                    return { [Access.variable]: { type: 'plain_text', text: output({ source, logout: Access.cloudflare.logout }).apply((access) => Effect.runPromiseWith(context)(Effect.flatMap(Schema.decodeEffect(Access)(access), Schema.encodeEffect(Access.json)))) } };
+                    const access = output({ _tag: 'Cloudflare' as const, teamDomain: getZeroTrustOrganizationOutput({ accountId }, options).authDomain, audience: guarded.aud }).apply((config) => Effect.runPromiseWith(context)(Identity.env(config)));
+                    return { [Identity.variables.access]: { type: 'plain_text', text: access[Identity.variables.access] } };
                 },
             }),
         });

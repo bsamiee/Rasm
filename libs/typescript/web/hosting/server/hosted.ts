@@ -5,7 +5,7 @@ import { SecureRandom } from 'effect/crypto';
 import { HttpRouter, type HttpServer } from 'effect/http';
 import type { SqlClient, SqlError } from 'effect/sql';
 import { WebApp } from '#/app';
-import { Enrollment, Identity } from '#/app/identity';
+import { Identity } from '#/identity';
 import { Template } from '#/rendering/template';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,13 +21,11 @@ type Routes<E extends Record.ReadonlyRecord<string, Binding>, A, Err, R> = (boun
 type Runtime = { readonly [K in 'sqlite' | 'bucket' | 'postgres']: (variable: string) => Effect.Effect<(typeof Bound)[K]['Type'], Config.ConfigError | Schema.SchemaError> };
 type Served =
     | Template
-    | Enrollment
     | Identity
     | SecureRandom.SecureRandom
     | Layer.Success<typeof HttpServer.layerServices>
     | HttpRouter.HttpRouter
     | HttpRouter.Request<'Requires', Template>
-    | HttpRouter.Request<'Requires', Enrollment>
     | HttpRouter.Request<'Requires', Identity>
     | HttpRouter.Request<'Requires', SecureRandom.SecureRandom>
     | HttpRouter.Request<'Error', unknown>
@@ -47,7 +45,7 @@ const Bound = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const hosted = <const E extends Record.ReadonlyRecord<string, Binding>, A, Err, R>(app: WebApp<E>, runtime: Runtime, routes: Routes<E, A, Err, R>, assets: Parameters<typeof Template.layer>[0]) => {
-    const services = Layer.mergeAll(Template.layer(assets), Enrollment.layer(app.allowed), Identity.layer, SecureRandom.layerWebCrypto);
+    const services = Layer.mergeAll(Template.layer(assets), Identity.layer(app.allowed), SecureRandom.layerWebCrypto);
     const resolved = Record.map(app.env, (binding: Binding, variable) =>
         WebApp.Binding.$match(binding, {
             sqlite: () => runtime.sqlite(variable),
@@ -66,7 +64,7 @@ const hosted = <const E extends Record.ReadonlyRecord<string, Binding>, A, Err, 
     );
     return Effect.all(resolved).pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(typed)),
-        Effect.map((bound) => routes(bound).pipe(HttpRouter.provideRequest(services), Layer.provide(services), Layer.merge(Identity.routes))),
+        Effect.map((bound) => Layer.merge(routes(bound), Identity.routes).pipe(HttpRouter.provideRequest(services), Layer.provide(services))),
         Layer.unwrap,
     );
 };

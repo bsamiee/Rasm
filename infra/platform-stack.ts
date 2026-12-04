@@ -11,7 +11,7 @@ import { getDeviceOutput } from '@pulumi/tailscale';
 import { Secret } from '@pulumiverse/doppler';
 import { containers } from '@rasm/testing/containers';
 import type { deploy } from '@rasm/web-hosting/deploy';
-import { Identity } from '@rasm/web-hosting/identity';
+import { Session } from '@rasm/web-hosting/session';
 import { Array, Data, Duration, Effect, Function, Option, Predicate, Record, String, Struct, UndefinedOr } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
 import type { configs, identified } from '#/repository-stack';
@@ -295,7 +295,7 @@ const hosted = (machine: Machine, { owner }: Data.TaggedEnum.Args<Role, 'Apps'>,
         [`traefik.http.middlewares.${guard}.chain.middlewares`]: `${guard}-strip,${guard}-check`,
     });
     const configuration = {
-        access_control: { default_policy: 'bypass', rules: [{ domain: `*.${machine.zone}`, resources: [`^${RegExp.escape(Identity.paths.signin)}([?].*)?$`], policy: 'one_factor' }] },
+        access_control: { default_policy: 'bypass', rules: [{ domain: `*.${machine.zone}`, resources: [`^${RegExp.escape(Session.paths.signin)}([?].*)?$`], policy: 'one_factor' }] },
         authentication_backend: { file: { path: '/config/users.yml' }, password_reset: { disable: true } },
         notifier: { filesystem: { filename: '/var/lib/authelia/notification.txt' } },
         ntp: { disable_startup_check: true },

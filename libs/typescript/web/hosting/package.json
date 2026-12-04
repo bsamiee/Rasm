@@ -24,12 +24,13 @@
         "./deploy": "./deploy/deploy.ts",
         "./head": "./vite/site-head.ts",
         "./hydrate": "./rendering/hydrate.ts",
-        "./identity": "./app/identity.ts",
+        "./identity": "./identity.ts",
         "./page": "./rendering/page.ts",
         "./server": {
             "workerd": "./server/workerd.ts",
             "default": "./server/node.ts"
         },
+        "./session": "./session.ts",
         "./template": "./rendering/template.ts",
         "./package.json": "./package.json"
     },
@@ -43,12 +44,13 @@
             "./deploy": "./dist/deploy/deploy.js",
             "./head": "./dist/vite/site-head.js",
             "./hydrate": "./dist/rendering/hydrate.js",
-            "./identity": "./dist/app/identity.js",
+            "./identity": "./dist/identity.js",
             "./page": "./dist/rendering/page.js",
             "./server": {
                 "workerd": "./dist/server/workerd.js",
                 "default": "./dist/server/node.js"
             },
+            "./session": "./dist/session.js",
             "./template": "./dist/rendering/template.js",
             "./package.json": "./package.json"
         },

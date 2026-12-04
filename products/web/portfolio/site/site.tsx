@@ -1,8 +1,7 @@
 import { useAtom, useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react';
 import { ModalDialog } from '@rasm/react-controls/modal-dialog';
-import { Identity } from '@rasm/web-hosting/identity';
+import { Session } from '@rasm/web-hosting/session';
 import { Match, Option } from 'effect';
-import { UrlParams } from 'effect/http';
 import { ArrowDown, ArrowUp, LucideProvider, Plus } from 'lucide-react';
 import { MotionConfig } from 'motion/react';
 import { lazy, Suspense, useEffect, useRef } from 'react';
@@ -72,12 +71,12 @@ const Site = () => {
                             </DialogTrigger>
                         )),
                         Match.when('signedIn', () => (
-                            <a className="quiet-link" href={Identity.href('signout', '/')} target="_top">
+                            <a className="quiet-link" href={Session.paths.signout} target="_top">
                                 Sign out
                             </a>
                         )),
                         Match.when('signedOut', () => (
-                            <a className="quiet-link" href={Identity.href('signin', `/?${UrlParams.toString({ [edit.name]: edit.value })}`)} target="_top">
+                            <a className="quiet-link" href={Session.signIn(`/?${new URLSearchParams({ [edit.name]: edit.value }).toString()}`)} target="_top">
                                 Owner sign-in
                             </a>
                         )),

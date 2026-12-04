@@ -1,6 +1,6 @@
 import { useAtomSet } from '@effect/atom-react';
 import { Field } from '@rasm/react-controls/field';
-import { Identity } from '@rasm/web-hosting/identity';
+import { Session } from '@rasm/web-hosting/session';
 import { Optic } from 'effect';
 import type { Atom } from 'effect/reactivity';
 import type { Ref } from 'react';
@@ -40,7 +40,7 @@ const Profile = ({ hero: heading, onChooseHero, ...state }: Pick<Atom.Success<ty
                     </PlacementFields>
                 </>
             )}
-            <a className="profile-signout" href={Identity.href('signout', '/')} target="_top">
+            <a className="profile-signout" href={Session.paths.signout} target="_top">
                 Sign out
             </a>
         </>
