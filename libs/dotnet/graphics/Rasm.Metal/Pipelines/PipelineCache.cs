@@ -167,15 +167,14 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     private Fin<IMTLLibrary> Library(Assembly assembly) =>
         libraries.FindOrAdd(assembly, () =>
             from name in Optional(assembly.GetName().Name).ToFin(Fault.Of(MetalReason.Missing, assembly))
-            from stream in Optional(assembly.GetManifestResourceStream($"{name}.metallib")).ToFin(Fault.Of(MetalReason.Missing, name))
+            from stream in Optional(assembly.GetManifestResourceStream($"{name}.metallib") as UnmanagedMemoryStream).ToFin(Fault.Of(MetalReason.Missing, name))
             from library in Loaded(stream, name)
             select library);
 
-    private Fin<IMTLLibrary> Loaded(Stream stream, string name) {
-        using Stream owned = stream;
-        byte[] bytes = GC.AllocateUninitializedArray<byte>(checked((int)owned.Length));
-        owned.ReadExactly(bytes);
-        return Refused(device.CreateLibrary(DispatchData.FromReadOnlySpan(bytes), out NSError error), error, name);
+    private unsafe Fin<IMTLLibrary> Loaded(UnmanagedMemoryStream stream, string name) {
+        using UnmanagedMemoryStream owned = stream;
+        using DispatchData data = DispatchData.FromReadOnlySpan(new ReadOnlySpan<byte>(owned.PositionPointer, checked((int)owned.Length)));
+        return Refused(device.CreateLibrary(data, out NSError error), error, name);
     }
 
     internal Fin<IMTLFunction> Function(Assembly library, string name) => Library(library).Bind(loaded => Function(loaded, name));
