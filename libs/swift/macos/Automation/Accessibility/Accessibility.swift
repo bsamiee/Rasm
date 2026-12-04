@@ -58,7 +58,6 @@ extension AXError: AXValueContent {
 
 let messagingTimeout: Duration = .seconds(1)
 let numberFormat: FloatingPointFormatStyle<Double> = FloatingPointFormatStyle(locale: Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.significantDigits(1...17))
-private let nameAttributes: [NSAccessibility.Attribute] = [.roleDescription, .role, .title, .description]
 
 extension NSAccessibility.Attribute {
     static let valueIncrement = Self(rawValue: kAXValueIncrementAttribute)
@@ -400,7 +399,10 @@ extension AXUIElement {
         return (error, value)
     }
 
-    func attributes(_ requested: [NSAccessibility.Attribute], interning intern: (AXUIElement) -> Int) -> (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) {
+    func attributes(
+        _ requested: [NSAccessibility.Attribute],
+        interning intern: (AXUIElement) -> Int? = { _ in nil },
+    ) -> (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) {
         var slots: CFArray?
         let error = unsafe AXUIElementCopyMultipleAttributeValues(self, requested.map(\.rawValue) as CFArray, [], &slots)
         let entries: [(NSAccessibility.Attribute, AttributeValue)] = zip(requested, (slots as? [AnyObject]) ?? []).compactMap {
@@ -409,15 +411,6 @@ extension AXUIElement {
             return value.map { (value: AttributeValue) -> (NSAccessibility.Attribute, AttributeValue) in (attribute, value) }
         }
         return (error, Dictionary(entries) { first, _ in first })
-    }
-
-    func attributes(_ requested: [NSAccessibility.Attribute]) -> (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue], handles: [AXUIElement]) {
-        var handles: [AXUIElement] = [self]
-        let (answer, values) = attributes(requested) { handle in
-            handles.append(handle)
-            return handles.count - 1
-        }
-        return (answer, values, handles)
     }
 
     func actions() -> (answer: AXError, actions: [NSAccessibility.Action]) {
@@ -602,7 +595,7 @@ extension AXUIElement {
     }
 
     var name: String {
-        let values = attributes(nameAttributes).values
+        let values = attributes([.roleDescription, .role, .title, .description]).values
         let role: String = values[.roleDescription]?.text.flatMap { text in text.isEmpty ? nil : text } ?? values[.role]?.text ?? NSAccessibility.Role.unknown.rawValue
         let label: String? = values[.title]?.text.flatMap { text in text.isEmpty ? nil : text } ?? values[.description]?.text.flatMap { text in text.isEmpty ? nil : text }
         return label.map { label in "\(role) \(String(reflecting: label))" } ?? role
