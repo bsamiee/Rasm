@@ -43,9 +43,9 @@ const REPORTING = Duration.seconds(5);
 const Manifest = Schema.Struct({
     name: Schema.String,
     bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])),
-}).annotate({ description: 'The name and bin field of an installed package.json, a string bin naming one command after the unscoped package name' });
+});
 
-const Listening = Schema.Struct({ port: Schema.Int }).annotate({ description: 'The address a TCP server returns once listening, its port the one the system chose' });
+const Listening = Schema.Struct({ port: Schema.Int });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,7 +57,7 @@ const environment = (root: string, set: Record.ReadonlyRecord<string, string> = 
 function limitToTest(file: string, args: readonly string[]): Spawned<SpawnSyncOptionsWithBufferEncoding>;
 function limitToTest<O extends SpawnSyncOptions>(file: string, args: readonly string[], options: O): Spawned<O>;
 function limitToTest(file: string, args: readonly string[], options: SpawnSyncOptions = {}): Spawned<SpawnSyncOptions> {
-    const { timeout, result } = Option.getOrThrowWith(Option.fromUndefinedOr(TestRunner.getCurrentTest<RunnerTestCase | undefined>()), () => new Cause.NoSuchElementError(`${file} spawns outside a test, whose timeout bounds the child`));
+    const { timeout, result } = Option.getOrThrowWith(Option.fromUndefinedOr(TestRunner.getCurrentTest<RunnerTestCase | undefined>()), () => new Cause.NoSuchElementError(`${file}: spawned outside a test, its timeout bounds the child`));
     const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
     const left = Math.max(1, (result?.startTime ?? now) + timeout - now);
     return [file, file === execPath && url() === undefined ? [`--process-timeout=${Math.max(1, left - Duration.toMillis(REPORTING))}ms`, ...args] : args, { ...options, timeout: left }];
