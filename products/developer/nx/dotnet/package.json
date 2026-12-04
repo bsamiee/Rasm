@@ -19,7 +19,6 @@
     ],
     "type": "module",
     "imports": {
-        "#/*": "./*.ts",
         "#/*.dll": "./*.dll"
     },
     "exports": {
@@ -31,7 +30,6 @@
     },
     "publishConfig": {
         "imports": {
-            "#/*": "./dist/*.js",
             "#/*.dll": "./*.dll"
         },
         "exports": {
