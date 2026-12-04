@@ -10,13 +10,27 @@ import { HttpApiBuilder, HttpApiError } from 'effect/http-api';
 import { Jwk, Jwt } from 'effect/jose';
 import { Host, NetAddress } from 'effect/net';
 import { HandlesApi } from '#/handles';
-import { callResult, type HandleState, openStore } from '#/store';
+import { HandleStore } from '#/store';
 import { registerToolkit, ToolCall } from '#/toolkit';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+interface HandleState {
+    readonly state: Context.Context<never>;
+    readonly pending: Record.ReadonlyRecord<string, Schema.Json>;
+    readonly dropped: number;
+    readonly held: readonly ((slot: HandleState) => HandleState)[];
+    readonly notices: readonly (typeof HandlesApi.Notice.Type)[];
+    readonly handed: readonly (typeof HandlesApi.Notice.Type)[];
+    readonly rows: typeof HandlesApi.Rows.Type;
+    readonly blocks: readonly McpSchema.ContentBlock[];
+    readonly calls: number;
+    readonly polls: number;
+    readonly inProgress: number;
+    readonly running: readonly { readonly call: number; readonly tool: string; readonly fiber: Fiber.Fiber<McpSchema.CallToolResult | McpSchema.InputRequired, McpSchema.InternalError>; readonly ends: Stream.Stream<string> }[];
+}
 interface CallEnd {
-    readonly exit: Option.Option<Parameters<typeof callResult>[0]>;
+    readonly exit: Option.Option<Exit.Exit<McpSchema.CallToolResult | McpSchema.InputRequired, McpSchema.InternalError>>;
     readonly detached: Option.Option<HandleState['running'][number]>;
 }
 type RowChange = Data.TaggedEnum<{ Shown: { readonly row: typeof HandlesApi.Row.Type }; Cleared: { readonly key: string } }>;
@@ -25,6 +39,8 @@ type Routed = Option.Option<{ readonly notice?: { readonly text: string; readonl
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FRESH: HandleState = { state: Context.empty(), pending: {}, dropped: 0, held: [], notices: [], handed: [], rows: { revision: 0, items: [] }, blocks: [], calls: 0, polls: 0, inProgress: 0, running: [] };
+const STORED = [...Struct.keys(HandleStore.Record.fields), 'pending'] as const;
+const COPIED = Struct.keys(Struct.omit(HandleStore.Record.fields, ['state', 'running']));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -116,10 +132,32 @@ class Handles extends Context.Service<
             lookup: (id: string) => Effect.tap(Effect.all({ id: Effect.succeed(id), row: TxSubscriptionRef.make(FRESH), fibers: FiberSet.make() }), ({ row }) => Effect.acquireRelease(TxSubscriptionRef.update(live, Record.set(id, row)), () => TxSubscriptionRef.update(live, Record.remove(id)))),
             idleTimeToLive: retention,
         });
-        const { secret, sequence, interrupted } = yield* openStore({ scheme, folder, live, handles, persisted });
+        const store = yield* HandleStore.open({ scheme, folder });
+        const sequence = yield* TxRef.make(store.sequence);
+        const interrupted = yield* Effect.forEach(
+            store.entries,
+            Effect.fnUntraced(function* ({ handle, body }: (typeof store.entries)[number]) {
+                const { row } = yield* RcMap.get(handles, handle);
+                yield* TxSubscriptionRef.update(row, (slot) => ({ ...slot, ...Struct.pick(body, COPIED), pending: body.state }));
+                return Array.map(body.running, (each) => ({ ...each, row }));
+            }, Effect.scoped),
+        );
+        yield* store.sync({
+            live,
+            sequence,
+            unchanged: unchangedHandle,
+            encode: (slot) =>
+                Effect.flatMap(Ref.get(persisted), (registry) =>
+                    Effect.map(Effect.all(Record.map(registry, Function.apply(slot.state))), (state) => ({
+                        ...Struct.pick(slot, COPIED),
+                        state: { ...slot.pending, ...state },
+                        running: Array.map(slot.running, Struct.pick(['call', 'tool'])),
+                    })),
+                ),
+        });
         const numbered = TxRef.modify(sequence, (count) => [count + 1, count + 1]);
-        yield* Effect.forEach(interrupted, ({ row, ...call }) => Effect.tx(Effect.flatMap(numbered, (at) => TxSubscriptionRef.update(row, finish(limit, at, call, Exit.interrupt())))), { discard: true });
-        const key = yield* Effect.orDie(Jwk.importSecret(secret, 'dir'));
+        yield* Effect.forEach(Array.flatten(interrupted), ({ row, ...call }) => Effect.tx(Effect.flatMap(numbered, (at) => TxSubscriptionRef.update(row, finish(limit, at, call, Exit.interrupt())))), { discard: true });
+        const key = yield* Effect.orDie(Jwk.importSecret(store.secret, 'dir'));
         const kept = Duration.format(retention);
         const HandleArgument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle a result gave, omit to start one; a handle idle for ${kept} ends` })) });
         const findHandle = (known: string) => Effect.flatMap(RcMap.getOption(handles, known), Effect.fromOption);
@@ -167,7 +205,7 @@ class Handles extends Context.Service<
                             Deferred.make<McpSchema.InputRequired>(),
                             SubscriptionRef.make({ last: -1, offset: 0 }),
                             SubscriptionRef.make(Array.empty<Stream.Stream<string>>()),
-                            TxRef.make({ exit: Option.none<Parameters<typeof callResult>[0]>(), detached: Option.none<HandleState['running'][number]>() }),
+                            TxRef.make({ exit: Option.none<Exit.Exit<McpSchema.CallToolResult | McpSchema.InputRequired, McpSchema.InternalError>>(), detached: Option.none<HandleState['running'][number]>() }),
                         ]);
                         const token = Schema.decodeUnknownOption(McpSchema.ProgressToken)(request.requestMetadata?.progressToken);
                         const ends = SubscriptionRef.changes(early).pipe(Stream.switchMap((streams) => Stream.mergeAll(streams, { concurrency: 'unbounded' })));
@@ -459,10 +497,19 @@ const hand =
         return next === slot && slot.polls === turn && slot.rows.revision <= rows ? Option.none() : Option.some([{ notices, rows: slot.rows }, next]);
     };
 const applyHeld = (slot: HandleState): HandleState => (slot.inProgress > 1 ? slot : slot.held.reduce<HandleState>((next, routed) => routed(next), { ...slot, held: [] }));
+const unchangedHandle = (before: HandleState | undefined, slot: HandleState) => STORED.every((field) => slot[field] === before?.[field]);
+const formatCallExit = (exit: Exit.Exit<McpSchema.CallToolResult | McpSchema.InputRequired, McpSchema.InternalError>) =>
+    Exit.match(exit, {
+        onSuccess: (result) => (Schema.is(McpSchema.InputRequired)(result) ? McpSchema.CallToolResult.make({ isError: true, content: [McpSchema.TextContent.make({ text: 'client input: asked, call the tool again' })] }) : result),
+        onFailure: (cause) =>
+            Cause.hasInterruptsOnly(cause)
+                ? McpSchema.CallToolResult.make({ content: [McpSchema.TextContent.make({ text: 'interrupted, server restarted, outcome unread' })] })
+                : McpSchema.CallToolResult.make({ isError: true, content: Array.map(Cause.prettyErrors(cause), ({ message }) => McpSchema.TextContent.make({ text: message })) }),
+    });
 const finish =
-    (limit: number, sequence: number, { call, tool }: Pick<HandleState['running'][number], 'call' | 'tool'>, exit: Parameters<typeof callResult>[0]) =>
+    (limit: number, sequence: number, { call, tool }: Pick<HandleState['running'][number], 'call' | 'tool'>, exit: Exit.Exit<McpSchema.CallToolResult | McpSchema.InputRequired, McpSchema.InternalError>) =>
     (slot: HandleState): HandleState => {
-        const result = callResult(exit);
+        const result = formatCallExit(exit);
         const [texts, blocks] = split(result);
         const line = new Row({ head: ['finished'], value: `call ${call} ${tool}`, facts: [...(blocks.length > 0 ? [Report.format.count(blocks.length, { one: 'block', other: 'blocks' })] : []), ...(result.isError === true ? ['failed'] : []), ...texts] });
         return place(limit, sequence, Option.some({ notice: { text: Report.text(new Report({ rows: [line], budget: globalThis.Number.POSITIVE_INFINITY })), push: true } }), true)({ ...slot, running: Array.filter(slot.running, (each) => each.call !== call), blocks: [...slot.blocks, ...blocks] });
