@@ -293,26 +293,30 @@ extension ProgramIdentity {
                     utilization: Gauge(label: "process.cpu.utilization", dimensions: [(OTelAttribute.cpu.mode, mode), ("unit", "1")]), ticks: ticks,
                 )
             }
-            let directions = [("read", \ResourceUsage.usage.ri_diskio_bytesread), ("write", \ResourceUsage.usage.ri_diskio_byteswritten)].map { direction, bytes in
-                (counter: Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, direction), ("unit", "By")]), bytes: bytes)
-            }
-            let events = [("process.paging.faults", "{fault}", \ResourceUsage.task.pti_faults), ("process.context_switches", "{context_switch}", \ResourceUsage.task.pti_csw)].map {
-                label,
-                unit,
-                count in (counter: Counter(label: label, dimensions: [("unit", unit)]), count: count)
-            }
+            let counts: [(counter: Counter, total: (ResourceUsage.Interval) -> Int64)] = [
+                (Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, "read"), ("unit", "By")]), { spent in spent.count(\.usage.ri_diskio_bytesread) }),
+                (Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, "write"), ("unit", "By")]), { spent in spent.count(\.usage.ri_diskio_byteswritten) }),
+                (Counter(label: "process.paging.faults", dimensions: [("unit", "{fault}")]), { spent in spent.count(\.task.pti_faults) }),
+                (Counter(label: "process.context_switches", dimensions: [("unit", "{context_switch}")]), { spent in spent.count(\.task.pti_csw) }),
+            ]
             let sizes = [("process.memory.usage", \ResourceUsage.usage.ri_resident_size), ("process.memory.virtual", \ResourceUsage.task.pti_virtual_size)].map { label, bytes in
                 (gauge: Gauge(label: label, dimensions: [("unit", "By")]), bytes: bytes)
             }
             let threads = Gauge(label: "process.thread.count", dimensions: [("unit", "{thread}")])
             let descriptors = Gauge(label: "process.unix.file_descriptor.count", dimensions: [("unit", "{file_descriptor}")])
-            let record = { (spent: ResourceUsage.Interval) in
-                for (time, utilization, ticks) in modes {
-                    time.increment(by: spent.measure(ticks) / .seconds(1))
-                    utilization.record(spent.measure(ticks) / spent.duration / processors)
+            var reached: (times: [Duration], counts: [Int64]) = (modes.map { _ in Duration.zero }, counts.map { _ in Int64.zero })
+            func record(_ spent: ResourceUsage.Interval) {
+                for (index, mode) in modes.enumerated() {
+                    let added = max(spent.end.lifetime.measure(mode.ticks) - reached.times[index], .zero)
+                    mode.time.increment(by: added / .seconds(1))
+                    mode.utilization.record(added / spent.duration / processors)
+                    reached.times[index] += added
                 }
-                for (counter, bytes) in directions { counter.increment(by: spent.count(bytes)) }
-                for (counter, count) in events { counter.increment(by: spent.count(count)) }
+                for (index, row) in counts.enumerated() {
+                    let added = max(row.total(spent.end.lifetime) - reached.counts[index], 0)
+                    row.counter.increment(by: added)
+                    reached.counts[index] += added
+                }
                 for (gauge, bytes) in sizes { gauge.record(spent.end[keyPath: bytes]) }
                 threads.record(spent.end.task.pti_threadnum)
                 descriptors.record(spent.end.descriptors)

@@ -31,7 +31,9 @@ package struct ResourceUsage: Encodable, Equatable, Sendable {
             }
         }
 
-        package func count<Value: FixedWidthInteger>(_ counter: KeyPath<ResourceUsage, Value>) -> Value { end[keyPath: counter] - (start?[keyPath: counter] ?? 0) }
+        package func count<Value: FixedWidthInteger>(_ counter: KeyPath<ResourceUsage, Value>) -> Int64 {
+            Int64(truncatingIfNeeded: end[keyPath: counter] &- (start?[keyPath: counter] ?? 0))
+        }
 
         package func measure(_ counter: KeyPath<ResourceUsage, UInt64>) -> Duration { Duration(machTicks: count(counter)) }
 
@@ -183,7 +185,7 @@ extension Duration {
         return timebase
     }()
 
-    fileprivate init(machTicks ticks: UInt64) {
+    fileprivate init(machTicks ticks: some BinaryInteger) {
         self = .nanoseconds(ticks) * Self.timebase.numer / Self.timebase.denom
     }
 }
