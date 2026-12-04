@@ -455,7 +455,7 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
                 ...constraints.added.map(({ name, text }) => sql`ALTER TABLE ${owner} ADD CONSTRAINT ${sql(name)} ${text} NOT VALID`),
                 ...Pg.#secured(planning, ddl, live, desired.policies, entry.prior),
                 ...Pg.#stamped(sql, owner, Option.none(), declared.name, entry.recorded, entry.identity),
-                ...stamps.flatMap(({ definition, recorded, stamp }) => Pg.#stamped(sql, owner, Option.some(definition.column.name), definition.column.name, recorded, stamp)),
+                ...stamps.flatMap(({ definition, recorded, metadata }) => Pg.#stamped(sql, owner, Option.some(definition.column.name), definition.column.name, recorded, metadata)),
                 ...added.flatMap(({ definition }) => definition.comment.statements?.(owner, Option.some(definition.column.name)) ?? []),
             ],
             concurrent: [...indexes.dropped, ...[...indexes.built, ...constraints.enforced.map((name) => sql`ALTER TABLE ${owner} ALTER CONSTRAINT ${sql(name)} ENFORCED`), ...validated.map((name) => sql`ALTER TABLE ${owner} VALIDATE CONSTRAINT ${sql(name)}`)].map((statement) => ({ statement, observed: [] }))],

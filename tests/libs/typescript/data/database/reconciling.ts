@@ -220,6 +220,7 @@ const stored = (table: string) => SqlClient.SqlClient.use((sql) => sql`SELECT * 
 const applied = ({ command }: Store, { declared: tables, retired, written = {} }: Step) =>
     SqlClient.SqlClient.use((sql) => Effect.tap(Catalog.reconcile(declared(tables, retired)), () => Effect.forEach(Record.toEntries(written), ([table, rows]) => command(sql`INSERT INTO ${sql(table)} ${sql.insert(rows)}`), { discard: true })));
 const pending = (catalog: Catalog) => Effect.map(Catalog.plan(catalog), Struct.pick(['statements', 'concurrent']));
+const findingsOf = (tables: Catalog['tables']) => Effect.map(Effect.flip(Catalog.reconcile(declared(tables))), (error) => (error._tag === 'ReconcileError' ? error.findings : error));
 const generated = (shape: Array.NonEmptyReadonlyArray<Sketch>) =>
     Array.map(shape, ({ columns }, table) => {
         const fields: Parameters<typeof Table.make>[1] = { id: Schema.String, ...Record.fromEntries(columns.map(({ kind, nullable }, column) => [`c${column}`, nullable ? Schema.NullOr(kinds[kind]) : kinds[kind]])) };
@@ -261,6 +262,32 @@ const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, st
             const textInReal = yield* Effect.flip(store.command(sql`INSERT INTO unions ${sql.insert({ ...row, id: 'b', real: 'not-a-number' })}`));
             const unsafeWhole = yield* Effect.flip(store.command(sql`INSERT INTO unions ${sql.insert({ ...row, id: 'c', whole: 9_007_199_254_740_992 })}`));
             assert.deepStrictEqual({ textInReal: textInReal._tag, unsafeWhole: store.fault(unsafeWhole), stored: yield* stored('unions') }, { textInReal: 'SqlError', unsafeWhole: store.check, stored: [row] });
+        }),
+    );
+    it.effect(
+        'refuses duplicate tables, colliding column names, duplicate indexes, and mismatched reference arity',
+        Effect.fnUntraced(function* () {
+            const alternate = Table.make('people', { code: Schema.String }, { key: ['code'] });
+            const colliding = Table.make('colliding', { id: Schema.String, userId: Schema.String, user_id: Schema.String, first: Schema.String, second: Schema.String }, { renamed: { first: 'oldName', second: 'old_name' } });
+            const doubled = Table.make('doubled', { id: Schema.String, a_b: Schema.String, a: Schema.String, b: Schema.String }, { indexes: [{ columns: ['a_b'] }, { columns: ['a', 'b'] }] });
+            const mismatched = Table.make('mismatched', { id: Schema.String, first: Schema.String, second: Schema.String }, { references: [{ columns: ['first', 'second'], table: people }] });
+            const arity = yield* Effect.map(Effect.flip(Catalog.reconcile(declared([people, mismatched]))), (error) => (error._tag === 'ReconcileError' ? error.findings.filter(({ reason }) => reason._tag === 'Unsupported' && reason.refusal === 'referenceArity') : error));
+            assert.deepStrictEqual(
+                {
+                    duplicateTable: yield* findingsOf([people, alternate]),
+                    duplicateColumn: yield* findingsOf([colliding]),
+                    duplicateIndex: yield* findingsOf([doubled]),
+                    referenceArity: arity,
+                    tables: yield* store.tables,
+                },
+                {
+                    duplicateTable: [{ table: 'people', columns: ['id', 'code'], reason: { _tag: 'Unsupported', refusal: 'duplicateTable' } }],
+                    duplicateColumn: [{ table: 'colliding', columns: ['user_id', 'first', 'second'], reason: { _tag: 'Unsupported', refusal: 'duplicateColumn' } }],
+                    duplicateIndex: [{ table: 'doubled', columns: ['a_b', 'a', 'b'], reason: { _tag: 'Unsupported', refusal: 'duplicateIndex' } }],
+                    referenceArity: [{ table: 'mismatched', columns: ['first', 'second'], reason: { _tag: 'Unsupported', refusal: 'referenceArity' } }],
+                    tables: [],
+                },
+            );
         }),
     );
     it.effect(

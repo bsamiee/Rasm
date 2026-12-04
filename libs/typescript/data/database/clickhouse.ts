@@ -234,14 +234,14 @@ const aligned = (entry: Reconciliation<Clickhouse['tables'][number] & { readonly
     };
 };
 const altered = (sql: SqlClient.SqlClient, entry: Aligned) => {
-    const restamped = entry.fields.filter(({ found, recorded: held, stamp }) => Option.isSome(found) && !Option.contains(held, stamp));
+    const restamped = entry.fields.filter(({ found, recorded: held, metadata }) => Option.isSome(found) && !Option.contains(held, metadata));
     const expiry = Option.filter(entry.declared.mergeTree.expires, () => Option.exists(entry.managed, ({ expires }) => !Equal.equals(expires, entry.stamp.expires)));
     const actions = [
         ...entry.dropping.map(({ name }) => sql`DROP COLUMN ${sql(name)}`),
         ...entry.added.map(({ text }) => sql`ADD COLUMN ${text}`),
         ...Option.toArray(entry.managed).flatMap(({ codecs }) => recoded(sql, entry.declared, Record.mapKeys(codecs, entry.renamed))),
         ...entry.missing.flatMap(({ kind, name, body }) => [sql`ADD ${sql.literal(kind)} ${sql(name)} ${body}`, ...(kinds[kind].stored ? [sql`MATERIALIZE ${sql.literal(kind)} ${sql(name)}`] : [])]),
-        ...restamped.map(({ definition, stamp }) => commented(sql, definition.column.name, stamp)),
+        ...restamped.map(({ definition, metadata }) => commented(sql, definition.column.name, metadata)),
         ...Option.toArray(Option.filter(entry.managed, (held) => !Equal.equals(held, entry.stamp))).map(() => sql`MODIFY COMMENT ${sql.literal(quoted(Formatter.formatJson(entry.stamp)))}`),
         ...Option.toArray(expiry).map((expires) => sql`MODIFY ${ttl(sql, expires)}`),
     ];
