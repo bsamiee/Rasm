@@ -3,7 +3,7 @@ import { Catalog } from '@rasm/database/catalog';
 import { Column } from '@rasm/database/column';
 import type { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/table';
-import { Array, DateTime, Effect, Record, Schema, Struct } from 'effect';
+import { Array, DateTime, Effect, Record, Schema, SchemaAST, Struct } from 'effect';
 import { SqlClient, type SqlError } from 'effect/sql';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -39,6 +39,9 @@ const denoted = Table.make('people', person, { retired: ['note'] });
 const relabeled = Table.make('people', { ...person, label: Schema.Int });
 const either = Table.make('people', { ...person, either: Schema.Union([Schema.String, Schema.Finite]) });
 const preset = Table.make('people', person, { defaults: { rank: 1.5 } });
+const invalid = Table.make('people', person, { defaults: { rank: Number.NaN } });
+const unbounded = Table.make('people', { ...person, rank: Schema.Union([Schema.Literal(1), Schema.make<Schema.Codec<number, number>>(SchemaAST.number)]) });
+const unions = Table.make('unions', { id: Schema.String, real: Schema.Union([Schema.Literal(1), Schema.Finite]), whole: Schema.Union([Schema.Literal(1), Schema.Int]), text: Schema.Union([Schema.FiniteFromString, Schema.String]) });
 const slugs = Table.make('slugs', { body: Schema.fromJsonString(Schema.Struct({ slug: Schema.String })), slug: Schema.String }, { key: ['slug'], generated: { slug: { from: 'body', path: ['slug'] } } });
 const seeded = {
     declared: [people, pets],
@@ -148,6 +151,8 @@ const refusals: readonly { readonly label: string; readonly declared: Catalog['t
         findings: [{ table: 'people', columns: ['either'], reason: { _tag: 'Unsupported', refusal: 'mixed' } }],
     },
     { label: 'a default its column schema refuses', declared: [preset, pets], findings: [{ table: 'people', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'invalid' } }] },
+    { label: 'a non-finite default value', declared: [invalid, pets], findings: [{ table: 'people', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'invalid' } }] },
+    { label: 'a numeric union containing an unbounded number', declared: [unbounded, pets], findings: [{ table: 'people', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'unbounded' } }] },
     {
         label: 'a key column computed from another column',
         declared: [people, slugs],
@@ -175,6 +180,8 @@ const bounded = Table.make('bounded', {
     ratio: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
     positive: Schema.Finite.check(Schema.isGreaterThan(0)),
     code: Schema.String.check(Schema.isBetweenCodePoints(1, 2)),
+    nonEmpty: Schema.NonEmptyString,
+    asciiTag: Schema.String.check(Schema.isAscii(), Schema.isMaxLength(3)),
     state: Schema.Literals(['open', 'closed']),
     level: Schema.Literals([1, 2]),
     step: Schema.Int.check(Schema.isMultipleOf(5)),
@@ -184,13 +191,15 @@ const bounded = Table.make('bounded', {
     since: Schema.DateFromString.check(DateTime.makeUnsafe('2026-01-01T00:00:00.000Z').pipe(DateTime.toDateUtc, Schema.isGreaterThanOrEqualToDate)),
     wide: Schema.BigIntFromString.check(Schema.isBetweenBigInt({ minimum: -7n, maximum: 7n })),
 });
-const valid = { ratio: 0.5, positive: 1, code: 'ab', state: 'open', level: 1, step: 5, slug: 'abc', shout: 'ABC', count: 1, since: '2026-06-01T00:00:00.000Z', wide: 0 };
+const valid = { ratio: 0.5, positive: 1, code: 'ab', nonEmpty: 'a', asciiTag: 'abc', state: 'open', level: 1, step: 5, slug: 'abc', shout: 'ABC', count: 1, since: '2026-06-01T00:00:00.000Z', wide: 0 };
 const bounds: readonly { readonly field: keyof typeof valid; readonly accepted: string | number; readonly refused: string | number }[] = [
     { field: 'ratio', accepted: 1, refused: 1.5 },
     { field: 'ratio', accepted: 0, refused: -0.5 },
     { field: 'positive', accepted: 0.5, refused: 0 },
     { field: 'code', accepted: '😀😀', refused: '😀😀😀' },
     { field: 'code', accepted: 'a', refused: '' },
+    { field: 'nonEmpty', accepted: 'x', refused: '' },
+    { field: 'asciiTag', accepted: 'abc', refused: 'abcd' },
     { field: 'state', accepted: 'closed', refused: 'archived' },
     { field: 'level', accepted: 2, refused: 3 },
     { field: 'step', accepted: 10, refused: 7 },
@@ -240,6 +249,18 @@ const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, st
             yield* store.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: 'accepted', [field]: accepted })}`);
             const error = yield* Effect.flip(store.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: 'refused', [field]: refused })}`));
             assert.deepStrictEqual({ fault: store.fault(error), stored: yield* sql`SELECT id FROM bounded ORDER BY 1` }, { fault: store.check, stored: [{ id: 'accepted' }] });
+        }),
+    );
+    it.effect(
+        'stores multi-member numeric and string unions in matching column types',
+        Effect.fnUntraced(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const row = { id: 'a', real: 2.5, whole: 2, text: 'hello' };
+            yield* Catalog.reconcile(declared([unions]));
+            yield* store.command(sql`INSERT INTO unions ${sql.insert(row)}`);
+            const textInReal = yield* Effect.flip(store.command(sql`INSERT INTO unions ${sql.insert({ ...row, id: 'b', real: 'not-a-number' })}`));
+            const unsafeWhole = yield* Effect.flip(store.command(sql`INSERT INTO unions ${sql.insert({ ...row, id: 'c', whole: 9_007_199_254_740_992 })}`));
+            assert.deepStrictEqual({ textInReal: textInReal._tag, unsafeWhole: store.fault(unsafeWhole), stored: yield* stored('unions') }, { textInReal: 'SqlError', unsafeWhole: store.check, stored: [row] });
         }),
     );
     it.effect(

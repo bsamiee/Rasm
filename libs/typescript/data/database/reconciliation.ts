@@ -305,13 +305,13 @@ const validateTable = (engine: Pick<Engine['Service'], 'policy' | 'fulltext' | '
     const invalidColumns = all
         .filter((entry) => {
             const values = [...Option.toArray(entry.default), ...(conditionValuesByColumn.get(entry.name) ?? []).flatMap(({ values: listed }) => (Option.isSome(listed) ? listed.value : []))];
-            return values.some((value) => Option.isNone(Schema.decodeOption(entry.schema)(value)));
+            return entry.refusals.includes('invalid') || values.some((value) => Option.isNone(Schema.decodeOption(entry.schema)(value)));
         })
         .map(Struct.get('name'));
     const mergeTreeColumns = [...Option.toArray(mergeTree.expires).map(Struct.get('column')), ...Option.toArray(mergeTree.version), ...Object.keys(mergeTree.codecs)];
     return [
-        ...ReconcileError.unsupported(owner, 'unbounded', all.filter(({ refusal }) => Option.contains(refusal, 'unbounded')).map(Struct.get('name'))),
-        ...ReconcileError.unsupported(owner, 'mixed', all.filter(({ refusal }) => Option.contains(refusal, 'mixed')).map(Struct.get('name'))),
+        ...ReconcileError.unsupported(owner, 'unbounded', all.filter(({ refusals }) => refusals.includes('unbounded')).map(Struct.get('name'))),
+        ...ReconcileError.unsupported(owner, 'mixed', all.filter(({ refusals }) => refusals.includes('mixed')).map(Struct.get('name'))),
         ...ReconcileError.unsupported(owner, 'generatedKey', all.filter(({ name, generated }) => Option.isSome(generated) && linked.has(name)).map(Struct.get('name'))),
         ...ReconcileError.unsupported(owner, 'invalid', invalidColumns),
         ...(engine.policy === undefined && Option.isSome(tenant) ? ReconcileError.unsupported(owner, 'tenant', [tenant.value.column.name]) : []),
