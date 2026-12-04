@@ -9,25 +9,25 @@ One `chrome-devtools` daemon per user attaches to running Chrome, and every Clau
 ```bash
 pgrep -xq 'Google Chrome' || open -g -a 'Google Chrome'
 chrome-devtools status | rg -q -- --auto-connect || chrome-devtools start --autoConnect --categoryExtensions --experimentalIncludeAllPages \
-    --experimentalDevtools --workspace=/
+    --experimentalDevtools --filesystemRoot=/
 ```
 
 - Commands with no daemon running start one with default flags on a scratch headless Chrome, so the lines above run before a session's first command
 - Pages keep the owner's sign-ins, extensions, and settings, and `--output-format json` prints each result as JSON
-- Chrome asks the owner to Allow each new CDP connection and remembers no answer, so `start` runs only when `status` lacks `--auto-connect`, the spelling `status` prints
+- Chrome asks the owner to Allow each new CDP connection and remembers no answer, so `start` runs only when `status` prints no `--auto-connect`
 - Connections end when the daemon stops, Chrome quits, or `restartBrowser()` runs, and a new one takes the lines above and an Allow
 
 ## [02]-[PAGES]
 
 Page commands take `pageId` from `list_pages`, which lists every page the daemon holds:
-- `new_page <url> --background` opens a tab behind the owner's work, and `close_page <pageId>` closes each tab a session opened before its final message
+- `new_page <url> --background` opens a tab behind the owner's work, and `close_page <pageId>` closes each tab a session opened before it ends
 - `take_snapshot <pageId>` prints element `uid`s that `click <pageId> <uid>`, `fill`, `hover`, and `evaluate_script --args` take
 - `evaluate_script '<source>' --pageId <pageId>` takes `async () => ...` source and returns JSON values
 - `navigate_page` and `new_page` refuse `chrome:` URLs other than `chrome://newtab` and `chrome://inspect`
 - Chrome Web Store pages take `click` on Add to Chrome, and the owner answers Chrome's Add extension dialog
 - `install_extension` loads an unpacked build folder and prints its id, and `list_extensions` lists unpacked extensions alone
 - `reload_extension` reinstalls an unpacked extension from its folder and closes its open pages, and `uninstall_extension` removes it
-- Chrome removes an extension `install_extension` or `reload_extension` installed at its next start, unless `chrome.runtime.reload()` ran on a page of the extension after it
+- Chrome drops an extension `install_extension` or `reload_extension` installed at its next start, unless its page ran `chrome.runtime.reload()` after
 
 ## [03]-[CHROME_PAGES]
 
@@ -92,18 +92,19 @@ Expressions on `chrome://flags` call its page proxy:
 - `exportFlags()` and `importFlags()` end the browser process unless flag `import-export-flags` is enabled
 - `restartBrowser()` restarts Chrome with its tabs and applies flags, which `Local State` `browser.enabled_labs_experiments` holds from then on
 - Flags under an expired milestone appear after `temporary-unexpire-flags-m<milestone>` is enabled and Chrome restarts
-- Flags change only a feature `chrome://version/?show-variations-cmd` shows in its rollout state, as Enabled changes nothing on one `--enable-features` lists
+- Enabled changes nothing on a feature the `--enable-features` list of `chrome://version/?show-variations-cmd` holds
 - `Default` leaves a feature to Chrome's code and field trials, either of which can enable it, and `Disabled` alone holds one off
 
 ## [06]-[EXTENSIONS]
 
 Expressions on `chrome://extensions` and on an extension's own pages change installed extensions:
-- `chrome.developerPrivate.updateExtensionConfiguration` on `chrome://extensions` takes `extensionId` with `fileAccess`, `incognitoAccess`, or `pinnedToToolbar`
-- `chrome.developerPrivate.loadUnpacked({ failQuietly: true, populateError: true })` opens a folder picker and loads an extension that lasts across starts
+- `chrome.developerPrivate.updateExtensionConfiguration` takes `extensionId` with `fileAccess`, `incognitoAccess`, or `pinnedToToolbar`
+- `chrome.developerPrivate.loadUnpacked({ failQuietly: true, populateError: true })` opens a folder picker, its load lasting across starts
 - Folder pickers take a sidebar row, then a folder row, then Select, and Chrome resolves a symlink to its target
 - `chrome.developerPrivate.updateExtensionCommand({ extensionId, commandName, keybinding })` binds a shortcut a reinstall left inactive
 - Extension pages open as `chrome-extension://<id>/<page>`, where `browser.runtime.sendMessage(<message>)` sends what a page's own script sends
-- Dashboard of uBlock Origin Lite takes `{ what: "applyRulesets", enabledRulesets }`, `{ what: "setDefaultFilteringMode", level }`, and `{ what: "getOptionsPageData" }`
+- Dashboard of uBlock Origin Lite takes `{ what: "applyRulesets", enabledRulesets }` and `{ what: "setDefaultFilteringMode", level }`
+- Dashboard of uBlock Origin Lite answers `{ what: "getOptionsPageData" }` with its settings
 - Filtering level 3 (Complete) of uBlock Origin Lite holds once `browser.permissions.contains({ origins: ["<all_urls>"] })` returns true
 
 ## [07]-[LIMITS]

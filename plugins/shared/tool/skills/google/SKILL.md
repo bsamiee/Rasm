@@ -13,7 +13,7 @@ Google work runs through `gog` for every account and service, GAM for Workspace 
 ## [01]-[ACCOUNTS]
 
 Accounts route by flag, `gog auth list` naming each account and alias:
-- No `-a` -> account or alias `GOG_ACCOUNT` names, else the only stored OAuth account, else exit 2 with `missing --account`
+- No `-a` -> `GOG_ACCOUNT`, else the default `gog auth manage` sets, else the only stored token, else exit 2 with `missing --account`
 - `-a <workspace>` -> Workspace account alias, a service account with domain-wide delegation and no OAuth
 - Chat, Keep, Groups, Admin, directory, Drive labels, and Gmail delegates answer under a Workspace alias alone, a personal account refuses them
 - `gcloud auth login --update-adc` signs in `gcloud` and application-default credentials in one consent, held by grant `Google Cloud SDK`
@@ -22,7 +22,7 @@ Accounts route by flag, `gog auth list` naming each account and alias:
 - `~/Library/CloudStorage/GoogleDrive-<email>/` holds `My Drive` and `Shared drives` of each account as plain files, native Docs files as stubs
 
 Errors naming a missing token or `gog auth add` have causes other than an expired token:
-- `GOG_KEYRING_PASSWORD` absent from the process -> `gog auth doctor --check --json --no-input` names it in row `keyring.password`, the fix is the variable
+- `GOG_KEYRING_PASSWORD` absent -> row `keyring.password` of `gog auth doctor --check --json --no-input` names it, and the variable fixes it
 - `api call` under a Workspace alias -> scope asked is outside the delegation, `--scope` names a delegated scope the method accepts
 - Expired or revoked personal token -> browser reauth in [06]-[REAUTH]
 
@@ -39,7 +39,7 @@ Errors naming a missing token or `gog auth add` have causes other than an expire
 |  [07]   | Cloud projects, IAM, API enablement, buckets, BigQuery        | `gcloud`, `bq`                | Typed commands and short-lived tokens  |
 |  [08]   | Reading a Drive file's bytes                                  | CloudStorage mount            | No API call                            |
 |  [09]   | Visual check of a slide                                       | Slides connector thumbnail    | Connector account's files alone        |
-|  [10]   | YouTube download, transcript                                  | `yt-dlp`, NotebookLM          | `gog youtube` holds no media           |
+|  [10]   | YouTube download, transcript                                  | `yt-dlp`, Gemini Notebook     | `gog youtube` holds no media           |
 |  [11]   | Read status, Split Inbox, snippets, reminders, shared threads | `superhuman-mail` MCP         | Superhuman state Gmail lacks           |
 |  [12]   | Chrome pages, settings, flags, extensions                     | `chrome-devtools`             | Owner's profile and `chrome://` pages  |
 
@@ -55,16 +55,17 @@ Command contracts come from the tools at their installed version:
 ## [04]-[OUTPUT]
 
 Output shapes differ from the Google APIs:
-- `gog` JSON renames API fields (`admin users list` prints `email`, `admin`, never `primaryEmail`, `isAdmin`), so one record is read before `--select` names fields
+- `gog` JSON renames API fields (`email` and `admin` for `primaryEmail` and `isAdmin`), so one record is read before `--select` names fields
 - `raw` subcommands and `--raw` flags print the API's own shape
 - `--results-only` drops `nextPageToken`, `--all` reads every page, `gmail search --count` totals a query, `--ids-only` skips per-thread fetches
 - Bulk Gmail reads meet per-user quota as exit 7 (`rateLimitExceeded`), smaller pages and a pause clear it
-- GAM `print ... formatjson` prints CSV with key columns and one `JSON` column, read by `duckdb -c "select * from read_csv('<file>')"` then `json` functions, `info` and `show` with `formatjson` print JSON
+- GAM `print ... formatjson` prints CSV of key columns and one `JSON` column, which `duckdb` reads through `read_csv` and `json` functions
+- GAM `info` and `show` with `formatjson` print JSON
 
 ## [05]-[EDITS]
 
 Edits target stable anchors in place of computed positions:
-- Docs: `docs update --at '<literal text>'` replaces matched text, `--occurrence <n>` picks one match of many, `docs find-range` prints a UTF-16 range for `--replace-range`
+- Docs: `docs update --at '<text>'` replaces a match, `--occurrence <n>` picks one, `docs find-range` prints UTF-16 ranges for `--replace-range`
 - Docs: `docs cat` reads the default tab alone, `--all-tabs` reads every tab, `docs list-tabs` names tab IDs that `--tab` takes on reads and writes
 - Docs: `docs write --markdown --replace --tab <tab>` replaces a whole tab with formatted content, `docs update --markdown` inserts and keeps the tab
 - Slides: element object IDs come from `slides raw`, `slides read-slide` prints text without them
@@ -74,16 +75,18 @@ Edits target stable anchors in place of computed positions:
 
 ## [06]-[REAUTH]
 
-Personal OAuth reauth requests each scope the stored token holds, as `--services all-user` drops granted scopes and adds others, consent completing in the signed-in Chrome:
+Personal OAuth reauth requests each scope the stored token holds, as `--services all-user` drops granted scopes and adds others. Flag `--remote` splits the flow into a consent URL and a code exchange, and the owner consents in the signed-in Chrome:
 
 ```bash
 read -r services scopes < <(gog auth list --json --no-input | jq -r '.accounts[] | select(.email == "<account>") | [.services, .scopes] | map(join(",")) | join(" ")')
-tmux -L gog-auth new-session -d -s auth -x 200 -y 50
-tmux -L gog-auth send-keys -t auth "gog auth add <account> --services $services --extra-scopes $scopes --force-consent --timeout 15m" Enter
-tmux -L gog-auth capture-pane -t auth -p -J -S - | rg -o 'https://accounts\.google\.com[^ ]+' | tail -n 1 > "$url_file"
-open -g "$(cat "$url_file")&login_hint=<account>"
+flow=(<account> --services "$services" --extra-scopes "$scopes" --force-consent --remote --no-input)
+open -g "$(gog auth add "${flow[@]}" --step 1 --json | jq -r .auth_url)&login_hint=<account>"
+read -r page callback < <(chrome-devtools list_pages --output-format json | jq -r '.pages[] | select(.url | contains("/oauth2/callback?")) | "\(.id) \(.url)"')
+gog auth add "${flow[@]}" --step 2 --auth-url "$callback"
+chrome-devtools close_page "$page"
 ```
 
-- `capture-pane` without `-J` wraps the URL at pane width, and Google answers a URL missing `response_type` with `Invalid OAuth Request`
+- Consent ends on a refused `http://127.0.0.1:<port>/oauth2/callback` page holding the code, so the callback read follows the owner's reply
+- Step 2 takes the flags of step 1 within 10 minutes of it, as gog keeps the flow's state that long and refuses a callback whose flags differ
+- `gog auth add` without `--remote` opens the consent page in front through `open` and waits on a listener
 - Unverified app screen -> `Continue` is the low-emphasis link, `Back to safety` aborts
-- Listener stops at `--timeout` and the pane returns to a prompt, so a stalled flow restarts the CLI leg in place of reusing its URL
