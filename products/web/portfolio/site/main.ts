@@ -5,4 +5,4 @@ import { sitePage } from '#/site/page.tsx';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-Effect.runSync(sitePage.pipe(hydrate));
+sitePage.pipe(hydrate, Effect.runSync);

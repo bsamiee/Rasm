@@ -9,7 +9,7 @@ import { createElement, Suspense, use } from 'react';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Sheet = ({ drawn }: { readonly drawn: Promise<string> }) => createElement('p', null, use(drawn));
-const served = Effect.fn('served')(
+const renderPage = Effect.fn('renderPage')(
     function* (drawn: Effect.Effect<string>, policy?: Page<typeof Schema.String>['policy']) {
         const sheet = Effect.runPromiseWith(yield* Effect.context<never>())(drawn);
         const page = new Page({
@@ -34,7 +34,7 @@ it.effect(
     'sends the document head and the fallback of suspended content before that content settles, then the content',
     Effect.fnUntraced(function* () {
         const drawn = yield* Deferred.make<string>();
-        const { text } = yield* drawn.pipe(Deferred.await, served);
+        const { text } = yield* drawn.pipe(Deferred.await, renderPage);
         const [shell, rest] = yield* Stream.peel(text, Sink.reduceWhile(Function.constant(''), Predicate.not(String.includes('Drawing sheet')), String.concat));
         assert.deepStrictEqual({ module: shell.includes('<script type="module" src="/assets/main-4f2a.js"></script>'), fallback: shell.includes('Drawing sheet'), settled: shell.includes('Sheet A-101') }, { module: true, fallback: true, settled: false });
         yield* Deferred.succeed(drawn, 'Sheet A-101');
@@ -45,7 +45,7 @@ it.effect(
 it.effect(
     'renders one document in the template language whose head holds the template tags and the metadata the page states',
     Effect.fnUntraced(function* () {
-        const { headers, text } = yield* served(Effect.succeed('Sheet A-101'));
+        const { headers, text } = yield* renderPage(Effect.succeed('Sheet A-101'));
         const page = yield* Stream.mkString(text);
         const head = page.slice(page.indexOf('<head>'), page.indexOf('</head>'));
         assert.deepStrictEqual(
@@ -65,7 +65,7 @@ it.effect(
 it.effect(
     'carries request data in a script no value closes, decoding to the value served',
     Effect.fnUntraced(function* () {
-        const { page, text } = yield* served(Effect.succeed('Sheet A-101'));
+        const { page, text } = yield* renderPage(Effect.succeed('Sheet A-101'));
         const html = yield* Stream.mkString(text);
         const open = `<script id="${page.data.id}" type="application/json">`;
         const data = html.slice(html.indexOf(open) + open.length);
@@ -78,25 +78,25 @@ it.effect(
     'states the content security policy with the sources of the request and one nonce every inline script it sends holds',
     Effect.fnUntraced(function* () {
         const drawn = yield* Deferred.make<string>();
-        const { headers, text } = yield* served(Deferred.await(drawn), { 'script-src': ["'self'"], 'connect-src': ["'self'"] });
+        const { headers, text } = yield* renderPage(Deferred.await(drawn), { 'script-src': ["'self'"], 'connect-src': ["'self'"] });
         const policy = yield* Effect.fromNullishOr(headers.get('content-security-policy'));
         const nonce = yield* Effect.fromOption(Option.flatMap(String.match(/'nonce-(?<nonce>[^']+)'/u)(policy), Array.get(1)));
         yield* Deferred.succeed(drawn, 'Sheet A-101');
-        const inline = Array.fromIterable((yield* Stream.mkString(text)).matchAll(/<script(?![^>]*(?:src=|application\/json))[^>]*>/gu));
+        const held = Array.dedupe((yield* Stream.mkString(text)).matchAll(/<script(?![^>]*(?:src=|application\/json))[^>]*>/gu).map(([tag]) => tag.includes(`nonce="${nonce}"`)).toArray());
         const directives = pipe(
             String.split(policy, ';'),
             Array.map((directive) => String.split(String.trim(directive), /\s+/u)),
             Array.map(([name, ...sources]) => [name, new Set(sources)] as const),
             Record.fromEntries,
         );
-        assert.deepStrictEqual({ directives, held: Array.dedupe(inline.map(([tag]) => tag.includes(`nonce="${nonce}"`))) }, { directives: { 'script-src': new Set(["'self'", `'nonce-${nonce}'`]), 'connect-src': new Set(["'self'", 'https://bucket.example']) }, held: [true] });
+        assert.deepStrictEqual({ directives, held }, { directives: { 'script-src': new Set(["'self'", `'nonce-${nonce}'`]), 'connect-src': new Set(["'self'", 'https://bucket.example']) }, held: [true] });
     }),
 );
 
 it.effect(
     'sets no content security policy for a page stating none',
     Effect.fnUntraced(function* () {
-        const { headers } = yield* served(Effect.succeed('Sheet A-101'));
+        const { headers } = yield* renderPage(Effect.succeed('Sheet A-101'));
         assert.isFalse(headers.has('content-security-policy'));
     }),
 );

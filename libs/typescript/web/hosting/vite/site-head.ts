@@ -10,7 +10,6 @@ import { Array, Cause, Deferred, Duration, Effect, FileSystem, flow, Function, M
 import { type ChildNode, list, parse } from 'postcss';
 import { type DevEnvironment, type HtmlTagDescriptor, normalizePath, type Plugin, type ResolvedConfig, type Rolldown } from 'vite';
 import type { WebAppManifest } from 'web-app-manifest';
-import { HostingError } from '#/app/error';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -77,12 +76,12 @@ const headAssets = Effect.fnUntraced(function* ({ root, base }: ResolvedConfig, 
                 basePath: base,
                 resolveSvgName: Function.identity,
             }),
-        catch: HostingError.of('Build', `icon instructions of ${MARK}`),
+        catch: (cause) => new Cause.UnknownError(cause, `icon instructions of ${MARK}`),
     });
     const webManifest = 'manifest.webmanifest';
     const href = `${base}${webManifest}`;
     const icons = yield* Effect.all(
-        Record.map({ ...generated.favicon, ...generated.apple, ...generated.transparent, ...generated.maskable }, ({ name, mimeType, buffer }) => Effect.map(Effect.tryPromise({ try: buffer, catch: HostingError.of('Build', `icon ${name} of ${MARK}`) }), (source) => ({ name, mimeType, source }))),
+        Record.map({ ...generated.favicon, ...generated.apple, ...generated.transparent, ...generated.maskable }, ({ name, mimeType, buffer }) => Effect.map(Effect.tryPromise({ try: buffer, catch: (cause) => new Cause.UnknownError(cause, `icon ${name} of ${MARK}`) }), (source) => ({ name, mimeType, source }))),
         { concurrency: 'unbounded' },
     );
     const links = Array.filterMap(Object.values({ ...generated.favicon, ...generated.apple }), ({ linkObject }) => (linkObject === undefined ? Result.failVoid : Result.succeed(headTag('link', Struct.omit(linkObject, ['id'])))));

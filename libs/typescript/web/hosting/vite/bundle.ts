@@ -3,11 +3,10 @@ import { fileURLToPath } from 'node:url';
 import type { CloudflareConfig } from '@cloudflare/vite-plugin';
 import { layer } from '@effect/platform-node/NodeServices';
 import { bindings } from 'cf/config';
-import { Array, Effect, FileSystem, Function, Record, Result } from 'effect';
+import { Array, Cause, Effect, FileSystem, Function, Record, Result } from 'effect';
 import { CorePaths } from 'miniflare';
 import { type Plugin, searchForWorkspaceRoot } from 'vite';
 import { WebApp } from '#/app';
-import { HostingError } from '#/app/error';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -53,7 +52,7 @@ const nodeBundle = (entry: string): Plugin => ({
         order: 'post',
         handler: (builder) =>
             Effect.fromNullishOr(builder.environments[WebApp.bundle.environment]).pipe(
-                Effect.flatMap((target) => Effect.tryPromise({ try: () => builder.build(target), catch: HostingError.of('Build', `${WebApp.bundle.environment} environment of ${entry}`) })),
+                Effect.flatMap((target) => Effect.tryPromise({ try: () => builder.build(target), catch: (cause) => new Cause.UnknownError(cause, `${WebApp.bundle.environment} environment of ${entry}`) })),
                 Effect.asVoid,
                 Effect.runPromise,
             ),
