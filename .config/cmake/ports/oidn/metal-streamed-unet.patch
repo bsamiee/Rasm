@@ -1,0 +1,1446 @@
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/concat_conv.cpp oidn-p/core/concat_conv.cpp
+--- oidn-251/core/concat_conv.cpp	2026-08-13 18:50:58
++++ oidn-p/core/concat_conv.cpp	2026-12-03 20:25:55
+@@ -43,7 +43,7 @@
+ 
+   void ConcatConvBase::setSrc(const Ref<Tensor>& src0, const Ref<Tensor>& src1)
+   {
+-    if (!src0 || src0->getDesc() != src0Desc || !src1 || src1->getDesc() != src1Desc)
++    if (!src0 || !src0->getDesc().isRowsOf(src0Desc) || !src1 || !src1->getDesc().isRowsOf(src1Desc))
+       throw std::invalid_argument("invalid concat+conv source");
+ 
+     this->src0 = src0;
+@@ -62,7 +62,7 @@
+ 
+   void ConcatConvBase::setDst(const Ref<Tensor>& dst)
+   {
+-    if (!dst || dst->getDesc() != dstDesc)
++    if (!dst || !dst->getDesc().isRowsOf(dstDesc))
+       throw std::invalid_argument("invalid concat+conv destination");
+ 
+     this->dst = dst;
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/conv.cpp oidn-p/core/conv.cpp
+--- oidn-251/core/conv.cpp	2026-08-13 18:50:58
++++ oidn-p/core/conv.cpp	2026-12-03 20:25:55
+@@ -50,7 +50,7 @@
+ 
+   void Conv::setSrc(const Ref<Tensor>& src)
+   {
+-    if (!src || src->getDesc() != srcDesc)
++    if (!src || !src->getDesc().isRowsOf(srcDesc))
+       throw std::invalid_argument("invalid convolution source");
+ 
+     this->src = src;
+@@ -77,7 +77,7 @@
+ 
+   void Conv::setDst(const Ref<Tensor>& dst)
+   {
+-    if (!dst || dst->getDesc() != dstDesc)
++    if (!dst || !dst->getDesc().isRowsOf(dstDesc))
+       throw std::invalid_argument("invalid convolution destination");
+ 
+     this->dst = dst;
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/device.h oidn-p/core/device.h
+--- oidn-251/core/device.h	2026-08-13 18:50:58
++++ oidn-p/core/device.h	2026-12-03 20:25:55
+@@ -101,6 +101,7 @@
+     TensorLayout getTensorLayout() const { return tensorLayout; }
+     TensorLayout getWeightLayout() const { return weightLayout; }
+     int getTensorBlockC() const { return tensorBlockC; }
++    int getStreamRows() const { return streamRows; }
+     int getMinTileAlignment() const { return minTileAlignment; }
+     virtual bool needWeightAndBiasOnDevice() const { return true; }
+ 
+@@ -157,6 +158,7 @@
+     DataType weightDataType = DataType::Float32;
+     TensorLayout tensorLayout = TensorLayout::chw;
+     TensorLayout weightLayout = TensorLayout::oihw;
++    int streamRows = 0;
+     int tensorBlockC = 1;
+     int minTileAlignment = 1; // minimum spatial tile alignment in pixels
+ 
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/graph.cpp oidn-p/core/graph.cpp
+--- oidn-251/core/graph.cpp	2026-08-13 18:50:58
++++ oidn-p/core/graph.cpp	2026-12-03 20:26:12
+@@ -376,6 +376,9 @@
+       srcAllocIDs.push_back(tensorAllocs[srcOp.get()]->id);
+     tensorScratchPlanner.addDepAllocs(opID, srcAllocIDs, concatSrcs);
+ 
++    Node node;
++    for (const auto& srcOp : srcOps) node.srcs.push_back(tensorAllocs[srcOp.get()]);
++    nodes.push_back(node);
+     ops.push_back(op);
+     workAmount += op->getWorkAmount();
+     dirty = true;
+@@ -397,6 +400,8 @@
+     tensorAllocs[op.get()] = dstAlloc;
+ 
+     addOp(op, srcOps, concatSrcs);
++    nodes.back().dst = dstAlloc;
++    dstAlloc->producer = int(nodes.size()) - 1;
+     return dstAlloc;
+   }
+ 
+@@ -417,9 +422,72 @@
+     // Compute the total scratch size
+     scratchByteSize = opScratchByteSize + tensorScratchByteSize;
+ 
++    if (const int strip = engine->getDevice()->getStreamRows())
++    {
++      planStream(strip, 16);
++      size_t size = 0;
++      for (auto& node : nodes) if (node.dst)
++      {
++        node.dst->byteOffset = size;
++        const auto sa = engine->getBufferByteSizeAndAlignment(node.dst->desc.getByteSize(), Storage::Device);
++        size = round_up(size, sa.alignment);
++        node.dst->byteOffset = size;
++        size += sa.size;
++      }
++      scratchByteSize = opScratchByteSize + round_up(size, memoryAlignment);
++    }
++
+     dirty = false;
+   }
+ 
++  void Graph::planStream(int strip, int batch)
++  {
++    const int n = int(ops.size());
++    steps.clear();
++    std::vector<int> produced(n, 0);
++    std::function<void(int, int)> require = [&](int i, int rows)
++    {
++      const int scale = ops[i]->getDstRowScale(), count = ops[i]->getRowCount();
++      const int end = min(rows * scale, count);
++      while (produced[i] < end)
++      {
++        const int begin = produced[i];
++        const int stop = min(count, begin + max(round_up(batch * count / ops.back()->getRowCount(), 2), 2));
++        for (size_t s = 0; s < nodes[i].srcs.size(); ++s)
++          require(nodes[i].srcs[s]->producer, ops[i]->getSrcRowEnd(int(s), stop));
++        steps.push_back({i, begin, stop});
++        produced[i] = stop;
++      }
++    };
++    const int last = n - 1, H = ops[last]->getRowCount();
++    for (int r = 0; r < H; r += strip)
++    {
++      const int end = min(H, r + strip);
++      require(nodes[last].srcs[0]->producer, end);
++      steps.push_back({last, r, end});
++    }
++    std::vector<int> next(n, 0), capacity(n, 0), written(n, 0);
++    for (const auto& step : steps)
++    {
++      if (nodes[step.op].dst)
++      {
++        written[step.op] = step.end / ops[step.op]->getDstRowScale();
++        int low = written[step.op];
++        for (int i = 0; i < n; ++i)
++          for (size_t s = 0; s < nodes[i].srcs.size(); ++s)
++            if (nodes[i].srcs[s]->producer == step.op && next[i] < ops[i]->getRowCount())
++              low = min(low, max(ops[i]->getSrcRowBegin(int(s), next[i]), 0));
++        capacity[step.op] = max(capacity[step.op], written[step.op] - low);
++      }
++      next[step.op] = step.end;
++    }
++    for (int i = 0; i < n; ++i) if (nodes[i].dst)
++    {
++      auto& desc = nodes[i].dst->desc;
++      desc.dims[1] = desc.paddedDims[1] = min(round_up(capacity[i], 2), desc.dims[1]);
++    }
++  }
++
+   bool Graph::isSupported() const
+   {
+     for (const auto& opTensorAllocPair : tensorAllocs)
+@@ -460,6 +528,8 @@
+       throw std::logic_error("graph cannot be cleared after finalization");
+ 
+     cleanup();
++    nodes.clear();
++    steps.clear();
+     ops.clear();
+     scratch.reset();
+     scratchByteSize = 0;
+@@ -478,7 +548,7 @@
+     {
+       auto& alloc = opTensorAllocPair.second;
+       const size_t byteOffset = tensorScratchPlanner.getAllocByteOffset(alloc->id);
+-      alloc->tensor = scratch->newTensor(alloc->desc, tensorScratchByteOffset + byteOffset);
++      alloc->tensor = scratch->newTensor(alloc->desc, tensorScratchByteOffset + (steps.empty() ? byteOffset : alloc->byteOffset));
+     }
+ 
+     for (auto& lazyInit : lazyInits)
+@@ -501,6 +571,25 @@
+   {
+     if (!finalized)
+       throw std::logic_error("graph not finalized");
++
++    if (!steps.empty())
++    {
++      size_t done = 0, reported = 0;
++      const size_t total = steps.size();
++      for (const auto& step : steps)
++      {
++        ops[step.op]->setRows(step.begin, step.end);
++        ops[step.op]->submit(nullptr);
++        ++done;
++        if (progress && step.op == int(ops.size()) - 1 && (done == total || step.end * 16 / ops.back()->getRowCount() != step.begin * 16 / ops.back()->getRowCount()))
++        {
++          const size_t target = workAmount * done / total;
++          Progress::submitUpdate(engine, progress, target - reported);
++          reported = target;
++        }
++      }
++      return;
++    }
+ 
+   #if defined(OIDN_MICROBENCH)
+     double totalTime = 0;
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/graph.h oidn-p/core/graph.h
+--- oidn-251/core/graph.h	2026-08-13 18:50:58
++++ oidn-p/core/graph.h	2026-12-03 20:25:55
+@@ -87,6 +87,8 @@
+     {
+       TensorDesc desc; // tensor descriptor
+       int id;          // allocation ID used by the scratch planner
++      size_t byteOffset = 0;
++      int producer = -1;
+ 
+       // Set only when planning allocations
+       Ref<Tensor> tensor;
+@@ -104,6 +106,11 @@
+                                        const TensorDesc& dstDesc,
+                                        bool concatSrcs = false);
+ 
++    struct Node { std::vector<std::shared_ptr<TensorAlloc>> srcs; std::shared_ptr<TensorAlloc> dst; };
++    struct Step { int op, begin, end; };
++    void planStream(int strip, int batch);
++    std::vector<Node> nodes;
++    std::vector<Step> steps;
+     void planAllocs();
+     void cleanup();
+ 
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/input_process.cpp oidn-p/core/input_process.cpp
+--- oidn-251/core/input_process.cpp	2026-08-13 18:50:58
++++ oidn-p/core/input_process.cpp	2026-12-03 20:25:55
+@@ -44,7 +44,7 @@
+ 
+   void InputProcess::setDst(const Ref<Tensor>& dst)
+   {
+-    if (!dst || dst->getDesc() != dstDesc)
++    if (!dst || !dst->getDesc().isRowsOf(dstDesc))
+       throw std::invalid_argument("invalid input processing destination");
+ 
+     this->dst = dst;
+@@ -66,7 +66,7 @@
+       throw std::logic_error("input processing source/destination not set");
+     if (tile.hSrcBegin + tile.H > getMainSrc()->getH() ||
+         tile.wSrcBegin + tile.W > getMainSrc()->getW() ||
+-        tile.hDstBegin + tile.H > dst->getH() ||
++        tile.hDstBegin + tile.H > dstDesc.getH() ||
+         tile.wDstBegin + tile.W > dst->getW())
+       throw std::out_of_range("input processing source/destination out of bounds");
+   }
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/op.h oidn-p/core/op.h
+--- oidn-251/core/op.h	2026-08-13 18:50:58
++++ oidn-p/core/op.h	2026-12-03 20:25:55
+@@ -32,6 +32,14 @@
+     // Returns the estimated amount of work for progress monitoring
+     virtual size_t getWorkAmount() const { return 1; }
+ 
++    // Row streaming: rows the operation processes, and the source and destination rows they use
++    virtual int getRowCount() const { return 0; }
++    virtual int getSrcRowBegin(int src, int begin) const { return begin; }
++    virtual int getSrcRowEnd(int src, int end) const { return end; }
++    virtual int getDstRowEnd(int end) const { return end; }
++    virtual int getDstRowScale() const { return 1; }
++    virtual void setRows(int begin, int end) {}
++
+     // Name for debugging purposes
+     std::string getName() const { return name; }
+     void setName(const std::string& name) { this->name = name; }
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/output_process.cpp oidn-p/core/output_process.cpp
+--- oidn-251/core/output_process.cpp	2026-08-13 18:50:58
++++ oidn-p/core/output_process.cpp	2026-12-03 20:25:55
+@@ -16,7 +16,7 @@
+ 
+   void OutputProcess::setSrc(const Ref<Tensor>& src)
+   {
+-    if (!src || src->getDesc() != srcDesc)
++    if (!src || !src->getDesc().isRowsOf(srcDesc))
+       throw std::invalid_argument("invalid output processing source");
+ 
+     this->src = src;
+@@ -44,7 +44,7 @@
+   {
+     if (!src || !dst)
+       throw std::logic_error("output processing source/destination not set");
+-    if (tile.hSrcBegin + tile.H > src->getH() ||
++    if (tile.hSrcBegin + tile.H > srcDesc.getH() ||
+         tile.wSrcBegin + tile.W > src->getW() ||
+         tile.hDstBegin + tile.H > dst->getH() ||
+         tile.wDstBegin + tile.W > dst->getW())
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/tensor_desc.h oidn-p/core/tensor_desc.h
+--- oidn-251/core/tensor_desc.h	2026-08-13 18:50:58
++++ oidn-p/core/tensor_desc.h	2026-12-03 20:25:55
+@@ -177,6 +177,16 @@
+              (layout == other.layout) && (dataType == other.dataType);
+     }
+ 
++    // Returns whether the tensor holds rows of the other tensor
++    bool isRowsOf(const TensorDesc& other) const
++    {
++      TensorDesc desc = *this;
++      const size_t h = desc.dims.size() - 2;
++      if (desc.dims[h] > other.dims[h]) return false;
++      desc.dims[h] = other.dims[h]; desc.paddedDims[h] = other.paddedDims[h];
++      return desc == other;
++    }
++
+     bool operator !=(const TensorDesc& other) const
+     {
+       return (dims != other.dims) || (paddedDims != other.paddedDims) ||
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/unet_filter.cpp oidn-p/core/unet_filter.cpp
+--- oidn-251/core/unet_filter.cpp	2026-08-13 18:50:58
++++ oidn-p/core/unet_filter.cpp	2026-12-03 20:25:55
+@@ -317,7 +317,7 @@
+     const int minTileH = round_up(minTileDim, tileAlignment, tilePadH);
+     const int minTileW = round_up(minTileDim, tileAlignment, tilePadW);
+ 
+-    const int maxTileSize = (maxMemoryMB < 0) ? defaultMaxTileSize : INT_MAX;
++    const int maxTileSize = (maxMemoryMB < 0 && !device->getStreamRows()) ? defaultMaxTileSize : INT_MAX;
+     const size_t maxMemoryByteSize = (maxMemoryMB >= 0) ? size_t(maxMemoryMB)*1024*1024 : SIZE_MAX;
+ 
+     // The tile size is computed in size_t because the product of the dimensions of a large image
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/gpu/gpu_autoexposure.h oidn-p/devices/gpu/gpu_autoexposure.h
+--- oidn-251/devices/gpu/gpu_autoexposure.h	2026-08-13 18:50:58
++++ oidn-p/devices/gpu/gpu_autoexposure.h	2026-12-03 20:25:59
+@@ -184,9 +184,9 @@
+   #if defined(OIDN_COMPILE_METAL)
+     void finalize() override
+     {
+-      downsamplePipeline = engine->newPipeline("autoexposureDownsample");
+-      reducePipeline = engine->newPipeline("autoexposureReduce_" + toString(groupSize));
+-      reduceFinalPipeline = engine->newPipeline("autoexposureReduceFinal_" + toString(groupSize));
++      downsamplePipeline = engine->getPipeline("autoexposureDownsample");
++      reducePipeline = engine->getPipeline("autoexposureReduce_" + toString(groupSize));
++      reduceFinalPipeline = engine->getPipeline("autoexposureReduceFinal_" + toString(groupSize));
+     }
+   #endif
+ 
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/gpu/gpu_image_copy.h oidn-p/devices/gpu/gpu_image_copy.h
+--- oidn-251/devices/gpu/gpu_image_copy.h	2026-08-13 18:50:58
++++ oidn-p/devices/gpu/gpu_image_copy.h	2026-12-03 20:25:59
+@@ -40,7 +40,7 @@
+   #if defined(OIDN_COMPILE_METAL)
+     void finalize() override
+     {
+-      pipeline = engine->newPipeline("imageCopy");
++      pipeline = engine->getPipeline("imageCopy");
+     }
+   #endif
+ 
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/gpu/gpu_input_process.h oidn-p/devices/gpu/gpu_input_process.h
+--- oidn-251/devices/gpu/gpu_input_process.h	2026-08-13 18:50:58
++++ oidn-p/devices/gpu/gpu_input_process.h	2026-12-03 20:25:59
+@@ -28,6 +28,7 @@
+ 
+     // Tile
+     Tile tile;
++    int rowBegin;
+ 
+     // Transfer function
+     TransferFunction transferFunc;
+@@ -81,7 +82,7 @@
+ 
+     oidn_device_inline void operator ()(const oidn_private WorkGroupItem<2>& it) const
+     {
+-      const int hDst = it.getGlobalID<0>();
++      const int hDst = it.getGlobalID<0>() + rowBegin;
+       const int wDst = it.getGlobalID<1>();
+ 
+       const int h = hDst - tile.hDstBegin;
+@@ -170,7 +171,7 @@
+       {
+         #pragma unroll
+         for (int c = 0; c < dstPaddedC; ++c)
+-          dst(c, hDst, wDst) = values[c];
++          dst(c, hDst % dst.H, wDst) = values[c];
+       }
+     #endif
+     }
+@@ -198,7 +199,7 @@
+     {
+       const std::string kernelName = "inputProcess_" + toString(DataTypeOf<DstT>::value) +
+                                      "_" + toString(dstLayout) + "_" + toString(dst->getC());
+-      pipeline = engine->newPipeline(kernelName);
++      pipeline = engine->getPipeline(kernelName);
+     }
+   #endif
+ 
+@@ -247,10 +248,11 @@
+       kernel.dst    = *dst;
+       kernel.tile   = tile;
+       kernel.transferFunc = *transferFunc;
++      kernel.rowBegin = row0;
+       kernel.hdr   = hdr;
+       kernel.snorm = snorm;
+ 
+-      const WorkDim<2> numGroups{dst->getH(), ceil_div(dst->getW(), subgroupSize)};
++      const WorkDim<2> numGroups{row1 - row0, ceil_div(dst->getW(), subgroupSize)};
+       const WorkDim<2> groupSize{1, subgroupSize};
+ 
+     #if defined(OIDN_COMPILE_SYCL)
+@@ -267,6 +269,11 @@
+     #endif
+     }
+ 
++  public:
++    int getRowCount() const override { return dstDesc.getH(); }
++    void setRows(int b, int e) override { row0 = b; row1 = e; }
++  private:
++    int row0 = 0, row1 = 0;
+     EngineT* engine;
+ 
+   #if defined(OIDN_COMPILE_METAL)
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/gpu/gpu_output_process.h oidn-p/devices/gpu/gpu_output_process.h
+--- oidn-251/devices/gpu/gpu_output_process.h	2026-08-13 18:50:58
++++ oidn-p/devices/gpu/gpu_output_process.h	2026-12-03 20:25:59
+@@ -26,6 +26,7 @@
+ 
+     // Tile
+     Tile tile;
++    int rowBegin;
+ 
+     // Transfer function
+     TransferFunction transferFunc;
+@@ -34,7 +35,7 @@
+ 
+     oidn_device_inline void operator ()(const oidn_private WorkItem<2>& it) const
+     {
+-      const int h = it.getGlobalID<0>();
++      const int h = it.getGlobalID<0>() + rowBegin;
+       const int w = it.getGlobalID<1>();
+ 
+       const int hSrc = h + tile.hSrcBegin;
+@@ -43,7 +44,7 @@
+       const int wDst = w + tile.wDstBegin;
+ 
+       // Load
+-      vec3f value = src.get3(0, hSrc, wSrc);
++      vec3f value = src.get3(0, hSrc % src.H, wSrc);
+ 
+       // The CNN output may contain negative values or even NaNs, so it must be sanitized
+       value = math::clamp(math::nan_to_zero(value), 0.f, FLT_MAX);
+@@ -95,31 +96,39 @@
+     {
+       const std::string kernelName = "outputProcess_" + toString(DataTypeOf<SrcT>::value) +
+                                      "_" + toString(srcLayout);
+-      pipeline = engine->newPipeline(kernelName);
++      pipeline = engine->getPipeline(kernelName);
+     }
+   #endif
+ 
+     void submitKernels(const Ref<CancellationToken>& ct) override
+     {
+       check();
++      const int h0 = max(row0 - tile.hSrcBegin, 0), h1 = min(row1 - tile.hSrcBegin, tile.H);
++      if (h1 <= h0) return;
+ 
+       GPUOutputProcessKernel<SrcT, srcLayout> kernel;
+       kernel.src = *src;
+       kernel.dst = *dst;
+       kernel.tile = tile;
++      kernel.rowBegin = h0;
+       kernel.transferFunc = *transferFunc;
+       kernel.hdr = hdr;
+       kernel.snorm = snorm;
+ 
+     #if defined(OIDN_COMPILE_METAL)
+-      engine->submitKernel(WorkDim<2>(tile.H, tile.W), kernel,
++      engine->submitKernel(WorkDim<2>(h1 - h0, tile.W), kernel,
+                            pipeline, {src->getBuffer(), dst->getBuffer(), scratch});
+     #else
+-      engine->submitKernel(WorkDim<2>(tile.H, tile.W), kernel);
++      engine->submitKernel(WorkDim<2>(h1 - h0, tile.W), kernel);
+     #endif
+     }
+ 
+   private:
++  public:
++    int getRowCount() const override { return srcDesc.getH(); }
++    void setRows(int b, int e) override { row0 = b; row1 = e; }
++  private:
++    int row0 = 0, row1 = 0;
+     EngineT* engine;
+ 
+   #if defined(OIDN_COMPILE_METAL)
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_common.h oidn-p/devices/metal/metal_common.h
+--- oidn-251/devices/metal/metal_common.h	2026-08-13 18:50:59
++++ oidn-p/devices/metal/metal_common.h	2026-12-03 20:26:12
+@@ -8,8 +8,6 @@
+ 
+ #include <Foundation/Foundation.h>
+ #include <Metal/Metal.h>
+-#include <MetalPerformanceShaders/MetalPerformanceShaders.h>
+-#include <MetalPerformanceShadersGraph/MetalPerformanceShadersGraph.h>
+ 
+ OIDN_NAMESPACE_BEGIN
+ 
+@@ -18,14 +16,6 @@
+   struct ConvDesc;
+ 
+   MTLResourceOptions toMTLResourceOptions(Storage storage);
+-
+-  MPSDataType toMPSDataType(DataType dataType);
+-  MPSShape* toMPSShape(const TensorDesc& td);
+-
+-  MPSGraphTensor* toMPSGraphConst(MPSGraph* graph, const Ref<Tensor>& t);
+-  MPSGraphTensor* toMPSGraphPlaceholder(MPSGraph* graph, TensorDesc td);
+-  MPSGraphTensor* toMPSGraphPlaceholder(MPSGraph* graph, ImageDesc imd);
+-  MPSGraphTensorData* newMPSGraphTensorData(const Ref<Tensor>& tensor);
+ 
+   id<MTLBuffer> getMTLBuffer(Ref<Buffer> buffer);
+ 
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_common.mm oidn-p/devices/metal/metal_common.mm
+--- oidn-251/devices/metal/metal_common.mm	2026-08-13 18:50:59
++++ oidn-p/devices/metal/metal_common.mm	2026-12-03 20:26:12
+@@ -25,71 +25,6 @@
+     }
+   }
+ 
+-  MPSDataType toMPSDataType(DataType dataType)
+-  {
+-    switch (dataType)
+-    {
+-    case DataType::Float32:
+-      return MPSDataType::MPSDataTypeFloat32;
+-    case DataType::Float16:
+-      return MPSDataType::MPSDataTypeFloat16;
+-    case DataType::UInt8:
+-      return MPSDataType::MPSDataTypeUInt8;
+-    default:
+-      throw std::invalid_argument("unsupported data type");
+-    }
+-  }
+-
+-  MPSShape* toMPSShape(const TensorDesc& td)
+-  {
+-    switch (td.layout)
+-    {
+-    case TensorLayout::x:
+-      return @[@1, @1, @1, @(size_t(td.getX()))];
+-    case TensorLayout::hwc:
+-      return @[@1, @(size_t(td.getH())), @(size_t(td.getW())), @(size_t(td.getC()))];
+-    case TensorLayout::oihw:
+-      return @[@(size_t(td.getO())), @(size_t(td.getI())), @(size_t(td.getH())), @(size_t(td.getW()))];
+-    default:
+-      throw std::invalid_argument("unsupported tensor layout");
+-    }
+-  }
+-
+-  MPSGraphTensor* toMPSGraphConst(MPSGraph* graph, const Ref<Tensor>& t)
+-  {
+-    NSData* data = [NSData dataWithBytes: t->getPtr()
+-                                  length: t->getByteSize()];
+-
+-    return [graph constantWithData: data
+-                             shape: toMPSShape(t->getDesc())
+-                          dataType: toMPSDataType(t->getDataType())];
+-  }
+-
+-  MPSGraphTensor* toMPSGraphPlaceholder(MPSGraph* graph, TensorDesc td)
+-  {
+-    return [graph placeholderWithShape: toMPSShape(td)
+-                              dataType: toMPSDataType(td.dataType)
+-                                  name: nil];
+-  }
+-
+-  MPSGraphTensor* toMPSGraphPlaceholder(MPSGraph* graph, ImageDesc imd)
+-  {
+-    return [graph placeholderWithShape: @[@(imd.getH()), @(imd.getW()), @(imd.getC())]
+-                              dataType: toMPSDataType(imd.getDataType())
+-                                  name: nil];
+-  }
+-
+-  MPSGraphTensorData* newMPSGraphTensorData(const Ref<Tensor>& tensor)
+-  {
+-    id<MTLBuffer> buffer = getMTLBuffer(tensor->getBuffer());
+-    if (tensor->getByteOffset() != 0)
+-      throw std::invalid_argument("MPSGraphTensorData requires zero offset in buffer");
+-
+-    return [[MPSGraphTensorData alloc] initWithMTLBuffer: buffer
+-                                                   shape: toMPSShape(tensor->getDesc())
+-                                                dataType: toMPSDataType(tensor->getDataType())];
+-  }
+-
+   id<MTLBuffer> getMTLBuffer(Ref<Buffer> buffer)
+   {
+     if (!buffer)
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_concat_conv.h oidn-p/devices/metal/metal_concat_conv.h
+--- oidn-251/devices/metal/metal_concat_conv.h	2026-08-13 18:50:59
++++ oidn-p/devices/metal/metal_concat_conv.h	2026-12-03 20:25:59
+@@ -1,33 +1,22 @@
+-// Copyright 2026 Intel Corporation
+-// SPDX-License-Identifier: Apache-2.0
+-
+ #pragma once
+-
+-#include "metal_engine.h"
++#include "metal_layer.h"
+ #include "core/concat_conv.h"
+-
+ OIDN_NAMESPACE_BEGIN
+-
+   class MetalConcatConv2 final : public ConcatConv2
+   {
+   public:
+-    MetalConcatConv2(MetalEngine* engine, const ConcatConvDesc& desc);
+-    ~MetalConcatConv2();
+-
++    MetalConcatConv2(MetalEngine* engine, const ConcatConvDesc& desc) : ConcatConv2(desc), engine(engine) {}
+     Engine* getEngine() const override { return engine; }
+-
++    int getRowCount() const override { return src1Desc.getH(); }
++    int getSrcRowEnd(int i, int end) const override { return i == 0 ? end / 2 + 1 : end + 1; }
++    int getSrcRowBegin(int i, int begin) const override { return i == 0 ? begin / 2 - 1 : begin - 1; }
++    void setRows(int b, int e) override { row0 = b; row1 = e; }
+     void finalize() override;
+     void submitKernels(const Ref<CancellationToken>& ct) override;
+-
+   private:
+-    void updateWeight() override;
+-    void updateBias() override;
+-
+     MetalEngine* engine;
+-    MPSGraph* mpsGraph = nullptr;
+-    MPSGraphTensor* mpsSrc0 = nullptr;
+-    MPSGraphTensor* mpsSrc1 = nullptr;
+-    MPSGraphTensor* mpsDst  = nullptr;
++    Ref<MetalPipeline> pipeline;
++    id<MTLBuffer> w0 = nil, w1 = nil, b = nil;
++    int row0 = 0, row1 = 0;
+   };
+-
+ OIDN_NAMESPACE_END
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_concat_conv.mm oidn-p/devices/metal/metal_concat_conv.mm
+--- oidn-251/devices/metal/metal_concat_conv.mm	2026-08-13 18:50:59
++++ oidn-p/devices/metal/metal_concat_conv.mm	2026-12-03 20:25:59
+@@ -1,117 +1,20 @@
+-// Copyright 2026 Intel Corporation
+-// SPDX-License-Identifier: Apache-2.0
+-
+ #include "metal_concat_conv.h"
+-#include "metal_common.h"
+-
+ OIDN_NAMESPACE_BEGIN
+-
+-  MetalConcatConv2::MetalConcatConv2(MetalEngine* engine, const ConcatConvDesc& desc)
+-    : ConcatConv2(desc),
+-      engine(engine)
+-  {}
+-
+-  MetalConcatConv2::~MetalConcatConv2()
+-  {
+-    if (mpsGraph)
+-      [mpsGraph release];
+-  }
+-
+-  void MetalConcatConv2::updateWeight()
+-  {
+-    if (mpsGraph)
+-      throw std::logic_error("convolution weight cannot be set after finalization");
+-    if (weight0->getBuffer() || weight1->getBuffer())
+-      throw std::invalid_argument("convolution weight must be a host tensor");
+-  }
+-
+-  void MetalConcatConv2::updateBias()
+-  {
+-    if (mpsGraph)
+-      throw std::logic_error("convolution bias cannot be set after finalization");
+-    if (bias->getBuffer())
+-      throw std::invalid_argument("convolution bias must be a host tensor");
+-  }
+-
+   void MetalConcatConv2::finalize()
+   {
+-    @autoreleasepool
+-    {
+-      mpsGraph = [[MPSGraph alloc] init];
+-
+-      mpsSrc0 = toMPSGraphPlaceholder(mpsGraph, src0Desc);
+-      mpsSrc1 = toMPSGraphPlaceholder(mpsGraph, src1Desc);
+-
+-      MPSGraphTensor* mpsWeight0 = toMPSGraphConst(mpsGraph, weight0);
+-      MPSGraphTensor* mpsWeight1 = toMPSGraphConst(mpsGraph, weight1);
+-      MPSGraphTensor* mpsBias    = toMPSGraphConst(mpsGraph, bias);
+-
+-      MPSGraphConvolution2DOpDescriptor* mpsConvDesc = [MPSGraphConvolution2DOpDescriptor
+-        descriptorWithStrideInX: 1
+-                      strideInY: 1
+-                dilationRateInX: 1
+-                dilationRateInY: 1
+-                         groups: 1
+-                   paddingStyle: MPSGraphPaddingStyle::MPSGraphPaddingStyleTF_SAME
+-                     dataLayout: MPSGraphTensorNamedDataLayout::MPSGraphTensorNamedDataLayoutNHWC
+-                  weightsLayout: MPSGraphTensorNamedDataLayout::MPSGraphTensorNamedDataLayoutOIHW];
+-
+-      // Optionally upsample src0
+-      MPSGraphTensor* mpsConvSrc0 = mpsSrc0;
+-      if (fusion == Fusion::UpsampleSrc0)
+-      {
+-        mpsConvSrc0 = [mpsGraph resizeTensor: mpsSrc0
+-                                        size: @[@(dstDesc.getH()), @(dstDesc.getW())]
+-                                        mode: MPSGraphResizeMode::MPSGraphResizeNearest
+-                                centerResult: true
+-                                alignCorners: false
+-                                      layout: MPSGraphTensorNamedDataLayout::MPSGraphTensorNamedDataLayoutNHWC
+-                                        name: nil];
+-      }
+-
+-      mpsDst = [mpsGraph convolution2DWithSourceTensor: mpsConvSrc0
+-                                         weightsTensor: mpsWeight0
+-                                            descriptor: mpsConvDesc
+-                                                  name: nil];
+-
+-      MPSGraphTensor* mpsTemp = [mpsGraph convolution2DWithSourceTensor: mpsSrc1
+-                                                          weightsTensor: mpsWeight1
+-                                                             descriptor: mpsConvDesc
+-                                                                   name: nil];
+-
+-      mpsDst = [mpsGraph additionWithPrimaryTensor: mpsDst
+-                                   secondaryTensor: mpsTemp
+-                                              name: nil];
+-
+-      mpsDst = [mpsGraph additionWithPrimaryTensor: mpsDst
+-                                   secondaryTensor: mpsBias
+-                                              name: nil];
+-
+-      if (activation == Activation::ReLU)
+-      {
+-        mpsDst = [mpsGraph reLUWithTensor: mpsDst
+-                                     name: nil];
+-      }
+-    }
++    pipeline = engine->getPipeline("up_" + std::to_string(layerWidth(dstDesc.getPaddedC())));
++    w0 = engine->getLayerWeights(weight0, true);
++    w1 = engine->getLayerWeights(weight1, false);
++    b = engine->getLayerBias(bias);
++    row1 = src1Desc.getH();
+   }
+-
+   void MetalConcatConv2::submitKernels(const Ref<CancellationToken>& ct)
+   {
+-    MPSCommandBuffer* commandBuffer = engine->getMPSCommandBuffer();
+-
+-    MPSGraphTensorData* mpsSrc0Data = newMPSGraphTensorData(src0);
+-    MPSGraphTensorData* mpsSrc1Data = newMPSGraphTensorData(src1);
+-    MPSGraphTensorData* mpsDstData  = newMPSGraphTensorData(dst);
+-
+-    [mpsGraph encodeToCommandBuffer: commandBuffer
+-                              feeds: @{mpsSrc0: mpsSrc0Data, mpsSrc1: mpsSrc1Data}
+-                   targetOperations: nil
+-                  resultsDictionary: @{mpsDst: mpsDstData}
+-                executionDescriptor: nil];
+-
+-    [mpsSrc0Data release];
+-    [mpsSrc1Data release];
+-    [mpsDstData release];
++    MetalLayerParams p{};
++    p.srcA = uint64_t(src1->getPtr()); p.srcB = uint64_t(src0->getPtr()); p.wA = w1.gpuAddress; p.wB = w0.gpuAddress; p.bias = b.gpuAddress; p.dst = uint64_t(dst->getPtr());
++    p.W = src1Desc.getW(); p.H = src1Desc.getH(); p.row0 = row0; p.row1 = row1;
++    p.c0 = src1Desc.getPaddedC(); p.c1 = src0Desc.getPaddedC(); p.co = dstDesc.getPaddedC(); p.R0 = src1->getH(); p.R1 = src0->getH(); p.Rd = dst->getH();
++    p.lo = activation == Activation::ReLU ? 0.f : -INFINITY;
++    engine->submitLayer(p, pipeline, {src0->getBuffer(), src1->getBuffer(), dst->getBuffer()}, w0, w1, b, dstDesc.getPaddedC() / 8 / layerWidth(dstDesc.getPaddedC()));
+   }
+-
+ OIDN_NAMESPACE_END
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_conv.h oidn-p/devices/metal/metal_conv.h
+--- oidn-251/devices/metal/metal_conv.h	2026-08-13 18:50:59
++++ oidn-p/devices/metal/metal_conv.h	2026-12-03 20:25:59
+@@ -1,32 +1,23 @@
+-// Copyright 2023 Intel Corporation
+-// SPDX-License-Identifier: Apache-2.0
+-
+ #pragma once
+-
+-#include "core/conv.h"
+-#include "metal_engine.h"
+-
++#include "metal_layer.h"
+ OIDN_NAMESPACE_BEGIN
+-
+   class MetalConv final : public Conv
+   {
+   public:
+-    MetalConv(MetalEngine* engine, const ConvDesc& desc);
+-    ~MetalConv();
+-
++    MetalConv(MetalEngine* engine, const ConvDesc& desc) : Conv(desc), engine(engine) {}
+     Engine* getEngine() const override { return engine; }
+-
++    int getRowCount() const override { return srcDesc.getH(); }
++    int getSrcRowEnd(int, int end) const override { return end + 1; }
++    int getSrcRowBegin(int, int begin) const override { return begin - 1; }
++    int getDstRowEnd(int end) const override { return fusion == Fusion::PoolDst ? end / 2 : end; }
++    int getDstRowScale() const override { return fusion == Fusion::PoolDst ? 2 : 1; }
++    void setRows(int b, int e) override { row0 = b; row1 = e; }
+     void finalize() override;
+     void submitKernels(const Ref<CancellationToken>& ct) override;
+-
+   private:
+-    void updateWeight() override;
+-    void updateBias() override;
+-
+     MetalEngine* engine;
+-    MPSGraph* mpsGraph = nullptr;
+-    MPSGraphTensor* mpsSrc = nullptr;
+-    MPSGraphTensor* mpsDst = nullptr;
++    Ref<MetalPipeline> pipeline;
++    id<MTLBuffer> w = nil, b = nil;
++    int row0 = 0, row1 = 0;
+   };
+-
+ OIDN_NAMESPACE_END
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_conv.mm oidn-p/devices/metal/metal_conv.mm
+--- oidn-251/devices/metal/metal_conv.mm	2026-08-13 18:50:59
++++ oidn-p/devices/metal/metal_conv.mm	2026-12-03 20:25:59
+@@ -1,118 +1,19 @@
+-// Copyright 2023 Intel Corporation
+-// Copyright 2023 Apple Inc.
+-// SPDX-License-Identifier: Apache-2.0
+-
+ #include "metal_conv.h"
+-
+ OIDN_NAMESPACE_BEGIN
+-
+-  MetalConv::MetalConv(MetalEngine* engine, const ConvDesc& desc)
+-    : Conv(desc),
+-      engine(engine)
+-  {}
+-
+-  MetalConv::~MetalConv()
+-  {
+-    if (mpsGraph)
+-      [mpsGraph release];
+-  }
+-
+-  void MetalConv::updateWeight()
+-  {
+-    if (mpsGraph)
+-      throw std::logic_error("convolution weight cannot be set after finalization");
+-    if (weight->getBuffer())
+-      throw std::invalid_argument("convolution weight must be a host tensor");
+-  }
+-
+-  void MetalConv::updateBias()
+-  {
+-    if (mpsGraph)
+-      throw std::logic_error("convolution bias cannot be set after finalization");
+-    if (bias->getBuffer())
+-      throw std::invalid_argument("convolution bias must be a host tensor");
+-  }
+-
+   void MetalConv::finalize()
+   {
+-    @autoreleasepool
+-    {
+-      mpsGraph = [[MPSGraph alloc] init];
+-
+-      mpsSrc = toMPSGraphPlaceholder(mpsGraph, srcDesc);
+-
+-      MPSGraphTensor* mpsWeight = toMPSGraphConst(mpsGraph, weight);
+-      MPSGraphTensor* mpsBias   = toMPSGraphConst(mpsGraph, bias);
+-
+-      MPSGraphTensor* mpsConvSrc = mpsSrc;
+-      if (fusion == Fusion::UpsampleSrc0)
+-      {
+-        mpsConvSrc = [mpsGraph resizeTensor: mpsSrc
+-                                       size: @[@(dstDesc.getH()), @(dstDesc.getW())]
+-                                       mode: MPSGraphResizeMode::MPSGraphResizeNearest
+-                               centerResult: true
+-                               alignCorners: false
+-                                     layout: MPSGraphTensorNamedDataLayout::MPSGraphTensorNamedDataLayoutNHWC
+-                                       name: nil];
+-      }
+-
+-      MPSGraphConvolution2DOpDescriptor* mpsConvDesc = [MPSGraphConvolution2DOpDescriptor
+-        descriptorWithStrideInX: 1
+-                      strideInY: 1
+-                dilationRateInX: 1
+-                dilationRateInY: 1
+-                         groups: 1
+-                   paddingStyle: MPSGraphPaddingStyle::MPSGraphPaddingStyleTF_SAME
+-                     dataLayout: MPSGraphTensorNamedDataLayout::MPSGraphTensorNamedDataLayoutNHWC
+-                  weightsLayout: MPSGraphTensorNamedDataLayout::MPSGraphTensorNamedDataLayoutOIHW];
+-
+-      mpsDst = [mpsGraph convolution2DWithSourceTensor: mpsConvSrc
+-                                         weightsTensor: mpsWeight
+-                                            descriptor: mpsConvDesc
+-                                                  name: nil];
+-
+-      mpsDst = [mpsGraph additionWithPrimaryTensor: mpsDst
+-                                   secondaryTensor: mpsBias
+-                                              name: nil];
+-
+-      if (activation == Activation::ReLU)
+-      {
+-        mpsDst = [mpsGraph reLUWithTensor: mpsDst
+-                                     name: nil];
+-      }
+-
+-      if (fusion == Fusion::PoolDst)
+-      {
+-        MPSGraphPooling2DOpDescriptor* mpsPoolDesc = [MPSGraphPooling2DOpDescriptor
+-          descriptorWithKernelWidth: 2
+-                       kernelHeight: 2
+-                          strideInX: 2
+-                          strideInY: 2
+-                       paddingStyle: MPSGraphPaddingStyle::MPSGraphPaddingStyleTF_SAME
+-                         dataLayout: MPSGraphTensorNamedDataLayout::MPSGraphTensorNamedDataLayoutNHWC];
+-
+-        mpsDst = [mpsGraph maxPooling2DWithSourceTensor: mpsDst
+-                                             descriptor: mpsPoolDesc
+-                                                   name: nil];
+-      }
+-    }
++    pipeline = engine->getPipeline(std::string(fusion == Fusion::PoolDst ? "pool_" : "conv_") + std::to_string(layerWidth(dstDesc.getPaddedC())));
++    w = engine->getLayerWeights(weight, false);
++    b = engine->getLayerBias(bias);
++    row1 = srcDesc.getH();
+   }
+-
+   void MetalConv::submitKernels(const Ref<CancellationToken>& ct)
+   {
+-    MPSCommandBuffer* commandBuffer = engine->getMPSCommandBuffer();
+-
+-    MPSGraphTensorData* mpsSrcData = newMPSGraphTensorData(src);
+-    MPSGraphTensorData* mpsDstData = newMPSGraphTensorData(dst);
+-
+-    [mpsGraph encodeToCommandBuffer: commandBuffer
+-                              feeds: @{mpsSrc: mpsSrcData}
+-                   targetOperations: nil
+-                  resultsDictionary: @{mpsDst: mpsDstData}
+-                executionDescriptor: nil];
+-
+-    [mpsSrcData release];
+-    [mpsDstData release];
++    MetalLayerParams p{};
++    p.srcA = uint64_t(src->getPtr()); p.wA = w.gpuAddress; p.bias = b.gpuAddress; p.dst = uint64_t(dst->getPtr());
++    p.W = srcDesc.getW(); p.H = srcDesc.getH(); p.row0 = row0; p.row1 = row1;
++    p.c0 = srcDesc.getPaddedC(); p.co = dstDesc.getPaddedC(); p.R0 = src->getH(); p.Rd = dst->getH();
++    p.lo = activation == Activation::ReLU ? 0.f : -INFINITY;
++    engine->submitLayer(p, pipeline, {src->getBuffer(), dst->getBuffer()}, w, nil, b, dstDesc.getPaddedC() / 8 / layerWidth(dstDesc.getPaddedC()));
+   }
+-
+-OIDN_NAMESPACE_END
+\ No newline at end of file
++OIDN_NAMESPACE_END
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_device.h oidn-p/devices/metal/metal_device.h
+--- oidn-251/devices/metal/metal_device.h	2026-08-13 18:50:59
++++ oidn-p/devices/metal/metal_device.h	2026-12-03 20:26:12
+@@ -34,7 +34,7 @@
+     DeviceType getType() const override { return DeviceType::Metal; }
+     id<MTLDevice> getMTLDevice() const { return device; }
+ 
+-    bool needWeightAndBiasOnDevice() const override { return false; } // due to MPSGraph
++    bool needWeightAndBiasOnDevice() const override { return false; }
+     Storage getPtrStorage(const void* ptr) override;
+ 
+     void execute(std::function<void()>&& f, SyncMode sync) override;
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_device.mm oidn-p/devices/metal/metal_device.mm
+--- oidn-251/devices/metal/metal_device.mm	2026-08-13 18:50:59
++++ oidn-p/devices/metal/metal_device.mm	2026-12-03 20:26:12
+@@ -103,9 +103,9 @@
+       weightDataType = DataType::Float16;
+       tensorLayout   = TensorLayout::hwc;
+       weightLayout   = TensorLayout::oihw;
+-      tensorBlockC   = 1; // no channel padding
++      tensorBlockC   = 8;
++      streamRows     = 32;
+ 
+-      minTileAlignment = 32; // MPS convolution seems to require this for consistent output
+ 
+       systemMemorySupported  = false;
+       managedMemorySupported = false; // unsupported due to manual synchronization
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_engine.h oidn-p/devices/metal/metal_engine.h
+--- oidn-251/devices/metal/metal_engine.h	2026-08-13 18:50:59
++++ oidn-p/devices/metal/metal_engine.h	2026-12-03 20:25:59
+@@ -6,6 +6,8 @@
+ 
+ #include "core/engine.h"
+ #include "metal_device.h"
++#include <mutex>
++#include <unordered_map>
+ 
+ OIDN_NAMESPACE_BEGIN
+ 
+@@ -33,7 +35,13 @@
+     // Metal
+     id<MTLDevice> getMTLDevice() const { return device->getMTLDevice(); }
+     id<MTLCommandBuffer> getMTLCommandBuffer();
+-    MPSCommandBuffer* getMPSCommandBuffer();
++    id<MTLComputeCommandEncoder> getEncoder();
++    void endEncoder();
++    Ref<MetalPipeline> getPipeline(const std::string& name);
++    id<MTLBuffer> getLayerWeights(const Ref<Tensor>& t, bool upsampled);
++    id<MTLBuffer> getLayerBias(const Ref<Tensor>& t);
++    void submitLayer(const struct MetalLayerParams& p, const Ref<MetalPipeline>& pipeline, const std::vector<Ref<Buffer>>& buffers,
++                     id<MTLBuffer> w0, id<MTLBuffer> w1, id<MTLBuffer> b, int groupsC);
+ 
+     // Heap
+     Ref<Heap> newHeap(size_t byteSize, Storage storage) override;
+@@ -69,8 +77,7 @@
+                                   const Ref<MetalPipeline>& pipeline,
+                                   const std::vector<Ref<Buffer>>& buffers)
+     {
+-      auto commandBuffer = getMTLCommandBuffer();
+-      auto computeEncoder = [commandBuffer computeCommandEncoder];
++      auto computeEncoder = getEncoder();
+ 
+       [computeEncoder setComputePipelineState: pipeline->getMTLPipelineState()];
+ 
+@@ -91,8 +98,6 @@
+       // FIXME: improve threadsPerThreadgroup
+       [computeEncoder dispatchThreads: MTLSize(globalSize)
+                 threadsPerThreadgroup: MTLSizeMake(pipeline->getSubgroupSize(), 1, 1)];
+-
+-      [computeEncoder endEncoding];
+     }
+ 
+     // Enqueues a work-group kernel
+@@ -101,8 +106,7 @@
+                                   const Ref<MetalPipeline>& pipeline,
+                                   const std::vector<Ref<Buffer>>& buffers)
+     {
+-      auto commandBuffer = getMTLCommandBuffer();
+-      auto computeEncoder = [commandBuffer computeCommandEncoder];
++      auto computeEncoder = getEncoder();
+ 
+       [computeEncoder setComputePipelineState: pipeline->getMTLPipelineState()];
+ 
+@@ -121,8 +125,6 @@
+ 
+       [computeEncoder dispatchThreadgroups: MTLSize(numGroups)
+                      threadsPerThreadgroup: MTLSize(groupSize)];
+-
+-      [computeEncoder endEncoding];
+     }
+ 
+     // Enqueues a host function
+@@ -134,7 +136,13 @@
+   private:
+     MetalDevice* device;
+     id<MTLCommandQueue> commandQueue;
+-    MPSCommandBuffer* commandBuffer = nullptr;
++    id<MTLCommandBuffer> commandBuffer = nil;
++    id<MTLCommandBuffer> committed = nil;
++    id<MTLComputeCommandEncoder> encoder = nil;
++    std::unordered_map<std::string, Ref<MetalPipeline>> pipelines;
++    std::unordered_map<Tensor*, std::pair<Ref<Tensor>, id<MTLBuffer>>> layerTensors[3];
++    std::mutex errorMutex;
++    std::string errorText;
+     id<MTLLibrary> library;
+   };
+ 
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_engine.mm oidn-p/devices/metal/metal_engine.mm
+--- oidn-251/devices/metal/metal_engine.mm	2026-08-13 18:50:59
++++ oidn-p/devices/metal/metal_engine.mm	2026-12-03 20:26:12
+@@ -5,6 +5,7 @@
+ #include "metal_engine.h"
+ #include "metal_heap.h"
+ #include "metal_buffer.h"
++#include "metal_layer.h"
+ #include "metal_conv.h"
+ #include "metal_concat_conv.h"
+ #include "devices/metal/metal_kernels.h" // generated
+@@ -42,24 +43,80 @@
+ 
+   MetalEngine::~MetalEngine()
+   {
++    for (auto& m : layerTensors) for (auto& [k, v] : m) [v.second release];
+     [library release];
+-    if (commandBuffer)
+-      [commandBuffer release];
++    [encoder release];
++    [commandBuffer release];
++    [committed release];
+     [commandQueue release];
+   }
+ 
+   id<MTLCommandBuffer> MetalEngine::getMTLCommandBuffer()
+   {
+-    return getMPSCommandBuffer();
++    if (!commandBuffer)
++    {
++      commandBuffer = [[commandQueue commandBuffer] retain];
++      [commandBuffer addCompletedHandler: ^(id<MTLCommandBuffer> b)
++      {
++        if (b.status == MTLCommandBufferStatusError)
++        {
++          std::lock_guard<std::mutex> lock(errorMutex);
++          errorText = b.error.localizedDescription.UTF8String;
++        }
++      }];
++    }
++    return commandBuffer;
+   }
+ 
+-  MPSCommandBuffer* MetalEngine::getMPSCommandBuffer()
++  id<MTLComputeCommandEncoder> MetalEngine::getEncoder()
+   {
+-    if (!commandBuffer)
+-      commandBuffer = [[MPSCommandBuffer commandBufferFromCommandQueue: commandQueue] retain];
+-    return commandBuffer;
++    if (!encoder)
++      encoder = [[getMTLCommandBuffer() computeCommandEncoder] retain];
++    return encoder;
+   }
+ 
++  void MetalEngine::endEncoder()
++  {
++    [encoder endEncoding];
++    [encoder release];
++    encoder = nil;
++  }
++
++  Ref<MetalPipeline> MetalEngine::getPipeline(const std::string& name)
++  {
++    auto& p = pipelines[name];
++    if (!p) p = newPipeline(name);
++    return p;
++  }
++
++  id<MTLBuffer> MetalEngine::getLayerWeights(const Ref<Tensor>& t, bool upsampled)
++  {
++    auto& e = layerTensors[upsampled][t.get()];
++    if (!e.second) e = {t, newLayerWeights(this, *t, upsampled)};
++    return e.second;
++  }
++
++  id<MTLBuffer> MetalEngine::getLayerBias(const Ref<Tensor>& t)
++  {
++    auto& e = layerTensors[2][t.get()];
++    if (!e.second) e = {t, newLayerBias(this, *t)};
++    return e.second;
++  }
++
++  void MetalEngine::submitLayer(const MetalLayerParams& p, const Ref<MetalPipeline>& pipeline, const std::vector<Ref<Buffer>>& buffers,
++                                id<MTLBuffer> w0, id<MTLBuffer> w1, id<MTLBuffer> b, int groupsC)
++  {
++    auto e = getEncoder();
++    [e setComputePipelineState: pipeline->getMTLPipelineState()];
++    [e setBytes: &p length: sizeof(p) atIndex: 0];
++    for (auto& buffer : buffers)
++      [e useResource: getMTLBuffer(buffer) usage: MTLResourceUsageRead | MTLResourceUsageWrite];
++    if (w0) [e useResource: w0 usage: MTLResourceUsageRead];
++    if (w1) [e useResource: w1 usage: MTLResourceUsageRead];
++    [e useResource: b usage: MTLResourceUsageRead];
++    [e dispatchThreadgroups: MTLSizeMake((p.W + 15) / 16, ((p.row1 - p.row0 + 1) / 2 + 1) / 2, groupsC) threadsPerThreadgroup: MTLSizeMake(64, 1, 1)];
++  }
++
+   Ref<Heap> MetalEngine::newHeap(size_t byteSize, Storage storage)
+   {
+     return makeRef<MetalHeap>(this, byteSize, storage);
+@@ -107,15 +164,12 @@
+ 
+   bool MetalEngine::isConvSupported(Fusion fusion) const
+   {
+-    return fusion == Fusion::None ||
+-           fusion == Fusion::UpsampleSrc0 ||
+-           fusion == Fusion::PoolDst;
++    return fusion == Fusion::None || fusion == Fusion::PoolDst;
+   }
+ 
+   bool MetalEngine::isConcatConv2Supported(Fusion fusion) const
+   {
+-    return fusion == Fusion::None ||
+-           fusion == Fusion::UpsampleSrc0;
++    return fusion == Fusion::UpsampleSrc0;
+   }
+ 
+   Ref<Conv> MetalEngine::newConv(const ConvDesc& desc)
+@@ -145,7 +199,7 @@
+ 
+   Ref<InputProcess> MetalEngine::newInputProcess(const InputProcessDesc& desc)
+   {
+-    return makeRef<GPUInputProcess<MetalEngine, half, TensorLayout::hwc, 1>>(this, desc);
++    return makeRef<GPUInputProcess<MetalEngine, half, TensorLayout::hwc, 8>>(this, desc);
+   }
+ 
+   Ref<OutputProcess> MetalEngine::newOutputProcess(const OutputProcessDesc& desc)
+@@ -162,6 +216,7 @@
+   {
+     auto fPtr = new std::function<void()>(std::move(f));
+ 
++    endEncoder();
+     auto commandBuffer = getMTLCommandBuffer();
+     [commandBuffer addCompletedHandler: ^(id<MTLCommandBuffer> commandBuffer)
+     {
+@@ -169,7 +224,13 @@
+       (*fSmartPtr)();
+     }];
+ 
++    id<MTLCommandBuffer> previous = [committed retain];
+     flush();
++    if (previous)
++    {
++      [previous waitUntilCompleted];
++      [previous release];
++    }
+   }
+ 
+   Ref<MetalPipeline> MetalEngine::newPipeline(const std::string& kernelName)
+@@ -193,19 +254,28 @@
+ 
+   void MetalEngine::flush()
+   {
++    endEncoder();
+     if (commandBuffer)
+-      [commandBuffer commitAndContinue];
++    {
++      [commandBuffer commit];
++      [committed release];
++      committed = commandBuffer;
++      commandBuffer = nil;
++    }
+   }
+ 
+   void MetalEngine::wait()
+   {
+-    if (commandBuffer)
++    flush();
++    if (committed)
+     {
+-      [commandBuffer commit];
+-      [commandBuffer waitUntilCompleted];
+-      [commandBuffer release];
+-      commandBuffer = nullptr;
++      [committed waitUntilCompleted];
++      [committed release];
++      committed = nil;
+     }
++    std::lock_guard<std::mutex> lock(errorMutex);
++    if (!errorText.empty())
++      throw Exception(Error::Unknown, std::exchange(errorText, {}));
+   }
+ 
+ OIDN_NAMESPACE_END
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_kernels.metal oidn-p/devices/metal/metal_kernels.metal
+--- oidn-251/devices/metal/metal_kernels.metal	2026-08-13 18:50:59
++++ oidn-p/devices/metal/metal_kernels.metal	2026-12-03 20:25:59
+@@ -70,9 +70,9 @@
+ OIDN_DEFINE_GROUP_LOCAL_KERNEL_1D(autoexposureReduce_1024, GPUAutoexposureReduceKernel<1024>)
+ OIDN_DEFINE_GROUP_LOCAL_KERNEL_1D(autoexposureReduceFinal_1024, GPUAutoexposureReduceFinalKernel<1024>)
+ 
+-OIDN_DEFINE_GROUP_KERNEL_2D(inputProcess_f16_hwc_3, GPUInputProcessKernel<half COMMA TensorLayout::hwc COMMA 3>)
+-OIDN_DEFINE_GROUP_KERNEL_2D(inputProcess_f16_hwc_6, GPUInputProcessKernel<half COMMA TensorLayout::hwc COMMA 6>)
+-OIDN_DEFINE_GROUP_KERNEL_2D(inputProcess_f16_hwc_9, GPUInputProcessKernel<half COMMA TensorLayout::hwc COMMA 9>)
++OIDN_DEFINE_GROUP_KERNEL_2D(inputProcess_f16_hwc_3, GPUInputProcessKernel<half COMMA TensorLayout::hwc COMMA 8>)
++OIDN_DEFINE_GROUP_KERNEL_2D(inputProcess_f16_hwc_6, GPUInputProcessKernel<half COMMA TensorLayout::hwc COMMA 8>)
++OIDN_DEFINE_GROUP_KERNEL_2D(inputProcess_f16_hwc_9, GPUInputProcessKernel<half COMMA TensorLayout::hwc COMMA 16>)
+ 
+ OIDN_DEFINE_BASIC_KERNEL_2D(outputProcess_f16_hwc, GPUOutputProcessKernel<half COMMA TensorLayout::hwc>)
+ 
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_layer.h oidn-p/devices/metal/metal_layer.h
+--- oidn-251/devices/metal/metal_layer.h	1969-12-31 18:00:00
++++ oidn-p/devices/metal/metal_layer.h	2026-12-03 20:25:59
+@@ -0,0 +1,17 @@
++#pragma once
++#include "metal_engine.h"
++#include "core/conv.h"
++OIDN_NAMESPACE_BEGIN
++  struct MetalLayerParams
++  {
++    uint64_t srcA, srcB, wA, wB, bias, dst;
++    int W, H, row0, row1;
++    int c0, c1, co;
++    int R0, R1, Rd;
++    float lo;
++  };
++  // Winograd F(2x2,3x3) transform, or the nine point form of a convolution after nearest upsampling
++  id<MTLBuffer> newLayerWeights(MetalEngine* engine, const Tensor& oihw, bool upsampled);
++  id<MTLBuffer> newLayerBias(MetalEngine* engine, const Tensor& bias);
++  int layerWidth(int paddedO);
++OIDN_NAMESPACE_END
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_layer.mm oidn-p/devices/metal/metal_layer.mm
+--- oidn-251/devices/metal/metal_layer.mm	1969-12-31 18:00:00
++++ oidn-p/devices/metal/metal_layer.mm	2026-12-03 20:25:59
+@@ -0,0 +1,51 @@
++#include "metal_layer.h"
++#include "core/tensor_accessor.h"
++#ifndef RND
++#define RND(x,i,j) (x)
++#endif
++#ifndef WT
++#define WT _Float16
++#endif
++OIDN_NAMESPACE_BEGIN
++  int layerWidth(int paddedO)
++  {
++    const int n = paddedO / 8;
++    return n % 4 == 0 ? 4 : n % 2 == 0 ? 2 : 1;
++  }
++  id<MTLBuffer> newLayerWeights(MetalEngine* engine, const Tensor& t, bool upsampled)
++  {
++    static const float G[4][3] = {{1,0,0},{.5f,.5f,.5f},{.5f,-.5f,.5f},{0,0,1}};
++    static const float U[3][3] = {{1,1,1},{1,0,0},{0,0,1}};
++    const int F = upsampled ? 3 : 4;
++    const float (*g)[3] = upsampled ? U : G;
++    const int O = t.getPaddedO(), I = t.getPaddedI(), Q = layerWidth(O), qn = O / 8, cn = I / 8;
++    id<MTLBuffer> buffer = [engine->getMTLDevice() newBufferWithLength: size_t(qn)*cn*(F*F*64*2 + 64*4) options: MTLResourceStorageModeShared];
++    auto out = static_cast<WT*>(buffer.contents);
++    auto dc = reinterpret_cast<float*>(out + size_t(qn)*cn*F*F*64);
++    const int d = upsampled ? 0 : 1;
++    auto in = static_cast<const _Float16*>(t.getPtr());
++    for (int q = 0; q < qn; ++q)
++      for (int c = 0; c < cn; ++c)
++        for (int a = 0; a < 8; ++a)
++          for (int b = 0; b < 8; ++b)
++          {
++            const _Float16* s = in + (size_t(q*8+b)*I + c*8+a)*9;
++            float tmp[4][3];
++            for (int i = 0; i < F; ++i)
++              for (int k = 0; k < 3; ++k)
++                tmp[i][k] = g[i][0]*s[k] + g[i][1]*s[3+k] + g[i][2]*s[6+k];
++            for (int i = 0; i < F; ++i)
++              for (int j = 0; j < F; ++j)
++              {
++                const float x = tmp[i][0]*g[j][0] + tmp[i][1]*g[j][1] + tmp[i][2]*g[j][2];
++                if (i == d && j == d) dc[((size_t(q/Q)*cn+c)*Q+q%Q)*64+a*8+b] = x;
++                out[((((size_t(q/Q)*F+i)*cn+c)*Q+q%Q)*F+j)*64+a*8+b] = x;
++              }
++          }
++    return buffer;
++  }
++  id<MTLBuffer> newLayerBias(MetalEngine* engine, const Tensor& bias)
++  {
++    return [engine->getMTLDevice() newBufferWithBytes: bias.getPtr() length: size_t(bias.getPaddedX())*2 options: MTLResourceStorageModeShared];
++  }
++OIDN_NAMESPACE_END
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_unet.metal oidn-p/devices/metal/metal_unet.metal
+--- oidn-251/devices/metal/metal_unet.metal	1969-12-31 18:00:00
++++ oidn-p/devices/metal/metal_unet.metal	2026-12-03 20:25:59
+@@ -0,0 +1,86 @@
++#include <metal_stdlib>
++using namespace metal;
++#define UNROLL _Pragma("clang loop unroll(full)")
++#ifndef ACC
++#define ACC float
++#endif
++#define SY 2
++#ifndef TV
++#define TV float
++#endif
++#ifndef MV
++#define MV float
++#endif
++#ifndef WT
++#define WT half
++#endif
++typedef vec<TV,2> tv2;
++typedef vec<ACC,2> acc2;
++struct Params { device const half* srcA; device const half* srcB; device const half* wA; device const half* wB; device const half* bias; device half* dst; int W,H,row0,row1; int c0,c1,co; int R0,R1,Rd; float lo; };
++template<typename T> static inline simdgroup_matrix<T,8,8> M8(vec<T,2> v){ simdgroup_matrix<T,8,8> m; reinterpret_cast<thread vec<T,2>&>(m.thread_elements())=v; return m; }
++template<typename T> static inline vec<T,2> F2(simdgroup_matrix<T,8,8> m){ return reinterpret_cast<thread vec<T,2>&>(m.thread_elements()); }
++static inline acc2 mma(tv2 a, vec<WT,2> b, acc2 c){ simdgroup_matrix<ACC,8,8> d; simdgroup_multiply_accumulate(d,M8<MV>(vec<MV,2>(a)),M8<WT>(b),M8<ACC>(c)); return F2<ACC>(d); }
++static inline acc2 mmaf(tv2 a, float2 b, acc2 c){ simdgroup_matrix<ACC,8,8> d; simdgroup_multiply_accumulate(d,M8<float>(float2(a)),M8<float>(b),M8<ACC>(c)); return F2<ACC>(d); }
++static inline vec<WT,2> ldw(device const half* w, int i){ return vec<WT,2>(*(device const packed_vec<WT,2>*)((device const WT*)w+i)); }
++static inline half2 ld(device const half* p){ return half2(*(device const packed_half2*)p); }
++// F(2x2,3x3) over src (conv-res W,H), accumulates into y[Q][2][2]
++template<int Q,bool E> static inline void winograd(thread acc2 (&y)[Q][2][2], device const half* s0, thread const int (&ro)[4], int C, int cbN, device const half* w0, device const float* wd, bool4 okx, bool4 oky){
++  UNROLL for(short i=0;i<4;i++){
++    const short ra=i==0?0:1, rb=i==3?3:2;
++    acc2 m[Q][4]; UNROLL for(short q=0;q<Q;q++) UNROLL for(short f=0;f<4;f++) m[q][f]=0;
++    for(int cb=0;cb<cbN;cb++){
++      tv2 a[4],b[4],t[4];
++      UNROLL for(short s=0;s<4;s++) a[s]=(!E||(okx[s]&&oky[ra])) ? (tv2)ld(s0+cb*8+ro[ra]+s*C) : tv2(0);
++      UNROLL for(short s=0;s<4;s++) b[s]=(!E||(okx[s]&&oky[rb])) ? (tv2)ld(s0+cb*8+ro[rb]+s*C) : tv2(0);
++      UNROLL for(short s=0;s<4;s++) t[s]= i==1 ? a[s]+b[s] : i==2 ? b[s]-a[s] : a[s]-b[s];
++      tv2 v[4]={t[0]-t[2],t[1]+t[2],t[2]-t[1],t[1]-t[3]};
++      UNROLL for(short q=0;q<Q;q++) UNROLL for(short f=0;f<4;f++) m[q][f]=(i==1&&f==1)?mmaf(v[f],float2(*(device const packed_float2*)(wd+(cb*Q+q)*64)),m[q][f]):mma(v[f],ldw(w0,(((i*cbN+cb)*Q+q)*4+f)*64),m[q][f]);
++    }
++    UNROLL for(short q=0;q<Q;q++){ acc2 c0=m[q][0]+m[q][1]+m[q][2], c1=m[q][1]-m[q][2]-m[q][3];
++      if(i<3){ y[q][0][0]+=c0; y[q][0][1]+=c1; } if(i==1){ y[q][1][0]+=c0; y[q][1][1]+=c1; } if(i>=2){ y[q][1][0]-=c0; y[q][1][1]-=c1; } }
++  }
++}
++// nearest-upsampled 3x3: 9 products per 2x2 outputs
++template<int Q,bool E> static inline void upsampled(thread acc2 (&y)[Q][2][2], device const half* s0, thread const int (&ro)[3], int C, int cbN, device const half* w0, device const float* wd, bool3 okx, bool3 oky){
++  UNROLL for(short i=0;i<3;i++){
++    acc2 m[Q][3]; UNROLL for(short q=0;q<Q;q++) UNROLL for(short f=0;f<3;f++) m[q][f]=0;
++    const short rb= i==1?0:2;
++    for(int cb=0;cb<cbN;cb++){
++      tv2 t[3];
++      UNROLL for(short s=0;s<3;s++) t[s]=(!E||(okx[s]&&oky[1])) ? (tv2)ld(s0+cb*8+ro[1]+s*C) : tv2(0);
++      if(i>0) UNROLL for(short s=0;s<3;s++) t[s]=((!E||(okx[s]&&oky[rb])) ? (tv2)ld(s0+cb*8+ro[rb]+s*C) : tv2(0))-t[s];
++      tv2 v[3]={t[1],t[0]-t[1],t[2]-t[1]};
++      UNROLL for(short q=0;q<Q;q++) UNROLL for(short f=0;f<3;f++) m[q][f]=(i==0&&f==0)?mmaf(v[f],float2(*(device const packed_float2*)(wd+(cb*Q+q)*64)),m[q][f]):mma(v[f],ldw(w0,(((i*cbN+cb)*Q+q)*3+f)*64),m[q][f]);
++    }
++    UNROLL for(short q=0;q<Q;q++){ acc2 c0=m[q][0]+m[q][1], c1=m[q][0]+m[q][2];
++      if(i!=2){ y[q][0][0]+=c0; y[q][0][1]+=c1; } if(i!=1){ y[q][1][0]+=c0; y[q][1][1]+=c1; } }
++  }
++}
++template<int Q,bool UP,bool POOL>
++kernel void layer(constant Params& p [[buffer(0)]],
++  uint3 tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
++  // A: conv source at conv resolution; B: upsampled source at half resolution
++  const short qid=lane/4; const short fm=(qid&4)+((lane/2)%4); const short fn=(qid&2)*2+(lane%2)*2;
++  const int g0=int(tg.x)*8, tx=g0+fm, ty=int(tg.y)*SY+int(sg)+p.row0/2;
++  const int x0=tx*2,y0=ty*2; const int z=int(tg.z), q0=z*Q;
++  if(y0>=p.row1) return;
++  acc2 y[Q][2][2]; UNROLL for(short q=0;q<Q;q++) { y[q][0][0]=0;y[q][0][1]=0;y[q][1][0]=0;y[q][1][1]=0; }
++  const bool interior = g0>0 && (g0+8)*2+1<p.W && y0>0 && y0+2<p.H;
++  if(UP){
++    const int cbN=p.c1/8; const int sw=p.W/2; int ro[3]; UNROLL for(short r=0;r<3;r++) ro[r]=((ty-1+r+p.R1)%p.R1)*sw*p.c1;
++    device const half* s0=p.srcB+(tx-1)*p.c1+fn; device const half* w0=p.wB+z*cbN*Q*9*64+fm*8+fn; device const float* wd=(device const float*)(p.wB+p.co/8*cbN*9*64)+z*cbN*Q*64+fm*8+fn;
++    if(interior) upsampled<Q,false>(y,s0,ro,p.c1,cbN,w0,wd,true,true);
++    else upsampled<Q,true>(y,s0,ro,p.c1,cbN,w0,wd,bool3(tx-1>=0,tx<sw,tx+1<sw),bool3(ty-1>=0,ty<p.H/2,ty+1<p.H/2));
++  }
++  { const int cbN=p.c0/8; int ro[4]; UNROLL for(short r=0;r<4;r++) ro[r]=((y0-1+r+p.R0)%p.R0)*p.W*p.c0;
++    device const half* s0=p.srcA+(x0-1)*p.c0+fn; device const half* w0=p.wA+z*cbN*Q*16*64+fm*8+fn; device const float* wd=(device const float*)(p.wA+p.co/8*cbN*16*64)+z*cbN*Q*64+fm*8+fn;
++    if(interior) winograd<Q,false>(y,s0,ro,p.c0,cbN,w0,wd,true,true);
++    else winograd<Q,true>(y,s0,ro,p.c0,cbN,w0,wd,bool4(x0-1>=0,x0<p.W,x0+1<p.W,x0+2<p.W),bool4(y0-1>=0,y0<p.H,y0+1<p.H,y0+2<p.H)); }
++  UNROLL for(short q=0;q<Q;q++){ const int oc=(q0+q)*8+fn; const acc2 b=acc2(ld(p.bias+oc));
++    if(POOL){ half2 v=half2(max(max(max(y[q][0][0],y[q][0][1]),max(y[q][1][0],y[q][1][1]))+b,acc2(p.lo))); if(x0<p.W && y0<p.H) *(device packed_half2*)(p.dst+((ty%p.Rd)*(p.W/2)+tx)*p.co+oc)=v; }
++    else UNROLL for(short i=0;i<2;i++) UNROLL for(short j=0;j<2;j++) if(y0+i<p.H && x0+j<p.W) *(device packed_half2*)(p.dst+(((y0+i)%p.Rd)*p.W+(x0+j))*p.co+oc)=half2(max(y[q][i][j]+b,acc2(p.lo))); }
++}
++#define INST(N,Q,U,P) template [[host_name(N)]] kernel void layer<Q,U,P>(constant Params&, uint3, uint, uint);
++INST("conv_1",1,false,false) INST("conv_2",2,false,false) INST("conv_4",4,false,false)
++INST("pool_1",1,false,true) INST("pool_2",2,false,true) INST("pool_4",4,false,true)
++INST("up_1",1,true,false) INST("up_2",2,true,false) INST("up_4",4,true,false)
+--- oidn-251/devices/metal/CMakeLists.txt	2026-08-13 18:50:58
++++ oidn-p/devices/metal/CMakeLists.txt	2026-12-03 20:26:12
+@@ -17,6 +17,8 @@
+   metal_conv.h
+   metal_concat_conv.mm
+   metal_concat_conv.h
++  metal_layer.mm
++  metal_layer.h
+   metal_engine.mm
+   metal_engine.h
+   metal_heap.h
+@@ -28,11 +30,12 @@
+ 
+ metallib_target_add_sources(OpenImageDenoise_device_metal metal_kernels
+   metal_kernels.metal
++  metal_unet.metal
+   INCLUDE_DIRECTORIES
+     ${PROJECT_SOURCE_DIR}
+     ${PROJECT_BINARY_DIR} # for the generated config.h
+   COMPILE_OPTIONS
+-    -std=metal3.0 -fno-fast-math -m${OIDN_APPLE_SDK}-version-min=${OIDN_APPLE_SDK_VERSION_MIN}
++    -std=metal3.2 -fno-fast-math -m${OIDN_APPLE_SDK}-version-min=${OIDN_APPLE_SDK_VERSION_MIN}
+ )
+ 
+ set_target_properties(OpenImageDenoise_device_metal PROPERTIES
+@@ -47,8 +50,6 @@
+ 
+ target_link_libraries(OpenImageDenoise_device_metal PRIVATE "-framework Foundation")
+ target_link_libraries(OpenImageDenoise_device_metal PRIVATE "-framework Metal")
+-target_link_libraries(OpenImageDenoise_device_metal PRIVATE "-framework MetalPerformanceShadersGraph")
+-target_link_libraries(OpenImageDenoise_device_metal PRIVATE "-framework MetalPerformanceShaders")
+ target_link_libraries(OpenImageDenoise_device_metal PRIVATE OpenImageDenoise_core)
+ 
+ if(OIDN_STATIC_LIB)

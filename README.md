@@ -137,6 +137,7 @@ Roots split, nest, or hold more where a host or tool decides:
 - `llvm` links mise LLVM's libc++ privately outside Windows, `xcode` takes Apple clang and system libc++, and `unreal` its engine's compiler
 - Mise row `http:rhino-sdk-cpp` installs the Rhino C++ SDK on macOS at `RHINO_SDK_CPP_ROOT`, and `xcode` alone finds it and builds `rasm-rhino`
 - `Rasm.Rhino` and `Rasm.Metal` each pack a C++ package's dylib for `osx-arm64`, and `.config/ClangSharp.targets` binds the C headers of every `BindingHeader` row
+- Port `.config/cmake/ports/oidn` patches OIDN's Metal code, so each OIDN update needs both patches redone and its output rechecked
 - Unreal plug-ins sit beside the project enabling them, and name each C++ package they build with their engine's compiler in `.uplugin` `nx.packages`
 
 ## [05]-[COMMANDS]
