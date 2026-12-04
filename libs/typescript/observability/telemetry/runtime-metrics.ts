@@ -79,45 +79,33 @@ import {
 import { Array, ByteSize, Config, type Context, Duration, Effect, FileSystem, Function, flow, HashMap, Layer, Metric, MutableHashMap, MutableRef, Option, Record, Result, Schema, Struct } from 'effect';
 import { SystemSamples } from '#/system-samples';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const DURATIONS = Metric.exponentialBoundaries({ start: 1e-4, factor: 10, count: 7 });
-
 // --- [TABLES] --------------------------------------------------------------------------
 
+const msHistogram = (name: string, attributes: Readonly<Record<string, string>>) => Metric.mapInput(Metric.histogram(name, { boundaries: Metric.exponentialBoundaries({ start: 1e-4, factor: 10, count: 7 }), attributes }), flow(Duration.millis, Duration.toSeconds));
 const DELAYS = {
-    [METRIC_NODEJS_EVENTLOOP_DELAY_MIN]: (histogram: Histogram) => histogram.min,
-    [METRIC_NODEJS_EVENTLOOP_DELAY_MAX]: (histogram: Histogram) => histogram.max,
-    [METRIC_NODEJS_EVENTLOOP_DELAY_MEAN]: (histogram: Histogram) => histogram.mean,
-    [METRIC_NODEJS_EVENTLOOP_DELAY_STDDEV]: (histogram: Histogram) => histogram.stddev,
-    [METRIC_NODEJS_EVENTLOOP_DELAY_P50]: (histogram: Histogram) => histogram.percentile(50),
-    [METRIC_NODEJS_EVENTLOOP_DELAY_P90]: (histogram: Histogram) => histogram.percentile(90),
-    [METRIC_NODEJS_EVENTLOOP_DELAY_P99]: (histogram: Histogram) => histogram.percentile(99),
+    [METRIC_NODEJS_EVENTLOOP_DELAY_MIN]: (h: Histogram) => h.min,
+    [METRIC_NODEJS_EVENTLOOP_DELAY_MAX]: (h: Histogram) => h.max,
+    [METRIC_NODEJS_EVENTLOOP_DELAY_MEAN]: (h: Histogram) => h.mean,
+    [METRIC_NODEJS_EVENTLOOP_DELAY_STDDEV]: (h: Histogram) => h.stddev,
+    [METRIC_NODEJS_EVENTLOOP_DELAY_P50]: (h: Histogram) => h.percentile(50),
+    [METRIC_NODEJS_EVENTLOOP_DELAY_P90]: (h: Histogram) => h.percentile(90),
+    [METRIC_NODEJS_EVENTLOOP_DELAY_P99]: (h: Histogram) => h.percentile(99),
 } as const;
 const EVENTLOOP_STATES = { idle: NODEJS_EVENTLOOP_STATE_VALUE_IDLE, active: NODEJS_EVENTLOOP_STATE_VALUE_ACTIVE } as const satisfies Partial<Record<keyof EventLoopUtilization, string>>;
-const HEAP_SPACES = {
-    [METRIC_V8JS_MEMORY_HEAP_USED]: 'space_used_size',
-    [METRIC_V8JS_MEMORY_HEAP_SPACE_SIZE]: 'space_size',
-    [METRIC_V8JS_MEMORY_HEAP_SPACE_AVAILABLE_SIZE]: 'space_available_size',
-    [METRIC_V8JS_MEMORY_HEAP_SPACE_PHYSICAL_SIZE]: 'physical_space_size',
-} as const satisfies Record<string, Exclude<keyof HeapSpaceInfo, 'space_name'>>;
-const GC_HISTOGRAMS = new Map(
-    (
-        [
-            [performanceConstants.NODE_PERFORMANCE_GC_MAJOR, V8JS_GC_TYPE_VALUE_MAJOR],
-            [performanceConstants.NODE_PERFORMANCE_GC_MINOR, V8JS_GC_TYPE_VALUE_MINOR],
-            [performanceConstants.NODE_PERFORMANCE_GC_INCREMENTAL, V8JS_GC_TYPE_VALUE_INCREMENTAL],
-            [performanceConstants.NODE_PERFORMANCE_GC_WEAKCB, V8JS_GC_TYPE_VALUE_WEAKCB],
-        ] as const
-    ).map(([kind, type]) => [kind, Metric.mapInput(Metric.histogram(METRIC_V8JS_GC_DURATION, { boundaries: DURATIONS, attributes: { [ATTR_V8JS_GC_TYPE]: type } }), flow(Duration.millis, Duration.toSeconds))] as const),
-);
-const THREADPOOL_HISTOGRAMS = new Map<string | symbol, { readonly queue: Metric.Metric<number, Metric.HistogramState>; readonly run: Metric.Metric<number, Metric.HistogramState> }>(
+const HEAP_SPACES = { [METRIC_V8JS_MEMORY_HEAP_USED]: 'space_used_size', [METRIC_V8JS_MEMORY_HEAP_SPACE_SIZE]: 'space_size', [METRIC_V8JS_MEMORY_HEAP_SPACE_AVAILABLE_SIZE]: 'space_available_size', [METRIC_V8JS_MEMORY_HEAP_SPACE_PHYSICAL_SIZE]: 'physical_space_size' } as const satisfies Record<
+    string,
+    Exclude<keyof HeapSpaceInfo, 'space_name'>
+>;
+const GC_HISTOGRAMS = new Map([
+    [performanceConstants.NODE_PERFORMANCE_GC_MAJOR, msHistogram(METRIC_V8JS_GC_DURATION, { [ATTR_V8JS_GC_TYPE]: V8JS_GC_TYPE_VALUE_MAJOR })],
+    [performanceConstants.NODE_PERFORMANCE_GC_MINOR, msHistogram(METRIC_V8JS_GC_DURATION, { [ATTR_V8JS_GC_TYPE]: V8JS_GC_TYPE_VALUE_MINOR })],
+    [performanceConstants.NODE_PERFORMANCE_GC_INCREMENTAL, msHistogram(METRIC_V8JS_GC_DURATION, { [ATTR_V8JS_GC_TYPE]: V8JS_GC_TYPE_VALUE_INCREMENTAL })],
+    [performanceConstants.NODE_PERFORMANCE_GC_WEAKCB, msHistogram(METRIC_V8JS_GC_DURATION, { [ATTR_V8JS_GC_TYPE]: V8JS_GC_TYPE_VALUE_WEAKCB })],
+]);
+const THREADPOOL_HISTOGRAMS = new Map<string | symbol, { readonly queue: ReturnType<typeof msHistogram>; readonly run: ReturnType<typeof msHistogram> }>(
     Array.map(['crypto', 'fs.cp', 'fs.readfile', 'fs.writefile', 'glob', 'histogram.qrde', 'node_api', 'readdir_recursive', 'node_sqlite3.BackupJob', 'zlib'], (type) => [
         `uv.threadpool.work.${type}`,
-        {
-            queue: Metric.mapInput(Metric.histogram('nodejs.threadpool.work.queue.duration', { boundaries: DURATIONS, attributes: { 'nodejs.threadpool.work.type': type } }), flow(Duration.millis, Duration.toSeconds)),
-            run: Metric.mapInput(Metric.histogram('nodejs.threadpool.work.run.duration', { boundaries: DURATIONS, attributes: { 'nodejs.threadpool.work.type': type } }), flow(Duration.millis, Duration.toSeconds)),
-        },
+        { queue: msHistogram('nodejs.threadpool.work.queue.duration', { 'nodejs.threadpool.work.type': type }), run: msHistogram('nodejs.threadpool.work.run.duration', { 'nodejs.threadpool.work.type': type }) },
     ]),
 );
 const CPU_MODES = { user: CPU_MODE_VALUE_USER, nice: CPU_MODE_VALUE_NICE, sys: CPU_MODE_VALUE_SYSTEM, idle: CPU_MODE_VALUE_IDLE, irq: CPU_MODE_VALUE_INTERRUPT } as const satisfies Record<keyof CpuInfo['times'], string>;
@@ -146,85 +134,61 @@ const ProcNetRow = Schema.Tuple([NonNegativeBigInt, NonNegativeCount, NonNegativ
 const parseProcNetDev = (table: string): Effect.Success<SystemSamples['Service']['interfaces']> =>
     Array.filterMap(table.split('\n'), (line) => {
         const colon = line.lastIndexOf(':');
-        if (colon === -1) {
-            return Result.failVoid;
-        }
-        const name = line.slice(0, colon).trim();
-        const columns = line
-            .slice(colon + 1)
-            .trim()
-            .split(/\s+/u);
-        const decoded = Schema.decodeUnknownOption(ProcNetRow)(columns);
-        if (name === '' || Option.isNone(decoded)) {
-            return Result.failVoid;
-        }
-        const row = decoded.value;
-        return Result.succeed({
-            name,
-            traffic: {
-                receive: { bytes: ByteSize.bytes(row[0]), packets: row[1], errors: row[2], dropped: row[3] },
-                transmit: { bytes: ByteSize.bytes(row[8]), packets: row[9], errors: row[10], dropped: row[11] },
-            },
+        const name = colon === -1 ? '' : line.slice(0, colon).trim();
+        const decoded =
+            name === ''
+                ? Option.none()
+                : Schema.decodeUnknownOption(ProcNetRow)(
+                      line
+                          .slice(colon + 1)
+                          .trim()
+                          .split(/\s+/u),
+                  );
+        return Option.match(decoded, {
+            onNone: () => Result.failVoid,
+            onSome: (row) => Result.succeed({ name, traffic: { receive: { bytes: ByteSize.bytes(row[0]), packets: row[1], errors: row[2], dropped: row[3] }, transmit: { bytes: ByteSize.bytes(row[8]), packets: row[9], errors: row[10], dropped: row[11] } } }),
         });
     });
 const readHostSamples = (samples: Option.Option<SystemSamples['Service']>, files: FileSystem.FileSystem) => {
-    const interfaces = Option.match(samples, {
-        onNone: () =>
-            files.readFileString('/proc/net/dev').pipe(
-                Effect.map(parseProcNetDev),
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<ReturnType<typeof parseProcNetDev>[number]>())),
-            ),
-        onSome: (host) => host.interfaces,
-    });
+    const interfaces = Option.isSome(samples)
+        ? samples.value.interfaces
+        : files.readFileString('/proc/net/dev').pipe(
+              Effect.map(parseProcNetDev),
+              Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<ReturnType<typeof parseProcNetDev>[number]>())),
+          );
     return Effect.all({
         interfaces,
-        memory: samples.pipe(
-            Option.map((host) => host.memory),
-            Effect.transposeOption,
-        ),
-        task: samples.pipe(
-            Option.map((host) => host.task),
-            Effect.transposeOption,
-        ),
+        memory: Effect.transposeOption(Option.map(samples, (host) => host.memory)),
+        task: Effect.transposeOption(Option.map(samples, (host) => host.task)),
         runtime: Effect.sync(() => ({ processors: cpus(), cpu: process.cpuUsage(), thread: process.threadCpuUsage(), usage: process.resourceUsage(), limit: totalmem(), free: freemem(), parallelism: availableParallelism() })),
     });
 };
 const makeDeltaCounter = (services: Context.Context<never>) => {
     const totals = new Map<string, MutableHashMap.MutableHashMap<HashMap.HashMap<string, string>, number>>();
     return (name: string, attributes: Readonly<Record<string, string>>, total: number) => {
-        const series = totals.getOrInsertComputed(name, () => MutableHashMap.empty());
+        const series = totals.getOrInsertComputed(name, MutableHashMap.empty);
         const key = HashMap.fromIterable(Record.toEntries(attributes));
         const before = MutableHashMap.get(series, key);
         MutableHashMap.set(series, key, total);
-        if (Option.isNone(before)) {
-            return Option.none<number>();
-        }
-        const spent = total >= before.value ? total - before.value : total;
-        Metric.counter(name, { attributes, incremental: true }).updateUnsafe(spent, services);
-        return Option.some(spent);
+        return Option.map(before, (previous) => {
+            const spent = total >= previous ? total - previous : total;
+            Metric.counter(name, { attributes, incremental: true }).updateUnsafe(spent, services);
+            return spent;
+        });
     };
 };
 const recordHostCounters = (recordDelta: ReturnType<typeof makeDeltaCounter>, wall: number, { interfaces, memory, task, runtime: { processors, cpu, thread, usage, parallelism } }: Effect.Success<ReturnType<typeof readHostSamples>>, services: Context.Context<never>) => {
+    const gauge = (name: string, value: number, attributes?: Readonly<Record<string, string>>) => Metric.gauge(name, attributes === undefined ? undefined : { attributes }).updateUnsafe(value, services);
     for (const [index, { times }] of processors.entries()) {
-        const modes = Option.getOrElse(
-            Option.all(
-                Record.collect(CPU_MODES, (field, mode) => {
-                    const attributes = { [ATTR_CPU_MODE]: mode, [ATTR_CPU_LOGICAL_NUMBER]: `${index}` };
-                    return Option.map(recordDelta(METRIC_SYSTEM_CPU_TIME, attributes, Duration.toSeconds(Duration.millis(times[field]))), (spent) => ({ attributes, spent }));
-                }),
-            ),
-            Array.empty,
-        );
-        const busy = Math.sumPrecise(modes.map(({ spent }) => spent));
-        for (const { attributes, spent } of modes) {
-            Metric.gauge(METRIC_SYSTEM_CPU_UTILIZATION, { attributes }).updateUnsafe(busy === 0 ? 0 : spent / busy, services);
-        }
+        const modes = Option.getOrElse(Option.all(Record.collect(CPU_MODES, (field, mode) => Option.map(recordDelta(METRIC_SYSTEM_CPU_TIME, { [ATTR_CPU_MODE]: mode, [ATTR_CPU_LOGICAL_NUMBER]: `${index}` }, Duration.toSeconds(Duration.millis(times[field]))), (spent) => ({ mode, spent })))), Array.empty);
+        const busy = Math.sumPrecise(modes.map(Struct.get('spent')));
+        modes.forEach(({ mode, spent }) => gauge(METRIC_SYSTEM_CPU_UTILIZATION, busy === 0 ? 0 : spent / busy, { [ATTR_CPU_MODE]: mode, [ATTR_CPU_LOGICAL_NUMBER]: `${index}` }));
     }
     for (const [field, mode] of Record.toEntries(PROCESS_CPU_MODES)) {
         const attributes = { [ATTR_CPU_MODE]: mode };
         const spent = recordDelta(METRIC_PROCESS_CPU_TIME, attributes, Duration.toSeconds(Duration.fromInputUnsafe({ microseconds: cpu[field] })));
         if (Option.isSome(spent)) {
-            Metric.gauge(METRIC_PROCESS_CPU_UTILIZATION, { attributes }).updateUnsafe(wall > 0 ? spent.value / wall / parallelism : 0, services);
+            gauge(METRIC_PROCESS_CPU_UTILIZATION, wall > 0 ? spent.value / wall / parallelism : 0, attributes);
         }
         recordDelta('nodejs.eventloop.cpu.time', attributes, Duration.toSeconds(Duration.fromInputUnsafe({ microseconds: thread[field] })));
     }
@@ -235,13 +199,13 @@ const recordHostCounters = (recordDelta: ReturnType<typeof makeDeltaCounter>, wa
         }
     }
     for (const { name, traffic } of interfaces) {
-        for (const [direction, counters] of Record.toEntries(traffic)) {
+        Record.toEntries(traffic).forEach(([direction, c]) => {
             const attributes = { [ATTR_NETWORK_INTERFACE_NAME]: name, [ATTR_NETWORK_IO_DIRECTION]: DIRECTIONS[direction] };
-            recordDelta(METRIC_SYSTEM_NETWORK_IO, attributes, ByteSize.toUnit(counters.bytes, 'B'));
-            recordDelta(METRIC_SYSTEM_NETWORK_PACKET_COUNT, attributes, counters.packets);
-            recordDelta(METRIC_SYSTEM_NETWORK_ERRORS, attributes, counters.errors);
-            recordDelta(METRIC_SYSTEM_NETWORK_PACKET_DROPPED, attributes, counters.dropped);
-        }
+            recordDelta(METRIC_SYSTEM_NETWORK_IO, attributes, ByteSize.toUnit(c.bytes, 'B'));
+            recordDelta(METRIC_SYSTEM_NETWORK_PACKET_COUNT, attributes, c.packets);
+            recordDelta(METRIC_SYSTEM_NETWORK_ERRORS, attributes, c.errors);
+            recordDelta(METRIC_SYSTEM_NETWORK_PACKET_DROPPED, attributes, c.dropped);
+        });
     }
     for (const [field, type] of Record.toEntries(FAULTS)) {
         recordDelta(METRIC_PROCESS_PAGING_FAULTS, { [ATTR_SYSTEM_PAGING_FAULT_TYPE]: type }, usage[field]);
@@ -256,96 +220,80 @@ const recordHostCounters = (recordDelta: ReturnType<typeof makeDeltaCounter>, wa
     }
 };
 const sampleSnapshot = Effect.fnUntraced(function* (reading: ReturnType<typeof readHostSamples>, delay: Histogram, loop: MutableRef.MutableRef<EventLoopUtilization>, resources: MutableRef.MutableRef<ReadonlySet<string>>, recordDelta: ReturnType<typeof makeDeltaCounter>, services: Context.Context<never>) {
+    const gauge = (name: string, value: number, attributes?: Readonly<Record<string, string>>) => Metric.gauge(name, attributes === undefined ? undefined : { attributes }).updateUnsafe(value, services);
     const host = yield* reading;
     const now = performance.eventLoopUtilization();
     const elapsed = performance.eventLoopUtilization(now, MutableRef.getAndSet(loop, now));
     const active = Record.map(Array.groupBy(process.getActiveResourcesInfo(), Function.identity), Struct.get('length'));
     const seen = MutableRef.updateAndGet(resources, (previous) => previous.union(new Set(Record.keys(active))));
     if (delay.count > 0) {
-        for (const [name, read] of Record.toEntries(DELAYS)) {
-            Metric.gauge(name).updateUnsafe(Duration.toSeconds(Duration.fromInputUnsafe({ nanoseconds: read(delay) })), services);
-        }
+        Record.toEntries(DELAYS).forEach(([name, read]) => gauge(name, Duration.toSeconds(Duration.fromInputUnsafe({ nanoseconds: read(delay) }))));
     }
     delay.reset();
-    Metric.gauge(METRIC_NODEJS_EVENTLOOP_UTILIZATION).updateUnsafe(elapsed.utilization, services);
-    for (const [field, state] of Record.toEntries(EVENTLOOP_STATES)) {
-        Metric.counter(METRIC_NODEJS_EVENTLOOP_TIME, { attributes: { [ATTR_NODEJS_EVENTLOOP_STATE]: state }, incremental: true }).updateUnsafe(Duration.toSeconds(Duration.millis(elapsed[field])), services);
-    }
+    gauge(METRIC_NODEJS_EVENTLOOP_UTILIZATION, elapsed.utilization);
+    Record.toEntries(EVENTLOOP_STATES).forEach(([field, state]) => Metric.counter(METRIC_NODEJS_EVENTLOOP_TIME, { attributes: { [ATTR_NODEJS_EVENTLOOP_STATE]: state }, incremental: true }).updateUnsafe(Duration.toSeconds(Duration.millis(elapsed[field])), services));
     for (const space of getHeapSpaceStatistics()) {
-        const attributes = { [ATTR_V8JS_HEAP_SPACE_NAME]: space.space_name };
-        for (const [name, field] of Record.toEntries(HEAP_SPACES)) {
-            Metric.gauge(name, { attributes }).updateUnsafe(space[field], services);
-        }
+        Record.toEntries(HEAP_SPACES).forEach(([name, field]) => gauge(name, space[field], { [ATTR_V8JS_HEAP_SPACE_NAME]: space.space_name }));
     }
-    for (const type of seen) {
-        Metric.gauge(METRIC_V8JS_RESOURCE_ACTIVE, { attributes: { [ATTR_V8JS_RESOURCE_TYPE]: type } }).updateUnsafe(active[type] ?? 0, services);
-    }
-    Metric.gauge(METRIC_PROCESS_MEMORY_USAGE).updateUnsafe(process.memoryUsage.rss(), services);
+    seen.forEach((type) => gauge(METRIC_V8JS_RESOURCE_ACTIVE, active[type] ?? 0, { [ATTR_V8JS_RESOURCE_TYPE]: type }));
+    gauge(METRIC_PROCESS_MEMORY_USAGE, process.memoryUsage.rss());
     recordHostCounters(recordDelta, Duration.toSeconds(Duration.millis(elapsed.idle + elapsed.active)), host, services);
-    const {
-        memory,
-        task,
-        runtime: { limit, free },
-    } = host;
-    const used = Option.match(memory, { onNone: () => limit - free, onSome: (statistics) => ByteSize.toUnit(statistics.used, 'B') });
-    Metric.gauge(METRIC_SYSTEM_MEMORY_LIMIT).updateUnsafe(limit, services);
+    const used = Option.match(host.memory, { onNone: () => host.runtime.limit - host.runtime.free, onSome: (statistics) => ByteSize.toUnit(statistics.used, 'B') });
+    gauge(METRIC_SYSTEM_MEMORY_LIMIT, host.runtime.limit);
     for (const [state, bytes] of [
         [SYSTEM_MEMORY_STATE_VALUE_USED, used],
-        [SYSTEM_MEMORY_STATE_VALUE_AVAILABLE, limit - used],
+        [SYSTEM_MEMORY_STATE_VALUE_AVAILABLE, host.runtime.limit - used],
     ] as const) {
-        const attributes = { [ATTR_SYSTEM_MEMORY_STATE]: state };
-        Metric.gauge(METRIC_SYSTEM_MEMORY_USAGE, { attributes }).updateUnsafe(bytes, services);
-        Metric.gauge(METRIC_SYSTEM_MEMORY_UTILIZATION, { attributes }).updateUnsafe(limit > 0 ? bytes / limit : 0, services);
+        gauge(METRIC_SYSTEM_MEMORY_USAGE, bytes, { [ATTR_SYSTEM_MEMORY_STATE]: state });
+        gauge(METRIC_SYSTEM_MEMORY_UTILIZATION, host.runtime.limit > 0 ? bytes / host.runtime.limit : 0, { [ATTR_SYSTEM_MEMORY_STATE]: state });
     }
-    if (Option.isSome(task)) {
-        Metric.gauge(METRIC_PROCESS_THREAD_COUNT).updateUnsafe(task.value.threads, services);
-        Metric.gauge(METRIC_PROCESS_MEMORY_VIRTUAL).updateUnsafe(ByteSize.toUnit(task.value.virtual, 'B'), services);
-        Metric.gauge('process.memory.footprint').updateUnsafe(ByteSize.toUnit(task.value.footprint, 'B'), services);
-        Metric.gauge(METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT).updateUnsafe(task.value.descriptors, services);
+    if (Option.isSome(host.task)) {
+        const { threads, virtual, footprint, descriptors } = host.task.value;
+        gauge(METRIC_PROCESS_THREAD_COUNT, threads);
+        gauge(METRIC_PROCESS_MEMORY_VIRTUAL, ByteSize.toUnit(virtual, 'B'));
+        gauge('process.memory.footprint', ByteSize.toUnit(footprint, 'B'));
+        gauge(METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT, descriptors);
     }
 });
-const observeGc = (services: Context.Context<never>) =>
-    Effect.acquireRelease(
-        Effect.sync(() => {
-            const observer = new PerformanceObserver((list) => {
-                for (const entry of list.getEntries()) {
-                    const decoded = Schema.decodeUnknownOption(GcEntry)(entry);
-                    if (Option.isSome(decoded)) {
-                        GC_HISTOGRAMS.get(decoded.value.detail.kind)?.updateUnsafe(entry.duration, services);
-                    }
-                }
-            });
-            observer.observe({ entryTypes: ['gc'] });
-            return observer;
-        }),
-        (observer) => Effect.sync(() => observer.disconnect()),
-    );
-const observeThreadpool = (services: Context.Context<never>) => {
+const observeHostEvents = (services: Context.Context<never>) => {
+    const onGc = (list: { readonly getEntries: () => readonly PerformanceEntry[] }) => {
+        for (const entry of list.getEntries()) {
+            const decoded = Schema.decodeUnknownOption(GcEntry)(entry);
+            if (Option.isSome(decoded)) {
+                GC_HISTOGRAMS.get(decoded.value.detail.kind)?.updateUnsafe(entry.duration, services);
+            }
+        }
+    };
     const onWork = (message: unknown, name: string | symbol) => {
         const histograms = THREADPOOL_HISTOGRAMS.get(name);
-        if (histograms === undefined) {
-            return;
+        const decoded = histograms === undefined ? Option.none() : Schema.decodeUnknownOption(Work)(message);
+        if (histograms !== undefined && Option.isSome(decoded)) {
+            histograms.queue.updateUnsafe(decoded.value.started - decoded.value.enqueued, services);
+            histograms.run.updateUnsafe(decoded.value.ended - decoded.value.started, services);
         }
-        const decoded = Schema.decodeUnknownOption(Work)(message);
-        if (Option.isNone(decoded)) {
-            return;
-        }
-        const { enqueued, started, ended } = decoded.value;
-        histograms.queue.updateUnsafe(started - enqueued, services);
-        histograms.run.updateUnsafe(ended - started, services);
     };
-    return Effect.acquireRelease(
-        Effect.sync(() => {
-            for (const name of THREADPOOL_HISTOGRAMS.keys()) {
-                subscribe(name, onWork);
-            }
-        }),
-        () =>
-            Effect.sync(() => {
-                for (const name of THREADPOOL_HISTOGRAMS.keys()) {
-                    unsubscribe(name, onWork);
-                }
-            }),
+    return Effect.all(
+        [
+            Effect.acquireRelease(
+                Effect.sync(() => {
+                    const observer = new PerformanceObserver(onGc);
+                    observer.observe({ entryTypes: ['gc'] });
+                    return observer;
+                }),
+                (observer) => Effect.sync(() => observer.disconnect()),
+            ),
+            Effect.acquireRelease(
+                Effect.sync(() => THREADPOOL_HISTOGRAMS.keys().forEach((name) => subscribe(name, onWork))),
+                Function.constant(
+                    Effect.sync(() => {
+                        for (const name of THREADPOOL_HISTOGRAMS.keys()) {
+                            unsubscribe(name, onWork);
+                        }
+                    }),
+                ),
+            ),
+        ],
+        { discard: true },
     );
 };
 
@@ -372,27 +320,19 @@ const runtimeMetrics = (options?: { readonly interval?: Duration.Input | undefin
                 }),
             ),
         ]);
-        const reading = readHostSamples(samples, files);
-        const loop = yield* Effect.sync(() => MutableRef.make(performance.eventLoopUtilization()));
-        const resources = MutableRef.make<ReadonlySet<string>>(new Set());
-        const recordDelta = makeDeltaCounter(services);
-        yield* observeGc(services);
-        yield* observeThreadpool(services);
-        yield* Effect.map(reading, (host) => {
+        const [reading, loop, resources, recordDelta] = [readHostSamples(samples, files), yield* Effect.sync(() => MutableRef.make(performance.eventLoopUtilization())), MutableRef.make<ReadonlySet<string>>(new Set()), makeDeltaCounter(services)];
+        yield* observeHostEvents(services);
+        const seed = Effect.map(reading, (host) => {
             MutableRef.set(loop, performance.eventLoopUtilization());
             delay.reset();
             recordHostCounters(recordDelta, 0, host, services);
-        }).pipe(
-            Effect.catch((error) => Effect.logWarning('runtime metrics baseline failed', error)),
-            Effect.andThen(
-                Effect.sleep(interval).pipe(
-                    Effect.andThen(sampleSnapshot(reading, delay, loop, resources, recordDelta, services)),
-                    Effect.catch((error) => Effect.logWarning('runtime metrics sample failed', error)),
-                    Effect.forever,
-                ),
-            ),
-            Effect.forkScoped,
+        }).pipe(Effect.catch((error) => Effect.logWarning('runtime metrics baseline failed', error)));
+        const poll = Effect.sleep(interval).pipe(
+            Effect.andThen(sampleSnapshot(reading, delay, loop, resources, recordDelta, services)),
+            Effect.catch((error) => Effect.logWarning('runtime metrics sample failed', error)),
+            Effect.forever,
         );
+        yield* Effect.forkScoped(Effect.andThen(seed, poll));
     }).pipe(Layer.effectDiscard);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

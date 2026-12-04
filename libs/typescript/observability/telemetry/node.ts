@@ -54,7 +54,7 @@ const makeSystemLogger = (self: ReturnType<typeof Logging.record>, subsystem: st
         }
     });
 const buildMetricReaders = Effect.fnUntraced(function* (names: readonly string[], timing: { readonly exportIntervalMillis: number; readonly exportTimeoutMillis: number }) {
-    const targets = Array.dedupe(names.filter((name): name is 'otlp' | 'console' => name === 'otlp' || name === 'console'));
+    const targets = Array.dedupe(names.filter((name) => name === 'otlp' || name === 'console'));
     if (Array.isReadonlyArrayEmpty(names) || Array.isReadonlyArrayEmpty(targets)) {
         return Array.isReadonlyArrayEmpty(names) ? { metricReaders: [] } : {};
     }
