@@ -1,5 +1,6 @@
 package import AppKit
 import ApplicationServices
+import CasePathsCore
 import CoreGraphics
 import Encoding
 import Foundation
