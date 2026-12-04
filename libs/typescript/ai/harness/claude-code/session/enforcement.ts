@@ -1,7 +1,7 @@
 import { Action, Decision, type Outcome } from '@rasm/agent-policy/action';
 import type { Policy } from '@rasm/agent-policy/policy';
 import { Report, Row } from '@rasm/agent-report';
-import { Shell } from '@rasm/shell';
+import { Shell } from '@rasm/shell/shell';
 import type { Frozen, NextBudget, ToolCallInput, ToolCallResult } from 'claude-code';
 import { Cause, Effect, HashMap, type Layer, Match, type PlatformError, Option, Path, Predicate, Record, Schema, SchemaGetter, Struct, SubscriptionRef } from 'effect';
 import { Engine } from '#/engine';

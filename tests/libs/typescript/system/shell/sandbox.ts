@@ -12,7 +12,7 @@ const hooks = registerHooks({
         return resolved;
     },
 });
-const { Shell } = await import('@rasm/shell');
+const { Shell } = await import('@rasm/shell/shell');
 hooks.deregister();
 const [{ layer }, { Effect, FileSystem }, { getProcessor }] = await Promise.all([import('@effect/platform-node/NodeServices'), import('effect'), import('sh-syntax/sync')]);
 const shell = Effect.runSync(Shell.make({ processor: getProcessor(new WebAssembly.Module(await readFile(new URL(import.meta.resolve('sh-syntax/main.wasm'))))) }).pipe(Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})), Effect.provide(layer)));

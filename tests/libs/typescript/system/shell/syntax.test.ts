@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { Shell } from '@rasm/shell';
+import { Shell } from '@rasm/shell/shell';
 import { Array, Cause, Effect, Option, Path, Result, Schema, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { charsets, Dialects, Oracle } from '#/oracle';

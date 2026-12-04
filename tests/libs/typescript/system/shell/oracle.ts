@@ -1,5 +1,5 @@
 import { layer as platform } from '@effect/platform-node/NodeServices';
-import { Shell } from '@rasm/shell';
+import { Shell } from '@rasm/shell/shell';
 import { Array, Cause, Config, Context, Effect, FileSystem, Layer, Option, Path, Record, Redacted, Schema } from 'effect';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { processor } from 'sh-syntax/sync';

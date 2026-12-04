@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
-import { Shell } from '@rasm/shell';
 import type { Editor } from '@rasm/shell/edit';
 import type { Script } from '@rasm/shell/script';
+import { Shell } from '@rasm/shell/shell';
 import { Array, Effect, Option } from 'effect';
 import type { Node } from 'sh-syntax';
 import { Dialects, Oracle } from '#/oracle';

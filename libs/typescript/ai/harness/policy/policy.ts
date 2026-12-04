@@ -1,7 +1,7 @@
-import { Shell } from '@rasm/shell';
 import type { Editor } from '@rasm/shell/edit';
 import type { Invocation } from '@rasm/shell/invocation';
 import type { Script } from '@rasm/shell/script';
+import { Shell } from '@rasm/shell/shell';
 import { Array, Cause, Combiner, ConfigProvider, Data, Effect, Equal, Exit, type FileSystem, Filter, HashSet, Match, Number, Option, Order, Ordering, Path, Predicate, Record, Reducer, Ref, Stream, Struct } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import { Action, Decision, Outcome } from '#/action';

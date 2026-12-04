@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
-import { Shell } from '@rasm/shell';
 import type { Script } from '@rasm/shell/script';
+import { Shell } from '@rasm/shell/shell';
 import { Arbitrary, Array, Effect, FileSystem, Formatter, Match, Option, Path, Record, Redacted, Schema, Struct } from 'effect';
 import { charsets, Dialects, Oracle } from '#/oracle';
 

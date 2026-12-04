@@ -1,6 +1,6 @@
 import { Cache, Cause, Context, Effect, Equal, FileSystem, Match, Option, Record } from 'effect';
 import { ChildProcessSpawner, type CommandLine } from 'effect/process';
-import { createSourceIndex, type DblQuoted, ErrorCode, type Node, ParseError, ShSyntaxError, type Word, type WordPart } from 'sh-syntax';
+import { createSourceIndex, type DblQuoted, ErrorCode, ParseError, ShSyntaxError, type Word, type WordPart } from 'sh-syntax';
 import type { Processor } from 'sh-syntax/sync';
 import { analyze } from '#/analysis/analyze';
 import { ShellError } from '#/error';
@@ -12,17 +12,6 @@ import { Editor } from '#/syntax/edit';
 import { Script } from '#/syntax/script';
 import { Tree } from '#/syntax/tree';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isBraced = (node: Node): node is Word => node.type === 'Word' && node.parts.some((part) => part.type === 'Lit' && part.value.includes('{'));
-const split = (processor: Processor, node: Word | DblQuoted, word: Word): readonly (readonly [Word | DblQuoted, Word])[] =>
-    Option.toArray(
-        Option.flatMap(
-            Option.map(Option.liftPredicate(word, isBraced), (held) => processor.splitBraces(held)),
-            ({ word: alternated, changed }) => Option.liftPredicate([node, alternated] as const, () => changed),
-        ),
-    );
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
@@ -32,13 +21,19 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
         const read = (path: string) =>
             fs.readFileString(path).pipe(
                 Effect.map(Option.liftPredicate((body: string) => !body.includes('\0'))),
-                Effect.catch((error) => (error.reason._tag === 'NotFound' ? Effect.fail(new Cause.NoSuchElementError(path)) : Effect.succeedNone)),
+                Effect.catchReason(
+                    'PlatformError',
+                    'NotFound',
+                    () => new Cause.NoSuchElementError(path),
+                    () => Effect.succeedNone,
+                ),
             );
         const directory = (path: string) =>
             fs.stat(path).pipe(
                 Effect.map(({ type }) => type === 'Directory'),
                 Effect.orElseSucceed(() => false),
             );
+        const real = (path: Option.Option<string>) => Option.match(path, { onNone: () => Effect.succeedNone, onSome: (atPath) => Effect.option(fs.realPath(atPath)) });
         const parse = (source: string, dialect: Dialect) =>
             Effect.try({
                 try: () => facts.processor(source, { variant: dialect.variant }),
@@ -55,12 +50,12 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
         const detect = (at: Parameters<typeof Dialect.probe>[0]) => Effect.provideService(Dialect.probe(at, parse), ChildProcessSpawner.ChildProcessSpawner, spawner);
         const dialects = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (at: { readonly shell: string; readonly environment: Readonly<Record<string, string>> }) => Effect.option(detect(at)) });
         const locate = Effect.fnUntraced(function* (dialect: Dialect, at: { readonly cwd?: string; readonly operands?: readonly string[] }) {
+            if (at.cwd === undefined) {
+                return Scope.start({ dialect, operands: at.operands ?? [], pwd: Option.none() });
+            }
             const logical = Record.get(dialect.environment, 'PWD');
-            const [physical, resolved] = yield* Effect.all([Option.fromUndefinedOr(at.cwd).pipe(Effect.fromOption, Effect.flatMap(fs.realPath), Effect.option), logical.pipe(Effect.fromOption, Effect.flatMap(fs.realPath), Effect.option)]);
-            const pwd = Option.orElse(
-                Option.filter(logical, () => Option.isSome(physical) && Equal.equals(physical, resolved)),
-                () => physical,
-            );
+            const [physical, resolved] = yield* Effect.all([Effect.option(fs.realPath(at.cwd)), real(logical)]);
+            const pwd = Option.isSome(physical) && Equal.equals(physical, resolved) ? logical : physical;
             return Scope.start({ dialect, operands: at.operands ?? [], pwd });
         });
         const assemble = Effect.fnUntraced(function* (text: Pick<Script, 'source' | 'redacted'>, dialect: Dialect, scope: Scope): Effect.fn.Return<Script, ShellError> {
@@ -87,16 +82,24 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                 const editor = new Editor(script);
                 return yield* assemble(yield* Effect.fromResult(editor.apply(...edits(editor, (nested) => new Editor(nested)))), script.dialect, script.scope);
             }),
-            script:
-                (at: Dialect | Script) =>
-                (strings: TemplateStringsArray, ...holes: readonly (CommandLine.TemplateExpression | Word | WordPart)[]) =>
-                    Effect.gen(function* () {
-                        const [dialect, origin] = at instanceof Script ? [at.dialect, Option.some(at)] : [at, Option.none<Script>()];
-                        return yield* assemble(yield* Editor.interpolate({ parse: (source) => parse(source, dialect), programs, dialect, origin }, strings, holes), dialect, yield* locate(dialect, {}));
-                    }).pipe(Effect.withSpan('Shell.script')),
+            script: (at: Dialect | Script) =>
+                Effect.fn('Shell.script')(function* (strings: TemplateStringsArray, ...holes: readonly (CommandLine.TemplateExpression | Word | WordPart)[]) {
+                    const [dialect, origin] = at instanceof Script ? [at.dialect, Option.some(at)] : [at, Option.none<Script>()];
+                    return yield* assemble(yield* Editor.interpolate({ parse: (source) => parse(source, dialect), programs, dialect, origin }, strings, holes), dialect, Scope.start({ dialect, operands: [], pwd: Option.none() }));
+                }),
         } as const;
     }),
 }) {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const split = (processor: Processor, node: Word | DblQuoted, word: Word): readonly (readonly [Word | DblQuoted, Word])[] => {
+    if (!word.parts.some((part) => part.type === 'Lit' && part.value.includes('{'))) {
+        return [];
+    }
+    const { word: alternated, changed } = processor.splitBraces(word);
+    return changed ? [[node, alternated]] : [];
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

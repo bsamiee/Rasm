@@ -3,7 +3,7 @@ import { Bash } from '@rasm/claude-code/bash';
 import { Engine, Plugin } from '@rasm/claude-code/engine';
 import { host, reply, Tool } from '@rasm/claude-code/mod';
 import { ProcessTree } from '@rasm/process/tree';
-import { Shell } from '@rasm/shell';
+import { Shell } from '@rasm/shell/shell';
 import type { AgentReportResult, Frozen, On, SessionMessage, ToolCallInput, ToolCallResult, TurnStepInput } from 'claude-code';
 import { Array, ByteSize, Cache, type Cause, Channel, Config, Context, Data, DateTime, Duration, Effect, Equal, Exit, Fiber, FileSystem, Layer, Match, Option, Path, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
 

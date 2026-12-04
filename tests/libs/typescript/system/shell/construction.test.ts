@@ -1,6 +1,6 @@
 import { inspect } from 'node:util';
 import { assert, it } from '@effect/vitest';
-import { Shell } from '@rasm/shell';
+import { Shell } from '@rasm/shell/shell';
 import { Arbitrary, Array, Effect, Formatter, Option, Redactable, Redacted, Result, Schema, Struct } from 'effect';
 import { charsets, Dialects, Oracle } from '#/oracle';
 

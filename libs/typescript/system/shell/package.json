@@ -2,7 +2,7 @@
     "name": "@rasm/shell",
     "version": "0.1.0",
     "private": true,
-    "description": "Shell scripts parsed, built, walked, and edited as syntax in the host shell's dialect, with the flags and operands of each program",
+    "description": "Shell scripts parsed, built, analyzed, and edited as syntax in the host shell's dialect, with the flags and operands of each program",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -21,14 +21,15 @@
         "#/*.json": "./*.json"
     },
     "exports": {
-        ".": "./shell.ts",
-        "./error": "./error.ts",
-        "./script": "./syntax/script.ts",
-        "./tree": "./syntax/tree.ts",
-        "./invocation": "./analysis/invocation.ts",
         "./dialect": "./syntax/dialect.ts",
         "./edit": "./syntax/edit.ts",
-        "./package.json": "./package.json"
+        "./error": "./error.ts",
+        "./invocation": "./analysis/invocation.ts",
+        "./package.json": "./package.json",
+        "./script": "./syntax/script.ts",
+        "./shell": "./shell.ts",
+        "./tree": "./syntax/tree.ts",
+        "./usage": "./programs/usage.ts"
     },
     "publishConfig": {
         "imports": {
@@ -36,10 +37,15 @@
             "#/*.json": "./*.json"
         },
         "exports": {
-            ".": "./dist/shell.js",
+            "./dialect": "./dist/syntax/dialect.js",
+            "./edit": "./dist/syntax/edit.js",
             "./error": "./dist/error.js",
+            "./invocation": "./dist/analysis/invocation.js",
+            "./package.json": "./package.json",
+            "./script": "./dist/syntax/script.js",
+            "./shell": "./dist/shell.js",
             "./tree": "./dist/syntax/tree.js",
-            "./package.json": "./package.json"
+            "./usage": "./dist/programs/usage.js"
         },
         "access": "public"
     },

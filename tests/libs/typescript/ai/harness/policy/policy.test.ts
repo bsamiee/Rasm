@@ -3,7 +3,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { type Action, Outcome } from '@rasm/agent-policy/action';
 import { Policy, type Table } from '@rasm/agent-policy/policy';
-import { Shell } from '@rasm/shell';
+import { Shell } from '@rasm/shell/shell';
 import { Array, Cause, Deferred, Effect, Exit, Fiber, FileSystem, Layer, MutableRef, Option, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';

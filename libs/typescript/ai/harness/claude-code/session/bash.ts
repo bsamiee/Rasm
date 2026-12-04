@@ -1,5 +1,5 @@
-import { Shell } from '@rasm/shell';
 import type { Script } from '@rasm/shell/script';
+import { Shell } from '@rasm/shell/shell';
 import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, Glob, Hash, Layer, Option, Order, Path, PlatformError, Predicate, Record, Redacted, Result, Sink, Stream, String } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import 'sh-syntax/vendors/wasm_exec';

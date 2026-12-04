@@ -1,8 +1,8 @@
 import type { Table, Verdict } from '@rasm/agent-policy/policy';
 import { Call } from '@rasm/agent-report';
-import { Shell } from '@rasm/shell';
 import { Dialect } from '@rasm/shell/dialect';
 import type { Invocation } from '@rasm/shell/invocation';
+import { Shell } from '@rasm/shell/shell';
 import { Array, Cache, Config, Effect, FileSystem, Filter, Function, Match, Option, Path, Predicate, Record, Schema, String } from 'effect';
 import type { Word } from 'sh-syntax';
 import { readProjectGraph } from '#/rules/project-graph';
