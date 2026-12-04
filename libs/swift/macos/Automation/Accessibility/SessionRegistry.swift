@@ -93,7 +93,7 @@ package actor SessionRegistry {
         reporting?.cancel()
         let active: [ApplicationSession] = Array(held.values)
         await withDiscardingTaskGroup { group in
-            for session in active { group.addTask { await session.finish() } }
+            for session in active { group.addTask(name: session.instance.application.name) { await session.finish() } }
         }
     }
 
@@ -182,7 +182,7 @@ package actor SessionRegistry {
         let began: Date = .now
         await withDiscardingTaskGroup { group in
             for directory in DiagnosticReport.directories {
-                group.addTask {
+                group.addTask(name: directory.path(percentEncoded: false)) {
                     for await found in DiagnosticReport.written(since: began, in: directory) { await self.deliver(found) }
                 }
             }
@@ -223,7 +223,7 @@ package actor SessionRegistry {
                 var followed: [ProcessInstance: ApplicationSession] = [:]
                 for await session in await self.sessions()
                 where matching(session.instance.application) && followed.updateValue(session, forKey: session.instance.process) !== session {
-                    group.addTask {
+                    group.addTask(name: session.instance.application.name) {
                         let messages = await session.messages().map(Optional.some)
                         for await message in chain(messages, [ApplicationSession.Message?.none].async) {
                             delivery.yield(Update(instance: session.instance, message: message, language: await session.language))
