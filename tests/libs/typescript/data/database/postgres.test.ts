@@ -5,8 +5,8 @@ import { Pg } from '@rasm/database/pg';
 import { Table } from '@rasm/database/table';
 import { containers } from '@rasm/testing/containers';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { Array, Cause, Context, Deferred, Effect, Fiber, Function, Layer, Number, Option, Predicate, Redacted, Ref, Schedule, Schema, Struct } from 'effect';
-import { SqlClient, SqlError, SqlSchema, type Statement } from 'effect/sql';
+import { Array, Cause, Config, Context, Deferred, Duration, Effect, Fiber, Function, Layer, Number, Option, Predicate, Redacted, Ref, Schedule, Schema, Stream, Struct } from 'effect';
+import { SqlClient, SqlError, SqlResolver, SqlSchema, type Statement } from 'effect/sql';
 import { declared, pending, reconciling, stored } from '#/reconciling';
 import { type Relational, rows, values } from '#/rows';
 
@@ -413,6 +413,34 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
                 { changed: changed._tag === 'ReconcileError' ? changed.findings : changed, adopted: yield* stored('legacy'), pending: yield* pending(declared([slugged])) },
                 { changed: [{ table: 'legacy', columns: ['state'], reason: { _tag: 'Retype' } }], adopted: [{ id: 'a', slug: 'kept', state: 'lower' }], pending: { statements: [], concurrent: [] } },
             );
+        }),
+    );
+    it.effect(
+        'connects via Pg.layerConfig, defers Table.watch invalidation until commit, streams rows, resolves keys in batch, and rejects non-finite timestamptz',
+        Effect.fnUntraced(function* () {
+            const [sql, { connected }, { container }] = yield* Effect.all([SqlClient.SqlClient, Database, Postgres]);
+            yield* Catalog.reconcile(declared([lookups]));
+            const firstSeen = yield* Deferred.make<void>();
+            const watcher = yield* Effect.forkChild(
+                Table.watch(lookups, {}, { order: ['id'] }).pipe(
+                    Stream.tap(() => Deferred.succeed(firstSeen, undefined)),
+                    Stream.take(2),
+                    Stream.runCollect,
+                ),
+            );
+            yield* Deferred.await(firstSeen);
+            const rolled = yield* Effect.flip(sql.withTransaction(Effect.andThen(Table.insert(lookups, [{ id: 'rolled', label: 'No' }]), Effect.fail(new Cause.IllegalArgumentError('abort')))));
+            const kept = Array.make({ id: 'a', label: 'First' }, { id: 'b', label: 'Second' });
+            yield* sql.withTransaction(Table.insert(lookups, kept));
+            const snapshots = yield* Fiber.join(watcher).pipe(Effect.timeoutOption(Duration.seconds(2)));
+            const resolver = Table.resolver(lookups);
+            const configured = Pg.layerConfig({ url: Config.succeed(connected(container.getUsername(), container.getPassword())) });
+            const [streamed, resolved, infinite] = yield* Effect.all([
+                Stream.runCollect(Table.stream(lookups, {}, { order: ['id'] })),
+                Effect.all([SqlResolver.request({ id: 'a' }, resolver), SqlResolver.request({ id: 'b' }, resolver)], { concurrency: 'unbounded' }),
+                SqlClient.SqlClient.use((client) => Effect.flip(client`SELECT 'infinity'::timestamptz AS at`)),
+            ]).pipe(Effect.provide(configured));
+            assert.deepStrictEqual({ rolled: rolled._tag, snapshots, streamed, resolved, infinite: infinite._tag }, { rolled: 'IllegalArgumentError', snapshots: Option.some([[], kept]), streamed: kept, resolved: kept, infinite: 'SqlError' });
         }),
     );
 };
