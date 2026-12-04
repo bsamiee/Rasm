@@ -43,7 +43,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                     return failPosix(call('memory', 'sysctlbyname', name));
                 }
                 const [read = 0n] = length;
-                return read === BigInt(value.byteLength) ? Effect.succeed(value[0] ?? 0) : PlatformError.systemError({ _tag: 'InvalidData', ...call('memory', 'sysctlbyname', name), description: `expected ${value.byteLength} bytes, got ${read}` });
+                return read === BigInt(value.byteLength) ? Effect.succeed(value[0] ?? 0) : PlatformError.systemError({ _tag: 'InvalidData', ...call('memory', 'sysctlbyname', name), description: `sysctlbyname wrote ${read} of ${value.byteLength} bytes` });
             });
         const cancelSource = (source: bigint) =>
             Effect.sync(() => {

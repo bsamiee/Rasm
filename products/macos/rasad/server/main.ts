@@ -3,7 +3,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { ApplicationTools } from '@rasm/application-tools/toolkit';
 import { Job } from '@rasm/darwin/launchd';
 import { UnifiedLog } from '@rasm/darwin/log';
-import { KernelStatistics } from '@rasm/darwin/metrics';
+import { KernelStatistics } from '@rasm/darwin/statistics';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Cli } from '@rasm/mcp/cli';

@@ -8,7 +8,7 @@ import { Target } from '@rasm/application-tools/target';
 import { ApplicationTools } from '@rasm/application-tools/toolkit';
 import { Job } from '@rasm/darwin/launchd';
 import { UnifiedLog } from '@rasm/darwin/log';
-import { KernelStatistics } from '@rasm/darwin/metrics';
+import { KernelStatistics } from '@rasm/darwin/statistics';
 import { FontName, Typeset } from '@rasm/indesign/requests/records';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';

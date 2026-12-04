@@ -110,16 +110,23 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             return found;
         });
         const list: Effect.Effect<readonly ProcessSnapshot[], PlatformError.PlatformError> = Effect.suspend(() => {
+            ffi.setInt32(errnoLocation, 0, 0);
             const initial = native.proc_listallpids(null, 0);
-            if (initial < 0) {
-                return failPosix(call('list', 'proc_listallpids', 'all'));
+            if (initial <= 0) {
+                const error = readErrno();
+                return error === 0 ? Effect.succeed([]) : failPosix(call('list', 'proc_listallpids', 'all'), error);
             }
             let pids = new Int32Array(Math.max(initial + 32, 64));
-            let listed = -1;
+            let listed = 0;
             for (let attempt = 0; attempt < 4; attempt += 1) {
+                ffi.setInt32(errnoLocation, 0, 0);
                 listed = native.proc_listallpids(pids, pids.byteLength);
-                if (listed < 0) {
-                    return failPosix(call('list', 'proc_listallpids', 'all'));
+                if (listed <= 0) {
+                    const error = readErrno();
+                    if (error !== 0) {
+                        return failPosix(call('list', 'proc_listallpids', 'all'), error);
+                    }
+                    break;
                 }
                 if (listed < pids.length) {
                     break;
@@ -172,9 +179,14 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                     native.mach_port_deallocate(task, right);
                 });
                 const token = new Uint32Array(TASK_AUDIT_TOKEN_COUNT);
-                const tokened = native.task_info(port, TASK_AUDIT_TOKEN, token, Uint32Array.of(TASK_AUDIT_TOKEN_COUNT));
+                const tokenCount = Uint32Array.of(TASK_AUDIT_TOKEN_COUNT);
+                const tokened = native.task_info(port, TASK_AUDIT_TOKEN, token, tokenCount);
                 if (tokened !== 0) {
                     return yield* failMach(call(method, 'task_info', target.pid), tokened);
+                }
+                const [writtenCount = 0] = tokenCount;
+                if (writtenCount !== TASK_AUDIT_TOKEN_COUNT) {
+                    return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call(method, 'task_info', target.pid), description: `task_info wrote ${writtenCount} of ${TASK_AUDIT_TOKEN_COUNT} words` });
                 }
                 const attributes = yield* Effect.fromResult(cf.createValue({ [sdk.strings.SecCodeCopyGuestWithAttributes.kSecGuestAttributeAudit]: new Uint8Array(token.buffer) }, stack));
                 const status = native.SecCodeCopyGuestWithAttributes(null, attributes, 0, held);

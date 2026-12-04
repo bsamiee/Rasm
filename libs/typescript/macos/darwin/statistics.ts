@@ -1,108 +1,169 @@
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
-import { SystemSamples } from '@rasm/telemetry/system-samples';
-import { Array, ByteSize, Effect, flow, Layer, PlatformError, Record, Result } from 'effect';
+import { OsCounters } from '@rasm/telemetry/os-counters';
+import { Array, ByteSize, Effect, Layer, PlatformError, Record, Result } from 'effect';
 import { Ffi } from '#/ffi';
 import { Processes } from '#/processes';
 import { sdk } from '#/sdk';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type FfiService = Ffi['Service'];
+type ResourceUsageEffect = ReturnType<Processes['Service']['resourceUsage']>;
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const { ifmibdata, vm_statistics64: vmStruct, proc_taskinfo: taskinfoStruct, proc_fdinfo: fdinfoStruct } = sdk.structs;
+const { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT, IFMIB_IFDATA, IFDATA_GENERAL, IFF_UP, IFF_RUNNING, HOST_VM_INFO64, HOST_VM_INFO64_COUNT, PROC_PIDLISTFDS, PROC_PIDTASKINFO } = sdk.constants;
+const FIELD_SIZES = { i8: 1, u8: 1, i16: 2, u16: 2, i32: 4, u32: 4, i64: 8, u64: 8, f32: 4, f64: 8 } as const;
+const VM_FIELDS = { ...vmStruct.fields, ...vmStruct.units.vm_kernel_page_size } as const;
+const REQUIRED_VM_WORDS = Math.ceil(Array.reduce(Record.values(VM_FIELDS), 0, (end, field) => Math.max(end, field.offset + FIELD_SIZES[field.type])) / Uint32Array.BYTES_PER_ELEMENT);
+const RUNNING_FLAGS = IFF_UP | IFF_RUNNING;
+const IFCOUNT_MIB = Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT);
 const TRAFFIC = {
     receive: { bytes: 'ifmd_data.ifi_ibytes', packets: 'ifmd_data.ifi_ipackets', errors: 'ifmd_data.ifi_ierrors', dropped: 'ifmd_data.ifi_iqdrops' },
     transmit: { bytes: 'ifmd_data.ifi_obytes', packets: 'ifmd_data.ifi_opackets', errors: 'ifmd_data.ifi_oerrors', dropped: 'ifmd_snd_drops' },
 } as const;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeInterface = Ffi.decodeStruct({ ...ifmibdata.fields, ...ifmibdata.units.bytes });
+const decodeVm = Ffi.decodeStruct(VM_FIELDS);
+const decodeTask = Ffi.decodeStruct({ ...taskinfoStruct.fields, ...taskinfoStruct.units.bytes });
+const readSysctl = <Into extends Int32Array | Buffer>({ native, failPosix }: FfiService, mib: Int32Array, into: Into) =>
+    Effect.suspend(() => {
+        const length = BigUint64Array.of(BigInt(into.byteLength));
+        if (native.sysctl(mib, mib.length, into, length, null, 0n) !== 0) {
+            return failPosix({ module: OsCounters.key, method: 'interfaces', syscall: 'sysctl', pathOrDescriptor: mib.join('.') });
+        }
+        const [read = 0n] = length;
+        return read === BigInt(into.byteLength) ? Effect.succeed(into) : PlatformError.systemError({ _tag: 'InvalidData', module: OsCounters.key, method: 'interfaces', syscall: 'sysctl', pathOrDescriptor: mib.join('.'), description: `sysctl wrote ${read} of ${into.byteLength} bytes` });
+    });
+const decodeRunningInterface = (record: Buffer) => {
+    const values = decodeInterface(record);
+    if ((values.ifmd_flags & RUNNING_FLAGS) !== RUNNING_FLAGS) {
+        return Result.failVoid;
+    }
+    return Result.succeed({
+        name: values.ifmd_name,
+        traffic: Record.map(TRAFFIC, ({ bytes, packets, errors, dropped }) => ({
+            bytes: ByteSize.bytes(values[bytes]),
+            packets: Number(values[packets]),
+            errors: Number(values[errors]),
+            dropped: Number(values[dropped]),
+        })),
+    });
+};
+const readInterfaces = Effect.fnUntraced(function* (bindings: FfiService) {
+    const [rows = 0] = yield* readSysctl(bindings, IFCOUNT_MIB, new Int32Array(1));
+    const mibs = rows > 0 ? Array.makeBy(rows, (row) => Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, row + 1, IFDATA_GENERAL)) : [];
+    return yield* Effect.filterMapEffect(mibs, (mib) =>
+        readSysctl(bindings, mib, Buffer.alloc(ifmibdata.size)).pipe(
+            Effect.map(decodeRunningInterface),
+            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
+        ),
+    );
+});
+const readMemory = Effect.fnUntraced(function* ({ native, failMach }: FfiService, host: number, page: bigint) {
+    const call = { module: OsCounters.key, method: 'memory', syscall: 'host_statistics64' };
+    const statistics = Buffer.alloc(vmStruct.size);
+    const count = Uint32Array.of(HOST_VM_INFO64_COUNT);
+    const code = native.host_statistics64(host, HOST_VM_INFO64, statistics, count);
+    if (code !== 0) {
+        return yield* failMach(call, code);
+    }
+    const [written = 0] = count;
+    if (written < REQUIRED_VM_WORDS) {
+        return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `host_statistics64 wrote ${written} of ${REQUIRED_VM_WORDS} words` });
+    }
+    const values = decodeVm(statistics);
+    const pages = Math.max(0, values.internal_page_count - values.purgeable_count) + values.wire_count + values.compressor_page_count;
+    return {
+        used: ByteSize.bytes(page * BigInt(pages)),
+        paging: {
+            faults: Number(values.faults),
+            pageins: Number(values.pageins),
+            pageouts: Number(values.pageouts),
+            swapins: Number(values.swapins),
+            swapouts: Number(values.swapouts),
+        },
+    };
+});
+const readProcess = Effect.fnUntraced(function* ({ ffi, native, readErrno, failPosix }: FfiService, errnoLocation: bigint, readUsage: ResourceUsageEffect) {
+    const call = { module: OsCounters.key, method: 'process', syscall: 'proc_pidinfo', pathOrDescriptor: process.pid };
+    const info = Buffer.alloc(taskinfoStruct.size);
+    const written = native.proc_pidinfo(process.pid, PROC_PIDTASKINFO, 0n, info, info.length);
+    if (written <= 0) {
+        return yield* failPosix(call);
+    }
+    if (written !== info.length) {
+        return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `proc_pidinfo wrote ${written} of ${info.length} bytes` });
+    }
+    const needed = native.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, null, 0);
+    if (needed <= 0) {
+        return yield* failPosix(call);
+    }
+    let capacity = Math.max(needed, fdinfoStruct.size);
+    let held = 0;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+        const buffer = Buffer.alloc(capacity);
+        ffi.setInt32(errnoLocation, 0, 0);
+        held = native.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, buffer, buffer.length);
+        if (held <= 0) {
+            const error = readErrno();
+            if (error !== 0) {
+                return yield* failPosix(call, error);
+            }
+            break;
+        }
+        if (held < buffer.length) {
+            break;
+        }
+        if (attempt === 3) {
+            return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `proc_pidinfo filled ${held} byte fd buffer` });
+        }
+        capacity *= 2;
+    }
+    if (held % fdinfoStruct.size !== 0) {
+        return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `proc_pidinfo wrote ${held} bytes, not a multiple of ${fdinfoStruct.size}` });
+    }
+    const usage = yield* readUsage;
+    const decoded = decodeTask(info);
+    return {
+        threads: decoded.pti_threadnum,
+        virtual: ByteSize.bytes(decoded.pti_virtual_size),
+        descriptors: held / fdinfoStruct.size,
+        disk: { read: usage.ri_diskio_bytesread, write: usage.ri_diskio_byteswritten },
+    };
+});
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const KernelStatistics = Layer.effect(
-    SystemSamples,
+    OsCounters,
     Effect.gen(function* () {
-        const [{ ffi, native, symbols, failPosix, failMach }, processes] = yield* Effect.all([Ffi, Processes]);
-        const { ifmibdata, vm_statistics64: vm, proc_taskinfo: taskinfo, proc_fdinfo: fdinfo } = sdk.structs;
-        const decodeInterface = Ffi.decodeStruct(ifmibdata.fields);
-        const decodeTraffic = Ffi.decodeStruct(ifmibdata.units.bytes);
-        const decodeStatistics = Ffi.decodeStruct(vm.fields);
-        const decodePages = Ffi.decodeStruct(vm.units.vm_kernel_page_size);
-        const decodeTask = Ffi.decodeStruct(taskinfo.fields);
-        const decodeSizes = Ffi.decodeStruct(taskinfo.units.bytes);
-        const { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT, IFMIB_IFDATA, IFDATA_GENERAL, IFF_UP, IFF_RUNNING, HOST_VM_INFO64, HOST_VM_INFO64_COUNT, PROC_PIDLISTFDS, PROC_PIDTASKINFO } = sdk.constants;
+        const [bindings, processes] = yield* Effect.all([Ffi, Processes]);
         const self = yield* processes.instance(process.pid);
-        const { mach_task_self_: machTaskSelf } = symbols;
-        const page = ByteSize.bytes(ffi.getUint64(symbols.vm_kernel_page_size));
-        const machTask = ffi.getUint32(machTaskSelf);
-        const host = yield* Effect.acquireRelease(Effect.sync(native.mach_host_self), (port) =>
+        const { mach_task_self_: machTaskSelf } = bindings.symbols;
+        const page = bindings.ffi.getUint64(bindings.symbols.vm_kernel_page_size);
+        const machTask = bindings.ffi.getUint32(machTaskSelf);
+        const errnoLocation = bindings.native.__error();
+        const releaseHost = (port: number) =>
             Effect.sync(() => {
-                native.mach_port_deallocate(machTask, port);
-            }),
-        );
-        const running = IFF_UP | IFF_RUNNING;
-        const sysctl = <Into extends Int32Array | Buffer>(mib: Int32Array, into: Into) =>
-            Effect.suspend(() => (native.sysctl(mib, mib.length, into, BigUint64Array.of(BigInt(into.byteLength)), null, 0n) === 0 ? Effect.succeed(into) : failPosix({ module: SystemSamples.key, method: 'interfaces', syscall: 'sysctl', pathOrDescriptor: mib.join('.') })));
-        const readInterface = (record: Buffer) => {
-            const values = decodeInterface(record);
-            if ((values.ifmd_flags & running) !== running) {
-                return Result.failVoid;
-            }
-            const sizes = decodeTraffic(record);
-            return Result.succeed({
-                name: values.ifmd_name,
-                traffic: Record.map(TRAFFIC, ({ bytes, packets, errors, dropped }) => ({
-                    bytes: ByteSize.bytes(sizes[bytes]),
-                    packets: Number(values[packets]),
-                    errors: Number(values[errors]),
-                    dropped: Number(values[dropped]),
-                })),
+                bindings.native.mach_port_deallocate(machTask, port);
             });
+        const host = yield* Effect.acquireRelease(
+            Effect.suspend(() => {
+                const port = bindings.native.mach_host_self();
+                return port === 0 ? PlatformError.systemError({ _tag: 'Unknown', module: OsCounters.key, method: 'make', syscall: 'mach_host_self', description: 'mach_host_self returned null port' }) : Effect.succeed(port);
+            }),
+            releaseHost,
+        );
+        return {
+            interfaces: readInterfaces(bindings),
+            memory: readMemory(bindings, host, page),
+            process: readProcess(bindings, errnoLocation, processes.resourceUsage(self)),
         };
-        const interfaces = Effect.gen(function* () {
-            const [rows = 0] = yield* sysctl(Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT), new Int32Array(1));
-            return yield* Effect.filterMapEffect(
-                Array.makeBy(rows, (row) => Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, row + 1, IFDATA_GENERAL)),
-                flow(
-                    (mib: Int32Array) => sysctl(mib, Buffer.alloc(ifmibdata.size)),
-                    Effect.map(readInterface),
-                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
-                ),
-            );
-        });
-        const memory = Effect.gen(function* () {
-            const call = { module: SystemSamples.key, method: 'memory', syscall: 'host_statistics64' };
-            const statistics = Buffer.alloc(vm.size);
-            const code = native.host_statistics64(host, HOST_VM_INFO64, statistics, Uint32Array.of(HOST_VM_INFO64_COUNT));
-            if (code !== 0) {
-                return yield* failMach(call, code);
-            }
-            const { wire_count: wired, purgeable_count: purgeable, compressor_page_count: compressor, internal_page_count: internal } = decodePages(statistics);
-            const pages = internal - purgeable + wired + compressor;
-            const used = yield* Effect.fromOption(ByteSize.times(page, pages), () => PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `${pages} pages in use` }));
-            return { used, ...Record.map(decodeStatistics(statistics), Number) };
-        });
-        const task = Effect.gen(function* () {
-            const call = { module: SystemSamples.key, method: 'task', syscall: 'proc_pidinfo', pathOrDescriptor: process.pid };
-            const info = Buffer.alloc(taskinfo.size);
-            if (native.proc_pidinfo(process.pid, PROC_PIDTASKINFO, 0n, info, info.length) !== info.length) {
-                return yield* failPosix(call);
-            }
-            const needed = native.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, null, 0);
-            if (needed <= 0) {
-                return yield* failPosix(call);
-            }
-            const descriptors = Buffer.alloc(needed);
-            const held = native.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, descriptors, descriptors.length);
-            if (held <= 0) {
-                return yield* failPosix(call);
-            }
-            const usage = yield* processes.resourceUsage(self);
-            return {
-                threads: decodeTask(info).pti_threadnum,
-                virtual: ByteSize.bytes(decodeSizes(info).pti_virtual_size),
-                footprint: usage.ri_phys_footprint,
-                descriptors: held / fdinfo.size,
-                disk: { read: usage.ri_diskio_bytesread, write: usage.ri_diskio_byteswritten },
-            };
-        });
-        return { interfaces, memory, task };
     }),
 ).pipe(Layer.provide([Ffi.layer, Processes.layer]));
 

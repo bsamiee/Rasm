@@ -26,9 +26,9 @@
         "./keychain": "./keychain.ts",
         "./launchd": "./launchd.ts",
         "./log": "./log.ts",
-        "./metrics": "./metrics.ts",
         "./notification": "./notification.ts",
         "./processes": "./processes.ts",
+        "./statistics": "./statistics.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -41,9 +41,9 @@
             "./keychain": "./dist/keychain.js",
             "./launchd": "./dist/launchd.js",
             "./log": "./dist/log.js",
-            "./metrics": "./dist/metrics.js",
             "./notification": "./dist/notification.js",
             "./processes": "./dist/processes.js",
+            "./statistics": "./dist/statistics.js",
             "./package.json": "./package.json"
         },
         "access": "public"
