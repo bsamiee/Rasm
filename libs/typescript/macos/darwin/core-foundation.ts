@@ -91,7 +91,13 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                 },
             ],
             [native.SecTrustGetTypeID(), (trust) => readCopied(native.SecTrustCopyCertificateChain(trust), readValue)],
-            [native.CFArrayGetTypeID(), (array) => Option.some(Array.getSomes(Array.makeBy(Number(native.CFArrayGetCount(array)), (index) => readValue(native.CFArrayGetValueAtIndex(array, index)))))],
+            [
+                native.CFArrayGetTypeID(),
+                (array) => {
+                    const count = Number(native.CFArrayGetCount(array));
+                    return Option.some(count > 0 ? Array.getSomes(Array.makeBy(count, (index) => readValue(native.CFArrayGetValueAtIndex(array, index)))) : []);
+                },
+            ],
             [dictionaryType, (dictionary) => Option.some(readRecord(dictionary))],
         ]);
         const readValue = (ref: bigint): Option.Option<Value> => {
