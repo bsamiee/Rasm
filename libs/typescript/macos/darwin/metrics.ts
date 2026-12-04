@@ -1,8 +1,7 @@
 import { Buffer } from 'node:buffer';
-import { constants } from 'node:os';
 import process from 'node:process';
-import { SystemSamples, TelemetryError } from '@rasm/telemetry/system';
-import { Array, Effect, Layer, Record, Result } from 'effect';
+import { SystemSamples } from '@rasm/telemetry/system';
+import { Array, Effect, flow, Layer, Record, Result } from 'effect';
 import { DarwinFfi, decoder, text } from '#/ffi';
 import sdk from '#/sdk.json' with { type: 'json' };
 
@@ -18,47 +17,38 @@ const TRAFFIC = {
 const KernelStatistics = Layer.effect(
     SystemSamples,
     Effect.gen(function* () {
-        const { ffi, lib, native, errno, refused, machRefused } = yield* DarwinFfi;
+        const { ffi, lib, native, refused, machRefused } = yield* DarwinFfi;
         const { ifmibdata, vm_statistics64: vm, proc_taskinfo: taskinfo, proc_fdinfo: fdinfo } = sdk.structs;
         const [decodeInterface, decodeStatistics, decodeTask] = yield* Effect.all([decoder(ifmibdata.fields), decoder(vm.fields), decoder(taskinfo.fields)]);
-        const readTraffic = (values: ReturnType<typeof decodeInterface>) => Record.map(TRAFFIC, (role) => Record.map(role, (name) => Number(values[name])));
-        const label = ifmibdata.text.ifmd_name;
         const { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT, IFMIB_IFDATA, IFDATA_GENERAL, IFF_UP, IFF_RUNNING, HOST_VM_INFO64, HOST_VM_INFO64_COUNT, PROC_PIDLISTFDS, PROC_PIDTASKINFO } = sdk.constants;
         const page = Number(ffi.getUint64(lib.getSymbol('vm_kernel_page_size')));
         const host = yield* Effect.acquireRelease(Effect.sync(native.mach_host_self), (port) => Effect.sync(() => native.mach_port_deallocate(ffi.getUint32(lib.getSymbol('mach_task_self_')), port)));
         const running = IFF_UP | IFF_RUNNING;
-        const failed = (mib: Int32Array, code: number) => refused({ module: SystemSamples.key, method: 'interfaces', syscall: 'sysctl', pathOrDescriptor: mib.join('.') }, code);
-        const interfaces = Effect.suspend(() => {
-            const length = new BigUint64Array(1);
-            const count = new Int32Array(1);
-            const record = Buffer.alloc(ifmibdata.size);
-            const sysctl = (mib: Int32Array, into: Int32Array | Buffer) => {
-                length[0] = BigInt(into.byteLength);
-                return native.sysctl(mib, mib.length, into, length, null, 0n) === 0 ? 0 : errno();
-            };
-            const system = Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT);
-            const listed = sysctl(system, count);
-            const [rows = 0] = count;
-            return listed === 0
-                ? Effect.filterMapEffect(
-                      Array.makeBy(rows, (row) => row + 1),
-                      (row) => {
-                          const mib = Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, row, IFDATA_GENERAL);
-                          const code = sysctl(mib, record);
-                          const values = decodeInterface(record);
-                          return code === 0 || code === constants.errno.ENOENT ? Effect.succeed(code === 0 && (Number(values.ifmd_flags) & running) === running ? Result.succeed({ name: text(record, label), traffic: readTraffic(values) }) : Result.failVoid) : failed(mib, code);
-                      },
-                  )
-                : failed(system, listed);
-        }).pipe(Effect.mapError(TelemetryError.unavailable('network interface counters')));
+        const sysctl = <Into extends Int32Array | Buffer>(mib: Int32Array, into: Into) =>
+            Effect.suspend(() => (native.sysctl(mib, mib.length, into, BigUint64Array.of(BigInt(into.byteLength)), null, 0n) === 0 ? Effect.succeed(into) : refused({ module: SystemSamples.key, method: 'interfaces', syscall: 'sysctl', pathOrDescriptor: mib.join('.') })));
+        const readInterface = (record: Buffer) => {
+            const values = decodeInterface(record);
+            return (Number(values.ifmd_flags) & running) === running ? Result.succeed({ name: text(record, ifmibdata.text.ifmd_name), traffic: Record.map(TRAFFIC, (role) => Record.map(role, (name) => Number(values[name]))) }) : Result.failVoid;
+        };
+        const interfaces = Effect.gen(function* () {
+            const [rows = 0] = yield* sysctl(Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT), new Int32Array(1));
+            return yield* Effect.filterMapEffect(
+                Array.makeBy(rows, (row) => Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, row + 1, IFDATA_GENERAL)),
+                flow(
+                    (mib: Int32Array) => sysctl(mib, Buffer.alloc(ifmibdata.size)),
+                    Effect.map(readInterface),
+                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
+                ),
+            );
+        });
         const memory = Effect.suspend(() => {
             const statistics = Buffer.alloc(vm.size);
             const code = native.host_statistics64(host, HOST_VM_INFO64, statistics, Uint32Array.of(HOST_VM_INFO64_COUNT));
             const { wire_count: wired, purgeable_count: purgeable, compressor_page_count: compressor, internal_page_count: internal, faults, pageins, pageouts, swapins, swapouts } = Record.map(decodeStatistics(statistics), Number);
             return code === 0 ? Effect.succeed({ used: (internal - purgeable + wired + compressor) * page, faults, pageins, pageouts, swapins, swapouts }) : machRefused({ module: SystemSamples.key, method: 'memory', syscall: 'host_statistics64' }, code);
-        }).pipe(Effect.mapError(TelemetryError.unavailable('virtual memory statistics')));
+        });
         const task = Effect.suspend(() => {
-            const call = { module: SystemSamples.key, method: 'task', syscall: 'proc_pidinfo' };
+            const call = { module: SystemSamples.key, method: 'task', syscall: 'proc_pidinfo', pathOrDescriptor: process.pid };
             const info = Buffer.alloc(taskinfo.size);
             if (native.proc_pidinfo(process.pid, PROC_PIDTASKINFO, 0n, info, info.length) !== info.length) {
                 return refused(call);
@@ -71,7 +61,7 @@ const KernelStatistics = Layer.effect(
             const held = native.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, descriptors, descriptors.length);
             const { pti_virtual_size: virtual, pti_threadnum: threads } = Record.map(decodeTask(info), Number);
             return held > 0 ? Effect.succeed({ virtual, threads, descriptors: held / fdinfo.size }) : refused(call);
-        }).pipe(Effect.mapError(TelemetryError.unavailable(`task info of process ${process.pid}`)));
+        });
         return { interfaces, memory, task };
     }),
 ).pipe(Layer.provide(DarwinFfi.layer));

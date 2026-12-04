@@ -1,4 +1,4 @@
-import { Context, type Effect, type LogLevel, Record, Schema, String, Struct } from 'effect';
+import { Context, type Effect, type LogLevel, type PlatformError, Record, Schema, String, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,9 +27,9 @@ class SystemLog extends Context.Service<SystemLog, { readonly open: (subsystem: 
 class SystemSamples extends Context.Service<
     SystemSamples,
     {
-        readonly interfaces: Effect.Effect<readonly { readonly name: string; readonly traffic: { readonly receive: Traffic; readonly transmit: Traffic } }[], TelemetryError>;
-        readonly memory: Effect.Effect<{ readonly used: number; readonly faults: number; readonly pageins: number; readonly pageouts: number; readonly swapins: number; readonly swapouts: number }, TelemetryError>;
-        readonly task: Effect.Effect<{ readonly threads: number; readonly virtual: number; readonly descriptors: number }, TelemetryError>;
+        readonly interfaces: Effect.Effect<readonly { readonly name: string; readonly traffic: { readonly receive: Traffic; readonly transmit: Traffic } }[], PlatformError.PlatformError>;
+        readonly memory: Effect.Effect<{ readonly used: number; readonly faults: number; readonly pageins: number; readonly pageouts: number; readonly swapins: number; readonly swapouts: number }, PlatformError.PlatformError>;
+        readonly task: Effect.Effect<{ readonly threads: number; readonly virtual: number; readonly descriptors: number }, PlatformError.PlatformError>;
     }
 >()('@rasm/telemetry/system/SystemSamples') {}
 
