@@ -2,47 +2,52 @@ import { Array, Equal, MutableRef, Record } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type SpectrumControl = HTMLElement & { disabled: boolean };
+
 declare global {
-    interface Element {
-        disabled: boolean;
-    }
     interface HTMLElementTagNameMap {
-        readonly 'sp-action-button': HTMLElement & { quiet: boolean };
-        readonly 'sp-checkbox': HTMLElement & { checked: boolean };
+        readonly 'sp-action-button': SpectrumControl & { quiet: boolean };
+        readonly 'sp-checkbox': SpectrumControl & { checked: boolean };
         readonly 'sp-detail': HTMLElement;
         readonly 'sp-label': HTMLElement;
         readonly 'sp-menu': HTMLElement;
-        readonly 'sp-menu-item': HTMLElement;
-        readonly 'sp-picker': HTMLElement & { selectedIndex: number };
+        readonly 'sp-menu-item': SpectrumControl;
+        readonly 'sp-picker': SpectrumControl & { selectedIndex: number };
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const createElement = <K extends keyof HTMLElementTagNameMap>(tag: K, fields: Partial<HTMLElementTagNameMap[K]>, ...children: readonly HTMLElement[]): HTMLElementTagNameMap[K] => {
+const element = <K extends keyof HTMLElementTagNameMap>(tag: K, fields: Partial<HTMLElementTagNameMap[K]>, ...children: readonly HTMLElement[]): HTMLElementTagNameMap[K] => {
     const node = document.createElement(tag);
     node.append(...children);
     return Object.assign(node, fields);
 };
-const createPicker = <A>(label: string, options: readonly (readonly [string, A])[]) => {
+const picker = <A>(label: string, options: readonly (readonly [string, A])[]) => {
     const values = Array.map(options, ([, value]) => value);
     const selection = MutableRef.make(0);
-    const slots = { label: createElement('sp-label', { textContent: label }), options: createElement('sp-menu', {}, ...Array.map(options, ([textContent]) => createElement('sp-menu-item', { textContent }))) };
-    Record.toEntries(slots).forEach(([slot, child]) => child.setAttribute('slot', slot));
-    const picker = createElement('sp-picker', { selectedIndex: MutableRef.get(selection) }, ...Record.values(slots));
+    const children = Record.collect({ label: element('sp-label', { textContent: label }), options: element('sp-menu', {}, ...Array.map(options, ([textContent]) => element('sp-menu-item', { textContent }))) }, (slot, child) => {
+        child.setAttribute('slot', slot);
+        return child;
+    });
+    const control = element('sp-picker', { selectedIndex: MutableRef.get(selection) }, ...children);
     return {
-        element: picker,
-        read: () => Array.get(values, picker.selectedIndex),
-        show: (value: unknown) => Object.assign(picker, { selectedIndex: MutableRef.setAndGet(selection, values.findIndex(Equal.equals(value))) }),
+        element: control,
+        read: () => Array.get(values, control.selectedIndex),
+        select: (value: A) => Object.assign(control, { selectedIndex: MutableRef.setAndGet(selection, values.findIndex(Equal.equals(value))) }),
         onChange: (work: () => void) =>
-            picker.addEventListener('change', () => {
-                if (MutableRef.getAndSet(selection, picker.selectedIndex) !== picker.selectedIndex) {
+            control.addEventListener('change', () => {
+                if (MutableRef.getAndSet(selection, control.selectedIndex) !== control.selectedIndex) {
                     work();
                 }
             }),
     };
 };
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const Spectrum = { element, picker } as const;
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { createElement, createPicker };
+export { Spectrum };

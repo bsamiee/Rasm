@@ -18,7 +18,7 @@ import { TextStyle } from '@rasm/typography/style/text';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { UxpPlugin } from '@rasm/uxp/plugin';
-import { createElement, createPicker } from '@rasm/uxp/spectrum';
+import { Spectrum } from '@rasm/uxp/spectrum';
 import { Array, Cause, Effect, Function, flow, Layer, Match, Number, Option, Record, Result, Schema, Scope, Semaphore, Stream, Struct } from 'effect';
 import { Tools } from '#/tools';
 
@@ -61,7 +61,7 @@ const source = InterfaceDescription.merge(InterfaceDescription.fromToolbar(toolb
 const described = InterfaceDescription.serve({ describe: flow(source.describe, hosted), operate: flow(source.operate, hosted), pointer: Stream.provideService(source.pointer, InDesign, host) });
 const application = Effect.tryPromise({ try: () => host.app.fullName, catch: HostError.refused('application fullName') }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(UxpHost.Application)), Effect.map(Struct.get('url')));
 const panel = Effect.fnUntraced(function* (root: HTMLElement, fork: <A, X>(work: Effect.Effect<A, X, UxpPlugin>) => void) {
-    const mode = createPicker(
+    const mode = Spectrum.picker(
         'Mode',
         Record.toEntries({
             Marks: { horizontal: ({ kerning }) => ({ marks: { x: kerning, y: 0 } }), vertical: ({ kerning }) => ({ marks: { x: 0, y: kerning } }) },
@@ -69,25 +69,25 @@ const panel = Effect.fnUntraced(function* (root: HTMLElement, fork: <A, X>(work:
             Tracking: { horizontal: ({ kerning }) => ({ tracking: kerning }), vertical: ({ baselineShift }) => ({ baselineShift }) },
         } as const satisfies Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, (steps: Steps) => Deltas>>),
     );
-    const elongation = createPicker(
+    const elongation = Spectrum.picker(
         'Elongation',
         Array.map(Struct.keys(TextStyle.fields.kashida.schema.cases), (tag) => [tag, tag] as const),
     );
-    const width = createPicker('Width', Record.toEntries(Struct.omit(KASHIDA_WIDTHS, ['None'])));
-    const sets = Array.map(STYLISTIC_TAGS, (tag) => [tag, createElement('sp-checkbox', { textContent: tag })] as const);
-    const buttons = Record.collect({ '←': { axis: 'horizontal', sign: -1 }, '→': { axis: 'horizontal', sign: 1 }, '↑': { axis: 'vertical', sign: 1 }, '↓': { axis: 'vertical', sign: -1 } } as const, (textContent, arrow) => [arrow, createElement('sp-action-button', { quiet: true, textContent })] as const);
-    const groups: Record.ReadonlyRecord<string, readonly HTMLElement[]> = { Nudge: [mode.element, ...Array.map(buttons, ([, button]) => button)], Kashida: [elongation.element, width.element], 'Stylistic sets': Array.map(sets, ([, box]) => box) };
+    const width = Spectrum.picker<number>('Width', Record.toEntries(Struct.omit(KASHIDA_WIDTHS, ['None'])));
+    const sets = Array.map(STYLISTIC_TAGS, (tag) => [tag, Spectrum.element('sp-checkbox', { textContent: tag })] as const);
+    const buttons = Record.collect({ '←': { axis: 'horizontal', sign: -1 }, '→': { axis: 'horizontal', sign: 1 }, '↑': { axis: 'vertical', sign: 1 }, '↓': { axis: 'vertical', sign: -1 } } as const, (textContent, arrow) => [arrow, Spectrum.element('sp-action-button', { quiet: true, textContent })] as const);
+    const groups = { Nudge: [mode.element, ...Array.map(buttons, ([, button]) => button)], Kashida: [elongation.element, width.element], 'Stylistic sets': Array.map(sets, ([, box]) => box) };
     const inputs = Array.flatten(Object.values(groups));
-    const disableInputs = (held: readonly HTMLElement[]) =>
+    const disableInputs = (controls: readonly (typeof inputs)[number][]) =>
         inputs.forEach((input) => {
-            Object.assign(input, { disabled: held.includes(input) });
+            Object.assign(input, { disabled: controls.includes(input) });
         });
     const displaySettings = ({ kashida, features }: TextStyle) =>
         Effect.sync(() => {
             disableInputs(isElongated(kashida) ? [] : [width.element]);
-            elongation.show(kashida._tag);
+            elongation.select(kashida._tag);
             if (isElongated(kashida)) {
-                width.show(kashida.lower);
+                width.select(kashida.lower);
             }
             sets.forEach(([tag, box]) => {
                 Object.assign(box, { checked: Option.exists(Record.get(features, tag), Number.isGreaterThan(0)) });
@@ -109,7 +109,7 @@ const panel = Effect.fnUntraced(function* (root: HTMLElement, fork: <A, X>(work:
     sets.forEach(([tag, box]) => box.addEventListener('change', () => act(Effect.succeedSome({ features: { [tag]: box.checked ? 1 : null } }))));
     buttons.forEach(([{ axis, sign }, button]) => button.addEventListener('click', ({ metaKey, ctrlKey }) => act(nudge(Option.map(mode.read(), Struct.get(axis)), sign * (metaKey || ctrlKey ? SHORTCUT_MULTIPLE : 1)))));
     Object.assign(root, { textContent: '' });
-    root.append(...Record.collect(groups, (textContent, children) => createElement('div', {}, createElement('sp-detail', { textContent }), ...children)));
+    root.append(...Record.collect(groups, (textContent, children) => Spectrum.element('div', {}, Spectrum.element('sp-detail', { textContent }), ...children)));
     fork(
         Stream.runForEach(
             events(({ app, Application }) => [app, [Application.AFTER_SELECTION_CHANGED, Application.AFTER_SELECTION_ATTRIBUTE_CHANGED, Application.AFTER_CONTEXT_CHANGED]]),
