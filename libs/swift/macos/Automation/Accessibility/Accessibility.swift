@@ -77,6 +77,7 @@ extension NSAccessibility.Attribute {
     static let valueWraps = Self(rawValue: kAXValueWrapsAttribute)
     static let manualAccessibility = Self(rawValue: kAXManualAccessibilityAttribute)
     static let chromeAXNodeId = Self(rawValue: kAXChromeAXNodeIdAttribute)
+    static let language = Self(rawValue: kAXLanguageAttribute)
     static let editableAncestor = Self(rawValue: kAXEditableAncestorAttribute)
     static let hasPopup = Self(rawValue: kAXHasPopupAttribute)
 }
@@ -377,8 +378,11 @@ extension AXUIElement {
     }
 
     var drawingWindow: CGWindowID? {
-        var window: CGWindowID = kCGNullWindowID
-        return unsafe _AXUIElementGetWindow(self, &window) == .success ? window : nil
+        get throws(ApplicationFailure) {
+            var window: CGWindowID = kCGNullWindowID
+            let answer: AXError = unsafe _AXUIElementGetWindow(self, &window)
+            return try answered(answer, window, reading: NSAccessibility.Attribute.window.rawValue)
+        }
     }
 
     var window: CGWindowID? {
@@ -421,13 +425,37 @@ extension AXUIElement {
         return (error, ((names as? [String]) ?? []).map(NSAccessibility.Action.init(rawValue:)))
     }
 
-    var role: NSAccessibility.Role? { (rawAttribute(.role).value as? String).map(NSAccessibility.Role.init(rawValue:)) }
+    var role: NSAccessibility.Role? {
+        get throws(ApplicationFailure) {
+            let read: (answer: AXError, value: CFTypeRef?) = rawAttribute(.role)
+            return try answered(read.answer, read.value as? String, reading: NSAccessibility.Attribute.role.rawValue).map(NSAccessibility.Role.init(rawValue:))
+        }
+    }
 
-    var frame: CGRect? { attributes([.position, .size]).values.frame }
+    var frame: CGRect? {
+        get throws(ApplicationFailure) {
+            let read: (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) = attributes([.position, .size])
+            return try answered(read.answer, read.values.frame, reading: "frame")
+        }
+    }
 
-    var parent: AXUIElement? { rawAttribute(.parent).value.flatMap(Self.decode) }
+    var parent: AXUIElement? {
+        get throws(ApplicationFailure) {
+            let read: (answer: AXError, value: CFTypeRef?) = rawAttribute(.parent)
+            return try answered(read.answer, read.value.flatMap(Self.decode), reading: NSAccessibility.Attribute.parent.rawValue)
+        }
+    }
 
-    var ancestors: UnfoldFirstSequence<AXUIElement> { sequence(first: self) { current in current.parent } }
+    var ancestors: UnfoldFirstSequence<Result<AXUIElement, ApplicationFailure>> {
+        sequence(first: .success(self)) { (link: Result<AXUIElement, ApplicationFailure>) -> Result<AXUIElement, ApplicationFailure>? in
+            guard case .success(let current) = link else { return nil }
+            return switch Result(catching: { () throws(ApplicationFailure) -> AXUIElement? in try current.parent }) {
+                case .success(let parent?): .success(parent)
+                case .success(.none): nil
+                case .failure(let failure): .failure(failure)
+            }
+        }
+    }
 
     func element(_ id: Int, interning intern: (AXUIElement) -> Int) throws(ApplicationFailure) -> (answer: AXError, element: Element) {
         var listing: CFArray?
@@ -609,6 +637,14 @@ extension AXUIElement {
         let subject: String = process.flatMap(ProcessInstance.name(of:)).map { application in "\(attribute) of \(application)" } ?? attribute
         return ApplicationFailure(error, subject: subject, process: process) {
             ApplicationFailure(subject: "\(attribute) of \(self.name)", reason: .accessibility(error))
+        }
+    }
+
+    func answered<Value>(_ answer: AXError, _ value: Value?, reading attribute: String) throws(ApplicationFailure) -> Value? {
+        switch answer {
+            case .success: value
+            case .cannotComplete, .apiDisabled: throw failure(answer, reading: attribute)
+            default: nil
         }
     }
 }

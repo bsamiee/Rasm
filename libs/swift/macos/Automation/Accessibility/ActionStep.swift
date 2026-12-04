@@ -460,18 +460,22 @@ extension ActionStep {
         var host: AXUIElement? = entered ?? first
         while let held = host {
             let served: [AXUIElement] = try held.elements(.children).filter { child in child.actualProcess != held.actualProcess }
-            let deeper: AXUIElement? = try served.first { child in child.frame?.contains(point) == true }.flatMap(within)
+            var deeper: AXUIElement?
+            for child in served where try child.frame?.contains(point) == true {
+                deeper = try within(child)
+                break
+            }
             under = deeper ?? under
             host = deeper.flatMap { deeper in deeper.actualProcess == held.actualProcess ? nil : deeper }
         }
-        let drawing: CGWindowID? = under?.drawingWindow
+        let drawing: CGWindowID? = try under?.drawingWindow
         let presenting: CGWindowID? = try first?.window
         let described: InstanceState.Window? = try drawing.flatMap { (drawing: CGWindowID) throws(ApplicationFailure) -> InstanceState.Window? in
             try InstanceState.Window.all(.optionIncludingWindow, relativeTo: drawing).first
         }
         let candidates: [CGWindowID?] = try [drawing, under?.window, presenting]
         let named: Bool = numbers.isEmpty || candidates.contains { window in window.map(numbers.contains) == true }
-        let frame: CGRect? = under?.frame
+        let frame: CGRect? = try under?.frame
         if let drawing, let described, named { return (drawing, described.owner, under, presenting, frame) }
         let own: CGWindowID? = try InstanceState.Window.all(.optionOnScreenOnly, of: process).first { row in
             (numbers.isEmpty || numbers.contains(row.number)) && row.frame.contains(point)
@@ -506,8 +510,9 @@ extension ActionStep {
             } : nil
         let hosted: Bool = drawn.map { drawn in drawn.owner != answering } == true
         read.element.window = read.element.window ?? drawn?.number
+        let drawing: CGWindowID? = if let drawn { drawn.number } else { try element.drawingWindow }
         let click: Result<ExecutionPlan, ApplicationFailure> =
-            switch (sample, drawn?.number ?? element.drawingWindow) {
+            switch (sample, drawing) {
                 case (.some(let sample), .some(let number)):
                     .success(
                         .posting(
@@ -524,7 +529,10 @@ extension ActionStep {
                 case .press(_, NSAccessibility.Action.press): accessible && !read.element.actions.contains(.press) && read.element.role != .row
                 case .press, .set, .select, .replace, .input: false
             }
-        let pressable: [AXUIElement] = try (unpressable ? element.elements(.children) : []).filter { child in child.actions().actions.contains(.press) }
+        let pressable: [AXUIElement] = try (unpressable ? element.elements(.children) : []).filter { (child: AXUIElement) throws(ApplicationFailure) -> Bool in
+            let offered: (answer: AXError, actions: [NSAccessibility.Action]) = child.actions()
+            return try child.answered(offered.answer, offered.actions, reading: "actions")?.contains(.press) == true
+        }
         switch (action, read.element.values[.enabled]?.bool) {
             case (.press, false), (.set, false), (.select, false), (.replace, false): throw ApplicationFailure(subject: element.name, reason: .disabled)
             case (.press, _) where presented: return (read.element.window, .proven(.change), [])
@@ -597,7 +605,8 @@ extension ActionStep {
     private func select(_ row: AXUIElement, read: Read, click: Result<ExecutionPlan, ApplicationFailure>) throws(ApplicationFailure) -> Plan {
         let selecting: [NSAccessibility.Attribute] = [.selectedRows, .selectedChildren, .selectedCells]
         var owner: (element: AXUIElement, listed: [NSAccessibility.Attribute])?
-        for ancestor in row.ancestors.dropFirst() {
+        for link in row.ancestors.dropFirst() {
+            let ancestor: AXUIElement = try link.get()
             var listing: CFArray?
             let answer: AXError = unsafe AXUIElementCopyAttributeNames(ancestor, &listing)
             guard answer == .success else { throw ancestor.failure(answer, reading: "attributes") }
@@ -921,10 +930,12 @@ extension ActionStep {
         let asked: Bool = written == .success && accessible
         let serving: OrderedSet<pid_t> = asked && !remote ? OrderedSet([element.process, element.actualProcess].compactMap(\.self)) : []
         let holders: [AXUIElement] = Array(try serving.map { process throws(ApplicationFailure) in try AXUIElementCreateApplication(process).elements(.focusedUIElement) }.joined())
-        let focused: Bool =
-            try asked && remote
-            ? element.value(.focused)?.bool == true
-            : holders.contains { holder in CFEqual(holder, element) || holder.parent.map { editor in CFEqual(editor, element) } == true }
+        let holds = { (holder: AXUIElement) throws(ApplicationFailure) -> Bool in
+            guard !CFEqual(holder, element) else { return true }
+            guard let editor = try holder.parent else { return false }
+            return CFEqual(editor, element)
+        }
+        let focused: Bool = try asked && remote ? element.value(.focused)?.bool == true : holders.map(holds).contains(true)
         guard !focused else { return (read.element.window, keyed, tried) }
         if case .success(.posting(let route, let clicked, _)) = click { return (read.element.window, .posting(route: route, inputs: clicked + typed, readBack: readBack), tried) }
         let unheld = ApplicationFailure(subject: "focus of \(element.name)", reason: .readBack(holders.first.map { holder in AttributeValue.Scalar.text(holder.name) }))
@@ -944,7 +955,9 @@ extension ActionStep {
         skipSelf: Bool = false,
         matching: (CGRect?, CGSize?, SIMD2<Double>?) -> Bool,
     ) throws(ApplicationFailure) -> (element: AXUIElement, frame: CGRect?, content: CGSize?, span: SIMD2<Double>?)? {
-        for ancestor in element.ancestors.dropFirst(skipSelf ? 1 : 0) where ancestor.role == .scrollArea {
+        for link in element.ancestors.dropFirst(skipSelf ? 1 : 0) {
+            let ancestor: AXUIElement = try link.get()
+            guard try ancestor.role == .scrollArea else { continue }
             let read = ancestor.attributes([.position, .size, .contentSize])
             guard read.answer == .success else { throw ancestor.failure(read.answer, reading: "attributes") }
             let frame: CGRect? = read.values.frame
@@ -959,7 +972,7 @@ extension ActionStep {
         let reached: HitTarget? = try sample.flatMap { sample throws(ApplicationFailure) in try Self.window(holding: sample, of: process) }
         let deep: AXUIElement? = reached.flatMap { reached in reached.owner != process ? reached.element : nil }
         let under: AXUIElement? = deep ?? aimed ?? reached?.element
-        let window: CGWindowID? = under?.drawingWindow
+        let window: CGWindowID? = try under?.drawingWindow
         let asked: [Int] = scrollBarAttributes.indices.filter { axis in distance[axis] != 0 }
         let area = try under.flatMap { under throws(ApplicationFailure) in
             try scrollArea(from: under) { _, _, span in span.map { span in asked.contains { axis in span[axis] > 0 } } ?? true }
@@ -1029,7 +1042,7 @@ extension ActionStep {
         revealing: Bool,
     ) throws(ApplicationFailure) -> (sample: Input.Sample, window: CGWindowID?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) {
         guard let element else { throw ApplicationFailure(subject: "ref \(ref)", reason: .notOpen(nearest: [])) }
-        let aimed: CGRect? = element.frame
+        let aimed: CGRect? = try element.frame
         var scrolled: StepOutcome.Scrolled?
         var descended: [StepOutcome.Attempt] = []
         if let aimed,
@@ -1076,8 +1089,9 @@ extension ActionStep {
         let read = element.attributes([.activationPoint, .position, .size])
         guard read.answer == .success else { throw element.failure(read.answer, reading: "position") }
         let frame: CGRect? = read.values.frame
-        let revealed: AXError =
-            revealing && element.actions().actions.contains(.showAlternateUI) ? AXUIElementPerformAction(element, NSAccessibility.Action.showAlternateUI.rawValue as CFString) : .success
+        let offered: (answer: AXError, actions: [NSAccessibility.Action]) = revealing ? element.actions() : (.success, [])
+        let alternate: Bool = try element.answered(offered.answer, offered.actions, reading: "actions")?.contains(.showAlternateUI) == true
+        let revealed: AXError = alternate ? AXUIElementPerformAction(element, NSAccessibility.Action.showAlternateUI.rawValue as CFString) : .success
         guard let point = read.values[.activationPoint]?.point ?? frame.map({ frame in CGPoint(x: frame.midX, y: frame.midY) }) else {
             throw ApplicationFailure(subject: "position of \(element.name)", reason: .absent)
         }
@@ -1206,7 +1220,10 @@ extension ActionStep {
                 }
                 landing = try samples.first.flatMap { start throws(ApplicationFailure) in try Self.window(holding: start, of: process, among: numbers) }
                 if aimed == nil, let hit = landing?.element {
-                    for current in hit.ancestors where aimed == nil { aimed = await session.reference(of: current) }
+                    for link in hit.ancestors where aimed == nil {
+                        let current: AXUIElement = try link.get()
+                        aimed = await session.reference(of: current)
+                    }
                 }
                 let shown: CGWindowID? = landing?.number
                 let keyed: Bool = contact.is(\.key) || contact.is(\.text) || contact == .modifiers
@@ -1232,16 +1249,22 @@ extension ActionStep {
                 let plain: Bool =
                     (from == .accessibility || served && fronted != process) && contact == .button(.left) && samples.count == 1
                     && edges == everyEdge && schedule.count == 1 && modifiers.isEmpty && hold == .zero
-                let ended: (element: AXUIElement, pressable: Bool, role: NSAccessibility.Role?)? =
-                    if plain, let ancestors: UnfoldFirstSequence<AXUIElement> = landing?.element?.ancestors {
-                        ancestors.lazy.map { (current: AXUIElement) -> (element: AXUIElement, pressable: Bool, role: NSAccessibility.Role?) in
-                            (current, current.actions().actions.contains(.press), current.role)
-                        }.first { (held: (element: AXUIElement, pressable: Bool, role: NSAccessibility.Role?)) -> Bool in
-                            held.pressable || held.role.map { (role: NSAccessibility.Role) -> Bool in [.row, .window, .application].contains(role) } == true
-                        }
-                    } else {
-                        nil
+                let pressing = { (start: AXUIElement) throws(ApplicationFailure) -> (element: AXUIElement, pressable: Bool, role: NSAccessibility.Role?)? in
+                    for link in start.ancestors {
+                        let current: AXUIElement = try link.get()
+                        let role: NSAccessibility.Role? = try current.role
+                        let offered: (answer: AXError, actions: [NSAccessibility.Action]) = current.actions()
+                        let pressable: Bool = try current.answered(offered.answer, offered.actions, reading: "actions")?.contains(.press) == true
+                        let stops: Bool =
+                            switch role {
+                                case .some(.row), .some(.window), .some(.application): true
+                                case .some, .none: false
+                            }
+                        if pressable || stops { return (current, pressable, role) }
                     }
+                    return nil
+                }
+                let ended: (element: AXUIElement, pressable: Bool, role: NSAccessibility.Role?)? = try plain ? landing?.element.flatMap(pressing) : nil
                 let meant: AXUIElement? = ended.flatMap { ended in ended.pressable || ended.role == .row ? ended.element : nil }
                 let effect: StepOutcome.Resolved.Effect = ended?.pressable == false ? .selected : .pressed
                 let named: Int? = if let meant { await session.reference(of: meant) } else { nil }
@@ -1497,7 +1520,7 @@ extension AXUIElement {
     fileprivate func menus() throws(ApplicationFailure) -> [AXUIElement] {
         Array(
             try elements(.children).map { child throws(ApplicationFailure) -> [AXUIElement] in
-                switch child.role {
+                switch try child.role {
                     case .some(.menu), .some(.list): [child]
                     case .some(.scrollArea): try child.menus()
                     case .some, .none: []

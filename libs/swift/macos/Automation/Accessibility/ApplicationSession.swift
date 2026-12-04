@@ -57,7 +57,7 @@ package actor ApplicationSession {
         case unmanaged
         case unneeded
         case manual
-        case enhanced(loading: AsyncStream<Void>, ending: AsyncStream<Void>.Continuation)
+        case enhanced(area: AXUIElement, complete: Bool)
     }
 
     static let tables: URL = .temporaryDirectory.appending(
@@ -279,8 +279,7 @@ package actor ApplicationSession {
         switch exchange(&assistance, with: .undecided) {
             case .manual:
                 if let refused = manuallyAccessible(false) { send(.failure(refused)) }
-            case .enhanced(_, let ending):
-                ending.finish()
+            case .enhanced:
                 do throws(ApplicationFailure) {
                     if let refused = try enhanced(false) { send(.failure(refused)) }
                 } catch {
@@ -307,29 +306,27 @@ package actor ApplicationSession {
         }
     }
 
-    private func enhance() throws(ApplicationFailure) {
-        guard mode == .active, case .unmanaged = assistance else { return }
-        guard !NSWorkspace.shared.isVoiceOverEnabled, try applicationElement.value(.enhancedUserInterface)?.bool != true else {
-            assistance = .unneeded
-            return
+    private func enhance(_ area: AXUIElement, complete: Bool) throws(ApplicationFailure) {
+        switch (assistance, mode, complete || NSWorkspace.shared.isVoiceOverEnabled) {
+            case (.enhanced(_, let shown), _, _): assistance = .enhanced(area: area, complete: shown)
+            case (.unmanaged, .active, true): assistance = .unneeded
+            case (.unmanaged, .active, false):
+                let refused: ApplicationFailure? = try enhanced(true)
+                assistance = refused == nil ? .enhanced(area: area, complete: false) : .unneeded
+                if let refused { send(.failure(refused)) }
+            case (.undecided, _, _), (.unmanaged, _, _), (.unneeded, _, _), (.manual, _, _): break
         }
-        let loads: AsyncStream<Void> = notices(of: .loadComplete)
-        let (loading, ending) = AsyncStream<Void>.makeStream()
-        let waiting: Task<Void, Never> = Task {
-            if await loads.contains(where: { (_: Void) -> Bool in true }) { self.update() }
-            ending.finish()
-        }
-        ending.onTermination = { _ in waiting.cancel() }
-        assistance = .enhanced(loading: loading, ending: ending)
-        guard let refused = try enhanced(true) else { return }
-        ending.finish()
-        assistance = .unneeded
-        send(.failure(refused))
     }
 
-    private func loaded() async {
-        guard case .enhanced(let loading, _) = assistance else { return }
-        _ = await loading.first { (_: Void) -> Bool in true }
+    private func shifted() throws(ApplicationFailure) -> Bool {
+        guard case .enhanced(let area, let shown) = assistance else { return false }
+        do throws(ApplicationFailure) {
+            let complete: Bool = try area.value(.language)?.text?.isEmpty == false
+            assistance = .enhanced(area: area, complete: complete)
+            return complete != shown
+        } catch  where error.reason.is(\.notOpen) {
+            return false
+        }
     }
 
     func report(_ found: Result<DiagnosticReport, ProcessFailure>) { emit(found.map(InstanceEvent.Change.reported(report:))) }
@@ -707,7 +704,7 @@ package actor ApplicationSession {
                 case .cannotComplete, .apiDisabled: throw applicationElement.failure(answer, reading: NSAccessibility.Attribute.children.rawValue)
                 default: continue
             }
-            if node.role == .webAreaRole, node.values[.chromeAXNodeId] != nil { try enhance() }
+            if node.role == .webAreaRole, node.values[.chromeAXNodeId] != nil { try enhance(element, complete: node.values[.language]?.text?.isEmpty == false) }
             let reach: Reach = next.reach == .menu && node.role.map(menuRoles.contains) == false ? .window : next.reach
             let depth: Int = reach == next.reach ? next.depth : Int.max
             let searched: Bool =
@@ -866,11 +863,11 @@ package actor ApplicationSession {
     private func reconcile(_ marked: [AXUIElement: Set<NSAccessibility.Notification>]) throws(ApplicationFailure) {
         register()
         notifiedWindows = notifiedWindows.filter { _, element in marked[element]?.contains(.uiElementDestroyed) != true }
-        for (element, names) in marked where !names.isDisjoint(with: windowNaming) && !notifiedWindows.values.contains(element) && element.role == .window {
-            if let number = try element.window { notifiedWindows[number] = element }
+        for (element, names) in marked where !names.isDisjoint(with: windowNaming) && !notifiedWindows.values.contains(element) {
+            if try element.role == .window, let number = try element.window { notifiedWindows[number] = element }
         }
         for (element, names) in marked where !names.isDisjoint(with: moving) {
-            guard let ref = table[element].flatMap({ id in owners[id] }), let container = open[ref], let frame = element.frame else { continue }
+            guard let ref = table[element].flatMap({ id in owners[id] }), let container = open[ref], let frame = try element.frame else { continue }
             emit(.moved(container: ref, kind: container.kind, frame: frame))
         }
         for (element, names) in marked where names.contains(.menuClosed) {
@@ -1022,12 +1019,7 @@ package actor ApplicationSession {
         while !ApplicationSession.stepping, steps.running > 0 { await withCheckedContinuation { waiter in steps.waiting.append(waiter) } }
         setActive()
         update()
-        await loaded()
-        let unset: Bool = if case .enhanced = assistance { false } else { true }
-        let shown: InterfaceTree = try await tree(scope, known: known)
-        guard unset, case .enhanced = assistance else { return shown }
-        await loaded()
-        return try await tree(scope, known: known)
+        return try await tree(scope, known: try shifted() ? nil : known)
     }
 
     private func tree(_ scope: InterfaceTree.ReadScope, known: InterfaceTree.CachedContainers?) async throws(ApplicationFailure) -> InterfaceTree {
@@ -1105,7 +1097,11 @@ package actor ApplicationSession {
     private func level(of ref: Int) throws(ApplicationFailure) -> InterfaceTree {
         guard let item = located[ref].flatMap({ id in handles[id] }), let opener = controls[ref], let opens = opener.control.opens else { throw stale(ref) }
         let children: [Int] = try read(item).element.values[.children]?.elements ?? []
-        let menus: [Int] = [children.first { child in handles[child]?.role == .menu }].compactMap(\.self)
+        let held: [Int] = try children.filter { (child: Int) throws(ApplicationFailure) -> Bool in
+            let role: NSAccessibility.Role? = try handles[child]?.role
+            return role == .menu
+        }
+        let menus: [Int] = Array(held.prefix(1))
         let (elements, truncated) = try walk(menus.map { menu in (id: menu, reach: .menu, depth: 2) }, page: nil)
         let snap = AccessibilitySnapshot(
             elements: Array(elements.values),
@@ -1378,8 +1374,7 @@ package actor ApplicationSession {
             let row: InstanceState.Window? = try InstanceState.Window.all(.optionIncludingWindow, relativeTo: number).first { row in row.number == number }
             guard row?.onScreen == true else { return false }
         }
-        let (answer, values) = element.attributes([.position, .size], interning: intern)
-        return answer == .success && values.frame?.isEmpty == false
+        return try element.frame?.isEmpty == false
     }
 
     private func openers(along steps: [Locator.Step], by opening: NSAccessibility.Action?) -> some Sequence<(control: Control, action: NSAccessibility.Action)> {
@@ -1523,7 +1518,6 @@ package actor ApplicationSession {
     }
 
     private func resolve(_ ref: Int) async throws(ApplicationFailure) -> AXUIElement {
-        await loaded()
         guard locators.indices.contains(ref) else { throw stale(ref) }
         let live = { () -> AXUIElement? in self.located[ref].flatMap { id in self.handles[id] } }
         let steps: [Locator.Step] = locators[ref].steps
