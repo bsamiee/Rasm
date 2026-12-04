@@ -21,9 +21,9 @@ const ANSWER = { bytes: ByteSize.mebibytes(4), token: /^\s*(?<word>\S{1,64})\s*$
 
 const Ending = Data.taggedEnum<Ending>();
 const Run = Schema.Struct({
-    command: Schema.NonEmptyString.annotate({ description: 'One simple command running an outside agent: a literal program, its words, redirects, and $(...) inside words, with no pipeline, list, &, or leading assignment' }),
-    description: Schema.NonEmptyString.annotate({ description: 'A few words naming the run, shown on its agent row' }),
-    limit: Schema.DurationFromString.annotate({ description: 'Longest the run may take before it ends, as "90 minutes"' }),
+    command: Schema.NonEmptyString.annotate({ description: 'One command: literal program, words, redirects, $(...) inside words, with no pipeline, list, &, or leading assignment' }),
+    description: Schema.NonEmptyString.annotate({ description: 'Run name shown on its agent row' }),
+    limit: Schema.DurationFromString.annotate({ description: 'Time the run ends after, as "90 minutes"' }),
 });
 const Prompt = Schema.fromJsonString(Run);
 const Launched = Schema.Struct({ result: Schema.Struct({ agentId: Schema.String }) });
@@ -102,10 +102,10 @@ const read = Effect.fnUntraced(function* (command: string, agent: Option.Option<
     const refused = [
         { reason: 'no command', holds: Array.isReadonlyArrayEmpty(top) },
         { reason: 'more than one command', holds: top.length > 1 && top.some(({ stage }) => Option.isNone(stage)) },
-        { reason: 'a pipeline', holds: top.some(({ stage }) => Option.isSome(stage)) },
-        { reason: 'a background command', holds: top.some(({ background }) => background) },
-        { reason: 'a leading assignment, which env states', holds: top.some(({ assigns }) => Array.isReadonlyArrayNonEmpty(assigns)) },
-        { reason: 'a program named at run time', holds: top.some(({ name }) => Option.isNone(name)) },
+        { reason: 'pipeline', holds: top.some(({ stage }) => Option.isSome(stage)) },
+        { reason: 'background command', holds: top.some(({ background }) => background) },
+        { reason: 'leading assignment, which env states', holds: top.some(({ assigns }) => Array.isReadonlyArrayNonEmpty(assigns)) },
+        { reason: 'program named at run time', holds: top.some(({ name }) => Option.isNone(name)) },
     ].flatMap(({ reason, holds }) => (holds ? [reason] : []));
     const files = Array.dedupe(top.flatMap((invocation) => [...invocation.writes, ...invocation.words.map(Struct.get('field'))].flatMap(({ text }) => Option.toArray(Option.map(text, opened.path.resolve)))));
     const invoked = Option.flatMap(Array.head(top), (invocation) => Option.map(invocation.name, (program) => Command.make({ program, words: Array.getSomes(Array.drop(invocation.words, 1).map(Struct.get('text'))) })));
@@ -121,7 +121,7 @@ const launch = Effect.fnUntraced(function* (run: typeof Run.Type, e: Frozen<Tool
             Effect.map(started, ([answer, limits, agents]) => {
                 const count = new Row({ head: ['agents'], value: `${Record.size(Record.filter(agents, ({ status }) => status === 'running'))} running`, facts: [`limit ${limits.concurrent}`] });
                 return Option.match(Schema.decodeUnknownOption(Launched)(answer), {
-                    onNone: () => refuse(answer.deny ?? answer.text ?? 'the Agent tool started no agent', [count]),
+                    onNone: () => refuse(answer.deny ?? answer.text ?? 'Agent tool started no agent', [count]),
                     onSome: ({ result }) => ({ result: report(new Row({ head: ['started'], value: label, facts: [`agent ${result.agentId}`], rows: [count] })) }),
                 });
             }),
@@ -275,7 +275,7 @@ function register(on: On) {
         },
         tools: {
             run: Tool(Run, {
-                description: `Runs one outside agent command (codex exec, agy -p, any one-command CLI agent) as a background agent of the calling loop and answers at once with its agent id. The agent reports the exit, time, model, files the run wrote with their fields, and the last stderr line of a failed run. A run ends at its limit, or once its program uses no CPU and writes none of its files for ${Report.format.duration(QUIET.after)}, and TaskStop with the agent id ends it and its program`,
+                description: `Runs one outside agent command (codex exec, agy -p, any CLI agent) as a background agent and returns its agent id at once. The agent reports exit, time, model, each file the run wrote with its fields, and a failed run's last stderr line. A run ends at its limit, after ${Report.format.duration(QUIET.after)} with no CPU use and no write to its open files, or at TaskStop with the agent id`,
                 isDeferred: true,
                 run: Effect.fnUntraced(function* (input: typeof Run.Type, e: Frozen<ToolCallInput>) {
                     const held = yield* Runner.use(({ runner }) => runner(Option.fromUndefinedOr(e.agentId)));
@@ -285,8 +285,8 @@ function register(on: On) {
         },
         agents: {
             run: {
-                description: 'Runs one outside agent command through the delegate run tool and reports its verdict',
-                prompt: 'Run the command of your first message through the run tool, then report its verdict.',
+                description: 'Runs one outside agent command and reports its verdict',
+                prompt: 'Call run with your first message, then report its result.',
                 maxTurns: 2,
                 background: true,
                 omitClaudeMd: true,

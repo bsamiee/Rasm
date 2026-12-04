@@ -1,7 +1,7 @@
 {
     "name": "@rasm/delegate",
     "private": true,
-    "description": "Claude Code hooks that run outside agent commands as background engine agents, each reporting its exit, time, model, and answer files",
+    "description": "Claude Code background agents for outside agent commands, with skills for Antigravity and Codex runs, path audits, and scored reviews across models",
     "files": [
         "skills/**"
     ],

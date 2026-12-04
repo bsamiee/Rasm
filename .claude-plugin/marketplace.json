@@ -35,7 +35,7 @@
                 "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.2.0/delegate.zip",
                 "sha256": "d8031f5460a5f7809f235799e21004f91785cd51dcfce626bff7b337a58af202"
             },
-            "description": "Claude Code workflows for Antigravity and Codex runs, path audits, and reviews across models",
+            "description": "Claude Code background agents for outside agent commands, with skills for Antigravity and Codex runs, path audits, and scored reviews across models",
             "author": {
                 "name": "Bardia Samiee"
             },
