@@ -1233,12 +1233,15 @@ extension ActionStep {
                     (from == .accessibility || served && fronted != process) && contact == .button(.left) && samples.count == 1
                     && edges == everyEdge && schedule.count == 1 && modifiers.isEmpty && hold == .zero
                 let ended: (element: AXUIElement, pressable: Bool, role: NSAccessibility.Role?)? =
-                    plain
-                    ? landing?.element?.ancestors.lazy.map { (current: AXUIElement) -> (element: AXUIElement, pressable: Bool, role: NSAccessibility.Role?) in
-                        (current, current.actions().actions.contains(.press), current.role)
-                    }.first { (held: (element: AXUIElement, pressable: Bool, role: NSAccessibility.Role?)) -> Bool in
-                        held.pressable || held.role.map { role in [.row, .window, .application].contains(role) } == true
-                    } : nil
+                    if plain, let ancestors: UnfoldFirstSequence<AXUIElement> = landing?.element?.ancestors {
+                        ancestors.lazy.map { (current: AXUIElement) -> (element: AXUIElement, pressable: Bool, role: NSAccessibility.Role?) in
+                            (current, current.actions().actions.contains(.press), current.role)
+                        }.first { (held: (element: AXUIElement, pressable: Bool, role: NSAccessibility.Role?)) -> Bool in
+                            held.pressable || held.role.map { (role: NSAccessibility.Role) -> Bool in [.row, .window, .application].contains(role) } == true
+                        }
+                    } else {
+                        nil
+                    }
                 let meant: AXUIElement? = ended.flatMap { ended in ended.pressable || ended.role == .row ? ended.element : nil }
                 let effect: StepOutcome.Resolved.Effect = ended?.pressable == false ? .selected : .pressed
                 let named: Int? = if let meant { await session.reference(of: meant) } else { nil }
