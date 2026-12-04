@@ -197,7 +197,7 @@ const executeBatch = (target: Current, record: boolean) =>
         }
         return [[...ran.map((each) => Result.succeed(each)), ...refused], more] as const;
     });
-const reportUsage = ({ usage, load }: NonNullable<(typeof Action.Outcome.Type)['diagnosis']>) => [
+const reportUsage = ({ usage, powerAssertions, load }: NonNullable<(typeof Action.Outcome.Type)['diagnosis']>) => [
     Result.match(usage, {
         onFailure: unread('usage'),
         onSuccess: ({ cause, duration, end, cpuByQoS, instructions, cycles, performanceInstructions, performanceCycles, energy, performanceEnergy, billedEnergy, servicedEnergy, ...spent }) => {
@@ -211,7 +211,7 @@ const reportUsage = ({ usage, load }: NonNullable<(typeof Action.Outcome.Type)['
                     ),
                 ),
             );
-            const asserted = Array.flatMap(Array.getSuccesses([end.powerAssertions]), (held) => Record.collect(held, (type, names) => `${type} (${Report.format.list(names)})`));
+            const asserted = Array.flatMap(Array.getSuccesses([powerAssertions]), (held) => Record.collect(held, (type, names) => `${type} (${Report.format.list(names)})`));
             return new Row({
                 head: ['usage'],
                 value: cause,

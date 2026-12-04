@@ -1,5 +1,4 @@
 package import CasePaths
-package import Concurrency
 package import Encoding
 package import Foundation
 import Security
@@ -33,7 +32,6 @@ package struct ProcessFailure: ModuleError, Equatable {
         case system(Errno)
         case mach(Status)
         case security(Status, NSError?)
-        case notify(DarwinNotificationFailure)
         case foundation(NSError)
     }
 
@@ -58,7 +56,7 @@ package struct ProcessFailure: ModuleError, Equatable {
 
     package var errorUserInfo: [String: Any] {
         switch reason {
-            case .subprocess(let error as any Error), .corrupt(let error as any Error), .system(let error as any Error), .notify(let error as any Error), .foundation(let error as any Error):
+            case .subprocess(let error as any Error), .corrupt(let error as any Error), .system(let error as any Error), .foundation(let error as any Error):
                 [NSUnderlyingErrorKey: error]
             case .mach(let status): [NSUnderlyingErrorKey: NSError(domain: NSMachErrorDomain, code: Int(status.code))]
             case .security(let status, let error):

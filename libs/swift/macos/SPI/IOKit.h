@@ -1,17 +1,18 @@
 #pragma once
-#pragma clang system_header
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOMessage.h>
 
 CF_EXTERN_C_BEGIN
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-static const IOMessage IOMessageCanSystemSleep CF_SWIFT_NAME(kIOMessageCanSystemSleep) = (IOMessage)kIOMessageCanSystemSleep;
-static const IOMessage IOMessageSystemWillNotSleep CF_SWIFT_NAME(kIOMessageSystemWillNotSleep) = (IOMessage)kIOMessageSystemWillNotSleep;
-static const IOMessage IOMessageSystemWillSleep CF_SWIFT_NAME(kIOMessageSystemWillSleep) = (IOMessage)kIOMessageSystemWillSleep;
-static const IOMessage IOMessageSystemWillPowerOn CF_SWIFT_NAME(kIOMessageSystemWillPowerOn) = (IOMessage)kIOMessageSystemWillPowerOn;
-static const IOMessage IOMessageSystemHasPoweredOn CF_SWIFT_NAME(kIOMessageSystemHasPoweredOn) = (IOMessage)kIOMessageSystemHasPoweredOn;
+typedef CF_ENUM(IOMessage, IOSystemPowerMessage) {
+    IOSystemPowerMessageCanSleep CF_SWIFT_NAME(canSleep) = (IOMessage)kIOMessageCanSystemSleep,
+    IOSystemPowerMessageWillNotSleep CF_SWIFT_NAME(willNotSleep) = (IOMessage)kIOMessageSystemWillNotSleep,
+    IOSystemPowerMessageWillSleep CF_SWIFT_NAME(willSleep) = (IOMessage)kIOMessageSystemWillSleep,
+    IOSystemPowerMessageWillPowerOn CF_SWIFT_NAME(willPowerOn) = (IOMessage)kIOMessageSystemWillPowerOn,
+    IOSystemPowerMessageHasPoweredOn CF_SWIFT_NAME(hasPoweredOn) = (IOMessage)kIOMessageSystemHasPoweredOn,
+};
 
 CF_EXTERN_C_END

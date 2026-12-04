@@ -1511,8 +1511,8 @@ extension ApplicationSession {
             [self] () async throws(ApplicationFailure) -> ActionBatchOutcome in
             let process: ProcessInstance = instance.process
             let started: Date = .now
-            let began: (usage: Result<ResourceUsage, Errno>, load: Result<SystemLoad, ProcessFailure>) = (
-                Result { () throws(Errno) in try ResourceUsage(of: process) }, Result { () throws(ProcessFailure) in try SystemLoad() },
+            let began: (usage: Result<ResourceUsage, Errno>, load: Result<SystemLoad, HostFailure>) = (
+                Result { () throws(Errno) in try ResourceUsage(of: process) }, Result { () throws(HostFailure) in try SystemLoad() },
             )
             guard let source = CGEventSource(stateID: .privateState) else { throw ApplicationFailure(subject: "private event source", reason: .refused) }
             let activity = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated], reason: "Acting on process \(process.pid)")
@@ -1648,7 +1648,8 @@ extension ApplicationSession {
                 if stalled || missed {
                     PerformedAction.Diagnosis(
                         usage: EncodedResult(began.usage.flatMap { start in Result { () throws(Errno) in try ResourceUsage.Interval(since: start) } }),
-                        load: EncodedResult(began.load.flatMap { start in Result { () throws(ProcessFailure) in try SystemLoad.Interval(since: start) } }),
+                        powerAssertions: EncodedResult(Result { () throws(HostFailure) in try SystemSleep.assertions(of: process) }),
+                        load: EncodedResult(began.load.flatMap { start in Result { () throws(HostFailure) in try SystemLoad.Interval(since: start) } }),
                         faults: EncodedResult(await faults(since: started)),
                     )
                 } else {
@@ -1661,6 +1662,7 @@ extension ApplicationSession {
     package struct PerformedAction: Encodable, Sendable {
         struct Diagnosis: Encodable, Sendable {
             let usage: EncodedResult<ResourceUsage.Interval>
+            let powerAssertions: EncodedResult<[String: [String]]>
             let load: EncodedResult<SystemLoad.Interval>
             let faults: EncodedResult<[LogEntry]>
         }

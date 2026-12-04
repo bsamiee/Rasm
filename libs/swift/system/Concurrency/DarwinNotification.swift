@@ -1,4 +1,5 @@
 package import CasePaths
+package import Darwin
 import Dispatch
 package import Encoding
 import Foundation
@@ -32,6 +33,7 @@ package struct DarwinNotificationFailure: ModuleError, Equatable {
     package enum Reason: Equatable, Sendable {
         case refused(Status)
         case readBack(UInt64)
+        case reserved(uid_t)
     }
 
     package let subject: String
@@ -105,25 +107,20 @@ package struct DarwinNotification: ~Copyable, Sendable {
     // --- [DELIVERY]
 
     package func post() throws(DarwinNotificationFailure) {
-        let status: UInt32 = unsafe notify_post(name)
-        if let refused = DarwinNotificationFailure(name: name, status: status) { throw refused }
+        let poster: uid_t = geteuid()
+        let own = "user.uid.\(poster)"
+        let reserved: Bool = name.hasPrefix("com.apple.system.") || (name.hasPrefix("user.uid.") && name != own && !name.hasPrefix(own + "."))
+        guard poster == 0 || !reserved else { throw DarwinNotificationFailure(subject: name, reason: .reserved(poster)) }
+        if let refused = DarwinNotificationFailure(name: name, status: unsafe notify_post(name)) { throw refused }
     }
 
-    package func notifications() -> some AsyncSequence<Result<UInt64, DarwinNotificationFailure>, Never> & Sendable {
-        let name: String = self.name
-        let queue = DispatchSerialQueue(label: name)
-        let (states, delivery) = AsyncStream<Result<UInt64, DarwinNotificationFailure>>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    package func notifications() throws(DarwinNotificationFailure) -> AsyncStream<Void> {
+        let (wakes, delivery) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         var token: Int32 = NOTIFY_TOKEN_INVALID
-        let status: UInt32 = unsafe notify_register_dispatch(name, &token, queue) { (delivered: Int32) in delivery.yield(Self.read(delivered, of: name)) }
+        let status: UInt32 = unsafe notify_register_dispatch(name, &token, .global()) { (_: Int32) in delivery.yield() }
+        if let refused = DarwinNotificationFailure(name: name, status: status) { throw refused }
         let registered: Int32 = token
-        switch DarwinNotificationFailure(name: name, status: status) {
-            case let refused?:
-                delivery.yield(.failure(refused))
-                delivery.finish()
-            case nil:
-                delivery.onTermination = { _ in _ = notify_cancel(registered) }
-                queue.async { delivery.yield(Self.read(registered, of: name)) }
-        }
-        return states
+        delivery.onTermination = { _ in _ = notify_cancel(registered) }
+        return wakes
     }
 }

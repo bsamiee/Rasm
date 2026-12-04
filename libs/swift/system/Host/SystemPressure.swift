@@ -5,43 +5,78 @@ package import Darwin
 import Encoding
 import Foundation
 import IOKit.pwr_mgt
-package import Processes
-import System
+import Processes
+import libkern.OSThermalNotification
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct SystemPressure: Encodable, Equatable, Sendable {
     private enum CodingKeys: CodingKey {
-        case memory, memoryFreePercentage, thermal, advisory
+        case memory, thermal, advisory, lowPowerMode
     }
 
     let memory: DispatchSource.MemoryPressureEvent
-    let memoryFreePercentage: Int
-    let thermal: ProcessInfo.ThermalState
-    let advisory: [String: Int]?
+    let thermal: OSThermalPressureLevel
+    let advisory: Result<[String: Int], HostFailure>
+    let lowPowerMode: Bool
 
     package func encode(to encoder: any Encoder) throws {
+        let thermals: [OSThermalPressureLevel: String] = [
+            kOSThermalPressureLevelNominal: "nominal", kOSThermalPressureLevelModerate: "moderate", kOSThermalPressureLevelHeavy: "heavy",
+            kOSThermalPressureLevelTrapping: "trapping", kOSThermalPressureLevelSleeping: "sleeping",
+        ]
+        let advisories: [Int: String] = [kIOSystemLoadAdvisoryLevelBad: "bad", kIOSystemLoadAdvisoryLevelOK: "ok", kIOSystemLoadAdvisoryLevelGreat: "great"]
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(memory.description, forKey: .memory)
-        try fields.encode(memoryFreePercentage, forKey: .memoryFreePercentage)
-        let thermal: String =
-            switch thermal {
-                case .nominal: "nominal"
-                case .fair: "fair"
-                case .serious: "serious"
-                case .critical: "critical"
-                @unknown default: String(thermal.rawValue)
-            }
-        try fields.encode(thermal, forKey: .thermal)
-        let advisory: [String: String]? = advisory?.mapValues { level in
-            switch level {
-                case kIOSystemLoadAdvisoryLevelBad: "bad"
-                case kIOSystemLoadAdvisoryLevelOK: "ok"
-                case kIOSystemLoadAdvisoryLevelGreat: "great"
-                default: String(level)
-            }
+        try fields.encode(thermals[thermal] ?? String(thermal.rawValue), forKey: .thermal)
+        try fields.encode(
+            EncodedResult(advisory.map { (levels: [String: Int]) -> [String: String] in levels.mapValues { (level: Int) -> String in advisories[level] ?? String(level) } }),
+            forKey: .advisory,
+        )
+        try fields.encode(lowPowerMode, forKey: .lowPowerMode)
+    }
+}
+
+extension SystemPressure {
+    init() throws(HostFailure) {
+        let thermal: UInt64
+        do throws(DarwinNotificationFailure) {
+            thermal = try DarwinNotification(name: unsafe String(cString: kOSThermalNotificationPressureLevelName)).state
+        } catch {
+            throw HostFailure(subject: String(describing: Self.self), reason: .notify(error))
         }
-        try fields.encodeIfPresent(advisory, forKey: .advisory)
+        try self.init(
+            memory: DispatchSource.MemoryPressureEvent(rawValue: UInt(sysctlValue("kern.memorystatus_vm_pressure_level", UInt32()))),
+            thermal: OSThermalPressureLevel(rawValue: UInt32(truncatingIfNeeded: thermal)),
+            advisory: Result { () throws(HostFailure) -> [String: Int] in
+                guard let detailed: CFDictionary = unsafe IOCopySystemLoadAdvisoryDetailed()?.takeRetainedValue() else {
+                    throw HostFailure(subject: "IOCopySystemLoadAdvisoryDetailed", reason: .absent)
+                }
+                guard let levels = detailed as? [String: Int] else { throw HostFailure(subject: "IOCopySystemLoadAdvisoryDetailed", reason: .unparsable(String(describing: detailed))) }
+                return levels
+            },
+            lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+        )
+    }
+
+    package static func changes() throws(HostFailure) -> some AsyncSequence<Result<Self, HostFailure>, Never> & Sendable {
+        let advised: AsyncStream<Void>
+        let thermal: AsyncStream<Void>
+        do throws(DarwinNotificationFailure) {
+            advised = try DarwinNotification(name: kIOSystemLoadAdvisoryNotifyName).notifications()
+            thermal = try DarwinNotification(name: unsafe String(cString: kOSThermalNotificationPressureLevelName)).notifications()
+        } catch {
+            throw HostFailure(subject: String(describing: Self.self), reason: .notify(error))
+        }
+        let (pressed, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: .all, queue: .global())
+        source.setEventHandler { signal.yield() }
+        signal.onTermination = { _ in source.cancel() }
+        source.activate()
+        let lowPowerMode = NotificationCenter.default.messages(of: ProcessInfo.processInfo, for: .powerStateDidChange).map { (_: ProcessInfo.PowerStateDidChangeMessage) -> Void in () }
+        return chain([()].async, merge(merge(pressed, advised, thermal), lowPowerMode))
+            .map { (_: Void) -> Result<Self, HostFailure> in Result { () throws(HostFailure) in try Self() } }
+            .removeDuplicates()
     }
 }
 
@@ -77,19 +112,69 @@ package struct SystemLoad: Encodable, Sendable {
     }
 
     private enum CodingKeys: CodingKey {
-        case vmStatistics, swapUsage, loadAverage
+        case vmStatistics, swapUsage, memoryFreePercentage, loadAverage
     }
 
     package let processors: [SIMD4<UInt32>]
     package let vmStatistics: vm_statistics64
     package let swapUsage: xsw_usage
+    package let memoryFreePercentage: Int
     package let loadAverage: SIMD3<Double>
 
     package func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(fields(of: vmStatistics), forKey: .vmStatistics)
         try container.encode(fields(of: swapUsage), forKey: .swapUsage)
+        try container.encode(memoryFreePercentage, forKey: .memoryFreePercentage)
         try container.encode(loadAverage, forKey: .loadAverage)
+    }
+}
+
+extension SystemLoad {
+    package init() throws(HostFailure) {
+        let host: host_t = mach_host_self()
+        defer { _ = unsafe mach_port_deallocate(mach_task_self_, host) }
+        let processorSubject = "host_processor_info \(processor_cpu_load_info.self)"
+        var processorCount: natural_t = 0
+        var loads: processor_info_array_t?
+        var words: mach_msg_type_number_t = 0
+        let loaded: kern_return_t = unsafe host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &processorCount, &loads, &words)
+        guard loaded == KERN_SUCCESS else { throw HostFailure(subject: processorSubject, reason: .mach(ProcessFailure.Status(kernel: loaded))) }
+        defer { _ = unsafe vm_deallocate(mach_task_self_, vm_address_t(bitPattern: loads), vm_size_t(words) * vm_size_t(MemoryLayout<integer_t>.stride)) }
+        let expected: Int = Int(processorCount) * Int(CPU_STATE_MAX)
+        guard Int(words) == expected else { throw HostFailure(subject: processorSubject, reason: .size(expected: expected, read: Int(words))) }
+        let processors: [SIMD4<UInt32>] = unsafe UnsafeRawBufferPointer(start: loads, count: Int(words) * MemoryLayout<integer_t>.stride).withMemoryRebound(to: processor_cpu_load_info.self) {
+            (cpus: UnsafeBufferPointer<processor_cpu_load_info>) -> [SIMD4<UInt32>] in
+            unsafe cpus.map { (cpu: processor_cpu_load_info) -> SIMD4<UInt32> in SIMD4(cpu.cpu_ticks.0, cpu.cpu_ticks.1, cpu.cpu_ticks.2, cpu.cpu_ticks.3) }
+        }
+        let statisticsSubject = "host_statistics64 \(vm_statistics64.self)"
+        let capacity: Int = MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.stride
+        var vmStatistics = vm_statistics64()
+        var count = mach_msg_type_number_t(capacity)
+        let read: kern_return_t = withUnsafeMutablePointer(to: &vmStatistics) { (statistics: UnsafeMutablePointer<vm_statistics64>) -> kern_return_t in
+            unsafe statistics.withMemoryRebound(to: integer_t.self, capacity: capacity) { (words: UnsafeMutablePointer<integer_t>) -> kern_return_t in
+                unsafe host_statistics64(host, HOST_VM_INFO64, words, &count)
+            }
+        }
+        guard read == KERN_SUCCESS else { throw HostFailure(subject: statisticsSubject, reason: .mach(ProcessFailure.Status(kernel: read))) }
+        let filled: Int = Int(count) * MemoryLayout<integer_t>.stride
+        guard filled == MemoryLayout<vm_statistics64>.size else { throw HostFailure(subject: statisticsSubject, reason: .size(expected: MemoryLayout<vm_statistics64>.size, read: filled)) }
+        var averages: [Double] = Array(repeating: 0, count: SIMD3<Double>.scalarCount)
+        let sampled: Int32 = unsafe getloadavg(&averages, Int32(averages.count))
+        guard sampled == averages.count else { throw HostFailure(subject: "getloadavg", reason: .size(expected: averages.count, read: Int(sampled))) }
+        try self.init(
+            processors: processors,
+            vmStatistics: vmStatistics,
+            swapUsage: sysctlValue([CTL_VM, VM_SWAPUSAGE], xsw_usage()),
+            memoryFreePercentage: Int(sysctlValue("kern.memorystatus_level", UInt32())),
+            loadAverage: SIMD3(averages),
+        )
+    }
+}
+
+extension SystemLoad.Interval {
+    package init(since start: SystemLoad) throws(HostFailure) {
+        try self.init(start: start, end: SystemLoad())
     }
 }
 
@@ -102,82 +187,4 @@ private func fields(of value: some BitwiseCopyable) -> [String: Int64] {
             return (label, Int64(truncatingIfNeeded: count))
         }
     )
-}
-
-extension SystemPressure {
-    init() throws(ProcessFailure) {
-        try self.init(
-            memory: DispatchSource.MemoryPressureEvent(rawValue: UInt(sysctl("kern.memorystatus_vm_pressure_level", as: UInt32.self))),
-            memoryFreePercentage: Int(sysctl("kern.memorystatus_level", as: UInt32.self)),
-            thermal: ProcessInfo.processInfo.thermalState,
-            advisory: unsafe IOCopySystemLoadAdvisoryDetailed()?.takeRetainedValue() as? [String: Int],
-        )
-    }
-
-    package static func changes() -> some AsyncSequence<Result<Self, ProcessFailure>, Never> & Sendable {
-        let (pushed, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let source = DispatchSource.makeMemoryPressureSource(eventMask: .all, queue: .global())
-        source.setEventHandler { signal.yield() }
-        signal.onTermination = { _ in source.cancel() }
-        source.activate()
-        let advised = DarwinNotification(name: kIOSystemLoadAdvisoryNotifyName).notifications()
-            .map { (delivered: Result<UInt64, DarwinNotificationFailure>) -> Result<Void, ProcessFailure> in
-                delivered.map { (_: UInt64) -> Void in () }.mapError { (refused: DarwinNotificationFailure) -> ProcessFailure in ProcessFailure(subject: refused.subject, reason: .notify(refused)) }
-            }
-        let thermal = NotificationCenter.default.messages(of: ProcessInfo.processInfo, for: .thermalStateDidChange).map { (_: ProcessInfo.ThermalStateDidChangeMessage) -> Void in () }
-        return combineLatest(chain(advised, [Result<Void, ProcessFailure>.success(())].async), chain([()].async, merge(pushed, thermal)))
-            .map { (advisory: Result<Void, ProcessFailure>, _: Void) -> Result<Self, ProcessFailure> in
-                advisory.flatMap { (_: Void) -> Result<Self, ProcessFailure> in Result { () throws(ProcessFailure) in try Self() } }
-            }
-            .removeDuplicates()
-    }
-}
-
-extension SystemLoad {
-    package init() throws(ProcessFailure) {
-        let host: host_t = mach_host_self()
-        defer { _ = unsafe mach_port_deallocate(mach_task_self_, host) }
-        let processorSubject = "host_processor_info \(processor_cpu_load_info.self)"
-        var (processorCount, loads, words): (natural_t, processor_info_array_t?, mach_msg_type_number_t) = (0, nil, 0)
-        let loaded: kern_return_t = unsafe host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &processorCount, &loads, &words)
-        guard loaded == KERN_SUCCESS else { throw ProcessFailure(subject: processorSubject, reason: .mach(ProcessFailure.Status(kernel: loaded))) }
-        defer { _ = unsafe vm_deallocate(mach_task_self_, vm_address_t(bitPattern: loads), vm_size_t(words) * vm_size_t(MemoryLayout<integer_t>.stride)) }
-        let ticks: Data = unsafe Data(UnsafeRawBufferPointer(start: loads, count: Int(words) * MemoryLayout<integer_t>.stride))
-        guard ticks.count == Int(processorCount) * MemoryLayout<processor_cpu_load_info>.stride else {
-            throw ProcessFailure(subject: processorSubject, reason: .corrupt(CocoaError(.coderReadCorrupt) as NSError))
-        }
-        let statisticsSubject = "host_statistics64 \(vm_statistics64.self)"
-        var statistics = Data(count: MemoryLayout<vm_statistics64>.size)
-        var count = mach_msg_type_number_t(statistics.count / MemoryLayout<integer_t>.stride)
-        let read: kern_return_t = unsafe statistics.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) -> kern_return_t in
-            unsafe buffer.withMemoryRebound(to: integer_t.self) { (integers: UnsafeMutableBufferPointer<integer_t>) -> kern_return_t in
-                unsafe host_statistics64(host, HOST_VM_INFO64, integers.baseAddress, &count)
-            }
-        }
-        guard read == KERN_SUCCESS else { throw ProcessFailure(subject: statisticsSubject, reason: .mach(ProcessFailure.Status(kernel: read))) }
-        let filled: Data = statistics.prefix(Int(count) * MemoryLayout<integer_t>.stride)
-        guard let vmStatistics = filled.bytes.loadUnaligned(fromByteOffset: 0, as: vm_statistics64.self) else {
-            throw ProcessFailure(subject: statisticsSubject, reason: .corrupt(CocoaError(.coderReadCorrupt) as NSError))
-        }
-        var averages: [Double] = Array(repeating: 0, count: SIMD3<Double>.scalarCount)
-        let sampled: Int32 = unsafe getloadavg(&averages, Int32(averages.count))
-        guard sampled == averages.count else { throw ProcessFailure(subject: "getloadavg", reason: .system(Errno(rawValue: errno))) }
-        try self.init(
-            processors: (0..<Int(processorCount)).compactMap { (index: Int) -> SIMD4<UInt32>? in
-                ticks.bytes.loadUnaligned(fromByteOffset: index * MemoryLayout<processor_cpu_load_info>.stride, as: processor_cpu_load_info.self).map {
-                    (load: processor_cpu_load_info) -> SIMD4<UInt32> in
-                    SIMD4(load.cpu_ticks.0, load.cpu_ticks.1, load.cpu_ticks.2, load.cpu_ticks.3)
-                }
-            },
-            vmStatistics: vmStatistics,
-            swapUsage: sysctl("vm.swapusage", as: xsw_usage.self),
-            loadAverage: SIMD3(averages),
-        )
-    }
-}
-
-extension SystemLoad.Interval {
-    package init(since start: SystemLoad) throws(ProcessFailure) {
-        try self.init(start: start, end: SystemLoad())
-    }
 }

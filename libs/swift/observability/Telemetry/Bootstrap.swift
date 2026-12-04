@@ -352,16 +352,14 @@ extension ProgramIdentity {
             configuration.metrics.exportInterval = .milliseconds(milliseconds)
         }
         let exporting: Bool = configuration.logs.enabled || configuration.metrics.enabled || configuration.traces.enabled
-        let host = exporting ? Result(catching: HostInfo.init) : nil
-        if exporting {
-            let hostInfo: HostInfo? = host?[case: \.success]
-            let arch: String? = hostInfo?.cpuType == CPU_TYPE_ARM64 ? "arm64" : nil
+        let host: HostInfo? = exporting ? HostInfo() : nil
+        if let host {
             let attributes: [String: String?] = [
                 OTelAttribute.service.version: version, OTelAttribute.service.instance.id: UUID().uuidString, OTelAttribute.process.pid: String(process.processIdentifier),
                 OTelAttribute.process.executable.name: process.processName, OTelAttribute.process.runtime.name: "swift", OTelAttribute.host.name: process.hostName,
-                OTelAttribute.host.id: hostInfo?.platformUUID.uuidString, OTelAttribute.host.type: hostInfo?.product, OTelAttribute.host.arch: arch,
-                OTelAttribute.os.type: "darwin", OTelAttribute.os.description: process.operatingSystemVersionString, OTelAttribute.os.buildId: hostInfo?.buildVersion,
-                OTelAttribute.os.version: hostInfo?.productVersion,
+                OTelAttribute.host.id: host.platformUUID[case: \.success]?.uuidString, OTelAttribute.host.type: host.product[case: \.success], OTelAttribute.host.arch: host.machine[case: \.success],
+                OTelAttribute.os.type: "darwin", OTelAttribute.os.description: process.operatingSystemVersionString, OTelAttribute.os.buildId: host.buildVersion[case: \.success],
+                OTelAttribute.os.version: host.productVersion[case: \.success],
             ]
             (configuration.serviceName, configuration.resourceAttributes) = (identifier, attributes.compactMapValues(\.self))
         }
@@ -424,7 +422,10 @@ extension ProgramIdentity {
         InstrumentationSystem.bootstrap(SignpostTracer(signposter: OSSignposter(subsystem: identifier, category: .pointsOfInterest), tracer: traced?.factory ?? NoOpTracer()))
         let logger = Logging.Logger(label: String(reflecting: ProgramIdentity.self))
         for case .failure(let error)? in [logs?.map { _ in }, metrics?.map { _ in }, traces?.map { _ in }] { logger.warning("OpenTelemetry signal start failed", error: error) }
-        if case .failure(let failure)? = host { logger.warning("Host information read failed", error: failure) }
+        let unread: [HostFailure?] = [
+            host?.platformUUID[case: \.failure], host?.product[case: \.failure], host?.machine[case: \.failure], host?.buildVersion[case: \.failure], host?.productVersion[case: \.failure],
+        ]
+        for case let failure? in unread { logger.warning("Host information read failed", error: failure) }
         unrecognized.log(to: logger)
         let exports: [any Service] = [exported?.service, measured?.service, traced?.service].compactMap(\.self) + [reloadSettings(filter, reporting: logger)]
         let independent: [any Service] = [measured.map { _ in processUsage(every: configuration.metrics.exportInterval, reporting: logger) }, crashReports(to: logger)].compactMap(\.self)

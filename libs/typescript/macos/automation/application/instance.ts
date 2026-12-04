@@ -40,7 +40,6 @@ const Usage = Schema.Struct({
     ...spent,
     ...Struct.Record(['footprint', 'peakFootprint', 'neuralFootprint'], Schema.ByteSizeFromNumber),
     ...Struct.Record(['threads', 'runningThreads', 'descriptors'], Schema.Int),
-    powerAssertions: Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(ApplicationFailure.read),
 });
 const Report = Schema.Struct({
     url: Schema.URLFromString,
@@ -103,6 +102,7 @@ class Instance extends Schema.Class<Instance, { readonly brand: unique symbol }>
     language: Schema.optionalKey(Schema.String),
     launchDate: Schema.optionalKey(Schema.DateTimeUtcFromString),
     usage: Schema.optionalKey(ApplicationFailure.read(Usage)),
+    powerAssertions: Schema.optionalKey(ApplicationFailure.read(Schema.Record(Schema.String, Schema.Array(Schema.String)))),
     state: State,
     listeningPorts: Schema.Int.pipe(Schema.Array, ApplicationFailure.read),
 }) {

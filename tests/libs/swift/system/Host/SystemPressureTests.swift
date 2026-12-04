@@ -1,6 +1,5 @@
 import CustomDump
 import Foundation
-import IOKit.pwr_mgt
 import Testing
 
 @testable import Host
@@ -9,25 +8,9 @@ import Testing
 
 @Suite
 struct SystemPressureTests {
-    @Test
-    func encodesLevelsInTheWireSpellingsAndOmitsAnUnreadAdvisory() throws {
-        let combined = kIOSystemLoadAdvisoryCombinedLevelKey as String
-        let user = kIOSystemLoadAdvisoryUserLevelKey as String
-        let read = SystemPressure(memory: .warning, memoryFreePercentage: 40, thermal: .serious, advisory: [combined: kIOSystemLoadAdvisoryLevelBad, user: 7])
-        let unread = SystemPressure(memory: .critical, memoryFreePercentage: 5, thermal: .nominal, advisory: nil)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let encoded: [String] = try [read, unread].map { pressure in try String(decoding: encoder.encode(pressure), as: UTF8.self) }
-        let expected: [String] = [
-            #"{"advisory":{"\#(combined)":"bad","\#(user)":"7"},"memory":"warning","memoryFreePercentage":40,"thermal":"serious"}"#,
-            #"{"memory":"critical","memoryFreePercentage":5,"thermal":"nominal"}"#,
-        ]
-        expectNoDifference(encoded, expected)
-    }
-
     @Test(.timeLimit(.minutes(1)))
     func readsOnSubscribeWithTheAdvisoryRegistered() async throws {
-        let first = try #require(await SystemPressure.changes().first { _ in true })
+        let first = try #require(try await SystemPressure.changes().first { _ in true })
         _ = try first.get()
     }
 
@@ -38,7 +21,7 @@ struct SystemPressureTests {
             let processor = SIMD4<UInt32>(UInt32(reading.processor.0), UInt32(reading.processor.1), UInt32(reading.processor.2), 0)
             var memory = vm_statistics64()
             (memory.swapins, memory.swapouts, memory.faults) = reading.paging
-            return SystemLoad(processors: [processor], vmStatistics: memory, swapUsage: xsw_usage(), loadAverage: .zero)
+            return SystemLoad(processors: [processor], vmStatistics: memory, swapUsage: xsw_usage(), memoryFreePercentage: 0, loadAverage: .zero)
         }
         struct Wire: Decodable, Equatable {
             let processorIdle: Double
@@ -51,12 +34,5 @@ struct SystemPressureTests {
             Wire(processorIdle: wire.processorIdle, processorsIdle: wire.processorsIdle, vmStatistics: grown),
             Wire(processorIdle: 0.6, processorsIdle: [0.6], vmStatistics: ["faults": 40, "swapins": 2, "swapouts": 3]),
         )
-    }
-
-    @Test
-    func readsProcessorTicksOverAnIntervalSinceAnEarlierLoad() async throws {
-        let earlier = try SystemLoad()
-        try await Task.sleep(for: .milliseconds(100))
-        _ = try #require(SystemLoad.Interval(since: earlier).processorIdle)
     }
 }

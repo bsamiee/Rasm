@@ -69,7 +69,14 @@ let modules: [Target] = [
         ],
         path: "libs/swift/system/Diagnostics",
     ),
-    .target(name: "Host", dependencies: ["Concurrency", "Encoding", "Processes", "SPI", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms")], path: "libs/swift/system/Host"),
+    .target(
+        name: "Host",
+        dependencies: [
+            "Concurrency", "Encoding", "Processes", "SPI", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            .product(name: "CasePaths", package: "swift-case-paths"),
+        ],
+        path: "libs/swift/system/Host",
+    ),
 
     // --- [OBSERVABILITY]
 
@@ -200,7 +207,7 @@ let tests: [Target] = [
     ),
     .testTarget(name: "DiagnosticsTests", dependencies: ["Diagnostics", .product(name: "CustomDump", package: "swift-custom-dump")], path: "tests/libs/swift/system/Diagnostics"),
     .testTarget(name: "DiagnosticsPerformanceTests", dependencies: ["Diagnostics"], path: "tests/libs/swift/system/DiagnosticsPerformance"),
-    .testTarget(name: "HostTests", dependencies: ["Host", .product(name: "CustomDump", package: "swift-custom-dump")], path: "tests/libs/swift/system/Host"),
+    .testTarget(name: "HostTests", dependencies: ["Host", "Processes", .product(name: "CustomDump", package: "swift-custom-dump")], path: "tests/libs/swift/system/Host"),
     .testTarget(
         name: "TelemetryTests",
         dependencies: [

@@ -92,7 +92,7 @@ const Pasteboard = Schema.Struct({
 });
 const LogEntry = Schema.Struct({
     date: Schema.DateTimeUtcFromString,
-    level: Schema.Literals(['debug', 'info', 'notice', 'error', 'fault']),
+    level: Schema.optionalKey(Schema.Literals(['debug', 'info', 'notice', 'error', 'fault'])),
     processIdentifier: Schema.Int,
     process: Schema.String,
     sender: Schema.String,
@@ -101,7 +101,7 @@ const LogEntry = Schema.Struct({
     composedMessage: Schema.String,
 });
 const Fields = Schema.Record(Schema.String, Schema.Finite);
-const SystemLoad = Schema.Struct({ vmStatistics: Fields, swapUsage: Fields, loadAverage: Schema.Array(Schema.Finite) });
+const SystemLoad = Schema.Struct({ vmStatistics: Fields, swapUsage: Fields, memoryFreePercentage: Schema.Int, loadAverage: Schema.Array(Schema.Finite) });
 const Written = ApplicationFailure.read(Schema.Array(Schema.URL));
 const Action = {
     Route,
@@ -118,6 +118,7 @@ const Action = {
         diagnosis: Schema.optionalKey(
             Schema.Struct({
                 usage: Instance.State.cases.running.fields.usage.schema,
+                powerAssertions: Instance.fields.powerAssertions.schema,
                 load: ApplicationFailure.read(Schema.Struct({ processorIdle: Schema.optionalKey(Schema.Finite), processorsIdle: Schema.Finite.pipe(Schema.NullOr, Schema.Array), vmStatistics: Fields, end: SystemLoad })),
                 faults: ApplicationFailure.read(Schema.Array(Schema.Struct(Struct.pick(LogEntry.fields, ['level', 'subsystem', 'category', 'composedMessage'])))),
             }),

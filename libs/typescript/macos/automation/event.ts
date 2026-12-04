@@ -37,9 +37,9 @@ const Event = Object.assign(
             read: ApplicationFailure.read(
                 Schema.Struct({
                     memory: Schema.Union([Schema.Literals(['normal', 'warning', 'critical']), Schema.TemplateLiteral([Schema.Int])]),
-                    memoryFreePercentage: Schema.Int,
-                    thermal: Schema.Union([Schema.Literals(['nominal', 'fair', 'serious', 'critical']), Schema.TemplateLiteral([Schema.Int])]),
-                    advisory: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Literals(['bad', 'ok', 'great']), Schema.TemplateLiteral([Schema.Int])]))),
+                    thermal: Schema.Union([Schema.Literals(['nominal', 'moderate', 'heavy', 'trapping', 'sleeping']), Schema.TemplateLiteral([Schema.Int])]),
+                    advisory: ApplicationFailure.read(Schema.Record(Schema.String, Schema.Union([Schema.Literals(['bad', 'ok', 'great']), Schema.TemplateLiteral([Schema.Int])]))),
+                    lowPowerMode: Schema.Boolean,
                 }),
             ),
         },
