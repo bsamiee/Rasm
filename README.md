@@ -116,10 +116,10 @@ Roots split, nest, or hold more where a host or tool decides:
 - Host SDKs come from packages, every OS builds, checks, and packs host projects with no host installed, Unreal Engine and native code aside
 - Projects compiling Metal sources build on macOS alone, and projects removing `SupportedPlatform` `Windows` take tag `os:darwin`
 - `pack` places each `NativeAsset` under `runtimes/<rid>/native/` and refuses one with a runtime identifier other than its host's
-- Host projects target their host's runtime and carry every dependency except SDK assemblies the host supplies
+- Host projects target their host's runtime (`net10.0` for Rhino) while standalone tools target `net11.0`, omitting SDK assemblies the host supplies
 - Imports of a package's build files take the property naming their users, as MSBuild reads imports before `ProjectReference` items
 - Folder `Directory.Build.props` files name a host, and `Update` rows of `Directory.Packages.props` hold packages to the runtime line of a project's target framework
-- .NET runs but Rhino suites build Release unless they name `debug`, which reaches references and Yak packages, and assemblies embed their PDB
+- .NET builds default to Release unless `debug` is named, Rhino test modes share Release library builds, and assemblies embed their PDB
 - Projects reach ImageSharp through `Rasm.Imaging`, as ImageSharp fails unsigned Release builds and `.config/licenses/sixlabors.lic` signs it alone
 - Swift modules, app code included, are root `Package.swift` targets, and Xcode app targets hold bundle, icon, and signing over their app module
 - Xcode app projects build through `.config/Rasm.xcworkspace`, as projects built apart each clone every package and compile it again
@@ -192,9 +192,10 @@ Suites sit in `tests/` except where their tool fixes the place:
 - Preset conditions decide each OS's available presets, and `xcode` configures on macOS alone
 - C++ targets default to their first preset holding the project's tests, else their first, and clang-tidy targets to every preset setting `CMAKE_<LANG>_CLANG_TIDY`
 
-Rhino suites boot Rhino once per test process, one run per machine, as concurrent processes opening views on one Cloud Zoo license each raise a prompt:
-- Local runs on a machine with Rhino open views, or none under `nx test <project> -c headless`, in a scratch profile seeded with license files
-- CI tests Rhino suites headless on Windows runners through Rhino.Inside, over the newest release of their pinned major
+Rhino suites boot Rhino once per test process, one run per machine, as concurrent processes sharing one Cloud Zoo license raise a prompt:
+- Local macOS runs boot via `Rhino.Inside` in batch mode in a per-PID scratch profile, serialize through a lockfile, and fail fast if Rhino is open
+- Default macOS runs order document windows off-screen at zero alpha for view and `DisplayPipeline` tests, and `-c headless` runs without views
+- SDK-only builds of Rhino suites succeed without Rhino installed, and CI runs them headless on Windows via `Rhino.Inside` over the pinned major
 
 ## [07]-[DELIVERY]
 

@@ -138,13 +138,13 @@ tail -n +2 ~/Library/Logs/DiagnosticReports/dotnet-<time>.ips | jq -r '.exceptio
 ### [02.2]-[BOOT]
 
 Rhino for Mac boots inside the test process, with the process main thread running Rhino's run loop:
-- `Main` calls `RhinoInside.Resolver.Initialize(rhinoApp)` before test discovery starts, wiring `libxamarin-dotnet-coreclr.dylib` (`GetCLRRuntimeHost`) and `AssemblyLoadContext.Default.Resolving` for `RhCore.framework/Resources`, `ManagedPlugIns/*.rhp`, Grasshopper, and Grasshopper 2
+- `Main` calls `RhinoInside.Resolver.Initialize(rhinoApp)` before discovery, connecting `libxamarin-dotnet-coreclr.dylib` and assembly resolution
 - `Main` adds a CoreFoundation run loop source, starts the test framework on a worker, and runs `CFRunLoopRun()`
 - Assembly fixtures signal that source, and Rhino boots on the main thread
-- Boot pre-opens Rhino's framework dependencies and `RhCore` with `RTLD_GLOBAL` and calls `RhSetBatchMode(true)` (`_Z14RhSetBatchModeb`), enabling unattended batch mode (`RhinoApp.IsRunningBatchMode`, `RhinoApp.IsRunningUnattended`)
-- Configuration `Headless` (`dotnet test -c Headless`), the mode CI runs, constructs `new RhinoCore()` through Rhino.Inside (`RhinoMacLibraryStart(1)` headless-only, ignoring arguments and `WindowStyle`)
-- Mode `Interface`, the default, registers `RhSetDotNetStartProc` (loading `dotnetstart.<runtime major>.dll` with `""`), instantiates `MRDocumentController`, `MRApplication`, and `AppController`, and calls `RhinoMacLibraryStart(0)` for views and documents from `NSDocumentController`
-- Document teardown in mode `Interface` clears `Modified` and closes the backing `MRDocument` through `+[MRDocument documentFromRuntimeSerialNumber:]` and `-[MRDocument close]`, as `RhinoDoc.Dispose()` returns early when `!IsHeadless`
+- Boot pre-opens Rhino's framework libraries with `RTLD_GLOBAL` and calls `RhSetBatchMode(true)` (`_Z14RhSetBatchModeb`) for unattended batch mode
+- Configuration `Headless` (`dotnet test -c Headless`), the CI mode, constructs `new RhinoCore()` through Rhino.Inside (`RhinoMacLibraryStart(1)`)
+- Default mode `Interface` registers `RhSetDotNetStartProc`, creates `MRDocumentController`, `MRApplication`, and `AppController`, and calls `RhinoMacLibraryStart(0)`
+- Interface teardown clears `Modified` and closes the `MRDocument` via `documentFromRuntimeSerialNumber:` and `close`, as `RhinoDoc.Dispose()` skips non-headless docs
 - Booted main threads run `NSApplication.Run()`, and `RhinoApp.InvokeOnUiThread`, Eto `InvokeAsync`, and `SwitchToMainThreadAsync` reach them
 - `InvokeOnUiThread` returns at once whether or not the main thread is busy, `InvokeAndWait` blocks and shares static state across callers
 - End with `_exit` after results are written: teardown crashes in static destructors, and Cycles and RhinoCode threads hang a normal return
@@ -158,13 +158,13 @@ Headless Rhino for Mac behaves in ways tests meet:
 ### [02.3]-[PROFILE]
 
 Each boot writes Rhino's profile under `HOME`: cloned `settings-*.xml`, RhinoCycles, RhinoCode, and Grasshopper 2 logs, and on first boot template files, Grasshopper 2 resources, and plug-in install scans. The host keeps every run off the user's profile:
-- `Main` copies `McNeel/RegInfo.json`, `License Manager`, and `keypairs` of the user's `Rhinoceros/<major>.0` into a per-PID temporary `HOME` under the temp profiles folder, prunes sibling folders whose PID has exited, sets `HOME` and `CFFIXED_USER_HOME`, and deletes its folder after the run
+- `Main` copies `RegInfo.json`, `License Manager`, and `keypairs` into a per-PID temp `HOME`, prunes dead-PID folders, and deletes its folder on exit
 - `keypairs` decrypts the cached Cloud Zoo lease, and a profile lacking it deadlocks boot in `GetCloudZooLease` on the main thread
 - `cfprefsd` ignores both, and the background library moves the host process's domain and `com.mcneel.rhinoceros` domains into the scratch profile
-- Background library (`Background.m`, injected through `DYLD_INSERT_LIBRARIES`) keeps activation prohibited so Rhino never takes focus, orders `MRDocument*` windows off-screen at zero alpha (`NSWindowBelow`, `ignoresMouseEvents = YES`) so Metal viewports and `DisplayPipeline` draw events paint without flashing on screen, and keeps all other windows and dialogs unordered
+- Background library (`Background.m`) prohibits activation, orders `MRDocument*` windows off-screen at zero alpha for `DisplayPipeline`, and blocks dialogs
 - It answers `NSAlert.runModal` and `runModalForWindow:` with abort and logs their text to `RHINO_TEST_ALERTS`, and the host fails the test that raised one
 - One Rhino runs per machine, as Rhino processes sharing one Cloud Zoo license raise a license prompt in each, failing the test
-- Hosts fail fast when an interactive `com.mcneel.rhinoceros.<major>` app is running and serialize against concurrent test processes through a kernel-held exclusive lockfile (`FileShare.None`) held until process exit
+- Hosts fail fast when `com.mcneel.rhinoceros.<major>` is running and serialize test processes through a kernel-held exclusive lockfile (`FileShare.None`)
 - Boot runs from the assembly fixture with a two-minute limit, out of reach of `--timeout` and hang dumps, and a boot stuck in licensing fails every test
 - Attached managed debuggers lift the boot limit, as a stop during boot outlasts it
 
@@ -189,8 +189,8 @@ Template project holds every setting below:
 |  [13]   | `RunCommand`, `RunArguments`                    | Rhino's host, `exec <dll>`    | Tests run on the runtime Rhino uses                    |
 
 - `RhinoApplication` names `Rhino <major>.app` on macOS and `CoreDllPath` under `HKLM\SOFTWARE\McNeel\Rhinoceros\<major>.0\Install` on Windows
-- Target `FilterRhinoRuntimeAssets` runs after `ResolvePackageAssets` and drops copy-local assemblies Rhino ships when Rhino is installed, so SDK-only builds succeed on machines without Rhino
-- Target `ResolveRhinoApplication` runs before `ComputeRunArguments` alone, fails a test run missing Rhino, its runtime, or holding stale copies from a no-Rhino build, and sets `RunCommand` and `DYLD_INSERT_LIBRARIES`
+- Target `FilterRhinoRuntimeAssets` drops copy-local assemblies Rhino includes when installed, so SDK-only builds succeed without Rhino
+- Target `ResolveRhinoApplication` runs before `ComputeRunArguments`, rejects missing Rhino or stale copies, and sets `RunCommand` and `DYLD_INSERT_LIBRARIES`
 - Target `BuildBackground` compiles `Background.m` into `$(IntermediateOutputPath)libbackground.dylib` and copies it to output via `None` on macOS
 - Both frameworks build on every OS into one lock file, and locked restore passes on each OS
 - `ExcludeAssets="runtime"` keeps every Rhino assembly out of build output, a copied RhinoCommon loads beside Rhino's and breaks type identity
@@ -200,7 +200,7 @@ Template project holds every setting below:
 - `Resolver.Initialize()` of Rhino.Inside finds Rhino by its own major through `HKLM\SOFTWARE\McNeel\Rhinoceros\<major>.0\Install`
 - Rhino.Inside resolves from `System`, `System\netcore`, and `Plug-ins\Grasshopper` alone, and Grasshopper 2 sits in `Plug-ins\Grasshopper2\net8.0`
 - `Main` resolves the rest from each .NET folder under `Plug-ins` (`net*.*`, never `net48`), as xUnit discovery loads exported types before boot
-- `Main` starts the test framework on a worker, and on the boot request constructs `RhinoCore` on the main thread with `["/batchmode", "/nosplash", "/notemplate"]` (`NoWindow` by default, `Hidden` for mode `Interface`)
+- `Main` runs tests on a worker and constructs `RhinoCore` on main with `["/batchmode", "/nosplash", "/notemplate"]` (`NoWindow` or `Hidden`)
 - Main threads then pump Rhino with `RhinoCore.DoEvents()` and Eto with `Application.Instance.RunIteration()` until tests finish, and end with `TerminateProcess`, as native teardown calls into a stopped runtime
 - `DoEvents` dispatches messages only while a Rhino window is active, none under `NoWindow`, so Eto `InvokeAsync` and `SwitchToMainThreadAsync` wait forever without `RunIteration`
 - Tests run on the system .NET host, its folder read from `InstallLocation` under `HKLM\SOFTWARE\dotnet\Setup\InstalledVersions\<arch>` (32-bit view) for the OS architecture
