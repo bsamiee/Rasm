@@ -100,6 +100,7 @@ Headless runs take the `-Cmd` binary of a build's configuration, `UnrealEditor-C
 
 - `Failure - <n> error(s), <n> warning(s)` closes a commandlet's log, and an error logged by any code (`LogPython: Error`) exits 1
 - `Test Completed. Result={<result>} Name={<name>} Path={<test>}` lines name each test, followed by its `Expected ...` errors
+- `-ExecCmds` splits console commands at commas, and `;` outside `Automation RunTests` joins its neighbors into one unknown command
 - Remote execution, MCP, and console commands run on the game thread, so a running Python call or a debugger stop holds every other answer
 - Calls that reach a debugger stop run from a background task, as the stop holds them until `resume`
 
@@ -140,9 +141,10 @@ Failed checks and ensures stop an attached session with no breakpoint, and a che
 Engine types read through repl commands:
 - `FName` -> `expression -- <name>.ToString()` prints its text and number (`Invoice_6`), and `*<name>.ToString()` stops on `EXC_BREAKPOINT`
 - `FName` `Number` fields hold one above the printed suffix, so code names `Slot_<n>` as `FName(TEXT("Slot"), NAME_EXTERNAL_TO_INTERNAL(<n>))`
-- Container element -> `frame variable -L <container>[<i>].<member>` prints an address, read by `expression -- ((<Type>*)<address>)-><call>`
+- `TMap` or `TSet` element -> `frame variable -L <container>[<i>].<member>` prints an address, read by `expression -- ((<Type>*)<address>)-><call>`
 - `UObject` -> `expression -- <object>->GetPathName(nullptr)`, as LLDB passes no default argument and refuses `GetFullName()`
-- `frame variable <array>[<i>].<member>` refused -> `frame variable ((<Element>*)<array>.AllocatorInstance.Data)[<i>].<member>`
+- `TArray` element -> `((<Element>*)<array>.AllocatorInstance.Data)[<i>]` in `frame variable` and `expression`, as `<array>[<i>]` reads child `<i>`
+- `TArray` children of the formatter list `AllocatorInstance`, `ArrayNum`, and `ArrayMax` before element 0
 
 ## [05]-[PYTHON]
 
