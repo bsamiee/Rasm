@@ -94,12 +94,12 @@ const lookup = Effect.fnUntraced(function* <E>(rows: readonly Application[], que
 const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, R>) {
     const [server, services] = yield* Effect.all([AutomationClient, Effect.context<R>()]);
     const installations = Effect.map(SubscriptionRef.get(server.installed), Struct.get('installations'));
-    const offer = (claiming: readonly Installation[], found: readonly Installation[]) =>
+    const offer = (base: readonly Installation[]) => (found: readonly Installation[]) =>
         lister(found.filter(Predicate.not(backgroundOnly))).pipe(
             Effect.updateContext((current: Context.Context<never>) => Context.merge(current, services)),
-            Effect.map((rows) => claim(claiming, rows)),
+            Effect.map((rows) => claim([...base, ...found], rows)),
         );
-    const list = Effect.flatMap(installations, (installed) => offer(installed, installed));
+    const list = Effect.flatMap(installations, offer([]));
     const state = yield* SubscriptionRef.make({ listed: yield* list, kept: Array.empty<Application>() });
     yield* SubscriptionRef.changes(server.installed).pipe(
         Stream.drop(1),
@@ -126,16 +126,10 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
         const listed = indexByBundle(rows);
         const bundle = Option.getOrUndefined(bundleAt(given));
         if (bundle === undefined) {
-            const unlistedUrls = [...new Set(instances.map(hrefOf)).difference(new Set(Record.keys(listed)))];
-            const further = Effect.all([Effect.map(server.installations({ name: given }), Struct.get('installations')), Effect.filterMapEffect(unlistedUrls, (href) => Effect.result(Effect.tapError(server.installation({ url: new URL(href) }), Effect.logWarning)), { concurrency: 'unbounded' })], {
+            const unlisted = Array.dedupeWith(Array.differenceWith<Pick<Installation, 'url'>>(sameBundle)(instances, rows), sameBundle);
+            const further = Effect.all([Effect.map(server.installations({ name: given }), Struct.get('installations')), Effect.filterMapEffect(unlisted, Function.flow(Struct.pick(['url']), server.installation, Effect.tapError(Effect.logWarning), Effect.result), { concurrency: 'unbounded' })], {
                 concurrency: 'unbounded',
-            }).pipe(
-                Effect.map(Array.flatten),
-                Effect.map(Record.fromIterableBy<Installation, string>(hrefOf)),
-                Effect.map(Record.values),
-                Effect.map(Array.filter((each) => !Record.has(listed, each.url.href))),
-                Effect.flatMap((fresh) => offer([...installed, ...fresh], fresh)),
-            );
+            }).pipe(Effect.map(Array.flatten), Effect.map(Record.fromIterableBy<Installation, string>(hrefOf)), Effect.map(Record.values), Effect.map(Array.differenceWith<Installation>(sameBundle)(rows)), Effect.flatMap(offer(installed)));
             const row = yield* lookup(rows, given, further, prefer);
             return yield* remember(listed, row);
         }
@@ -151,7 +145,7 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
         if (known !== undefined) {
             return known;
         }
-        const [head] = yield* offer([...installed, stated], [stated]);
+        const [head] = yield* offer(installed)([stated]);
         if (head === undefined) {
             return yield* Unmatched.of({ subject: 'listed application', query: Option.some(given) });
         }
