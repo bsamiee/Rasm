@@ -1,4 +1,4 @@
-import type { preserve } from '@rasm/extendscript/host';
+import type { ExtendScriptHost } from '@rasm/extendscript/host';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -9,7 +9,7 @@ interface Scripting {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const suppressAlerts = <A>({ app, UserInteractionLevel }: Scripting, body: () => A, host: { readonly preserve: typeof preserve }): A => host.preserve(app, { userInteractionLevel: UserInteractionLevel.DONTDISPLAYALERTS }, body);
+const suppressAlerts = <A>({ app, UserInteractionLevel }: Scripting, body: () => A, host: typeof ExtendScriptHost): A => host.preserve(app, { userInteractionLevel: UserInteractionLevel.DONTDISPLAYALERTS }, body);
 const AlertSuppression = { around: String(suppressAlerts) } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

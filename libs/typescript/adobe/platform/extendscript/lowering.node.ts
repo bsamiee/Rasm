@@ -39,7 +39,7 @@ const ExtendScriptEnvelope = {
     around: String((_: unknown, body: () => unknown) => body()),
     program: (expression: string, around: string) => `var body = ${expression};\nvar around = ${around};`,
     wrap: (source: string, host: string, shim: string, sham: string) =>
-        ['(function (self) {', source, "if (typeof Object.keys !== 'function') {", shim, sham, '}', host, 'return encodeURIComponent(host.reply(function () { return around(self, function () { return { result: body.call(self) }; }, host); }));', '})(this)'].join('\n'),
+        ['(function (self) {', source, "if (typeof Object.keys !== 'function') {", shim, sham, '}', host, 'return encodeURIComponent(host.ExtendScriptHost.reply(function () { return around(self, function () { return { result: body.call(self) }; }, host.ExtendScriptHost); }));', '})(this)'].join('\n'),
     engine: {
         targets: { ie: '6' },
         exclude: ['transform-typeof-symbol'],

@@ -166,7 +166,7 @@ describe(bundle, () => {
         Effect.fnUntraced(function* () {
             const script = yield* Effect.tryPromise({ try: () => bundle.call({ id: import.meta.filename }, '@rasm/extendscript/host', 'host'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) });
             yield* Effect.try({ try: () => parse(script, ES3), catch: (cause) => new Cause.UnknownError(cause, script) });
-            assert.strictEqual(runInNewContext(`${script}\nhost.reply(function () { return { ink: [1, "two"] }; });`), '{"_tag":"Value","value":{"ink":[1,"two"]}}');
+            assert.strictEqual(runInNewContext(`${script}\nhost.ExtendScriptHost.reply(function () { return { ink: [1, "two"] }; });`), '{"_tag":"Value","value":{"ink":[1,"two"]}}');
         }),
     );
 });
