@@ -95,7 +95,7 @@ let modules: [Target] = [
     .systemLibrary(name: "SPI", path: "libs/swift/macos/SPI"),
     .target(
         name: "Privacy",
-        dependencies: ["Encoding", "Processes", "SPI", .product(name: "CasePaths", package: "swift-case-paths")],
+        dependencies: ["Concurrency", "Encoding", "Processes", "SPI", .product(name: "CasePaths", package: "swift-case-paths")],
         path: "libs/swift/macos/Privacy",
         linkerSettings: [.unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"])],
     ),
@@ -110,7 +110,7 @@ let modules: [Target] = [
     .target(
         name: "AppleEvents",
         dependencies: [
-            "Encoding", "Privacy", "Processes", .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
+            "Encoding", "Processes", .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "OrderedCollections", package: "swift-collections"),
         ],
         path: "libs/swift/macos/AppleEvents",

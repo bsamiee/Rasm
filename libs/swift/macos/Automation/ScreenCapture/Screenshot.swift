@@ -551,7 +551,7 @@ extension ApplicationSession {
     }
 
     nonisolated func still(_ ref: Int) async throws(ApplicationFailure) -> CGImage {
-        do throws(PrivacyFailure) { try Permission.screenCapture.check() } catch { throw ApplicationFailure(subject: "screenshot", reason: .privacy(error)) }
+        if let missing = Permission.screenCapture.missing { throw ApplicationFailure(subject: "screenshot", reason: .privacy(missing)) }
         guard let plan = try await capturePlan(.element(ref: ref), showing: []).first else { throw ApplicationFailure(subject: "window ref \(ref)", reason: .absent) }
         return try await plan.get().capture(longestSide: nil)
     }
@@ -636,7 +636,7 @@ extension ApplicationSession {
         annotations: [Annotation] = [],
         recognizeText: Bool = false,
     ) async throws(ApplicationFailure) -> (frames: [Result<Screenshot, ApplicationFailure>], restored: ApplicationFailure?) {
-        do throws(PrivacyFailure) { try Permission.screenCapture.check() } catch { throw ApplicationFailure(subject: "screenshot", reason: .privacy(error)) }
+        if let missing = Permission.screenCapture.missing { throw ApplicationFailure(subject: "screenshot", reason: .privacy(missing)) }
         async let documents: [CGWindowID: URL] = self.documents()
         let targetLanguage: Locale.Language? = recognizeText ? await language : nil
         let (taken, activation, restored) = try await presenting(source.ref) {

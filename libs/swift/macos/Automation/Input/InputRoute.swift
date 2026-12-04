@@ -116,7 +116,7 @@ extension InputRoute {
     ) async throws(ApplicationFailure) -> (proof: Proof, restoration: ApplicationFailure?) {
         let subject = kind.rawValue
         let cancelled = ApplicationFailure(subject: subject, reason: .cancelled)
-        do throws(PrivacyFailure) { try Permission.postEvent.check() } catch { throw ApplicationFailure(subject: subject, reason: .privacy(error)) }
+        if let missing = Permission.postEvent.missing { throw ApplicationFailure(subject: subject, reason: .privacy(missing)) }
         let (number, focused, tapped, serving): (CGWindowID?, CGWindowID?, Bool, pid_t?) =
             switch self {
                 case .process(let receiver): (nil, nil, false, receiver)

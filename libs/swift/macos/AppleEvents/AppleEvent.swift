@@ -3,7 +3,6 @@ package import CasePaths
 import CoreServices
 package import Encoding
 package import Foundation
-import Privacy
 import Processes
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -25,7 +24,7 @@ package struct AppleEventFailure: ModuleError, Equatable {
         case unmatched(Unmatched)
         case unencodable
         case activating
-        case unconsented(Status, settings: String)
+        case unconsented(Status, settings: URL)
         case undelivered(Status)
         case unanswered(Status)
         case replied(Status, message: String?, offending: String?)
@@ -60,6 +59,13 @@ let appleEventQueue = DispatchQueue(label: "AppleEvents", attributes: .concurren
 extension NSAppleEventDescriptor {
     package static let replyDeadline: Duration = .seconds(120)
 
+    private static let automationSettings: URL = {
+        guard let settings = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Automation") else {
+            preconditionFailure("Automation settings URL is malformed")
+        }
+        return settings
+    }()
+
     private func failureSubject() -> String {
         let code = (UInt64(eventClass) << 32 | UInt64(eventID)).codeString
         let address = attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))
@@ -85,7 +91,7 @@ extension NSAppleEventDescriptor {
                                 .map { address in unsafe AEDeterminePermissionToAutomateTarget(address.aeDesc, eventClass, eventID, false) }
                                 .flatMap { decided in decided == OSStatus(errAEEventWouldRequireUserConsent) ? decided : nil } ?? status
                         ),
-                        settings: Permission.automationSettingsURI,
+                        settings: Self.automationSettings,
                     )
                 case (OSStatus(procNotFound), _), (OSStatus(errAETargetAddressNotPermitted), _):
                     .undelivered(AppleEventFailure.Status(status))
