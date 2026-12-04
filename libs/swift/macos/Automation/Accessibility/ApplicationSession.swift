@@ -52,6 +52,14 @@ package actor ApplicationSession {
         case active
     }
 
+    private enum Assistance {
+        case undecided
+        case unmanaged
+        case unneeded
+        case manual
+        case enhanced(loading: AsyncStream<Void>, ending: AsyncStream<Void>.Continuation)
+    }
+
     static let tables: URL = .temporaryDirectory.appending(
         components: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName,
         String(describing: ApplicationSession.self),
@@ -82,7 +90,7 @@ package actor ApplicationSession {
     private var windowsChanged: Bool = false
     private var rows: [InstanceState.Window] = []
     private var mode: ObservationMode = .passive
-    private var manual: Bool?
+    private var assistance: Assistance = .undecided
     private var observations: [NSKeyValueObservation] = []
     private var answered: Set<NSAccessibility.Notification> = []
     private var supported: Set<NSAccessibility.Notification>?
@@ -249,7 +257,6 @@ package actor ApplicationSession {
     package func setActive() {
         guard mode == .passive else { return }
         mode = .active
-        manual = nil
         reordered = true
         register()
         windowUpdates.continuation.yield()
@@ -264,14 +271,65 @@ package actor ApplicationSession {
 
     private func release() {
         register()
-        if manual == true, let refused = manuallyAccessible(false) { send(.failure(refused)) }
-        manual = nil
+        relinquish()
         lowered = []
+    }
+
+    private func relinquish() {
+        switch exchange(&assistance, with: .undecided) {
+            case .manual:
+                if let refused = manuallyAccessible(false) { send(.failure(refused)) }
+            case .enhanced(_, let ending):
+                ending.finish()
+                do throws(ApplicationFailure) {
+                    if let refused = try enhanced(false) { send(.failure(refused)) }
+                } catch {
+                    send(.failure(error))
+                }
+            case .undecided, .unmanaged, .unneeded: break
+        }
     }
 
     private func manuallyAccessible(_ enabled: Bool) -> ApplicationFailure? {
         let answer = AXUIElementSetAttributeValue(applicationElement, NSAccessibility.Attribute.manualAccessibility.rawValue as CFString, enabled as NSNumber)
         return answer == .success ? nil : applicationElement.failure(answer, reading: NSAccessibility.Attribute.manualAccessibility.rawValue)
+    }
+
+    private func enhanced(_ enabled: Bool) throws(ApplicationFailure) -> ApplicationFailure? {
+        let attribute: NSAccessibility.Attribute = .enhancedUserInterface
+        let subject = "\(attribute.rawValue) of \(instance.application.name)"
+        let answer: AXError = AXUIElementSetAttributeValue(applicationElement, attribute.rawValue as CFString, enabled as NSNumber)
+        let after: Bool? = try applicationElement.value(attribute)?.bool
+        return switch (after == enabled, answer) {
+            case (true, _): nil
+            case (false, .success), (false, .notImplemented): ApplicationFailure(subject: subject, reason: .readBack(after.map(AttributeValue.Scalar.bool)))
+            case (false, _): ApplicationFailure(answer, subject: subject, process: instance.process.pid, call: .action)
+        }
+    }
+
+    private func enhance() throws(ApplicationFailure) {
+        guard mode == .active, case .unmanaged = assistance else { return }
+        guard !NSWorkspace.shared.isVoiceOverEnabled, try applicationElement.value(.enhancedUserInterface)?.bool != true else {
+            assistance = .unneeded
+            return
+        }
+        let loads: AsyncStream<Void> = notices(of: .loadComplete)
+        let (loading, ending) = AsyncStream<Void>.makeStream()
+        let waiting: Task<Void, Never> = Task {
+            if await loads.contains(where: { (_: Void) -> Bool in true }) { self.update() }
+            ending.finish()
+        }
+        ending.onTermination = { _ in waiting.cancel() }
+        assistance = .enhanced(loading: loading, ending: ending)
+        guard let refused = try enhanced(true) else { return }
+        ending.finish()
+        assistance = .unneeded
+        send(.failure(refused))
+    }
+
+    private func loaded() async {
+        guard case .enhanced(let loading, _) = assistance else { return }
+        _ = await loading.first { (_: Void) -> Bool in true }
     }
 
     func report(_ found: Result<DiagnosticReport, ProcessFailure>) { emit(found.map(InstanceEvent.Change.reported(report:))) }
@@ -385,6 +443,7 @@ package actor ApplicationSession {
     }
 
     private func close() async {
+        if !instance.process.hasExited { relinquish() }
         observer = nil
         observations = []
         updates.continuation.finish()
@@ -648,6 +707,7 @@ package actor ApplicationSession {
                 case .cannotComplete, .apiDisabled: throw applicationElement.failure(answer, reading: NSAccessibility.Attribute.children.rawValue)
                 default: continue
             }
+            if node.role == .webAreaRole, node.values[.chromeAXNodeId] != nil { try enhance() }
             let reach: Reach = next.reach == .menu && node.role.map(menuRoles.contains) == false ? .window : next.reach
             let depth: Int = reach == next.reach ? next.depth : Int.max
             let searched: Bool =
@@ -911,11 +971,11 @@ package actor ApplicationSession {
             if held { deferredNotifications = marked }
             do throws(ApplicationFailure) {
                 if !held, instance.application.activationPolicy != .prohibited || !marked.isEmpty { try reconcile(marked) }
-                let writes: Bool = !held && mode == .active && manual == nil
+                let writes: Bool = if case .undecided = assistance { !held && mode == .active } else { false }
                 let accepts: Bool = try writes ? applicationElement.settable(.manualAccessibility) : false
                 let refused: ApplicationFailure? = accepts ? manuallyAccessible(true) : nil
                 if let refused, refused.reason.is(\.unanswered) || refused.reason.is(\.unansweredMayHaveRun) || refused.reason == .system(.noSuchProcess) { throw refused }
-                if writes { manual = accepts && refused == nil }
+                if writes { assistance = accepts && refused == nil ? .manual : .unmanaged }
                 if let refused { send(.failure(refused)) }
             } catch  where error.reason.is(\.unanswered) || error.reason.is(\.unansweredMayHaveRun) {
                 deferredNotifications = marked
@@ -962,6 +1022,15 @@ package actor ApplicationSession {
         while !ApplicationSession.stepping, steps.running > 0 { await withCheckedContinuation { waiter in steps.waiting.append(waiter) } }
         setActive()
         update()
+        await loaded()
+        let unset: Bool = if case .enhanced = assistance { false } else { true }
+        let shown: InterfaceTree = try await tree(scope, known: known)
+        guard unset, case .enhanced = assistance else { return shown }
+        await loaded()
+        return try await tree(scope, known: known)
+    }
+
+    private func tree(_ scope: InterfaceTree.ReadScope, known: InterfaceTree.CachedContainers?) async throws(ApplicationFailure) -> InterfaceTree {
         switch scope {
             case .application:
                 let verified: Set<String> = known?.build == build ? known?.containers ?? [] : []
@@ -1454,6 +1523,7 @@ package actor ApplicationSession {
     }
 
     private func resolve(_ ref: Int) async throws(ApplicationFailure) -> AXUIElement {
+        await loaded()
         guard locators.indices.contains(ref) else { throw stale(ref) }
         let live = { () -> AXUIElement? in self.located[ref].flatMap { id in self.handles[id] } }
         let steps: [Locator.Step] = locators[ref].steps

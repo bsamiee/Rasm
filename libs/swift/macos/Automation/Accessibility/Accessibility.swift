@@ -76,6 +76,7 @@ extension NSAccessibility.Attribute {
     static let menuItemPrimaryUIElement = Self(rawValue: kAXMenuItemPrimaryUIElementAttribute)
     static let valueWraps = Self(rawValue: kAXValueWrapsAttribute)
     static let manualAccessibility = Self(rawValue: kAXManualAccessibilityAttribute)
+    static let chromeAXNodeId = Self(rawValue: kAXChromeAXNodeIdAttribute)
     static let editableAncestor = Self(rawValue: kAXEditableAncestorAttribute)
     static let hasPopup = Self(rawValue: kAXHasPopupAttribute)
 }

@@ -7,6 +7,7 @@ CF_ASSUME_NONNULL_BEGIN
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+#define kAXChromeAXNodeIdAttribute CFSTR("ChromeAXNodeId")
 #define kAXManualAccessibilityAttribute CFSTR("AXManualAccessibility")
 #define kAXSelectTextWithCriteriaParameterizedAttribute CFSTR("AXSelectTextWithCriteria")
 #define kAXSelectTextActivity CFSTR("AXSelectTextActivity")
