@@ -102,10 +102,10 @@ struct ProcessInstanceTests {
         let reused = ProcessInstance(pid: current.pid, started: current.started - 1)
         #expect(throws: Errno.noSuchProcess) { try MainThread(of: reused) }
         #expect(throws: Errno.noSuchProcess) { try reused.listeningPorts() }
-        #expect(throws: Errno.noSuchProcess) { try reused.signal(0) }
         #expect(throws: Errno.noSuchProcess) { try reused.executable() }
+        let unsignalled = #expect(throws: ProcessFailure.self) { try reused.signal(0) }
         let unchecked = #expect(throws: ProcessFailure.self) { try reused.runsInstalledCode() }
-        expectNoDifference(unchecked?.reason, .system(.noSuchProcess))
+        expectNoDifference([unsignalled?.reason, unchecked?.reason], [.system(.noSuchProcess), .system(.noSuchProcess)])
     }
 
     @Test

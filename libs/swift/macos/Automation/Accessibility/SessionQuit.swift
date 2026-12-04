@@ -87,7 +87,9 @@ extension ApplicationSession {
                 case .failure(let error): return error
                 case .success(nil): return nil
                 case .success(let chosen?):
-                    do throws(Errno) { try instance.process.signal(chosen) } catch Errno.noSuchProcess {} catch { return ApplicationFailure(subject: subject, reason: .system(error)) }
+                    do throws(ProcessFailure) { try instance.process.signal(chosen) } catch  where error.reason == .system(.noSuchProcess) {} catch {
+                        return ApplicationFailure(subject: subject, reason: .process(error))
+                    }
                     return nil
             }
         }
