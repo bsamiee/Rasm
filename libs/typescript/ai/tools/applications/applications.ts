@@ -88,7 +88,7 @@ const describe = Effect.fnUntraced(function* (given: string) {
         },
         Option.getOrUndefined,
     );
-    const failures = { installation: row.unread ?? [], 'scripting dictionary': Option.toArray(Option.filter(Result.getFailure(dictionary), () => Option.contains(row.scriptable, true))), map: mapped.pipe(Result.getFailure, Option.toArray) };
+    const failures = { installation: row.unread, 'scripting dictionary': Option.toArray(Option.filter(Result.getFailure(dictionary), () => Option.contains(row.scriptable, true))), map: mapped.pipe(Result.getFailure, Option.toArray) };
     const languages = Result.getOrElse(mapped, Record.empty<string, InterfaceMap>);
     const { matched } = ApplicationEntry.instancesOf(instances, target)(row);
     return new Report({
