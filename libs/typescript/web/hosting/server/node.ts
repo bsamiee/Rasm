@@ -12,27 +12,45 @@ import { mount } from '#/server/mount';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const runtime: Parameters<typeof mount>[1] = {
-    sqlite: (variable) => Effect.map(Effect.all([Config.String(variable), Effect.promise(() => import('@rasm/database/sqlite-node'))]), ([filename, { sqliteNodeEngine }]) => Layer.provide(sqliteNodeEngine({ filename }), fileSystem)),
-    bucket: (variable) => Effect.map(Effect.all([Config.String(variable), Effect.promise(() => import('@rasm/object-storage/s3'))]), ([bucket, { s3Storage }]) => s3Storage(bucket)),
+    sqlite: Effect.fnUntraced(function* (variable: string) {
+        const filename = yield* Config.NonEmptyString(variable);
+        const { sqliteNodeEngine } = yield* Effect.promise(() => import('@rasm/database/sqlite-node'));
+        return Layer.provide(sqliteNodeEngine({ filename }), fileSystem);
+    }),
+    bucket: Effect.fnUntraced(function* (variable: string) {
+        const bucket = yield* Config.NonEmptyString(variable);
+        const { s3Storage } = yield* Effect.promise(() => import('@rasm/object-storage/s3'));
+        return s3Storage(bucket);
+    }),
     postgres: Config.Redacted,
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err>(app: WebApp<E>, routes: Parameters<typeof mount<E, A, Err>>[2]) =>
-    HttpRouter.serve(
-        Effect.fromNullishOr(process.argv[1]).pipe(
-            Effect.flatMap((script) => HttpStaticServer.make({ root: join(dirname(script), 'assets') })),
-            Effect.map((files) => Layer.mergeAll(mount(app, runtime, routes, { fetch: HttpEffect.toWebHandler(files) }), HttpRouter.add('GET', WebApp.bundle.readiness, HttpServerResponse.empty().pipe(Effect.succeed, HttpMiddleware.withLoggerDisabled)), HttpRouter.add('GET', '/*', files))),
-            Layer.unwrap,
-        ),
-    ).pipe(
+const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err>(app: WebApp<E>, routes: Parameters<typeof mount<E, A, Err>>[2]) => {
+    const application = Layer.unwrap(
+        Effect.gen(function* () {
+            const root = join(process.argv[1] === undefined ? process.cwd() : dirname(process.argv[1]), 'assets');
+            const templateFiles = yield* HttpStaticServer.make({ root });
+            const publicFiles = yield* HttpStaticServer.make({ root, index: undefined });
+            return Layer.mergeAll(
+                mount(app, runtime, routes, { fetch: HttpEffect.toWebHandler(templateFiles) }),
+                HttpRouter.add('GET', WebApp.bundle.readiness, HttpServerResponse.empty().pipe(Effect.succeed, HttpMiddleware.withLoggerDisabled)),
+                HttpRouter.add('GET', '/index.html', HttpServerResponse.redirect('/', { status: 308 })),
+                HttpRouter.add('GET', '/*', publicFiles),
+            );
+        }),
+    );
+    const telemetry = NodeTelemetry.layerFromConfig({ resource: { serviceName: app.name }, target: 'stderr' }).pipe(
+        Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv().pipe(ConfigProvider.nested(app.name), ConfigProvider.constantCase, ConfigProvider.orElse(ConfigProvider.fromEnv())))),
+        Layer.provide(fileSystem),
+    );
+    return HttpRouter.serve(application).pipe(
         Layer.provide([HttpMiddleware.layerTracerDisabledForUrls([WebApp.bundle.readiness]), layerConfig(createServer, { port: Config.Port('PORT') })]),
-        Layer.provide(
-            NodeTelemetry.layerFromConfig({ resource: { serviceName: app.name }, target: 'stderr' }).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv().pipe(ConfigProvider.nested(app.name), ConfigProvider.constantCase, ConfigProvider.orElse(ConfigProvider.fromEnv())))), Layer.provide(fileSystem)),
-        ),
+        Layer.provide(telemetry),
         Layer.launch,
     );
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
