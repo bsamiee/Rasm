@@ -96,7 +96,7 @@ const State = Object.assign(
     }),
     { Status: Object.assign(Status, { facts }), Termination },
 );
-class Instance extends Schema.Opaque<Instance, { readonly brand: unique symbol }>()(
+class Instance extends Schema.Opaque<Instance>()(
     Schema.Struct({
         instance: Schema.String.check(Schema.isPattern(/^\d+@\d+$/u)).pipe(Schema.brand('ProcessInstance')),
         identifier: Schema.String,

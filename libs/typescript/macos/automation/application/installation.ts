@@ -8,7 +8,7 @@ const Term = Schema.Struct({ name: Schema.String, code: Schema.String });
 const Command = Term.mapFields(Struct.assign({ parameters: Schema.Array(Term.mapFields(Struct.assign({ types: Schema.Array(Schema.String), list: Schema.Boolean, enumerators: Schema.Array(Term) }))) }));
 const Kind = Schema.Literals(['suite', 'command', 'class', 'record-type', 'value-type', 'enumeration']);
 const Dictionary = Object.assign(Schema.Struct({ ...Struct.Record(Kind.literals, Schema.Array(Term)), command: Schema.Array(Command), script: optional(Command), open: optional(Command) }), { Kind });
-class Installation extends Schema.Opaque<Installation, { readonly brand: unique symbol }>()(
+class Installation extends Schema.Opaque<Installation>()(
     Schema.Struct({
         url: Schema.URL,
         executable: optional(Schema.URL),
