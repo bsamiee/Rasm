@@ -6,7 +6,6 @@ import CasePathsCore
 import Diagnostics
 package import Encoding
 import Processes
-import SPI.SkyLight
 import Subprocess
 import System
 
@@ -39,14 +38,8 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
     }
 
     struct Window: Encodable, Equatable, Sendable {
-        struct QueryOptions: OptionSet, Sendable {
-            let rawValue: UInt8
-
-            static let remote = Self(rawValue: 1 << 0)
-        }
-
         private enum CodingKeys: CodingKey {
-            case number, title, frame, onScreen, hidden, minimized, container, kind, document, prompting, presented
+            case number, title, frame, onScreen, minimized, spaces, container, kind, document, prompting, presented
         }
 
         let owner: pid_t
@@ -55,9 +48,8 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
         let frame: CGRect
         let layer: CGWindowLevel
         var parent: CGWindowID?
-        var spaces: [UInt64] = []
+        var spaces: [Space] = []
         let onScreen: Bool
-        var hidden: Bool = false
         var minimized: Bool = false
         let shared: Bool
         var remote: CGWindowID?
@@ -66,6 +58,8 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
         var document: URL?
         var prompting: Bool = false
         var presented: Bool
+
+        var hidden: Bool { !onScreen && spaces.contains(where: \.shown) }
     }
 
     package struct Termination: Equatable, Sendable {
@@ -97,44 +91,25 @@ extension InstanceState.Window {
         )
     }
 
-    static func all(_ listed: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID, of owner: pid_t? = nil, options: QueryOptions = []) -> [Self] {
-        let listing: [Self] = (CGWindowListCopyWindowInfo(listed, window) as? [[String: Any]] ?? []).compactMap(Self.init(row:)).filter { row in row.layer >= 0 && !row.frame.isEmpty }
+    static func listed(_ option: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID) throws(ApplicationFailure) -> [Self] {
+        guard let rows = CGWindowListCopyWindowInfo(option, window) as? [[String: Any]] else { throw ApplicationFailure(subject: "window list", reason: .windowServer(.invalidConnection)) }
+        return rows.compactMap(Self.init(row:))
+    }
+
+    static func all(_ option: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID, of owner: pid_t? = nil, remote: Bool = false) throws(ApplicationFailure) -> [Self] {
+        let listing: [Self] = try listed(option, relativeTo: window).filter { row in row.layer >= 0 && !row.frame.isEmpty }
         let rows: [Self] = listing.filter { row in owner.map { owner in row.owner == owner } ?? true }
-        guard options.contains(.remote) else { return rows }
-        let servers: [pid_t: pid_t] = Dictionary(
-            uniqueKeysWithValues: Set(listing.map(\.owner)).compactMap { (server: pid_t) -> (pid_t, pid_t)? in
-                Result(catching: { () throws(Errno) -> pid_t in try ProcessInstance.responsible(for: server) })[case: \.success].flatMap { (responsible: pid_t) -> (pid_t, pid_t)? in
-                    responsible == server ? nil : (server, responsible)
-                }
-            }
-        )
+        guard remote else { return rows }
+        let pairs: [(pid_t, pid_t)?] = try Set(listing.map(\.owner)).map { (server: pid_t) throws(ApplicationFailure) -> (pid_t, pid_t)? in
+            try responsibleProcess(of: server).flatMap { (responsible: pid_t) -> (pid_t, pid_t)? in responsible == server ? nil : (server, responsible) }
+        }
+        let servers: [pid_t: pid_t] = Dictionary(uniqueKeysWithValues: pairs.compactMap(\.self))
         let served: [CGRect: [Self]] = Dictionary(grouping: listing.filter { row in servers[row.owner] != nil }, by: \.frame)
         return rows.map { row in
             var twinned: Self = row
             twinned.remote = served[row.frame]?.first { twin in servers[twin.owner] == row.owner && twin.title == row.title }?.number
             return twinned
         }
-    }
-
-    static func querySpaces(of rows: [Self]) throws(ApplicationFailure) -> [Self] {
-        guard !rows.isEmpty else { return rows }
-        let current: Set<UInt64> = try Set(WindowServerConnection.managedDisplaySpaces().displays.map(\.currentSpace))
-        guard let iterator = SLSWindowQueryWindows(SLSMainConnectionID(), rows.map(\.number) as CFArray, .spaces).flatMap(SLSWindowQueryResultCopyWindows) else {
-            throw ApplicationFailure(subject: "Spaces of \(rows.count) windows", reason: .refused)
-        }
-        let placed: [CGWindowID: Int] = Dictionary(rows.indices.map { index in (rows[index].number, index) }) { first, _ in first }
-        var queried: [Self] = rows
-        while SLSWindowIteratorAdvance(iterator) {
-            let number: CGWindowID = SLSWindowIteratorGetWindowID(iterator)
-            guard let index = placed[number] else { continue }
-            guard let spaces = SLSWindowIteratorCopySpaces(iterator) else { throw ApplicationFailure(subject: "Spaces of window \(number)", reason: .refused) }
-            let parent: CGWindowID = SLSWindowIteratorGetParentID(iterator)
-            queried[index].parent = parent == kCGNullWindowID ? nil : parent
-            queried[index].spaces = Array(sequence(state: spaces) { (spaces: inout SLSSpaceIterator) -> UInt64? in SLSSpaceIteratorAdvance(spaces) ? SLSSpaceIteratorGetSpaceID(spaces) : nil })
-            queried[index].minimized = SLSWindowIteratorGetTags(iterator).contains(.minimized)
-            queried[index].hidden = !queried[index].onScreen && !current.isDisjoint(with: queried[index].spaces)
-        }
-        return queried
     }
 
     func described(by container: Container?, blocking: Bool) -> Self {
@@ -156,7 +131,9 @@ extension InstanceState.Activity {
     static func statusItems(hostedIn windows: [InstanceState.Window]) throws(ApplicationFailure) -> [pid_t: Int] {
         let counts: [[pid_t: Int]] = try statusBars(in: windows).map { bar throws(ApplicationFailure) -> [pid_t: Int] in
             do throws(ApplicationFailure) {
-                let shown: [AXUIElement] = try AXUIElementCreateApplication(bar.owner).elements(.windows).filter { window in window.window == bar.number }
+                let shown: [AXUIElement] = try AXUIElementCreateApplication(bar.owner).elements(.windows).filter { (window: AXUIElement) throws(ApplicationFailure) -> Bool in
+                    try window.window == bar.number
+                }
                 let items: [AXUIElement] = Array(try shown.map { window throws(ApplicationFailure) -> [AXUIElement] in try window.elements(.children) }.joined())
                 let owners: [pid_t?] = try items.map { item throws(ApplicationFailure) -> pid_t? in try (item.elements(.children).first ?? item).process }
                 return Dictionary(owners.compactMap(\.self).map { owner in (owner, 1) }, uniquingKeysWith: +)

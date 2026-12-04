@@ -17,11 +17,16 @@ typedef CF_OPTIONS(uint32_t, SLSWindowCaptureOptions) {
 };
 
 typedef CF_OPTIONS(uint64_t, SLSWindowQueryOptions) {
-    kSLSWindowQuerySpaces = 1ULL << 2,
+    kSLSWindowQuerySpaces CF_SWIFT_NAME(spaces) = 1ULL << 2,
+    kSLSWindowQueryManagedDisplays CF_SWIFT_NAME(managedDisplays) = 1ULL << 3,
 };
 
 typedef CF_OPTIONS(uint64_t, SLSWindowTags) {
     kSLSWindowTagMinimized CF_SWIFT_NAME(minimized) = 1ULL << 60,
+};
+
+typedef CF_OPTIONS(uint64_t, SLSSpaceAttributes) {
+    kSLSSpaceOrderedIn CF_SWIFT_NAME(orderedIn) = 1ULL << 0,
 };
 
 typedef CF_OPTIONS(uint32_t, SLSApplicationResponsiveness) {
@@ -46,9 +51,10 @@ typedef CF_ENUM(uint32_t, SLSWindowNotification) {
 } CF_SWIFT_NAME(SLSWindowNotification);
 
 typedef int SLSConnectionID;
-typedef const struct CF_BRIDGED_TYPE(id) SLSWindowQuery* SLSWindowQueryRef;
+typedef const struct CF_BRIDGED_TYPE(id) SLSWindowQueryResult* SLSWindowQueryResultRef;
 typedef const struct CF_BRIDGED_TYPE(id) SLSWindowIterator* SLSWindowIteratorRef;
 typedef const struct CF_BRIDGED_TYPE(id) SLSSpaceIterator* SLSSpaceIteratorRef;
+typedef const struct CF_BRIDGED_TYPE(id) SLSManagedDisplayIterator* SLSManagedDisplayIteratorRef;
 typedef struct SLSEventRecord SLSEventRecord;
 typedef void (*SLSConnectionNotifyProc)(uint32_t notification, void* _Nullable data, size_t length, void* _Nullable context, SLSConnectionID connection);
 
@@ -70,6 +76,19 @@ CF_ASSUME_NONNULL_END
 CF_EXTERN_C_END
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+typedef struct SLSSpaceNotificationPayload {
+    uint64_t space;
+    CGWindowID window;
+} SLSSpaceNotificationPayload;
+
+typedef struct SLSProcessNotificationPayload {
+    uint16_t minor;
+    uint16_t major;
+    uint32_t length;
+    SLSConnectionID connection;
+    pid_t process;
+} SLSProcessNotificationPayload;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -115,22 +134,26 @@ void SLEventSetAuthenticationMessage(CGEventRef event, SLSEventAuthenticationMes
 // --- [WINDOWS]
 
 CGError SLSRequestNotificationsForWindows(SLSConnectionID connection, const CGWindowID* windows, int count);
-SLSWindowQueryRef _Nullable SLSWindowQueryWindows(SLSConnectionID connection, CFArrayRef windows, SLSWindowQueryOptions options) CF_RETURNS_RETAINED;
-SLSWindowIteratorRef _Nullable SLSWindowQueryResultCopyWindows(SLSWindowQueryRef query) CF_RETURNS_RETAINED;
+SLSWindowQueryResultRef _Nullable SLSWindowQueryWindows(SLSConnectionID connection, CFArrayRef windows, SLSWindowQueryOptions options) CF_RETURNS_RETAINED;
+SLSWindowIteratorRef _Nullable SLSWindowQueryResultCopyWindows(SLSWindowQueryResultRef result) CF_RETURNS_RETAINED;
 bool SLSWindowIteratorAdvance(SLSWindowIteratorRef iterator);
 CGWindowID SLSWindowIteratorGetWindowID(SLSWindowIteratorRef iterator);
 CGWindowID SLSWindowIteratorGetParentID(SLSWindowIteratorRef iterator);
 SLSWindowTags SLSWindowIteratorGetTags(SLSWindowIteratorRef iterator);
 SLSSpaceIteratorRef _Nullable SLSWindowIteratorCopySpaces(SLSWindowIteratorRef iterator) CF_RETURNS_RETAINED;
-bool SLSSpaceIteratorAdvance(SLSSpaceIteratorRef iterator);
-uint64_t SLSSpaceIteratorGetSpaceID(SLSSpaceIteratorRef iterator);
 CGError SLSFindWindowAndOwner(SLSConnectionID connection, int zero, int one, int other, CGPoint* screen, CGPoint* local, CGWindowID* window, SLSConnectionID* owner);
 CFArrayRef _Nullable SLSHWCaptureWindowList(SLSConnectionID connection, const CGWindowID* windows, int count, SLSWindowCaptureOptions options) CF_RETURNS_RETAINED;
 
 // --- [SPACES]
 
-CFArrayRef _Nullable SLSCopyManagedDisplaySpaces(SLSConnectionID connection) CF_RETURNS_RETAINED;
-uint64_t SLSGetActiveSpace(void);
+SLSManagedDisplayIteratorRef _Nullable SLSWindowQueryResultCopyManagedDisplays(SLSWindowQueryResultRef result) CF_RETURNS_RETAINED;
+bool SLSManagedDisplayIteratorAdvance(SLSManagedDisplayIteratorRef iterator);
+CFUUIDBytes SLSManagedDisplayIteratorGetUUIDBytes(SLSManagedDisplayIteratorRef iterator);
+SLSSpaceIteratorRef _Nullable SLSManagedDisplayIteratorCopyManagedSpaces(SLSManagedDisplayIteratorRef iterator) CF_RETURNS_RETAINED;
+bool SLSSpaceIteratorAdvance(SLSSpaceIteratorRef iterator);
+uint64_t SLSSpaceIteratorGetSpaceID(SLSSpaceIteratorRef iterator);
+uint32_t SLSSpaceIteratorGetType(SLSSpaceIteratorRef iterator);
+SLSSpaceAttributes SLSSpaceIteratorGetAttributes(SLSSpaceIteratorRef iterator);
 
 // --- [CURSORS]
 
