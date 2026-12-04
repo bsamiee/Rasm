@@ -370,14 +370,15 @@ CustomChecks:
       Diagnostic:
           - BindName: binding
             Message: 'Symbol bound by name at run time, name it in code'
-    # Units define what an interface header declares, so a declaration counts in a file with a header extension, and nullability a `clang assume_nonnull` region infers wraps its pointer in an attributed type location as a written qualifier does, and Swift's Clang importer maps `bool`, character, and `long` types of a declaration under `swift_name` exactly
+    # Units define what an interface header declares, so a declaration counts in a file with a header extension, and nullability a `clang assume_nonnull` region infers wraps its pointer in an attributed type location as a written qualifier does, and Swift's Clang importer maps `bool`, character, and `long` types of a declaration under `swift_name` exactly, and a character type a pointer reaches is C text, which ClangSharp binds as `sbyte*` and Swift as `UnsafePointer<CChar>` whatever its sign
     - Name: c-export
       Query: |-
           let c anyOf(hasAncestor(linkageSpecDecl()), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
           let header isExpansionInFileMatching("[.]h(h|pp|xx)?$")
           let declared anyOf(hasParent(parmVarDecl()), hasParent(fieldDecl()), hasParent(functionTypeLoc()))
+          let pointee anyOf(hasParent(pointerTypeLoc()), hasParent(qualifiedTypeLoc(hasParent(pointerTypeLoc()))))
           match functionDecl(isExternC(), unless(isImplicit()), unless(isNoThrow()), unless(hasAttr("attr::NoThrow")), header, unless(isExpansionInSystemHeader())).bind("entry")
-          match typeLoc(loc(qualType(anyOf(qualType(booleanType()), qualType(builtinType(), anyOf(isAnyCharacter(), asString("long"), asString("const long"), asString("unsigned long"), asString("const unsigned long")))))), unless(isExpansionInSystemHeader()), unless(hasAncestor(decl(hasAttr("attr::SwiftName")))), header, c).bind("type")
+          match typeLoc(anyOf(loc(qualType(anyOf(qualType(booleanType()), qualType(builtinType(), anyOf(asString("long"), asString("const long"), asString("unsigned long"), asString("const unsigned long")))))), allOf(loc(qualType(builtinType(), isAnyCharacter())), unless(pointee))), unless(isExpansionInSystemHeader()), unless(hasAncestor(decl(hasAttr("attr::SwiftName")))), header, c).bind("type")
           match typeLoc(anyOf(pointerTypeLoc(declared), qualifiedTypeLoc(hasUnqualifiedLoc(pointerTypeLoc()), declared)), unless(isExpansionInSystemHeader()), header, c).bind("pointer")
       Diagnostic:
           - BindName: entry
