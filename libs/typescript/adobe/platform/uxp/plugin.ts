@@ -131,7 +131,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
             code,
         );
         const result = yield* settled(yield* step(ran));
-        return yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(result), (each) => Schema.decodeUnknownEffect(Schema.Json)(encode(each, { reference: (object) => Option.getOrUndefined(Option.flatMap(held.reference(object), Schema.encodeOption(Specifier.Reference))) }))));
+        return Option.fromUndefinedOr(yield* Effect.try({ try: () => encode(result, { describe: (object) => Option.getOrUndefined(Option.flatMap(held.reference(object), Schema.encodeOption(Specifier.Reference))) }), catch: HostError.refused('result') }));
     }, Effect.scoped);
     static readonly renderFile = Effect.fnUntraced(function* <E, R>(write: (file: File) => Effect.Effect<void, E, R>) {
         const { uxp: host, fs: files } = yield* UxpHost;

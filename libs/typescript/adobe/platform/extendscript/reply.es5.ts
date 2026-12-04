@@ -1,19 +1,31 @@
-import { type Encoder, encode, isList, isPlain, isRecord, read } from '@rasm/object-model/encoding.es5';
+import { encode } from '@rasm/object-model/encoding.es5';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => (typeof value === 'object' || typeof value === 'function') && value !== null;
+const isPlain = (value: unknown): value is Readonly<Record<string, unknown>> => isObject(value) && Object.prototype.toString.call(value) === '[object Object]' && (Object.getPrototypeOf(value) ?? Object.prototype) === Object.prototype;
+const read = (value: unknown, key: string): unknown => {
+    if (!isObject(value)) {
+        return undefined;
+    }
+    try {
+        return value[key];
+    } catch {
+        return undefined;
+    }
+};
 const quote = (text: string) => `"${text.replace(/[^ !#-[\]-~]/g, (character) => `\\u${(character.charCodeAt(0) + 0x1_00_00).toString(16).slice(1)}`)}"`;
 const stringify = (tree: unknown): string =>
-    isList(tree)
+    Array.isArray(tree)
         ? `[${tree.map(stringify).join(',')}]`
-        : isPlain(tree)
+        : typeof tree === 'object' && tree !== null
           ? `{${Object.keys(tree)
-                .map((key) => `${quote(key)}:${stringify(tree[key])}`)
+                .map((key) => `${quote(key)}:${stringify((tree as Readonly<Record<string, unknown>>)[key])}`)
                 .join(',')}}`
           : typeof tree === 'string'
             ? quote(tree)
             : String(tree);
-const reply = (answer: () => unknown, encoder: Encoder = {}): string => {
+const reply = (answer: () => unknown, encoder: Parameters<typeof encode>[1] = {}): string => {
     try {
         return stringify(encode({ _tag: 'Value', value: answer() }, encoder));
     } catch (error) {
@@ -38,7 +50,7 @@ const replace = (target: object, values: Readonly<Record<string, unknown>>, pref
         const value = values[key];
         const prior = priors[index];
         const path = `${prefix}${key}`;
-        if (isPlain(value) && isRecord(prior)) {
+        if (isPlain(value) && isObject(prior)) {
             return replace(prior, value, `${path}.`);
         }
         const refused = store(target, key, value, path);

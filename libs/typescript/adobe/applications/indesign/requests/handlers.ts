@@ -1,4 +1,3 @@
-import { isPlain } from '@rasm/object-model/encoding.es5';
 import { HostError } from '@rasm/object-model/host-object';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
@@ -27,7 +26,7 @@ const native = (value: unknown): Effect.Effect<unknown, Failure, InDesign> =>
         Match.when(Schema.is(Value.Located), ({ specifier }) => resolve(specifier)),
         Match.when(Schema.is(Value.Enumerated), ({ type, member: name }) => member(type, name)),
         Match.when(Array.isArray, Effect.forEach(native)),
-        Match.when(isPlain, (values) => Effect.all(Record.map(values, native))),
+        Match.when(Predicate.isObject, (values) => Effect.all(Record.map(values, native))),
         Match.orElse(Effect.succeed),
     );
 const nativeFields = (values: Record.ReadonlyRecord<string, unknown>) => Effect.all(Record.map(values, native));

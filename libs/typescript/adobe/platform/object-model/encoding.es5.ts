@@ -2,60 +2,63 @@ import type { Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Encoder {
-    readonly reference?: (value: object) => { readonly type: string; readonly specifier: string; readonly valid: boolean; readonly name?: string } | undefined;
-    readonly enumerator?: (value: object) => string | undefined;
-    readonly collection?: (value: object) => Schema.Json | undefined;
-    readonly replace?: (value: unknown) => unknown;
+interface Host {
+    readonly describe?: (value: object) => Schema.Json | undefined;
+    readonly replace?: (value: object) => unknown;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => (typeof value === 'object' || typeof value === 'function') && value !== null;
-const isList = (value: unknown): value is readonly unknown[] => Array.isArray(value);
-const isPlain = (value: unknown): value is Readonly<Record<string, unknown>> => isRecord(value) && Object.prototype.toString.call(value) === '[object Object]' && (Object.getPrototypeOf(value) ?? Object.prototype) === Object.prototype;
-const attempt = <A, B>(get: (value: A) => B, value: A): B | undefined => {
+const read = (value: object, key: string): unknown => {
     try {
-        return get(value);
+        return (value as Readonly<Record<string, unknown>>)[key];
     } catch {
         return undefined;
     }
 };
-const read = (value: unknown, key: string): unknown => (isRecord(value) ? attempt((held) => held[key], value) : undefined);
-const encode = (value: unknown, host: Encoder): unknown => {
-    if (!isRecord(value)) {
-        return typeof value === 'number' ? (isFinite(value) ? value : null) : typeof value === 'bigint' || typeof value === 'symbol' ? String(value) : value;
+const encodeList = (items: readonly unknown[], host: Host, seen: readonly object[]): readonly Schema.Json[] => {
+    const encoded: Schema.Json[] = [];
+    for (const item of items) {
+        encoded.push(walk(item, host, seen) ?? null);
     }
-    if (isList(value)) {
-        const encoded: unknown[] = [];
-        for (const item of value) {
-            encoded.push(encode(item, host) ?? null);
-        }
-        return encoded;
+    return encoded;
+};
+const walk = (value: unknown, host: Host, seen: readonly object[]): Schema.Json | undefined => {
+    if ((typeof value !== 'object' && typeof value !== 'function') || value === null) {
+        return typeof value === 'number' ? (isFinite(value) ? value : null) : typeof value === 'bigint' || typeof value === 'symbol' ? String(value) : typeof value === 'string' || typeof value === 'boolean' || value === null ? value : undefined;
     }
-    const described = host.enumerator?.(value) ?? host.collection?.(value) ?? host.reference?.(value);
+    if (seen.some((ancestor) => ancestor === value)) {
+        throw new TypeError('Converting circular structure to JSON');
+    }
+    const next = seen.concat([value]);
+    if (Array.isArray(value)) {
+        return encodeList(value, host, next);
+    }
+    const described = host.describe?.(value);
     if (described !== undefined) {
         return described;
     }
     const replaced = host.replace === undefined ? value : host.replace(value);
-    const serializer = read(value, 'toJSON');
-    const serialized: unknown = replaced === value && typeof serializer === 'function' ? serializer.call(value, '') : replaced;
+    const serializer = replaced === value ? read(value, 'toJSON') : undefined;
+    const serialized: unknown = typeof serializer === 'function' ? serializer.call(value, '') : replaced;
     if (serialized !== value) {
-        return serialized === undefined ? undefined : encode(serialized, host);
+        return walk(serialized, host, next);
     }
-    if (!isPlain(value)) {
+    const tag = Object.prototype.toString.call(value);
+    if (tag === '[object Object]' && (Object.getPrototypeOf(value) ?? Object.prototype) === Object.prototype) {
+        return Object.keys(value).reduce<Record<string, Schema.Json>>((record, key) => {
+            const field = walk(read(value, key), host, next);
+            return field === undefined ? record : Object.defineProperty(record, key, { value: field, enumerable: true, writable: true, configurable: true });
+        }, {});
+    }
+    try {
         return String(value);
+    } catch {
+        return tag;
     }
-    const record: Record<string, unknown> = {};
-    for (const key in value) {
-        const field = Object.prototype.hasOwnProperty.call(value, key) ? encode(read(value, key), host) : undefined;
-        if (field !== undefined) {
-            Object.defineProperty(record, key, { value: field, enumerable: true, writable: true, configurable: true });
-        }
-    }
-    return record;
 };
+const encode = (value: unknown, host: Host = {}): Schema.Json | undefined => walk(value, host, []);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { attempt, type Encoder, encode, isList, isPlain, isRecord, read };
+export { encode };

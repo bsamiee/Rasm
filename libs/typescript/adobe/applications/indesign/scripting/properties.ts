@@ -1,4 +1,4 @@
-import { type Encoder, encode, isPlain } from '@rasm/object-model/encoding.es5';
+import { encode } from '@rasm/object-model/encoding.es5';
 import { HostError } from '@rasm/object-model/host-object';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
@@ -23,6 +23,7 @@ const STYLISTIC_SET_ACTIONS = { minimum: 26_996, maximum: 26_996 + STYLISTIC_SET
 
 // --- [ENCODING]
 
+const isPlain = (value: unknown): value is Record.ReadonlyRecord<string, unknown> => Predicate.isObject(value) && Object.prototype.toString.call(value) === '[object Object]' && (Object.getPrototypeOf(value) ?? Object.prototype) === Object.prototype;
 const domObject = owning('toSpecifier');
 const readTag = ({ propertySignatures }: SchemaAST.Objects) => Array.findFirst(propertySignatures, ({ name, type }) => (name === '_tag' && SchemaAST.isLiteral(type) ? Option.some(type.literal) : Option.none()));
 const entry = (node: SchemaAST.Arrays, index: number): SchemaAST.AST =>
@@ -30,16 +31,17 @@ const entry = (node: SchemaAST.Arrays, index: number): SchemaAST.AST =>
         Option.orElse(() => Array.head(node.rest)),
         Option.getOrElse(() => Schema.Unknown.ast),
     );
-const encoding: Encoder = {
-    enumerator: (value) => (enumerator(value) ? String(value) : undefined),
-    collection: (value) =>
-        Option.liftPredicate(value, collection).pipe(
-            Option.map(collect),
-            Option.map(({ specifier, ...held }) => ({ ...held, ...Record.getSomes({ specifier }) })),
-            Option.getOrUndefined,
-        ),
-    reference: flow(Option.liftPredicate(domObject), Option.map(referenceUnsafe), Option.flatMap(Schema.encodeOption(Specifier.Reference)), Option.getOrUndefined),
-    replace: Match.type<unknown>().pipe(
+const encoding: Parameters<typeof encode>[1] = {
+    describe: Match.type<object>().pipe(
+        Match.when(enumerator, String),
+        Match.when(collection, (value) => {
+            const { specifier, ...held } = collect(value);
+            return { ...held, ...Record.getSomes({ specifier }) };
+        }),
+        Match.when(domObject, flow(referenceUnsafe, Schema.encodeOption(Specifier.Reference), Option.getOrUndefined)),
+        Match.orElse(Function.constUndefined),
+    ),
+    replace: Match.type<object>().pipe(
         Match.when(Option.isOption, Option.getOrUndefined),
         Match.when(Result.isResult, Result.match({ onSuccess: (success) => ({ _tag: 'Success', success }), onFailure: (failure) => ({ _tag: 'Failure', failure }) })),
         Match.when(Predicate.isPromise, () => {
