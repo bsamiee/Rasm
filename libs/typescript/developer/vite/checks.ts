@@ -13,7 +13,7 @@ const checks = (): Plugin => ({
     configResolved({ build, environments }) {
         const hidden = Record.keys(Record.filter({ ...Record.map(environments, (environment) => environment.build.sourcemap), build: build.sourcemap }, (sourcemap) => sourcemap === 'hidden'));
         if (hidden.length > 0) {
-            throw new Error(`Hidden source maps in ${hidden.join(', ')}: no debugger binds a script carrying no map comment, so build.sourcemap is true`);
+            throw new Error(`${hidden.join(', ')}: build.sourcemap hidden binds no debugger, set it to true`);
         }
     },
     onLog(level, log) {

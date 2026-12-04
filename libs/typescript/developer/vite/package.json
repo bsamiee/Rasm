@@ -1,7 +1,7 @@
 {
     "name": "@rasm/vite",
     "version": "0.1.0",
-    "description": "Vite plugins and configs failing a build on Rolldown warnings that break output, building Chrome extensions from manifest.json, Claude Code plugins from hooks/hooks.json, and a signed Node single executable from one entry",
+    "description": "Vite builds of Chrome extensions, Claude Code plugins, and Node single executables, failing on Rolldown warnings that break output",
     "license": "MIT",
     "repository": {
         "type": "git",

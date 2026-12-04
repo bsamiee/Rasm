@@ -23,15 +23,9 @@ const SHELL = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Hooks = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ modules: Schema.NonEmptyArray(Schema.String) }), [Schema.Record(Schema.String, Schema.Unknown)])).annotate({
-    description: 'The hooks/hooks.json of a Claude Code plugin, each module a hooks module source file relative to its folder',
-});
-const Plugin = Schema.fromJsonString(Schema.Struct({ types: Schema.optionalKey(Schema.String) })).annotate({
-    description: 'The .claude-plugin/plugin.json of a Claude Code plugin, its types contract a declaration file relative to the plugin folder',
-});
-const Package = Schema.fromJsonString(Schema.Struct({ files: Schema.String.pipe(Schema.Array, Schema.optionalKey) })).annotate({
-    description: 'The package.json of a Claude Code plugin, its files globs naming plugin files the bundle copies beside its hooks (skills, agents, scripts)',
-});
+const Hooks = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ modules: Schema.NonEmptyArray(Schema.String) }), [Schema.Record(Schema.String, Schema.Unknown)]));
+const Plugin = Schema.fromJsonString(Schema.Struct({ types: Schema.optionalKey(Schema.String) }));
+const Package = Schema.fromJsonString(Schema.Struct({ files: Schema.String.pipe(Schema.Array, Schema.optionalKey) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
