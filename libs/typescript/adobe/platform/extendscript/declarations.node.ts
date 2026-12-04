@@ -1,4 +1,5 @@
 import { ZipFile } from 'node:zlib';
+import { EntityDecoder } from '@nodable/entities';
 import { Declaration } from '@rasm/object-model/declaration';
 import { run } from '@rasm/process';
 import { Array, Cause, Effect, FileSystem, Function, Option, Path, PlatformError, Record, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
@@ -14,7 +15,7 @@ const CORE = {
         'Assets2/xplat/CommonOMV/scriptui.xml': '468e4dbbf9a5ef84ea0695d607d8771ea3706a64f1d9d42b46f25102cd0f85ec',
     },
 } as const;
-const PARSER = new XMLParser({ ignoreAttributes: ['href', 'size'], attributeNamePrefix: '', parseTagValue: false });
+const PARSER = new XMLParser({ ignoreAttributes: ['href', 'size'], attributeNamePrefix: '', parseTagValue: false, entityDecoder: new EntityDecoder() });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -96,9 +97,7 @@ const readOmv = (texts: Array.NonEmptyReadonlyArray<string>) => ({
             const mount = path.join(yield* fs.makeTempDirectoryScoped(), name);
             yield* Effect.acquireRelease(run(['diskutil', 'image', 'attach', '--nobrowse', '--mountPoint', mount, CORE.image]), () => Effect.orDie(run(['diskutil', 'eject', mount])));
             const archive = path.join(mount, 'payloads', name, path.format({ name, ext: '.zip' }));
-            const payload = yield* Effect.acquireRelease(Effect.tryPromise({ try: () => ZipFile.open(archive), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'ZipFile', method: 'open', pathOrDescriptor: archive, cause }) }), (opened) =>
-                Effect.orDie(Effect.tryPromise({ try: () => opened.close(), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'ZipFile', method: 'close', pathOrDescriptor: archive, cause }) })),
-            );
+            const payload = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => ZipFile.open(archive), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'ZipFile', method: 'open', pathOrDescriptor: archive, cause }) }));
             yield* fs.makeDirectory(folder, { recursive: true });
             yield* Effect.forEach(
                 Record.toEntries(cached),

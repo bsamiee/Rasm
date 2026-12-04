@@ -15,6 +15,7 @@ packages:
 cacheDir: .cache/pnpm/cache
 catalogMode: strict
 minimumReleaseAge: 0
+patchesDir: .config/patches
 saveExact: true
 storeDir: .cache/pnpm/store
 
@@ -22,7 +23,7 @@ storeDir: .cache/pnpm/store
 
 patchedDependencies:
     '@leeoniya/ufuzzy@1.0.19': .config/patches/@leeoniya__ufuzzy@1.0.19.patch # Number unions in place of ambient const enums `isolatedModules` refuses, until the package declares `IntraMode` and `BoundMode` as values
-    '@types/node@26.6.11': .config/patches/@types__node@26.6.11.patch # `ListenOptions.fd`, `DynamicLibrary` `functions` and `toFunction`, and number arguments for 64-bit FFI types, until the declarations reach Node 27
+    '@types/node@26.6.11': .config/patches/@types__node@26.6.11.patch # `ListenOptions.fd`, `DynamicLibrary` `functions` and `toFunction`, number arguments for 64-bit FFI types, and `ZipFile` disposal, until the declarations reach Node 27
     effect@4.2.0: .config/patches/effect@4.2.0.patch # An NDJSON decode scanning each chunk once, until `RpcSerialization.makeNdjson` stops rescanning the held line per chunk
 
 # --- [CATALOG] --------------------------------------------------------------------------
@@ -69,6 +70,7 @@ catalog:
 
     # --- [MARKUP]
 
+    '@nodable/entities': 3.1.0 # XML entity and numeric character reference decoder fast-xml-parser takes as `entityDecoder`
     '@xml-tools/ast': 5.0.6 # XML elements and attributes over parser tokens, for edits keeping layout
     '@xml-tools/parser': 1.0.12 # XML syntax tree with token offsets
     '@xmldom/xmldom': 0.9.12 # Namespace-preserving XMP document updates

@@ -44,6 +44,7 @@
     },
     "dependencies": {
         "@effect/platform-node": "catalog:",
+        "@nodable/entities": "catalog:",
         "@rasm/object-model": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/search": "workspace:*",

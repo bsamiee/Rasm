@@ -1,5 +1,5 @@
 diff --git a/ffi.d.ts b/ffi.d.ts
-index 6b99320..8a2886f 100644
+index 6b9932023882c6a945a09b0492a85609ab652806..8a2886f0b3e8fdd192b1af355850262e6ab35184 100644
 --- a/ffi.d.ts
 +++ b/ffi.d.ts
 @@ -135,6 +135,10 @@ declare module "node:ffi" {
@@ -35,7 +35,7 @@ index 6b99320..8a2886f 100644
      }
      interface ReturnTypeMap {
 diff --git a/net.d.ts b/net.d.ts
-index 3f104c5..ab0e751 100644
+index 3f104c5835eca13728bac0836368232f53ab730e..ab0e751594a28d27c63e6613ab61c4f15f1d5325 100644
 --- a/net.d.ts
 +++ b/net.d.ts
 @@ -548,6 +548,7 @@ declare module "node:net" {
@@ -46,3 +46,22 @@ index 3f104c5..ab0e751 100644
          handle?: BoundSocket | undefined;
          host?: string | undefined;
          /**
+diff --git a/zlib.d.ts b/zlib.d.ts
+index 393a1b5d591bf270c29ab0fe1286304691ab3819..d077bc05d572f59d69ea20b9f971b8a420fb46db 100644
+--- a/zlib.d.ts
++++ b/zlib.d.ts
+@@ -715,6 +715,14 @@ declare module "node:zlib" {
+          * @since v26.8.0
+          */
+         addSync(filename: string, data: ZipInputType, options?: ZipEntryCreateOptions): ZipEntry;
++        /**
++         * Closes the underlying file handle through `zipFile.close()`.
++         */
++        [Symbol.asyncDispose](): Promise<void>;
++        /**
++         * Closes the underlying file handle through `zipFile.closeSync()`.
++         */
++        [Symbol.dispose](): void;
+         /**
+          * Closes the underlying file handle.
+          * @since v26.8.0
