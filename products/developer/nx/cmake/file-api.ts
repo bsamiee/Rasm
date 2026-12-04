@@ -93,8 +93,8 @@ const readReply = Effect.fnUntraced(function* (workspaceRoot: string, tree: stri
     const tidy = toolchains.flatMap(({ language }) => {
         const name = `CMAKE_${language}_CLANG_TIDY`;
         return Option.toArray(variable(name)).map((launcher) => {
-            const { values } = parseArgs({ args: launcher.replaceAll(/(?<=^|;)-(?!-)/gu, '--').split(';'), options: { 'config-file': { type: 'string' }, 'format-style': { type: 'string' } }, strict: false, allowPositionals: true });
-            return { language, variable: name, launcher, config: [values['config-file']].find(Predicate.isString), style: [values['format-style']].find(Predicate.isString) };
+            const { values } = parseArgs({ args: launcher.replaceAll(/(?<=^|;)-(?!-)/gu, '--').split(';'), options: { 'config-file': { type: 'string' } }, strict: false, allowPositionals: true });
+            return { language, variable: name, launcher, config: [values['config-file']].find(Predicate.isString) };
         });
     });
     return { folder, failed, source, built, projects, targets: targets.filter(({ imported, backtrace = -1, backtraceGraph }) => imported !== true && backtraceGraph.nodes[backtrace]?.command !== undefined), files, variable, tidy };

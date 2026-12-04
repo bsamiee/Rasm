@@ -105,7 +105,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
             }),
             ...inferTarget('test--ctest', tested, ({ preset, member, configuration: { configure } }) => ({ tree, configure, commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] }), {
                 cache: true,
-                dependsOn: [...(building.length > 0 ? ['build--cmake'] : []), ...(covered.length > 0 ? [{ projects: covered, target: 'build--cmake' }] : [])],
+                dependsOn: ['^build--cmake', ...(building.length > 0 ? ['build--cmake'] : []), ...(covered.length > 0 ? [{ projects: covered, target: 'build--cmake' }] : [])],
                 inputs: [...SOURCES, ...(covered.length > 0 ? [{ input: 'default', projects: covered }] : [])],
                 metadata: { help: { command: 'ctest --help', example: { args: ['--output-on-failure'] } } },
             }),
