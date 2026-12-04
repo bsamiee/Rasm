@@ -231,8 +231,16 @@ package actor ApplicationSession {
             .map { (notification: NSAccessibility.Notification) -> (notification: NSAccessibility.Notification, answer: AXError) in
                 (notification, observer.removeNotification(notification, for: applicationElement))
             }
-        answered.formUnion(added.filter { entry in entry.answer != .cannotComplete }.map(\.notification))
-        answered.subtract(removed.filter { entry in entry.answer != .cannotComplete }.map(\.notification))
+        answered.formUnion(
+            added.compactMap { (entry: (notification: NSAccessibility.Notification, answer: AXError)) -> NSAccessibility.Notification? in
+                entry.answer == .cannotComplete ? nil : entry.notification
+            }
+        )
+        answered.subtract(
+            removed.compactMap { (entry: (notification: NSAccessibility.Notification, answer: AXError)) -> NSAccessibility.Notification? in
+                entry.answer == .cannotComplete ? nil : entry.notification
+            }
+        )
         for (notification, answer) in added + removed
         where ![AXError.success, .cannotComplete, .notificationUnsupported, .notificationAlreadyRegistered, .notificationNotRegistered].contains(answer) {
             send(.failure(ApplicationFailure(answer, subject: "\(notification.rawValue) of \(instance.application.name)", process: instance.process.pid)))
