@@ -31,7 +31,7 @@ const settled = SqlSchema.findAll({
     execute: () => SqlClient.SqlClient.use((sql) => sql`SELECT id, state, attempts, updated_at AS updated FROM effect_queue WHERE queue_name = ${sender.queue} ORDER BY id`),
 })(undefined).pipe(
     Effect.repeat({ until: (rows) => rows.every(({ state }) => state === 'completed'), schedule: Schedule.spaced('100 millis') }),
-    Effect.timeoutOrElse({ duration: '10 seconds', orElse: () => Effect.fail(new Cause.UnknownError(sender.queue, `the ${sender.queue} queue holds a row its work never completed within 10 seconds`)) }),
+    Effect.timeoutOrElse({ duration: '10 seconds', orElse: () => Effect.fail(new Cause.UnknownError(sender.queue, `${sender.queue} queue holds an incomplete row after 10 seconds`)) }),
 );
 const added = Effect.fnUntraced(function* <A, E, R>(post: Effect.Effect<A, E, R>) {
     const known = new Set((yield* settled).map(({ id }) => id));
@@ -62,7 +62,7 @@ const receiver = Layer.unwrap(
         const exited = Effect.flatMap(server.exitCode, (code) => new Cause.UnknownError(code, `@rasm/hooks exits ${code} before it answers ${WebApp.bundle.readiness}`));
         yield* Effect.timeout(HttpClient.filterStatusOk(client).get(WebApp.bundle.readiness), '1 second').pipe(
             Effect.retry({ schedule: Schedule.spaced('100 millis') }),
-            Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => Effect.fail(new Cause.UnknownError(port, `@rasm/hooks never answered ${WebApp.bundle.readiness} on port ${port} within 30 seconds`)) }),
+            Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => Effect.fail(new Cause.UnknownError(port, `@rasm/hooks answers no ${WebApp.bundle.readiness} on port ${port} within 30 seconds`)) }),
             Effect.raceFirst(exited),
         );
         return Layer.merge(Layer.succeed(HttpClient.HttpClient, client), PgClient.layer({ url: Redacted.make(database.getConnectionUri()) }));
