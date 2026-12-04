@@ -13,14 +13,10 @@ class WebhookError extends Schema.TaggedError<WebhookError, { readonly brand: un
     cause: Schema.optionalKey(Schema.Defect()),
     message: Schema.String,
 }) {
-    static readonly of = (reason: WebhookError['reason'], subject: string) => (cause?: unknown) => {
+    static readonly of = (reason: WebhookError['reason'], subject: string) => {
         const detail = WebhookError.fields.reason.matchOrElse(reason, { Stale: ({ skew }) => [Duration.format(skew)] }, () => []);
-        return WebhookError.make({
-            reason,
-            subject,
-            ...(cause === undefined ? {} : { cause }),
-            message: [subject, String.toLowerCase(reason._tag), ...detail].join(' '),
-        });
+        const message = [subject, String.toLowerCase(reason._tag), ...detail].join(' ');
+        return (cause?: unknown) => WebhookError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message });
     };
     override readonly [ErrorReporter.ignore] = true;
 

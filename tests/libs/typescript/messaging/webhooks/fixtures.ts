@@ -11,7 +11,8 @@ type Crypto = Layer.Layer<Mac.Mac | Signature.Signature | Digest.Digest>;
 
 const encoder = new TextEncoder();
 const tolerance = Duration.fromInputUnsafe('5 minutes');
-const keyed = (signed: string) => `${signed.replace(',', ',v1=00ff,v0=abcd,')},v1=abcd`;
+const crowdKeyed = (signed: string) => `${signed.replace(',', ',v1=00ff,v0=abcd,')},v1=abcd`;
+const invalidUtf8Json = Uint8Array.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d]);
 const standard = {
     scheme: Scheme.standard,
     secret: 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw',
@@ -40,16 +41,16 @@ const vectors = {
         at: 1_663_781_880,
         bytes: encoder.encode('[{"timestamp":"2022-09-21T13:37:51.658918-04:00","version":1,"type":"test","tailnet":"example.com","message":"This is a test event","data":null}]'),
         signed: 't=1663781880,v1=1d3b2cdcad5c8c64af84284e332b174a087ebf35d68a417c46371ec97574d3f5',
-        crowded: keyed,
+        crowded: crowdKeyed,
     },
-    stripe: { ...standard, scheme: Scheme.stripe, secret: 'whsec_stripeexamplesecret', at: 1_492_774_577, bytes: encoder.encode('{"id":"evt_1","object":"event"}'), signed: 't=1492774577,v1=3c9d0dd9cf25b86ddd4ce4a4d6adbf58ea11e924b829fd7d28481310f7411b9e', crowded: keyed },
+    stripe: { ...standard, scheme: Scheme.stripe, secret: 'whsec_stripeexamplesecret', at: 1_492_774_577, bytes: encoder.encode('{"id":"evt_1","object":"event"}'), signed: 't=1492774577,v1=3c9d0dd9cf25b86ddd4ce4a4d6adbf58ea11e924b829fd7d28481310f7411b9e', crowded: crowdKeyed },
 } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const made = (scheme: Scheme, ...secrets: Array.NonEmptyReadonlyArray<string>) => Webhook.make({ scheme, tolerance, payload: Schema.Json, secrets: Array.map(secrets, (secret) => Redacted.make(secret)) });
+const makeWebhook = (scheme: Scheme, ...secrets: Array.NonEmptyReadonlyArray<string>) => Webhook.make({ scheme, tolerance, payload: Schema.Json, secrets: Array.map(secrets, (secret) => Redacted.make(secret)) });
 const outcome = <A, R>(effect: Effect.Effect<A, Effect.Error<ReturnType<Webhook<typeof Schema.Json>['verify']>>, R>) => effect.pipe(Effect.unwrapReason('WebhookError'), Effect.match({ onSuccess: Function.constant('verified'), onFailure: ({ _tag }) => _tag }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Crypto, encoder, made, outcome, pair, standard, tolerance, vectors };
+export { type Crypto, encoder, invalidUtf8Json, makeWebhook, outcome, pair, standard, tolerance, vectors };

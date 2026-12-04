@@ -1,43 +1,29 @@
-import type { WebhookError } from '@rasm/webhooks/error';
 import { TailscaleEvent } from '@rasm/webhooks/tailscale';
-import { Config, Effect, type Layer, Record, type Redacted, Schema, String } from 'effect';
-import type { CryptoError, Digest, Mac, Signature } from 'effect/crypto';
-import type { EncodingError } from 'effect/encoding';
-import { HttpRouter, type HttpServerError } from 'effect/http';
-import type { PersistedQueue } from 'effect/persistence';
+import { Array, Config, Effect, Record, type Redacted, Schema, String } from 'effect';
+import { HttpRouter } from 'effect/http';
 
-// --- [TABLES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const tailscaleLog = TailscaleEvent.matchOrElse({ KeyExpiry: () => Effect.logWarning, Policy: () => Effect.logWarning }, () => Effect.logInfo);
+const logTailscale = Effect.fnUntraced(
+    function* (name: string, id: string, events: typeof TailscaleEvent.Batch.Type) {
+        const prefix = (field: string) => `${name}.${field}`;
+        const encoded = yield* Effect.orDie(Schema.encodeEffect(TailscaleEvent.Batch)(events));
+        yield* Effect.forEach(Array.zip(events, encoded), ([event, { data, ...fields }]) => Effect.annotateLogs(tailscaleLog(event)('Webhook event'), { 'webhook.sender': name, 'webhook.id': id, ...Record.mapKeys<string, unknown, string>({ ...fields, ...data }, prefix) }), { discard: true });
+    },
+    (effect, name) => Effect.withSpan(effect, `${name} delivery`),
+);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const senders = {
     tailscale: Effect.fnUntraced(function* (name: string, secret: Redacted.Redacted) {
         const webhook = yield* TailscaleEvent.webhook([secret]);
-        const logged = TailscaleEvent.matchOrElse({ KeyExpiry: () => Effect.logWarning, Policy: () => Effect.logWarning }, () => Effect.logInfo);
-        const record = Effect.fnUntraced(function* (id: string, occurred: Parameters<typeof logged>[0]) {
-            const { data, ...fields } = yield* Effect.orDie(Schema.encodeEffect(TailscaleEvent)(occurred));
-            const labels = Record.mapKeys<string, unknown, string>({ ...fields, ...data }, (field) => `${name}.${field}`);
-            yield* Effect.annotateLogs(logged(occurred)('Webhook event'), { 'webhook.sender': name, 'webhook.id': id, ...labels });
-        });
-        const accept = yield* webhook.queue({ name }, ({ id, event }) => Effect.forEach(event, (occurred) => record(id, occurred), { discard: true }).pipe(Effect.withSpan(`${name} delivery`)));
-        return HttpRouter.route('POST', `/${name}`, webhook.receive(accept));
+        const enqueue = yield* webhook.queue({ name }, ({ id, event }) => logTailscale(name, id, event));
+        return HttpRouter.route('POST', `/${name}`, webhook.receive(enqueue));
     }),
 } as const;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const routes: Layer.Layer<
-    never,
-    EncodingError.EncodingError | CryptoError.CryptoError | Config.ConfigError,
-    | HttpRouter.HttpRouter
-    | Digest.Digest
-    | Mac.Mac
-    | Signature.Signature
-    | PersistedQueue.PersistedQueueFactory
-    | HttpRouter.Request<'Error', Schema.SchemaError>
-    | HttpRouter.Request<'Error', WebhookError>
-    | HttpRouter.Request<'Error', CryptoError.CryptoError>
-    | HttpRouter.Request<'Error', HttpServerError.HttpServerError>
-    | HttpRouter.Request<'Error', PersistedQueue.PersistedQueueError>
-> = HttpRouter.addAll(Effect.forEach(Record.toEntries(senders), ([name, sender]) => Effect.flatMap(Config.Redacted(`${String.toUpperCase(name)}_WEBHOOK_SECRET`), (secret) => sender(name, secret))));
+const routes = HttpRouter.addAll(Effect.forEach(Record.toEntries(senders), ([name, sender]) => Effect.flatMap(Config.Redacted(`${String.toUpperCase(name)}_WEBHOOK_SECRET`), (secret) => sender(name, secret))));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
