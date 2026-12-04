@@ -3,7 +3,7 @@ import { ProductRegistry } from '@rasm/adobe-installation/registry.node';
 import { Report, Row } from '@rasm/agent-report';
 import type { Target } from '@rasm/application-tools/target';
 import { Completion } from '@rasm/extendscript/completion';
-import { ExtendScriptEnvelope, lower } from '@rasm/extendscript/lowering';
+import { ExtendScript } from '@rasm/extendscript/script';
 import { bundle } from '@rasm/extendscript/vite' with { type: 'macro' };
 import { AlertSuppression } from '@rasm/illustrator/scripting/alerts.es5';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
@@ -30,7 +30,7 @@ type Route = Data.TaggedEnum<{
     Unlinked: object;
     Uxp: { readonly parameter: string; readonly script: typeof DoScriptEnvelope };
     Acrobat: object;
-    Script: { readonly around: string };
+    Script: { readonly around: Option.Option<string> };
 }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -68,7 +68,7 @@ const scripts = Effect.fnUntraced(function* (links: { readonly peers: Effect.Eff
         const command = Option.flatMap(stated, ({ script }) => script);
         const parameters = Option.toArray(command).flatMap(({ parameters: held }) => held);
         const commands = Option.toArray(stated).flatMap(({ command: held }) => held.map(Struct.get('name')));
-        const around = Option.match(Record.get(EXTENDSCRIPT, row.product), { onNone: () => ExtendScriptEnvelope.around, onSome: (script) => script.around });
+        const around = Option.map(Record.get(EXTENDSCRIPT, row.product), Struct.get('around'));
         const scripted = Option.flatMap(stated, ({ suite }) => Option.as(command, Array.contains(suite.map(Struct.get('code')), AcrobatEnvelope.suite) ? Route.Acrobat() : Route.Script({ around })));
         const found = pipe(
             Option.match(uxp, {
@@ -92,11 +92,11 @@ const scripts = Effect.fnUntraced(function* (links: { readonly peers: Effect.Eff
             const { program, engine, offset } = Match.value(found).pipe(
                 Match.tag('Uxp', ({ script }) => ({ program: UxpPeer.Evaluate.wrapBody(code, false), engine: { targets: UxpManifest.engine }, offset: script.offset })),
                 Match.tag('Acrobat', () => ({ program: AcrobatEnvelope.program(UxpPeer.Evaluate.wrapBody(code, false)), engine: { targets: AcrobatEnvelope.engine }, offset: AcrobatEnvelope.offset })),
-                Match.tag('Script', ({ around }) => ({ program: ExtendScriptEnvelope.program(UxpPeer.Evaluate.wrapBody(code, false), around), engine: ExtendScriptEnvelope.engine, offset: ExtendScriptEnvelope.offset })),
+                Match.tag('Script', ({ around }) => ({ program: ExtendScript.program(UxpPeer.Evaluate.wrapBody(code, false), Option.getOrUndefined(around)), engine: undefined, offset: ExtendScript.offset })),
                 Match.orElse(() => ({ program: UxpPeer.Evaluate.wrapBody(code, true), engine: { targets: UxpManifest.engine }, offset: 0 })),
             );
             yield* declarations.check(row, program, bodyLine);
-            const { code: lowered, map, origin } = yield* Effect.mapError(lower(program, 'body.ts', engine), reline(bodyLine));
+            const { code: lowered, map, origin } = yield* Effect.mapError(ExtendScript.lower(program, 'body.ts', engine), reline(bodyLine));
             const label = UxpPeer.Evaluate.formatLabel(code);
             const execute = Effect.fnUntraced(function* (given: Record.ReadonlyRecord<string, Schema.Json>) {
                 const { reply, written, released } = yield* server.execute({ instance: live.instance, arguments: given });
@@ -115,7 +115,7 @@ const scripts = Effect.fnUntraced(function* (links: { readonly peers: Effect.Eff
                 Unlinked: () => new Report({ rows: [new Row({ head: [row.name, 'plugin'], value: 'unlinked', facts: ['script pending'] })] }).pipe(Report.text, Stream.succeed, returnEarly, Effect.andThen(awaited), Effect.raceFirst(exited), Effect.flatMap(evaluate)),
                 Uxp: ({ parameter, script }) => execute({ direct: script.wrap(lowered, HOST, label), [parameter]: { _tag: 'enumerator', name: script.language } }),
                 Acrobat: () => execute({ direct: AcrobatEnvelope.wrap(lowered, HOST, DIALOGS) }),
-                Script: () => execute({ direct: ExtendScriptEnvelope.wrap(lowered, HOST, SHIM, SHAM) }),
+                Script: () => execute({ direct: ExtendScript.wrap(lowered, HOST, SHIM, SHAM) }),
             });
             return yield* Effect.catchTag(
                 sent,

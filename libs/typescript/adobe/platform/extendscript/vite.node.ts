@@ -3,7 +3,7 @@ import { checks } from '@rasm/vite/checks';
 import { Array, Cause, Effect, Schema } from 'effect';
 import type { MacroContext } from 'unplugin-macros';
 import { build } from 'vite';
-import { ExtendScriptEnvelope, lower } from '#/lowering.node';
+import { ExtendScript } from '#/script.node';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ const bundle: (entry: string, name: string) => Promise<string> = function (this:
                         input: entry,
                         platform: 'neutral',
                         preserveEntrySignatures: 'exports-only',
-                        output: { format: 'iife', name, generatedCode: { symbols: false }, minify: false, plugins: { name: 'extendscript', renderChunk: (code, { fileName }) => Effect.runPromise(lower(code, fileName, ExtendScriptEnvelope.engine)) } },
+                        output: { format: 'iife', name, generatedCode: { symbols: false }, minify: false, plugins: { name: 'extendscript', renderChunk: (code, { fileName }) => Effect.runPromise(ExtendScript.lower(code, fileName)) } },
                     },
                 },
             }),

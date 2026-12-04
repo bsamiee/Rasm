@@ -6,7 +6,7 @@ import type { DebugProtocol } from '@vscode/debugprotocol';
 import { parse } from 'acorn-loose';
 import { base, simple } from 'acorn-walk';
 import { Array, Cause, Config, Context, Data, Deferred, Effect, Exit, FileSystem, Function, Layer, Logger, ManagedRuntime, Option, Order, Path, Predicate, Queue, Record, Ref, Result, Schema, Scope, Stream, Struct } from 'effect';
-import { ExtendScriptEnvelope, lower } from '#/lowering.node';
+import { ExtendScript } from '#/script.node';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -334,7 +334,7 @@ const handlers: Record.ReadonlyRecord<string, (args: unknown) => Effect.Effect<u
         const [{ protocol, state, scope, messages }, fs, path] = yield* Effect.all([Engine, FileSystem.FileSystem, Path.Path]);
         const { program, specifier, engine, stopOnEntry = false } = yield* Schema.decodeUnknownEffect(Arguments.launch)(args);
         const source = yield* fs.readFileString(program);
-        const { code, origin } = path.extname(program) === '.jsx' ? { code: source, origin: Option.some<number> } : yield* lower(source, program, ExtendScriptEnvelope.engine);
+        const { code, origin } = path.extname(program) === '.jsx' ? { code: source, origin: Option.some<number> } : yield* ExtendScript.lower(source, program);
         const pairs = Array.sort(
             Array.filterMap(Array.range(1, code.split('\n').length), (host) => Option.match(origin(host), { onNone: () => Result.failVoid, onSome: (line) => Result.succeed({ host, line }) })),
             Order.Struct({ line: Order.Number, host: Order.Number }),

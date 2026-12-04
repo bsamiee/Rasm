@@ -2,8 +2,8 @@ import { runInNewContext } from 'node:vm';
 import { layerDigest } from '@effect/platform-node/NodeCrypto';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { ExtendScriptEnvelope, lower } from '@rasm/extendscript/lowering';
 import { readOmv } from '@rasm/extendscript/node';
+import { ExtendScript } from '@rasm/extendscript/script';
 import { bundle } from '@rasm/extendscript/vite';
 import { parse } from 'acorn';
 import { Array, Cause, Effect, FileSystem, Formatter, Layer, Match, Option, Path, PlatformError, Predicate, Ref, Schema, Sink, Stream, Struct } from 'effect';
@@ -119,11 +119,11 @@ const readDefinition = Effect.fnUntraced(function* (name: string) {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(lower, () => {
+describe(ExtendScript.lower, () => {
     it.effect.each(MODERN)(
         'lowers $named to a script a strict ES3 parser reads',
         Effect.fnUntraced(function* ({ code }) {
-            const { code: lowered } = yield* lower(code, 'body.js', ExtendScriptEnvelope.engine);
+            const { code: lowered } = yield* ExtendScript.lower(code, 'body.js');
             yield* Effect.try({ try: () => parse(lowered, ES3), catch: (cause) => new Cause.UnknownError(cause, lowered) });
         }),
     );
@@ -135,7 +135,7 @@ describe(lower, () => {
     ])(
         'parenthesizes $named',
         Effect.fnUntraced(function* ({ code, grouped }) {
-            assert.strictEqual((yield* lower(code, 'body.js', ExtendScriptEnvelope.engine)).code, grouped);
+            assert.strictEqual((yield* ExtendScript.lower(code, 'body.js')).code, grouped);
         }),
     );
 
@@ -144,7 +144,7 @@ describe(lower, () => {
         { expression: Expression },
         Effect.fnUntraced(function* ({ expression }) {
             const source = `x = ${printed(expression)};`;
-            const { code } = yield* lower(source, 'body.js', ExtendScriptEnvelope.engine);
+            const { code } = yield* ExtendScript.lower(source, 'body.js');
             assert.deepStrictEqual(evaluated(code), evaluated(source));
         }),
     );
@@ -152,7 +152,7 @@ describe(lower, () => {
     it.effect(
         'maps a lowered line back to the TypeScript line it came from, and a line past the lowered code to none',
         Effect.fnUntraced(function* () {
-            const { code, origin } = yield* lower("const first: number = 1; const second = first + 1;\nthrow new Error('marked ' + second);", 'body.ts', ExtendScriptEnvelope.engine);
+            const { code, origin } = yield* ExtendScript.lower("const first: number = 1; const second = first + 1;\nthrow new Error('marked ' + second);", 'body.ts');
             const line = code.slice(0, code.indexOf('marked')).split('\n').length;
             assert.notStrictEqual(line, 2);
             assert.deepStrictEqual([origin(line), origin(code.split('\n').length + 1)], [Option.some(2), Option.none()]);
