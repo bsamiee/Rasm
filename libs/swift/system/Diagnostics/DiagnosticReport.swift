@@ -160,8 +160,12 @@ extension DiagnosticReport {
             case (let type?, _) where type == Self.analyticsReport:
                 let end = data.firstIndex(of: UInt8(ascii: "\n")) ?? data.endIndex
                 let body: Body
-                do { guard try Self.decoder.decode(Header.self, from: data[..<end]).bugType == "309" else { return nil } } catch { throw ProcessFailure(subject: "\(subject) header", error) }
-                do { body = try Self.decoder.decode(Body.self, from: data[end...].dropFirst()) } catch { throw ProcessFailure(subject: "\(subject) body", error) }
+                do {
+                    guard try Self.decoder.decode(Header.self, from: data[..<end]).bugType == "309" else { return nil }
+                    body = try Self.decoder.decode(Body.self, from: data[end...].dropFirst())
+                } catch {
+                    throw ProcessFailure(subject: subject, error)
+                }
                 guard (body.isSimulated ?? 0) == 0 else { return nil }
                 let images = body.usedImages ?? []
                 self.init(
@@ -281,8 +285,7 @@ extension DiagnosticReport {
         in directory: URL = directories[0],
         clock: some Clock<Duration> = ContinuousClock(),
     ) async throws(ProcessFailure) -> Self {
-        let subject = "Crash report of process \(process.pid)"
-        return try await Task.withTimeout(limit, expired: ProcessFailure(subject: subject, reason: .timedOut(limit)), clock: clock) { () async throws(ProcessFailure) in
+        try await Task.withTimeout(limit, expired: ProcessFailure(subject: process.rawValue, reason: .timedOut(limit)), clock: clock) { () async throws(ProcessFailure) in
             var ended: ProcessFailure?
             for await found in written(since: launch, in: directory) {
                 switch found {
@@ -291,7 +294,7 @@ extension DiagnosticReport {
                     case .failure(let failure): ended = failure
                 }
             }
-            throw (Task.isCancelled ? nil : ended) ?? ProcessFailure(subject: subject, reason: .cancelled)
+            throw (Task.isCancelled ? nil : ended) ?? ProcessFailure(subject: process.rawValue, reason: .cancelled)
         }
     }
 

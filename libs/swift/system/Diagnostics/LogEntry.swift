@@ -26,17 +26,17 @@ package struct LogEntry: Encodable, Sendable {
         private static let levels: [OSLogEntryLog.Level: Self] = Dictionary(uniqueKeysWithValues: allCases.map { level in (level.codes.level, level) })
         private static let messageTypes: [String: Self] = Dictionary(uniqueKeysWithValues: allCases.map { level in (level.codes.messageType, level) })
 
-        init?(_ level: OSLogEntryLog.Level) {
+        fileprivate init?(_ level: OSLogEntryLog.Level) {
             guard let known = Self.levels[level] else { return nil }
             self = known
         }
 
-        init?(messageType: String) {
+        fileprivate init?(messageType: String) {
             guard let known = Self.messageTypes[messageType] else { return nil }
             self = known
         }
 
-        var codes: (level: OSLogEntryLog.Level, logType: OSLogType, messageType: String, streamed: String) {
+        fileprivate var codes: (level: OSLogEntryLog.Level, logType: OSLogType, messageType: String, streamed: String) {
             switch self {
                 case .debug: (.debug, .debug, "Debug", "debug")
                 case .info: (.info, .info, "Info", "info")
@@ -58,7 +58,7 @@ package struct LogEntry: Encodable, Sendable {
 }
 
 extension LogEntry {
-    init(_ entry: OSLogEntryLog) {
+    private init(_ entry: OSLogEntryLog) {
         self.init(
             date: entry.date,
             level: Level(entry.level),
@@ -104,30 +104,26 @@ extension LogEntry: Decodable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LogEntry.Source {
-    var subject: String {
+    fileprivate var subject: String {
         switch self {
             case .process(let instance): instance.rawValue
             case .executable(let url): url.path(percentEncoded: false)
         }
     }
 
-    private var image: FilePath? {
-        get throws(ProcessFailure) {
-            do throws(Errno) {
-                return switch self {
-                    case .process(let instance): try instance.executable()
-                    case .executable(let url): try url.ifPresent { () throws(Errno) -> FilePath in try FilePath(url.canonical().path(percentEncoded: false)) }
-                }
-            } catch where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) {
-                return nil
-            } catch {
-                throw ProcessFailure(subject: subject, reason: .system(error))
-            }
-        }
-    }
-
     fileprivate func predicate(levels: [LogEntry.Level]?, containing text: String?) throws(ProcessFailure) -> NSPredicate {
-        let image: FilePath? = try image
+        let image: FilePath?
+        do throws(Errno) {
+            image =
+                switch self {
+                    case .process(let instance): try instance.executable()
+                    case .executable(let url): try FilePath(url.canonical().path(percentEncoded: false))
+                }
+        } catch  where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) {
+            image = nil
+        } catch {
+            throw ProcessFailure(subject: subject, reason: .system(error))
+        }
         let own: NSPredicate =
             switch self {
                 case .process(let instance): NSPredicate(format: "%K == %d", #keyPath(OSLogEntryLog.processIdentifier), instance.pid)

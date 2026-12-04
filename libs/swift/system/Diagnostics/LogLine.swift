@@ -57,20 +57,19 @@ extension LogLine {
                     let descriptor = try file.ifPresent({ try FileDescriptor.open(FilePath(file.path(percentEncoded: false)), .readOnly, options: .closeOnExec) })
                 else { continue }
                 let handle = FileHandle(fileDescriptor: descriptor.rawValue, closeOnDealloc: true)
-                let stat = try FileDescriptor(rawValue: handle.fileDescriptor).stat()
-                var (end, carried, kept, older) = (stat.size, [UInt8](), 0, false)
+                let stat = try descriptor.stat()
+                var (end, carried, kept, older) = (stat.size, Data(), 0, false)
                 while end > 0, kept < limit, !older {
                     let start = max(end - Int64(stat.preferredIOBlockSize), 0)
-                    let read = try unsafe [UInt8](unsafeUninitializedCapacity: Int(end - start)) { buffer, count in
-                        count = try unsafe FileDescriptor(rawValue: handle.fileDescriptor).read(fromAbsoluteOffset: start, into: UnsafeMutableRawBufferPointer(buffer))
-                    }
-                    let pieces = (read + carried).split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
-                    let lines = pieces.dropFirst(start > 0 ? 1 : 0).reversed().filter { (piece: ArraySlice<UInt8>) -> Bool in !piece.isEmpty }
-                        .map { (piece: ArraySlice<UInt8>) -> Self in Self(file: file, bytes: piece) }
+                    try handle.seek(toOffset: UInt64(start))
+                    let read: Data = try handle.read(upToCount: Int(end - start)) ?? Data()
+                    let pieces: [Data] = (read + carried).split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
+                    let lines = pieces.dropFirst(start > 0 ? 1 : 0).reversed().filter { (piece: Data) -> Bool in !piece.isEmpty }
+                        .map { (piece: Data) -> Self in Self(file: file, bytes: piece) }
                         .map { (line: Self) -> (line: Self, at: Date) in (line, line.timestamp ?? modified) }
                     let current = lines.prefix { line in line.at >= floor }
                     let found = current.filter { line in matching(line.line) }.prefix(limit - kept)
-                    (end, carried, kept, older) = (start, start > 0 ? Array(pieces[0]) : [], kept + found.count, current.count < lines.count)
+                    (end, carried, kept, older) = (start, start > 0 ? pieces[0] : Data(), kept + found.count, current.count < lines.count)
                     ranked += found
                 }
             } catch {
@@ -137,7 +136,7 @@ extension LogLine {
         return batches
     }
 
-    static func follow(_ file: URL, through handle: FileHandle, from offset: Int64) -> some AsyncSequence<(lines: [Self], failures: [FileFailure]), Never> {
+    private static func follow(_ file: URL, through handle: FileHandle, from offset: Int64) -> some AsyncSequence<(lines: [Self], failures: [FileFailure]), Never> {
         let events: AsyncPrefixWhileSequence<AsyncStream<DispatchSource.FileSystemEvent?>> = FileEvent.events(of: handle, eventMask: [.write, .extend, .rename, .delete]).prefix {
             (event: DispatchSource.FileSystemEvent?) -> Bool in event?.contains(.delete) != true
         }
@@ -154,15 +153,9 @@ extension LogLine {
                     }
                     let stat = try descriptor.stat()
                     let start = held.offset <= stat.size ? held.offset : 0
-                    let fresh: [UInt8] =
-                        if stat.size > start {
-                            try unsafe [UInt8](unsafeUninitializedCapacity: Int(stat.size - start)) { buffer, read in
-                                read = try unsafe descriptor.read(fromAbsoluteOffset: start, into: UnsafeMutableRawBufferPointer(buffer))
-                            }
-                        } else {
-                            []
-                        }
-                    let whole = fresh[..<(fresh.lastIndex(of: UInt8(ascii: "\n")).map { end in end + 1 } ?? 0)]
+                    try handle.seek(toOffset: UInt64(start))
+                    let fresh: Data = try handle.readToEnd() ?? Data()
+                    let whole = fresh[..<(fresh.lastIndex(of: UInt8(ascii: "\n")).map { end in end + 1 } ?? fresh.startIndex)]
                     let current = held.file
                     (held.offset, held.lines, held.failures) = (start + Int64(whole.count), whole.split(separator: UInt8(ascii: "\n")).map { line in Self(file: current, bytes: line) }, [])
                 } catch {
