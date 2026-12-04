@@ -133,7 +133,7 @@ body {
     text-align: center;
     cursor: pointer;
     counter-set: beyond var(--beyond);
-    background: var(--card-fill);
+    background: color-mix(in oklab, var(--card-fill) 45%, transparent);
     border: 1px solid var(--card-edge);
     border-radius: 16px;
     corner-shape: squircle;

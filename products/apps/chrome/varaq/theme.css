@@ -62,15 +62,15 @@
 
     /* --- [MATERIAL] */
 
-    --dark: if(media(prefers-color-scheme: dark): 1; else: 0);
-    --fill: calc(0.29 - 0.14 * var(--dark));
     --ink: light-dark(oklch(22.7% 0.0133 285deg), oklch(97.8% 0.0083 107deg));
-    --line: light-dark(oklch(0% 0 0deg / 0.13), oklch(100% 0 0deg / 0.17));
-    --lift: light-dark(oklch(100% 0 0deg / 0.6), oklch(100% 0 0deg / 0.12));
-    --shadow: oklch(0% 0 0deg / 0.17);
+    --line: light-dark(oklch(0% 0 0deg / 0.13), oklch(100% 0 0deg / 0.13));
+    --lift: light-dark(oklch(100% 0 0deg / 0.6), oklch(100% 0 0deg / 0.3));
+    --glow: oklch(100% 0 0deg / 0.05);
+    --sheen: oklch(100% 0 0deg / 0.07);
+    --shadow: light-dark(oklch(0% 0 0deg / 0.17), oklch(0% 0 0deg / 0.35));
     --halo: 0 0 2px light-dark(oklch(100% 0 0deg / 0.45), oklch(0% 0 0deg / 0.4)), 0 0 10px light-dark(oklch(100% 0 0deg / 0.55), oklch(0% 0 0deg / 0.55));
-    --material: linear-gradient(in oklab, light-dark(oklch(from var(--seed) 97% 0.02 h / var(--fill)), oklch(from var(--seed) 15% 0.04 h / var(--fill))), light-dark(oklch(from var(--seed) 89% 0.075 h / var(--fill)), oklch(from var(--seed) 30% 0.105 calc(h + 7.6) / var(--fill))));
-    --backdrop: blur(30px) saturate(calc(1.7 + 0.8 * var(--dark))) brightness(calc(1.12 - 0.29 * var(--dark))) contrast(calc(0.75 - 0.15 * var(--dark)));
+    --material: linear-gradient(in oklab, var(--sheen), transparent 46%), linear-gradient(in oklab, light-dark(oklch(from var(--seed) 97% 0.02 h / 0.56), oklch(from var(--seed) 34% 0.045 h / 0.42)), light-dark(oklch(from var(--seed) 92% 0.04 h / 0.64), oklch(from var(--seed) 29% 0.045 h / 0.5)));
+    --backdrop: blur(8px) saturate(1.8);
     --base: transparent;
 
     /* --- [MOTION] */
@@ -80,8 +80,6 @@
     color-scheme: light dark;
 
     &[data-incognito] {
-        --dark: 1;
-
         color-scheme: dark;
     }
 
