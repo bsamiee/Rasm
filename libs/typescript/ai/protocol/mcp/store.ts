@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { Catalog } from '@rasm/database/catalog';
 import { Column } from '@rasm/database/column';
+import type { Engine } from '@rasm/database/engine';
 import { sqliteNodeEngine } from '@rasm/database/sqlite-node';
 import { Table } from '@rasm/database/table';
 import { Array, Context, Effect, Layer, Option, Record, Redacted, Ref, Schema, Stream, Struct, TxRef, TxSubscriptionRef } from 'effect';
@@ -33,21 +34,20 @@ class HandleStore {
     static readonly Record = HandleRecord;
     static readonly open = Effect.fnUntraced(function* ({ scheme, folder }: { readonly scheme: string; readonly folder: string | undefined }) {
         const context = yield* Catalog.layer(catalog, sqliteNodeEngine({ filename: folder === undefined ? ':memory:' : join(folder, 'handles.sqlite') })).pipe(Layer.build);
-        const [servers, entries] = yield* Effect.provideContext(Effect.all([Table.select(tables.servers, { scheme: [scheme] }), Table.select(tables.handles, {})]), context);
-        const server = Array.head(servers);
+        const [server, entries] = yield* Effect.provideContext(Effect.all([Table.get(tables.servers, { scheme }), Table.select(tables.handles)]), context);
         const secret = yield* Option.match(server, { onNone: () => Jwk.generateSecret('dir'), onSome: (row) => Effect.succeed(Redacted.make(row.secret)) });
         const sequence = Option.match(server, { onNone: () => 0, onSome: Struct.get('sequence') });
         yield* Effect.provideContext(Table.upsert(tables.servers, [{ scheme, sequence, secret: Redacted.value(secret) }]), context);
         return new HandleStore(context, scheme, secret, sequence, entries);
     });
 
-    readonly #context: Context.Context<SqlClient.SqlClient>;
+    readonly #context: Context.Context<Engine | SqlClient.SqlClient>;
     readonly #scheme: string;
     readonly secret: Redacted.Redacted<Jwk.SecretJwk>;
     readonly sequence: number;
     readonly entries: readonly (typeof tables.handles.schema.Type)[];
 
-    private constructor(context: Context.Context<SqlClient.SqlClient>, scheme: string, secret: Redacted.Redacted<Jwk.SecretJwk>, sequence: number, entries: readonly (typeof tables.handles.schema.Type)[]) {
+    private constructor(context: Context.Context<Engine | SqlClient.SqlClient>, scheme: string, secret: Redacted.Redacted<Jwk.SecretJwk>, sequence: number, entries: readonly (typeof tables.handles.schema.Type)[]) {
         this.#context = context;
         this.#scheme = scheme;
         this.secret = secret;

@@ -410,13 +410,9 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
         }
     >('@rasm/macos-automation/interface/map/Store');
     static readonly read = Effect.fn('InterfaceMap.read')(function* (bundle: string, language: string) {
-        const where = { bundle: [bundle], language: [language] } as const;
-        const [held, entries] = yield* Effect.annotateLogs(Effect.all([Table.select(applications, where), Table.select(containers, where)]), { bundle, language });
+        const [held, entries] = yield* Effect.annotateLogs(Effect.all([Table.get(applications, { bundle, language }), Table.select(containers, { bundle: [bundle], language: [language] })]), { bundle, language });
         return new InterfaceMap({
-            application: Array.head(held).pipe(
-                Option.map(Struct.get('body')),
-                Option.getOrElse(() => InterfaceMap.empty.application),
-            ),
+            application: Option.match(held, { onNone: () => InterfaceMap.empty.application, onSome: Struct.get('body') }),
             containers: Record.fromIterableWith(entries, ({ locator, body }) => [locator, body]),
         });
     });

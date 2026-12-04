@@ -3,8 +3,8 @@ import { Catalog } from '@rasm/database/catalog';
 import { Column } from '@rasm/database/column';
 import { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/table';
-import { Array, BigDecimal, DateTime, Effect, Exit, Option, Order, Schema, Struct } from 'effect';
-import { SqlClient } from 'effect/sql';
+import { Array, BigDecimal, DateTime, Effect, Exit, Option, Order, Schema, Stream, Struct } from 'effect';
+import { SqlClient, SqlResolver } from 'effect/sql';
 import { declared, pending, sampled, type Store, stored } from '#/reconciling';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -47,6 +47,7 @@ const values = Table.make('values', {
 const Written = values.schema.pipe(Schema.Array, Schema.fromJsonString);
 const Generated = Schema.NonEmptyArray(Schema.Struct(Struct.omit(values.schema.fields, ['id']))).check(Schema.isMaxLength(ids.length));
 const events = Table.make('events', { id: Schema.String, tenant: Schema.Int, at: Schema.DateTimeUtcFromString, kind: Schema.Literals(['view', 'buy']), note: Schema.NullOr(Schema.String) }, { indexes: [{ columns: ['tenant', 'at'] }] });
+const pairs = Table.make('pairs', { parentId: Schema.String, childId: Schema.String, label: Schema.String }, { key: ['parentId', 'childId'] });
 const accounts = Table.make(
     'accounts',
     { id: Column.Uuid, email: Schema.String.check(Schema.isAscii()), deletedAt: Schema.NullOr(Schema.DateTimeUtcFromString), profile: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })), plan: Schema.String, active: Schema.BooleanFromBit },
@@ -247,6 +248,84 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
                     newest: named(Table.select(events, { tenant: [0, 1, 2] }, { order: [{ descending: 'at' }], limit: newest, per: 'tenant' })),
                 }),
                 { listed: ['a', 'b', 'c', 'f'], excluded: ['d', 'e', 'f'], absent: ['a', 'b'], present: ['e'], either: ['d', 'e'], descending: ['c', 'b', 'a'], newest: ['c', 'b', 'e', 'd', 'f'] },
+            );
+        }),
+    );
+    it.effect(
+        'gets, updates, counts, checks existence, filters ranges, paginates with offset, and streams rows',
+        Effect.fnUntraced(function* () {
+            const batch = Array.make(event('a', 0, 1), event('b', 0, 2), event('c', 1, 3), event('d', 1, 4), event('e', 2, 5));
+            yield* Catalog.reconcile(declared([events]));
+            yield* Table.insert(events, batch);
+            const updated = yield* Table.update(events, { tenant: [1] }, { kind: 'buy', note: 'promoted' });
+            const emptyPatch = yield* Effect.flip(Table.update(events, { id: ['a'] }, {}));
+            const emptyRange = yield* Effect.flip(Table.select(events, { at: {} }));
+            assert.deepStrictEqual(
+                {
+                    found: yield* Table.get(events, { id: 'c' }),
+                    missing: yield* Table.get(events, { id: 'missing' }),
+                    updated: Array.sortWith(updated, Struct.get('id'), Order.String).map(Struct.pick(['id', 'kind', 'note'])),
+                    emptyPatch: emptyPatch._tag,
+                    emptyRange: emptyRange._tag,
+                    total: yield* Table.count(events),
+                    bought: yield* Table.count(events, { kind: ['buy'] }),
+                    exists: yield* Table.exists(events, { note: ['promoted'] }),
+                    absent: yield* Table.exists(events, { id: ['missing'] }),
+                    gt: yield* named(Table.select(events, { at: { gt: DateTime.add(epoch, { seconds: 3 }) } }, { order: ['id'] })),
+                    between: yield* named(Table.select(events, { at: { between: [DateTime.add(epoch, { seconds: 2 }), DateTime.add(epoch, { seconds: 4 })] } }, { order: ['id'] })),
+                    bounded: yield* named(Table.select(events, { tenant: { gte: 1, lt: 2 } }, { order: ['id'] })),
+                    paged: yield* named(Table.select(events, {}, { order: ['id'], limit: 2, offset: 1 })),
+                    skipped: yield* named(Table.select(events, {}, { order: ['id'], offset: 3 })),
+                    streamed: (yield* Stream.runCollect(Table.stream(events, {}, { order: ['id'], limit: 3 }))).map(Struct.get('id')),
+                },
+                {
+                    found: Option.some({ ...batch[2], kind: 'buy', note: 'promoted' }),
+                    missing: Option.none(),
+                    updated: [
+                        { id: 'c', kind: 'buy', note: 'promoted' },
+                        { id: 'd', kind: 'buy', note: 'promoted' },
+                    ],
+                    emptyPatch: 'SchemaError',
+                    emptyRange: 'SchemaError',
+                    total: 5,
+                    bought: 2,
+                    exists: true,
+                    absent: false,
+                    gt: ['d', 'e'],
+                    between: ['b', 'c', 'd'],
+                    bounded: ['c', 'd'],
+                    paged: ['b', 'c'],
+                    skipped: ['d', 'e'],
+                    streamed: ['a', 'b', 'c'],
+                },
+            );
+        }),
+    );
+    it.effect(
+        'batches concurrent single and composite camelCase key lookups through Table.resolver and fails missing keys with NoSuchElementError',
+        Effect.fnUntraced(function* () {
+            const batch = Array.make(event('a', 0, 1), event('b', 1, 2));
+            const composite = Array.make({ parentId: 'p1', childId: 'c1', label: 'one' }, { parentId: 'p1', childId: 'c2', label: 'distractor' }, { parentId: 'p2', childId: 'c2', label: 'two' });
+            yield* Catalog.reconcile(declared([events, pairs]));
+            yield* Table.insert(events, batch);
+            yield* Table.insert(pairs, composite);
+            const resolver = Table.resolver(events);
+            const pairResolver = Table.resolver(pairs);
+            const [first, second, missing, pairDirect, pairOne, pairTwo, pairMissing] = yield* Effect.all(
+                [
+                    SqlResolver.request({ id: 'a' }, resolver),
+                    SqlResolver.request({ id: 'b' }, resolver),
+                    Effect.flip(SqlResolver.request({ id: 'missing' }, resolver)),
+                    Table.get(pairs, { parentId: 'p1', childId: 'c1' }),
+                    SqlResolver.request({ parentId: 'p1', childId: 'c1' }, pairResolver),
+                    SqlResolver.request({ parentId: 'p2', childId: 'c2' }, pairResolver),
+                    Effect.flip(SqlResolver.request({ parentId: 'p2', childId: 'c1' }, pairResolver)),
+                ],
+                { concurrency: 'unbounded' },
+            );
+            assert.deepStrictEqual(
+                { first, second, missing: missing._tag, pairDirect, pairOne, pairTwo, pairMissing: pairMissing._tag },
+                { first: batch[0], second: batch[1], missing: 'NoSuchElementError', pairDirect: Option.some(composite[0]), pairOne: composite[0], pairTwo: composite[2], pairMissing: 'NoSuchElementError' },
             );
         }),
     );
