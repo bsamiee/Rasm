@@ -46,7 +46,7 @@ browser.action.onClicked.addListener(({ id: tabId = browser.tabs.TAB_ID_NONE, ur
         const web = Option.filter(Option.fromNullishOr(URL.parse(link)), ({ protocol }) => protocol === 'http:' || protocol === 'https:');
         const offered = Option.as(web, { share: { url: link, label: browser.i18n.getMessage('share'), glyph: GLYPHS[os] ?? shareElsewhere } });
         return yield* Effect.tryPromise({
-            try: () => browser.scripting.executeScript({ target: { tabId }, func: toast, args: [{ text: browser.i18n.getMessage('copied'), lang: browser.i18n.getUILanguage(), dir: browser.i18n.getMessage('@@bidi_dir'), zoom: factor, ...Option.getOrUndefined(offered) }], injectImmediately: true }),
+            try: () => browser.scripting.executeScript({ target: { tabId }, func: toast, args: [{ text: browser.i18n.getMessage('copied'), zoom: factor, ...Option.getOrUndefined(offered) }], injectImmediately: true }),
             catch: (cause) => CopyError.make({ reason: 'unconfirmed', tabId, cause }),
         }).pipe(Effect.filterOrFail(confirmed, (injected) => CopyError.make({ reason: 'unconfirmed', tabId, cause: injected })));
     }).pipe(Effect.tapError(Effect.logWarning), Effect.catch(marked), Effect.ignore({ log: 'Warn' }), Effect.runFork);

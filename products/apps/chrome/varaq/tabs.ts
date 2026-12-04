@@ -4,7 +4,7 @@ import { Array, Clock, Effect, Order, Record } from 'effect';
 
 const current = Effect.map(
     Effect.promise(() => browser.tabs.query({ active: true, lastFocusedWindow: true, windowType: 'normal' })),
-    Array.head,
+    ([tab]) => tab,
 );
 
 const Tabs = {
@@ -12,7 +12,7 @@ const Tabs = {
     visit: Effect.gen(function* () {
         const visited = yield* current;
         const now = yield* Clock.currentTimeMillis;
-        yield* Effect.promise(() => browser.storage.session.set(Record.fromIterableWith(Array.fromOption(visited), ({ id }) => [`${id}`, now])));
+        yield* Effect.promise(() => browser.storage.session.set(Record.fromIterableWith(Array.fromNullishOr(visited), ({ id }) => [`${id}`, now])));
     }),
     recent: (host: number) =>
         Effect.map(

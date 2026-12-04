@@ -1,4 +1,5 @@
 import { Overlay } from '@rasm/web-overlay';
+import type { Data } from 'effect';
 import type { Message } from '#/message';
 import stylesheet from '#/overlay.css?inline';
 
@@ -10,7 +11,7 @@ const TAG = 'varaq-switcher';
 
 const mount = (key: string, closing: AbortController) => {
     const loaded = Promise.withResolvers<void>();
-    const panel = Overlay.open({ tag: TAG, surface: 'div', mode: 'closed', css: stylesheet, lang: browser.i18n.getUILanguage(), dir: browser.i18n.getMessage('@@bidi_dir') });
+    const panel = Overlay.open({ tag: TAG, surface: 'div', mode: 'closed', css: stylesheet });
     const frame = Object.assign(document.createElement('iframe'), {
         src: Object.assign(new URL(browser.runtime.getURL('switcher/switcher.html')), { hash: key }).href,
         title: browser.i18n.getMessage('switcher'),
@@ -26,16 +27,15 @@ const mount = (key: string, closing: AbortController) => {
         observer.disconnect();
         loaded.resolve();
         if (frame.isConnected) {
-            (document.hidden ? Overlay.remove : Overlay.close)(TAG);
+            panel.hidePopover();
         }
     });
     panel.inert = true;
-    panel.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
     panel.replaceChildren(frame);
     [document, document.documentElement, panel].forEach((parent) => observer.observe(parent, { childList: true }));
     return {
         loaded: loaded.promise,
-        show: ({ zoom, seed, count }: typeof Message.cases.Show.Type): void => {
+        show: ({ zoom, seed, count }: Data.TaggedEnum.Value<Message, 'Show'>): void => {
             Overlay.zoom(TAG, zoom);
             panel.style.setProperty('--seed', seed);
             panel.style.setProperty('--count', `${count}`);
@@ -53,13 +53,16 @@ const open = (key: string, held: boolean): Promise<void> | undefined => {
     }
     const closing = new AbortController();
     const panel = globalThis.top === globalThis.self ? mount(key, closing) : undefined;
-    const released = ({ altKey, ctrlKey, metaKey }: KeyboardEvent): void => {
-        if (!(altKey || ctrlKey || metaKey)) {
+    const released = (event: KeyboardEvent): void => {
+        if (event.key === 'Alt') {
+            event.preventDefault();
+        }
+        if (!(event.altKey || event.ctrlKey || event.metaKey)) {
             removeEventListener('keyup', released, true);
-            browser.runtime.sendMessage({ _tag: 'Released', key } satisfies typeof Message.Type).catch(reportError);
+            browser.runtime.sendMessage<Message>({ _tag: 'Released', key }).catch(reportError);
         }
     };
-    const received = (message: typeof Message.Type, _sender: chrome.runtime.MessageSender, respond: (focused: boolean) => void): void => {
+    const received = (message: Message, _sender: chrome.runtime.MessageSender, respond: (focused: boolean) => void): void => {
         if (message._tag === 'Close' && message.key === key) {
             closing.abort();
         }

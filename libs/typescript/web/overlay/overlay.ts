@@ -3,19 +3,11 @@ import reset from '#/overlay.css?inline';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Tag = `${string}-${string}`;
-interface Placement<K extends keyof HTMLElementTagNameMap> {
-    readonly tag: Tag;
-    readonly surface: K;
-    readonly mode: ShadowRootMode;
-    readonly css: string;
-    readonly lang: string;
-    readonly dir: string;
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const removed = (host: HTMLElement, surface: HTMLElement) => (): Promise<void> | undefined => {
-    const exiting = surface.getAnimations().flatMap(({ playState, finished }) => (playState === 'finished' ? [] : [finished]));
+    const exiting = document.hidden ? [] : surface.getAnimations().flatMap(({ playState, finished }) => (playState === 'finished' ? [] : [finished]));
     if (exiting.length === 0 && !surface.matches(':popover-open')) {
         host.remove();
     }
@@ -38,7 +30,7 @@ const returning =
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Overlay = {
-    open: <K extends keyof HTMLElementTagNameMap>({ tag, surface, mode, css, lang, dir }: Placement<K>): HTMLElementTagNameMap[K] => {
+    open: <K extends keyof HTMLElementTagNameMap>({ tag, surface, mode, css }: { readonly tag: Tag; readonly surface: K; readonly mode: ShadowRootMode; readonly css: string }): HTMLElementTagNameMap[K] => {
         const host = document.querySelector<HTMLElement>(tag) ?? document.createElement(tag);
         const root = browser.dom.openOrClosedShadowRoot(host) ?? host.attachShadow({ mode });
         const element = root.querySelector(surface) ?? document.createElement(surface);
@@ -54,8 +46,8 @@ const Overlay = {
         });
         Object.assign(element, {
             popover: 'manual',
-            lang,
-            dir,
+            lang: browser.i18n.getUILanguage(),
+            dir: browser.i18n.getMessage('@@bidi_dir'),
             ontoggle: removed(host, element),
             onkeydown: ({ key }) => {
                 if (key === 'Escape') {
@@ -63,6 +55,7 @@ const Overlay = {
                 }
             },
         } satisfies Partial<HTMLElement>);
+        element.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
         if (!element.isConnected) {
             root.append(element);
             document.documentElement.append(host);
@@ -74,15 +67,6 @@ const Overlay = {
         }
         element.togglePopover(true);
         return element;
-    },
-    surface: (tag: Tag): HTMLElement | undefined => {
-        const host = document.querySelector<HTMLElement>(tag);
-        return (host && browser.dom.openOrClosedShadowRoot(host))?.querySelector<HTMLElement>('[popover]') ?? undefined;
-    },
-    close: (tag: Tag): void => Overlay.surface(tag)?.hidePopover(),
-    remove: (tag: Tag): void => {
-        Overlay.close(tag);
-        document.querySelector(tag)?.remove();
     },
     zoom: (tag: Tag, zoom: number): void => document.querySelector<HTMLElement>(tag)?.style.setProperty('--page-zoom', `${zoom}`, 'important'),
 };

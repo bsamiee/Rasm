@@ -1,17 +1,16 @@
-import { Schema } from 'effect';
+import type { Data } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = Schema.TaggedUnion({
-    Released: { key: Schema.String },
-    Ready: { key: Schema.String },
-    Opened: { key: Schema.String, host: Schema.Int, by: Schema.Int, held: Schema.Boolean },
-    Step: { by: Schema.Int },
-    Show: { key: Schema.String, zoom: Schema.Finite, seed: Schema.String, count: Schema.Int },
-    Thumbnails: { key: Schema.String, images: Schema.ReadonlyMap(Schema.String, Schema.instanceOf(Blob)) },
-    Close: { key: Schema.String },
-});
+type Message = Data.TaggedEnum<{
+    Released: { readonly key: string };
+    Opened: { readonly key: string; readonly host: number; readonly by: number; readonly held: boolean };
+    Thumbnails: { readonly images: ReadonlyMap<string, Blob> };
+    Step: { readonly by: number };
+    Show: { readonly key: string; readonly zoom: number; readonly seed: string; readonly count: number };
+    Close: { readonly key: string };
+}>;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Message };
+export type { Message };

@@ -10,10 +10,11 @@ Varaq's shortcuts open one panel over the page holding the keyboard:
 - `chrome://extensions/shortcuts` refuses Tab as a typed key, and a cleared `Option+Tab` returns once Varaq is removed and added again
 - First presses select the previous tab, each further press the next one in recent order, and letting go of the modifier switches
 - Backward presses step the other way, starting at the oldest tab
-- Taps too short to draw the panel switch to the previous tab
+- Taps released before the panel draws switch to the previous tab
+- Taps released before Chrome runs Varaq's script in the page leave the panel open, and Enter, a click, or a further held press switches
 - Toolbar button presses open the panel pinned, with nothing held
 - First keys or pointer moves without a modifier pin an open panel
-- Windows and Linux keep a held shortcut's release from extensions in Chrome 158, so Enter or a click switches there
+- Held releases on Windows are known from Chromium's source alone
 
 Presses switch at once and draw no panel where no page can follow a held key:
 - Keyboard focus rests in the address bar, developer tools, or other browser interface

@@ -1,31 +1,32 @@
-import { Deferred, Effect, Predicate, Queue, Schema } from 'effect';
+import { Cause, type Data, Effect, Predicate, Queue } from 'effect';
 import { Colors } from '#/colors';
 import { localize } from '#/locale';
-import { Message } from '#/message';
+import type { Message } from '#/message';
 import { Tabs } from '#/tabs';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Act = Effect.Effect<unknown, Cause.Done<chrome.tabs.Tab | undefined>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const KEY = location.hash.slice(1);
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Keyboard = Schema.declare((value): value is { readonly getLayoutMap: () => Promise<ReadonlyMap<string, string>> } => Predicate.hasProperty(value, 'getLayoutMap') && Predicate.isFunction(value.getLayoutMap));
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const opened = Deferred.makeUnsafe<typeof Message.cases.Opened.Type>();
-const released = Deferred.makeUnsafe<void>();
-const chosen = Deferred.makeUnsafe<chrome.tabs.Tab | undefined>();
-const acts = Effect.runSync(Queue.unbounded<(shown: ReturnType<typeof strip>) => Effect.Effect<unknown, Schema.SchemaError>>());
+const acts = Effect.runSync(Queue.unbounded<Act>());
+const tabOf = new Map<Element, chrome.tabs.Tab>();
+const { cards, rest, query, caption, template } = Effect.runSync(
+    Effect.all({
+        cards: Effect.fromNullishOr(document.querySelector<HTMLElement>('#cards')),
+        rest: Effect.fromNullishOr(document.querySelector<Element>('#rest')),
+        query: Effect.fromNullishOr(document.querySelector('input')),
+        caption: Effect.fromNullishOr(document.querySelector<Element>('#caption')),
+        template: Effect.fromNullishOr(document.querySelector('template')),
+    }),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [OUTCOME]
-
-const choose = (tab?: chrome.tabs.Tab): void => {
-    Deferred.doneUnsafe(chosen, Effect.succeed(tab));
-};
 
 // --- [CARDS]
 
@@ -41,239 +42,226 @@ const write = (root: ParentNode, written: Readonly<Record<string, object>>): voi
     });
 };
 
+const draw = (images: ReadonlyMap<string, Blob>): void =>
+    tabOf.forEach(({ url = '' }, card) => {
+        const image = images.get(url);
+        write(card, image === undefined ? {} : { '.shot': { src: URL.createObjectURL(image) } });
+    });
+
 // --- [STRIP]
 
-const views = Effect.all({
-    cards: Effect.fromNullishOr(document.querySelector<HTMLElement>('#cards')),
-    rest: Effect.fromNullishOr(document.querySelector<Element>('#rest')),
-    query: Effect.fromNullishOr(document.querySelector('input')),
-    caption: Effect.fromNullishOr(document.querySelector<Element>('#caption')),
-    template: Effect.fromNullishOr(document.querySelector('template')),
+const tab = (card = query.ariaActiveDescendantElement): chrome.tabs.Tab | undefined => (card === null ? undefined : tabOf.get(card));
+
+const select = (card: Element | null): void => {
+    const found = tab(card);
+    tabOf.keys().forEach((each) => {
+        Object.assign(each, { ariaSelected: `${each === card}` });
+    });
+    query.ariaActiveDescendantElement = card;
+    write(caption, found === undefined ? {} : { '.title': { textContent: found.title }, '.host': { textContent: hostname(found) }, '.icon': { src: favicon(found) } });
+};
+
+const step = (by: number) =>
+    Effect.sync(() => {
+        const shown: readonly (Element | null)[] = [...cards.children];
+        const card = shown.at((shown.indexOf(query.ariaActiveDescendantElement) + by) % shown.length) ?? null;
+        select(card);
+        cards.style.setProperty('--middle', `${shown.indexOf(card)}`);
+    });
+
+const count = (): string => {
+    const text = browser.i18n.getMessage('matches', [`${cards.childElementCount}`, `${tabOf.size}`]);
+    write(document, { '#count': { textContent: text } });
+    return text;
+};
+
+const filter = Effect.gen(function* () {
+    const { Query } = yield* Effect.promise(() => import('@rasm/search/query'));
+    const ranked = Query.rank(query.value, [...tabOf], ([, one]) => [one.title ?? '', hostname(one)]);
+    [...cards.children].forEach((card) => {
+        rest.moveBefore(card, null);
+    });
+    ranked.forEach(([card]) => {
+        cards.moveBefore(card, null);
+    });
+    select(cards.firstElementChild);
+    yield* step(Number(query.value === ''));
+    const text = count();
+    query.ariaNotify(ranked.length === 0 ? browser.i18n.getMessage('none') : text);
 });
 
-const strip = ({ cards, rest, query, caption, template }: Effect.Success<typeof views>, tabs: readonly chrome.tabs.Tab[], groups: readonly chrome.tabGroups.TabGroup[]) => {
-    const tabOf = new Map(
-        tabs.flatMap((tab) => {
-            const group = groups.find(({ id }) => id === tab.groupId);
-            const card = document.importNode(template.content, true);
-            write(card, {
-                '.title': { textContent: tab.title },
-                '.icon': { src: favicon(tab) },
-                '.group': group === undefined ? { hidden: true } : { textContent: group.title, style: `--color: ${group.color}` },
-                '.pin': { hidden: !tab.pinned },
-                '.audio': { hidden: tab.audible !== true },
-                '.asleep': { hidden: !(tab.discarded || tab.frozen) },
-            });
-            return Array.from(card.children, (child) => [child, tab] as const);
-        }),
-    );
-    const selected = (): number => [...cards.children].findIndex(({ ariaSelected }) => ariaSelected === 'true');
-    const tab = (card = cards.children[selected()]): chrome.tabs.Tab | undefined => card && tabOf.get(card);
-    const select = (card: Element | undefined): void => {
-        const found = card && tabOf.get(card);
-        tabOf.keys().forEach((each) => {
-            Object.assign(each, { ariaSelected: `${each === card}` });
-        });
-        Object.assign(query, { ariaActiveDescendantElement: card ?? null });
-        write(caption, found === undefined ? {} : { '.title': { textContent: found.title }, '.host': { textContent: hostname(found) }, '.icon': { src: favicon(found) } });
-    };
-    const step = (by: number): void => {
-        const shown = [...cards.children];
-        select(shown.at((selected() + by) % shown.length));
-        cards.style.setProperty('--middle', `${selected()}`);
-    };
-    const count = (): string => {
-        const text = browser.i18n.getMessage('matches', [`${cards.childElementCount}`, `${tabOf.size}`]);
-        write(document, { '#count': { textContent: text } });
-        return text;
-    };
-    cards.append(...tabOf.keys());
-    select(cards.children[0]);
-    count();
-    return {
-        tab,
-        select,
-        step,
-        filter: Effect.gen(function* () {
-            const { Query } = yield* Effect.promise(() => import('@rasm/search/query'));
-            const ranked = Query.rank(query.value, [...tabOf], ([, one]) => [one.title ?? '', hostname(one)]);
-            [...cards.children].forEach((card) => {
-                rest.moveBefore(card, null);
-            });
-            ranked.forEach(([card]) => {
-                cards.moveBefore(card, null);
-            });
-            select(cards.children[0]);
-            step(Number(query.value === ''));
-            const text = count();
-            query.ariaNotify(ranked.length === 0 ? browser.i18n.getMessage('none') : text);
-        }),
-        draw: (images: ReadonlyMap<string, Blob>): void =>
-            tabOf.forEach(({ url = '' }, card) => {
-                const image = images.get(url);
-                write(card, image === undefined ? {} : { '.shot': { src: URL.createObjectURL(image) } });
-            }),
-    };
+// --- [ACTS]
+
+const holds = ({ altKey, ctrlKey, metaKey }: KeyboardEvent | MouseEvent): boolean => altKey || ctrlKey || metaKey;
+
+const pin = (event: KeyboardEvent | MouseEvent): void => {
+    query.readOnly &&= holds(event);
 };
+
+const dismiss: Act = Cause.done(undefined);
+
+const choose: Act = Effect.suspend(() => {
+    const picked = tab();
+    return picked === undefined ? Effect.void : Cause.done(picked);
+});
+
+const keys: Readonly<Record<string, (event: KeyboardEvent) => Act>> = {
+    Enter: () => choose,
+    Escape: () =>
+        Effect.suspend(() => {
+            const shown = query.value;
+            query.value = '';
+            return shown === '' ? dismiss : filter;
+        }),
+    Tab: ({ shiftKey }) => step(shiftKey ? -1 : 1),
+    ArrowDown: () => step(1),
+    ArrowUp: () => step(-1),
+};
+
+const toward = (by: number) => step(document.dir === 'rtl' ? -by : by);
+
+const caretless: typeof keys = { ArrowRight: () => toward(1), ArrowLeft: () => toward(-1) };
 
 // --- [EVENTS]
 
-const cardOf = ({ target }: Event): Element | null => (target instanceof Element ? target.closest('.card') : null);
+const mapped = (keyboard: unknown): keyboard is { readonly getLayoutMap: () => Promise<ReadonlyMap<string, string>> } => Predicate.hasProperty(keyboard, 'getLayoutMap') && Predicate.isFunction(keyboard.getLayoutMap);
 
-const unheld = ({ altKey, ctrlKey, metaKey }: KeyboardEvent | MouseEvent): boolean => !(altKey || ctrlKey || metaKey);
+const keyboardLayout = Effect.succeed<unknown>(Reflect.get(navigator, 'keyboard')).pipe(
+    Effect.filterOrFail(mapped),
+    Effect.flatMap((keyboard) => Effect.promise(() => keyboard.getLayoutMap())),
+    Effect.catchCause(() => Effect.succeed(new Map<string, string>())),
+);
 
-const listen = ({ query }: Effect.Success<typeof views>, { tab, select, step }: ReturnType<typeof strip>, signal: AbortSignal): void => {
-    const toward = document.dir === 'rtl' ? -1 : 1;
-    const keys: Readonly<Record<string, (event: KeyboardEvent) => void>> = {
-        Enter: () => {
-            const picked = tab();
-            if (picked !== undefined) {
-                choose(picked);
-            }
-        },
-        Escape: () => {
-            if (query.value === '') {
-                choose();
-            } else {
-                Object.assign(query, { value: '' });
-                Queue.offerUnsafe(acts, ({ filter }) => filter);
-            }
-        },
-        Tab: ({ shiftKey }) => step(shiftKey ? -1 : 1),
-        ArrowDown: () => step(1),
-        ArrowUp: () => step(-1),
-    };
-    const caretless: typeof keys = { ArrowRight: () => step(toward), ArrowLeft: () => step(-toward) };
-    const pin = (event: KeyboardEvent | MouseEvent): void => {
-        Object.assign(query, { readOnly: query.readOnly && !unheld(event) });
-    };
-    addEventListener('blur', () => choose(), { signal });
-    document.addEventListener(
-        'keyup',
-        (event) => {
-            if (unheld(event)) {
-                Deferred.doneUnsafe(released, Effect.void);
-            }
-        },
-        { signal },
-    );
-    document.addEventListener(
-        'keydown',
-        (event) => {
+const cardOf = ({ target }: Event): Element | null => (target instanceof Element ? target.closest('#cards > .card') : null);
+
+const listen = (layout: ReadonlyMap<string, string>): void => {
+    addEventListener('blur', () => {
+        Queue.offerUnsafe(acts, dismiss);
+    });
+    Object.assign(document, {
+        onkeydown: (event) => {
             pin(event);
             const act = keys[event.key] ?? (query.value === '' ? caretless[event.key] : undefined);
+            const letter = layout.get(event.code) ?? '';
             if (act !== undefined && !event.isComposing) {
                 event.preventDefault();
-                act(event);
-            } else if (query.readOnly) {
-                Queue.offerUnsafe(
-                    acts,
-                    Effect.fnUntraced(function* ({ filter }) {
-                        const keyboard = yield* Schema.decodeUnknownEffect(Keyboard)(Reflect.get(navigator, 'keyboard'));
-                        const layout = yield* Effect.promise(() => keyboard.getLayoutMap());
-                        const typed = layout.get(event.code) ?? '';
-                        if (/^[\p{L}\p{Nd}]$/u.test(typed)) {
-                            Object.assign(query, { readOnly: false, value: typed });
-                            yield* filter;
-                        }
-                    }),
-                );
+                Queue.offerUnsafe(acts, act(event));
+            } else if (query.readOnly && /^[\p{L}\p{Nd}]$/u.test(letter)) {
+                event.preventDefault();
+                Object.assign(query, { readOnly: false, value: letter });
+                Queue.offerUnsafe(acts, filter);
             }
         },
-        { signal },
-    );
-    document.addEventListener('pointerdown', pin, { signal });
-    document.addEventListener(
-        'pointermove',
-        (event) => {
+        onkeyup: (event) => {
+            if (query.readOnly && !holds(event)) {
+                event.preventDefault();
+                Queue.offerUnsafe(acts, choose);
+            }
+        },
+        onpointerdown: pin,
+        onpointermove: (event) => {
+            const card = cardOf(event);
             if (event.movementX !== 0 || event.movementY !== 0) {
                 pin(event);
-                const card = cardOf(event);
                 if (card !== null) {
-                    select(card);
+                    Queue.offerUnsafe(
+                        acts,
+                        Effect.sync(() => select(card)),
+                    );
                 }
             }
         },
-        { signal },
-    );
-    document.addEventListener(
-        'click',
-        (event) => {
+        onclick: (event) => {
             const card = cardOf(event);
             if (card !== null || event.target === document.documentElement) {
-                choose(card === null ? undefined : tab(card));
+                Queue.offerUnsafe(acts, Cause.done(card === null ? undefined : tabOf.get(card)));
             }
         },
-        { signal },
-    );
-    document.addEventListener(
-        'input',
-        () => {
-            Queue.offerUnsafe(acts, ({ filter }) => filter);
+        oninput: () => {
+            Queue.offerUnsafe(acts, filter);
         },
-        { signal },
-    );
+    } satisfies Partial<Document>);
 };
 
 // --- [SESSION]
 
 const serve = Effect.fnUntraced(
-    function* ({ host, by, held }: typeof Message.cases.Opened.Type) {
-        const view = yield* views;
-        const [tabs, [factor, { accent, seed }, groups]] = yield* Effect.all([Tabs.recent(host), Effect.promise(() => Promise.all([browser.tabs.getZoom(host), browser.storage.sync.get<typeof Colors>(Colors), browser.tabGroups.query({})]))], { concurrency: 'unbounded' });
-        const shown = strip(view, tabs, groups);
-        const show = (zoom: number) => Effect.promise(() => browser.tabs.sendMessage<typeof Message.Type, boolean>(host, Message.cases.Show.make({ key: KEY, zoom, seed, count: tabs.length }), { frameId: 0 }));
-        Object.assign(view.query, { readOnly: held });
-        shown.step(by);
-        Object.assign(document.documentElement, { style: `--accent: ${accent}; --seed: ${seed}` });
-        document.documentElement.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
-        listen(view, shown, yield* Effect.abortSignal);
-        browser.tabs.onZoomChange.addListener(({ tabId, newZoomFactor }) => {
-            if (tabId === host) {
-                Queue.offerUnsafe(acts, () => show(newZoomFactor));
+    function* ({ host, by, held }: Data.TaggedEnum.Value<Message, 'Opened'>) {
+        browser.runtime.onMessage.addListener((message: Message, _sender, respond) => {
+            if (message._tag === 'Step' && Queue.offerUnsafe(acts, step(message.by))) {
+                respond(true);
             }
         });
-        yield* Queue.take(acts).pipe(
-            Effect.flatMap((act) => Effect.ignoreCause(act(shown), { log: 'Warn' })),
+        const [tabs, [zoom, { accent, seed }, groups], layout] = yield* Effect.all([Tabs.recent(host), Effect.promise(() => Promise.all([browser.tabs.getZoom(host), browser.storage.sync.get<typeof Colors>(Colors), browser.tabGroups.query({})])), keyboardLayout], { concurrency: 'unbounded' });
+        const show = (factor: number) => {
+            Queue.offerUnsafe(
+                acts,
+                Effect.flatMap(
+                    Effect.promise(() => browser.tabs.sendMessage<Message, boolean>(host, { _tag: 'Show', key: KEY, zoom: factor, seed, count: tabs.length }, { frameId: 0 })),
+                    (focused) => (focused ? Effect.sync(() => query.focus()) : dismiss),
+                ),
+            );
+        };
+        tabs.forEach((one) => {
+            const group = groups.find(({ id }) => id === one.groupId);
+            const card = document.importNode(template.content, true);
+            write(card, {
+                '.title': { textContent: one.title },
+                '.icon': { src: favicon(one) },
+                '.group': group === undefined ? { hidden: true } : { textContent: group.title, style: `--color: ${group.color}` },
+                '.pin': { hidden: !one.pinned },
+                '.audio': { hidden: one.audible !== true },
+                '.asleep': { hidden: !(one.discarded || one.frozen) },
+            });
+            [...card.children].forEach((child) => {
+                tabOf.set(child, one);
+            });
+        });
+        cards.append(...tabOf.keys());
+        select(cards.firstElementChild);
+        count();
+        yield* step(by);
+        query.readOnly = held;
+        Object.assign(document.documentElement, { style: `--accent: ${accent}; --seed: ${seed}` });
+        document.documentElement.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
+        listen(layout);
+        browser.tabs.onZoomChange.addListener(({ tabId, newZoomFactor }) => {
+            if (tabId === host) {
+                show(newZoomFactor);
+            }
+        });
+        show(zoom);
+        const { value: chosen } = yield* Queue.take(acts).pipe(
+            Effect.flatMap((act) => Effect.catchDefect(act, Effect.logWarning)),
             Effect.forever,
-            Effect.forkChild,
+            Effect.flip,
+            Effect.ensuring(Queue.shutdown(acts)),
         );
-        yield* Deferred.await(released).pipe(
-            Effect.map(() => (view.query.readOnly ? choose(shown.tab()) : undefined)),
-            Effect.forkChild,
-        );
-        if (yield* show(factor)) {
-            view.query.focus();
-        } else {
-            choose();
-        }
-        const tab = yield* Deferred.await(chosen);
-        if (tab !== undefined) {
-            yield* Tabs.activate(tab);
+        if (chosen !== undefined) {
+            yield* Tabs.activate(chosen);
         }
     },
-    Effect.scoped,
-    (served, { host }) => Effect.ensuring(served, Effect.ignoreCause(Effect.promise(() => browser.tabs.sendMessage(host, Message.cases.Close.make({ key: KEY }))))),
+    (served, { host }) => Effect.ensuring(served, Effect.ignoreCause(Effect.promise(() => browser.tabs.sendMessage<Message>(host, { _tag: 'Close', key: KEY })))),
 );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-localize();
-
-browser.runtime.onMessage.addListener((message: unknown, _sender, respond) => {
-    if (Message.guards.Released(message) && message.key === KEY) {
-        Deferred.doneUnsafe(released, Effect.void);
-    }
-    if (Message.guards.Opened(message) && message.key === KEY) {
-        Deferred.doneUnsafe(opened, Effect.succeed(message));
-    }
-    if (Message.guards.Thumbnails(message) && message.key === KEY) {
-        Queue.offerUnsafe(acts, ({ draw }) => Effect.sync(() => draw(message.images)));
-    }
-    if (Message.guards.Step(message) && Deferred.isDoneUnsafe(opened) && !Deferred.isDoneUnsafe(chosen)) {
-        Queue.offerUnsafe(acts, ({ step }) => Effect.sync(() => step(message.by)));
-        respond(true);
-    }
-});
-
-Effect.promise(() => browser.runtime.sendMessage(Message.cases.Ready.make({ key: KEY }))).pipe(Effect.andThen(Deferred.await(opened)), Effect.flatMap(serve), Effect.ignoreCause({ log: 'Warn' }), Effect.runFork);
+if (globalThis.origin === location.origin) {
+    localize();
+    browser.runtime.onMessage.addListener((message: Message) => {
+        if (message._tag === 'Released' && message.key === KEY) {
+            Queue.offerUnsafe(acts, choose);
+        }
+    });
+    browser.runtime.connect({ name: KEY }).onMessage.addListener((message: Message) => {
+        if (message._tag === 'Opened') {
+            Effect.runFork(Effect.ignoreCause(serve(message), { log: 'Warn' }));
+        }
+        if (message._tag === 'Thumbnails') {
+            Queue.offerUnsafe(
+                acts,
+                Effect.sync(() => draw(message.images)),
+            );
+        }
+    });
+}

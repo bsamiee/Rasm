@@ -1,6 +1,6 @@
 import { Effect, Option, Record } from 'effect';
 import type manifest from '#/manifest.json';
-import { Message } from '#/message';
+import type { Message } from '#/message';
 import { Session } from '#/session';
 import { Tabs } from '#/tabs';
 import { Thumbnails } from '#/thumbnails';
@@ -53,13 +53,14 @@ browser.action.onClicked.addListener((tab) => {
     press(DIRECTIONS['cycle-forward'], false, tab);
 });
 
-browser.runtime.onMessage.addListener((message: unknown) => {
-    if (Message.guards.Released(message)) {
+browser.runtime.onMessage.addListener((message: Message) => {
+    if (message._tag === 'Released') {
         run(Session.release(message.key));
     }
-    if (Message.guards.Ready(message)) {
-        run(Session.ready(message.key));
-    }
+});
+
+browser.runtime.onConnect.addListener((port) => {
+    run(Session.ready(port));
 });
 
 browser.tabs.onActivated.addListener(({ windowId }) => {
