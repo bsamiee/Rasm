@@ -91,7 +91,7 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="BuildPlugInIcon" BeforeTargets="AssignTargetPaths" DependsOnTargets="WriteIconTones" Condition="'$(TargetExt)' == '.rhp' and '$(DesignTimeBuild)' != 'true'" Inputs="$(MSBuildAllProjects);$(_PlugInMark);$(_IconDir)plugin.css" Outputs="$(_PlugInTonedMark);$(_PlugInAssetDir)$(_PlugInIcon);$(_PlugInPackageIcon)">
+    <Target Name="BuildPlugInIcon" BeforeTargets="AssignTargetPaths" DependsOnTargets="WriteIconTones" Condition="'$(TargetExt)' == '.rhp' and '$(DesignTimeBuild)' != 'true'" Inputs="$(MSBuildThisFileFullPath);$(MSBuildProjectFullPath);$(_PlugInMark);$(_IconDir)plugin.css" Outputs="$(_PlugInTonedMark);$(_PlugInAssetDir)$(_PlugInIcon);$(_PlugInPackageIcon)">
         <Error Condition="!Exists('$(_PlugInMark)')" Text="$(MSBuildProjectName) mark $(_PlugInMark) is missing" />
         <MakeDir Directories="$(_PlugInAssetDir)" />
         <Exec Command="usvg --stylesheet &quot;$(_IconDir)plugin.css&quot; &quot;$(_PlugInMark)&quot; &quot;$(_PlugInTonedMark)&quot;" LogStandardErrorAsError="true" />
@@ -109,7 +109,7 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="BuildPlugInShells" AfterTargets="CoreCompile" DependsOnTargets="ListPlugInShells" Condition="'$(TargetExt)' == '.rhp' and '$(DesignTimeBuild)' != 'true'" Inputs="%(PlugInShell.Sources);%(PlugInShell.References);%(PlugInShell.Resources);@(ReferencePath);@(Analyzer);@(EditorConfigFiles);$(MSBuildAllProjects)" Outputs="%(PlugInShell.FullPath)">
+    <Target Name="BuildPlugInShells" AfterTargets="CoreCompile" DependsOnTargets="ListPlugInShells" Condition="'$(TargetExt)' == '.rhp' and '$(DesignTimeBuild)' != 'true'" Inputs="%(PlugInShell.Sources);%(PlugInShell.References);%(PlugInShell.Resources);@(ReferencePath);@(Analyzer);@(EditorConfigFiles);$(MSBuildThisFileFullPath);$(MSBuildProjectFullPath)" Outputs="%(PlugInShell.FullPath)">
         <Csc Sources="%(PlugInShell.Sources);$(TargetFrameworkMonikerAssemblyAttributesPath)" References="@(ReferencePath);%(PlugInShell.References)" Resources="%(PlugInShell.Resources)" Analyzers="@(Analyzer)" AnalyzerConfigFiles="@(EditorConfigFiles)" OutputAssembly="%(PlugInShell.FullPath)" TargetType="Library" LangVersion="$(LangVersion)" Nullable="$(Nullable)" Deterministic="true" Optimize="true" NoConfig="true" NoStandardLib="true" NoLogo="true" DisabledWarnings="$(NoWarn)" TreatWarningsAsErrors="$(TreatWarningsAsErrors)" ToolExe="$(CscToolExe)" ToolPath="$(CscToolPath)" UseSharedCompilation="$(UseSharedCompilation)" />
         <ItemGroup>
             <FileWrites Include="@(PlugInShell)" />

@@ -26,7 +26,7 @@
 
     <ItemGroup Label="Compiler Fixtures">
         <PackageReference Include="LanguageExt.Core" AdditionalReference="true" />
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" AdditionalReference="true" />
         <PackageReference Include="RhinoCommon" IncludeAssets="compile" AdditionalReference="true" />
         <PackageReference Include="SkiaSharp" IncludeAssets="compile" AdditionalReference="true" />
         <PackageReference Include="System.Drawing.Common" IncludeAssets="compile" AdditionalReference="true" />

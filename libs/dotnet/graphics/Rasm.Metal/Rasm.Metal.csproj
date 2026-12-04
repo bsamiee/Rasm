@@ -27,7 +27,6 @@
 
     <ItemGroup Label="Platform References">
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
-        <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(TargetFramework)/Microsoft.macOS.dll" Private="false" />
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming">

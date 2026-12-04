@@ -1,0 +1,10 @@
+<Project>
+    <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))" />
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Workspace Projects">
+        <GlobalPackageReference Remove="Rasm.Analyzers" />
+        <PackageReference Remove="Rasm.Analyzers" />
+    </ItemGroup>
+</Project>

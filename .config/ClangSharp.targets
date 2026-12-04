@@ -1,4 +1,14 @@
 <Project>
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Bindings">
+        <_ClangSharpTargetsImported>true</_ClangSharpTargetsImported>
+        <NativeMember Condition="'$(NativeMember)' == ''"></NativeMember>
+        <_BindingResourcesStamp>$(IntermediateOutputPath)bindings.resources</_BindingResourcesStamp>
+        <_BindingVersionStamp>$(IntermediateOutputPath)bindings.version</_BindingVersionStamp>
+        <_InterfaceDigestStamp>$(IntermediateOutputPath)interface-digest.stamp</_InterfaceDigestStamp>
+    </PropertyGroup>
+
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Bindings">
@@ -10,11 +20,38 @@
 
     <ItemGroup Label="Bindings" Condition="'@(BindingHeader)' != ''">
         <NxRuntimeInput Include="mise current dotnet:ClangSharpPInvokeGenerator;clang++ -dumpversion" />
+        <_BindingToolchainInput Include="$(MSBuildThisFileFullPath)" />
+        <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.lock" Condition="Exists('$(RepositoryRoot).config/mise.lock')" />
+        <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.toml" Condition="Exists('$(RepositoryRoot).config/mise.toml')" />
+        <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.ci-clangsharp.lock" Condition="Exists('$(RepositoryRoot).config/mise.ci-clangsharp.lock')" />
+        <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.ci-llvm.lock" Condition="Exists('$(RepositoryRoot).config/mise.ci-llvm.lock')" />
+        <_InterfaceDigestHeader Include="$(RepositoryRoot)$(NativeMember)/**/*.h" Condition="'$(NativeMember)' != ''" />
+        <FileWrites Include="$(_BindingResourcesStamp);$(_BindingVersionStamp)" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ListBindingInputs" Condition="'@(BindingHeader)' != ''">
+    <Target Name="ProbeBindingToolchain" Condition="'@(BindingHeader)' != ''" Inputs="@(_BindingToolchainInput)" Outputs="$(_BindingResourcesStamp);$(_BindingVersionStamp)">
+        <Exec Command="clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
+            <Output TaskParameter="ConsoleOutput" PropertyName="_ProbedBindingResources" />
+        </Exec>
+        <PropertyGroup>
+            <_ProbedBindingGenerator>ClangSharpPInvokeGenerator</_ProbedBindingGenerator>
+            <_DyldFallback>$([System.Environment]::GetEnvironmentVariable('DYLD_FALLBACK_LIBRARY_PATH'))</_DyldFallback>
+        </PropertyGroup>
+        <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+            <_ProbedBindingLibraries>$([MSBuild]::NormalizeDirectory('$(_ProbedBindingResources)', '..', '..'))</_ProbedBindingLibraries>
+            <_ProbedBindingLibraries Condition="'$(_DyldFallback)' != ''">$(_ProbedBindingLibraries):$(_DyldFallback)</_ProbedBindingLibraries>
+            <_ProbedBindingGenerator>DYLD_FALLBACK_LIBRARY_PATH=&quot;$(_ProbedBindingLibraries)&quot; $(_ProbedBindingGenerator)</_ProbedBindingGenerator>
+        </PropertyGroup>
+        <Exec Command="$(_ProbedBindingGenerator) --version" ConsoleToMSBuild="true" StandardOutputImportance="low">
+            <Output TaskParameter="ConsoleOutput" ItemName="_ProbedBindingToolVersion" />
+        </Exec>
+        <WriteLinesToFile File="$(_BindingResourcesStamp)" Lines="$(_ProbedBindingResources)" Overwrite="true" />
+        <WriteLinesToFile File="$(_BindingVersionStamp)" Lines="@(_ProbedBindingToolVersion)" Overwrite="true" />
+    </Target>
+
+    <Target Name="ListBindingInputs" DependsOnTargets="ProbeBindingToolchain" Condition="'@(BindingHeader)' != ''">
         <ItemGroup>
             <_BindingSet Include="@(BindingHeader->'%(MethodClassName)')" KeepMetadata="MethodClassName;Namespace;Access;LibraryPath;IncludeDirectory;Using" KeepDuplicates="false" />
             <_BindingOrphan Include="@(BindingRemap)" />
@@ -24,20 +61,21 @@
         <Error Condition="'@(_BindingSet->Count())' != '@(_BindingSet->Distinct()->Count())'" Text="$(MSBuildProjectName) states BindingHeader rows of one MethodClassName with differing Namespace, Access, LibraryPath, IncludeDirectory, or Using: @(_BindingSet, ', ')" />
         <Error Condition="'@(_BindingSet->HasMetadata(`LibraryPath`)->Count())' &gt; '1'" Text="$(MSBuildProjectName) binds libraries in sets @(_BindingSet->HasMetadata('LibraryPath'), ', '), and ClangSharp writes [assembly: DisableRuntimeMarshalling] into the file of each, so one set binds the libraries through --with-library-path" />
         <Error Condition="'@(_BindingOrphan)' != ''" Text="$(MSBuildProjectName) states BindingRemap rows of method classes no BindingHeader states: @(_BindingOrphan->'%(Identity) in %(MethodClassName)', ', ')" />
-        <Exec Command="clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
-            <Output TaskParameter="ConsoleOutput" PropertyName="_BindingResources" />
-        </Exec>
+        <ReadLinesFromFile File="$(_BindingResourcesStamp)">
+            <Output TaskParameter="Lines" PropertyName="_BindingResources" />
+        </ReadLinesFromFile>
+        <ReadLinesFromFile File="$(_BindingVersionStamp)">
+            <Output TaskParameter="Lines" ItemName="_BindingToolVersion" />
+        </ReadLinesFromFile>
         <PropertyGroup>
             <_BindingGenerator>ClangSharpPInvokeGenerator</_BindingGenerator>
+            <_DyldFallback>$([System.Environment]::GetEnvironmentVariable('DYLD_FALLBACK_LIBRARY_PATH'))</_DyldFallback>
         </PropertyGroup>
         <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
             <_BindingLibraries>$([MSBuild]::NormalizeDirectory('$(_BindingResources)', '..', '..'))</_BindingLibraries>
-            <_BindingLibraries Condition="'$(DYLD_FALLBACK_LIBRARY_PATH)' != ''">$(_BindingLibraries):$(DYLD_FALLBACK_LIBRARY_PATH)</_BindingLibraries>
+            <_BindingLibraries Condition="'$(_DyldFallback)' != ''">$(_BindingLibraries):$(_DyldFallback)</_BindingLibraries>
             <_BindingGenerator>DYLD_FALLBACK_LIBRARY_PATH=&quot;$(_BindingLibraries)&quot; $(_BindingGenerator)</_BindingGenerator>
         </PropertyGroup>
-        <Exec Command="$(_BindingGenerator) --version" ConsoleToMSBuild="true" StandardOutputImportance="low">
-            <Output TaskParameter="ConsoleOutput" ItemName="_BindingToolVersion" />
-        </Exec>
         <ItemGroup>
             <_BindingArgument Include="@(_BindingSet->'--language%0Ac%0A--std%0Ac23%0A--additional%0A-ffreestanding%0A--additional%0A--target=arm64-apple-macos%0A--additional%0A-Werror%0A--resource-directory%0A$(_BindingResources)%0A--config%0Atypes=unix%0A--generate%0Ahelper-types%0A--generate%0Agenerated-code=type%0A--log%0Aexclusions')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('LibraryPath')->'--generate%0Adisable-runtime-marshalling')" KeepMetadata="MethodClassName" />
@@ -78,14 +116,15 @@
         <OnError ExecuteTargets="DeletePartialBindings" />
     </Target>
 
-    <Target Name="WriteInterfaceDigest" BeforeTargets="CoreCompile" DependsOnTargets="ListBindingInputs" Condition="'$(NativeMember)' != ''">
+    <Target Name="WriteInterfaceDigest" BeforeTargets="CoreCompile" DependsOnTargets="ListBindingInputs" Condition="'$(NativeMember)' != ''" Inputs="@(_InterfaceDigestHeader);$(MSBuildThisFileDirectory)cmake/digest.cmake;$(MSBuildThisFileFullPath);$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs;$(_InterfaceDigestStamp)">
         <Exec Command="cmake -P &quot;$(MSBuildThisFileDirectory)cmake/digest.cmake&quot;" WorkingDirectory="$(RepositoryRoot)$(NativeMember)" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" PropertyName="_InterfaceDigest" />
         </Exec>
         <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" Lines="@(_BindingSet->HasMetadata('LibraryPath')->'namespace %(Namespace)%3B');internal static partial class NativeMethods { public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <Touch Files="$(_InterfaceDigestStamp)" AlwaysCreate="true" />
         <ItemGroup>
             <Compile Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" />
-            <FileWrites Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" />
+            <FileWrites Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs;$(_InterfaceDigestStamp)" />
         </ItemGroup>
     </Target>
 

@@ -22,6 +22,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Platform References">
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="Microsoft.Win32.SystemEvents" />
     </ItemGroup>
 

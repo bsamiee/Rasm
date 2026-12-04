@@ -30,6 +30,10 @@
         <PackageReference Include="RhinoCommon" />
     </ItemGroup>
 
+    <ItemGroup Label="Platform References">
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+    </ItemGroup>
+
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />

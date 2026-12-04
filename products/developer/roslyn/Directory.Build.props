@@ -28,8 +28,4 @@
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
         <PackageReference Include="System.Collections.Immutable" />
     </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects">
-        <GlobalPackageReference Remove="Rasm.Analyzers" />
-    </ItemGroup>
 </Project>

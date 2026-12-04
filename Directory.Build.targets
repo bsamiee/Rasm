@@ -17,8 +17,12 @@
         <_FetchedStore>$([MSBuild]::NormalizeDirectory('$(RepositoryRoot)', '.cache', 'dotnet', 'fetched'))</_FetchedStore>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rhino Platform References" Condition="'$(RhinoHost)' == 'true'">
-        <_RhinoReferenceFramework>net$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 2))</_RhinoReferenceFramework>
+    <PropertyGroup Label="Apple Deployment" Condition="'$(EmbedMetalLibrary)' == 'true' or '$(NeedsMacOSDeploymentTarget)' == 'true'">
+        <MacOSDeploymentTarget>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XcodeConfigFile)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Platform References">
+        <_PlatformReferenceFramework>net$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 2))</_PlatformReferenceFramework>
     </PropertyGroup>
 
     <PropertyGroup Label="Metal" Condition="'$(EmbedMetalLibrary)' == 'true'">
@@ -37,17 +41,17 @@
     </ItemGroup>
 
     <ItemGroup Label="Package Usings">
-        <Using Include="Thinktecture" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Thinktecture.Runtime.Extensions'))" />
+        <Using Include="Grasshopper2.Types.Numeric" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
         <Using Include="LanguageExt;LanguageExt.Common;LanguageExt.Traits;LanguageExt.UnsafeValueAccess" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'LanguageExt.Core'))" />
         <Using Include="LanguageExt.Prelude" Static="true" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'LanguageExt.Core'))" />
+        <Using Include="LanguageExt.Parsec" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'LanguageExt.Parsec'))" />
         <Using Include="LanguageExt.Pipes" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'LanguageExt.Streaming'))" />
         <Using Include="LanguageExt.Sys;LanguageExt.Sys.IO;LanguageExt.Sys.Traits;LanguageExt.Sys.Diag" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'LanguageExt.Sys'))" />
-        <Using Include="LanguageExt.Parsec" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'LanguageExt.Parsec'))" />
+        <Using Include="Microsoft.Extensions.Logging" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Microsoft.Extensions.Logging')) or @(PackageReference->AnyHaveMetadataValue('Identity', 'Microsoft.Extensions.Logging.Abstractions'))" />
         <Using Include="NodaTime;NodaTime.Extensions" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'NodaTime'))" />
         <Using Include="NodaTime.Duration" Alias="Duration" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'NodaTime'))" />
+        <Using Include="Thinktecture" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Thinktecture.Runtime.Extensions'))" />
         <Using Include="UnitsNet.Length" Alias="Length" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'UnitsNet'))" />
-        <Using Include="Microsoft.Extensions.Logging" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Microsoft.Extensions.Logging')) or @(PackageReference->AnyHaveMetadataValue('Identity', 'Microsoft.Extensions.Logging.Abstractions'))" />
-        <Using Include="Grasshopper2.Types.Numeric" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Usings">
@@ -64,6 +68,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino Host" Condition="'$(RhinoHost)' == 'true'">
+        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" /> <!-- Rasm.Rhino compiles against WindowsBase 10, colliding with the net10.0 WindowsBase 4 facade in downstream Rhino projects (MSB3277) -->
+        <PackageReference Include="System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="all" />
         <PackageReference Update="Grasshopper2;Microsoft.Win32.SystemEvents;RhinoCommon" ExcludeAssets="runtime" PrivateAssets="all" />
         <_NonRhinoPlatform Include="@(SupportedPlatform)" Exclude="macOS;Windows" />
         <SupportedPlatform Remove="@(_NonRhinoPlatform)" />
@@ -71,11 +77,13 @@
         <Using Include="Rhino.Geometry.Interval" Alias="Interval" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino Platform References" Condition="'$(RhinoHost)' == 'true'">
-        <PackageReference Include="System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="all" />
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0;Microsoft.WindowsDesktop.App.Ref" />
-        <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(_RhinoReferenceFramework)/Microsoft.macOS.dll" Private="false" />
-        <Reference Include="$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_RhinoReferenceFramework)/PresentationCore.dll;$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_RhinoReferenceFramework)/PresentationFramework.dll;$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_RhinoReferenceFramework)/WindowsBase.dll" Private="false" />
+    <ItemGroup Label="Platform References">
+        <_DirectMacOSRef Include="@(PackageReference->WithMetadataValue('Identity', 'Microsoft.macOS.Ref.net10.0_26.0'))" />
+        <_DirectMacOSRef Remove="@(_DirectMacOSRef->WithMetadataValue('AdditionalReference', 'true'))" />
+        <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(_PlatformReferenceFramework)/Microsoft.macOS.dll" Private="false" Condition="'@(_DirectMacOSRef)' != ''" />
+        <_DirectWindowsDesktopRef Include="@(PackageReference->WithMetadataValue('Identity', 'Microsoft.WindowsDesktop.App.Ref'))" />
+        <_DirectWindowsDesktopRef Remove="@(_DirectWindowsDesktopRef->WithMetadataValue('AdditionalReference', 'true'))" />
+        <Reference Include="$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_PlatformReferenceFramework)/PresentationCore.dll;$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_PlatformReferenceFramework)/PresentationFramework.dll;$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_PlatformReferenceFramework)/WindowsBase.dll" Private="false" Condition="'@(_DirectWindowsDesktopRef)' != ''" />
     </ItemGroup>
 
     <ItemGroup Label="Package Assets">
@@ -88,6 +96,13 @@
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="TrackMacOSDeploymentTarget" BeforeTargets="CoreCompile" Condition="'$(NeedsMacOSDeploymentTarget)' == 'true' and '$(EmbedMetalLibrary)' != 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="$(XcodeConfigFile);$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)macos-deployment.stamp">
+        <Touch Files="$(IntermediateOutputPath)macos-deployment.stamp" AlwaysCreate="true" />
+        <ItemGroup>
+            <FileWrites Include="$(IntermediateOutputPath)macos-deployment.stamp" />
+        </ItemGroup>
+    </Target>
 
     <Target Name="FetchResources" BeforeTargets="CoreCompile" Condition="'@(FetchedResource)' != '' and '$(DesignTimeBuild)' != 'true'">
         <DownloadFile SourceUrl="%(FetchedResource.Identity)" DestinationFolder="$(IntermediateOutputPath)" DestinationFileName="%(FetchedResource.Sha256)" Retries="3" Condition="!Exists('$(_FetchedStore)%(FetchedResource.Sha256)')" />
@@ -155,5 +170,8 @@
 
     <Import Project="libs/dotnet/graphics/Rasm.Metal/buildTransitive/Rasm.Metal.targets" Condition="'$(EmbedMetalLibrary)' == 'true'" />
     <Import Project="libs/dotnet/rhino/Rasm.Rhino/buildTransitive/Rasm.Rhino.targets" Condition="'$(RhinoHost)' == 'true'" />
-    <Import Project=".config/ClangSharp.targets" />
+    <PropertyGroup>
+        <_ClangSharpTargetsImported Condition="'$(_ClangSharpTargetsImported)' == ''">false</_ClangSharpTargetsImported>
+    </PropertyGroup>
+    <Import Project=".config/ClangSharp.targets" Condition="'$(_ClangSharpTargetsImported)' != 'true'" />
 </Project>

@@ -41,7 +41,6 @@
 
     <PropertyGroup Label="Apple Deployment">
         <XcodeConfigFile>$(RepositoryRoot).config/xcode.xcconfig</XcodeConfigFile>
-        <MacOSDeploymentTarget>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XcodeConfigFile)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
     </PropertyGroup>
 
     <PropertyGroup Label="Compiler">
@@ -59,6 +58,7 @@
 
     <PropertyGroup Label="Configurations">
         <Configuration>Release</Configuration>
+        <NativePreset Condition="'$(NativePreset)' == ''"></NativePreset>
     </PropertyGroup>
 
     <PropertyGroup Label="Configurations" Condition="'$(RhinoHost)' == 'true' and $([MSBuild]::IsOSPlatform(`OSX`))">
