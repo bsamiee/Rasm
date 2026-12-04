@@ -1,7 +1,7 @@
 export const meta = {
     name: 'build',
     description: 'Build a product from its plan.json: builders, per-file rebuilds behind them, verdicts, one compile per layer, acceptance, intent audit, review',
-    whenToUse: 'Launched by the product:plan skill with a validated plan and run record as args',
+    whenToUse: 'Launched by the product:plan skill, args its validated plan and run record',
     phases: [
         { title: 'Validate', detail: 'plan checks in script, baseline compile' },
         { title: 'Build', detail: 'builder, inspect, per-file rebuild, verdict per unit; probes' },
@@ -182,7 +182,7 @@ const validate = () => {
         ...units.filter((u) => !rowsOf(u).length).map((u) => `${u.id} has no acceptance`),
         ...units.filter((u) => !u.requirements?.length).map((u) => `${u.id} has no requirement`),
         ...units.filter((u) => u.kind === 'probe' && !restoreProof(u)).map((u) => `${u.id} probe without restore proof`),
-        ...(tests.length && (tests.length < 12 || tests.length > 20) ? [`${tests.length} tests, ruling [29] holds 12 to 20`] : []),
+        ...(tests.length && (tests.length < 12 || tests.length > 20) ? [`${tests.length} tests, expected none or 12 to 20`] : []),
         ...tests.filter((t) => !ownerOf(t.file)).map((t) => `test ${t.id} file ${t.file} in no unit`),
         ...testRows.filter((r) => !r.t).map((r) => `${r.u.id} ${r.a.id} names test ${r.a.check.run}, not in tests`),
         ...testRows.filter((r) => r.t && ownerOf(r.t.file) && ownerOf(r.t.file).id !== r.u.id && !closure(r.u.id).has(ownerOf(r.t.file).id)).map((r) => `${r.u.id} ${r.a.id} runs ${r.t.id} outside its deps`),
@@ -552,7 +552,7 @@ for (const u of units.filter((x) => [...closure(x.id)].some((d) => waitingRuling
 const todo = units.filter((u) => (!input.phase || u.phase === input.phase) && !verified.has(u.id) && !waitingRuling.has(u.id));
 const layers = [...new Set(todo.map((u) => depthOf(u.id)))].toSorted((a, b) => a - b);
 if (todo.length * 8 > 900) {
-    log(`${todo.length} units at about 8 agents each nears the 1000-agent cap; the skill splits runs by phase`);
+    log(`${todo.length} units, about 8 agents each, near the 1000-agent cap: run one phase at a time`);
 }
 
 const status = new Map([...verified].map((id) => [id, { status: 'verified', evidence: ['earlier run'] }]));

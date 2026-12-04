@@ -1,6 +1,6 @@
 {
     "name": "product",
-    "description": "Planning a product from its owner's prompts to a validated plan, and the workflow that builds the plan",
+    "description": "Plans a product from its owner's prompts and builds it from the validated plan",
     "author": {
         "name": "Bardia Samiee"
     }

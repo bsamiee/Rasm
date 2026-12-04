@@ -29,7 +29,7 @@
         },
         "compile": {
             "type": "object",
-            "description": "Commands the one compile agent runs, in key order: build, check, and test every layer, performance when a unit of the set holds a performance test row, install when one holds a ui row",
+            "description": "Commands the compile agent runs in key order: build, check, and test every layer, performance for units with a performance test row, install for units with a ui row",
             "required": ["build"],
             "additionalProperties": false,
             "properties": {
@@ -60,7 +60,7 @@
         },
         "tests": {
             "type": "array",
-            "description": "Tests written first; an empty list or 12 to 20 entries",
+            "description": "Tests written first, none or 12 to 20",
             "items": {
                 "type": "object",
                 "required": ["id", "file", "covers", "kind", "proof"],
@@ -264,7 +264,7 @@
                                         },
                                         "run": {
                                             "type": "string",
-                                            "description": "command: a command naming no tool of the compile block; ui: steps on the installed build; inspect: file and property; test: a tests[].id"
+                                            "description": "command: command line running no compile tool; ui: steps on the installed build; inspect: file and property; test: tests[].id"
                                         },
                                         "expect": {
                                             "type": "string"
