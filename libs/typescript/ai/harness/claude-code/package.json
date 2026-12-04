@@ -1,7 +1,7 @@
 {
     "name": "@rasm/claude-code",
     "private": true,
-    "description": "Claude Code mods as Effect programs: hooks, declared tools, and agents hosted over platform services and an Engine service built on the engine's own calls, with band rows, notices, model messages, panes, placed rows, the Bash tool's shell, a store over the plugin store, and policy enforcement composed with a mod's own hooks",
+    "description": "Claude Code mods as Effect programs over the engine's own calls, with policy enforcement",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -38,7 +38,7 @@
         ],
         "targets": {
             "typegen--claude-code": {
-                "command": "version=\"$(claude --version | cut -d ' ' -f 1)\" && found=\"$(jq -r '.plugins[][].installPath + \"/.claude-plugin/types/claude-code/index.d.ts\"' \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json\" | xargs rg --no-messages --files-with-matches --max-count 1 --fixed-strings \"// Written by Claude Code ${version}.\" | head -n 1)\" && test -n \"${found}\" || { printf 'No installed mod holds the declarations Claude Code %s writes, which it writes for a mod an interactive session loads through --plugin-dir; run claude --plugin-dir <install path of an installed mod> once\\n' \"${version}\" >&2; exit 1; }; mkdir -p .artifacts/claude-code && cp \"${found}\" .artifacts/claude-code/index.d.ts",
+                "command": "version=\"$(claude --version | cut -d ' ' -f 1)\" && found=\"$(jq -r '.plugins[][].installPath + \"/.claude-plugin/types/claude-code/index.d.ts\"' \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json\" | xargs rg --no-messages --files-with-matches --max-count 1 --fixed-strings \"// Written by Claude Code ${version}.\" | head -n 1)\" && test -n \"${found}\" || { printf 'claude-code declarations: no installed mod holds those of Claude Code %s, run claude --plugin-dir <install path of an installed mod> once\\n' \"${version}\" >&2; exit 1; }; mkdir -p .artifacts/claude-code && cp \"${found}\" .artifacts/claude-code/index.d.ts",
                 "cache": true,
                 "inputs": [
                     {
@@ -52,7 +52,7 @@
                     "{workspaceRoot}/.artifacts/claude-code"
                 ],
                 "metadata": {
-                    "description": "Copies the claude-code declarations the running Claude Code engine writes beside each installed mod it loads into .artifacts/claude-code, from the installed mod whose copy names the version claude --version prints"
+                    "description": "Copies the declarations Claude Code writes beside an installed mod at its running version into .artifacts/claude-code"
                 }
             }
         }

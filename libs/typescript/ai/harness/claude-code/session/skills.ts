@@ -32,7 +32,7 @@ const Definition = Schema.String.pipe(
         decode: SchemaGetter.transformEffect((text: string, options) =>
             Option.match(Option.fromNullishOr(FRONTMATTER.exec(text)?.groups?.['yaml']), {
                 onNone: () => Effect.succeed({}),
-                onSome: (yaml) => Effect.mapError(Effect.fromResult(Yaml.parse(yaml)), (cause) => new SchemaIssue.InvalidValue({ message: `frontmatter is no YAML: ${Formatter.format(cause)}` }, text, options)),
+                onSome: (yaml) => Effect.mapError(Effect.fromResult(Yaml.parse(yaml)), (cause) => new SchemaIssue.InvalidValue({ message: `frontmatter: no YAML, ${Formatter.format(cause)}` }, text, options)),
             }),
         ),
         encode: SchemaGetter.forbiddenEncoding,
