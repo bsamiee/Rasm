@@ -2,7 +2,7 @@
     "name": "@rasm/shell",
     "version": "0.1.0",
     "private": true,
-    "description": "Shell scripts read, built, walked, and edited by syntax under the dialect the host shell runs them in, with what is known of each program",
+    "description": "Shell scripts parsed, built, walked, and edited as syntax in the host shell's dialect, with the flags and operands of each program",
     "license": "MIT",
     "repository": {
         "type": "git",
