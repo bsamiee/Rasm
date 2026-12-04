@@ -14,6 +14,7 @@ import { EnvironmentGetter } from '@opentelemetry/propagator-env-carrier';
 import {
     ATTR_CPU_LOGICAL_NUMBER,
     ATTR_CPU_MODE,
+    ATTR_DISK_IO_DIRECTION,
     ATTR_NETWORK_INTERFACE_NAME,
     ATTR_NETWORK_IO_DIRECTION,
     ATTR_NODEJS_EVENTLOOP_STATE,
@@ -30,6 +31,8 @@ import {
     CPU_MODE_VALUE_NICE,
     CPU_MODE_VALUE_SYSTEM,
     CPU_MODE_VALUE_USER,
+    DISK_IO_DIRECTION_VALUE_READ,
+    DISK_IO_DIRECTION_VALUE_WRITE,
     METRIC_NODEJS_EVENTLOOP_DELAY_MAX,
     METRIC_NODEJS_EVENTLOOP_DELAY_MEAN,
     METRIC_NODEJS_EVENTLOOP_DELAY_MIN,
@@ -42,6 +45,7 @@ import {
     METRIC_PROCESS_CONTEXT_SWITCHES,
     METRIC_PROCESS_CPU_TIME,
     METRIC_PROCESS_CPU_UTILIZATION,
+    METRIC_PROCESS_DISK_IO,
     METRIC_PROCESS_MEMORY_USAGE,
     METRIC_PROCESS_MEMORY_VIRTUAL,
     METRIC_PROCESS_PAGING_FAULTS,
@@ -114,6 +118,7 @@ const DURATIONS = Metric.exponentialBoundaries({ start: 1e-4, factor: 10, count:
 const CPU_MODES = { user: CPU_MODE_VALUE_USER, nice: CPU_MODE_VALUE_NICE, sys: CPU_MODE_VALUE_SYSTEM, idle: CPU_MODE_VALUE_IDLE, irq: CPU_MODE_VALUE_INTERRUPT } as const satisfies Record<keyof CpuInfo['times'], string>;
 const PROCESS_CPU_MODES = { user: CPU_MODE_VALUE_USER, system: CPU_MODE_VALUE_SYSTEM } as const satisfies Record<keyof NodeJS.CpuUsage, string>;
 const DIRECTIONS = { receive: NETWORK_IO_DIRECTION_VALUE_RECEIVE, transmit: NETWORK_IO_DIRECTION_VALUE_TRANSMIT } as const;
+const DISK_DIRECTIONS = { read: DISK_IO_DIRECTION_VALUE_READ, write: DISK_IO_DIRECTION_VALUE_WRITE } as const;
 const TRAFFIC = { bytes: METRIC_SYSTEM_NETWORK_IO, packets: METRIC_SYSTEM_NETWORK_PACKET_COUNT, errors: METRIC_SYSTEM_NETWORK_ERRORS, dropped: METRIC_SYSTEM_NETWORK_PACKET_DROPPED } as const;
 const PAGING = {
     pageins: { [ATTR_SYSTEM_PAGING_DIRECTION]: SYSTEM_PAGING_DIRECTION_VALUE_IN, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR },
@@ -334,10 +339,12 @@ const hostMetrics = (counted: ReturnType<typeof counter>, wall: number, { interf
         ),
         ...Record.collect(FAULTS, (field, type) => counted(METRIC_PROCESS_PAGING_FAULTS, { [ATTR_SYSTEM_PAGING_FAULT_TYPE]: type }, usage[field]).update),
         ...Record.collect(SWITCHES, (field, type) => counted(METRIC_PROCESS_CONTEXT_SWITCHES, { [ATTR_PROCESS_CONTEXT_SWITCH_TYPE]: type }, usage[field]).update),
-        ...Option.toArray(task).flatMap(({ threads, virtual, descriptors }) => [
+        ...Option.toArray(task).flatMap(({ threads, virtual, footprint, descriptors, disk }) => [
             Metric.gauge(METRIC_PROCESS_THREAD_COUNT).pipe(Metric.update(threads)),
             Metric.gauge(METRIC_PROCESS_MEMORY_VIRTUAL).pipe(Metric.update(ByteSize.toUnit(virtual, 'B'))),
+            Metric.gauge('process.memory.footprint').pipe(Metric.update(ByteSize.toUnit(footprint, 'B'))),
             Metric.gauge(METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT).pipe(Metric.update(descriptors)),
+            ...Record.collect(disk, (direction, bytes) => counted(METRIC_PROCESS_DISK_IO, { [ATTR_DISK_IO_DIRECTION]: DISK_DIRECTIONS[direction] }, ByteSize.toUnit(bytes, 'B')).update),
         ]),
     ];
 };

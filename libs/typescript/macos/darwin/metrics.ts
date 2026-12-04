@@ -3,6 +3,7 @@ import process from 'node:process';
 import { SystemSamples } from '@rasm/telemetry/system';
 import { Array, ByteSize, Effect, flow, Layer, PlatformError, Record, Result } from 'effect';
 import { DarwinFfi, decoder, text } from '#/ffi';
+import { Processes } from '#/processes';
 import sdk from '#/sdk.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -17,10 +18,11 @@ const TRAFFIC = {
 const KernelStatistics = Layer.effect(
     SystemSamples,
     Effect.gen(function* () {
-        const { ffi, lib, native, refused, machRefused } = yield* DarwinFfi;
+        const [{ ffi, lib, native, refused, machRefused }, processes] = yield* Effect.all([DarwinFfi, Processes]);
         const { ifmibdata, vm_statistics64: vm, proc_taskinfo: taskinfo, proc_fdinfo: fdinfo } = sdk.structs;
         const [decodeInterface, decodeTraffic, decodeStatistics, decodePages, decodeTask, decodeSizes] = yield* Effect.all([decoder(ifmibdata.fields), decoder(ifmibdata.units.bytes), decoder(vm.fields), decoder(vm.units.vm_kernel_page_size), decoder(taskinfo.fields), decoder(taskinfo.units.bytes)]);
         const { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT, IFMIB_IFDATA, IFDATA_GENERAL, IFF_UP, IFF_RUNNING, HOST_VM_INFO64, HOST_VM_INFO64_COUNT, PROC_PIDLISTFDS, PROC_PIDTASKINFO } = sdk.constants;
+        const self = yield* processes.instance(process.pid);
         const page = ByteSize.bytes(ffi.getUint64(lib.getSymbol('vm_kernel_page_size')));
         const host = yield* Effect.acquireRelease(Effect.sync(native.mach_host_self), (port) => Effect.sync(() => native.mach_port_deallocate(ffi.getUint32(lib.getSymbol('mach_task_self_')), port)));
         const running = IFF_UP | IFF_RUNNING;
@@ -72,11 +74,18 @@ const KernelStatistics = Layer.effect(
             if (held <= 0) {
                 return yield* refused(call);
             }
-            return { threads: Number(decodeTask(info).pti_threadnum), virtual: ByteSize.bytes(decodeSizes(info).pti_virtual_size), descriptors: held / fdinfo.size };
+            const usage = yield* processes.resourceUsage(self);
+            return {
+                threads: Number(decodeTask(info).pti_threadnum),
+                virtual: ByteSize.bytes(decodeSizes(info).pti_virtual_size),
+                footprint: usage.ri_phys_footprint,
+                descriptors: held / fdinfo.size,
+                disk: { read: usage.ri_diskio_bytesread, write: usage.ri_diskio_byteswritten },
+            };
         });
         return { interfaces, memory, task };
     }),
-).pipe(Layer.provide(DarwinFfi.layer));
+).pipe(Layer.provide([DarwinFfi.layer, Processes.layer]));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
