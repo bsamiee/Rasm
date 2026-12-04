@@ -13,11 +13,11 @@ import type { CliOptions, parseCLI, TestsNotFoundError, Vitest } from 'vitest/no
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Options = Schema.Struct({
-    config: Schema.String.annotate({ description: 'Vitest configuration file the run loads, relative to the workspace root, whose folder the run starts from' }),
-    projects: Schema.Array(Schema.String).annotate({ description: 'Vitest projects the task runs, passed as --project' }),
-    attachmentsDir: Schema.optionalKey(Schema.String).annotate({ description: "Folder the task's projects write attachments to, relative to the workspace root, the run's attachmentsDir where the task runs alone" }),
+    config: Schema.String.annotate({ description: 'Vitest configuration relative to the workspace root, its folder the working directory' }),
+    projects: Schema.Array(Schema.String).annotate({ description: 'Names of Vitest projects to run' }),
+    attachmentsDir: Schema.optionalKey(Schema.String).annotate({ description: 'Folder of test attachments, relative to the workspace root' }),
 }).annotate({
-    description: "Runs vitest run once in a child process over projects of tasks sharing a configuration and its options, with one Vite server and one worker pool the configuration's maxWorkers sizes, and decides each task from test modules of its own projects",
+    description: 'Runs Vitest once over the projects of tasks sharing a configuration and arguments, an error no project owns failing each task',
 });
 const Run = Schema.fromJsonString(Schema.Struct({ root: Schema.String, words: Schema.Array(Schema.String), group: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, options: Schema.toType(Options), project: Schema.Struct({ data: Schema.Struct({ root: Schema.String }) }) })) }));
 const Outcome = Schema.Exit(Schema.Array(Schema.Struct({ task: Schema.String, result: Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, startTime: Schema.optionalKey(Schema.Finite), endTime: Schema.optionalKey(Schema.Finite) }) })), Schema.ErrorInstance(), Schema.Defect()).pipe(
@@ -57,7 +57,7 @@ const run = Effect.gen(function* () {
         ...[...vitest.state.idMap.values()].flatMap(({ file, fullName, result }) => (result?.state === 'fail' ? (result.errors ?? []) : []).map(({ stack, message }) => ({ by: owners.get(file.projectName ?? ''), said: `FAIL ${file.projectName} ${fullName}\n${stack ?? message}` }))),
         ...(vitest.config.dangerouslyIgnoreUnhandledErrors ? [] : vitest.state.getUnhandledErrors()).map((error) => ({ by: Predicate.hasProperty(error, 'VITEST_TEST_PATH') && Predicate.isString(error.VITEST_TEST_PATH) ? owner(error.VITEST_TEST_PATH) : null, said: `unhandled error: ${Formatter.format(error)}` })),
     ];
-    const exited = reports.length === 0 && Predicate.isTruthy(process.exitCode) ? [{ by: null, said: `vitest run over ${config} sets exit code ${process.exitCode} with no test failing, as a run-level check such as the import duration limit failed` }] : [];
+    const exited = reports.length === 0 && Predicate.isTruthy(process.exitCode) ? [{ by: null, said: `vitest run over ${config} sets exit code ${process.exitCode} with no test failing, as a run-level check failed` }] : [];
     return group.map(({ id }) => {
         const own = vitest.state.getFiles().filter(({ projectName = '' }) => owners.get(projectName) === id);
         const lines = [...(own.length > 0 || vitest.config.passWithNoTests ? [] : [`no test module of ${id} ran`]), ...[...reports, ...exited].filter(({ by }) => (by ?? id) === id).map(Struct.get('said'))];

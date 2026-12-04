@@ -5,22 +5,21 @@
     "properties": {
         "config": {
             "type": "string",
-            "description": "Vitest configuration file the run loads, relative to the workspace root, whose folder the run starts from"
+            "description": "Vitest configuration relative to the workspace root, its folder the working directory"
         },
         "projects": {
             "type": "array",
-            "description": "Vitest projects the task runs, passed as --project",
+            "description": "Names of Vitest projects to run",
             "items": {
                 "type": "string"
             }
         },
         "attachmentsDir": {
             "type": "string",
-            "description": "Folder the task's projects write attachments to, relative to the workspace root, the run's attachmentsDir where the task runs alone"
+            "description": "Folder of test attachments, relative to the workspace root"
         },
         "__unparsed__": {
             "type": "array",
-            "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
@@ -33,5 +32,5 @@
     },
     "required": ["config", "projects"],
     "additionalProperties": true,
-    "description": "Runs vitest run once in a child process over projects of tasks sharing a configuration and its options, with one Vite server and one worker pool the configuration's maxWorkers sizes, and decides each task from test modules of its own projects"
+    "description": "Runs Vitest once over the projects of tasks sharing a configuration and arguments, an error no project owns failing each task"
 }

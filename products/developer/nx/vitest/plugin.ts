@@ -68,7 +68,6 @@ const { createNodes } = infer(import.meta.url, '**/{vite,vitest}.config.{js,mjs,
                         inputs: ['default', ...globs, ...(yield* workspace.configInputs(root, config)), 'platform', { env: 'NODE_ENV' }],
                         outputs,
                         metadata: {
-                            description: 'Runs every Vitest project of the suite with vitest run, a suite without a browser provider in one run with every other such suite of the configuration the same nx run tests, as a batch holds every other Nx task until it ends',
                             help: { command: `${workspace.exec} vitest run --help`, example: { args: ['--reporter', 'verbose'] } },
                         },
                     };
@@ -77,7 +76,7 @@ const { createNodes } = infer(import.meta.url, '**/{vite,vitest}.config.{js,mjs,
             );
             const clean = {
                 configurations: { cache: { commands: [['vitest', '--clearCache', '--config', basename(file)]], cwd: dirname(file) } },
-                metadata: { description: `Under configuration cache, empties every Vitest cache of ${file} with vitest --clearCache`, help: { command: `${workspace.exec} vitest --help`, example: { args: ['--clearCache'] } } },
+                metadata: { description: `Under configuration cache, empties every Vitest cache of ${file}`, help: { command: `${workspace.exec} vitest --help`, example: { args: ['--clearCache'] } } },
             };
             const owner = Option.filter(Array.findFirst(ancestorDirectories(file), workspace.isProject), () => suites.length > 0);
             const cleaned = Option.toArray(owner).map((root) => ({ root, metadata: { technologies: ['vitest'] }, targets: { 'clean--vitest': clean } }));
