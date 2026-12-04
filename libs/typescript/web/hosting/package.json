@@ -61,7 +61,9 @@
         "@cloudflare/build-output-utils": "catalog:",
         "@cloudflare/vite-plugin": "catalog:",
         "@cloudflare/workers-types": "catalog:",
+        "@effect/platform-cloudflare": "catalog:",
         "@effect/platform-node": "catalog:",
+        "@opentelemetry/semantic-conventions": "catalog:",
         "@pulumi/cloudflare": "catalog:",
         "@pulumi/command": "catalog:",
         "@pulumi/pulumi": "catalog:",
@@ -87,7 +89,9 @@
     "peerDependencies": {
         "@cloudflare/build-output-utils": "catalog:peers",
         "@cloudflare/vite-plugin": "catalog:peers",
+        "@effect/platform-cloudflare": "catalog:peers",
         "@effect/platform-node": "catalog:peers",
+        "@opentelemetry/semantic-conventions": "catalog:peers",
         "@pulumi/cloudflare": "catalog:peers",
         "@pulumi/command": "catalog:peers",
         "@pulumi/pulumi": "catalog:peers",
@@ -113,7 +117,13 @@
         "@cloudflare/vite-plugin": {
             "optional": true
         },
+        "@effect/platform-cloudflare": {
+            "optional": true
+        },
         "@effect/platform-node": {
+            "optional": true
+        },
+        "@opentelemetry/semantic-conventions": {
             "optional": true
         },
         "@pulumi/cloudflare": {
