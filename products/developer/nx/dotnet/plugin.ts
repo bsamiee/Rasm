@@ -83,8 +83,8 @@ const locateHost = Effect.fnUntraced(function* (workspaceRoot: string, matched: 
     const fs = yield* FileSystem.FileSystem;
     const [host, published, editable] = yield* Effect.all([Effect.promise(() => which('dotnet', { nothrow: true })), fs.exists(ANALYZER), fs.exists(SOURCE)], { concurrency: 'unbounded' });
     if (host === null || !published) {
-        const reason = host === null ? 'no folder of PATH holds dotnet' : `${relative(workspaceRoot, ANALYZER)} is absent, ${describePublish(workspaceRoot)}`;
-        yield* Effect.when(Effect.logWarning(`No MSBuild project of the workspace enters the graph, as ${reason}`), Effect.succeed(matched.some((file) => PROJECTS.includes(extname(file)))));
+        const reason = host === null ? 'dotnet absent' : `${relative(workspaceRoot, ANALYZER)} absent, ${describePublish(workspaceRoot)}`;
+        yield* Effect.when(Effect.logWarning(`no MSBuild project: ${reason}`), Effect.succeed(matched.some((file) => PROJECTS.includes(extname(file)))));
         return Option.none<string>();
     }
     const folder = normalizePath(relative(workspaceRoot, dirname(SOURCE)));
@@ -101,9 +101,9 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, matched: rea
     const [fs, limit, dumps] = yield* Effect.all([FileSystem.FileSystem, timeout, Config.option(Config.String('DOTNET_DbgMiniDumpName'))]);
     yield* Effect.forEach(Option.toArray(dumps), (at) => fs.makeDirectory(dirname(at), { recursive: true }), { discard: true });
     const report = yield* spawn(argv, { cwd: workspaceRoot, env: ENVIRONMENT, stdin: Stream.encodeText(Stream.make(matched.join('\n'))), detached: undefined, forceKillAfter: '100 millis' }).pipe(
-        Effect.timeoutOrElse({ duration: limit, orElse: () => new Cause.UnknownError(limit, `${CommandLine.display(argv)} ran past ${Duration.format(limit)}, set NX_DOTNET_PROJECT_GRAPH_TIMEOUT to a higher count of seconds`) }),
+        Effect.timeoutOrElse({ duration: limit, orElse: () => new Cause.UnknownError(limit, `${CommandLine.display(argv)} ran past ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds`) }),
         Effect.flatMap(Schema.decodeEffect(Report)),
-        Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${CommandLine.display(argv)} printed a report this plugin cannot read, as ${relative(workspaceRoot, ANALYZER)} predates the plugin, ${describePublish(workspaceRoot)}`)),
+        Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `report of ${relative(workspaceRoot, ANALYZER)} does not decode, ${describePublish(workspaceRoot)}`)),
     );
     const read = Array.dedupe([...report.nodes.flatMap(({ inputs }) => inputs), ...Object.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])]);
     const tracked = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, read)));
@@ -136,7 +136,7 @@ const findDependencies = (nodes: readonly Node[], projects: Readonly<Record<stri
         ];
     });
 
-const metadata = (verb: string, description: string) => ({ description, help: { command: `dotnet ${verb} --help`, example: { args: ['--verbosity', 'detailed'] } } });
+const metadata = (verb: string) => ({ help: { command: `dotnet ${verb} --help`, example: { args: ['--verbosity', 'detailed'] } } });
 
 const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option<string>): Record<string, TargetConfiguration> => {
     const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
@@ -166,23 +166,23 @@ const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option
                 };
             }),
             dependsOn: ['^build--dotnet', ...(node.implicit.length > 0 ? [{ projects: [...node.implicit], target: 'build--*' }] : [])],
-            metadata: metadata(verb, `${node.publishable ? 'Builds and publishes' : 'Builds'} ${node.name} and its references in one MSBuild run with dotnet ${verb}, in configuration ${node.evaluated.configuration} unless the run names another the project declares`),
+            metadata: metadata(verb),
         },
         'check--dotnet-build': {
             executor: 'nx:noop',
             dependsOn: ['build--dotnet'],
             inputs: readInputs(inputs, 'default', '^default', 'platform'),
-            metadata: metadata('build', `Checks ${node.name} through the compile of build--dotnet, which fails on each compiler error, every warning included under TreatWarningsAsErrors`),
+            metadata: metadata('build'),
         },
         'check--dotnet-format': {
             ...restyle(['format', 'style', '--verify-no-changes']),
             cache: true,
-            metadata: metadata('format', `Fails on each IDE code style finding of warning severity or higher in ${node.name}, those no code fix resolves included, with dotnet format style --verify-no-changes run once per target framework, as no build runs IDE rules`),
+            metadata: metadata('format'),
         },
         'fix--dotnet-format': {
             ...restyle(['format', 'style'], ['format', 'analyzers']),
             parallelism: false,
-            metadata: metadata('format', `Applies the code style and analyzer fixes of ${node.name} with dotnet format style and analyzers, one task at a time, as concurrent runs editing a source file two projects compile keep the edits of one run alone`),
+            metadata: metadata('format'),
         },
         ...(node.test && {
             'test--dotnet': {
@@ -200,26 +200,20 @@ const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option
                 cache: true,
                 inputs: readInputs(node.loaded, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, 'platform'),
                 outputs: [...node.results.map((at) => posix.join('{workspaceRoot}', at)), posix.join('{projectRoot}', '{options.results-directory}')],
-                metadata: metadata(
-                    'test',
-                    `Tests the build build--dotnet wrote for ${node.name} with dotnet test --no-build, after a locked restore of the project alone that fetches only packages the machine lacks and writes no lock file and after removing the TRX reports of the last run, which the test platform warns on overwriting, keeping its dumps, crash reports, and logs, cached under the binaries the builds wrote and the files loading the project reads, as sources and compiler settings reach the tests through those binaries alone`,
-                ),
+                metadata: metadata('test'),
             },
         }),
         ...(node.packable && {
             'pack--dotnet': {
                 ...compile('{projectRoot}/**/*', ({ configuration, packed }) => ({ command: ['pack', '--no-build', '-restore', '--configuration', configuration], outputs: [posix.join(packed, '*.nupkg')] })),
                 dependsOn: ['build--dotnet'],
-                metadata: metadata('pack', `Packs the build build--dotnet wrote for ${node.name} into its PackageOutputPath with dotnet pack --no-build, which compiles nothing`),
+                metadata: metadata('pack'),
             },
             ...(node.pushed && {
                 'nx-release-publish': {
                     options: { publish: ['dotnet', 'nuget', 'push', '--skip-duplicate'], credential: 'NUGET_API_KEY', flag: '--api-key' },
                     dependsOn: ['pack--dotnet'],
-                    metadata: {
-                        description: `Pushes the package pack--dotnet wrote for ${node.name} to the default push source NuGet resolves under the key NUGET_API_KEY holds with dotnet nuget push --skip-duplicate, and names NUGET_API_KEY and pushes nothing where it is unset`,
-                        help: { command: 'dotnet nuget push --help', example: { options: { dryRun: true } } },
-                    },
+                    metadata: { help: { command: 'dotnet nuget push --help', example: { options: { dryRun: true } } } },
                 },
             }),
         }),
@@ -298,7 +292,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...P
                                 options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: ENVIRONMENT }, { apply: restore }] },
                                 inputs: Array.dedupe([...declared, ...upgrade.map((at) => posix.join('{workspaceRoot}', at))]),
                                 metadata: {
-                                    description: `Moves each central package version ${solution} projects read to the newest release its version range admits and its consumers' frameworks support with ${CommandLine.display(move)}, then rewrites lock files with ${CommandLine.display(restore)}`,
+                                    description: `Moves the central package versions of ${solution} to the newest release their ranges and consuming frameworks allow, then its lock files`,
                                     help: { command: 'dotnet restore --help', example: { options: { dryRun: true } } },
                                 },
                             },
@@ -307,14 +301,11 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...P
                                 options: { command, cwd: root },
                                 cache: true,
                                 inputs: [...declared, { runtime: 'dotnet --version' }],
-                                metadata: {
-                                    description: `Fails where a lock file of ${solution} disagrees with the central package versions, project files, or NuGet settings its projects read, with ${CommandLine.display(command)}, as task hashes reach a version change through lock files alone`,
-                                    help: { command: 'dotnet restore --help', example: { args: ['--verbosity', 'detailed'] } },
-                                },
+                                metadata: metadata('restore'),
                             },
                             'clean--nuget': {
                                 configurations: { cache: { commands: [purge], cwd: root } },
-                                metadata: { description: `Under configuration cache, empties every NuGet local folder ${solution} reads, the global packages, HTTP cache, temp, and plugin cache, with ${purge.join(' ')}`, help: { command: 'dotnet nuget locals --help', example: { args: [] } } },
+                                metadata: { help: { command: 'dotnet nuget locals --help', example: { args: [] } } },
                             },
                         },
                     },

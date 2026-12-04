@@ -132,7 +132,7 @@ describe('analyzer process', () => {
 
         const graph = await workspace.write({ 'package.json': JSON.stringify({ name: '@fixture/root', workspaces: ['tools/*'] }), 'tools/web/package.json': JSON.stringify({ name: '@fixture/web' }), 'apps/App/App.csproj': LIBRARY, 'libs/Core/Core.csproj': LIBRARY }).graph({ createNodes, createDependencies });
 
-        expect([Object.keys(graph.nodes).toSorted(), logged.mock.calls.filter((call) => call.join(' ').includes('No MSBuild project of the workspace enters the graph')).length]).toStrictEqual([['@fixture/web'], 1]);
+        expect([Object.keys(graph.nodes).toSorted(), logged.mock.calls.filter((call) => call.join(' ').includes('no MSBuild project: dotnet absent')).length]).toStrictEqual([['@fixture/web'], 1]);
     });
 
     it('refuses an analyzer running past NX_DOTNET_PROJECT_GRAPH_TIMEOUT seconds, naming the variable and no file, as one analysis reads them all', async ({ workspace, scratch }) => {
@@ -141,13 +141,13 @@ describe('analyzer process', () => {
 
         const graph = workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph({ createNodes, createDependencies });
 
-        await expect(graph).rejects.toSatisfy(refused(/ran past 1s, set NX_DOTNET_PROJECT_GRAPH_TIMEOUT to a higher count of seconds$/u));
+        await expect(graph).rejects.toSatisfy(refused(/ran past 1s, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds$/u));
         await expect(graph).rejects.toHaveProperty(['errors', 0, 'errors', 0, 0], null);
     });
 
     it('refuses a report it cannot decode, naming the command that builds the analyzer', async ({ workspace, scratch }) => {
         replacePath(scratch('dotnet-garbled-'), { dotnet: 'echo Unhandled exception. System.IO.FileNotFoundException' });
 
-        await expect(workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph({ createNodes, createDependencies })).rejects.toSatisfy(refused(/printed a report this plugin cannot read, .* dotnet publish \S+\/analyzer\/MsbuildAnalyzer\.csproj --output \S+\/analyzer\/dist builds it: /u));
+        await expect(workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph({ createNodes, createDependencies })).rejects.toSatisfy(refused(/MsbuildAnalyzer\.dll does not decode, dotnet publish \S+\/analyzer\/MsbuildAnalyzer\.csproj --output \S+\/analyzer\/dist builds it: /u));
     });
 });

@@ -5,14 +5,13 @@ import { Array, Config, Effect, FileSystem, Option, Path, Schema } from 'effect'
 
 const execute = executor(
     Schema.Struct({
-        commands: Schema.String.pipe(Schema.NonEmptyArray, Schema.NonEmptyArray).annotate({ description: 'dotnet format subcommands and their switches, run in order, which the plugin infers' }),
-        project: Schema.String.annotate({ description: 'Project file the commands run on' }),
+        commands: Schema.String.pipe(Schema.NonEmptyArray, Schema.NonEmptyArray).annotate({ description: 'Arguments of dotnet per command, a failed one stopping no other' }),
+        project: Schema.String.annotate({ description: 'Project file, relative to the workspace root' }),
         frameworks: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({
-            description: 'Target frameworks each command runs once for with --framework, inferred for a multi-targeted project, which dotnet format otherwise analyzes for its first target framework alone',
+            description: 'Target frameworks each command runs once for, dotnet format analyzing the first alone without them',
         }),
     }).annotate({
-        description:
-            'Runs dotnet format commands in order on one project, once per target framework the options name, formatting the files of that project alone, linked files included, under a TMPDIR in CACHE_DIR where that is set, as .NET reads TMPDIR on Unix and the MSBuild build host of Roslyn leaves the socket of its named pipe there',
+        description: 'Runs dotnet format commands on a project',
     }),
     function* ({ commands, project, frameworks = [], __unparsed__: words }, { root }) {
         const [path, fs, cache] = yield* Effect.all([Path.Path, FileSystem.FileSystem, Config.option(Config.String('CACHE_DIR'))]);

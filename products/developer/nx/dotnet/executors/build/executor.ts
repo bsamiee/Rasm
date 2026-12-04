@@ -11,14 +11,14 @@ const Outcomes = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struc
 
 const execute = batchExecutor(
     Schema.Struct({
-        project: Schema.String.annotate({ description: 'Project file to build' }),
-        command: Schema.NonEmptyArray(Schema.String).annotate({ description: 'dotnet verb and its switches for the configuration, which the plugin infers' }),
-        outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Folders and files the configuration writes, which the target's outputs name through {options.outputs.<n>}" }),
+        project: Schema.String.annotate({ description: 'Project file, relative to the workspace root' }),
+        command: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Arguments of dotnet, its verb first' }),
+        outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Paths the target outputs name as {options.outputs.<n>}' }),
         solution: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
-            description: 'Configuration|Platform of each project file the build reaches, passed as CurrentSolutionConfigurationContents, which the plugin infers where a reached project lacks the configuration',
+            description: 'Configuration|Platform of each project file the build reaches, passed as CurrentSolutionConfigurationContents',
         }),
     }).annotate({
-        description: "Runs dotnet build, publish, or pack once over a generated traversal project of every batched project, as the MSBuild target named for the verb or the -t a run passes, restoring inside the run, letting MSBuild order the projects, and reporting each project's own result from the run's binary log",
+        description: 'Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run, each decided by the binary log',
     }),
     (tasks, { root, taskGraph }) => {
         const groups = tasks.reduce<readonly Array.NonEmptyReadonlyArray<(typeof tasks)[number]>[]>((ordered, task) => {

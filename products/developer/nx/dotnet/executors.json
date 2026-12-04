@@ -5,12 +5,12 @@
             "batchImplementation": "./dist/executors/build/executor#execute",
             "preferBatch": true,
             "schema": "./executors/build/schema.json",
-            "description": "Runs dotnet build, publish, or pack once over a generated traversal project of every batched project, as the MSBuild target named for the verb or the -t a run passes, restoring inside the run, letting MSBuild order the projects, and reporting each project's own result from the run's binary log"
+            "description": "Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run, each decided by the binary log"
         },
         "format": {
             "implementation": "./dist/executors/format/executor#execute",
             "schema": "./executors/format/schema.json",
-            "description": "Runs dotnet format commands in order on one project, once per target framework the options name, formatting the files of that project alone, linked files included, under a TMPDIR in CACHE_DIR where that is set, as .NET reads TMPDIR on Unix and the MSBuild build host of Roslyn leaves the socket of its named pipe there"
+            "description": "Runs dotnet format commands on a project"
         }
     }
 }

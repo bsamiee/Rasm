@@ -19,7 +19,7 @@ const splitVersion = (text: string, at: string) => {
         Option.map(({ subElements }) => subElements.filter(({ name }) => name === 'PropertyGroup').flatMap((group) => group.subElements.filter(({ name }) => name === 'Version'))),
         Option.flatMap(Array.findLast(({ textContents }) => Array.head(textContents))),
         Option.map(({ position: { startOffset, endOffset } }) => [text.slice(0, startOffset), text.slice(startOffset, endOffset + 1), text.slice(endOffset + 1)] as const),
-        Effect.fromOption(() => new Cause.NoSuchElementError(`${at} states no Version property, which nx release reads and writes in the project file`)),
+        Effect.fromOption(() => new Cause.NoSuchElementError(`${at}: no Version property in a PropertyGroup`)),
     );
 };
 
