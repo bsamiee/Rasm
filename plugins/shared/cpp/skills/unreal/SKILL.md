@@ -52,6 +52,26 @@ One function compiles at `-O0` in any configuration through macros:
 - `UE_DISABLE_OPTIMIZATION_SHIP` and `UE_ENABLE_OPTIMIZATION_SHIP` are the forms committed code keeps
 - `PRAGMA_DISABLE_OPTIMIZATION` is deprecated
 
+Module sources compile as Objective-C++ under manual reference counting, so a source written for ARC (an ARC `#error` guard, `__bridge_retained`) builds once its module sets the rules the engine's own ARC modules set:
+
+```csharp
+bEnableObjCAutomaticReferenceCounting = true;
+PCHUsage = PCHUsageMode.NoPCHs;
+```
+
+- ARC beside a shared precompiled header fails every source with `Objective-C automated reference counting was disabled in precompiled file`
+- Both rules apply to every source of the module, its C++ sources included
+
+Foundation imported after an engine header fails with `definition of type 'FVector' conflicts with type alias`, as CarbonCore declares its own `FVector`, and the engine's wrapper around the import clears it:
+
+```objcpp
+#pragma push_macro("FVector")
+#define FVector FVectorWorkaround
+#import <Foundation/Foundation.h>
+#undef FVector
+#pragma pop_macro("FVector")
+```
+
 Engine frames read no locals and answer `debug map object file "/Users/build/..." containing debug info does not exist` until the Launcher option Editor symbols for debugging installs engine symbols.
 
 Launcher installs sign `.app` editors ad hoc with `com.apple.security.get-task-allow` and `-Cmd` binaries ad hoc with no hardened runtime, so each takes an attach as installed.
