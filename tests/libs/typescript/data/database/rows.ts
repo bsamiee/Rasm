@@ -2,7 +2,7 @@ import { assert, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Column } from '@rasm/database/column';
 import { Engine } from '@rasm/database/engine';
-import { Relation } from '@rasm/database/relation';
+import { Table } from '@rasm/database/table';
 import { Array, BigDecimal, DateTime, Effect, Exit, Option, Order, Schema, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { declared, pending, sampled, type Store, stored } from '#/reconciling';
@@ -25,14 +25,14 @@ const marks = { open: '[', close: ']' };
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Text = Schema.String.check(Schema.makeFilter((text) => text.isWellFormed() && !text.includes('\0'), { expected: 'well-formed text without U+0000' }));
-const parents = Relation.make('parents', { id: Schema.String, label: Schema.String });
-const children = Relation.make('children', { id: Schema.String, parentId: Schema.String, rank: Schema.Int }, { references: [{ columns: ['parentId'], table: parents, onDelete: 'CASCADE' }] });
-const annotated = Relation.make('parents', { ...parents.schema.fields, note: Schema.NullOr(Schema.String) });
-const ranked = Relation.make('parents', { ...parents.schema.fields, label: Schema.Literals(['Parent', 'Guardian']) }, { retype: ['label'] });
-const authors = Relation.make('authors', { id: Schema.String, favorite: Schema.NullOr(Schema.String) });
-const books = Relation.make('books', { id: Schema.String, authorId: Schema.String }, { references: [{ columns: ['authorId'], table: authors }] });
-const readers = Relation.make('authors', authors.schema.fields, { references: [{ columns: ['favorite'], table: books }] });
-const values = Relation.make('values', {
+const parents = Table.make('parents', { id: Schema.String, label: Schema.String });
+const children = Table.make('children', { id: Schema.String, parentId: Schema.String, rank: Schema.Int }, { references: [{ columns: ['parentId'], table: parents, onDelete: 'CASCADE' }] });
+const annotated = Table.make('parents', { ...parents.schema.fields, note: Schema.NullOr(Schema.String) });
+const ranked = Table.make('parents', { ...parents.schema.fields, label: Schema.Literals(['Parent', 'Guardian']) }, { retype: ['label'] });
+const authors = Table.make('authors', { id: Schema.String, favorite: Schema.NullOr(Schema.String) });
+const books = Table.make('books', { id: Schema.String, authorId: Schema.String }, { references: [{ columns: ['authorId'], table: authors }] });
+const readers = Table.make('authors', authors.schema.fields, { references: [{ columns: ['favorite'], table: books }] });
+const values = Table.make('values', {
     id: Column.Uuid,
     count: Schema.BigIntFromString.check(Schema.isBetweenBigInt(int64)),
     amount: Schema.BigDecimalFromString,
@@ -46,34 +46,34 @@ const values = Relation.make('values', {
 });
 const Written = values.schema.pipe(Schema.Array, Schema.fromJsonString);
 const Generated = Schema.NonEmptyArray(Schema.Struct(Struct.omit(values.schema.fields, ['id']))).check(Schema.isMaxLength(ids.length));
-const events = Relation.make('events', { id: Schema.String, tenant: Schema.Int, at: Schema.DateTimeUtcFromString, kind: Schema.Literals(['view', 'buy']), note: Schema.NullOr(Schema.String) }, { indexes: [{ columns: ['tenant', 'at'] }] });
-const accounts = Relation.make(
+const events = Table.make('events', { id: Schema.String, tenant: Schema.Int, at: Schema.DateTimeUtcFromString, kind: Schema.Literals(['view', 'buy']), note: Schema.NullOr(Schema.String) }, { indexes: [{ columns: ['tenant', 'at'] }] });
+const accounts = Table.make(
     'accounts',
     { id: Column.Uuid, email: Schema.String.check(Schema.isAscii()), deletedAt: Schema.NullOr(Schema.DateTimeUtcFromString), profile: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })), plan: Schema.String, active: Schema.BooleanFromBit },
     {
-        projections: { plan: { from: 'profile', path: ['plan'] }, active: { where: { deletedAt: null } } },
+        generated: { plan: { from: 'profile', path: ['plan'] }, active: { where: { deletedAt: null } } },
         indexes: [
             { columns: [{ casefold: 'email' }], unique: true, where: { deletedAt: null } },
             { columns: ['plan'], include: ['email'] },
         ],
     },
 );
-const notes = Relation.make('notes', { id: Schema.Int, title: Schema.String, body: Schema.String }, { search: { columns: ['title', 'body'], tokenizer: { configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61 remove_diacritics 2' } } });
-const fragments = Relation.make('fragments', notes.schema.fields, { search: { columns: ['title', 'body'], tokenizer: 'trigram' } });
+const notes = Table.make('notes', { id: Schema.Int, title: Schema.String, body: Schema.String }, { search: { columns: ['title', 'body'], tokenizer: { configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61 remove_diacritics 2' } } });
+const fragments = Table.make('fragments', notes.schema.fields, { search: { columns: ['title', 'body'], tokenizer: 'trigram' } });
 const featured = Array.make(parents, children, accounts, events, notes, fragments, values);
 const written = Array.make({ id: 1, title: 'Concrete shell', body: 'Thin vaults' }, { id: 2, title: 'Timber frame', body: 'Glulam beams' }, { id: 3, title: 'Café crème', body: 'Voûte mince' });
-const searches: readonly { readonly relation: typeof notes; readonly text: string; readonly titles: readonly string[] }[] = [
-    { relation: notes, text: 'vaults', titles: ['Concrete shell'] },
-    { relation: notes, text: '"vaults', titles: ['Concrete shell'] },
-    { relation: notes, text: 'cafe CREME', titles: ['Café crème'] },
-    { relation: notes, text: 'shell thin', titles: ['Concrete shell'] },
-    { relation: notes, text: 'vault', titles: [] },
-    { relation: fragments, text: 'lulam', titles: ['Timber frame'] },
-    { relation: fragments, text: 'am', titles: ['Timber frame'] },
-    { relation: fragments, text: 'é', titles: ['Café crème'] },
-    { relation: fragments, text: 'shell Thin', titles: [] },
-    { relation: fragments, text: '%', titles: [] },
-    { relation: fragments, text: '_', titles: [] },
+const searches: readonly { readonly table: typeof notes; readonly text: string; readonly titles: readonly string[] }[] = [
+    { table: notes, text: 'vaults', titles: ['Concrete shell'] },
+    { table: notes, text: '"vaults', titles: ['Concrete shell'] },
+    { table: notes, text: 'cafe CREME', titles: ['Café crème'] },
+    { table: notes, text: 'shell thin', titles: ['Concrete shell'] },
+    { table: notes, text: 'vault', titles: [] },
+    { table: fragments, text: 'lulam', titles: ['Timber frame'] },
+    { table: fragments, text: 'am', titles: ['Timber frame'] },
+    { table: fragments, text: 'é', titles: ['Café crème'] },
+    { table: fragments, text: 'shell Thin', titles: [] },
+    { table: fragments, text: '%', titles: [] },
+    { table: fragments, text: '_', titles: [] },
 ];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -90,7 +90,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
             yield* Catalog.reconcile(declared([parents, children]));
             yield* Engine.atomic([sql`INSERT INTO parents ${sql.insert({ id: 'p', label: 'Parent' })}`, sql`INSERT INTO children ${sql.insert({ id: 'a', parentId: 'p', rank: 1 })}`]);
             yield* sql`UPDATE children SET ${sql.update({ parentId: 'p', rank: 2 })} WHERE ${sql('parentId')} = ${'p'}`;
-            assert.deepStrictEqual({ decoded: yield* Relation.select(children, { parentId: ['p'] }), raw: yield* sql.withoutTransforms()`SELECT parent_id FROM children` }, { decoded: [{ id: 'a', parentId: 'p', rank: 2 }], raw: [{ parent_id: 'p' }] });
+            assert.deepStrictEqual({ decoded: yield* Table.select(children, { parentId: ['p'] }), raw: yield* sql.withoutTransforms()`SELECT parent_id FROM children` }, { decoded: [{ id: 'a', parentId: 'p', rank: 2 }], raw: [{ parent_id: 'p' }] });
         }),
     );
     it.effect(
@@ -98,10 +98,10 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             yield* Catalog.reconcile(declared([parents, children]));
-            yield* Relation.insert(parents, [{ id: 'p', label: 'Parent' }]);
-            yield* Relation.insert(children, [{ id: 'a', parentId: 'p', rank: 1 }]);
+            yield* Table.insert(parents, [{ id: 'p', label: 'Parent' }]);
+            yield* Table.insert(children, [{ id: 'a', parentId: 'p', rank: 1 }]);
             const orphan = yield* Effect.flip(sql`INSERT INTO children ${sql.insert({ id: 'b', parentId: 'missing', rank: 2 })}`);
-            yield* Relation.remove(parents, { id: ['p'] });
+            yield* Table.remove(parents, { id: ['p'] });
             assert.deepStrictEqual({ fault: store.fault(orphan), children: yield* stored('children') }, { fault: store.reference, children: [] });
         }),
     );
@@ -111,8 +111,8 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
             const sql = yield* SqlClient.SqlClient;
             const catalog = declared([readers, books]);
             yield* Catalog.reconcile(catalog);
-            yield* Relation.insert(readers, [{ id: 'a', favorite: null }]);
-            yield* Relation.insert(books, [{ id: 'b', authorId: 'a' }]);
+            yield* Table.insert(readers, [{ id: 'a', favorite: null }]);
+            yield* Table.insert(books, [{ id: 'b', authorId: 'a' }]);
             const faults = yield* Effect.forEach([sql`INSERT INTO books ${sql.insert({ id: 'c', authorId: 'missing' })}`, sql`UPDATE authors SET favorite = 'missing' WHERE id = 'a'`], (write) => Effect.map(Effect.flip(write), store.fault));
             assert.deepStrictEqual({ faults, pending: yield* pending(catalog) }, { faults: [store.reference, store.reference], pending: { statements: [], concurrent: [] } });
         }),
@@ -121,8 +121,8 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         'keeps rows when concurrent catalogs extend and retype one table',
         Effect.fnUntraced(function* () {
             yield* Catalog.reconcile(declared([parents, children]));
-            yield* Relation.insert(parents, [{ id: 'p', label: 'Parent' }]);
-            yield* Relation.insert(children, [{ id: 'a', parentId: 'p', rank: 1 }]);
+            yield* Table.insert(parents, [{ id: 'p', label: 'Parent' }]);
+            yield* Table.insert(children, [{ id: 'a', parentId: 'p', rank: 1 }]);
             const [extended, retyped] = yield* Effect.all([Effect.exit(Catalog.reconcile(declared([annotated, children]))), Effect.exit(Catalog.reconcile(declared([ranked, children])))], { concurrency: 'unbounded' });
             assert.deepStrictEqual({ settled: Exit.isSuccess(extended) || Exit.isSuccess(retyped), parents: (yield* stored('parents')).map(Struct.pick(['id', 'label'])), children: yield* stored('children') }, { settled: true, parents: [{ id: 'p', label: 'Parent' }], children: [{ id: 'a', parentId: 'p', rank: 1 }] });
         }),
@@ -166,8 +166,8 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
             );
             const encoded = Schema.encodeEffect(Written);
             yield* Catalog.reconcile(declared([values]));
-            yield* Relation.insert(values, limits);
-            assert.deepStrictEqual(yield* Effect.flatMap(Relation.select(values, { count: [int64.minimum, int64.maximum] }, { order: ['id'] }), encoded), yield* encoded(limits));
+            yield* Table.insert(values, limits);
+            assert.deepStrictEqual(yield* Effect.flatMap(Table.select(values, { count: [int64.minimum, int64.maximum] }, { order: ['id'] }), encoded), yield* encoded(limits));
         }),
     );
     it.effect.prop(
@@ -178,7 +178,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
             const encoded = Schema.encodeEffect(Written);
             const expected = yield* encoded(batch);
             yield* Catalog.reconcile(declared([values]));
-            assert.deepStrictEqual(yield* Effect.all({ inserted: Effect.flatMap(Relation.insert(values, batch), encoded), selected: Effect.flatMap(Relation.select(values, { id: Array.map(batch, Struct.get('id')) }), encoded) }), { inserted: expected, selected: expected });
+            assert.deepStrictEqual(yield* Effect.all({ inserted: Effect.flatMap(Table.insert(values, batch), encoded), selected: Effect.flatMap(Table.select(values, { id: Array.map(batch, Struct.get('id')) }), encoded) }), { inserted: expected, selected: expected });
         }),
         sampled(store, 12),
     );
@@ -187,8 +187,8 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         Effect.fnUntraced(function* () {
             const batch = Array.makeBy(volume, (index) => event(`e${index}`, index % 3, index));
             yield* Catalog.reconcile(declared([events]));
-            const inserted = yield* Relation.insert(events, batch);
-            const selected = yield* Relation.select(events, { id: Array.map(batch, Struct.get('id')) }, { order: ['at'] });
+            const inserted = yield* Table.insert(events, batch);
+            const selected = yield* Table.select(events, { id: Array.map(batch, Struct.get('id')) }, { order: ['at'] });
             assert.deepStrictEqual({ inserted: inserted.length, selected }, { inserted: volume, selected: batch });
         }),
     );
@@ -198,11 +198,11 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
             const [stays, changes, arrives] = [event('a', 0, 1), event('b', 0, 2), event('c', 1, 3)];
             const changed = { ...changes, kind: 'buy' as const, at: DateTime.add(epoch, { days: 1 }) };
             yield* Catalog.reconcile(declared([events]));
-            const first = yield* Relation.upsert(events, [stays, changes]);
-            const second = yield* Relation.upsert(events, [stays, changed, arrives], 'at');
-            const repeated = yield* Effect.flip(Relation.upsert(events, [stays, stays]));
+            const first = yield* Table.upsert(events, [stays, changes]);
+            const second = yield* Table.upsert(events, [stays, changed, arrives], 'at');
+            const repeated = yield* Effect.flip(Table.upsert(events, [stays, stays]));
             assert.deepStrictEqual(
-                { first, second: Array.sortWith(second, ({ row }) => row.id, Order.String), repeated: repeated._tag, stored: yield* Relation.select(events, { tenant: [0, 1] }, { order: ['id'] }) },
+                { first, second: Array.sortWith(second, ({ row }) => row.id, Order.String), repeated: repeated._tag, stored: yield* Table.select(events, { tenant: [0, 1] }, { order: ['id'] }) },
                 {
                     first: [
                         { row: stays, inserted: true },
@@ -223,11 +223,11 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         Effect.fnUntraced(function* () {
             const [kept, added] = [event('a', 0, 1), event('b', 0, 2)];
             yield* Catalog.reconcile(declared([events]));
-            yield* Relation.insert(events, [kept]);
-            const ensured = yield* Relation.ensure(events, [{ ...kept, kind: 'buy' }, added]);
-            const repeated = yield* Relation.ensure(events, [event('c', 1, 3), event('c', 1, 4, 'buy')]);
-            const settled = yield* Relation.select(events, { id: ['c'] });
-            assert.deepStrictEqual({ ensured, repeated, once: settled.length, stored: yield* Relation.select(events, { tenant: [0] }, { order: ['id'] }) }, { ensured: [kept, added], repeated: settled, once: 1, stored: [kept, added] });
+            yield* Table.insert(events, [kept]);
+            const ensured = yield* Table.ensure(events, [{ ...kept, kind: 'buy' }, added]);
+            const repeated = yield* Table.ensure(events, [event('c', 1, 3), event('c', 1, 4, 'buy')]);
+            const settled = yield* Table.select(events, { id: ['c'] });
+            assert.deepStrictEqual({ ensured, repeated, once: settled.length, stored: yield* Table.select(events, { tenant: [0] }, { order: ['id'] }) }, { ensured: [kept, added], repeated: settled, once: 1, stored: [kept, added] });
         }),
     );
     it.effect(
@@ -235,16 +235,16 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         Effect.fnUntraced(function* () {
             const batch = Array.make(event('a', 0, 1), event('b', 0, 2), event('c', 0, 3), event('d', 1, 4), event('e', 1, 5, 'buy', 'kept'), event('f', 2, 6));
             yield* Catalog.reconcile(declared([events]));
-            yield* Relation.insert(events, batch);
+            yield* Table.insert(events, batch);
             assert.deepStrictEqual(
                 yield* Effect.all({
-                    listed: named(Relation.select(events, { tenant: [0, 2], kind: ['view'] })),
-                    excluded: named(Relation.select(events, { tenant: { not: [0] } })),
-                    absent: named(Relation.select(events, { note: [null] }, { limit: newest })),
-                    present: named(Relation.select(events, { note: { not: [null] } })),
-                    either: named(Relation.select(events, { note: [null, 'kept'], tenant: [1] })),
-                    descending: named(Relation.select(events, { tenant: [0] }, { order: [{ descending: 'at' }] })),
-                    newest: named(Relation.select(events, { tenant: [0, 1, 2] }, { order: [{ descending: 'at' }], limit: newest, per: 'tenant' })),
+                    listed: named(Table.select(events, { tenant: [0, 2], kind: ['view'] })),
+                    excluded: named(Table.select(events, { tenant: { not: [0] } })),
+                    absent: named(Table.select(events, { note: [null] }, { limit: newest })),
+                    present: named(Table.select(events, { note: { not: [null] } })),
+                    either: named(Table.select(events, { note: [null, 'kept'], tenant: [1] })),
+                    descending: named(Table.select(events, { tenant: [0] }, { order: [{ descending: 'at' }] })),
+                    newest: named(Table.select(events, { tenant: [0, 1, 2] }, { order: [{ descending: 'at' }], limit: newest, per: 'tenant' })),
                 }),
                 { listed: ['a', 'b', 'c', 'f'], excluded: ['d', 'e', 'f'], absent: ['a', 'b'], present: ['e'], either: ['d', 'e'], descending: ['c', 'b', 'a'], newest: ['c', 'b', 'e', 'd', 'f'] },
             );
@@ -255,19 +255,19 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         Effect.fnUntraced(function* () {
             const batch = Array.make(event('a', 0, 1), event('b', 1, 2), event('c', 0, 3));
             yield* Catalog.reconcile(declared([events]));
-            yield* Relation.insert(events, batch);
-            const removed = yield* Relation.remove(events, { tenant: [0] });
-            assert.deepStrictEqual({ removed: Array.sortWith(removed, Struct.get('id'), Order.String), stored: yield* Relation.select(events, { tenant: [0, 1] }) }, { removed: [batch[0], batch[2]], stored: [batch[1]] });
+            yield* Table.insert(events, batch);
+            const removed = yield* Table.remove(events, { tenant: [0] });
+            assert.deepStrictEqual({ removed: Array.sortWith(removed, Struct.get('id'), Order.String), stored: yield* Table.select(events, { tenant: [0, 1] }) }, { removed: [batch[0], batch[2]], stored: [batch[1]] });
         }),
     );
     it.effect(
         'keeps one live account per email ignoring ASCII case and computes columns from JSON and predicates',
         Effect.fnUntraced(function* () {
             yield* Catalog.reconcile(declared([accounts]));
-            yield* Relation.insert(accounts, [account(ids[0], 'A@example.com', true), account(ids[1], 'a@example.com', false)]);
-            const duplicate = yield* Effect.flip(Relation.insert(accounts, [account(ids[2], 'A@EXAMPLE.COM', false)]));
+            yield* Table.insert(accounts, [account(ids[0], 'A@example.com', true), account(ids[1], 'a@example.com', false)]);
+            const duplicate = yield* Effect.flip(Table.insert(accounts, [account(ids[2], 'A@EXAMPLE.COM', false)]));
             assert.deepStrictEqual(
-                { fault: store.fault(duplicate), stored: (yield* Relation.select(accounts, { plan: ['pro'] }, { order: ['id'] })).map(Struct.pick(['email', 'plan', 'active'])) },
+                { fault: store.fault(duplicate), stored: (yield* Table.select(accounts, { plan: ['pro'] }, { order: ['id'] })).map(Struct.pick(['email', 'plan', 'active'])) },
                 {
                     fault: store.unique,
                     stored: [
@@ -280,10 +280,10 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
     );
     it.effect.each(searches)(
         'finds $titles for $text',
-        Effect.fnUntraced(function* ({ relation, text, titles }) {
+        Effect.fnUntraced(function* ({ table, text, titles }) {
             yield* Catalog.reconcile(declared([notes, fragments]));
-            yield* Relation.insert(relation, written);
-            assert.deepStrictEqual(yield* Relation.search(relation, text, written.length).pipe(Effect.map(Array.map(({ row }) => row.title))), titles);
+            yield* Table.insert(table, written);
+            assert.deepStrictEqual(yield* Table.search(table, text, written.length).pipe(Effect.map(Array.map(({ row }) => row.title))), titles);
         }),
     );
     it.effect(
@@ -291,14 +291,14 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             yield* Catalog.reconcile(declared([notes, fragments]));
-            yield* Relation.insert(notes, written);
-            yield* Relation.insert(fragments, written);
+            yield* Table.insert(notes, written);
+            yield* Table.insert(fragments, written);
             const highlights = yield* Effect.all({
-                words: Effect.map(Relation.search(notes, 'cafe CREME', written.length, marks), Array.map(Struct.get('highlight'))),
-                fragments: Effect.map(Relation.search(fragments, 'lulam', written.length, marks), Array.map(Struct.get('highlight'))),
+                words: Effect.map(Table.search(notes, 'cafe CREME', written.length, marks), Array.map(Struct.get('highlight'))),
+                fragments: Effect.map(Table.search(fragments, 'lulam', written.length, marks), Array.map(Struct.get('highlight'))),
             });
             yield* sql`UPDATE notes SET body = 'Steel cables' WHERE id = 1`;
-            const followed = yield* Effect.forEach(['vaults', 'steel'], (text) => Relation.search(notes, text, written.length).pipe(Effect.map(Array.map(({ row }) => row.title))));
+            const followed = yield* Effect.forEach(['vaults', 'steel'], (text) => Table.search(notes, text, written.length).pipe(Effect.map(Array.map(({ row }) => row.title))));
             assert.deepStrictEqual({ highlights, followed }, { highlights: { words: [Option.some({ title: '[Café] [crème]', body: 'Voûte mince' })], fragments: [Option.some({ title: 'Timber frame', body: 'G[lulam] beams' })] }, followed: [[], ['Concrete shell']] });
         }),
     );

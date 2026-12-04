@@ -1,9 +1,10 @@
-import { Array, Effect, Equal, Filter, Formatter, Function, Graph, HashSet, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Equal, Filter, Formatter, Function, Graph, HashSet, Match, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { type SqlClient, SqlSchema, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
 import type { Column } from '#/column';
 import { Engine } from '#/engine';
-import { catalogDdl, constant, diff, literal, mergeTreeRefusals, referentialActions, replacement, Stamp, unsupported } from '#/reconcile';
+import { catalogDdl, constant, diff, literal, mergeTreeRefusals, replacement, Stamp, unsupported } from '#/reconcile';
+import { Table } from '#/table';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -18,7 +19,7 @@ const SqliteTable = Schema.Struct({
     withoutRowid: Schema.BooleanFromBit,
     sql: Schema.String,
     columns: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.OptionFromNullOr(Schema.String), required: Schema.BooleanFromBit, default: Schema.OptionFromNullOr(Schema.String), hidden: Schema.Int })),
-    references: Schema.Array(Schema.Struct({ target: Schema.String, onDelete: Schema.Literals(referentialActions), onUpdate: Schema.Literals(referentialActions), columns: Schema.NonEmptyArray(Schema.String), to: Schema.Array(Schema.String) })),
+    references: Schema.Array(Schema.Struct({ target: Schema.String, onDelete: Table.ReferentialAction, onUpdate: Table.ReferentialAction, columns: Schema.NonEmptyArray(Schema.String), to: Schema.Array(Schema.String) })),
     indexes: Schema.Array(Schema.Struct({ name: Schema.String, sql: Schema.String, unique: Schema.BooleanFromBit, partial: Schema.BooleanFromBit, keys: Schema.Array(Schema.Struct({ name: Schema.NullOr(Schema.String), collation: Schema.String, descending: Schema.BooleanFromBit })) })),
     triggers: Schema.Array(Schema.Struct({ name: Schema.String, sql: Schema.String })),
 });
@@ -44,7 +45,7 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
         search: ({ sql, name: table, owner, prefix, keys, reads, aliases }, { columns: searched, tokenizer }, text, pattern, marks, count) => {
             const virtual = sql(`${table}_fts`);
             const gram = 3;
-            const terms = Match.valueTags(tokenizer, { Trigram: () => [text], Words: () => text.trim().split(/\s+/u) })
+            const terms = Table.Tokenizer.$match(tokenizer, { Trigram: () => [text], Words: () => text.trim().split(/\s+/u) })
                 .map((term) => `"${term.replaceAll('"', '""')}"`)
                 .join(' ');
             const marked = Option.match(marks, {
@@ -52,7 +53,7 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
                 onSome: ({ open, close }) => sql.join('', false)(['json_object(', sql.csv(searched.flatMap((entry, index) => [literal(entry.name), sql`highlight(${virtual}, ${sql.literal(index.toString())}, ${open}, ${close})`])), ')']),
             });
             const { filter, rank } =
-                Predicate.isTagged(tokenizer, 'Trigram') && Array.fromIterable(text).length < gram ? { filter: sql.or(searched.map(({ name }) => sql`${virtual}.${sql(name)} LIKE ${pattern} ESCAPE '\\'`)), rank: sql.literal('0') } : { filter: sql`${virtual} MATCH ${terms}`, rank: sql`-${virtual}."rank"` };
+                Table.Tokenizer.$is('Trigram')(tokenizer) && Array.fromIterable(text).length < gram ? { filter: sql.or(searched.map(({ name }) => sql`${virtual}.${sql(name)} LIKE ${pattern} ESCAPE '\\'`)), rank: sql.literal('0') } : { filter: sql`${virtual} MATCH ${terms}`, rank: sql`-${virtual}."rank"` };
             return sql`SELECT ${reads(prefix)}, ${rank} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${virtual} JOIN ${owner} ON ${owner}."rowid" = ${virtual}."rowid" WHERE ${filter} ORDER BY ${virtual}."rank", ${keys(prefix)} LIMIT ${count}`;
         },
     };
@@ -69,8 +70,8 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
             Match.when('json', () => [sql`json_valid(${subject})`]),
             Match.orElse(() => []),
         );
-    static readonly projection: Engine['Service']['projection'] = (sql, { kind }, { from, jsonPath }) => sql.join(' ', false)([sql`${sql(from)}`, kind === 'json' ? '->' : '->>', literal(jsonPath)]);
-    static readonly generated: Engine['Service']['generated'] = (sql, expression) => sql.join(' ', false)(['AS', sql`(${expression})`, 'VIRTUAL']);
+    static readonly generatedExpression: Engine['Service']['generatedExpression'] = (sql, { kind }, { from, jsonPath }) => sql.join(' ', false)([sql`${sql(from)}`, kind === 'json' ? '->' : '->>', literal(jsonPath)]);
+    static readonly generatedClause: Engine['Service']['generatedClause'] = (sql, expression) => sql.join(' ', false)(['AS', sql`(${expression})`, 'VIRTUAL']);
     static readonly constraint: NonNullable<Engine['Service']['constraint']> = (_, __, text) => text;
     static readonly casefold: Engine['Service']['casefold'] = (sql, name) => sql`${sql(name)} COLLATE NOCASE`;
     static readonly methods: Engine['Service']['methods'] = ['btree'];
@@ -90,7 +91,7 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
             indexes: [],
             virtual: Option.some({
                 name,
-                create: sql`CREATE VIRTUAL TABLE ${virtual} USING fts5 (${values}, content = ${sql.literal(literal(owner))}, content_rowid = 'rowid', tokenize = ${sql.literal(literal(Match.valueTags(tokenizer, { Trigram: () => 'trigram', Words: ({ tokenize }) => tokenize })))})`,
+                create: sql`CREATE VIRTUAL TABLE ${virtual} USING fts5 (${values}, content = ${sql.literal(literal(owner))}, content_rowid = 'rowid', tokenize = ${sql.literal(literal(Table.Tokenizer.$match(tokenizer, { Trigram: () => 'trigram', Words: ({ tokenize }) => tokenize })))})`,
                 triggers: [trigger('insert', 'INSERT', inserted), trigger('delete', 'DELETE', deleted), trigger('update', 'UPDATE', sql.join(' ', false)([deleted, inserted]))],
                 rebuild: sql`INSERT INTO ${virtual} (${virtual}) VALUES ('rebuild')`,
             }),
@@ -267,7 +268,7 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
             });
         const rebuilding = rebuilds.map((entry) => {
             const kept = entry.retained.filter(({ hidden }) => hidden === 0);
-            const copied = sql.csv([...(entry.live.withoutRowid || entry.declared.withoutRowid ? [] : [quoted('rowid')]), ...[...entry.fields.filter(({ definition, found }) => Option.isNone(definition.projection) && Option.isSome(found)).map(({ definition }) => definition), ...kept].map(({ name }) => quoted(name))]);
+            const copied = sql.csv([...(entry.live.withoutRowid || entry.declared.withoutRowid ? [] : [quoted('rowid')]), ...[...entry.fields.filter(({ definition, found }) => Option.isNone(definition.generated) && Option.isSome(found)).map(({ definition }) => definition), ...kept].map(({ name }) => quoted(name))]);
             const observed = sql.csv([...(entry.live.withoutRowid ? [] : [quoted('rowid')]), ...entry.live.columns.map(({ name }) => quoted(entry.renamed(name)))]);
             const elements = [
                 ...kept.map(({ name, type, required: needed, default: stored, identity }) =>
@@ -293,7 +294,7 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
             concurrently: Effect.void,
             drifted: ({ live: row }, { definition, found, recorded }) => {
                 const digestChanged = Option.exists(Option.flatMapNullishOr(recorded, Struct.get('digest')), (digest) => digest !== definition.digest);
-                return row.strict && Option.exists(found, ({ type, required: needed, default: stored }) => !Option.contains(type, definition.type) || needed === definition.nullable || !Equal.equals(stored, definition.default) || (Option.isNone(definition.projection) && digestChanged));
+                return row.strict && Option.exists(found, ({ type, required: needed, default: stored }) => !Option.contains(type, definition.type) || needed === definition.nullable || !Equal.equals(stored, definition.default) || (Option.isNone(definition.generated) && digestChanged));
             },
             preamble: [],
             opening: Array.isReadonlyArrayNonEmpty(rebuilds) || Array.isReadonlyArrayNonEmpty(resolved.removed) ? [sql`PRAGMA defer_foreign_keys = on`] : [],

@@ -1,8 +1,8 @@
 import { type UserInfo, userInfo } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { Catalog } from '@rasm/database/catalog';
-import { Relation } from '@rasm/database/relation';
 import { sqliteNodeEngine } from '@rasm/database/sqlite-node';
+import { Table } from '@rasm/database/table';
 import { Array, Context, Data, DateTime, Duration, Effect, Equal, Function, HashMap, HashSet, Layer, Option, Order, Predicate, pipe, RcMap, Record, Result, Stream, String, Struct, SubscriptionRef, SynchronizedRef } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { Action } from '#/action';
@@ -10,7 +10,7 @@ import { Instance } from '#/application/instance';
 import { AutomationClient } from '#/client';
 import { Element } from '#/element';
 import { InterfaceDescription } from '#/interface/description';
-import { applications, catalog, containers } from '#/interface/map-relations';
+import { applications, catalog, containers } from '#/interface/map-tables';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -296,7 +296,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
     >('@rasm/macos-automation/interface/map/Store');
     static readonly read = Effect.fn('InterfaceMap.read')(function* (bundle: string, language: string) {
         const where = { bundle: [bundle], language: [language] } as const;
-        const [held, entries] = yield* Effect.annotateLogs(Effect.all([Relation.select(applications, where), Relation.select(containers, where)]), { bundle, language });
+        const [held, entries] = yield* Effect.annotateLogs(Effect.all([Table.select(applications, where), Table.select(containers, where)]), { bundle, language });
         return new InterfaceMap({
             application: pipe(
                 Array.head(held),
@@ -316,7 +316,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
                     Record.filter(next.containers, (entry, locator) => entry !== map.containers[locator]),
                     (locator, body) => ({ bundle, language, locator, body }),
                 );
-                const writes = [...(next.application === map.application ? [] : [Relation.upsert(applications, [{ bundle, language, body: next.application }])]), ...(Array.isReadonlyArrayNonEmpty(rows) ? [Relation.upsert(containers, rows)] : [])];
+                const writes = [...(next.application === map.application ? [] : [Table.upsert(applications, [{ bundle, language, body: next.application }])]), ...(Array.isReadonlyArrayNonEmpty(rows) ? [Table.upsert(containers, rows)] : [])];
                 return sql.withTransaction(Effect.all(writes)).pipe(Effect.when(Effect.succeed(Array.isReadonlyArrayNonEmpty(writes))), Effect.as([value, next] as const), Effect.provideContext(services));
             });
         return {
@@ -382,7 +382,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
                     use: using,
                     read: Effect.fnUntraced(
                         function* (bundle: string) {
-                            const rows = yield* Relation.select(applications, { bundle: [bundle] });
+                            const rows = yield* Table.select(applications, { bundle: [bundle] });
                             return yield* Effect.all(Record.fromIterableWith(rows, ({ language }) => [language, Effect.flatMap(RcMap.getOption(maps, { identifier: bundle, language }), Option.match({ onNone: () => InterfaceMap.read(bundle, language), onSome: (opened) => opened.present }))]));
                         },
                         Effect.scoped,

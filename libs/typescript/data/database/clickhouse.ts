@@ -5,7 +5,7 @@ import type { Catalog } from '#/catalog';
 import { Column } from '#/column';
 import { Engine } from '#/engine';
 import { catalogDdl, diff, digest, Identity, identifier, literal, replacement, Stamp, unsupported } from '#/reconcile';
-import type { Relation } from '#/relation';
+import type { Table } from '#/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,7 +14,7 @@ type Aligned = ReturnType<typeof aligned>;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const types = { text: 'String', uuid: 'UUID', json: 'String', instant: 'DateTime64(3)', integer: 'Int64', decimal: 'String', real: 'Float64', boolean: 'Bool', blob: 'String' } as const satisfies Readonly<Record<Column['kind'], string>>;
-const skips: Readonly<Partial<Record<Relation['indexes'][number]['method'], string>>> = { brin: 'minmax', gin: 'bloom_filter' };
+const skips: Readonly<Partial<Record<Table['indexes'][number]['method'], string>>> = { brin: 'minmax', gin: 'bloom_filter' };
 const kinds = {
     INDEX: { source: 'data_skipping_indices', stored: true, definition: "concat(expr, ' TYPE ', type_full, ' GRANULARITY ', toString(granularity))" },
     PROJECTION: { source: 'projections', stored: true, definition: "concat('(', query, ')')" },
@@ -30,13 +30,13 @@ const Part = Schema.Struct({ kind: Schema.Literals(Struct.keys(kinds)), name: Sc
 const MergeTree = Schema.Struct({ key: Schema.Array(Schema.String), version: Schema.optionalKey(Schema.String), partition: Schema.optionalKey(Schema.String) });
 class TableStamp extends Schema.Opaque<TableStamp>()(Identity.mapFields(Struct.assign({ mergeTree: MergeTree, expires: Schema.optionalKey(Schema.Int), codecs: Schema.Record(Schema.String, Schema.NonEmptyArray(Schema.String)), parts: Schema.Array(Part) }))) {}
 const recorded = <S extends Schema.Codec<unknown, string>>(stamp: S) => Schema.String.pipe(Schema.decodeTo(stamp.pipe(Schema.toType, Schema.Option), { decode: stamp.pipe(Schema.decodeOption, SchemaGetter.transform), encode: SchemaGetter.forbiddenEncoding }));
-const Table = Schema.Struct({
+const ClickhouseTable = Schema.Struct({
     name: Schema.String,
     identity: TableStamp.pipe(Schema.fromJsonString, recorded),
     columns: Schema.Array(Schema.Struct({ name: Schema.String, identity: recorded(Stamp), comment: Schema.String, definition: Schema.String, codec: Schema.String, copied: Schema.BooleanFromBit })),
     parts: Schema.Array(Schema.Struct({ kind: Part.fields.kind, name: Schema.String, definition: Schema.String })),
 });
-class Clickhouse extends Schema.Class<Clickhouse, { readonly brand: unique symbol }>('Clickhouse')({ tables: Schema.Array(Table), scratch: Schema.Array(Schema.String) }) {
+class Clickhouse extends Schema.Class<Clickhouse, { readonly brand: unique symbol }>('Clickhouse')({ tables: Schema.Array(ClickhouseTable), scratch: Schema.Array(Schema.String) }) {
     // --- [DDL]
 
     static readonly #stored: (collection: Option.Option.Value<Column['collection']>) => string = Column.Collection.$match({
@@ -69,11 +69,11 @@ class Clickhouse extends Schema.Class<Clickhouse, { readonly brand: unique symbo
     static readonly codePoints: Engine['Service']['codePoints'] = (sql, subject) => sql`lengthUTF8(${subject})`;
     static readonly cased: Engine['Service']['cased'] = (sql, subject, casing) => sql`${sql.literal(casing)}UTF8(toString(${subject})) = toString(${subject})`;
     static readonly domain: Engine['Service']['domain'] = (sql, subject, kind) => (kind === 'real' ? [sql`isFinite(${subject})`] : []);
-    static readonly projection: Engine['Service']['projection'] = (sql, entry, { from, path }) => {
+    static readonly generatedExpression: Engine['Service']['generatedExpression'] = (sql, entry, { from, path }) => {
         const [extract, cast] = entry.kind === 'json' ? ['JSONExtractRaw', []] : ['JSONExtract', [Clickhouse.type(entry)]];
         return sql`${sql.literal(extract)}(${sql.csv([Statement.fragment([sql(from)]), ...[...path, ...cast].map(quoted)])})`;
     };
-    static readonly generated: Engine['Service']['generated'] = (sql, expression) => sql`ALIAS (${expression})`;
+    static readonly generatedClause: Engine['Service']['generatedClause'] = (sql, expression) => sql`ALIAS (${expression})`;
     static readonly casefold: Engine['Service']['casefold'] = (sql, name) => sql`lowerUTF8(${sql(name)})`;
     static readonly methods: Engine['Service']['methods'] = ['btree', ...Struct.keys(skips)];
     static readonly suffix: NonNullable<Engine['Service']['suffix']> = (sql, { mergeTree: { version, expires } }) => {
@@ -95,12 +95,12 @@ class Clickhouse extends Schema.Class<Clickhouse, { readonly brand: unique symbo
             tenant: Option.toArray(tenant).map(({ column }) => column.name),
             fulltext: Option.toArray(search).flatMap(({ columns: searched }) => searched.map(Struct.get('name'))),
         };
-        const sources = Array.getSomes(all.map(({ projection }) => Option.map(Option.filter(projection, Column.Projection.$is('Path')), Struct.get('from'))));
+        const sources = Array.getSomes(all.map(({ generated }) => Option.map(Option.filter(generated, Column.Generated.$is('Path')), Struct.get('from'))));
         const expiring = Option.map(expires, Struct.get('column'));
         return [
             ...Record.collect(named, (refusal, names) => unsupported(owner, refusal, all, ({ name }) => names.includes(name))).flat(),
             ...unsupported(owner, 'collection', all, ({ name, nullable, collection, default: preset }) => Option.isSome(collection) && (nullable || Option.isSome(preset) || sources.includes(name))),
-            ...unsupported(owner, 'mergeTreeColumn', all, ({ name, kind, projection }) => (Option.contains(expiring, name) && kind !== 'instant') || (Option.contains(version, name) && kind !== 'integer' && kind !== 'instant') || (Record.has(codecs, name) && Option.isSome(projection))),
+            ...unsupported(owner, 'mergeTreeColumn', all, ({ name, kind, generated }) => (Option.contains(expiring, name) && kind !== 'instant') || (Option.contains(version, name) && kind !== 'integer' && kind !== 'instant') || (Record.has(codecs, name) && Option.isSome(generated))),
         ];
     };
     static readonly execute: Engine['Service']['execute'] = (statements) =>
@@ -163,7 +163,7 @@ const observed = SqlSchema.findOne({
         ),
 });
 const seconds = (after: Duration.Duration) => Math.ceil(Duration.toSeconds(after));
-const ttl = (sql: SqlClient.SqlClient, { column, after }: Option.Option.Value<Relation['mergeTree']['expires']>) => sql`TTL toDateTime(${sql(column)}) + INTERVAL ${sql.literal(seconds(after).toString())} SECOND`;
+const ttl = (sql: SqlClient.SqlClient, { column, after }: Option.Option.Value<Table['mergeTree']['expires']>) => sql`TTL toDateTime(${sql(column)}) + INTERVAL ${sql.literal(seconds(after).toString())} SECOND`;
 const commented = (sql: SqlClient.SqlClient, name: string, identity: Identity) => sql`COMMENT COLUMN ${sql(name)} ${sql.literal(quoted(Formatter.formatJson(identity)))}`;
 const parts = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, { declared: { columns }, ddl: { definitions, indexes } }: Effect.Success<ReturnType<typeof catalogDdl>>[number]) {
     const maps = new Map(
@@ -182,7 +182,7 @@ const parts = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, { declared:
     });
     return yield* Effect.forEach([...checks, ...accessed], (part) => Effect.map(digest(sql`${part.body}`.compile(true)[0]), (hashed) => ({ ...part, digest: hashed })));
 });
-const tableStamp = ({ key, mergeTree: { version, expires, codecs } }: Relation, { origin, generation }: Identity, wanted: Effect.Success<ReturnType<typeof parts>>): TableStamp => ({
+const tableStamp = ({ key, mergeTree: { version, expires, codecs } }: Table, { origin, generation }: Identity, wanted: Effect.Success<ReturnType<typeof parts>>): TableStamp => ({
     origin,
     generation,
     mergeTree: { key, ...Option.getOrUndefined(Option.map(version, (column) => ({ version: column }))), ...Option.getOrUndefined(Option.map(expires, ({ column }) => ({ partition: column }))) },
@@ -190,7 +190,7 @@ const tableStamp = ({ key, mergeTree: { version, expires, codecs } }: Relation, 
     codecs,
     parts: wanted.map(Struct.pick(['kind', 'name', 'digest', 'columns'])),
 });
-const recoded = (sql: SqlClient.SqlClient, { columns, mergeTree }: Relation, held: TableStamp['codecs']) =>
+const recoded = (sql: SqlClient.SqlClient, { columns, mergeTree }: Table, held: TableStamp['codecs']) =>
     Array.filterMap(Object.values(columns), ({ name }) => {
         const codec = Record.get(mergeTree.codecs, name);
         return Equal.equals(codec, Record.get(held, name)) ? Result.failVoid : Result.succeed(sql`MODIFY COLUMN ${sql(name)} ${sql.literal(Option.match(codec, { onNone: () => 'REMOVE CODEC', onSome: (chain) => ['CODEC(', chain.join(', '), ')'].join('') }))}`);
@@ -248,7 +248,7 @@ const rebuilt = (sql: SqlClient.SqlClient, entry: Aligned) => {
     const target = sql`${sql(replacement(entry.declared.name))}`;
     const elements = entry.retained.map(({ name, comment, definition, codec }) => sql.join(' ', false)([Statement.fragment([sql(name)]), definition, 'COMMENT', quoted(comment), codec]));
     const copied = [
-        ...Array.filterMap(entry.fields, ({ definition, found }) => (Option.isNone(definition.projection) && Option.isSome(found) ? Result.succeed({ from: found.value.name, to: definition.name }) : Result.failVoid)),
+        ...Array.filterMap(entry.fields, ({ definition, found }) => (Option.isNone(definition.generated) && Option.isSome(found) ? Result.succeed({ from: found.value.name, to: definition.name }) : Result.failVoid)),
         ...entry.retained.filter(Struct.get('copied')).map(({ name }) => ({ from: name, to: name })),
     ];
     const listed = (side: 'from' | 'to') => sql.csv(copied.map((pair) => sql`${sql(pair[side])}`));

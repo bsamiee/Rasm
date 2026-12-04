@@ -1,8 +1,8 @@
 import { join } from 'node:path';
 import { Catalog } from '@rasm/database/catalog';
 import { Column } from '@rasm/database/column';
-import { Relation } from '@rasm/database/relation';
 import { sqliteNodeEngine } from '@rasm/database/sqlite-node';
+import { Table } from '@rasm/database/table';
 import { Array, Cause, Context, Effect, Exit, type Fiber, type FiberSet, Function, Layer, Option, RcMap, Record, Redacted, Ref, Schema, Stream, Struct, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Jwk } from 'effect/jose';
@@ -40,8 +40,8 @@ const HandleRecord = Schema.Struct({
 const STORED = [...Struct.keys(HandleRecord.fields), 'pending'] as const;
 const COPIED = Struct.keys(Struct.omit(HandleRecord.fields, ['state', 'running']));
 const tables = {
-    servers: Relation.make('servers', { scheme: Schema.String, sequence: Schema.Int, secret: Schema.fromJsonString(Jwk.SecretJwk) }, { key: ['scheme'], withoutRowid: true }),
-    handles: Relation.make('handles', { handle: Column.Uuid, body: Schema.fromJsonString(HandleRecord) }, { key: ['handle'], withoutRowid: true, retired: ['touched'] }),
+    servers: Table.make('servers', { scheme: Schema.String, sequence: Schema.Int, secret: Schema.fromJsonString(Jwk.SecretJwk) }, { key: ['scheme'], withoutRowid: true }),
+    handles: Table.make('handles', { handle: Column.Uuid, body: Schema.fromJsonString(HandleRecord) }, { key: ['handle'], withoutRowid: true, retired: ['touched'] }),
 };
 const catalog = Catalog.make({ tables: [tables.servers, tables.handles] });
 
@@ -76,10 +76,10 @@ const openStore = Effect.fnUntraced(function* ({
     readonly persisted: Ref.Ref<Record.ReadonlyRecord<string, (state: Context.Context<never>) => Effect.Effect<Schema.Json>>>;
 }) {
     const context = yield* Catalog.layer(catalog, sqliteNodeEngine({ filename: UndefinedOr.match(folder, { onUndefined: () => ':memory:', onDefined: (root) => join(root, 'handles.sqlite') }) })).pipe(Layer.build);
-    const [servers, stored] = yield* Effect.provideContext(Effect.all([Relation.select(tables.servers, { scheme: [scheme] }), Relation.select(tables.handles, {})]), context);
+    const [servers, stored] = yield* Effect.provideContext(Effect.all([Table.select(tables.servers, { scheme: [scheme] }), Table.select(tables.handles, {})]), context);
     const secret = yield* Option.match(Array.head(servers), { onNone: () => Jwk.generateSecret('dir'), onSome: (row) => Effect.succeed(Redacted.make(row.secret)) });
     const counted = Option.match(Array.head(servers), { onNone: () => 0, onSome: Struct.get('sequence') });
-    yield* Effect.provideContext(Relation.upsert(tables.servers, [{ scheme, sequence: counted, secret: Redacted.value(secret) }]), context);
+    yield* Effect.provideContext(Table.upsert(tables.servers, [{ scheme, sequence: counted, secret: Redacted.value(secret) }]), context);
     const sequence = yield* TxRef.make(counted);
     const interrupted = yield* Effect.forEach(
         stored,
@@ -102,8 +102,8 @@ const openStore = Effect.fnUntraced(function* ({
             );
             const gone = Array.filter(Record.keys(before), (handle) => !Record.has(slots, handle));
             const statements = [
-                ...Array.match(changed, { onEmpty: Array.empty, onNonEmpty: (each) => [Relation.upsert(tables.servers, [{ scheme, sequence: at, secret: Redacted.value(secret) }]), Relation.upsert(tables.handles, each)] }),
-                ...Array.match(gone, { onEmpty: Array.empty, onNonEmpty: (each) => [Relation.remove(tables.handles, { handle: each })] }),
+                ...Array.match(changed, { onEmpty: Array.empty, onNonEmpty: (each) => [Table.upsert(tables.servers, [{ scheme, sequence: at, secret: Redacted.value(secret) }]), Table.upsert(tables.handles, each)] }),
+                ...Array.match(gone, { onEmpty: Array.empty, onNonEmpty: (each) => [Table.remove(tables.handles, { handle: each })] }),
             ];
             yield* Array.match(statements, { onEmpty: () => Effect.void, onNonEmpty: (each) => Context.get(context, SqlClient.SqlClient).withTransaction(Effect.all(each)) });
             yield* Ref.set(written, slots);

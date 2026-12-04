@@ -2,7 +2,7 @@ import { assert, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Column } from '@rasm/database/column';
 import type { Engine } from '@rasm/database/engine';
-import { Relation } from '@rasm/database/relation';
+import { Table } from '@rasm/database/table';
 import { Array, DateTime, Effect, Record, Schema, Struct } from 'effect';
 import { SqlClient, type SqlError } from 'effect/sql';
 
@@ -24,22 +24,22 @@ interface Step {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const person = { id: Schema.String, label: Schema.String, rank: Schema.Int };
-const people = Relation.make('people', person);
-const pets = Relation.make('pets', { id: Schema.String, ownerId: Schema.String });
-const persons = Relation.make('persons', { id: Schema.String, title: Schema.String, rank: Schema.Int }, { renamedFrom: 'people', renamed: { title: 'label' } });
+const people = Table.make('people', person);
+const pets = Table.make('pets', { id: Schema.String, ownerId: Schema.String });
+const persons = Table.make('persons', { id: Schema.String, title: Schema.String, rank: Schema.Int }, { renamedFrom: 'people', renamed: { title: 'label' } });
 const recounted = { ...person, note: Schema.NullOr(Schema.Int) };
-const unranked = Relation.make('people', Struct.omit(person, ['rank']));
-const trimmed = Relation.make('people', unranked.schema.fields, { retired: ['rank'] });
-const stated = Relation.make('people', { ...person, note: Schema.NullOr(Schema.String), state: Schema.String }, { defaults: { state: 'open' } });
-const owned = Relation.make('people', { ...person, owner: Schema.String });
-const measured = Relation.make('people', { ...person, rank: Schema.Finite }, { retype: ['rank'] });
-const noted = Relation.make('people', { ...person, note: Schema.NullOr(Schema.String) });
-const renoted = Relation.make('people', recounted, { retired: ['note'] });
-const denoted = Relation.make('people', person, { retired: ['note'] });
-const relabeled = Relation.make('people', { ...person, label: Schema.Int });
-const either = Relation.make('people', { ...person, either: Schema.Union([Schema.String, Schema.Finite]) });
-const preset = Relation.make('people', person, { defaults: { rank: 1.5 } });
-const slugs = Relation.make('slugs', { body: Schema.fromJsonString(Schema.Struct({ slug: Schema.String })), slug: Schema.String }, { key: ['slug'], projections: { slug: { from: 'body', path: ['slug'] } } });
+const unranked = Table.make('people', Struct.omit(person, ['rank']));
+const trimmed = Table.make('people', unranked.schema.fields, { retired: ['rank'] });
+const stated = Table.make('people', { ...person, note: Schema.NullOr(Schema.String), state: Schema.String }, { defaults: { state: 'open' } });
+const owned = Table.make('people', { ...person, owner: Schema.String });
+const measured = Table.make('people', { ...person, rank: Schema.Finite }, { retype: ['rank'] });
+const noted = Table.make('people', { ...person, note: Schema.NullOr(Schema.String) });
+const renoted = Table.make('people', recounted, { retired: ['note'] });
+const denoted = Table.make('people', person, { retired: ['note'] });
+const relabeled = Table.make('people', { ...person, label: Schema.Int });
+const either = Table.make('people', { ...person, either: Schema.Union([Schema.String, Schema.Finite]) });
+const preset = Table.make('people', person, { defaults: { rank: 1.5 } });
+const slugs = Table.make('slugs', { body: Schema.fromJsonString(Schema.Struct({ slug: Schema.String })), slug: Schema.String }, { key: ['slug'], generated: { slug: { from: 'body', path: ['slug'] } } });
 const seeded = {
     declared: [people, pets],
     written: {
@@ -151,7 +151,7 @@ const refusals: readonly { readonly label: string; readonly declared: Catalog['t
     {
         label: 'a key column computed from another column',
         declared: [people, slugs],
-        findings: [{ table: 'slugs', columns: ['slug'], reason: { _tag: 'Unsupported', refusal: 'projected' } }],
+        findings: [{ table: 'slugs', columns: ['slug'], reason: { _tag: 'Unsupported', refusal: 'generatedKey' } }],
     },
 ];
 const kinds = {
@@ -170,7 +170,7 @@ const kinds = {
 } as const;
 class Sketch extends Schema.Opaque<Sketch>()(Schema.Struct({ columns: Schema.Array(Schema.Struct({ kind: Schema.Literals(Record.keys(kinds)), nullable: Schema.Boolean, indexed: Schema.Boolean })).check(Schema.isMaxLength(5)) })) {}
 const Sketches = Schema.NonEmptyArray(Sketch).check(Schema.isMaxLength(3));
-const bounded = Relation.make('bounded', {
+const bounded = Table.make('bounded', {
     id: Schema.String,
     ratio: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
     positive: Schema.Finite.check(Schema.isGreaterThan(0)),
@@ -213,8 +213,8 @@ const applied = ({ command }: Store, { declared: tables, retired, written = {} }
 const pending = (catalog: Catalog) => Effect.map(Catalog.plan(catalog), Struct.pick(['statements', 'concurrent']));
 const generated = (shape: Array.NonEmptyReadonlyArray<Sketch>) =>
     Array.map(shape, ({ columns }, table) => {
-        const fields: Parameters<typeof Relation.make>[1] = { id: Schema.String, ...Record.fromEntries(columns.map(({ kind, nullable }, column) => [`c${column}`, nullable ? Schema.NullOr(kinds[kind]) : kinds[kind]])) };
-        return Relation.make(`t${table}`, fields, { indexes: columns.flatMap(({ indexed }, column) => (indexed ? [{ columns: [`c${column}`] as const }] : [])) });
+        const fields: Parameters<typeof Table.make>[1] = { id: Schema.String, ...Record.fromEntries(columns.map(({ kind, nullable }, column) => [`c${column}`, nullable ? Schema.NullOr(kinds[kind]) : kinds[kind]])) };
+        return Table.make(`t${table}`, fields, { indexes: columns.flatMap(({ indexed }, column) => (indexed ? [{ columns: [`c${column}`] as const }] : [])) });
     });
 const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Store) => {
     it.effect.each(transitions)(

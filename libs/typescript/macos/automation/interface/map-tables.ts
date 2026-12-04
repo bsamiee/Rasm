@@ -1,5 +1,5 @@
 import { Catalog } from '@rasm/database/catalog';
-import { Relation } from '@rasm/database/relation';
+import { Table } from '@rasm/database/table';
 import { Array, Effect, HashMap, Option, Record, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { Action } from '#/action';
 import { Element } from '#/element';
@@ -77,7 +77,7 @@ const Interned = Schema.Struct({ conditions: Schema.Array(Element.Condition), ..
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const applications = Relation.make(
+const applications = Table.make(
     'applications',
     {
         bundle: Schema.String,
@@ -92,7 +92,7 @@ const applications = Relation.make(
     },
     { key: ['bundle', 'language'], documents: { body: [] } },
 );
-const containers = Relation.make('containers', { ...Struct.pick(applications.schema.fields, ['bundle', 'language']), locator: Element.Locator, body: Schema.fromJsonString(Interned) }, { key: ['bundle', 'language', 'locator'], documents: { body: [Schema.fromJsonString(Entry)] } });
+const containers = Table.make('containers', { ...Struct.pick(applications.schema.fields, ['bundle', 'language']), locator: Element.Locator, body: Schema.fromJsonString(Interned) }, { key: ['bundle', 'language', 'locator'], documents: { body: [Schema.fromJsonString(Entry)] } });
 const catalog = Catalog.make({ tables: [applications, containers] });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

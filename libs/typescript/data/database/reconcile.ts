@@ -5,7 +5,7 @@ import type { Catalog } from '#/catalog';
 import { Column } from '#/column';
 import type { Engine } from '#/engine';
 import { ReconcileError } from '#/error';
-import type { Relation } from '#/relation';
+import type { Table } from '#/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,8 +17,6 @@ interface Live {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const encoder = new TextEncoder();
-const referentialActions = ['NO ACTION', 'RESTRICT', 'CASCADE', 'SET NULL', 'SET DEFAULT'] as const;
-const methods = ['btree', 'gin', 'gist', 'brin'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -54,21 +52,21 @@ const identifier = (parts: readonly string[]) => {
 const findings = (table: string, columns: readonly string[], reason: ReconcileError['findings'][number]['reason']) => Array.match(columns, { onEmpty: () => [], onNonEmpty: (named) => [{ table, columns: named, reason }] });
 const unsupported = <C extends { readonly name: string }>(table: string, refusal: Extract<ReconcileError['findings'][number]['reason'], { readonly _tag: 'Unsupported' }>['refusal'], rows: readonly C[], refuses: (row: C) => boolean) =>
     findings(table, rows.filter(refuses).map(Struct.get('name')), { _tag: 'Unsupported', refusal });
-const mergeTreeRefusals = ({ name: owner, mergeTree: { expires, version, codecs } }: Relation) => findings(owner, Array.dedupe([...Option.toArray(expires).map(Struct.get('column')), ...Option.toArray(version), ...Object.keys(codecs)]), { _tag: 'Unsupported', refusal: 'mergeTree' });
-const refusals = ({ name: owner, key, references, columns, indexes }: Relation) => {
+const mergeTreeRefusals = ({ name: owner, mergeTree: { expires, version, codecs } }: Table) => findings(owner, Array.dedupe([...Option.toArray(expires).map(Struct.get('column')), ...Option.toArray(version), ...Object.keys(codecs)]), { _tag: 'Unsupported', refusal: 'mergeTree' });
+const refusals = ({ name: owner, key, references, columns, indexes }: Table) => {
     const [all, linked] = [Object.values(columns), [...key, ...references.flatMap((reference) => reference.columns)]];
-    const conditions = [...indexes.flatMap(({ where }) => where), ...all.flatMap(({ projection }) => Option.toArray(Option.filter(projection, Column.Projection.$is('Where'))).flatMap(Struct.get('where')))];
+    const conditions = [...indexes.flatMap(({ where }) => where), ...all.flatMap(({ generated }) => Option.toArray(Option.filter(generated, Column.Generated.$is('Where'))).flatMap(Struct.get('where')))];
     const constants = (entry: Column) => [...Option.toArray(entry.default), ...conditions.filter(({ column }) => column === entry.name).flatMap(({ values }) => Option.getOrElse(values, () => []))];
     return [
         ...(['unbounded', 'mixed'] as const).flatMap((refusal) => unsupported(owner, refusal, all, (entry) => Option.contains(entry.refusal, refusal))),
-        ...unsupported(owner, 'projected', all, ({ name, projection }) => Option.isSome(projection) && linked.includes(name)),
+        ...unsupported(owner, 'generatedKey', all, ({ name, generated }) => Option.isSome(generated) && linked.includes(name)),
         ...unsupported(owner, 'invalid', all, (entry) => constants(entry).some((value) => Option.isNone(Schema.decodeOption(entry.schema)(value)))),
     ];
 };
 
 // --- [DDL]
 
-const tableDdl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: Omit<Engine['Service'], 'names' | 'plan'>, catalog: Catalog, declared: Relation) {
+const tableDdl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: Omit<Engine['Service'], 'names' | 'plan'>, catalog: Catalog, declared: Table) {
     const { name: owner, key, references, search, tenant, indexes } = declared;
     const quoted = (name: string) => sql`${sql(name)}`;
     const [entries, relation] = [Object.values(declared.columns), quoted(owner)];
@@ -77,15 +75,15 @@ const tableDdl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: 
     const list = (columns: readonly string[]) => sql.csv(columns.map(quoted));
     const label = (parts: readonly string[]) => ({ name: identifier([owner, ...parts]), parts });
     const named = (name: string) => Array.findFirst(entries, (entry) => entry.name === name);
-    const projection = (entry: Column): Option.Option<Statement.Fragment> => Option.map(entry.projection, Column.Projection.$match({ Path: (projected) => engine.projection(sql, entry, projected), Where: ({ where }) => conjunction(where.map(predicate)) }));
-    const operand = (name: string): Statement.Fragment => Option.match(Option.all([Option.fromUndefinedOr(engine.projected), Option.flatMap(named(name), projection)]), { onNone: () => quoted(name), onSome: ([format, expression]) => format(sql, expression) });
+    const generated = (entry: Column): Option.Option<Statement.Fragment> => Option.map(entry.generated, Column.Generated.$match({ Path: (spec) => engine.generatedExpression(sql, entry, spec), Where: ({ where }) => conjunction(where.map(predicate)) }));
+    const operand = (name: string): Statement.Fragment => Option.match(Option.all([Option.fromUndefinedOr(engine.indexExpression), Option.flatMap(named(name), generated)]), { onNone: () => quoted(name), onSome: ([format, expression]) => format(sql, expression) });
     const within = (subject: Statement.Fragment, entry: Column, values: readonly (string | number)[]) => sql`${subject} IN (${sql.literal(values.map((value) => engine.constant(entry, value)).join(', '))})`;
-    const predicate = ({ column: name, negated, values }: Relation['indexes'][number]['where'][number]): Statement.Fragment =>
+    const predicate = ({ column: name, negated, values }: Table['indexes'][number]['where'][number]): Statement.Fragment =>
         Option.match(Option.all([values, named(name)]), {
             onNone: () => spaced([operand(name), negated ? 'IS NOT NULL' : 'IS NULL']),
             onSome: negated ? ([members, entry]) => sql`(${within(operand(name), entry, members)}) IS NOT TRUE` : ([members, entry]) => within(operand(name), entry, members),
         });
-    const keyed = ({ column: name, casefold }: Relation['indexes'][number]['keys'][number], method: Relation['indexes'][number]['method']) => {
+    const keyed = ({ column: name, casefold }: Table['indexes'][number]['keys'][number], method: Table['indexes'][number]['method']) => {
         const opclass = Option.flatMap(named(name), ({ kind }) => engine.opclass?.(method, kind) ?? Option.none());
         return {
             text: spaced([casefold ? engine.casefold(sql, name) : operand(name), ...Option.toArray(opclass).map(Struct.get('name'))]),
@@ -118,12 +116,12 @@ const tableDdl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: 
                     ...engine.domain(sql, subject, entry.kind),
                 ];
                 return Option.map(
-                    Option.liftPredicate(all, () => Option.isNone(entry.projection) && Array.isReadonlyArrayNonEmpty(all)),
+                    Option.liftPredicate(all, () => Option.isNone(entry.generated) && Array.isReadonlyArrayNonEmpty(all)),
                     flow(conjunction, (condition) => ({ condition, text: spaced(['CHECK', sql`(${condition})`]) })),
                 );
             };
             const [checkName, check] = [label([entry.name, 'check']), rule(name)];
-            const parts = [type, ...entry.pipe(projection, Option.toArray).map((expression) => engine.generated(sql, expression)), ...(entry.nullable ? [] : ['NOT NULL']), ...Option.toArray(defaulted).map((value) => `DEFAULT ${value}`)];
+            const parts = [type, ...entry.pipe(generated, Option.toArray).map((expression) => engine.generatedClause(sql, expression)), ...(entry.nullable ? [] : ['NOT NULL']), ...Option.toArray(defaulted).map((value) => `DEFAULT ${value}`)];
             const identity = { origin: Option.getOrElse(entry.renamedFrom, () => entry.name), generation: entry.generation };
             const hashed = yield* digest(sql`${spaced([...parts, ...Option.toArray(rule(sql.literal('subject'))).map(Struct.get('text'))])}`.compile(true)[0]);
             const stamp = { ...identity, digest: hashed };
@@ -167,7 +165,7 @@ const tableDdl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: 
         identity,
         definitions,
         links: linked(quoted),
-        indexes: [...built, ...Option.toArray(searched).flatMap(({ indexes: found }) => found.map((index) => ({ ...index, declared: Option.none<Relation['indexes'][number]>() })))],
+        indexes: [...built, ...Option.toArray(searched).flatMap(({ indexes: found }) => found.map((index) => ({ ...index, declared: Option.none<Table['indexes'][number]>() })))],
         virtual: Option.flatMap(searched, Struct.get('virtual')),
         policy: Option.flatMap(tenant, ({ column, setting }) => Option.fromUndefinedOr(engine.policy?.(sql, owner, column.name, engine.type(column), setting))),
         comments: [...(engine.comment(sql, owner, identity).statements?.(relation, Option.none()) ?? []), ...definitions.flatMap(({ name, comment }) => comment.statements?.(relation, Option.some(name)) ?? [])],
@@ -253,7 +251,7 @@ const diff = <L extends Live & { readonly columns: readonly Live[]; readonly ref
         const original = new Map(renames.map(({ from, to }) => [to, from]));
         const dropping = owned ? retiring : [];
         const missing = fields.filter(({ found: present }) => Option.isNone(present)).map(({ definition }) => definition);
-        const added = Array.sortWith(missing, (definition) => Option.exists(definition.projection, Column.Projection.$is('Where')), Order.Boolean);
+        const added = Array.sortWith(missing, (definition) => Option.exists(definition.generated, Column.Generated.$is('Where')), Order.Boolean);
         return {
             ...table,
             row,
@@ -267,7 +265,7 @@ const diff = <L extends Live & { readonly columns: readonly Live[]; readonly ref
             renamed: (name: string) => renamed.get(name) ?? name,
             original: (name: string) => original.get(name) ?? name,
             added,
-            required: added.filter((definition) => !definition.nullable && Option.isNone(definition.default) && Option.isNone(definition.projection)),
+            required: added.filter((definition) => !definition.nullable && Option.isNone(definition.default) && Option.isNone(definition.generated)),
         };
     });
     const [matched, unordered] = Array.partition(entries, (entry) =>
@@ -353,4 +351,4 @@ const diff = <L extends Live & { readonly columns: readonly Live[]; readonly ref
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { catalogDdl, constant, diff, digest, Identity, identifier, literal, mergeTreeRefusals, methods, referentialActions, refusals, replacement, Stamp, unsupported };
+export { catalogDdl, constant, diff, digest, Identity, identifier, literal, mergeTreeRefusals, refusals, replacement, Stamp, unsupported };

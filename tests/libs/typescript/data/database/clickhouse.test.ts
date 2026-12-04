@@ -3,7 +3,7 @@ import { assert, layer, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Clickhouse } from '@rasm/database/clickhouse';
 import { Column } from '@rasm/database/column';
-import { Relation } from '@rasm/database/relation';
+import { Table } from '@rasm/database/table';
 import { containers } from '@rasm/testing/containers';
 import { ClickHouseContainer, type StartedClickHouseContainer } from '@testcontainers/clickhouse';
 import { Array, BigDecimal, Context, Effect, Layer, Number, Option, Predicate, Ref, Schema, Struct } from 'effect';
@@ -37,9 +37,9 @@ const integers = [
 // --- [MODELS] --------------------------------------------------------------------------
 
 const person = { id: Schema.String, label: Schema.String, rank: Schema.Int };
-const people = Relation.make('people', person);
-const numbered = Relation.make('people', { ...person, label: Schema.Int }, { retype: ['label'] });
-const measures = Relation.make('measures', {
+const people = Table.make('people', person);
+const numbered = Table.make('people', { ...person, label: Schema.Int }, { retype: ['label'] });
+const measures = Table.make('measures', {
     id: Column.Uuid,
     label: Schema.String,
     count: Schema.Int,
@@ -56,12 +56,12 @@ const measures = Relation.make('measures', {
 });
 const measured = { id: '01900000-0000-7000-8000-000000000000', label: 'a', count: 1, amount: '12.5', ratio: 0.5, flag: true, at: '2026-01-01 00:00:00.123', bytes: '', note: null, body: '{"plan":"pro"}', tags: ['a', 'b'], weights: { x: 1.5 }, points: [{ name: 'p', score: 2 }] };
 const reading = { id: Schema.String, at: Schema.DateTimeUtcFromString, version: Schema.Int, value: Schema.Finite };
-const readings = Relation.make('readings', reading, { mergeTree: { expires: { column: 'at', after: '30 days' }, version: 'version', codecs: { value: ['Gorilla', 'ZSTD(3)'] } } });
-const relaxed = Relation.make('readings', reading, { mergeTree: { expires: { column: 'at', after: '7 days' }, version: 'version' } });
+const readings = Table.make('readings', reading, { mergeTree: { expires: { column: 'at', after: '30 days' }, version: 'version', codecs: { value: ['Gorilla', 'ZSTD(3)'] } } });
+const relaxed = Table.make('readings', reading, { mergeTree: { expires: { column: 'at', after: '7 days' }, version: 'version' } });
 const visit = { id: Schema.String, tenant: Schema.Int, at: Schema.DateTimeUtcFromString, email: Schema.String, version: Schema.Int };
 const versioned = { version: 'version' } as const;
-const visits = Relation.make('visits', visit, { mergeTree: versioned });
-const sought = Relation.make('visits', visit, {
+const visits = Table.make('visits', visit, { mergeTree: versioned });
+const sought = Table.make('visits', visit, {
     mergeTree: versioned,
     indexes: [
         { columns: ['tenant', 'at'], include: ['email'] },
@@ -69,7 +69,7 @@ const sought = Relation.make('visits', visit, {
         { columns: ['email'], method: 'gin' },
     ],
 });
-const unsought = Relation.make('visits', visit, {
+const unsought = Table.make('visits', visit, {
     mergeTree: versioned,
     indexes: [{ columns: ['tenant', 'at'], include: ['email'] }],
     retiredIndexes: [
@@ -77,25 +77,25 @@ const unsought = Relation.make('visits', visit, {
         ['email', 'gin'],
     ],
 });
-const linked = Relation.make('linked', { id: Schema.String, personId: Schema.String }, { references: [{ columns: ['personId'], table: people }] });
-const single = Relation.make('single', { id: Schema.String, email: Schema.String }, { indexes: [{ columns: ['email'], unique: true }] });
-const partial = Relation.make('partial', { id: Schema.String, email: Schema.NullOr(Schema.String) }, { indexes: [{ columns: ['id'], where: { email: null } }] });
-const nearby = Relation.make('nearby', { id: Schema.String, email: Schema.String }, { indexes: [{ columns: ['email'], method: 'gist' }] });
-const worded = Relation.make('worded', { id: Schema.String, title: Schema.String }, { search: { columns: ['title'], tokenizer: 'trigram' } });
-const rented = Relation.make('rented', { id: Schema.String, tenant: Schema.String }, { tenant: { column: 'tenant', setting: 'app.tenant' } });
-const listed = Relation.make('listed', { id: Schema.String, tags: Schema.String.pipe(Schema.Array, Schema.fromJsonString, Schema.NullOr) });
-const aged = Relation.make('aged', { id: Schema.String, at: Schema.String }, { mergeTree: { expires: { column: 'at', after: '1 day' } } });
-const revised = Relation.make('revised', { id: Schema.String, version: Schema.String }, { mergeTree: { version: 'version' } });
-const refusals: readonly { readonly label: string; readonly relation: Catalog['tables'][number]; readonly finding: object }[] = [
-    { label: 'a reference', relation: linked, finding: { table: 'linked', columns: ['person_id'], reason: { _tag: 'Unsupported', refusal: 'reference' } } },
-    { label: 'a unique index', relation: single, finding: { table: 'single', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'unique' } } },
-    { label: 'a partial index', relation: partial, finding: { table: 'partial', columns: ['id'], reason: { _tag: 'Unsupported', refusal: 'unique' } } },
-    { label: 'a search tree index', relation: nearby, finding: { table: 'nearby', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'unique' } } },
-    { label: 'declared text search', relation: worded, finding: { table: 'worded', columns: ['title'], reason: { _tag: 'Unsupported', refusal: 'fulltext' } } },
-    { label: 'a tenant scope', relation: rented, finding: { table: 'rented', columns: ['tenant'], reason: { _tag: 'Unsupported', refusal: 'tenant' } } },
-    { label: 'a nullable collection', relation: listed, finding: { table: 'listed', columns: ['tags'], reason: { _tag: 'Unsupported', refusal: 'collection' } } },
-    { label: 'an expiry over a column that is no instant', relation: aged, finding: { table: 'aged', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTreeColumn' } } },
-    { label: 'a version column that is neither integer nor instant', relation: revised, finding: { table: 'revised', columns: ['version'], reason: { _tag: 'Unsupported', refusal: 'mergeTreeColumn' } } },
+const linked = Table.make('linked', { id: Schema.String, personId: Schema.String }, { references: [{ columns: ['personId'], table: people }] });
+const single = Table.make('single', { id: Schema.String, email: Schema.String }, { indexes: [{ columns: ['email'], unique: true }] });
+const partial = Table.make('partial', { id: Schema.String, email: Schema.NullOr(Schema.String) }, { indexes: [{ columns: ['id'], where: { email: null } }] });
+const nearby = Table.make('nearby', { id: Schema.String, email: Schema.String }, { indexes: [{ columns: ['email'], method: 'gist' }] });
+const worded = Table.make('worded', { id: Schema.String, title: Schema.String }, { search: { columns: ['title'], tokenizer: 'trigram' } });
+const rented = Table.make('rented', { id: Schema.String, tenant: Schema.String }, { tenant: { column: 'tenant', setting: 'app.tenant' } });
+const listed = Table.make('listed', { id: Schema.String, tags: Schema.String.pipe(Schema.Array, Schema.fromJsonString, Schema.NullOr) });
+const aged = Table.make('aged', { id: Schema.String, at: Schema.String }, { mergeTree: { expires: { column: 'at', after: '1 day' } } });
+const revised = Table.make('revised', { id: Schema.String, version: Schema.String }, { mergeTree: { version: 'version' } });
+const refusals: readonly { readonly label: string; readonly table: Catalog['tables'][number]; readonly finding: object }[] = [
+    { label: 'a reference', table: linked, finding: { table: 'linked', columns: ['person_id'], reason: { _tag: 'Unsupported', refusal: 'reference' } } },
+    { label: 'a unique index', table: single, finding: { table: 'single', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'unique' } } },
+    { label: 'a partial index', table: partial, finding: { table: 'partial', columns: ['id'], reason: { _tag: 'Unsupported', refusal: 'unique' } } },
+    { label: 'a search tree index', table: nearby, finding: { table: 'nearby', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'unique' } } },
+    { label: 'declared text search', table: worded, finding: { table: 'worded', columns: ['title'], reason: { _tag: 'Unsupported', refusal: 'fulltext' } } },
+    { label: 'a tenant scope', table: rented, finding: { table: 'rented', columns: ['tenant'], reason: { _tag: 'Unsupported', refusal: 'tenant' } } },
+    { label: 'a nullable collection', table: listed, finding: { table: 'listed', columns: ['tags'], reason: { _tag: 'Unsupported', refusal: 'collection' } } },
+    { label: 'an expiry over a column that is no instant', table: aged, finding: { table: 'aged', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTreeColumn' } } },
+    { label: 'a version column that is neither integer nor instant', table: revised, finding: { table: 'revised', columns: ['version'], reason: { _tag: 'Unsupported', refusal: 'mergeTreeColumn' } } },
 ];
 const limits = Array.dedupe(integers.flatMap(({ minimum, maximum }) => [minimum - 1n, minimum, minimum + 1n, maximum - 1n, maximum, maximum + 1n])).filter((limit) => limit >= integers[11].minimum && limit <= integers[5].maximum);
 const narrowest = (minimum: bigint, maximum: bigint) => Array.findFirst(integers, (range) => range.minimum <= minimum && range.maximum >= maximum && (minimum >= 0n || range.minimum < 0n));
@@ -176,7 +176,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
         { bounds: Bounds },
         Effect.fnUntraced(function* ({ bounds: { minimum, maximum } }) {
             const [sql, range] = yield* Effect.all([SqlClient.SqlClient, Effect.fromOption(narrowest(minimum, maximum))]);
-            const bounded = Relation.make('bounded', { id: Schema.String, value: Schema.BigIntFromString.check(Schema.isBetweenBigInt({ minimum, maximum })) });
+            const bounded = Table.make('bounded', { id: Schema.String, value: Schema.BigIntFromString.check(Schema.isBetweenBigInt({ minimum, maximum })) });
             const written = (id: string, value: bigint) => store.command(sql`INSERT INTO bounded ${sql.insert({ id, value: value.toString() })}`);
             const past = [minimum - 1n, maximum + 1n].filter((value) => value >= range.minimum && value <= range.maximum);
             yield* Catalog.reconcile(declared([bounded]));
@@ -255,8 +255,8 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
     );
     it.effect.each(refusals)(
         'refuses $label',
-        Effect.fnUntraced(function* ({ relation, finding }) {
-            const refused = yield* Effect.flip(Catalog.reconcile(declared([people, relation])));
+        Effect.fnUntraced(function* ({ table, finding }) {
+            const refused = yield* Effect.flip(Catalog.reconcile(declared([people, table])));
             assert.deepStrictEqual({ refused: refused._tag === 'ReconcileError' ? refused.findings : refused, tables: yield* store.tables }, { refused: [finding], tables: [] });
         }),
     );

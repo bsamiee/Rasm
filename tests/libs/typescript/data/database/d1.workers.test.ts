@@ -2,7 +2,7 @@ import { assert, layer } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { d1Engine } from '@rasm/database/d1';
 import { Engine } from '@rasm/database/engine';
-import { Relation } from '@rasm/database/relation';
+import { Table } from '@rasm/database/table';
 import { reset } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { Array, Effect, Layer, Predicate, Schema } from 'effect';
@@ -22,14 +22,14 @@ const written = Array.make(parent, second);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const people = Relation.make('people', { id: Schema.String, label: Schema.String });
-const persons = Relation.make('persons', { id: Schema.String, title: Schema.String }, { renamedFrom: 'people', renamed: { title: 'label' } });
-const ranked = Relation.make('people', { id: Schema.String, label: Schema.Literals(['Parent', 'Guardian']) }, { retype: ['label'] });
+const people = Table.make('people', { id: Schema.String, label: Schema.String });
+const persons = Table.make('persons', { id: Schema.String, title: Schema.String }, { renamedFrom: 'people', renamed: { title: 'label' } });
+const ranked = Table.make('people', { id: Schema.String, label: Schema.Literals(['Parent', 'Guardian']) }, { retype: ['label'] });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const fault = (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'message') && Predicate.isString(error.reason.cause.message) ? failed.exec(error.reason.cause.message)?.groups?.['kind'] : error);
-const seeded = Effect.andThen(Catalog.reconcile(declared([people])), Relation.insert(people, written));
+const seeded = Effect.andThen(Catalog.reconcile(declared([people])), Table.insert(people, written));
 const schema = SqlClient.SqlClient.use((sql) => sql`SELECT type, name, sql FROM sqlite_schema ORDER BY name`);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

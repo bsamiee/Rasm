@@ -2,7 +2,7 @@ import { PgClient } from '@effect/sql-pg';
 import { assert, layer, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Pg } from '@rasm/database/pg';
-import { Relation } from '@rasm/database/relation';
+import { Table } from '@rasm/database/table';
 import { containers } from '@rasm/testing/containers';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { Array, Cause, Context, Deferred, Effect, Fiber, Function, Layer, Number, Option, Predicate, Redacted, Ref, Schedule, Schema, Struct } from 'effect';
@@ -25,7 +25,7 @@ const privileges = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'] as const
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const measured = Relation.make('measured', { id: Schema.String, ratio: Schema.Finite, amount: Schema.BigDecimalFromString, at: Schema.DateTimeUtcFromString });
+const measured = Table.make('measured', { id: Schema.String, ratio: Schema.Finite, amount: Schema.BigDecimalFromString, at: Schema.DateTimeUtcFromString });
 const finite = { id: 'a', ratio: 1, amount: '1', at: '2026-01-01T00:00:00.000Z' };
 const unbounded: readonly { readonly field: keyof typeof finite; readonly refused: string }[] = [
     { field: 'ratio', refused: 'NaN' },
@@ -36,8 +36,8 @@ const unbounded: readonly { readonly field: keyof typeof finite; readonly refuse
     { field: 'at', refused: 'infinity' },
     { field: 'at', refused: '-infinity' },
 ];
-const handles = Relation.make('handles', { id: Schema.String, handle: Schema.String }, { indexes: [{ columns: [{ casefold: 'handle' }], unique: true }] });
-const indexed = Relation.make(
+const handles = Table.make('handles', { id: Schema.String, handle: Schema.String }, { indexes: [{ columns: [{ casefold: 'handle' }], unique: true }] });
+const indexed = Table.make(
     'indexed',
     {
         id: Schema.String,
@@ -50,7 +50,7 @@ const indexed = Relation.make(
         live: Schema.BooleanFromBit,
     },
     {
-        projections: { plan: { from: 'profile', path: ['plan'] }, live: { where: { deletedAt: null } } },
+        generated: { plan: { from: 'profile', path: ['plan'] }, live: { where: { deletedAt: null } } },
         indexes: [
             { columns: ['email'], unique: true, where: { deletedAt: null } },
             { columns: ['title'], include: ['email'] },
@@ -61,17 +61,17 @@ const indexed = Relation.make(
         ],
     },
 );
-const scores = Relation.make('scores', { id: Schema.String, score: Schema.Finite });
-const counted = Relation.make('scores', { id: Schema.String, score: Schema.Int }, { retype: ['score'] });
-const drafts = Relation.make('drafts', { id: Schema.String, note: Schema.NullOr(Schema.String) });
-const finals = Relation.make('drafts', { id: Schema.String, note: Schema.String }, { retype: ['note'] });
-const lookups = Relation.make('lookups', { id: Schema.String, label: Schema.String });
-const sought = Relation.make('lookups', lookups.schema.fields, { indexes: [{ columns: ['label'] }] });
-const widened = Relation.make('lookups', { ...lookups.schema.fields, note: Schema.NullOr(Schema.String) });
-const articles = Relation.make('articles', { id: Schema.Int, title: Schema.String }, { search: { columns: ['title'], tokenizer: { configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61' } } });
-const ledgers = Relation.make('ledgers', { id: Schema.String, tenant: Schema.String, amount: Schema.Int }, { tenant: { column: 'tenant', setting: 'app.tenant' } });
-const slugged = Relation.make('legacy', { id: Schema.String, slug: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'upper']) }, { renamed: { slug: 'lower' } });
-const restated = Relation.make('legacy', { id: Schema.String, lower: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'text']) });
+const scores = Table.make('scores', { id: Schema.String, score: Schema.Finite });
+const counted = Table.make('scores', { id: Schema.String, score: Schema.Int }, { retype: ['score'] });
+const drafts = Table.make('drafts', { id: Schema.String, note: Schema.NullOr(Schema.String) });
+const finals = Table.make('drafts', { id: Schema.String, note: Schema.String }, { retype: ['note'] });
+const lookups = Table.make('lookups', { id: Schema.String, label: Schema.String });
+const sought = Table.make('lookups', lookups.schema.fields, { indexes: [{ columns: ['label'] }] });
+const widened = Table.make('lookups', { ...lookups.schema.fields, note: Schema.NullOr(Schema.String) });
+const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { search: { columns: ['title'], tokenizer: { configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61' } } });
+const ledgers = Table.make('ledgers', { id: Schema.String, tenant: Schema.String, amount: Schema.Int }, { tenant: { column: 'tenant', setting: 'app.tenant' } });
+const slugged = Table.make('legacy', { id: Schema.String, slug: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'upper']) }, { renamed: { slug: 'lower' } });
+const restated = Table.make('legacy', { id: Schema.String, lower: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'text']) });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -164,8 +164,8 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
         Effect.fnUntraced(function* () {
             const kept = Array.make({ id: 'a', handle: 'Maße' }, { id: 'b', handle: 'masse2' });
             yield* Catalog.reconcile(declared([handles]));
-            yield* Relation.insert(handles, kept);
-            const folded = yield* Effect.flip(Relation.insert(handles, [{ id: 'c', handle: 'MASSE' }]));
+            yield* Table.insert(handles, kept);
+            const folded = yield* Effect.flip(Table.insert(handles, [{ id: 'c', handle: 'MASSE' }]));
             assert.deepStrictEqual({ fault: store.fault(folded), stored: yield* stored('handles') }, { fault: store.unique, stored: kept });
         }),
     );
@@ -207,7 +207,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             const retyped = declared([counted]);
             const seen = Effect.all({ types: Effect.map(columns('scores'), Array.map(Struct.get('type'))), stored: stored('scores') });
             yield* Catalog.reconcile(declared([scores]));
-            yield* Relation.insert(scores, [{ id: 'a', score: 1.5 }]);
+            yield* Table.insert(scores, [{ id: 'a', score: 1.5 }]);
             const lossy = yield* Effect.flip(Catalog.reconcile(retyped));
             const kept = yield* seen;
             yield* sql`UPDATE scores SET score = 2`;
@@ -221,7 +221,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             const sql = yield* SqlClient.SqlClient;
             const tightened = declared([finals]);
             yield* Catalog.reconcile(declared([drafts]));
-            yield* Relation.insert(drafts, [{ id: 'a', note: null }]);
+            yield* Table.insert(drafts, [{ id: 'a', note: null }]);
             const violated = yield* Effect.flip(Catalog.reconcile(tightened));
             const unvalidated = yield* constraints('drafts');
             yield* sql`UPDATE drafts SET note = 'written'`;
@@ -252,7 +252,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             const indexes = sql`SELECT x.indisvalid::text AS valid, x.indisunique::text AS unique FROM pg_index x WHERE x.indrelid = 'lookups'::regclass AND NOT x.indisprimary`;
             yield* Catalog.reconcile(declared([lookups]));
             const seeds = Array.map(labels, (label, index) => ({ id: `${index}`, label }));
-            yield* Relation.insert(lookups, seeds);
+            yield* Table.insert(lookups, seeds);
             yield* arranged;
             const seeded = yield* indexes;
             yield* sql`CREATE TABLE built (tag text NOT NULL, identity text NOT NULL)`;
@@ -291,11 +291,11 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             yield* Catalog.reconcile(catalog);
             const copied = yield* dictionaries;
             yield* Effect.forEach(Array.dedupe((yield* mapped).map(Struct.get('configuration'))), (configuration) => sql`ALTER TEXT SEARCH CONFIGURATION ${sql(configuration)} ALTER MAPPING FOR word WITH simple`);
-            yield* Relation.insert(articles, [{ id: 1, title: 'Crème' }]);
+            yield* Table.insert(articles, [{ id: 1, title: 'Crème' }]);
             const drifted = yield* dictionaries;
             yield* Catalog.reconcile(catalog);
             assert.deepStrictEqual(
-                { copied, extensions: yield* extensions, drifted, repaired: yield* dictionaries, found: (yield* Relation.search(articles, 'creme', articles.key.length)).map(({ row }) => row.title) },
+                { copied, extensions: yield* extensions, drifted, repaired: yield* dictionaries, found: (yield* Table.search(articles, 'creme', articles.key.length)).map(({ row }) => row.title) },
                 { copied: ['unaccent', 'simple'], extensions: [{ name: 'unaccent' }], drifted: ['simple'], repaired: ['unaccent', 'simple'], found: ['Crème'] },
             );
         }),
@@ -311,11 +311,11 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             ];
             yield* Catalog.reconcile(declared([ledgers]), Option.some(runtime.role));
             const observed = yield* Effect.all({
-                written: Effect.forEach([north, south], (row) => Relation.withTenant(ledgers, row.tenant, Relation.insert(ledgers, [row]))),
-                crossed: Effect.map(Effect.flip(Relation.withTenant(ledgers, north.tenant, Relation.insert(ledgers, [{ id: 'c', tenant: south.tenant, amount: 3 }]))), store.fault),
-                north: Relation.withTenant(ledgers, north.tenant, Relation.select(ledgers, { amount: [1, 2] })),
-                south: Relation.withTenant(ledgers, south.tenant, Relation.select(ledgers, { amount: [1, 2] })),
-                unscoped: Relation.select(ledgers, { amount: [1, 2] }),
+                written: Effect.forEach([north, south], (row) => Table.withTenant(ledgers, row.tenant, Table.insert(ledgers, [row]))),
+                crossed: Effect.map(Effect.flip(Table.withTenant(ledgers, north.tenant, Table.insert(ledgers, [{ id: 'c', tenant: south.tenant, amount: 3 }]))), store.fault),
+                north: Table.withTenant(ledgers, north.tenant, Table.select(ledgers, { amount: [1, 2] })),
+                south: Table.withTenant(ledgers, south.tenant, Table.select(ledgers, { amount: [1, 2] })),
+                unscoped: Table.select(ledgers, { amount: [1, 2] }),
             }).pipe(Effect.provide(runtime.client));
             assert.deepStrictEqual(
                 { observed, secured: yield* sql`SELECT c.relrowsecurity::text AS enabled, c.relforcerowsecurity::text AS forced FROM pg_class c WHERE c.oid = 'ledgers'::regclass` },

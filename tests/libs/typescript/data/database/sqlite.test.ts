@@ -1,8 +1,8 @@
 import { layer as services } from '@effect/platform-node/NodeServices';
 import { assert, layer } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { Relation } from '@rasm/database/relation';
 import { sqliteNodeEngine } from '@rasm/database/sqlite-node';
+import { Table } from '@rasm/database/table';
 import { Effect, FileSystem, Function, Layer, Predicate, Schema } from 'effect';
 import { SqlError } from 'effect/sql';
 import { pending, reconciling } from '#/reconciling';
@@ -15,7 +15,7 @@ const store: Relational = { tables, fault: (error) => (SqlError.isSqlError(error
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const records = Relation.make('_cf_records', { id: Schema.String });
+const records = Table.make('_cf_records', { id: Schema.String });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -29,8 +29,8 @@ layer(sqliteNodeEngine({ filename: ':memory:' }).pipe(Layer.provide(services)), 
             const filename = yield* FileSystem.FileSystem.use((fs) => fs.makeTempFileScoped({ suffix: '.sqlite' }));
             const catalog = Catalog.make({ tables: [records] });
             const opened = Catalog.layer(catalog, sqliteNodeEngine({ filename }));
-            yield* Relation.insert(records, [{ id: 'saved' }]).pipe(Effect.provide(opened));
-            assert.deepStrictEqual(yield* Effect.all({ rows: Relation.select(records, { id: ['saved'] }), pending: pending(catalog) }).pipe(Effect.provide(Layer.fresh(opened))), {
+            yield* Table.insert(records, [{ id: 'saved' }]).pipe(Effect.provide(opened));
+            assert.deepStrictEqual(yield* Effect.all({ rows: Table.select(records, { id: ['saved'] }), pending: pending(catalog) }).pipe(Effect.provide(Layer.fresh(opened))), {
                 rows: [{ id: 'saved' }],
                 pending: { statements: [], concurrent: [] },
             });

@@ -1,10 +1,10 @@
-import { Array, Cause, Context, Effect, Option, Predicate, Record, Result, type Schema, String, Struct } from 'effect';
+import { Array, Cause, Context, Effect, Option, Predicate, Record, Result, type Schema, String as EffectString, Struct } from 'effect';
 import { SqlClient, type SqlConnection, type SqlError, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
 import type { Column } from '#/column';
 import type { ReconcileError } from '#/error';
 import type { diff, Identity } from '#/reconcile';
-import type { Relation } from '#/relation';
+import type { Table } from '#/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ interface RowDialect {
     readonly ensure: (parts: RowParts, body: string) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError, SqlClient.SqlClient>;
     readonly search: (
         parts: RowParts,
-        searchable: Option.Option.Value<Relation['search']>,
+        searchable: Option.Option.Value<Table['search']>,
         text: string,
         pattern: string,
         marks: Option.Option<{ readonly open: string; readonly close: string }>,
@@ -49,20 +49,20 @@ interface Dialect {
     readonly codePoints: (sql: SqlClient.SqlClient, subject: Statement.Fragment) => Statement.Fragment;
     readonly cased: (sql: SqlClient.SqlClient, subject: Statement.Fragment, casing: 'lower' | 'upper') => Statement.Fragment;
     readonly domain: (sql: SqlClient.SqlClient, subject: Statement.Fragment, kind: Column['kind']) => readonly Statement.Fragment[];
-    readonly projection: (sql: SqlClient.SqlClient, entry: Column, projected: ReturnType<typeof Column.Projection.Path>) => Statement.Fragment;
-    readonly generated: (sql: SqlClient.SqlClient, expression: Statement.Fragment) => Statement.Fragment;
+    readonly generatedExpression: (sql: SqlClient.SqlClient, entry: Column, generated: ReturnType<typeof Column.Generated.Path>) => Statement.Fragment;
+    readonly generatedClause: (sql: SqlClient.SqlClient, expression: Statement.Fragment) => Statement.Fragment;
     readonly constraint?: (sql: SqlClient.SqlClient, name: string, text: Statement.Fragment) => Statement.Fragment;
     readonly casefold: (sql: SqlClient.SqlClient, name: string) => Statement.Fragment;
-    readonly opclass?: (method: Relation['indexes'][number]['method'], kind: Column['kind']) => Option.Option<{ readonly name: string; readonly extensions: readonly string[] }>;
-    readonly projected?: (sql: SqlClient.SqlClient, expression: Statement.Fragment) => Statement.Fragment;
-    readonly methods: readonly Relation['indexes'][number]['method'][];
+    readonly opclass?: (method: Table['indexes'][number]['method'], kind: Column['kind']) => Option.Option<{ readonly name: string; readonly extensions: readonly string[] }>;
+    readonly indexExpression?: (sql: SqlClient.SqlClient, expression: Statement.Fragment) => Statement.Fragment;
+    readonly methods: readonly Table['indexes'][number]['method'][];
     readonly covering?: (sql: SqlClient.SqlClient, unique: boolean, include: readonly string[]) => { readonly keys: readonly Statement.Fragment[]; readonly clause: readonly Statement.Fragment[] };
-    readonly suffix?: (sql: SqlClient.SqlClient, relation: Relation) => Statement.Fragment;
+    readonly suffix?: (sql: SqlClient.SqlClient, table: Table) => Statement.Fragment;
     readonly rename: (sql: SqlClient.SqlClient, from: string, to: Statement.Fragment) => Statement.Statement<object>;
     readonly fulltext?: (
         sql: SqlClient.SqlClient,
         owner: string,
-        search: Option.Option.Value<Relation['search']>,
+        search: Option.Option.Value<Table['search']>,
     ) => {
         readonly indexes: readonly {
             readonly name: string;
@@ -74,8 +74,8 @@ interface Dialect {
         readonly virtual: Option.Option<{ readonly name: string; readonly create: Statement.Statement<object>; readonly triggers: readonly { readonly name: string; readonly create: Statement.Statement<object> }[]; readonly rebuild: Statement.Statement<object> }>;
     };
     readonly policy?: (sql: SqlClient.SqlClient, owner: string, name: string, type: string, setting: string) => { readonly name: string; readonly parts: readonly string[]; readonly rule: Statement.Fragment; readonly text: (role: Statement.Fragment, on?: Statement.Fragment) => Statement.Statement<object> };
-    readonly comment: (sql: SqlClient.SqlClient, name: string, identity: Identity) => { readonly inline?: Statement.Fragment; readonly trailing?: readonly Statement.Fragment[]; readonly statements?: (relation: Statement.Fragment, column: Option.Option<string>) => readonly Statement.Statement<object>[] };
-    readonly refusals: (relation: Relation) => readonly ReconcileError['findings'][number][];
+    readonly comment: (sql: SqlClient.SqlClient, name: string, identity: Identity) => { readonly inline?: Statement.Fragment; readonly trailing?: readonly Statement.Fragment[]; readonly statements?: (table: Statement.Fragment, column: Option.Option<string>) => readonly Statement.Statement<object>[] };
+    readonly refusals: (table: Table) => readonly ReconcileError['findings'][number][];
     readonly role?: (sql: SqlClient.SqlClient) => Effect.Effect<string, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError>;
     readonly open?: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError.SqlError>;
     readonly plan: (sql: SqlClient.SqlClient, catalog: Catalog, runtime: Option.Option<string>) => Effect.Effect<Effect.Success<ReturnType<ReturnType<typeof diff>['plan']>>, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError | ReconcileError>;
@@ -93,13 +93,13 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
         const [sql, { rows }] = yield* Effect.all([SqlClient.SqlClient, Engine]);
         return rows === undefined ? yield* Effect.die(new Cause.IllegalArgumentError(`${sql.driver} has no row operations`)) : { sql, rows };
     });
-    static readonly names = { snake: { transformQueryNames: String.camelToSnake, transformResultNames: String.snakeToCamel }, verbatim: {} } as const satisfies Readonly<Record<string, Dialect['names']>>;
+    static readonly names = { snake: { transformQueryNames: EffectString.camelToSnake, transformResultNames: EffectString.snakeToCamel }, verbatim: {} } as const satisfies Readonly<Record<string, Dialect['names']>>;
     static readonly transaction: RowDialect['atomic'] = (statements) => SqlClient.SqlClient.use((sql) => sql.withTransaction(Effect.all(statements)));
     static readonly atomic = <A extends object>(statements: Array.NonEmptyReadonlyArray<Statement.Statement<A>>) => Effect.flatMap(Engine.#rows, ({ rows }) => rows.atomic(statements));
-    static readonly fragments = Effect.fnUntraced(function* ({ name, columns, key }: Pick<Relation, 'name' | 'columns' | 'key'>) {
+    static readonly fragments = Effect.fnUntraced(function* ({ name, columns, key }: Pick<Table, 'name' | 'columns' | 'key'>) {
         const { sql, rows } = yield* Engine.#rows;
         const all = Object.values(columns);
-        const written = all.filter(({ projection }) => Option.isNone(projection));
+        const written = all.filter(({ generated }) => Option.isNone(generated));
         const byName = Record.fromIterableBy(written, Struct.get('name'));
         const identifying = Array.getSomes(key.map((part) => Record.get(byName, part)));
         const unqualified = sql.literal('');
@@ -132,8 +132,8 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
                 ),
             upsert: (body: string, set: readonly Column[]) => rows.upsert(parts, body, set).pipe(Effect.map(Array.map(({ [Engine.#aliases.inserted.value]: inserted, ...values }) => ({ key: values, inserted })))),
             ensure: (body: string) => rows.ensure(parts, body),
-            search: (searchable: Option.Option.Value<Relation['search']>, text: string, pattern: string, marks: Option.Option<{ readonly open: string; readonly close: string }>, count: number) =>
-                rows.search(parts, searchable, text, pattern, marks, count).pipe(Effect.map(Array.map(({ [Engine.#aliases.rank.value]: rank, [Engine.#aliases.highlight.value]: highlight, ...row }) => ({ row, rank, highlight })))),
+            search: (searchable: Option.Option.Value<Table['search']>, text: string, marks: Option.Option<{ readonly open: string; readonly close: string }>, count: number) =>
+                rows.search(parts, searchable, text, `%${text.replaceAll(/[\\%_]/gu, String.raw`\$&`)}%`, marks, count).pipe(Effect.map(Array.map(({ [Engine.#aliases.rank.value]: rank, [Engine.#aliases.highlight.value]: highlight, ...row }) => ({ row, rank, highlight })))),
         };
     });
 }

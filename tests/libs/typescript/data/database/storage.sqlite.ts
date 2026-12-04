@@ -2,7 +2,7 @@ import { assert, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Column } from '@rasm/database/column';
 import type { Engine } from '@rasm/database/engine';
-import { Relation } from '@rasm/database/relation';
+import { Table } from '@rasm/database/table';
 import { Array, Effect, Schema, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { declared, pending, type Store, stored } from '#/reconciling';
@@ -10,25 +10,25 @@ import { values } from '#/rows';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const keyed = Relation.make('keyed', { code: Schema.String, label: Schema.String }, { key: ['code'], withoutRowid: true });
-const loose = Relation.make('loose', { id: Schema.String, count: Schema.Int });
-const legacy = Relation.make('legacy', { id: Schema.String, count: Schema.Int, body: Schema.fromJsonString(Schema.Struct({ camelKey: Schema.Finite })) }, { retype: ['count', 'body'] });
+const keyed = Table.make('keyed', { code: Schema.String, label: Schema.String }, { key: ['code'], withoutRowid: true });
+const loose = Table.make('loose', { id: Schema.String, count: Schema.Int });
+const legacy = Table.make('legacy', { id: Schema.String, count: Schema.Int, body: Schema.fromJsonString(Schema.Struct({ camelKey: Schema.Finite })) }, { retype: ['count', 'body'] });
 const amounts = { id: Schema.Int, amount: Schema.Finite };
-const emptied = Relation.make('empty_legacy', amounts, { retype: ['amount'] });
-const used = Relation.make('used', amounts, { retype: ['amount'], renamedFrom: 'used_legacy' });
-const reserved = Relation.make('reserved', { id: Schema.String, rowid: Schema.Int });
-const lettered = Relation.make('notes', { id: Column.Uuid, title: Schema.String }, { search: { columns: ['title'], tokenizer: 'trigram' } });
-const ledgers = Relation.make('ledgers', { id: Schema.String, tenant: Schema.String }, { tenant: { column: 'tenant', setting: 'app.tenant' } });
-const handles = Relation.make('handles', { id: Schema.String, handle: Schema.String }, { indexes: [{ columns: [{ casefold: 'handle' }], unique: true }] });
-const expiring = Relation.make('events', { id: Schema.String, at: Schema.DateTimeUtcFromString }, { mergeTree: { expires: { column: 'at', after: '1 day' } } });
-const refusals: readonly { readonly label: string; readonly relation: Catalog['tables'][number]; readonly finding: object }[] = [
-    { label: 'a column named as a rowid alias', relation: reserved, finding: { table: 'reserved', columns: ['rowid'], reason: { _tag: 'Unsupported', refusal: 'reserved' } } },
-    { label: 'text search over a table whose key is no integer', relation: lettered, finding: { table: 'notes', columns: ['id'], reason: { _tag: 'Unsupported', refusal: 'search' } } },
-    { label: 'a tenant scope', relation: ledgers, finding: { table: 'ledgers', columns: ['tenant'], reason: { _tag: 'Unsupported', refusal: 'tenant' } } },
-    { label: 'a case-insensitive index over text that may hold non-ASCII', relation: handles, finding: { table: 'handles', columns: ['handle'], reason: { _tag: 'Unsupported', refusal: 'casefold' } } },
-    { label: 'MergeTree options', relation: expiring, finding: { table: 'events', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTree' } } },
+const emptied = Table.make('empty_legacy', amounts, { retype: ['amount'] });
+const used = Table.make('used', amounts, { retype: ['amount'], renamedFrom: 'used_legacy' });
+const reserved = Table.make('reserved', { id: Schema.String, rowid: Schema.Int });
+const lettered = Table.make('notes', { id: Column.Uuid, title: Schema.String }, { search: { columns: ['title'], tokenizer: 'trigram' } });
+const ledgers = Table.make('ledgers', { id: Schema.String, tenant: Schema.String }, { tenant: { column: 'tenant', setting: 'app.tenant' } });
+const handles = Table.make('handles', { id: Schema.String, handle: Schema.String }, { indexes: [{ columns: [{ casefold: 'handle' }], unique: true }] });
+const expiring = Table.make('events', { id: Schema.String, at: Schema.DateTimeUtcFromString }, { mergeTree: { expires: { column: 'at', after: '1 day' } } });
+const refusals: readonly { readonly label: string; readonly table: Catalog['tables'][number]; readonly finding: object }[] = [
+    { label: 'a column named as a rowid alias', table: reserved, finding: { table: 'reserved', columns: ['rowid'], reason: { _tag: 'Unsupported', refusal: 'reserved' } } },
+    { label: 'text search over a table whose key is no integer', table: lettered, finding: { table: 'notes', columns: ['id'], reason: { _tag: 'Unsupported', refusal: 'search' } } },
+    { label: 'a tenant scope', table: ledgers, finding: { table: 'ledgers', columns: ['tenant'], reason: { _tag: 'Unsupported', refusal: 'tenant' } } },
+    { label: 'a case-insensitive index over text that may hold non-ASCII', table: handles, finding: { table: 'handles', columns: ['handle'], reason: { _tag: 'Unsupported', refusal: 'casefold' } } },
+    { label: 'MergeTree options', table: expiring, finding: { table: 'events', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTree' } } },
 ];
-const settings = Relation.make('settings', { id: Schema.String, flag: Schema.BooleanFromBit, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })) });
+const settings = Table.make('settings', { id: Schema.String, flag: Schema.BooleanFromBit, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })) });
 const whole = { id: 'a', flag: 1, body: '{"plan":"pro"}' };
 const domains: readonly { readonly field: keyof typeof whole; readonly refused: string | number }[] = [
     { field: 'flag', refused: 2 },
@@ -82,8 +82,8 @@ const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store:
     );
     it.effect.each(refusals)(
         'refuses $label',
-        Effect.fnUntraced(function* ({ relation, finding }) {
-            const refused = yield* Effect.flip(Catalog.reconcile(declared([relation])));
+        Effect.fnUntraced(function* ({ table, finding }) {
+            const refused = yield* Effect.flip(Catalog.reconcile(declared([table])));
             assert.deepStrictEqual({ refused: refused._tag === 'ReconcileError' ? refused.findings : refused, tables: yield* store.tables }, { refused: [finding], tables: [] });
         }),
     );
@@ -97,7 +97,7 @@ const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store:
             yield* sql`INSERT INTO loose ${sql.insert({ id: 'k', count: 3 })}`;
             yield* Catalog.reconcile(declared([legacy, loose]));
             assert.deepStrictEqual(
-                { rows: yield* Relation.select(legacy, { id: ['l'] }), loose: yield* stored('loose'), columns: yield* sql`SELECT name, type FROM pragma_table_xinfo('legacy') ORDER BY cid`, strict: yield* sql`SELECT name, strict FROM pragma_table_list WHERE name IN ('legacy', 'loose') ORDER BY name` },
+                { rows: yield* Table.select(legacy, { id: ['l'] }), loose: yield* stored('loose'), columns: yield* sql`SELECT name, type FROM pragma_table_xinfo('legacy') ORDER BY cid`, strict: yield* sql`SELECT name, strict FROM pragma_table_list WHERE name IN ('legacy', 'loose') ORDER BY name` },
                 {
                     rows: [{ id: 'l', count: 7, body: { camelKey: 1 } }],
                     loose: [{ id: 'k', count: 3 }],

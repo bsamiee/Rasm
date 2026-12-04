@@ -1,5 +1,5 @@
 import { Catalog } from '@rasm/database/catalog';
-import { Relation } from '@rasm/database/relation';
+import { Table } from '@rasm/database/table';
 import { Cause, Effect, Schema } from 'effect';
 import { HttpApiError } from 'effect/http-api';
 import { type SqlClient, Statement } from 'effect/sql';
@@ -8,13 +8,13 @@ import { StoredPortfolio } from '#/model/portfolio';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const documents = Relation.make('documents', { state: Schema.Literals(['draft', 'published']), body: Schema.fromJsonString(StoredPortfolio), revision: Schema.Natural }, { key: ['state'], defaults: { revision: 0 } });
+const documents = Table.make('documents', { state: Schema.Literals(['draft', 'published']), body: Schema.fromJsonString(StoredPortfolio), revision: Schema.Natural }, { key: ['state'], defaults: { revision: 0 } });
 const UploadAttempt = Schema.Struct({ id: Schema.String, discard: Schema.Boolean, objects: Schema.Array(Schema.Struct({ key: Schema.String, width: Schema.optionalKey(Schema.Int), uploadId: Schema.OptionFromOptionalKey(Schema.String) })) });
-const assets = Relation.make(
+const assets = Table.make(
     'assets',
     { id: AssetId, body: Schema.fromJsonString(Schema.Unknown), objectKey: Schema.OptionFromNullOr(Schema.String), removing: Schema.NullOr(Schema.BooleanFromBit), uploads: UploadAttempt.pipe(Schema.Array, Schema.fromJsonString, Schema.OptionFromNullOr), available: Schema.BooleanFromBit },
     {
-        projections: {
+        generated: {
             objectKey: { from: 'body', path: ['objectKey'] },
             removing: { from: 'body', path: ['removing'] },
             uploads: { from: 'body', path: ['uploads'] },
@@ -23,7 +23,7 @@ const assets = Relation.make(
     },
 );
 const catalog = Catalog.make({ tables: [documents, assets], retired: ['reconcile_revision', 'owner'] });
-const projectedPaths = Statement.csv(assets.paths.map((path) => Statement.fragment([Statement.parameter(path)])));
+const generatedPaths = Statement.csv(assets.jsonPaths.map((path) => Statement.fragment([Statement.parameter(path)])));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,4 +33,4 @@ const references = (sql: SqlClient.SqlClient, source: Statement.Fragment = sql`$
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { assets, catalog, documents, projectedPaths, references, UploadAttempt, unavailable };
+export { assets, catalog, documents, generatedPaths, references, UploadAttempt, unavailable };

@@ -4,7 +4,7 @@ import { Array, Data, Filter, Function, Match, Option, Predicate, pipe, Record, 
 
 type ColumnSchema = Schema.ConstraintCodec<unknown, string | number | Uint8Array | readonly number[] | null>;
 type Kind = 'text' | 'uuid' | 'json' | 'instant' | 'integer' | 'decimal' | 'real' | 'boolean' | 'blob';
-type Projection = Data.TaggedEnum<{
+type Generated = Data.TaggedEnum<{
     Path: { readonly from: string; readonly path: Array.NonEmptyReadonlyArray<string>; readonly jsonPath: string };
     Where: { readonly where: readonly { readonly column: string; readonly negated: boolean; readonly values: Option.Option<Array.NonEmptyReadonlyArray<string | number>> }[] };
 }>;
@@ -41,12 +41,12 @@ class Column extends Data.Class<{
         Cased: { readonly case: 'lower' | 'upper' };
     }>[];
     readonly default: Option.Option<string | number>;
-    readonly projection: Option.Option<Projection>;
+    readonly generated: Option.Option<Generated>;
     readonly renamedFrom: Option.Option<string>;
     readonly generation: number;
     readonly retype: boolean;
 }> {
-    static readonly Projection = Data.taggedEnum<Projection>();
+    static readonly Generated = Data.taggedEnum<Generated>();
     static readonly Collection = Data.taggedEnum<Collection>();
     static readonly Bound = Data.taggedEnum<Column['bounds'][number]>();
     static readonly Bytes = Schema.Union([Schema.Uint8Array, Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xff })))]).pipe(Schema.decodeTo(Schema.Uint8Array, { decode: SchemaGetter.transform((bytes) => new Uint8Array(bytes)), encode: SchemaGetter.passthroughSubtype() }));
@@ -54,7 +54,7 @@ class Column extends Data.Class<{
     static readonly make = (
         name: string,
         schema: ColumnSchema,
-        options: { readonly default?: Exclude<ColumnSchema['Encoded'], Uint8Array | readonly number[]> | undefined; readonly projection?: Projection | undefined; readonly renamedFrom?: string | undefined; readonly generation?: number | undefined; readonly retype?: boolean | undefined } = {},
+        options: { readonly default?: Exclude<ColumnSchema['Encoded'], Uint8Array | readonly number[]> | undefined; readonly generated?: Generated | undefined; readonly renamedFrom?: string | undefined; readonly generation?: number | undefined; readonly retype?: boolean | undefined } = {},
     ) => {
         const [nulls, values] = partitionNulls(schema.ast);
         const [, decoded] = partitionNulls(SchemaAST.toType(schema.ast));
@@ -98,7 +98,7 @@ class Column extends Data.Class<{
             literals,
             bounds: readBounds(numberChecks, storedChecks, typedChecks, integer),
             default: Schema.decodeUnknownOption(Default)(options.default),
-            projection: Option.fromUndefinedOr(options.projection),
+            generated: Option.fromUndefinedOr(options.generated),
             renamedFrom: Option.fromUndefinedOr(options.renamedFrom),
             generation: options.generation ?? 0,
             retype: options.retype ?? false,

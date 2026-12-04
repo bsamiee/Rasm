@@ -3,12 +3,12 @@ import { SqlClient, type SqlError, type Statement } from 'effect/sql';
 import { Engine } from '#/engine';
 import { ReconcileError } from '#/error';
 import { digest, refusals } from '#/reconcile';
-import type { Relation } from '#/relation';
+import type { Table } from '#/table';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Catalog extends Data.Class<{
-    readonly tables: Array.NonEmptyReadonlyArray<Relation>;
+    readonly tables: Array.NonEmptyReadonlyArray<Table>;
     readonly retired: readonly string[];
     readonly reader: Option.Option<string>;
     readonly timeouts: Option.Option<{ readonly lock: Duration.Input; readonly transaction: Duration.Input }>;
@@ -19,7 +19,7 @@ class Catalog extends Data.Class<{
         digest(
             Formatter.formatJson({
                 tables: tables.map(({ columns, search, tenant, ...table }) => ({
-                    ...Struct.omit(table, ['schema', 'options']),
+                    ...Struct.omit(table, ['schema']),
                     columns: Object.values(columns).map(Struct.omit(['schema'])),
                     search: Option.map(search, ({ columns: searched, tokenizer }) => ({ columns: searched.map(Struct.get('name')), tokenizer })),
                     tenant: Option.map(tenant, ({ column, setting }) => ({ column: column.name, setting })),
@@ -47,7 +47,7 @@ const converge = Effect.fnUntraced(function* (catalog: Catalog, runtime: Option.
     const [client, engine] = yield* Effect.all([SqlClient.SqlClient, Engine]);
     const stored = UndefinedOr.match(engine.names.transformQueryNames, {
         onUndefined: () => catalog,
-        onDefined: (rename) => new Catalog({ ...catalog, tables: Array.map(catalog.tables, (table) => table.named(rename)), retired: catalog.retired.map(rename) }),
+        onDefined: (rename) => new Catalog({ ...catalog, tables: Array.map(catalog.tables, (table) => table.rename(rename)), retired: catalog.retired.map(rename) }),
     });
     yield* ReconcileError.raise([...stored.tables.flatMap(refusals), ...stored.tables.flatMap(engine.refusals)]);
     const steps = engine.plan(client.withoutTransforms(), stored, runtime);

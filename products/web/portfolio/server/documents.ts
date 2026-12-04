@@ -9,7 +9,7 @@ import { SqlClient, SqlSchema } from 'effect/sql';
 import { Api, PlacementConflict, PreconditionFailed } from '#/model/api';
 import { AssetId, type ImageAsset } from '#/model/asset';
 import { Portfolio, PortfolioData, type StoredPortfolio } from '#/model/portfolio';
-import { documents, projectedPaths, references, unavailable } from '#/server/catalog';
+import { documents, generatedPaths, references, unavailable } from '#/server/catalog';
 import { sitePage } from '#/site/page.tsx';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -43,7 +43,7 @@ const readDocument = Effect.fn('readDocument')(
             execute: Effect.fnUntraced(function* (requested) {
                 const [sql, body] = yield* Effect.all([SqlClient.SqlClient, empty]);
                 return yield* sql`SELECT COALESCE(d.revision, 0) AS revision, json_object('portfolio', json(COALESCE(d.body, ${body})), 'assets', json((
-                SELECT json_group_object(a.id, json_set(json_remove(a.body, ${projectedPaths}), '$.id', a.id)) FROM assets a
+                SELECT json_group_object(a.id, json_set(json_remove(a.body, ${generatedPaths}), '$.id', a.id)) FROM assets a
                 WHERE a.available AND (s.state = 'draft' OR a.id IN (SELECT asset_id FROM (${references(sql)}) WHERE state = s.state))
             ))) AS data
             FROM (SELECT ${requested} AS state) s LEFT JOIN documents d ON d.state = s.state`;

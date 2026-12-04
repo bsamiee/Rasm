@@ -6,7 +6,7 @@ import { HttpApiBuilder, HttpApiError } from 'effect/http-api';
 import { SqlClient, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import { Api, Recovery, UploadRefused } from '#/model/api';
 import { Asset, type Assets } from '#/model/asset';
-import { assets, projectedPaths, references, UploadAttempt, unavailable } from '#/server/catalog';
+import { assets, generatedPaths, references, UploadAttempt, unavailable } from '#/server/catalog';
 import { OwnerAccount } from '#/server/owner';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -74,7 +74,7 @@ const beginUpload = Effect.fn('beginUpload')(
                 SqlClient.SqlClient.use(
                     (sql) => sql`INSERT INTO assets (id, body) VALUES (${row.id}, ${row.body})
                     ON CONFLICT (id) DO UPDATE SET body = CASE WHEN assets.${sql('objectKey')} IS NULL THEN json_insert(assets.body, '$.uploads[#]', excluded.body -> '$.uploads[0]') ELSE assets.body END
-                    WHERE json_remove(assets.body, ${projectedPaths}) = json_remove(excluded.body, ${projectedPaths}) AND assets.removing IS NOT TRUE
+                    WHERE json_remove(assets.body, ${generatedPaths}) = json_remove(excluded.body, ${generatedPaths}) AND assets.removing IS NOT TRUE
                     RETURNING ${sql('objectKey')}`,
                 ),
         }),

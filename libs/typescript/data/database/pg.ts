@@ -1,14 +1,14 @@
 import { PgClient, PgTypes } from '@effect/sql-pg';
 import { traverse } from '@pgsql/traverse';
 import type { Node } from '@pgsql/types';
-import { Array, Config, Duration, Effect, Equal, Equivalence, Exit, Filter, Formatter, Function, HashSet, Layer, Match, Option, Record, Result, Schedule, Schema, Struct } from 'effect';
+import { Array, Config, Duration, Effect, Equal, Equivalence, Exit, Filter, Formatter, Function, HashSet, Layer, Option, Record, Result, Schedule, Schema, Struct } from 'effect';
 import { SqlClient, type SqlConnection, SqlSchema, Statement } from 'effect/sql';
 import { deparseSync, loadModule, parseSync } from 'pgsql-parser';
 import type { Catalog } from '#/catalog';
 import type { Column } from '#/column';
 import { Engine } from '#/engine';
-import { catalogDdl, constant, diff, type Identity, identifier, literal, mergeTreeRefusals, methods, Stamp, unsupported } from '#/reconcile';
-import type { Relation } from '#/relation';
+import { catalogDdl, constant, diff, type Identity, identifier, literal, mergeTreeRefusals, Stamp, unsupported } from '#/reconcile';
+import { Table } from '#/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,7 +31,7 @@ interface Planning {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const trigram = { extension: 'pg_trgm', classes: { gin: 'gin_trgm_ops', gist: 'gist_trgm_ops' } } as const;
-const confdeltype = { 'NO ACTION': 'a', RESTRICT: 'r', CASCADE: 'c', 'SET NULL': 'n', 'SET DEFAULT': 'd' } as const satisfies Readonly<Record<Relation['references'][number]['onDelete'], string>>;
+const confdeltype = { 'NO ACTION': 'a', RESTRICT: 'r', CASCADE: 'c', 'SET NULL': 'n', 'SET DEFAULT': 'd' } as const satisfies Readonly<Record<Table['references'][number]['onDelete'], string>>;
 const privileges = { runtime: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'], reader: ['SELECT'] } as const;
 const stored = (type: string): Storage => ({ type, extract: '#>>', element: (sql, text) => sql`(${text})::${sql.literal(type)}`, domain: () => [], constant });
 const bounded: Storage['domain'] = (sql, subject) => [sql`${subject} NOT IN ('NaN', 'Infinity', '-Infinity')`];
@@ -47,7 +47,7 @@ const kinds = {
     blob: { ...stored('bytea'), element: (sql, text) => sql`decode(${text}, 'hex')` },
 } as const satisfies Readonly<Record<Column['kind'], Storage>>;
 const ordinary = Record.map(kinds, () => Option.none<{ readonly name: string; readonly extensions: readonly string[] }>());
-const opclasses: Readonly<Record<Relation['indexes'][number]['method'], { readonly [K in Column['kind']]?: (typeof ordinary)[K] }>> = {
+const opclasses: Readonly<Record<Table['indexes'][number]['method'], { readonly [K in Column['kind']]?: (typeof ordinary)[K] }>> = {
     btree: ordinary,
     gin: { text: Option.some({ name: trigram.classes.gin, extensions: [trigram.extension] }), json: Option.some({ name: 'jsonb_path_ops', extensions: [] }) },
     gist: { text: Option.some({ name: trigram.classes.gist, extensions: [trigram.extension] }) },
@@ -134,7 +134,7 @@ class PgTable extends PgObject.extend<PgTable>('PgTable')({
     drifted(live: PgTable, now: PgAttribute, { definition, recorded }: Matched['fields'][number]) {
         return Option.exists(Record.get(this.named, definition.name), (wants) => {
             const [differs, hashed] = [now.differs(wants), Option.flatMapNullishOr(recorded, Struct.get('digest'))];
-            const defined = Option.match(hashed, { onNone: () => !Equal.equals(live.checked(now.name), this.checked(definition.name)), onSome: (digest) => Option.isNone(definition.projection) && digest !== definition.digest });
+            const defined = Option.match(hashed, { onNone: () => !Equal.equals(live.checked(now.name), this.checked(definition.name)), onSome: (digest) => Option.isNone(definition.generated) && digest !== definition.digest });
             return !now.derives(wants) && (differs.type || differs.required || differs.generated || (Option.isNone(wants.generated) && differs.expression) || defined);
         });
     }
@@ -167,14 +167,14 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
         tenant: (sql, setting, value) => sql`SELECT set_config(${setting}, ${value}, true)`,
     };
     static readonly configuration = ({ configuration, filters }: Pick<Configuration, 'configuration' | 'filters'>) => identifier([configuration, ...filters]);
-    static readonly document = (sql: SqlClient.SqlClient, { columns, tokenizer }: Option.Option.Value<Relation['search']>) => {
+    static readonly document = (sql: SqlClient.SqlClient, { columns, tokenizer }: Option.Option.Value<Table['search']>) => {
         const joined = sql.join(` || ' ' || `, false)(columns.map(({ name }) => sql`coalesce(${sql(name)}, '')`));
-        return Match.valueTags(tokenizer, { Trigram: () => joined, Words: (words) => sql`to_tsvector(${sql.literal(literal(Pg.configuration(words)))}, ${joined})` });
+        return Table.Tokenizer.$match(tokenizer, { Trigram: () => joined, Words: (words) => sql`to_tsvector(${sql.literal(literal(Pg.configuration(words)))}, ${joined})` });
     };
     static readonly #search = (extension: Effect.Effect<string, Effect.Error<ReturnType<NonNullable<Engine['Service']['rows']>['search']>>, SqlClient.SqlClient>): NonNullable<Engine['Service']['rows']>['search'] =>
         Effect.fnUntraced(function* (...[{ sql, owner, prefix, keys, reads, aliases }, searchable, text, pattern, marks, count]: Parameters<NonNullable<Engine['Service']['rows']>['search']>) {
             const body = Pg.document(sql, searchable);
-            const { score, source, filter, mark } = yield* Match.valueTags(searchable.tokenizer, {
+            const { score, source, filter, mark } = yield* Table.Tokenizer.$match(searchable.tokenizer, {
                 Trigram: () =>
                     Effect.map(Effect.provideService(extension, SqlClient.SqlClient, sql), (namespace) => ({
                         score: sql`${sql.literal(namespace)}.word_similarity(${text}, ${body})`,
@@ -203,18 +203,18 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
     static readonly codePoints: Engine['Service']['codePoints'] = (sql, subject) => sql`char_length(${subject})`;
     static readonly cased: Engine['Service']['cased'] = (sql, subject, casing) => sql`${sql.literal(casing)}(${subject}::text) = ${subject}::text`;
     static readonly domain: Engine['Service']['domain'] = (sql, subject, kind) => kinds[kind].domain(sql, subject);
-    static readonly projection: Engine['Service']['projection'] = (sql, { kind }, { from, path }) => sql`(${sql(from)} ${sql.literal(kinds[kind].extract)} ARRAY[${sql.literal(path.map(literal).join(', '))}])::${sql.literal(kinds[kind].type)}`;
-    static readonly generated: Engine['Service']['generated'] = (sql, expression) => sql`GENERATED ALWAYS AS (${expression}) VIRTUAL`;
+    static readonly generatedExpression: Engine['Service']['generatedExpression'] = (sql, { kind }, { from, path }) => sql`(${sql(from)} ${sql.literal(kinds[kind].extract)} ARRAY[${sql.literal(path.map(literal).join(', '))}])::${sql.literal(kinds[kind].type)}`;
+    static readonly generatedClause: Engine['Service']['generatedClause'] = (sql, expression) => sql`GENERATED ALWAYS AS (${expression}) VIRTUAL`;
     static readonly constraint: NonNullable<Engine['Service']['constraint']> = (sql, name, text) => sql`CONSTRAINT ${sql(name)} ${text}`;
     static readonly casefold: Engine['Service']['casefold'] = (sql, name) => sql`casefold(${sql(name)} COLLATE pg_unicode_fast)`;
     static readonly opclass: NonNullable<Engine['Service']['opclass']> = (method, kind) => Option.flatten(Option.fromUndefinedOr(opclasses[method][kind]));
-    static readonly projected: NonNullable<Engine['Service']['projected']> = (sql, expression) => sql`(${expression})`;
-    static readonly methods: Engine['Service']['methods'] = methods;
+    static readonly indexExpression: NonNullable<Engine['Service']['indexExpression']> = (sql, expression) => sql`(${expression})`;
+    static readonly methods: Engine['Service']['methods'] = Table.IndexMethod.literals;
     static readonly covering: NonNullable<Engine['Service']['covering']> = (sql, _, include) => ({ keys: [], clause: Array.isReadonlyArrayNonEmpty(include) ? [sql`INCLUDE (${sql.csv(include.map((name) => Statement.fragment([sql(name)])))})`] : [] });
     static readonly rename: Engine['Service']['rename'] = (sql, from, to) => sql`ALTER TABLE ${sql(from)} RENAME TO ${to}`;
     static readonly fulltext: NonNullable<Engine['Service']['fulltext']> = (sql, owner, search) => {
         const [name, body] = [identifier([owner, 'search']), Pg.document(sql, search)];
-        const words = Match.valueTags(search.tokenizer, { Trigram: () => Option.none(), Words: ({ configuration, filters }) => Option.some({ name: Pg.configuration({ configuration, filters }), configuration, filters }) });
+        const words = Table.Tokenizer.$match(search.tokenizer, { Trigram: () => Option.none(), Words: ({ configuration, filters }) => Option.some({ name: Pg.configuration({ configuration, filters }), configuration, filters }) });
         const key = Option.match(words, { onNone: () => sql`(${body}) ${sql.literal(trigram.classes.gin)}`, onSome: () => body });
         return {
             indexes: [
