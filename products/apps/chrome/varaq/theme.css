@@ -1,32 +1,15 @@
-/* --- [PROPERTIES] ------------------------------------------------------------------- */
-
-@property --seed {
-    inherits: true;
-    syntax: '*';
-}
-
-@property --count {
-    inherits: true;
-    initial-value: 1;
-    syntax: '<integer>';
-}
-
 /* --- [GEOMETRY] --------------------------------------------------------------------- */
 
 @function --fit(--stack <length>) returns <integer> {
-    result: max(1, round(down, (min(960px, 100cqi) - 2 * var(--edge) - 2 * var(--stack) + var(--gap)) / (var(--card-inline) + var(--gap)), 1));
+    result: max(1, round(down, (min(960px, 100cqi) - var(--gap) - 2 * var(--stack)) / var(--pitch)));
 }
 
-@function --over(--count <integer>) returns <integer> {
+@function --over() returns <integer> {
     result: sign(max(0, var(--count) - --fit(0px)));
 }
 
-@function --flat(--count <integer>) returns <integer> {
-    result: calc(var(--count) + --over(var(--count)) * (--fit(var(--stack)) - var(--count)));
-}
-
-@function --span(--flat <integer>) returns <length> {
-    result: calc(var(--flat) * (var(--card-inline) + var(--gap)) - var(--gap));
+@function --flat() returns <integer> {
+    result: calc(var(--count) + --over() * (--fit(var(--stack)) - var(--count)));
 }
 
 /* --- [THEME] ------------------------------------------------------------------------ */
@@ -36,10 +19,10 @@
     /* --- [SIZES] */
 
     --card-inline: 196px;
+    --gap: 14px;
+    --pitch: calc(var(--card-inline) + var(--gap));
     --card-block: 122.5px;
     --pad: 20px;
-    --gap: 14px;
-    --edge: 14px;
     --tray-block: calc(var(--card-block) + 2 * var(--pad));
     --bar-inline: min(660px, 100% - 32px);
     --bar-block: 58px;
@@ -52,13 +35,9 @@
     --perspective: 640px;
     --lean: 22.36px;
     --size: 0.9;
-    --shrink: 0.07;
-    --across: calc(var(--card-inline) / 2 * cos(var(--tilt)));
     --depth: calc(var(--card-inline) / 2 * sin(var(--tilt)) / var(--perspective));
-    --near: calc(var(--across) / (1 - var(--depth)));
-    --far: calc(var(--across) / (1 + var(--depth)));
-    --first: calc(var(--gap) + (var(--near) + var(--far)) * var(--size));
-    --stack: calc(var(--first) + 2 * var(--lean));
+    --near: calc(var(--card-inline) / 2 * cos(var(--tilt)) / (1 - var(--depth)));
+    --stack: calc(var(--gap) + 2 * var(--near) / (1 + var(--depth)) * var(--size) + 2 * var(--lean));
 
     /* --- [MATERIAL] */
 
@@ -68,16 +47,6 @@
     --material: linear-gradient(in oklab, light-dark(oklch(from var(--seed) 98% 0.01 h / 0.5), oklch(from var(--seed) 14% 0.02 h / 0.5)), light-dark(oklch(from var(--seed) 93% 0.025 h / 0.5), oklch(from var(--seed) 23% 0.045 h / 0.5)));
     --backdrop: blur(12px) saturate(1.6);
     --base: transparent;
-
-    /* --- [MOTION] */
-
-    --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-
-    color-scheme: light dark;
-
-    &[data-incognito] {
-        color-scheme: dark;
-    }
 
     @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
         --backdrop: none;

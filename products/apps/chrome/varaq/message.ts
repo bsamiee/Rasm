@@ -3,11 +3,12 @@ import type { Data } from 'effect';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Message = Data.TaggedEnum<{
-    Released: { readonly key: string };
+    Ready: { readonly key: string };
     Opened: { readonly key: string; readonly host: number; readonly by: number; readonly held: boolean };
-    Thumbnails: { readonly images: ReadonlyMap<string, Blob> };
+    Thumbnails: { readonly key: string; readonly images: ReadonlyMap<string, Blob> };
     Step: { readonly by: number };
     Show: { readonly key: string; readonly zoom: number; readonly seed: string; readonly count: number };
+    Released: { readonly key: string };
     Close: { readonly key: string };
 }>;
 

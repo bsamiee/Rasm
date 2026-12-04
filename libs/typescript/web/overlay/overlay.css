@@ -5,5 +5,10 @@
 
     > [popover] {
         zoom: calc(1 / var(--page-zoom, 1));
+        color-scheme: light dark;
+
+        &[data-incognito] {
+            color-scheme: dark;
+        }
     }
 }

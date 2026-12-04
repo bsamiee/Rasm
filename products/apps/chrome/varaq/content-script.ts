@@ -1,42 +1,39 @@
-import { Overlay } from '@rasm/web-overlay';
+import { overlay } from '@rasm/web-overlay';
 import type { Data } from 'effect';
 import type { Message } from '#/message';
 import stylesheet from '#/overlay.css?inline';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const TAG = 'varaq-switcher';
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const mount = (key: string, closing: AbortController) => {
+const mount = (key: string, closing: AbortController, frame: HTMLIFrameElement) => {
+    const panel = overlay({ tag: 'varaq-switcher', surface: 'div', mode: 'closed', css: stylesheet });
     const loaded = Promise.withResolvers<void>();
-    const panel = Overlay.open({ tag: TAG, surface: 'div', mode: 'closed', css: stylesheet });
-    const frame = Object.assign(document.createElement('iframe'), {
-        src: Object.assign(new URL(browser.runtime.getURL('switcher/switcher.html')), { hash: key }).href,
-        title: browser.i18n.getMessage('switcher'),
-        allow: 'keyboard-map',
-        onload: () => loaded.resolve(),
-    } satisfies Partial<HTMLIFrameElement>);
+    const end = (): void => {
+        closing.abort();
+        browser.runtime.sendMessage<Message>({ _tag: 'Close', key }).catch(reportError);
+    };
     const observer = new MutationObserver(() => {
         if (!frame.isConnected) {
-            closing.abort();
+            end();
         }
     });
+    Object.assign(frame, { src: browser.runtime.getURL(`switcher/switcher.html#${key}`), title: browser.i18n.getMessage('switcher'), allow: 'keyboard-map', onload: () => loaded.resolve() } satisfies Partial<HTMLIFrameElement>);
     closing.signal.addEventListener('abort', () => {
         observer.disconnect();
+        panel.hidePopover();
         loaded.resolve();
-        if (frame.isConnected) {
-            panel.hidePopover();
-        }
     });
     panel.inert = true;
     panel.replaceChildren(frame);
-    [document, document.documentElement, panel].forEach((parent) => observer.observe(parent, { childList: true }));
+    [document, document.documentElement].forEach((parent) => observer.observe(parent, { childList: true }));
     return {
         loaded: loaded.promise,
         show: ({ zoom, seed, count }: Data.TaggedEnum.Value<Message, 'Show'>): void => {
-            Overlay.zoom(TAG, zoom);
+            if (!document.hasFocus()) {
+                end();
+                return;
+            }
+            panel.style.setProperty('--page-zoom', `${zoom}`);
             panel.style.setProperty('--seed', seed);
             panel.style.setProperty('--count', `${count}`);
             if (panel.inert) {
@@ -48,11 +45,13 @@ const mount = (key: string, closing: AbortController) => {
 };
 
 const open = (key: string, held: boolean): Promise<void> | undefined => {
-    if (!document.hasFocus()) {
+    const top = globalThis.top === globalThis.self;
+    if (!document.hasFocus() || (top && browser.runtime.onMessage.hasListeners())) {
         return undefined;
     }
     const closing = new AbortController();
-    const panel = globalThis.top === globalThis.self ? mount(key, closing) : undefined;
+    const frame = top ? document.createElement('iframe') : undefined;
+    const panel = frame instanceof HTMLIFrameElement ? mount(key, closing, frame) : undefined;
     const released = (event: KeyboardEvent): void => {
         if (event.key === 'Alt') {
             event.preventDefault();
@@ -62,16 +61,12 @@ const open = (key: string, held: boolean): Promise<void> | undefined => {
             browser.runtime.sendMessage<Message>({ _tag: 'Released', key }).catch(reportError);
         }
     };
-    const received = (message: Message, _sender: chrome.runtime.MessageSender, respond: (focused: boolean) => void): void => {
+    const received = (message: Message): void => {
         if (message._tag === 'Close' && message.key === key) {
             closing.abort();
         }
         if (message._tag === 'Show' && message.key === key) {
-            const focused = document.hasFocus();
-            if (focused) {
-                panel?.show(message);
-            }
-            respond(focused);
+            panel?.show(message);
         }
     };
     if (held) {

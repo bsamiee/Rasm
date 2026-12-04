@@ -18,8 +18,8 @@ Varaq's shortcuts open one panel over the page holding the keyboard:
 
 Presses switch at once and draw no panel where no page can follow a held key:
 - Keyboard focus rests in the address bar, developer tools, or other browser interface
-- Pages refuse extensions (`chrome://` pages, the Chrome Web Store, other extensions' pages, the PDF viewer, `view-source:` pages)
-- Pages cannot load the panel (pages under a CSP `sandbox` rule, SVG documents)
+- Pages refuse extensions (`chrome://` pages, the Chrome Web Store, other extensions' pages, `view-source:` pages)
+- Pages cannot load the panel (pages under a CSP `sandbox` rule, SVG and other XML documents)
 - `file:` pages, while Allow access to file URLs is off on Varaq's details page
 
 Panels take these keys and pointer actions:
@@ -71,7 +71,7 @@ Answers to the Chrome Web Store dashboard's listing and privacy tabs:
 Varaq handles the addresses, titles, and previews of its user's tabs, and the times of their visits:
 - Varaq reads tab addresses and titles to list tabs, and takes previews of the pages its user views
 - Previews stay on the device, and each is deleted once no open tab shows its page
-- Visit times stay in memory and end when Chrome closes
+- Visit times stay in memory and end when their tab or Chrome closes
 - Incognito previews stay in memory and end with their Incognito session
 - Panel and ring colors sync with the browser profile where Chrome Sync is on
 - Varaq sends nothing to any server, and holds no analytics, advertising, or remotely loaded code

@@ -1,19 +1,8 @@
-import { Array, Clock, Effect, Order, Record } from 'effect';
+import { Array, Effect, Order } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const current = Effect.map(
-    Effect.promise(() => browser.tabs.query({ active: true, lastFocusedWindow: true, windowType: 'normal' })),
-    ([tab]) => tab,
-);
-
 const Tabs = {
-    current,
-    visit: Effect.gen(function* () {
-        const visited = yield* current;
-        const now = yield* Clock.currentTimeMillis;
-        yield* Effect.promise(() => browser.storage.session.set(Record.fromIterableWith(Array.fromNullishOr(visited), ({ id }) => [`${id}`, now])));
-    }),
     recent: (host: number) =>
         Effect.map(
             Effect.promise(() => Promise.all([browser.tabs.query({ windowType: 'normal' }), browser.storage.session.get<Record<string, number>>()])),

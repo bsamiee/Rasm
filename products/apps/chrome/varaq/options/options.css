@@ -4,14 +4,11 @@
     color-scheme: light dark;
 }
 
-body {
-    font: 0.8125rem / 1.5 system-ui;
-}
-
 form {
     display: grid;
     gap: 0.75rem;
     margin: 0.75rem;
+    font: 0.8125rem / 1.5 system-ui;
 }
 
 label {

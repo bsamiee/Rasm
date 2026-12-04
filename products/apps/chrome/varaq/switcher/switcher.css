@@ -1,41 +1,46 @@
 @import '../theme.css';
 
-/* --- [PROPERTIES] ------------------------------------------------------------------- */
+/* --- [PAGE] ------------------------------------------------------------------------- */
 
-@property --accent {
-    inherits: true;
-    syntax: '*';
+:root {
+    --ring: light-dark(oklch(from var(--accent) min(l, 0.4) c h), oklch(from var(--accent) max(l, 0.7) c h));
+    --soft: oklch(from var(--ink) l c h / if(media(prefers-contrast: more): 1; else: 0.88));
+    --card-fill: if(media(prefers-contrast: more): Canvas; else: light-dark(oklch(100% 0 0deg), oklch(from var(--seed) 23% 0.03 h)));
+    --flip: 1;
+
+    overflow: clip;
+    color: var(--ink);
+    color-scheme: light dark;
+
+    &:dir(rtl) {
+        --flip: -1;
+    }
 }
 
-@property --color {
-    inherits: false;
-    initial-value: transparent;
-    syntax: '<color>';
+#cards,
+#none,
+#bar {
+    position: absolute;
+    inset-block-start: calc(var(--top) + var(--pad));
+    inset-inline: 0;
+    block-size: var(--card-block);
+    margin: auto;
+    font: 500 0.8125rem / 1.3 system-ui;
 }
 
-@property --middle {
-    inherits: true;
-    initial-value: 0;
-    syntax: '<integer>';
+#cards {
+    pointer-events: none;
+    isolation: isolate;
 }
 
-@property --flat {
-    inherits: true;
-    initial-value: 1;
-    syntax: '<integer>';
+#none {
+    align-content: center;
+    font-size: 1rem;
+    text-align: center;
+    pointer-events: none;
 }
 
-@property --start {
-    inherits: true;
-    initial-value: 0;
-    syntax: '<integer>';
-}
-
-@property --side {
-    inherits: true;
-    initial-value: 0;
-    syntax: '<integer>';
-}
+/* --- [CARD] ------------------------------------------------------------------------- */
 
 @property --tier {
     inherits: true;
@@ -43,189 +48,99 @@
     syntax: '<integer>';
 }
 
-@property --beyond {
-    inherits: true;
-    initial-value: 0;
-    syntax: '<integer>';
-}
-
-/* --- [PAGE] ------------------------------------------------------------------------- */
-
-:root {
-    --ring: light-dark(oklch(from var(--accent) min(l, 0.4) c h), oklch(from var(--accent) max(l, 0.7) c h));
-    --soft: oklch(from var(--ink) l c h / 0.88);
-    --card-fill: light-dark(oklch(100% 0 0deg), oklch(from var(--seed) 23% 0.03 h));
-    --flip: 1;
-
-    overflow: clip;
-    color: var(--ink);
-
-    &:dir(rtl) {
-        --flip: -1;
-    }
-
-    @media (prefers-contrast: more) {
-        --soft: var(--ink);
-        --card-fill: Canvas;
-    }
-}
-
-body {
-    margin: 0;
-    font: 500 0.8125rem / 1.3 system-ui;
-}
-
-/* --- [STRIP] ------------------------------------------------------------------------ */
-
-#cards {
-    position: absolute;
-    inset-block-start: calc(var(--top) + var(--pad));
-    inset-inline: 0;
-    block-size: var(--card-block);
-    padding: 0;
-    margin: 0;
-    pointer-events: none;
-    list-style-type: '';
-    isolation: isolate;
-}
-
-#none {
-    position: absolute;
-    inset-block-start: var(--top);
-    inset-inline: 0;
-    align-content: center;
-    block-size: var(--tray-block);
-    margin: 0;
-    font-size: 1rem;
-    text-align: center;
-    pointer-events: none;
-
-    #cards:not(:empty) ~ & {
-        display: none;
-    }
-}
-
-/* --- [CARD] ------------------------------------------------------------------------- */
-
 .card {
-    --index: calc(sibling-index() - 1);
-    --flat: --flat(sibling-count());
-    --start: clamp(0, var(--middle) - round(down, var(--flat) / 2, 1), sibling-count() - var(--flat));
-    --side: sign(var(--index) - var(--start));
-    --tier: max(0, var(--start) - var(--index), var(--index) - var(--start) - var(--flat) + 1);
-    --beyond: calc(((1 - var(--side)) * var(--start) + (1 + var(--side)) * (sibling-count() - var(--start) - var(--flat))) / 2 - 3);
-    --scaled: calc(var(--size) - var(--shrink) * (var(--tier) - 1));
-    --x: if(style(--tier: 0): calc((var(--index) - var(--start)) * (var(--card-inline) + var(--gap)) + (var(--card-inline) - --span(var(--flat))) / 2); else: calc(var(--side) * (--span(var(--flat)) / 2 + var(--first) + (var(--tier) - 1) * var(--lean) - var(--near) * var(--scaled))));
+    --count: sibling-count();
+    --flat: --flat();
+    --slot: calc(sibling-index() - 1 - clamp(0, var(--middle, 0) - round(down, var(--flat) / 2), var(--count) - var(--flat)));
+    --tier: calc(min(0, var(--slot)) + max(0, var(--slot) - var(--flat) + 1));
+    --scale: if(style(--tier: 0): 1; else: calc(var(--size) - 0.07 * (abs(var(--tier)) - 1)));
+    --move: 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
 
     position: absolute;
     inset: 0;
-    z-index: calc(-1 * var(--tier));
+    z-index: calc(3 - abs(var(--tier)));
     box-sizing: border-box;
-    display: if(style(--tier > 3): none; else: grid);
+    display: if(style(abs(var(--tier)) > 3): none; else: grid);
     gap: 8px;
     place-content: center;
     justify-items: center;
     inline-size: var(--card-inline);
     padding-inline: 16px;
-    margin-inline: auto;
+    margin: auto;
     text-align: center;
     pointer-events: auto;
     cursor: pointer;
-    counter-set: beyond var(--beyond);
     background: var(--card-fill);
+    border: if(media(prefers-contrast: more) or media(forced-colors: active): 1px solid CanvasText; else: none);
     border-radius: 18px;
     corner-shape: squircle;
     box-shadow: if(style(--tier: 0): none; else: 0 4px 16px var(--shadow));
-    transform: if(style(--tier: 0): none; else: perspective(var(--perspective)) rotateY(calc(-1 * var(--flip) * var(--side) * var(--tilt))));
-    scale: if(style(--tier: 0): 1; else: var(--scaled));
-    translate: calc(var(--flip) * var(--x));
+    transform: if(style(--tier: 0): none; else: perspective(var(--perspective)) rotateY(calc(-1 * var(--flip) * sign(var(--tier)) * var(--tilt))));
+    scale: var(--scale);
+    translate: calc(var(--flip) * ((var(--slot) - var(--tier) - (var(--flat) - 1) / 2) * var(--pitch) + sign(var(--tier)) * (var(--card-inline) / 2 + var(--stack) - (3 - abs(var(--tier))) * var(--lean) - var(--near) * var(--scale))));
+    transition: if(media(prefers-reduced-motion: reduce): none; else: transform var(--move), scale var(--move), translate var(--move));
 
     &[aria-selected='true'] {
-        outline: 2px solid var(--ring);
+        outline: if(media(forced-colors: active): 4px solid Highlight; else: 2px solid var(--ring));
     }
 
-    @media (prefers-reduced-motion: no-preference) {
-        transition-timing-function: var(--ease);
-        transition-duration: 260ms;
-        transition-property: transform, scale, translate;
+    &:has(> .asleep:not([hidden])) {
+        align-content: start;
+        padding-block-start: 12px;
+
+        > :is(.shot, .shot:not([src]) + .icon) {
+            opacity: 0.5;
+            filter: saturate(0.35);
+        }
     }
 }
 
 .shot {
     position: absolute;
     inset: 0;
-    inline-size: 100%;
-    block-size: 100%;
+    place-self: stretch;
     object-fit: cover;
     object-position: top;
     border-radius: inherit;
     corner-shape: inherit;
+}
 
-    &:not([src]) {
-        display: none;
-    }
+.shot:not([src]),
+#cards:not(:empty) ~ #none {
+    display: none;
 }
 
 .icon {
     inline-size: 32px;
     block-size: 32px;
-
-    .shot[src] + & {
-        position: absolute;
-        inset-block-end: 8px;
-        inset-inline-start: 8px;
-        box-sizing: border-box;
-        inline-size: 26px;
-        block-size: 26px;
-        padding: 4px;
-        background: var(--card-fill);
-        border-radius: 9px;
-        corner-shape: squircle;
-    }
-}
-
-.title {
-    max-block-size: 2lh;
-    overflow: hidden;
-    color: var(--soft);
-    overflow-wrap: anywhere;
-}
-
-.title,
-.asleep,
-.shot[src] + .icon {
-    opacity: if(style(--tier: 0): 1; else: 0);
-}
-
-.shot[src] ~ .title {
-    opacity: 0;
 }
 
 .title,
 .host,
 .group {
+    max-block-size: 2lh;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
     unicode-bidi: plaintext;
 }
 
-.card:has(> .asleep:not([hidden])) {
-    align-content: start;
-    padding-block-start: 12px;
-
-    > :is(.shot, .shot:not([src]) + .icon) {
-        opacity: 0.5;
-        filter: saturate(0.35);
-    }
+.title,
+.asleep,
+.shot[src] + .icon {
+    color: var(--soft);
+    opacity: if(style(--tier: 0): 1; else: 0);
 }
 
 /* --- [MARKS] ------------------------------------------------------------------------ */
 
-.group,
-.pin,
-.audio,
-.asleep,
-.card::after {
+.card::after,
+.shot[src] + .icon,
+:is(.group, .pin, .audio, .asleep) {
     position: absolute;
+    inset: 8px;
     box-sizing: border-box;
+    place-self: start end;
     align-content: center;
     min-inline-size: 24px;
     block-size: 24px;
@@ -234,18 +149,23 @@ body {
     font-variant-numeric: tabular-nums;
     line-height: 1;
     background: var(--card-fill);
+    border: inherit;
     border-radius: 9px;
     corner-shape: squircle;
 }
 
-.group {
-    --tone: oklch(from var(--color) clamp(0.55, l, 0.78) min(c, 0.2) h);
+.shot[src] + .icon {
+    place-self: end start;
+    inline-size: 26px;
+    block-size: 26px;
+    padding: 4px;
+}
 
-    inset-block-start: 8px;
-    inset-inline-start: 8px;
+.group {
+    --tone: oklch(from var(--color, transparent) clamp(0.55, l, 0.78) min(c, 0.2) h);
+
+    justify-self: start;
     max-inline-size: 70%;
-    overflow: hidden;
-    text-overflow: ellipsis;
     color: contrast-color(var(--tone));
     white-space: nowrap;
     background: var(--tone);
@@ -253,78 +173,81 @@ body {
 
 .pin,
 .audio {
-    inset-block-start: 8px;
-    inset-inline-end: 8px;
     padding-inline: 0;
-    overflow: hidden;
     font-size: 0;
-
-    &::before {
-        margin: auto;
-    }
 }
 
 .pin:not([hidden]) + .audio {
     inset-inline-end: 36px;
 }
 
-.asleep {
-    inset-block-end: 10px;
-    inset-inline-end: 10px;
-    color: var(--soft);
+.asleep,
+.card::after {
+    inset: 10px;
+    align-self: end;
 }
 
-.card::after {
-    inset-block-end: 10px;
-    inset-inline: if(style(--side: -1): 10px auto; else: auto 10px);
-    content: if(style(--tier: 3) and style(--beyond > 0): '+' counter(beyond) / ''; else: none);
+.card:not(:first-child, :last-child)::after {
+    justify-self: if(style(--tier < 0): start; else: end);
+    content: if(style(abs(var(--tier)) = 3): '+' counter(beyond) / ''; else: none);
+    counter-set: beyond if(style(--tier < 0): calc(sibling-index() - 1); else: calc(var(--count) - sibling-index()));
+}
+
+/* --- [GLYPHS] ----------------------------------------------------------------------- */
+
+:is(.pin, .audio, #bar)::before {
+    display: inline-block;
+    inline-size: 15px;
+    block-size: 15px;
+    forced-color-adjust: preserve-parent-color;
+    content: '';
+    background: currentcolor;
+    mask: var(--glyph) center / contain no-repeat;
+}
+
+.pin {
+    --glyph: url('@material-symbols/svg-400/rounded/keep.svg');
+}
+
+.audio {
+    --glyph: url('@material-symbols/svg-400/rounded/volume_up.svg');
 }
 
 /* --- [BAR] -------------------------------------------------------------------------- */
 
 #bar,
 #caption {
-    position: absolute;
-    box-sizing: border-box;
     display: flex;
     gap: 12px;
     align-items: center;
     padding-inline: 18px 14px;
-    margin-block: 0;
-    margin-inline: auto;
+}
+
+#bar {
+    --glyph: url('@material-symbols/svg-400/rounded/search.svg');
+
+    inset-block-start: var(--bar-top);
+    box-sizing: border-box;
+    inline-size: var(--bar-inline);
+    block-size: var(--bar-block);
     font-size: 0.875rem;
     font-variant-numeric: tabular-nums;
     color: var(--soft);
     white-space: nowrap;
-
-    > :not(input, .title, .host) {
-        flex: none;
-    }
-
-    .icon {
-        inline-size: 22px;
-        block-size: 22px;
-    }
-
-    kbd {
-        box-sizing: border-box;
-        align-content: center;
-        min-inline-size: 26px;
-        block-size: 26px;
-        padding-inline: 6px;
-        font: 500 0.8125rem / 1 system-ui;
-        text-align: center;
-        border-radius: 8px;
-        corner-shape: squircle;
-        box-shadow: inset 0 0 0 1px var(--line);
-    }
 }
 
-#bar {
-    inset-block-start: var(--bar-top);
-    inset-inline: 0;
-    inline-size: var(--bar-inline);
-    block-size: var(--bar-block);
+#bar:has(#query:read-only) > :not(#caption),
+#bar:has(#query:read-only)::before,
+#query:read-write ~ #caption,
+.shot[src] ~ .title {
+    opacity: 0;
+}
+
+#bar::before,
+#caption .icon {
+    flex: none;
+    inline-size: 22px;
+    block-size: 22px;
 }
 
 #query {
@@ -342,13 +265,9 @@ body {
 }
 
 #caption {
+    position: absolute;
     inset: 0;
-
-    .title,
-    .host {
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
+    margin: 0;
 
     .title {
         font-size: 1.0625rem;
@@ -362,60 +281,17 @@ body {
     }
 }
 
-#query:read-only,
-#query:read-only ~ :not(#caption),
-#bar:has(#query:read-only)::before,
-#query:not(:read-only) ~ #caption {
-    opacity: 0;
-}
-
-/* --- [GLYPHS] ----------------------------------------------------------------------- */
-
-:is(.pin, .audio, #bar)::before {
-    display: block;
+kbd {
+    box-sizing: border-box;
     flex: none;
-    inline-size: 15px;
-    block-size: 15px;
-    content: '';
-    background: currentcolor;
-}
-
-.pin::before {
-    mask: url('@material-symbols/svg-400/rounded/keep.svg') center / contain no-repeat;
-}
-
-.audio::before {
-    mask: url('@material-symbols/svg-400/rounded/volume_up.svg') center / contain no-repeat;
-}
-
-#bar::before {
-    inline-size: 22px;
-    block-size: 22px;
-    mask: url('@material-symbols/svg-400/rounded/search.svg') center / contain no-repeat;
-}
-
-/* --- [CONTRAST] --------------------------------------------------------------------- */
-
-@media (prefers-contrast: more), (forced-colors: active) {
-    .card,
-    .card::after,
-    .shot[src] + .icon,
-    :is(.group, .pin, .audio, .asleep) {
-        border: 1px solid CanvasText;
-    }
-}
-
-@media (forced-colors: active) {
-    .card[aria-selected='true'] {
-        outline: 4px solid Highlight;
-    }
-
-    #bar kbd {
-        border: 1px solid CanvasText;
-    }
-
-    :is(.pin, .audio, #bar)::before {
-        forced-color-adjust: none;
-        background: CanvasText;
-    }
+    align-content: center;
+    min-inline-size: 26px;
+    block-size: 26px;
+    padding-inline: 6px;
+    font: 500 0.8125rem / 1 system-ui;
+    text-align: center;
+    border: if(media(forced-colors: active): 1px solid CanvasText; else: none);
+    border-radius: 8px;
+    corner-shape: squircle;
+    box-shadow: inset 0 0 0 1px var(--line);
 }

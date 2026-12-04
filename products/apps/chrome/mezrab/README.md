@@ -43,12 +43,11 @@ Mezrab's toolbar button and keyboard shortcut run one action:
 - Toasts that close with focus inside return it to whichever element held it before, or to the page when focus came from outside
 - Toasts that close with focus outside them leave focus where it is
 - Toast hosts leave the page DOM once their exit motion ends or Chrome cancels it
-- Pages where `activeTab` grants no access to the tab's URL, `chrome://` pages among them, copy nothing, draw no toast, and badge `✕` for 4s
-- Actions whose clipboard write fails copy nothing, draw no toast, and badge `✕` for 4s
-- Pages that refuse a toast, SVG documents among them, keep the copied link and badge `✓` for 4s
+- Pages where `activeTab` grants no access to the tab's URL, `chrome://` pages among them, copy nothing, draw no toast, and badge `✕`
+- Actions whose clipboard write fails copy nothing, draw no toast, and badge `✕`
+- Pages that refuse a toast, SVG documents among them, keep the copied link and badge `✓`
 - Mezrab's toolbar button title names the reason behind each badge
-- Each failure restarts the badge's 4s countdown
-- `browser.alarms` clears each badge even when Chrome stopped Mezrab's service worker in the meantime
+- Badges and their titles stay until the tab loads another page or a later action on it replaces them
 
 ## [02]-[STORE]
 
@@ -58,7 +57,6 @@ Answers to the Chrome Web Store dashboard's listing and privacy tabs:
 - Data usage: web history, as Mezrab reads the acting tab's URL and title, with each Limited Use statement certified
 - Privacy policy: `https://github.com/bsamiee/Rasm/blob/main/products/apps/chrome/mezrab/README.md#03-privacy`
 - `activeTab`: reads the acting tab's link and lets a toast script run in it for one action
-- `alarms`: clears the toolbar badge 4s after an action fails
 - `clipboardWrite`: writes each copied link to the clipboard
 - `scripting`: draws a confirmation toast in the tab
 - Permissions new to `manifest.json` take a dashboard answer after their package uploads and before review, as no store API sets one

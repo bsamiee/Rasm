@@ -3,15 +3,12 @@
 /* --- [SURFACE] ---------------------------------------------------------------------- */
 
 :host > [popover] {
-    --fade: 140ms cubic-bezier(0.4, 0, 1, 1);
+    --fade: 140ms if(media(prefers-reduced-motion: reduce): step-start; else: cubic-bezier(0.4, 0, 1, 1));
     --opacity: 0;
 
-    position: fixed;
-    inset: 0;
     inline-size: auto;
     block-size: auto;
     padding: 0;
-    margin: 0;
     container-type: size;
     overflow: clip;
     background: transparent;
@@ -25,7 +22,7 @@
     }
 
     &:popover-open:not([inert]) {
-        --fade: 160ms linear(0, 0 44%, 0.5 72%, 1);
+        --fade: 160ms if(media(prefers-reduced-motion: reduce): step-end; else: linear(0, 0 44%, 0.5 72%, 1));
         --opacity: 1;
     }
 
@@ -33,17 +30,19 @@
     &::after,
     iframe {
         position: absolute;
+        inset: 0;
+        border: 0;
         opacity: var(--opacity);
         transition: opacity var(--fade);
     }
 
     &::before,
     &::after {
-        inset-inline: 0;
         z-index: -1;
         margin-inline: auto;
         content: '';
         background: var(--material) var(--base);
+        border: if(media(forced-colors: active): 1px solid CanvasText; else: none);
         corner-shape: squircle;
         box-shadow:
             inset 0 0 0 1px var(--line),
@@ -53,7 +52,7 @@
 
     &::before {
         inset-block-start: var(--top);
-        inline-size: calc(--span(--flat(var(--count))) + 2 * var(--edge) + 2 * --over(var(--count)) * var(--stack));
+        inline-size: calc(--flat() * var(--pitch) + var(--gap) + 2 * --over() * var(--stack));
         block-size: var(--tray-block);
         border-radius: 40px;
     }
@@ -66,24 +65,7 @@
     }
 
     iframe {
-        inset: 0;
         inline-size: 100%;
         block-size: 100%;
-        border: 0;
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        --fade: 140ms step-start;
-
-        &:popover-open:not([inert]) {
-            --fade: 160ms step-end;
-        }
-    }
-
-    @media (forced-colors: active) {
-        &::before,
-        &::after {
-            border: 1px solid CanvasText;
-        }
     }
 }

@@ -7,8 +7,12 @@
     --fill: light-dark(oklch(32.06% 0.121 260.2deg), oklch(96.21% 0.017 259.4deg));
     --ink: light-dark(oklch(96.12% 0 0deg), oklch(23.93% 0 0deg));
     --ring: light-dark(oklch(82.48% 0.08 260.3deg), oklch(49.49% 0.199 260.6deg));
-    --ease-entry: cubic-bezier(0.05, 0.7, 0.1, 1);
-    --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
+    --open: 0;
+    --move: 150ms;
+    --ease: cubic-bezier(0.3, 0, 0.8, 0.15);
+    --tint: 100ms linear;
+    --fade: 50ms linear 100ms;
+    --hold: 4s;
 
     inset-block: 6px auto;
     box-sizing: border-box;
@@ -17,43 +21,35 @@
     padding-inline: 14px 16px;
     overflow: hidden;
     font: 400 13px / 24px system-ui;
-    color: transparent;
+    color: if(style(--open: 0): transparent; media(prefers-contrast: more): Canvas; else: var(--ink));
     white-space: nowrap;
     pointer-events: none;
     user-select: none;
-    color-scheme: light dark;
     background: if(media(prefers-contrast: more): CanvasText; else: var(--fill));
-    border: 0;
+    border: if(media(forced-colors: active): 1px solid CanvasText; else: none);
     border-radius: 48px;
     box-shadow:
         0 2px 4px var(--shadow-key),
         0 2px 6px var(--shadow-ambient);
-    opacity: 0;
-    scale: 1 0.5;
-    translate: 0 -50px;
-    transition:
-        translate 150ms var(--ease-exit),
-        scale 150ms var(--ease-exit),
-        color 100ms linear,
-        opacity 50ms linear 100ms,
-        display 150ms allow-discrete,
-        overlay 150ms allow-discrete;
-
-    &[data-incognito] {
-        color-scheme: dark;
-    }
+    opacity: var(--open);
+    scale: 1 calc((1 + var(--open)) / 2);
+    translate: 0 calc(50px * (var(--open) - 1));
+    transition: if(media(prefers-reduced-motion: reduce): none; else: translate var(--move) var(--ease), scale var(--move) var(--ease), color var(--tint), opacity var(--fade), display var(--move) allow-discrete, overlay var(--move) allow-discrete);
 
     &::before {
         flex: none;
         inline-size: 20px;
         block-size: 20px;
         margin-inline-end: 6px;
+        forced-color-adjust: preserve-parent-color;
         content: '';
         background: currentcolor;
         mask: url('@material-symbols/svg-400/outlined/link.svg') center / contain no-repeat;
     }
 
     &:has(button) {
+        --hold: 8s;
+
         padding-inline-end: 0;
     }
 
@@ -74,25 +70,24 @@
         &::before,
         &::after {
             position: absolute;
-            inset-block-start: 10px;
-            inset-inline-end: 10px;
-            inline-size: 28px;
-            block-size: 28px;
+            inset-block: 10px;
+            inset-inline: 12px 10px;
             content: '';
         }
 
         &::before {
             border-radius: 14px;
-            transition: background-color 250ms ease-in-out;
+            transition: if(media(prefers-reduced-motion: reduce): none; else: background-color 250ms ease-in-out);
         }
 
         &::after {
+            forced-color-adjust: preserve-parent-color;
             background: currentcolor;
             mask: var(--glyph, none) center / 20px no-repeat;
         }
 
         &:focus-visible::before {
-            outline: 2px solid var(--ring);
+            outline: 2px solid if(media(forced-colors: active): ButtonText; else: var(--ring));
         }
 
         &:active::before {
@@ -104,27 +99,24 @@
                 background-color: color-mix(in oklab, currentcolor 12.8%, transparent);
             }
         }
+
+        @media (hover: hover) and (forced-colors: active) {
+            &:hover::before {
+                outline: 2px solid ButtonText;
+            }
+        }
     }
 
     &:popover-open {
+        --open: 1;
+        --move: 300ms;
+        --ease: cubic-bezier(0.05, 0.7, 0.1, 1);
+        --tint: 150ms linear 50ms;
+        --fade: 50ms linear;
+
         display: flex;
         align-items: center;
-        color: if(media(prefers-contrast: more): Canvas; else: var(--ink));
-        opacity: 1;
-        scale: none;
-        translate: none;
-        transition:
-            translate 300ms var(--ease-entry),
-            scale 300ms var(--ease-entry),
-            color 150ms linear 50ms,
-            opacity 50ms linear,
-            display 300ms allow-discrete,
-            overlay 300ms allow-discrete;
-        animation: hold 4s linear;
-
-        &:has(button) {
-            animation-duration: 8s;
-        }
+        animation: hold var(--hold) linear;
 
         &:focus-within {
             animation-play-state: paused;
@@ -137,42 +129,7 @@
         }
 
         @starting-style {
-            color: transparent;
-            opacity: 0;
-            scale: 1 0.5;
-            translate: 0 -50px;
-        }
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        &,
-        &:popover-open,
-        button::before {
-            transition: none;
-        }
-    }
-
-    @media (forced-colors: active) {
-        border: 1px solid CanvasText;
-
-        &::before {
-            forced-color-adjust: none;
-            background: CanvasText;
-        }
-
-        button::after {
-            forced-color-adjust: none;
-            background: ButtonText;
-        }
-
-        button:focus-visible::before {
-            outline-color: ButtonText;
-        }
-
-        @media (hover: hover) {
-            button:hover::before {
-                outline: 2px solid ButtonText;
-            }
+            --open: 0;
         }
     }
 }

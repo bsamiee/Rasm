@@ -3,14 +3,14 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { paint } from '@rasm/icons';
 import { rgb } from 'culori';
 import { Array, Cause, Effect, FileSystem, Option, Predicate, Record, Schema } from 'effect';
-import type { Rolldown, UserConfig, UserConfigFnPromise } from 'vite';
+import { build, type Plugin, type ResolvedBuildEnvironmentOptions, type Rolldown, type UserConfig, type UserConfigFnPromise } from 'vite';
 import { checks } from '#/checks';
-import { injection } from '#/injection';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const STORE = { width: 128, padding: 16 } as const;
 const GRID = /^mark-\d+\.svg$/u;
+const INJECTION = { query: /\?.*$/u, global: 'injected' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,7 +46,49 @@ const emitted = Effect.fnUntraced(function* (directory: string, source: string, 
     return [{ fileName: 'manifest.json', source }, ...assets];
 });
 
+const bundled = (entry: string, target: ResolvedBuildEnvironmentOptions['target']) =>
+    Effect.promise(() =>
+        build({
+            configFile: false,
+            logLevel: 'warn',
+            plugins: [checks()],
+            build: { write: false, target, minify: true, sourcemap: false, assetsInlineLimit: () => true, lib: { entry, formats: ['iife'], name: INJECTION.global }, rolldownOptions: { output: { codeSplitting: false, exports: 'named' } } },
+        }),
+    ).pipe(
+        Effect.map((built) => Array.findFirst(Array.ensure(built), (output) => 'output' in output)),
+        Effect.flatMap(Effect.fromOption(() => new Cause.NoSuchElementError(`${entry} bundles into no entry chunk`))),
+        Effect.filterOrFail(
+            ({ output }) => output.length === 1,
+            ({ output }) => new Cause.IllegalArgumentError(`${entry} bundles into ${output.map(({ fileName }) => fileName).join(', ')}, and an injection is one file`),
+        ),
+        Effect.map(({ output: [chunk] }) => chunk),
+    );
+
+const wrapped = ({ code, exports }: Rolldown.OutputChunk): string => exports.map((name) => `export const ${name} = function (...args) { ${code}; return ${INJECTION.global}.${name}(...args); };`).join('\n');
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const injection = (): Plugin => ({
+    name: '@rasm/vite/injection',
+    enforce: 'pre',
+    resolveId: {
+        order: 'pre',
+        filter: { id: /\?injection$/u },
+        handler(source, importer) {
+            return this.resolve(source, importer).then((resolved) => resolved && `\0${resolved.id}`);
+        },
+    },
+    load: {
+        filter: { id: /^\0.*\?injection$/u },
+        handler(id) {
+            return bundled(id.slice(1).replace(INJECTION.query, ''), this.environment.config.build.target).pipe(
+                Effect.tap((chunk) => Effect.sync(() => chunk.moduleIds.forEach((module) => this.addWatchFile(module.replace(INJECTION.query, ''))))),
+                Effect.map((chunk) => ({ code: wrapped(chunk), moduleType: 'js' as const })),
+                Effect.runPromise,
+            );
+        },
+    },
+});
 
 const chrome = (directory: string): UserConfigFnPromise =>
     Effect.fnUntraced(

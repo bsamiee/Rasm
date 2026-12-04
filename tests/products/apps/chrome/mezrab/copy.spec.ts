@@ -15,7 +15,6 @@ interface Reached {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BEFORE = 'https://page.test/before';
-const HOLD = 4000;
 const SHORTCUTS: Partial<Record<NodeJS.Platform, string>> = { darwin: '⇧⌘U', linux: 'Alt+Shift+U', win32: 'Ctrl+Shift+U' };
 const HIDDEN = { tab: 'a chrome:// page, which activeTab never opens', reason: 'unreadable', badge: '✕', clipboard: BEFORE, reach: ({ tab }: Reached) => tab.goto('chrome://version/') } as const;
 const REFUSING = {
@@ -39,14 +38,6 @@ const DRAWN = {
 } as const;
 const FAILURES = [HIDDEN, REFUSING, DRAWN] as const;
 const CLEARED = { badge: '', title: messages.action.message } as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const now = (extension: Extension) => extension.worker.evaluate(() => performance.timeOrigin + performance.now());
-
-const due = (extension: Extension) => extension.worker.evaluate(() => browser.alarms.getAll().then((alarms) => alarms.map(({ scheduledTime }) => scheduledTime)));
-
-const rung = (extension: Extension, minutes: number) => extension.worker.evaluate((delayInMinutes) => browser.alarms.getAll().then((alarms) => Promise.all(alarms.map(({ name }) => browser.alarms.create(name, { delayInMinutes })))), minutes);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -74,55 +65,20 @@ it(`binds the action to ${SHORTCUTS[process.platform]} on ${process.platform}`, 
 });
 
 FAILURES.forEach(({ tab: shows, reason, badge, clipboard, reach }) =>
-    it(`leaves ${clipboard} on the clipboard and marks the toolbar button with ${badge} and the ${reason} reason until an alarm ${HOLD}ms after the action on ${shows}`, async ({ page, context, open, copied, extension }) => {
+    it(`leaves ${clipboard} on the clipboard and marks the toolbar button with ${badge} and the ${reason} reason until the tab loads another page on ${shows}`, async ({ page, context, open, copied, extension }) => {
         await open('/before', '<p>Before</p>');
         await extension.act(page);
         await expect.poll(copied).toBe(BEFORE);
         const tab = await context.newPage();
         await reach({ tab, context, extension });
-        const acted = await now(extension);
 
         await extension.act(tab);
 
         await expect.poll(() => extension.toolbar(tab)).toEqual({ badge, title: messages[reason].message });
-        await expect.poll(() => due(extension)).toHaveLength(1);
-        const [[scheduled = Number.NaN], marked] = [await due(extension), await now(extension)];
-        expect(scheduled).toBeGreaterThanOrEqual(acted + HOLD);
-        expect(scheduled).toBeLessThanOrEqual(marked + HOLD);
         await expect(tab.locator('mezrab-toast')).toHaveCount(0);
-        await rung(extension, 0);
+        await tab.goto('https://page.test/after');
         await expect.poll(() => extension.toolbar(tab)).toEqual(CLEARED);
         await page.bringToFront();
         expect(await copied()).toBe(clipboard);
     }),
 );
-
-it('clears the ✕ badge when its alarm wakes the service worker Chrome stopped', async ({ page, context, extension }) => {
-    await HIDDEN.reach({ tab: page, context, extension });
-    await extension.act(page);
-    await expect.poll(() => extension.toolbar(page)).toMatchObject({ badge: HIDDEN.badge });
-    await expect.poll(() => due(extension)).toHaveLength(1);
-    const devtools = await context.browser()?.newBrowserCDPSession();
-    const running = () => devtools?.send('Target.getTargets', { filter: [{ type: 'service_worker' }] }).then(({ targetInfos }) => targetInfos.filter(({ url }) => url === extension.worker.url()).length);
-    await rung(extension, 1 / 60);
-
-    await extension.stop(page);
-
-    await expect.poll(running, { message: 'a service worker the alarm woke' }).toBe(1);
-    await expect.poll(() => extension.toolbar(page)).toEqual(CLEARED);
-});
-
-it(`moves the ✕ badge alarm to ${HOLD}ms after a second failure that finds the first badge showing`, async ({ page, context, extension }) => {
-    await HIDDEN.reach({ tab: page, context, extension });
-    await extension.act(page);
-    await expect.poll(() => extension.toolbar(page)).toMatchObject({ badge: HIDDEN.badge });
-    await expect.poll(() => due(extension)).toHaveLength(1);
-    const acted = await now(extension);
-
-    await extension.act(page);
-
-    await expect.poll(() => due(extension).then(([scheduled = Number.NaN]) => scheduled)).toBeGreaterThanOrEqual(acted + HOLD);
-    const [[scheduled = Number.NaN], marked] = [await due(extension), await now(extension)];
-    expect(scheduled).toBeLessThanOrEqual(marked + HOLD);
-    expect(await extension.toolbar(page)).toMatchObject({ badge: HIDDEN.badge });
-});
