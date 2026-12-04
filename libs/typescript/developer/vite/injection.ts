@@ -34,10 +34,20 @@ const wrapped = ({ code, exports }: Rolldown.OutputChunk): string => exports.map
 
 const injection = (): Plugin => ({
     name: '@rasm/vite/injection',
-    load: {
+    resolveId: {
+        order: 'pre',
         filter: { id: /\?injection$/u },
+        handler(source, importer) {
+            return Effect.promise(() => this.resolve(source, importer, { skipSelf: true })).pipe(
+                Effect.map((resolved) => resolved && `\0${resolved.id}`),
+                Effect.runPromise,
+            );
+        },
+    },
+    load: {
+        filter: { id: /^\0.*\?injection$/u },
         handler(id) {
-            return bundled(id.replace(INJECTION.query, ''), this.environment.config.build.target).pipe(
+            return bundled(id.slice(1).replace(INJECTION.query, ''), this.environment.config.build.target).pipe(
                 Effect.tap((chunk) => Effect.sync(() => chunk.moduleIds.forEach((module) => this.addWatchFile(module.replace(INJECTION.query, ''))))),
                 Effect.map((chunk) => ({ code: wrapped(chunk), moduleType: 'js' as const })),
                 Effect.runPromise,
