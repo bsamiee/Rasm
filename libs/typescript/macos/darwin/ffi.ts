@@ -53,7 +53,14 @@ class DarwinFfi extends Context.Service<DarwinFfi>()('@rasm/darwin/ffi/DarwinFfi
             const [name] = names.get(-code) ?? [];
             return PlatformError.systemError({ _tag: name === undefined ? 'Unknown' : systemErrorTag(name), ...call, description: `${ffi.toString(native.strerror(code))} (${name ?? code})` });
         };
-        const machRefused = (call: Call, code: number) => PlatformError.systemError({ _tag: 'Unknown', ...call, description: `${ffi.toString(native.mach_error_string(code))} (${code})` });
+        const { kern_return_t: kernReturns } = sdk.enumerations;
+        const machRefused = (call: Call, code: number) => {
+            const name = Option.match(
+                Record.findFirst(kernReturns, (value) => value === code),
+                { onNone: () => code, onSome: ([member]) => member },
+            );
+            return PlatformError.systemError({ _tag: code === kernReturns.KERN_NO_ACCESS || code === kernReturns.KERN_DENIED ? 'PermissionDenied' : 'Unknown', ...call, description: `${ffi.toString(native.mach_error_string(code))} (${name})` });
+        };
         return { ffi, lib, native, send, errno, refused, machRefused };
     }),
 }) {
