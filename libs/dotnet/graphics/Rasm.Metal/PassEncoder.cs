@@ -355,7 +355,7 @@ internal sealed class CommandScope {
     internal IO<MPSImage> Image(PixelPass pass) => IO.lift(() => encoded.Find(graph.Digest(pass)).ToFin(Fault.Of(MetalReason.Missing, ShaderCalls.Named(pass))));
 
     internal IO<MPSTemporaryImage> Temporary(PixelExtent extent, int readers, int channels) =>
-        use(IO.lift(TexturePool.Bounded(extent)).Map(bounded => TexturePool.Temporary(Buffer, bounded, readers, channels)), static image => {
+        IO.lift(TexturePool.Bounded(extent)).Map(bounded => TexturePool.Temporary(Buffer, bounded, readers, channels)).Owned(static image => {
             ignore(image.Free());
             image.Dispose();
         });

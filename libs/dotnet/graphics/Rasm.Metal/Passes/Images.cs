@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Drawing;
+using BitFaster.Caching;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
@@ -64,7 +65,13 @@ internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
 
 internal static class Images {
     extension(IMTLTexture texture) {
-        internal IO<MPSImage> Wrap() => use(() => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float ? 1u : 4 * texture.ArrayLength));
+        internal IO<MPSImage> Wrap() =>
+            IO.lift(() => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.R16Float ? 1u : 4 * texture.ArrayLength)).Owned(static image => image.Dispose());
+    }
+
+    extension<TImage>(IO<TImage> acquired) where TImage : MPSImage {
+        internal IO<TImage> Owned(Action<TImage> release) =>
+            use(acquired.Map(image => new Lifetime<TImage>(new ReferenceCount<TImage>(image), () => release(image)))).Map(static held => held.Value);
     }
 
     extension(MPSImage image) {

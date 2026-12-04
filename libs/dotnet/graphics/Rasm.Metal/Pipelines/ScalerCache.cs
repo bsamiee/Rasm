@@ -316,7 +316,7 @@ internal static class Upscaling {
                     StorageMode = MTLStorageMode.Private,
                 })
                   from texture in use(IO.lift(() => Optional(scope.Encoder.Device.CreateTexture(descriptor)).ToFin(Fault.Of(MetalReason.Refused, MTLPixelFormat.R16Float))))
-                  from wrapped in use(() => new MPSImage(texture, 1u))
+                  from wrapped in texture.Wrap()
                   from converted in scope.Dispatch("exposure_half", wrapped, [image])
                   select texture
             select half).As();
