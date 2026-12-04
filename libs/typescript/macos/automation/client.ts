@@ -1,4 +1,3 @@
-import { Job } from '@rasm/darwin/launchd';
 import { spawn } from '@rasm/process';
 import { layerProtocolChildProcess } from '@rasm/rpc/transport';
 import { Array, Cause, Context, Deferred, type Duration, Effect, Fiber, Layer, Number, Option, Path, PubSub, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
@@ -92,16 +91,16 @@ const AutomationRpcs = RpcGroup.make(
 
 class AutomationClient extends Context.Service<AutomationClient, Effect.Success<ReturnType<typeof make>>>()('@rasm/macos-automation/client/AutomationClient') {
     static readonly Diagnostics = Diagnostics;
-    static readonly fromBundle = Effect.fnUntraced(function* (forceKillAfter: Option.Option<Duration.Duration>) {
-        const [path, started, job, connections] = yield* Effect.all([Path.Path, Deferred.make<AutomationClient['Service']>(), Job, SubscriptionRef.make(0)]);
-        const child = spawn([job.executable], { stderr: 'inherit', forceKillAfter: Option.getOrUndefined(forceKillAfter) });
+    static readonly fromBundle = Effect.fnUntraced(function* (executable: string, forceKillAfter: Option.Option<Duration.Duration>) {
+        const [path, started, connections] = yield* Effect.all([Path.Path, Deferred.make<AutomationClient['Service']>(), SubscriptionRef.make(0)]);
+        const child = spawn([executable], { stderr: 'inherit', forceKillAfter: Option.getOrUndefined(forceKillAfter) });
         const linked = RpcClient.make(AutomationRpcs, { spanPrefix: AutomationClient.key }).pipe(Effect.flatMap((client) => make(client, connections)));
         const hooks = Layer.succeed(RpcClient.ConnectionHooks)({ onConnect: SubscriptionRef.update(connections, Number.increment), onDisconnect: Effect.void });
         return {
             layer: Layer.tap(Layer.provide(Layer.effect(AutomationClient, linked), Layer.provide(layerProtocolChildProcess(child), hooks)), (context) => Deferred.succeed(started, Context.get(context, AutomationClient))),
             ended: Deferred.await(started).pipe(
                 Effect.flatMap(Struct.get('ended')),
-                Effect.mapError((cause) => new Cause.UnknownError(cause, `${path.basename(job.executable)} ended before answering`)),
+                Effect.mapError((cause) => new Cause.UnknownError(cause, `${path.basename(executable)} ended before answering`)),
             ),
         };
     });

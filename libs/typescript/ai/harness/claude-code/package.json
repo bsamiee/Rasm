@@ -20,6 +20,7 @@
     "dependencies": {
         "@rasm/agent-policy": "workspace:*",
         "@rasm/agent-report": "workspace:*",
+        "@rasm/process": "workspace:*",
         "@rasm/shell": "workspace:*",
         "sh-syntax": "catalog:"
     },

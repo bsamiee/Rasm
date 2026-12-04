@@ -1141,6 +1141,9 @@ importers:
       '@rasm/agent-report':
         specifier: workspace:*
         version: link:../../protocol/report
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../system/process
       '@rasm/shell':
         specifier: workspace:*
         version: link:../../../system/shell
@@ -1469,9 +1472,6 @@ importers:
       '@effect/sql-sqlite-node':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d))
-      '@rasm/darwin':
-        specifier: workspace:*
-        version: link:../darwin
       '@rasm/database':
         specifier: workspace:*
         version: link:../../data/database
@@ -1494,6 +1494,9 @@ importers:
 
   libs/typescript/macos/darwin:
     dependencies:
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../system/process
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../observability/telemetry

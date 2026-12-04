@@ -1,7 +1,7 @@
 {
     "name": "@rasm/darwin",
     "version": "0.1.0",
-    "description": "macOS system calls of a Node process through node:ffi: Core Foundation values, launchd job and sockets, unified log writes, and network, memory, and task counters, with a telemetry layer",
+    "description": "macOS system calls of a Node process through node:ffi: Core Foundation values, the launchd job and its sockets, unified log writes, and network, memory, and task counters",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -10,38 +10,41 @@
     },
     "files": [
         "dist/**/*.js",
-        "dist/**/*.d.ts"
+        "dist/**/*.d.ts",
+        "sdk.json"
+    ],
+    "os": [
+        "darwin"
     ],
     "type": "module",
     "sideEffects": false,
     "imports": {
+        "#/*.json": "./*.json",
         "#/*": "./*.ts"
     },
     "exports": {
-        "./ffi": "./ffi.ts",
         "./core-foundation": "./core-foundation.ts",
+        "./launchd": "./launchd.ts",
         "./log": "./log.ts",
         "./metrics": "./metrics.ts",
-        "./launchd": "./launchd.ts",
-        "./telemetry": "./telemetry.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
         "imports": {
+            "#/*.json": "./*.json",
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./ffi": "./dist/ffi.js",
             "./core-foundation": "./dist/core-foundation.js",
+            "./launchd": "./dist/launchd.js",
             "./log": "./dist/log.js",
             "./metrics": "./dist/metrics.js",
-            "./launchd": "./dist/launchd.js",
-            "./telemetry": "./dist/telemetry.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
+        "@rasm/process": "workspace:*",
         "@rasm/telemetry": "workspace:*"
     },
     "devDependencies": {
@@ -53,5 +56,43 @@
     },
     "engines": {
         "node": ">=27"
+    },
+    "nx": {
+        "targets": {
+            "codegen--clang": {
+                "executor": "nx:run-commands",
+                "options": {
+                    "commands": [
+                        "git clean -dffxq -- .cache",
+                        "mkdir .cache",
+                        "xcrun clang -std=c23 -Wall -Wextra -Werror -o .cache/sdk sdk.c",
+                        ".cache/sdk > sdk.json",
+                        "git clean -dffxq -- .cache"
+                    ],
+                    "cwd": "{projectRoot}",
+                    "parallel": false
+                },
+                "cache": true,
+                "inputs": [
+                    "{projectRoot}/sdk.c",
+                    {
+                        "runtime": "xcrun clang --version"
+                    },
+                    {
+                        "runtime": "xcrun --show-sdk-build-version"
+                    },
+                    "platform",
+                    {
+                        "externalDependencies": []
+                    }
+                ],
+                "outputs": [
+                    "{projectRoot}/sdk.json"
+                ],
+                "metadata": {
+                    "description": "Compiles sdk.c against the macOS SDK and writes the struct layouts, constants, and os_log argument encoding it prints to sdk.json"
+                }
+            }
+        }
     }
 }

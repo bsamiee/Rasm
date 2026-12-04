@@ -1,81 +1,67 @@
 import { Buffer } from 'node:buffer';
-import { Array, Context, Effect, Layer, type LogLevel, Option } from 'effect';
-import { DarwinError, DarwinFfi } from '#/ffi';
+import { SystemLog, TelemetryError } from '@rasm/telemetry/system';
+import { Array, Effect, Layer, type LogLevel, Option, PlatformError } from 'effect';
+import { DarwinFfi } from '#/ffi';
+import sdk from '#/sdk.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const OS_LOG = { types: { default: 0x00, info: 0x01, debug: 0x02, error: 0x10, fault: 0x11 }, header: Uint8Array.of(0x02, 0x01, 0x22, 0x08), format: '\0%{public}s\0' } as const;
-const LOG_TYPES = { Trace: 'debug', Debug: 'debug', Info: 'info', Warn: 'error', Error: 'error', Fatal: 'fault' } as const satisfies Record<LogLevel.Severity, keyof typeof OS_LOG.types>;
+const LOG_TYPES = {
+    Trace: sdk.constants.OS_LOG_TYPE_DEBUG,
+    Debug: sdk.constants.OS_LOG_TYPE_DEBUG,
+    Info: sdk.constants.OS_LOG_TYPE_INFO,
+    Warn: sdk.constants.OS_LOG_TYPE_ERROR,
+    Error: sdk.constants.OS_LOG_TYPE_ERROR,
+    Fatal: sdk.constants.OS_LOG_TYPE_FAULT,
+} as const satisfies Record<LogLevel.Severity, number>;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-class UnifiedLog extends Context.Service<UnifiedLog>()('@rasm/darwin/log/UnifiedLog', {
-    make: Effect.gen(function* () {
-        const { ffi, native, encoder } = yield* DarwinFfi;
-        const { _dyld_image_count: imageCount, _dyld_get_image_header: imageHeader, _os_log_impl: logWrite } = native;
-        const handles = new Set<bigint>();
-        const caches: Map<string, bigint>[] = [];
-        let closed = false;
-        yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-                closed = true;
-                for (const cache of caches) {
-                    cache.clear();
-                }
-                caches.length = 0;
-                for (const handle of handles) {
-                    native.os_release(handle);
-                }
-                handles.clear();
-            }),
-        );
+const UnifiedLog = Layer.effect(
+    SystemLog,
+    Effect.gen(function* () {
+        const { ffi, native } = yield* DarwinFfi;
+        const { _dyld_image_count: imageCount, _dyld_get_image_header: imageHeader, _os_log_impl: logImpl } = native;
+        const { segment, section, buffer, argument } = sdk.os_log;
+        const handles = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
+        const literal = Buffer.from(`\0${sdk.os_log.format}\0`);
         const open = (subsystem: string) =>
             Effect.suspend(() => {
-                const [length, literal] = [new BigUint64Array(1), Buffer.from(OS_LOG.format)];
+                const length = new BigUint64Array(1);
                 return Array.findFirst(Array.makeBy(imageCount(), imageHeader), (header) => {
-                    const section = header === 0n ? 0n : native.getsectiondata(header, '__TEXT', '__oslogstring', length);
+                    const strings = header === 0n ? 0n : native.getsectiondata(header, segment, section, length);
                     const size = Number(length[0] ?? 0n);
-                    const at = section === 0n || size <= 0 ? -1 : ffi.toBuffer(section, size, false).indexOf(literal);
-                    return at < 0 ? Option.none() : Option.some({ dso: header, format: section + BigInt(at + 1) });
-                }).pipe(Effect.fromOption(DarwinError.of({ _tag: 'Unavailable' }, '__oslogstring %{public}s')));
+                    const at = strings === 0n || size <= 0 ? -1 : ffi.toBuffer(strings, size, false).indexOf(literal);
+                    return at === -1 ? Option.none() : Option.some({ dso: header, format: strings + BigInt(at + 1) });
+                }).pipe(Effect.fromOption(() => PlatformError.systemError({ _tag: 'NotFound', module: SystemLog.key, method: 'open', syscall: 'getsectiondata', pathOrDescriptor: `${segment},${section}`, description: sdk.os_log.format })));
             }).pipe(
-                Effect.map(({ dso, format }) => {
-                    const categories = new Map<string, bigint>();
-                    caches.push(categories);
-                    const argument = Buffer.alloc(OS_LOG.header.length + BigUint64Array.BYTES_PER_ELEMENT);
-                    argument.set(OS_LOG.header);
-                    const pinned = new Set<Uint8Array>();
-                    return (category: string, severity: LogLevel.Severity, message: () => string) => {
-                        if (closed) {
-                            return;
-                        }
-                        const log = categories.getOrInsertComputed(category, (named) => {
-                            const created = native.os_log_create(subsystem, named);
-                            if (created !== 0n) {
-                                handles.add(created);
+                Effect.mapBoth({
+                    onSuccess: ({ dso, format }) => {
+                        const categories = new Map<string, bigint>();
+                        return (category: string, severity: LogLevel.Severity, message: () => string) => {
+                            if (handles.disposed) {
+                                return;
                             }
-                            return created;
-                        });
-                        const type = OS_LOG.types[LOG_TYPES[severity]];
-                        if (log === 0n || native.os_log_type_enabled(log, type) === 0) {
-                            return;
-                        }
-                        const payload = encoder.encode(`${message()}\0`);
-                        pinned.add(payload);
-                        try {
-                            argument.writeBigUInt64LE(ffi.getRawPointer(payload), OS_LOG.header.length);
-                            logWrite(dso, log, type, format, argument, argument.length);
-                        } finally {
-                            pinned.delete(payload);
-                        }
-                    };
+                            const log = categories.getOrInsertComputed(category, (named) => handles.adopt(native.os_log_create(subsystem, named), native.os_release));
+                            const type = LOG_TYPES[severity];
+                            if (native.os_log_type_enabled(log, type) === 0) {
+                                return;
+                            }
+                            const content = message();
+                            const record = Buffer.alloc(buffer.length + Buffer.byteLength(content) + 1);
+                            record.set(buffer);
+                            record.write(content, buffer.length);
+                            const at = ffi.getRawPointer(record);
+                            ffi.setUint64(at, argument, at + BigInt(buffer.length));
+                            logImpl(dso, log, type, format, record, buffer.length);
+                        };
+                    },
+                    onFailure: TelemetryError.unavailable(`unified log ${subsystem}`),
                 }),
             );
         return { open };
     }),
-}) {
-    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(DarwinFfi.layer));
-}
+).pipe(Layer.provide(DarwinFfi.layer));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

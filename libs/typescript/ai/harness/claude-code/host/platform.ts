@@ -1,3 +1,4 @@
+import { systemErrorTag } from '@rasm/process/errno';
 import type { EngineInterface, EventName, FsStat, FsStatOptions } from 'claude-code';
 import { Array, Bytes, ByteSize, Cause, Clock, ConfigProvider, DateTime, Effect, Exit, Fiber, FileSystem, Formatter, Function, Layer, Logger, Match, Option, Path, PlatformError, Predicate, Queue, Record, Redacted, Result, Scheduler, Sink, Stream, String } from 'effect';
 import { FetchHttpClient } from 'effect/http';
@@ -7,7 +8,6 @@ import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/proc
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const READ_LIMIT = 4 * 1024 ** 2;
-const ERRNO_TAGS: Readonly<Record<string, PlatformError.SystemErrorTag>> = { ENOENT: 'NotFound', EACCES: 'PermissionDenied', EPERM: 'PermissionDenied', EEXIST: 'AlreadyExists', EISDIR: 'BadResource', ENOTDIR: 'BadResource', ELOOP: 'BadResource', EBUSY: 'Busy' };
 const KINDS = { file: 'File', dir: 'Directory', other: 'Unknown' } as const satisfies Record<FsStat['kind'], FileSystem.File.Type>;
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -32,10 +32,7 @@ const engineError = (event: EventName, subject: string) => (cause: unknown) => {
     const [module, ...method] = String.split(event, '.');
     const description = Predicate.isError(cause) ? cause.message : Formatter.format(cause);
     return PlatformError.systemError({
-        _tag: Option.fromNullishOr(/ failed(?: to start)?: (?<code>E[A-Z]+)/u.exec(description)?.groups?.['code']).pipe(
-            Option.flatMap((code) => Record.get(ERRNO_TAGS, code)),
-            Option.getOrElse((): PlatformError.SystemErrorTag => 'Unknown'),
-        ),
+        _tag: Option.fromNullishOr(/ failed(?: to start)?: (?<code>E[A-Z]+)/u.exec(description)?.groups?.['code']).pipe(Option.match({ onNone: (): PlatformError.SystemErrorTag => 'Unknown', onSome: systemErrorTag })),
         module,
         method: method.join('.'),
         pathOrDescriptor: subject,

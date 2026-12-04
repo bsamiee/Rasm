@@ -1,84 +1,89 @@
 import { Buffer } from 'node:buffer';
 import { constants } from 'node:os';
 import process from 'node:process';
-import { Array, Context, Effect, Layer, Record, Result } from 'effect';
+import { SystemSamples, TelemetryError } from '@rasm/telemetry/system';
+import { Array, Effect, Layer, Record, Result, Schema, Struct } from 'effect';
 import { DarwinFfi } from '#/ffi';
+import sdk from '#/sdk.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const IFMIB = {
-    count: [4, 18, 0, 1, 1],
-    data: [4, 18, 0, 2, 0, 1],
-    index: 4,
-    size: 180,
-    nameSize: 16,
-    flags: 20,
-    running: 0x01 | 0x40,
-    sendDrops: 32,
-    counters: { receive: { bytes: 116, packets: 76, errors: 84, dropped: 148 }, transmit: { bytes: 124, packets: 92, errors: 100 } },
+const TRAFFIC = {
+    receive: { bytes: 'ifmd_data.ifi_ibytes', packets: 'ifmd_data.ifi_ipackets', errors: 'ifmd_data.ifi_ierrors', dropped: 'ifmd_data.ifi_iqdrops' },
+    transmit: { bytes: 'ifmd_data.ifi_obytes', packets: 'ifmd_data.ifi_opackets', errors: 'ifmd_data.ifi_oerrors', dropped: 'ifmd_snd_drops' },
 } as const;
-const VM = { flavor: 4, size: 416, pages: { internal: 140, purgeable: 88, wired: 12, compressor: 128 }, events: { faults: 48, pageins: 32, pageouts: 40, swapins: 112, swapouts: 120 } } as const;
-const PROC = { listFds: 1, fdInfo: 8, taskInfo: 4, taskSize: 96, task: { virtual: 0, switches: 80, threads: 84 } } as const;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-class SystemMetrics extends Context.Service<SystemMetrics>()('@rasm/darwin/metrics/SystemMetrics', {
-    make: Effect.gen(function* () {
-        const { ffi, lib, native, refused, machRefused } = yield* DarwinFfi;
-        const [page, host] = [Number(ffi.getUint64(lib.getSymbol('vm_kernel_page_size'))), native.mach_host_self()];
+const KernelStatistics = Layer.effect(
+    SystemSamples,
+    Effect.gen(function* () {
+        const { ffi, lib, native, errno, refused, machRefused } = yield* DarwinFfi;
+        const readers = { i8: ffi.getInt8, u8: ffi.getUint8, i16: ffi.getInt16, u16: ffi.getUint16, i32: ffi.getInt32, u32: ffi.getUint32, i64: ffi.getInt64, u64: ffi.getUint64, f32: ffi.getFloat32, f64: ffi.getFloat64 } as const;
+        const Field = Schema.Struct({ offset: Schema.Int, type: Schema.Literals(Struct.keys(readers)) });
+        const decodeFields = <const Name extends string>(fields: Record.ReadonlyRecord<Name, unknown>) => Schema.decodeUnknownEffect(Schema.Struct(Record.map(fields, () => Field)))(fields).pipe(Effect.orDie);
+        const read = (record: Uint8Array, { offset, type }: typeof Field.Type) => Number(readers[type](ffi.getRawPointer(record), offset));
+        const { ifmibdata, vm_statistics64: vm, proc_taskinfo: taskinfo, proc_fdinfo: fdinfo } = sdk.structs;
+        const [interfaceFields, statisticsFields, taskFields] = yield* Effect.all([decodeFields(Struct.omit(ifmibdata.fields, ['ifmd_name'])), decodeFields(vm.fields), decodeFields(taskinfo.fields)]);
+        const traffic = Record.map(TRAFFIC, (role) => Record.map(role, (name) => interfaceFields[name]));
+        const readTraffic = (record: Uint8Array) => Record.map(traffic, (role) => Record.map(role, (field) => read(record, field)));
+        const label = ifmibdata.fields.ifmd_name;
+        const { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT, IFMIB_IFDATA, IFDATA_GENERAL, IFF_UP, IFF_RUNNING, HOST_VM_INFO64, HOST_VM_INFO64_COUNT, PROC_PIDLISTFDS, PROC_PIDTASKINFO } = sdk.constants;
+        const page = Number(ffi.getUint64(lib.getSymbol('vm_kernel_page_size')));
+        const host = yield* Effect.acquireRelease(Effect.sync(native.mach_host_self), (port) => Effect.sync(() => native.mach_port_deallocate(ffi.getUint32(lib.getSymbol('mach_task_self_')), port)));
+        const running = IFF_UP | IFF_RUNNING;
+        const failed = (mib: Int32Array, code: number) => refused({ module: SystemSamples.key, method: 'interfaces', syscall: 'sysctl', pathOrDescriptor: mib.join('.') }, code);
         const interfaces = Effect.suspend(() => {
-            const [count, length, data, record] = [new Int32Array(1), new BigUint64Array(1), Int32Array.from(IFMIB.data), Buffer.alloc(IFMIB.size)];
-            const sysctl = (name: Int32Array, into: Int32Array | Buffer) => {
+            const length = new BigUint64Array(1);
+            const count = new Int32Array(1);
+            const record = Buffer.alloc(ifmibdata.size);
+            const sysctl = (mib: Int32Array, into: Int32Array | Buffer) => {
                 length[0] = BigInt(into.byteLength);
-                return native.sysctl(name, name.length, into, length, null, 0n) === 0 ? 0 : ffi.getInt32(native.__error());
+                return native.sysctl(mib, mib.length, into, length, null, 0n) === 0 ? 0 : errno();
             };
-            const listed = sysctl(Int32Array.from(IFMIB.count), count);
+            const system = Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT);
+            const listed = sysctl(system, count);
+            const [rows = 0] = count;
             return listed === 0
                 ? Effect.filterMapEffect(
-                      Array.makeBy(Math.max(count[0] ?? 0, 0), (index) => index + 1),
-                      (index) => {
-                          data[IFMIB.index] = index;
-                          const code = sysctl(data, record);
-                          const running = code === 0 && (record.readUInt32LE(IFMIB.flags) & IFMIB.running) === IFMIB.running;
-                          const nul = record.subarray(0, IFMIB.nameSize).indexOf(0);
+                      Array.makeBy(rows, (row) => row + 1),
+                      (row) => {
+                          const mib = Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, row, IFDATA_GENERAL);
+                          const code = sysctl(mib, record);
+                          const name = record.subarray(label.offset, label.offset + label.size);
+                          const end = name.indexOf(0);
                           return code === 0 || code === constants.errno.ENOENT
-                              ? Effect.succeed(
-                                    running ? Result.succeed({ name: record.toString('utf-8', 0, nul === -1 ? IFMIB.nameSize : nul), traffic: { receive: counts(record, IFMIB.counters.receive), transmit: { ...counts(record, IFMIB.counters.transmit), dropped: record.readUInt32LE(IFMIB.sendDrops) } } }) : Result.failVoid,
-                                )
-                              : refused(`sysctl IFMIB_IFDATA ${index}`, code);
+                              ? Effect.succeed(code === 0 && (read(record, interfaceFields.ifmd_flags) & running) === running ? Result.succeed({ name: name.subarray(0, end === -1 ? name.length : end).toString(), traffic: readTraffic(record) }) : Result.failVoid)
+                              : failed(mib, code);
                       },
                   )
-                : refused('sysctl IFMIB_IFCOUNT', listed);
-        });
+                : failed(system, listed);
+        }).pipe(Effect.mapError(TelemetryError.unavailable('network interface counters')));
         const memory = Effect.suspend(() => {
-            const [statistics, count] = [Buffer.alloc(VM.size), Uint32Array.of(VM.size / Uint32Array.BYTES_PER_ELEMENT)];
-            const code = native.host_statistics64(host, VM.flavor, statistics, count);
-            const { internal, purgeable, wired, compressor } = Record.map(VM.pages, (offset) => statistics.readUInt32LE(offset) * page);
-            return code === 0 ? Effect.succeed({ used: internal - purgeable + wired + compressor, ...counts(statistics, VM.events) }) : machRefused('host_statistics64 HOST_VM_INFO64', code);
-        });
+            const statistics = Buffer.alloc(vm.size);
+            const code = native.host_statistics64(host, HOST_VM_INFO64, statistics, Uint32Array.of(HOST_VM_INFO64_COUNT));
+            const { wire_count: wired, purgeable_count: purgeable, compressor_page_count: compressor, internal_page_count: internal, faults, pageins, pageouts, swapins, swapouts } = Record.map(statisticsFields, (field) => read(statistics, field));
+            return code === 0 ? Effect.succeed({ used: (internal - purgeable + wired + compressor) * page, faults, pageins, pageouts, swapins, swapouts }) : machRefused({ module: SystemSamples.key, method: 'memory', syscall: 'host_statistics64' }, code);
+        }).pipe(Effect.mapError(TelemetryError.unavailable('virtual memory statistics')));
         const task = Effect.suspend(() => {
-            const info = Buffer.alloc(PROC.taskSize);
-            if (native.proc_pidinfo(process.pid, PROC.taskInfo, 0n, info, info.length) !== info.length) {
-                return refused(`proc_pidinfo ${process.pid}`);
+            const call = { module: SystemSamples.key, method: 'task', syscall: 'proc_pidinfo' };
+            const info = Buffer.alloc(taskinfo.size);
+            if (native.proc_pidinfo(process.pid, PROC_PIDTASKINFO, 0n, info, info.length) !== info.length) {
+                return refused(call);
             }
-            const needed = native.proc_pidinfo(process.pid, PROC.listFds, 0n, null, 0);
+            const needed = native.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, null, 0);
             if (needed <= 0) {
-                return refused(`proc_pidinfo ${process.pid}`);
+                return refused(call);
             }
             const descriptors = Buffer.alloc(needed);
-            const held = native.proc_pidinfo(process.pid, PROC.listFds, 0n, descriptors, descriptors.length);
-            return held > 0 ? Effect.succeed({ virtual: Number(info.readBigUInt64LE(PROC.task.virtual)), switches: info.readInt32LE(PROC.task.switches), threads: info.readInt32LE(PROC.task.threads), descriptors: held / PROC.fdInfo }) : refused(`proc_pidinfo ${process.pid}`);
-        });
+            const held = native.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, descriptors, descriptors.length);
+            const { pti_virtual_size: virtual, pti_csw: switches, pti_threadnum: threads } = Record.map(taskFields, (field) => read(info, field));
+            return held > 0 ? Effect.succeed({ virtual, switches, threads, descriptors: held / fdinfo.size }) : refused(call);
+        }).pipe(Effect.mapError(TelemetryError.unavailable(`task info of process ${process.pid}`)));
         return { interfaces, memory, task };
     }),
-}) {
-    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(DarwinFfi.layer));
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const counts = <K extends string>(buffer: Buffer, offsets: Readonly<Record<K, number>>) => Record.map(offsets, (offset) => Number(buffer.readBigUInt64LE(offset)));
+).pipe(Layer.provide(DarwinFfi.layer));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { SystemMetrics };
+export { KernelStatistics };

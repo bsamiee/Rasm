@@ -20,6 +20,7 @@
     "exports": {
         ".": "./child-process.ts",
         "./tree": "./tree.ts",
+        "./errno": "./errno.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -29,6 +30,7 @@
         "exports": {
             ".": "./dist/child-process.js",
             "./tree": "./dist/tree.js",
+            "./errno": "./dist/errno.js",
             "./package.json": "./package.json"
         },
         "access": "public"

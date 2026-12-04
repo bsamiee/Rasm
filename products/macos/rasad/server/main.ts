@@ -2,7 +2,8 @@ import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { ApplicationTools } from '@rasm/application-tools/toolkit';
 import { Job } from '@rasm/darwin/launchd';
-import { DarwinTelemetry } from '@rasm/darwin/telemetry';
+import { UnifiedLog } from '@rasm/darwin/log';
+import { KernelStatistics } from '@rasm/darwin/metrics';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { serve } from '@rasm/mcp/cli';
@@ -13,9 +14,9 @@ import manifest from '#/package.json' with { type: 'json' };
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 Effect.gen(function* () {
-    const { identifier, version, address, descriptors, exitTimeout, preferences } = yield* Job;
+    const { identifier, version, executable, address, descriptors, exitTimeout, preferences } = yield* Job;
     const exitWindow = Option.map(exitTimeout, Duration.divideUnsafe(2));
-    const { layer: application, ended } = yield* AutomationClient.fromBundle(exitWindow);
+    const { layer: application, ended } = yield* AutomationClient.fromBundle(executable, exitWindow);
     return yield* serve(
         { description: manifest.description, version, identifier },
         {
@@ -26,4 +27,4 @@ Effect.gen(function* () {
         ApplicationTools.layer().pipe(Layer.provideMerge(ApplicationCatalog.layer(ApplicationCatalog.fromInstallations)), Layer.provideMerge(application)),
         ended,
     );
-}).pipe(Effect.provide(Layer.provideMerge(Layer.merge(Job.layer, DarwinTelemetry.layer), layer)), runMain({ teardown }));
+}).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Job.layer, UnifiedLog, KernelStatistics), layer)), runMain({ teardown }));

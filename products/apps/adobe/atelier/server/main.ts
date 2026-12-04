@@ -5,7 +5,8 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { Target } from '@rasm/application-tools/target';
 import { ApplicationTools } from '@rasm/application-tools/toolkit';
 import { Job } from '@rasm/darwin/launchd';
-import { DarwinTelemetry } from '@rasm/darwin/telemetry';
+import { UnifiedLog } from '@rasm/darwin/log';
+import { KernelStatistics } from '@rasm/darwin/metrics';
 import { FontName, Typeset } from '@rasm/indesign/requests/records';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
@@ -83,9 +84,9 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
     );
 }, Layer.unwrap);
 Effect.gen(function* () {
-    const { identifier, version, address, descriptors, exitTimeout, preferences } = yield* Job;
+    const { identifier, version, executable, address, descriptors, exitTimeout, preferences } = yield* Job;
     const exitWindow = Option.map(exitTimeout, Duration.divideUnsafe(2));
-    const { layer: application, ended } = yield* AutomationClient.fromBundle(exitWindow);
+    const { layer: application, ended } = yield* AutomationClient.fromBundle(executable, exitWindow);
     return yield* serve(
         { description: manifest.description, version, identifier },
         {
@@ -103,4 +104,4 @@ Effect.gen(function* () {
         tools(identifier).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Applications.layer)), Layer.provide([layerNodeHttpOptions({ keepAlive: true }), layerDigest]), Layer.provideMerge(application)),
         ended,
     );
-}).pipe(Effect.provide(Layer.provideMerge(Layer.merge(Job.layer, DarwinTelemetry.layer), layer)), runMain({ teardown }));
+}).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Job.layer, UnifiedLog, KernelStatistics), layer)), runMain({ teardown }));
