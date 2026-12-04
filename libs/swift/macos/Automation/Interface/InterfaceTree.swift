@@ -1,6 +1,5 @@
 package import AppKit
 import ApplicationServices
-import CasePathsCore
 import CoreGraphics
 import Encoding
 import Foundation
@@ -519,14 +518,14 @@ extension Element {
         return stated.isEmpty ? selecting : stated
     }
 
-    fileprivate func identify(by label: Control.Label?, redacting withheld: [(name: String, url: URL)]) -> (role: NSAccessibility.Role, keys: [Locator.Step.Key]) {
+    fileprivate func identify(by label: Control.Label?, withholding withheld: (String) -> URL?) -> (role: NSAccessibility.Role, keys: [Locator.Step.Key]) {
         let document: Locator.Step.Key? = text(.document).flatMap(URL.init(string:)).map(Locator.Step.Key.document(at:))
         let keys: [Locator.Step.Key?] = [
-            (text(.identifier) ?? text(.domIdentifier)).map(Locator.Step.Key.identifier),
+            (text(.identifier) ?? text(.domIdentifier)).map { identifier in withheld(identifier).map(Locator.Step.Key.document(at:)) ?? .identifier(value: identifier) },
             document,
-            document == nil ? label.flatMap { label in .label(folding: label.text) } : nil,
+            document == nil ? label.flatMap { label in .label(folding: label.text, withholding: withheld) } : nil,
         ]
-        return (role: role ?? .unknown, keys: keys.compactMap { key in key?.redacting(withheld) } + [.sole])
+        return (role: role ?? .unknown, keys: keys.compactMap(\.self) + [.sole])
     }
 }
 
@@ -548,7 +547,7 @@ extension InterfaceTree {
         let regions: [OpaqueRegion] = Self.synthesizeOpaqueRegions(from: snapshot, read: read)
         let drawnElements: [Element] = regions.flatMap { region in [region.head] + region.members }
         let held: [Int: Element] = read.merging(drawnElements.map { element in (element.id, element) }) { _, drawn in drawn }
-        let withheld: [(name: String, url: URL)] = Self.redactionRules(documents: snapshot.documents, held: held)
+        let withheld: (String) -> URL? = Self.withholding(documents: snapshot.documents, held: held)
         let roots: OrderedSet<Int> = OrderedSet(snapshot.roots.filter { root in held[root] != nil } + regions.compactMap { region in region.hosted ? nil : region.head.id })
         let graph: HierarchyGraph = Self.buildHierarchy(held: held, roots: roots, snapshot: snapshot)
         let scopes: [ContainerScope] = Self.assignContainerLocators(containers: graph.containers, owners: graph.owners, held: held, under: under, withheld: withheld)
@@ -646,15 +645,21 @@ extension InterfaceTree {
         }
     }
 
-    private static func redactionRules(documents: [URL], held: [Int: Element]) -> [(name: String, url: URL)] {
+    private static func withholding(documents: [URL], held: [Int: Element]) -> (String) -> URL? {
+        func words(_ text: String) -> [Substring] {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).split { character in !character.isLetter && !character.isNumber }
+        }
         let home: URL = .homeDirectory
         let allDocuments: OrderedSet<URL> = OrderedSet(documents + held.values.compactMap { element in element.text(.document).flatMap(URL.init(string:)) })
-        let places: [(text: String, url: URL)] =
+        let names: [(text: String, url: URL)] =
             allDocuments.flatMap { url in [(text: url.lastPathComponent, url: url), (text: url.deletingPathExtension().lastPathComponent, url: url)] }
-            + [(text: home.lastPathComponent, url: home), (text: NSUserName(), url: home)]
-        return places.compactMap { entry in
-            Locator.Step.Key.label(folding: entry.text)?[case: \.label].map { name in (name: name, url: entry.url) }
-        }.sorted { first, second in first.name.count > second.name.count }
+            + [home.lastPathComponent, NSUserName(), NSFullUserName()].map { name in (text: name, url: home) }
+        let places: [(words: [Substring], url: URL)] = names.map { name in (words: words(name.text), url: name.url) }.filter { place in !place.words.isEmpty }
+            .sorted { first, second in first.words.count > second.words.count }
+        return { text in
+            let shown: [Substring] = words(text)
+            return places.first { place in shown.contains(place.words) }?.url
+        }
     }
 
     private static func buildHierarchy(held: [Int: Element], roots: OrderedSet<Int>, snapshot: AccessibilitySnapshot) -> HierarchyGraph {
@@ -690,12 +695,12 @@ extension InterfaceTree {
         owners: [Int: Int],
         held: [Int: Element],
         under: [Int: Locator],
-        withheld: [(name: String, url: URL)],
+        withheld: (String) -> URL?,
     ) -> [ContainerScope] {
         let siblings: [[Element]] = Array(Dictionary(grouping: containers.map(\.element)) { element in owners[element.id] }.values)
         let placed: [Int: Locator.Step] = Dictionary(
             uniqueKeysWithValues: siblings.flatMap { group in
-                Array(zip(group.map(\.id), Locator.Step.distinguish(group.map { sibling in sibling.identify(by: sibling.label, redacting: withheld) })))
+                Array(zip(group.map(\.id), Locator.Step.distinguish(group.map { sibling in sibling.identify(by: sibling.label, withholding: withheld) })))
             }
         )
         return containers.map { element, kind in
@@ -714,7 +719,7 @@ extension InterfaceTree {
         locators: [Int: Locator],
         snapshot: AccessibilitySnapshot,
         locale: Locale,
-        withheld: [(name: String, url: URL)],
+        withheld: (String) -> URL?,
         intern: (Locator) -> Int,
     ) -> (built: [(owner: Int, control: Control, located: [(ref: Int, element: Int)])], refs: [Int: Int], taken: Set<Int>) {
         let unit = Self.unitRegex(for: locale)
@@ -815,8 +820,8 @@ extension InterfaceTree {
             }
             let steps: [Locator.Step] = Locator.Step.distinguish(
                 named.map { entry in
-                    let keys: [Locator.Step.Key] = [entry.label.flatMap { label in Locator.Step.Key.label(folding: label.text)?.redacting(withheld) }].compactMap(\.self) + [.members]
-                    return entry.set == nil ? entry.element.identify(by: entry.label, redacting: withheld) : (role: entry.element.role ?? .unknown, keys: keys)
+                    let keys: [Locator.Step.Key] = [entry.label.flatMap { label in Locator.Step.Key.label(folding: label.text, withholding: withheld) }].compactMap(\.self) + [.members]
+                    return entry.set == nil ? entry.element.identify(by: entry.label, withholding: withheld) : (role: entry.element.role ?? .unknown, keys: keys)
                 }
             )
             return zip(named, steps).map { entry, step in
@@ -839,7 +844,7 @@ extension InterfaceTree {
         let masks: [(mask: AXMenuItemModifiers, modifier: Modifier)] = [(.shift, .shift), (.option, .option), (.control, .control), (functionModifier, .function)]
         let built: [(owner: Int, control: Control, located: [(ref: Int, element: Int)])] = addressed.map { owner, element, kind, set, label, locator in
             let menus: [Element] = element.children.compactMap { child in held[child] }
-            let opened: (ref: Int, element: Int)? = zip(menus, Locator.Step.distinguish(menus.map { menu in menu.identify(by: menu.label, redacting: withheld) }))
+            let opened: (ref: Int, element: Int)? = zip(menus, Locator.Step.distinguish(menus.map { menu in menu.identify(by: menu.label, withholding: withheld) }))
                 .first { menu, _ in menu.role == .menu }.map { menu, keyed in (ref: intern(locator.appending(keyed)), element: menu.id) }
             let opens: Int? = opened?.ref
             let disclosable: Bool = beneath[element.id]?.contains { cell in cell.role == .disclosureTriangle } == true
@@ -856,7 +861,7 @@ extension InterfaceTree {
                     case (.none, _): []
                 }
             let optionRefs: [Int] = Locator.Step.distinguish(
-                listed.map { option in (role: option.role ?? .unknown, keys: [option.optionText.flatMap(Locator.Step.Key.label(folding:))?.redacting(withheld)].compactMap(\.self)) }
+                listed.map { option in (role: option.role ?? .unknown, keys: [option.optionText.flatMap { text in Locator.Step.Key.label(folding: text, withholding: withheld) }].compactMap(\.self)) }
             ).map { step in intern(locator.appending(step)) }
             let area: Element? = graph.parents[element.id].flatMap { parent in held[parent] }.flatMap { parent in parent.role == .scrollArea ? parent : nil }
             let room: (content: CGSize, shown: CGSize)? = area.flatMap { area in
