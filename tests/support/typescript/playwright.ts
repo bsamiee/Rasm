@@ -279,7 +279,7 @@ const loaded = test.extend<{ readonly extension: Extension }, { readonly built: 
     extension: ({ context }, use) => Effect.runPromise(Effect.flatMap(attached(context), (extension) => Effect.promise(() => use(extension)))),
 });
 
-const media = (color: string, scenes: Array.NonEmptyReadonlyArray<Scene>) => {
+const media = (color: string, scenes: Array.NonEmptyReadonlyArray<Scene> & { readonly length: 1 | 2 | 3 | 4 | 5 }) => {
     scenes.forEach((row, index) => loaded(`captures screenshot ${index + 1}, ${row.name}, at ${row.url}`, ({ page, context, extension, deviceScaleFactor }, info) => Effect.runPromise(scene(row, index, { page, context, extension, deviceScaleFactor: deviceScaleFactor ?? 1 }, info))));
     TILES.forEach((row) => loaded(`draws the ${row.width}x${row.height} ${row.name} from the icon and name of the built manifest`, ({ context, built, deviceScaleFactor }, info) => tile(row, { context, built, color, deviceScaleFactor: deviceScaleFactor ?? 1 }, info).pipe(Effect.provide(layer), Effect.runPromise)));
 };

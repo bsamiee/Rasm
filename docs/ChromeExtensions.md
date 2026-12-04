@@ -15,7 +15,7 @@ Extensions sit in `products/apps/chrome/<name>/`, each file stating one part of 
 - `README.md` — behavior a user receives
 
 Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a suite write store images:
-- `media(color, scenes)` of `@rasm/testing/playwright` captures one 1280x800 `screenshot-<n>-<scene>.png` per scene
+- `media(color, scenes)` of `@rasm/testing/playwright` takes 1 to 5 scenes, the store's screenshot bounds, and captures one 1280x800 `screenshot-<n>-<scene>.png` per scene
 - Promo tiles `small-promo-tile.png` and `marquee-promo-tile.png` draw `icons/mark.svg` and the built manifest's name on `config.brand`
 - Scenes with `shows` wait for the extension's transitions to finish, then pause its animations before capture
 
