@@ -13,9 +13,9 @@ class DarwinNotification extends Context.Service<DarwinNotification>()('@rasm/da
         const statuses = sdk.enumerations.notify_status;
         const call = (method: string, syscall: string, pathOrDescriptor: number | string): Call => ({ module: DarwinNotification.key, method, syscall, pathOrDescriptor });
         const refusal = (called: Call, status: number) => enumerator(statuses, status, called).pipe(Effect.flatMap((description) => PlatformError.systemError({ _tag: status === statuses.NOTIFY_STATUS_NOT_AUTHORIZED ? 'PermissionDenied' : 'Unknown', ...called, description })));
-        const answered = <A extends ReadonlyArray<unknown>>(method: string, name: string, invoke: (...args: A) => number, ...args: A) =>
-            Effect.try({ try: () => invoke(...args), catch: (cause) => PlatformError.badArgument({ module: DarwinNotification.key, method, cause }) }).pipe(Effect.flatMap((status) => (status === statuses.NOTIFY_STATUS_OK ? Effect.void : refusal(call(method, invoke.name, name), status))));
-        const registered = <A extends ReadonlyArray<unknown>>(method: string, name: string, invoke: (...args: [...A, Int32Array]) => number, ...args: A) =>
+        const answered = <A extends readonly unknown[]>(method: string, name: string, invoke: (...args: A) => number, ...args: A) =>
+            Effect.try({ try: () => invoke(...args), catch: (cause): PlatformError.PlatformError => PlatformError.badArgument({ module: DarwinNotification.key, method, cause }) }).pipe(Effect.flatMap((status) => (status === statuses.NOTIFY_STATUS_OK ? Effect.void : refusal(call(method, invoke.name, name), status))));
+        const registered = <A extends readonly unknown[]>(method: string, name: string, invoke: (...args: [...A, Int32Array]) => number, ...args: A) =>
             Effect.acquireRelease(
                 Effect.gen(function* () {
                     const token = new Int32Array(1);
