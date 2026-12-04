@@ -27,7 +27,7 @@ const Model = Schema.Struct({
                     classes: Schema.Array(Schema.String),
                 }),
             ),
-            methods: Schema.Record(Schema.String, Schema.Array(Schema.Array(Schema.String))),
+            methods: Schema.Record(Schema.String, Schema.String.pipe(Schema.Array, Schema.Array)),
         }),
     ),
     enumerations: Schema.Record(Schema.String, Schema.Array(Schema.String)),
