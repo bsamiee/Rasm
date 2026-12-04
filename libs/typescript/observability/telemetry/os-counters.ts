@@ -1,10 +1,45 @@
-import { Array, ByteSize, Context, Effect, FileSystem, Layer, Option, type PlatformError, Record, Result, Schema } from 'effect';
+import { Array, ByteSize, Context, Effect, FileSystem, Function, Layer, Option, type PlatformError, pipe, Record, Result, Schema, SchemaTransformation, Tuple } from 'effect';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const COLON_FIELD = /^\s*(?<key>[^:\s]+)\s*:\s*(?<value>\S+)/u;
+const SPACE_FIELD = /^\s*(?<key>\S+)\s+(?<value>\S+)/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const NonNegativeBigInt = Schema.BigIntFromString.check(Schema.isGreaterThanOrEqualToBigInt(0n));
-const NonNegativeInt = Schema.String.check(Schema.isPattern(/^[0-9]+$/u)).pipe(Schema.decodeTo(Schema.FiniteFromString.check(Schema.isInt())));
-const ProcNetRow = Schema.Tuple([NonNegativeBigInt, NonNegativeInt, NonNegativeInt, NonNegativeInt, Schema.String, Schema.String, Schema.String, Schema.String, NonNegativeBigInt, NonNegativeInt, NonNegativeInt, NonNegativeInt, Schema.String, Schema.String, Schema.String, Schema.String]);
+const UnsignedDigits = Schema.String.check(Schema.isPattern(/^[0-9]+$/u));
+const UnsignedNumber = UnsignedDigits.pipe(Schema.decodeTo(Schema.FiniteFromString));
+const UnsignedBigInt = UnsignedDigits.pipe(Schema.decodeTo(Schema.BigIntFromString));
+const UnsignedBytes = UnsignedBigInt.pipe(Schema.decodeTo(Schema.ByteSizeFromBigInt));
+const UnsignedKibibytes = UnsignedBigInt.pipe(
+    Schema.decodeTo(
+        Schema.ByteSize,
+        SchemaTransformation.transform({
+            decode: ByteSize.kibibytes,
+            encode: (size) => ByteSize.toBigInt(size) / 1024n,
+        }),
+    ),
+);
+const ProcMemInfo = Schema.Struct({
+    total: UnsignedKibibytes,
+    available: UnsignedKibibytes,
+}).pipe(Schema.encodeKeys({ total: 'MemTotal', available: 'MemAvailable' }));
+const ProcVmStat = Schema.Struct({
+    faults: UnsignedNumber,
+    pageins: UnsignedNumber,
+    pageouts: UnsignedNumber,
+    swapins: UnsignedNumber,
+    swapouts: UnsignedNumber,
+}).pipe(Schema.encodeKeys({ faults: 'pgfault', pageins: 'pgpgin', pageouts: 'pgpgout', swapins: 'pswpin', swapouts: 'pswpout' }));
+const ProcStatus = Schema.Struct({
+    threads: Schema.optionalKey(UnsignedNumber),
+    virtual: Schema.optionalKey(UnsignedKibibytes),
+}).pipe(Schema.encodeKeys({ threads: 'Threads', virtual: 'VmSize' }));
+const ProcDiskIo = Schema.Struct({
+    read: UnsignedBytes,
+    write: UnsignedBytes,
+}).pipe(Schema.encodeKeys({ read: 'read_bytes', write: 'write_bytes' }));
+const ProcNetRow = Schema.Tuple([UnsignedBytes, UnsignedNumber, UnsignedNumber, UnsignedNumber, UnsignedDigits, UnsignedDigits, UnsignedDigits, UnsignedDigits, UnsignedBytes, UnsignedNumber, UnsignedNumber, UnsignedNumber, UnsignedDigits, UnsignedDigits, UnsignedDigits, UnsignedDigits]);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -30,82 +65,52 @@ class OsCounters extends Context.Service<
 
 const asOptionalProc = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>) => effect.pipe(Effect.asSome, Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }));
 
-const parseKeyValues = (content: string, separator: ':' | ' ') =>
-    Record.fromEntries(
-        Array.filterMap(content.split('\n'), (line) => {
-            const trimmed = line.trim();
-            const index = separator === ':' ? trimmed.indexOf(':') : trimmed.search(/\s/u);
-            if (index <= 0) {
-                return Result.failVoid;
-            }
-            const key = trimmed.slice(0, index).trim();
-            const value = trimmed.slice(index + 1).trim();
-            return key === '' || value === '' ? Result.failVoid : Result.succeed([key, value] as const);
+const parseProcFields = (pattern: RegExp) => (content: string) =>
+    pipe(
+        content.split('\n'),
+        Array.filterMap((line) => {
+            const groups = pattern.exec(line)?.groups;
+            return groups?.['key'] !== undefined && groups['value'] !== undefined ? Result.succeed(Tuple.make(groups['key'], groups['value'])) : Result.failVoid;
         }),
+        Record.fromEntries,
     );
-
-const decodeFirstToken = <A>(schema: Schema.Codec<A, string>, raw: string | undefined) => {
-    if (raw === undefined) {
-        return Option.none<A>();
-    }
-    const end = raw.search(/\s/u);
-    return Schema.decodeOption(schema)(end === -1 ? raw : raw.slice(0, end));
-};
 
 const parseProcNetDev = (table: string) =>
     Array.filterMap(table.split('\n'), (line) => {
         const colon = line.lastIndexOf(':');
-        if (colon <= 0) {
-            return Result.failVoid;
-        }
-        const name = line.slice(0, colon).trim();
+        const name = colon > 0 ? line.slice(0, colon).trim() : '';
         if (name === '') {
             return Result.failVoid;
         }
-        return Option.match(
-            Schema.decodeUnknownOption(ProcNetRow)(
-                line
-                    .slice(colon + 1)
-                    .trim()
-                    .split(/\s+/u),
-            ),
-            {
-                onNone: () => Result.failVoid,
-                onSome: (row) =>
-                    Result.succeed({
-                        name,
-                        traffic: {
-                            receive: { bytes: ByteSize.bytes(row[0]), packets: row[1], errors: row[2], dropped: row[3] },
-                            transmit: { bytes: ByteSize.bytes(row[8]), packets: row[9], errors: row[10], dropped: row[11] },
-                        },
-                    }),
-            },
+        return Schema.decodeUnknownResult(ProcNetRow)(
+            line
+                .slice(colon + 1)
+                .trim()
+                .split(/\s+/u),
+        ).pipe(
+            Result.mapBoth({
+                onFailure: Function.constVoid,
+                onSuccess: (row) => ({
+                    name,
+                    traffic: {
+                        receive: { bytes: row[0], packets: row[1], errors: row[2], dropped: row[3] },
+                        transmit: { bytes: row[8], packets: row[9], errors: row[10], dropped: row[11] },
+                    },
+                }),
+            }),
         );
     });
 
-const readLinuxInterfaces = (files: FileSystem.FileSystem) =>
-    files.readFileString('/proc/net/dev').pipe(
-        Effect.map(parseProcNetDev),
-        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<ReturnType<typeof parseProcNetDev>[number]>())),
-    );
+const readLinuxInterfaces = (files: FileSystem.FileSystem) => asOptionalProc(files.readFileString('/proc/net/dev')).pipe(Effect.map(Option.match({ onNone: Array.empty, onSome: parseProcNetDev })));
 
 const readLinuxMemory = Effect.fnUntraced(function* (files: FileSystem.FileSystem) {
     const [meminfo, vmstat] = yield* Effect.all([asOptionalProc(files.readFileString('/proc/meminfo')), asOptionalProc(files.readFileString('/proc/vmstat'))], { concurrency: 'unbounded' });
-    const info = Option.map(meminfo, (text) => parseKeyValues(text, ':'));
-    const used = Option.all({
-        total: Option.flatMap(info, (fields) => decodeFirstToken(NonNegativeBigInt, fields['MemTotal'])),
-        available: Option.flatMap(info, (fields) => decodeFirstToken(NonNegativeBigInt, fields['MemAvailable'])),
-    }).pipe(Option.flatMap(({ total, available }) => ByteSize.subtract(ByteSize.kibibytes(total), ByteSize.kibibytes(available))));
-    const paging = Option.flatMap(vmstat, (text) => {
-        const fields = parseKeyValues(text, ' ');
-        return Option.all({
-            faults: decodeFirstToken(NonNegativeInt, fields['pgfault']),
-            pageins: decodeFirstToken(NonNegativeInt, fields['pgpgin']),
-            pageouts: decodeFirstToken(NonNegativeInt, fields['pgpgout']),
-            swapins: decodeFirstToken(NonNegativeInt, fields['pswpin']),
-            swapouts: decodeFirstToken(NonNegativeInt, fields['pswpout']),
-        });
-    });
+    const used = meminfo.pipe(
+        Option.map(parseProcFields(COLON_FIELD)),
+        Option.flatMap(Schema.decodeUnknownOption(ProcMemInfo)),
+        Option.map(({ total, available }) => ByteSize.subtract(total, available).pipe(Option.getOrElse(Function.constant(ByteSize.zero)))),
+    );
+    const paging = vmstat.pipe(Option.map(parseProcFields(SPACE_FIELD)), Option.flatMap(Schema.decodeUnknownOption(ProcVmStat)));
     return {
         ...used.pipe(
             Option.map((value) => ({ used: value })),
@@ -120,26 +125,11 @@ const readLinuxMemory = Effect.fnUntraced(function* (files: FileSystem.FileSyste
 
 const readLinuxProcess = Effect.fnUntraced(function* (files: FileSystem.FileSystem) {
     const [status, io, entries] = yield* Effect.all([asOptionalProc(files.readFileString('/proc/self/status')), asOptionalProc(files.readFileString('/proc/self/io')), asOptionalProc(files.readDirectory('/proc/self/fd'))], { concurrency: 'unbounded' });
-    const statusFields = Option.map(status, (text) => parseKeyValues(text, ':'));
-    const threads = Option.flatMap(statusFields, (fields) => decodeFirstToken(NonNegativeInt, fields['Threads']));
-    const virtual = Option.flatMap(statusFields, (fields) => decodeFirstToken(NonNegativeBigInt, fields['VmSize'])).pipe(Option.map(ByteSize.kibibytes));
+    const statusFields = status.pipe(Option.map(parseProcFields(COLON_FIELD)), Option.flatMap(Schema.decodeUnknownOption(ProcStatus)));
     const descriptors = Option.map(entries, (items) => Math.max(0, items.length - 1));
-    const disk = Option.flatMap(io, (text) => {
-        const fields = parseKeyValues(text, ':');
-        return Option.all({
-            read: decodeFirstToken(NonNegativeBigInt, fields['read_bytes']).pipe(Option.map(ByteSize.bytes)),
-            write: decodeFirstToken(NonNegativeBigInt, fields['write_bytes']).pipe(Option.map(ByteSize.bytes)),
-        });
-    });
+    const disk = io.pipe(Option.map(parseProcFields(COLON_FIELD)), Option.flatMap(Schema.decodeUnknownOption(ProcDiskIo)));
     return {
-        ...threads.pipe(
-            Option.map((value) => ({ threads: value })),
-            Option.getOrUndefined,
-        ),
-        ...virtual.pipe(
-            Option.map((value) => ({ virtual: value })),
-            Option.getOrUndefined,
-        ),
+        ...Option.getOrUndefined(statusFields),
         ...descriptors.pipe(
             Option.map((value) => ({ descriptors: value })),
             Option.getOrUndefined,

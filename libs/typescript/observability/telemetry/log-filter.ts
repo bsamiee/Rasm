@@ -1,4 +1,4 @@
-import { Array, Context, Effect, Iterable, Layer, Logger, LogLevel, MutableRef, Option, Record, References, Schema, SchemaGetter, SchemaTransformation, String, Tracer } from 'effect';
+import { Array, Context, Effect, Iterable, Layer, Logger, LogLevel, MutableRef, Option, Predicate, Record, References, Schema, SchemaGetter, SchemaTransformation, String, Tracer } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -81,42 +81,46 @@ class LogFilter extends Context.Service<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const resolveScopeFloor = (name: string, minimum: LogLevel.LogLevel, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>): LogLevel.LogLevel => {
+const matchScope = (name: string, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>): Option.Option<LogLevel.LogLevel> => {
     if (name === '') {
-        return minimum;
+        return Option.none();
     }
     return Record.get(scopes, name).pipe(
-        Option.getOrElse(() => {
+        Option.orElse(() => {
             const dot = name.lastIndexOf('.');
-            return dot <= 0 ? minimum : resolveScopeFloor(name.slice(0, dot), minimum, scopes);
+            return dot <= 0 ? Option.none() : matchScope(name.slice(0, dot), scopes);
         }),
     );
 };
 
-const resolveEntryFloor = (entry: Logger.Options<unknown>, minimum: LogLevel.LogLevel, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>): LogLevel.LogLevel => {
-    const span = Context.getOrUndefined(entry.fiber.context, Tracer.ParentSpan);
-    return span?._tag === 'Span' ? resolveScopeFloor(span.name, minimum, scopes) : minimum;
-};
+const matchSpan = (span: Tracer.AnySpan | undefined, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>): Option.Option<LogLevel.LogLevel> => (span?._tag === 'Span' ? matchScope(span.name, scopes).pipe(Option.orElse(() => matchSpan(Option.getOrUndefined(span.parent), scopes))) : Option.none());
+
+const resolveEntryFloor = (entry: Logger.Options<unknown>, minimum: LogLevel.LogLevel, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>): LogLevel.LogLevel =>
+    Record.get(entry.fiber.getRef(References.CurrentLogAnnotations), 'scope').pipe(
+        Option.filter(Predicate.isString),
+        Option.flatMap((name) => matchScope(name, scopes)),
+        Option.orElse(() => matchSpan(Context.getOrUndefined(entry.fiber.context, Tracer.ParentSpan), scopes)),
+        Option.getOrElse(() => minimum),
+    );
 
 const filterLoggers = (loggers: ReadonlySet<Logger.Logger<unknown, unknown>>, allow: (entry: Logger.Options<unknown>) => boolean) => new Set(Iterable.map(loggers, (logger) => Logger.make((entry: Logger.Options<unknown>): unknown => (allow(entry) ? logger.log(entry) : undefined))));
 
-const makeFilterService = (state: MutableRef.MutableRef<FilterRules>): LogFilter['Service'] => ({
-    level: Effect.sync(() => MutableRef.get(state).level),
-    scopes: Effect.sync(() => MutableRef.get(state).scopes),
-    setLevel: (level) =>
-        Effect.sync(() => {
-            MutableRef.set(state, { ...MutableRef.get(state), level });
-        }),
-    setScopes: (scopes) =>
-        Effect.sync(() => {
-            MutableRef.set(state, { ...MutableRef.get(state), scopes: { ...scopes } });
-        }),
-    update: (rules) =>
-        Effect.sync(() => {
+const makeFilterService = (state: MutableRef.MutableRef<FilterRules>): LogFilter['Service'] => {
+    const update: LogFilter['Service']['update'] = (rules) => {
+        const scopes = rules.scopes === undefined ? undefined : { ...rules.scopes };
+        return Effect.sync(() => {
             const current = MutableRef.get(state);
-            MutableRef.set(state, { level: rules.level ?? current.level, scopes: rules.scopes === undefined ? current.scopes : { ...rules.scopes } });
-        }),
-});
+            MutableRef.set(state, { level: rules.level ?? current.level, scopes: scopes ?? current.scopes });
+        });
+    };
+    return {
+        level: Effect.sync(() => MutableRef.get(state).level),
+        scopes: Effect.sync(() => ({ ...MutableRef.get(state).scopes })),
+        setLevel: (level) => update({ level }),
+        setScopes: (scopes) => update({ scopes }),
+        update,
+    };
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

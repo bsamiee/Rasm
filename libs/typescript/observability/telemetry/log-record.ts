@@ -1,6 +1,6 @@
 import type { readFileSync } from 'node:fs';
 import type { SourceMap } from 'node:module';
-import { SeverityNumber } from '@opentelemetry/api';
+import { isValidSpanId, isValidTraceId, SeverityNumber, TraceFlags } from '@opentelemetry/api';
 import { ATTR_CODE_FUNCTION_NAME, ATTR_CODE_STACKTRACE, ATTR_EXCEPTION_MESSAGE, ATTR_EXCEPTION_STACKTRACE, ATTR_EXCEPTION_TYPE, ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
 import { Array, Cause, Context, Effect, ErrorReporter, Formatter, Iterable, Layer, Logger, LogLevel, Match, Option, Order, Predicate, Record, Redactable, References, Schema, String, Struct, Tracer, UndefinedOr } from 'effect';
 import type { OtlpResource } from 'effect/observability';
@@ -33,18 +33,21 @@ const formatValue = (value: unknown) => {
     const redacted = Redactable.redact(value);
     return Predicate.isString(redacted) ? redacted : Formatter.format(redacted);
 };
-const formatAttribute = (value: unknown) => {
-    const text = formatValue(value);
-    return text === '' || NEEDS_QUOTING.test(text) ? JSON.stringify(text) : text;
-};
-const resolveSpan = (span: Tracer.AnySpan | undefined): Tracer.AnySpan | undefined => {
-    if (span === undefined || !Context.get(span.annotations, Tracer.DisablePropagation)) {
-        return span;
+const resolveTraceContext = (span: Tracer.AnySpan | undefined): { readonly trace_id: string; readonly span_id: string; readonly trace_flags: string } | undefined => {
+    if (span === undefined) {
+        return undefined;
     }
-    return span._tag === 'Span' ? span.parent.pipe(Option.getOrUndefined, resolveSpan) : undefined;
+    const traceId = Context.get(span.annotations, Tracer.DisablePropagation) ? '' : span.traceId.padStart(32, '0');
+    if (isValidTraceId(traceId) && isValidSpanId(span.spanId)) {
+        return { trace_id: traceId, span_id: span.spanId, trace_flags: (span.sampled ? TraceFlags.SAMPLED : TraceFlags.NONE).toString(16).padStart(2, '0') };
+    }
+    return span._tag === 'Span' ? span.parent.pipe(Option.getOrUndefined, resolveTraceContext) : undefined;
 };
-const isExplicitInfo = (cause: Cause.Cause<unknown>, error: Error) =>
-    cause.reasons.some((reason) => {
+const isExplicitInfo = (cause: Cause.Cause<unknown>, error: Error) => {
+    if (Predicate.hasProperty(error, ErrorReporter.severity)) {
+        return error[ErrorReporter.severity] === 'Info';
+    }
+    return cause.reasons.some((reason) => {
         if (reason._tag === 'Interrupt') {
             return false;
         }
@@ -52,10 +55,14 @@ const isExplicitInfo = (cause: Cause.Cause<unknown>, error: Error) =>
         if (!Predicate.hasProperty(original, ErrorReporter.severity) || original[ErrorReporter.severity] !== 'Info') {
             return false;
         }
-        const sameName = !Predicate.hasProperty(original, 'name') || !Predicate.isString(original.name) || original.name === error.name;
-        const sameMessage = !Predicate.hasProperty(original, 'message') || !Predicate.isString(original.message) || original.message === error.message;
-        return sameName && sameMessage;
+        const name = Predicate.hasProperty(original, 'name') && Predicate.isString(original.name) ? original.name : 'Error';
+        if (name !== error.name) {
+            return false;
+        }
+        const message = Predicate.hasProperty(original, 'message') && Predicate.isString(original.message) ? original.message : Cause.prettyErrors(Cause.fail(original))[0]?.message;
+        return message === error.message;
     });
+};
 const sourceMaps = new Map<string, Option.Option<SourceMap>>();
 const loadSourceMap = (file: string, readFile: typeof readFileSync, SourceMapClass: typeof SourceMap) => {
     const parsed = URL.parse(file);
@@ -100,12 +107,12 @@ const resolveStack = (stack: string) => {
 const make = (resource: Parameters<typeof OtlpResource.make>[0] = {}) => {
     const resourceAttributes = {
         ...resource.attributes,
-        ...UndefinedOr.map(resource.serviceName, (name) => ({ [ATTR_SERVICE_NAME]: name })),
-        ...UndefinedOr.map(resource.serviceVersion, (version) => ({ [ATTR_SERVICE_VERSION]: version })),
+        ...(resource.serviceName !== undefined && resource.serviceName !== '' ? { [ATTR_SERVICE_NAME]: resource.serviceName } : undefined),
+        ...(resource.serviceVersion !== undefined && resource.serviceVersion !== '' ? { [ATTR_SERVICE_VERSION]: resource.serviceVersion } : undefined),
     };
+    const defaultScope = Predicate.isString(resourceAttributes[ATTR_SERVICE_NAME]) && resourceAttributes[ATTR_SERVICE_NAME] !== '' ? resourceAttributes[ATTR_SERVICE_NAME] : undefined;
     return Logger.make(({ cause, date, fiber, logLevel, message }: Logger.Options<unknown>) => {
         const span = Context.getOrUndefined(fiber.context, Tracer.ParentSpan);
-        const traceSpan = resolveSpan(span);
         const errors = Array.isReadonlyArrayNonEmpty(cause.reasons) ? Cause.prettyErrors(cause, { includeCauseInStack: true }) : [];
         const text = Array.map(Array.ensure(message), formatValue);
         const frame = LogLevel.isGreaterThanOrEqualTo(logLevel, 'Warn') ? fiber.getRef(References.CurrentStackFrame) : undefined;
@@ -116,8 +123,8 @@ const make = (resource: Parameters<typeof OtlpResource.make>[0] = {}) => {
             severity_text: String.toUpperCase(logLevel),
             severity_number: toSeverityNumber(logLevel),
             body: (Array.isReadonlyArrayNonEmpty(text) ? text : Array.map(errors, Struct.get('message'))).join(' '),
-            ...UndefinedOr.map((span?._tag === 'Span' ? span.name : undefined) ?? resource.serviceName, (name) => ({ scope: name })),
-            ...UndefinedOr.map(traceSpan, ({ traceId, spanId, sampled }) => ({ trace_id: traceId.padStart(32, '0'), span_id: spanId, trace_flags: sampled ? ('01' as const) : ('00' as const) })),
+            ...UndefinedOr.map((span?._tag === 'Span' && span.name !== '' ? span.name : undefined) ?? defaultScope, (name) => ({ scope: name })),
+            ...resolveTraceContext(span),
             attributes: {
                 ...fiber.getRef(References.CurrentLogAnnotations),
                 'effect.fiberId': fiber.id,
@@ -136,10 +143,13 @@ const json = (resource?: Parameters<typeof OtlpResource.make>[0]) => Logger.map(
 const formatText = ({ body, attributes }: { readonly body: string; readonly attributes: Record.ReadonlyRecord<string, unknown> }) =>
     [
         ...(body === '' ? [] : [body]),
-        ...Array.sort(
-            Record.keys(attributes).filter((key) => attributes[key] !== undefined),
-            Order.String,
-        ).map((key) => `${key.replaceAll(INVALID_KEY_CHAR, '_')}=${formatAttribute(attributes[key])}`),
+        ...Record.keys(attributes)
+            .filter((key) => attributes[key] !== undefined)
+            .toSorted(Order.String)
+            .map((key) => {
+                const text = formatValue(attributes[key]);
+                return `${(key === '' ? '_' : key).replaceAll(INVALID_KEY_CHAR, '_')}=${text === '' || NEEDS_QUOTING.test(text) ? JSON.stringify(text) : text}`;
+            }),
     ].join(' ');
 
 const errorReporter = ErrorReporter.make(({ cause, error, severity, attributes, fiber }) => Cause.fail(error).pipe(Effect.logWithLevel(severity !== 'Info' || isExplicitInfo(cause, error) ? severity : 'Error'), Effect.annotateLogs(attributes), Effect.runSyncWith(fiber.context)<void, never>));
@@ -150,7 +160,7 @@ const withoutDefaultLogger = Effect.map(Logger.CurrentLoggers, (loggers) => new 
 
 const layer = <const Sinks extends Parameters<typeof Logger.layer>[0]>(sinks: Sinks) => Layer.merge(Logger.layer(sinks, { mergeWithExisting: true }).pipe(Layer.provide(withoutDefaultLogger)), ErrorReporter.layer([errorReporter], { mergeWithExisting: true }));
 
-const LogRecord = { make, json, formatText, errorReporter, layer } as const;
+const LogRecord = { make, json, formatText, errorReporter, layer };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
