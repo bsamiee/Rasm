@@ -777,6 +777,10 @@ extension ActionStep {
                 case (_, _, _, _): target
             }
         let step: Double? = read.element.values[.valueIncrement]?.number.flatMap { step in step > 0 ? step : nil }
+        let allowed: [AttributeValue.Scalar] = read.element.values[.allowedValues]?.list?.compactMap(\.scalar) ?? []
+        guard allowed.isEmpty || allowed.contains(where: { option in option.states(value) }) else {
+            throw ApplicationFailure(subject: "value of \(element.name)", reason: .unmatched(Unmatched(subject: "value", query: value.description, candidates: allowed.map(\.description))))
+        }
         let toggled = { (tried: [StepOutcome.Attempt]) throws(ApplicationFailure) -> Plan in
             let pressed: Plan = try ActionStep(action: .press(ref: ref, action: .press), from: from).plan(on: element, presented: presented)
             let readBack: ReadBack = .value(attribute: attribute, before: shown, after: value)
