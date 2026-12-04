@@ -136,10 +136,6 @@ package struct ResourceUsage: Encodable, Equatable, Sendable {
 }
 
 extension ResourceUsage {
-    package static func all(of instances: some Sequence<ProcessInstance>) -> [ProcessInstance: Result<Self, Errno>] {
-        Dictionary(instances.map { instance in (instance, Result { () throws(Errno) in try Self(of: instance) }) }) { first, _ in first }
-    }
-
     package init(of instance: ProcessInstance) throws(Errno) {
         var usage = rusage_info_current()
         let status = withUnsafeMutablePointer(to: &usage) { usage in

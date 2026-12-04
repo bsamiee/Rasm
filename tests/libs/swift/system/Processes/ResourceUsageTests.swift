@@ -1,4 +1,3 @@
-import CustomDump
 import Darwin
 import Foundation
 import System
@@ -57,12 +56,10 @@ struct ResourceUsageTests {
     }
 
     @Test
-    func readsEveryInstanceApartAndRefusesOneWhoseStartTimeNoLongerMatches() throws {
+    func refusesAnInstanceWhoseStartTimeNoLongerMatches() throws {
         let current = try ProcessInstance(of: getpid())
         let reused = ProcessInstance(pid: current.pid, started: current.started - 1)
-        let usages = ResourceUsage.all(of: [current, reused])
-        expectNoDifference(Set(usages.keys), [current, reused])
-        #expect(throws: Errno.noSuchProcess) { try usages[reused]?.get() }
-        #expect(try (usages[current]?.get().task.pti_threadnum ?? 0) > 0)
+        #expect(throws: Errno.noSuchProcess) { try ResourceUsage(of: reused) }
+        #expect(try ResourceUsage(of: current).task.pti_threadnum > 0)
     }
 }

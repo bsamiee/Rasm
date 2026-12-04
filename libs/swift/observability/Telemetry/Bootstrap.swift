@@ -56,6 +56,19 @@ package struct ProgramIdentity: Sendable {
     let stored: MutableInMemoryProvider
     let unrecognized: UnrecognizedSettings
 
+    package var preferences: [AbsoluteConfigKey: ConfigValue] {
+        (UserDefaults.standard.persistentDomain(forName: identifier) ?? [:]).reduce(into: [:]) { values, entry in
+            values[AbsoluteConfigKey(ConfigKey(entry.key))] = ConfigValue(propertyList: entry.value)
+        }
+    }
+
+    package func store(_ value: any Sendable?, forKey key: ConfigKey) {
+        UserDefaults.standard.set(value, forKey: key.description)
+        stored.setValue(value.flatMap(ConfigValue.init(propertyList:)), forKey: AbsoluteConfigKey(key))
+    }
+}
+
+extension ProgramIdentity {
     private init() {
         let identifier: String = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
         let segments: [Substring] = identifier.split(separator: ".")
@@ -80,21 +93,6 @@ package struct ProgramIdentity: Sendable {
             unrecognized: unrecognized,
         )
         stored.setValues(preferences.mapValues(Optional.some))
-    }
-
-    init(identifier: String, version: String?, logs: URL, state: URL, settings: ConfigReader, stored: MutableInMemoryProvider, unrecognized: UnrecognizedSettings) {
-        (self.identifier, self.version, self.logs, self.state, self.settings, self.stored, self.unrecognized) = (identifier, version, logs, state, settings, stored, unrecognized)
-    }
-
-    package var preferences: [AbsoluteConfigKey: ConfigValue] {
-        (UserDefaults.standard.persistentDomain(forName: identifier) ?? [:]).reduce(into: [:]) { values, entry in
-            values[AbsoluteConfigKey(ConfigKey(entry.key))] = ConfigValue(propertyList: entry.value)
-        }
-    }
-
-    package func store(_ value: any Sendable?, forKey key: ConfigKey) {
-        UserDefaults.standard.set(value, forKey: key.description)
-        stored.setValue(value.flatMap(ConfigValue.init(propertyList:)), forKey: AbsoluteConfigKey(key))
     }
 }
 
