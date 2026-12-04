@@ -366,6 +366,14 @@ const tasks: Table = {
             return Option.toArray(Option.all([sync, stmt])).flatMap(([command, skipped]) => [{ drop: ['--skip-sync'] }, { edit: (editor) => [editor.precede(command, '&&', skipped)] }, { subject: '--skip-sync', note: 'dropped, nx sync runs first, else generated files stay stale', once: 'agent' as const }]);
         }),
     },
+    'nx.daemon': {
+        action: 'Shell',
+        decide: ({ tree }, { invocations }) =>
+            invocations
+                .flatMap(({ assigns }) => assigns.filter(({ name, value }) => name === 'NX_DAEMON' && value.spells('true')))
+                .flatMap(({ value }) => Option.toArray(Option.flatMapNullishOr(value.node, (word) => tree.links.get(word)?.parent)))
+                .flatMap((assign) => (assign.type === 'Assign' ? [{ edit: (editor) => [editor.remove(assign)] }, { subject: 'NX_DAEMON=true', note: 'dropped, it overrides useDaemonProcess of nx.json', once: 'agent' }] : [])),
+    },
     'nx.bounded': {
         program: 'nx',
         decide: Effect.fnUntraced(function* (nx) {
