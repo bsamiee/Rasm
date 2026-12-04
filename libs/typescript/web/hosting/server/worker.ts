@@ -1,14 +1,5 @@
 import { layer as cloudflareTracer } from '@effect/platform-cloudflare/CloudflareTracer';
-import {
-    ATTR_FAAS_CRON,
-    ATTR_FAAS_INVOCATION_START_TIME,
-    ATTR_FAAS_TRIGGER,
-    ATTR_MESSAGING_DESTINATION_NAME,
-    ATTR_MESSAGING_MESSAGE_ID,
-    ATTR_MESSAGING_OPERATION_TYPE,
-    FAAS_TRIGGER_VALUE_TIMER,
-    MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
-} from '@opentelemetry/semantic-conventions/incubating';
+import { ATTR_FAAS_CRON, ATTR_FAAS_INVOCATION_START_TIME, ATTR_FAAS_TRIGGER, ATTR_MESSAGING_DESTINATION_NAME, ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_TYPE, FAAS_TRIGGER_VALUE_TIMER, MESSAGING_OPERATION_TYPE_VALUE_PROCESS } from '@opentelemetry/semantic-conventions/incubating';
 import { layer as otlpLayer } from '@rasm/telemetry/otlp';
 import { env } from 'cloudflare:workers';
 import { ConfigProvider, Context, DateTime, Duration, Effect, Exit, Function, Layer, Predicate, Record, Scheduler, Schema, Scope } from 'effect';
@@ -83,9 +74,7 @@ const invokeFetch = Effect.fnUntraced(function* (request: Request) {
     pending.add(response.body.pipeTo(writable).catch(Function.constVoid));
     return new Response(readable, response);
 });
-const fetchHandler = <A, E>(
-    routes: Layer.Layer<A, E, HttpRouter.HttpRouter | HttpRouter.Request<'Requires', Execution> | HttpRouter.Request<'GlobalRequires', Execution> | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown>>,
-): Kind<never, FetchHandler, HttpRouter.Request.Without<E>> => ({
+const fetchHandler = <A, E>(routes: Layer.Layer<A, E, HttpRouter.HttpRouter | HttpRouter.Request<'Requires', Execution> | HttpRouter.Request<'GlobalRequires', Execution> | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown>>): Kind<never, FetchHandler, HttpRouter.Request.Without<E>> => ({
     event: 'fetch',
     layer: Layer.effect(FetchHandler, Effect.map(HttpRouter.toHttpEffect(routes), toWebFetch)),
     run: invokeFetch,
@@ -106,12 +95,7 @@ const scheduledHandler = <E, R>(job: (controller: ScheduledController) => Effect
     layer: Layer.empty,
     run: (controller) => runScheduled(job, controller),
 });
-const processMessage = <S extends Schema.Top, E, R>(
-    body: S,
-    queue: string,
-    work: (body: S['Type'], delivery: Pick<Message, 'id' | 'attempts' | 'timestamp'>) => Effect.Effect<unknown, E, R | Execution | Scope.Scope>,
-    message: Message,
-) =>
+const processMessage = <S extends Schema.Top, E, R>(body: S, queue: string, work: (body: S['Type'], delivery: Pick<Message, 'id' | 'attempts' | 'timestamp'>) => Effect.Effect<unknown, E, R | Execution | Scope.Scope>, message: Message) =>
     Schema.decodeUnknownEffect(body)(message.body).pipe(
         Effect.flatMap((decoded) => Effect.scoped(work(decoded, message))),
         Effect.tapCause(Effect.logError),

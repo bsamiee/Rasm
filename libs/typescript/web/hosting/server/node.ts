@@ -45,11 +45,7 @@ const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][strin
         Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv().pipe(ConfigProvider.nested(app.name), ConfigProvider.constantCase, ConfigProvider.orElse(ConfigProvider.fromEnv())))),
         Layer.provide(fileSystem),
     );
-    return HttpRouter.serve(application).pipe(
-        Layer.provide([HttpMiddleware.layerTracerDisabledForUrls([WebApp.bundle.readiness]), layerConfig(createServer, { port: Config.Port('PORT') })]),
-        Layer.provide(telemetry),
-        Layer.launch,
-    );
+    return HttpRouter.serve(application).pipe(Layer.provide([HttpMiddleware.layerTracerDisabledForUrls([WebApp.bundle.readiness]), layerConfig(createServer, { port: Config.Port('PORT') })]), Layer.provide(telemetry), Layer.launch);
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

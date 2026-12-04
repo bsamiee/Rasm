@@ -82,7 +82,12 @@ it.effect(
         const policy = yield* Effect.fromNullishOr(headers.get('content-security-policy'));
         const nonce = yield* Effect.fromOption(Option.flatMap(String.match(/'nonce-(?<nonce>[^']+)'/u)(policy), Array.get(1)));
         yield* Deferred.succeed(drawn, 'Sheet A-101');
-        const held = Array.dedupe((yield* Stream.mkString(text)).matchAll(/<script(?![^>]*(?:src=|application\/json))[^>]*>/gu).map(([tag]) => tag.includes(`nonce="${nonce}"`)).toArray());
+        const held = Array.dedupe(
+            (yield* Stream.mkString(text))
+                .matchAll(/<script(?![^>]*(?:src=|application\/json))[^>]*>/gu)
+                .map(([tag]) => tag.includes(`nonce="${nonce}"`))
+                .toArray(),
+        );
         const directives = pipe(
             String.split(policy, ';'),
             Array.map((directive) => String.split(String.trim(directive), /\s+/u)),

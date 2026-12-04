@@ -34,24 +34,14 @@ const resolveBundleRoot = Effect.fnUntraced(function* (node: ProjectGraphProject
     const server = yield* Effect.fromOption(Record.get(environments, WebApp.bundle.environment), () => new Cause.NoSuchElementError(`${project} builds no ${WebApp.bundle.environment} environment`));
     return resolve(root, server.build.outDir);
 });
-const runMachineStack = Effect.fnUntraced(function* (
-    app: WebApp,
-    node: ProjectGraphProjectNode,
-    buildTargetName: string,
-    mode: keyof typeof WebApp.modes,
-    host: string,
-    owner: Option.Option<string>,
-) {
+const runMachineStack = Effect.fnUntraced(function* (app: WebApp, node: ProjectGraphProjectNode, buildTargetName: string, mode: keyof typeof WebApp.modes, host: string, owner: Option.Option<string>) {
     const port = 8080;
     const name = app.resource(mode);
     const reference = new StackReference(`${getOrganization()}/${getProject()}/${host}`);
     const machine = Machine.on(host, Option.some(reference.requireOutput('network')));
     const storage = reference.requireOutput('storage').apply(Schema.decodeUnknownPromise(Storage));
     const bundle = yield* resolveBundleRoot(node, buildTargetName);
-    const [projected, identityEnv] = yield* Effect.all([
-        deployMachine({ app, mode, port, bundle }),
-        Effect.orDie(Identity.env({ _tag: 'Forwarded', ...Machine.forwarded, logout: `https://${Machine.guard}.${machine.zone}/logout` }, Option.getOrUndefined(Option.map(owner, Array.of)))),
-    ]);
+    const [projected, identityEnv] = yield* Effect.all([deployMachine({ app, mode, port, bundle }), Effect.orDie(Identity.env({ _tag: 'Forwarded', ...Machine.forwarded, logout: `https://${Machine.guard}.${machine.zone}/logout` }, Option.getOrUndefined(Option.map(owner, Array.of))))]);
     const { address, named, labels } = machine.routed(name, port, { [`traefik.http.routers.${name}.middlewares`]: Machine.guard });
     const serving = machine.contained(
         name,
@@ -103,10 +93,7 @@ const hostingStacks = Effect.fnUntraced(function* (node: ProjectGraphProjectNode
                     stackName: `${app.resource(mode)}.cloudflare`,
                     program: deployCloudflare({ app, mode, root: join(workspaceRoot, node.data.root) }).pipe(Effect.provide(ConfigProvider.layerAdd(provider, { asPrimary: true }))),
                 }),
-            Machine: ({ host }) =>
-                Record.has(apps, host)
-                    ? Effect.succeed(buildMachineStack(app, node, buildTargetName, mode, host, Option.none(), provider))
-                    : Effect.fail(new Cause.NoSuchElementError(`${app.name} deploys to ${host}, machines with role Apps are ${Record.keys(apps).join(', ')}`)),
+            Machine: ({ host }) => (Record.has(apps, host) ? Effect.succeed(buildMachineStack(app, node, buildTargetName, mode, host, Option.none(), provider)) : Effect.fail(new Cause.NoSuchElementError(`${app.name} deploys to ${host}, machines with role Apps are ${Record.keys(apps).join(', ')}`))),
         }),
     );
 });

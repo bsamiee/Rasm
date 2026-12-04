@@ -86,8 +86,7 @@ const buildAgeCondition = (age: Duration.Duration) => {
     }
     return Effect.succeed({ condition: { type: 'Age', maxAge } });
 };
-const indexNamed = <B extends { readonly name?: string | undefined }>(entries: readonly B[]) =>
-    Record.fromEntries(Array.filterMap(entries, (binding) => (binding.name === undefined ? Result.failVoid : Result.succeed([binding.name, binding] as const))));
+const indexNamed = <B extends { readonly name?: string | undefined }>(entries: readonly B[]) => Record.fromEntries(Array.filterMap(entries, (binding) => (binding.name === undefined ? Result.failVoid : Result.succeed([binding.name, binding] as const))));
 const stageAssets = Effect.fnUntraced(function* (root: string, mode: keyof typeof WebApp.modes, directory: string, assetsDir: string) {
     const staged = join(root, '.cloudflare', 'staged', mode, directory);
     yield* Effect.tryPromise({
@@ -100,13 +99,7 @@ const stageAssets = Effect.fnUntraced(function* (root: string, mode: keyof typeo
     });
     return staged;
 });
-const resolveWorkerBinding = (
-    workerName: string,
-    qualifyName: (configured: string) => string,
-    stores: Stores,
-    variable: string,
-    binding: NonNullable<BuildOutputWorker['config']['env']>[string],
-) =>
+const resolveWorkerBinding = (workerName: string, qualifyName: (configured: string) => string, stores: Stores, variable: string, binding: NonNullable<BuildOutputWorker['config']['env']>[string]) =>
     Match.value(binding).pipe(
         Match.when({ type: 'text' }, ({ value }) => Effect.succeed({ type: 'plain_text', text: value })),
         Match.when({ type: 'json' }, ({ type, value }) => Effect.succeed({ type, json: jsonStringify(value) })),
@@ -118,22 +111,13 @@ const resolveWorkerBinding = (
                 onNone: () => Effect.fail(new Cause.NoSuchElementError(`D1 database ${database} referenced by ${variable} of Worker ${workerName} was not provisioned`)),
             }),
         ),
-        Match.when({ type: 'r2', name: Predicate.isString }, ({ name: bucket, jurisdiction }) =>
-            Effect.succeed({ type: 'r2_bucket', bucketName: qualifyName(bucket), ...(jurisdiction !== undefined && jurisdiction !== 'default' && { jurisdiction }) }),
-        ),
+        Match.when({ type: 'r2', name: Predicate.isString }, ({ name: bucket, jurisdiction }) => Effect.succeed({ type: 'r2_bucket', bucketName: qualifyName(bucket), ...(jurisdiction !== undefined && jurisdiction !== 'default' && { jurisdiction }) })),
         Match.when({ type: 'queue', name: Predicate.isString }, ({ type, name: queue }) => Effect.succeed({ type, queueName: qualifyName(queue) })),
         Match.when({ type: (type: string) => UNNAMED.has(type) }, ({ type }) => Effect.succeed({ type: String.kebabToSnake(type) })),
         Match.orElse(({ type }) => Effect.fail(new Cause.IllegalArgumentError(`Binding ${variable} of Worker ${workerName} is ${type}, expected text, json, secret, a d1 with an id or a name, a named r2 or queue, or one of ${UNNAMED.values().join(', ')}`))),
         Effect.map((fields) => ({ ...fields, name: variable })),
     );
-const createQueueConsumers = (
-    { accountId, qualifyName }: DeployContext,
-    stores: Stores,
-    workerName: string,
-    scriptName: Output<string>,
-    consumers: readonly Extract<NonNullable<BuildOutputWorker['config']['triggers']>[number], { readonly type: 'queue' }>[],
-    applied: CustomResourceOptions,
-) =>
+const createQueueConsumers = ({ accountId, qualifyName }: DeployContext, stores: Stores, workerName: string, scriptName: Output<string>, consumers: readonly Extract<NonNullable<BuildOutputWorker['config']['triggers']>[number], { readonly type: 'queue' }>[], applied: CustomResourceOptions) =>
     consumers.flatMap(({ name: queue, deadLetterQueue, maxBatchSize, maxBatchTimeout, maxConcurrency, ...settings }) => {
         const target = stores.queue[queue];
         if (target === undefined) {
@@ -183,10 +167,7 @@ const deployWorker = Effect.fnUntraced(function* (deployContext: DeployContext, 
     const configuredDomains = (production ? (config.domains ?? []) : [])
         .map((domain) => (Predicate.isString(domain) ? { hostname: domain, production: true, previews: undefined } : { hostname: domain.hostname, production: domain.production, previews: domain.previews }))
         .filter((domain) => domain.production || domain.previews === true);
-    const domains = configuredDomains.map(
-        ({ hostname, production: prodEnabled, previews }) =>
-            new WorkersCustomDomain(hostname, { accountId, hostname, service: worker.name, enabled: prodEnabled, previewsEnabled: previews }, options),
-    );
+    const domains = configuredDomains.map(({ hostname, production: prodEnabled, previews }) => new WorkersCustomDomain(hostname, { accountId, hostname, service: worker.name, enabled: prodEnabled, previewsEnabled: previews }, options));
     const productionHosts = configuredDomains.filter((domain) => domain.production).map(({ hostname }) => hostname);
     const address = worker.subdomain.apply(({ enabled, url }) => (enabled && String.isNonEmpty(url) ? url : undefined));
     const hosts = address.apply((url) => {
@@ -286,14 +267,7 @@ const buildSigningBindings = (
         AWS_SECRET_ACCESS_KEY: { type: 'secret_text', text: secret(granted.value.apply((value) => hash('sha256', value))) },
     };
 };
-const buildAccessBindings = (
-    accountId: string,
-    name: string,
-    addresses: readonly [string, ...string[]],
-    hosts: Output<readonly string[]>,
-    context: Context.Context<never>,
-    options: CustomResourceOptions,
-): Record.ReadonlyRecord<string, Omit<types.input.WorkerVersionBinding, 'name'>> => {
+const buildAccessBindings = (accountId: string, name: string, addresses: readonly [string, ...string[]], hosts: Output<readonly string[]>, context: Context.Context<never>, options: CustomResourceOptions): Record.ReadonlyRecord<string, Omit<types.input.WorkerVersionBinding, 'name'>> => {
     const policy = new ZeroTrustAccessPolicy(name, { accountId, name, decision: 'allow', includes: addresses.map((email) => ({ email: { email } })) }, options);
     const destinations = hosts.apply((resolvedHosts) => {
         if (resolvedHosts.length === 0) {

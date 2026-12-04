@@ -32,7 +32,9 @@ class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.Rea
     static readonly bundle = { environment: 'node', entry: 'index', readiness: '/readyz', mode: 'MODE' } as const;
 
     resource(mode: keyof typeof WebApp.modes, ...variables: readonly string[]) {
-        return `${Array.filter([this.name, ...variables], String.isNonEmpty).map(flow(String.toLowerCase, String.snakeToKebab)).join('-')}${WebApp.modes[mode].suffix}`;
+        return `${Array.filter([this.name, ...variables], String.isNonEmpty)
+            .map(flow(String.toLowerCase, String.snakeToKebab))
+            .join('-')}${WebApp.modes[mode].suffix}`;
     }
 }
 

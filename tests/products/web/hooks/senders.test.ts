@@ -29,10 +29,7 @@ const settled = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({ id: Schema.String, state: Schema.String, attempts: Schema.Int, updated: Schema.Unknown }),
     execute: () => SqlClient.SqlClient.use((sql) => sql`SELECT id, state, attempts, updated_at AS updated FROM effect_queue WHERE queue_name = ${sender.queue} ORDER BY id`),
-})(undefined).pipe(
-    Effect.repeat({ until: (rows) => rows.every(({ state }) => state === 'completed'), schedule: Schedule.spaced('100 millis') }),
-    Effect.timeoutOrElse({ duration: '10 seconds', orElse: () => new Cause.TimeoutError(`${sender.queue} queue holds an incomplete row after 10 seconds`) }),
-);
+})(undefined).pipe(Effect.repeat({ until: (rows) => rows.every(({ state }) => state === 'completed'), schedule: Schedule.spaced('100 millis') }), Effect.timeoutOrElse({ duration: '10 seconds', orElse: () => new Cause.TimeoutError(`${sender.queue} queue holds an incomplete row after 10 seconds`) }));
 const added = Effect.fnUntraced(function* <A, E, R>(post: Effect.Effect<A, E, R>) {
     const known = new Set((yield* settled).map(({ id }) => id));
     const answered = yield* post;

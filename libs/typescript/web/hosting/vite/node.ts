@@ -80,9 +80,7 @@ const nodeBundle = (entry: string): Plugin => ({
         handler(error) {
             const { config } = this.environment;
             const target = this.environment.getTopLevelConfig().environments[WebApp.bundle.environment];
-            return error === undefined && config.consumer === 'client' && config.command === 'build' && config.build.write && target !== undefined
-                ? Effect.runPromise(copyClientAssets(resolve(config.root, config.build.outDir), resolve(config.root, target.build.outDir)))
-                : undefined;
+            return error === undefined && config.consumer === 'client' && config.command === 'build' && config.build.write && target !== undefined ? Effect.runPromise(copyClientAssets(resolve(config.root, config.build.outDir), resolve(config.root, target.build.outDir))) : undefined;
         },
     },
 });

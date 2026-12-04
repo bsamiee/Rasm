@@ -18,15 +18,11 @@ const WorkerBinding = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readBinding = <K extends keyof typeof WorkerBinding>(kind: K, variable: string) =>
-    Effect.sync((): unknown => Reflect.get(env, variable)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(WorkerBinding[kind])));
+const readBinding = <K extends keyof typeof WorkerBinding>(kind: K, variable: string) => Effect.sync((): unknown => Reflect.get(env, variable)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(WorkerBinding[kind])));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err>(
-    app: WebApp<E>,
-    routes: Parameters<typeof mount<E, A, Err, HttpRouter.Request<'Requires', InstanceType<typeof Worker.Execution>> | HttpRouter.Request<'GlobalRequires', InstanceType<typeof Worker.Execution>>>>[2],
-) => {
+const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err>(app: WebApp<E>, routes: Parameters<typeof mount<E, A, Err, HttpRouter.Request<'Requires', InstanceType<typeof Worker.Execution>> | HttpRouter.Request<'GlobalRequires', InstanceType<typeof Worker.Execution>>>>[2]) => {
     const runtime: Parameters<typeof mount>[1] = {
         sqlite: Effect.fnUntraced(function* (variable) {
             const db = yield* readBinding('sqlite', variable);

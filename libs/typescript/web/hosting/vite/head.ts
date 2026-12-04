@@ -87,10 +87,7 @@ const resolveColor = (declared: ReadonlyMap<string, string>, scheme: Scheme, val
     const args = list.comma(parameters);
     if (call.toLowerCase() === 'var') {
         const [name, fallback] = args;
-        const resolved =
-            name === undefined || seen.has(name)
-                ? Option.none<string>()
-                : Option.flatMap(Option.fromUndefinedOr(declared.get(name)), (next) => resolveColor(declared, scheme, next, new Set([...seen, name])));
+        const resolved = name === undefined || seen.has(name) ? Option.none<string>() : Option.flatMap(Option.fromUndefinedOr(declared.get(name)), (next) => resolveColor(declared, scheme, next, new Set([...seen, name])));
         if (Option.isSome(resolved)) {
             return resolved;
         }
@@ -104,13 +101,8 @@ const resolveColor = (declared: ReadonlyMap<string, string>, scheme: Scheme, val
 };
 const manifestSizes = <A extends { readonly sizes: unknown }>(manifest: HeadOptions['manifest'], asset: A) => (manifest === undefined ? { ...asset, sizes: [] } : asset);
 const renderAsset = (iconPath: string, asset: { readonly name: string; readonly mimeType: string; readonly buffer: () => Promise<Buffer> }) =>
-    Effect.tryPromise({ try: asset.buffer, catch: (cause) => new Cause.UnknownError(cause, `icon ${asset.name} of ${iconPath}`) }).pipe(
-        Effect.map((source): HeadAsset => ({ name: asset.name, mimeType: asset.mimeType, source })),
-    );
-const readThemeColor = (maps: SchemeMaps, stylesheet: string, scheme: Scheme, token: string) =>
-    Effect.fromOption(Option.flatMapNullishOr(resolveColor(maps[scheme], scheme, `var(${token})`), rgb)).pipe(
-        Effect.mapError(() => new Cause.NoSuchElementError(`${stylesheet} holds no ${scheme} color at ${token}`)),
-    );
+    Effect.tryPromise({ try: asset.buffer, catch: (cause) => new Cause.UnknownError(cause, `icon ${asset.name} of ${iconPath}`) }).pipe(Effect.map((source): HeadAsset => ({ name: asset.name, mimeType: asset.mimeType, source })));
+const readThemeColor = (maps: SchemeMaps, stylesheet: string, scheme: Scheme, token: string) => Effect.fromOption(Option.flatMapNullishOr(resolveColor(maps[scheme], scheme, `var(${token})`), rgb)).pipe(Effect.mapError(() => new Cause.NoSuchElementError(`${stylesheet} holds no ${scheme} color at ${token}`)));
 const buildHeadAssets = Effect.fnUntraced(function* ({ root, base }: ResolvedConfig, { stylesheet, fill, background, icon = DEFAULT_ICON, manifest }: HeadOptions) {
     const fs = yield* FileSystem.FileSystem;
     const css = yield* fs.readFileString(resolve(root, stylesheet));
@@ -154,9 +146,7 @@ const buildHeadAssets = Effect.fnUntraced(function* ({ root, base }: ResolvedCon
         return { assets: icons, tags: [...links, ...themed] };
     }
     const href = `${base}${WEB_MANIFEST}`;
-    const serialized = yield* Effect.orDie(
-        Schema.encodeEffect(WebManifest)({ short_name: manifest.name, display: 'standalone', start_url: base, theme_color: chrome, background_color: chrome, ...manifest, ...generateManifestIconsEntry('object', generated) }),
-    );
+    const serialized = yield* Effect.orDie(Schema.encodeEffect(WebManifest)({ short_name: manifest.name, display: 'standalone', start_url: base, theme_color: chrome, background_color: chrome, ...manifest, ...generateManifestIconsEntry('object', generated) }));
     const manifestAsset: HeadAsset = { name: WEB_MANIFEST, mimeType: 'application/manifest+json', source: Buffer.from(serialized) };
     return { assets: { ...icons, [href]: manifestAsset }, tags: [...links, headTag('link', { rel: 'manifest', href }), ...themed] };
 }, Effect.provide(layer));
@@ -179,7 +169,11 @@ const serveDevAsset =
                 onFailure: (cause) => next(Cause.squash(cause)),
                 onSuccess: Option.match({
                     onNone: () => next(),
-                    onSome: ({ mimeType, source }) => response.setHeader('Content-Type', mimeType).setHeader('Cache-Control', 'no-cache').end(headOnly ? undefined : source),
+                    onSome: ({ mimeType, source }) =>
+                        response
+                            .setHeader('Content-Type', mimeType)
+                            .setHeader('Cache-Control', 'no-cache')
+                            .end(headOnly ? undefined : source),
                 }),
             }),
         );

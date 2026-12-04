@@ -115,12 +115,7 @@ const redirectBack = Effect.gen(function* () {
 });
 const verifyCloudflare = ({ teamDomain, audience }: typeof Access.cases.Cloudflare.Type) =>
     Effect.map(
-        Layer.build(
-            Layer.mergeAll(
-                Jwks.layerRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: 'manual' }))),
-                Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
-            ),
-        ),
+        Layer.build(Layer.mergeAll(Jwks.layerRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: 'manual' }))), Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)))),
         (keys) =>
             Effect.gen(function* () {
                 const request = yield* HttpServerRequest.HttpServerRequest;
