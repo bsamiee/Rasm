@@ -42,6 +42,7 @@
         },
         "exports": {
             "./host": "./dist/host.js",
+            "./logs": "./dist/logs.node.js",
             "./manifest": "./dist/manifest.shared.js",
             "./packaging": "./dist/packaging.node.js",
             "./peer": "./dist/peer.shared.js",

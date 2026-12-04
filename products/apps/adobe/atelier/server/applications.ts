@@ -11,7 +11,7 @@ import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Server } from '@rasm/mcp/server';
 import { readShortcuts as photoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
-import { UxpLogs } from '@rasm/uxp/logs';
+import { findUxpLogs } from '@rasm/uxp/logs';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, HashMap, Layer, Option, Predicate, Record } from 'effect';
@@ -48,7 +48,7 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
         const declared = yield* Cache.makeWith(read, { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
         return {
             toolbar: (row: Listed) => Cache.get(declared, row),
-            logs: (row: Listed) => Effect.provideService(UxpLogs.folders(row), FileSystem.FileSystem, files),
+            logs: (row: Listed) => Effect.provideService(findUxpLogs(row), FileSystem.FileSystem, files),
             route: Effect.fnUntraced(function* <P extends { readonly application: UxpPeer['application'] }>(peers: Array.NonEmptyReadonlyArray<P>) {
                 const [handle, known] = yield* Effect.all([Server.Handle.current, catalog.byBundle]);
                 const targeted = yield* Effect.transposeOption(Option.map(handle, (state) => state.get(Target)));
