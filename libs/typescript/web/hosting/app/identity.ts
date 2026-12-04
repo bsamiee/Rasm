@@ -25,7 +25,7 @@ class Access extends Schema.Class<Access, { readonly brand: unique symbol }>('Ac
     source: Schema.TaggedUnion({
         Cloudflare: {
             teamDomain: Schema.String.pipe(
-                Schema.decodeTo(Schema.URLFromString.check(Schema.makeFilter(({ href, origin }) => href === `${origin}/`, { expected: 'an HTTPS origin or its host' })), {
+                Schema.decodeTo(Schema.URLFromString.check(Schema.makeFilter(({ href, origin }) => href === `${origin}/`, { expected: 'HTTPS origin or its host' })), {
                     decode: SchemaGetter.transform((stated: string) => (URL.parse(stated)?.protocol === 'https:' ? stated : `https://${stated}`)),
                     encode: SchemaGetter.passthrough(),
                 }),
