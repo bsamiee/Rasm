@@ -37,7 +37,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
         const [{ ffi, lib, native, errno, refused, machRefused }, cf] = yield* Effect.all([DarwinFfi, CoreFoundation]);
         const { CTL_KERN, KERN_ARGMAX, KERN_PROC, KERN_PROC_PID, KERN_PROCARGS2, PROC_PIDVNODEPATHINFO, PROC_PIDARCHINFO, PROC_PIDPATHINFO_MAXSIZE, RUSAGE_INFO_V6, TASK_AUDIT_TOKEN, TASK_AUDIT_TOKEN_COUNT, errSecSuccess } = sdk.constants;
         const { kinfo_proc: kinfo, proc_vnodepathinfo: vnodepathinfo, proc_archinfo: archinfo, rusage_info_v6: rusage } = sdk.structs;
-        const { p_stat, SecCodeCopySigningInformation: informationFlags, SecCSFlags, SecStaticCodeCheckValidity, SecCodeSignatureFlags, kSecCodeInfoStatus, SecCSDigestAlgorithm } = sdk.enumerations;
+        const { p_stat, ri_flags: usageFlags, SecCodeCopySigningInformation: informationFlags, SecCSFlags, SecStaticCodeCheckValidity, SecCodeSignatureFlags, kSecCodeInfoStatus, SecCSDigestAlgorithm } = sdk.enumerations;
         const decodeKinfo = decoder(kinfo.fields);
         const decodeArchitecture = decoder(archinfo.fields);
         const decodeUsage = decoder(rusage.fields);
@@ -193,8 +193,10 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                     return yield* refused(call('resourceUsage', 'proc_pid_rusage', process.pid));
                 }
                 yield* verify(process, 'resourceUsage');
+                const { ri_flags: bits, ...counts } = decodeUsage(usage);
                 return {
-                    ...Record.map(decodeUsage(usage), BigInt),
+                    ...Record.map(counts, BigInt),
+                    ri_flags: flags(usageFlags, Number(bits)),
                     ...Record.map(decodeTicks(usage), (ticks) => Duration.nanos((BigInt(ticks) * BigInt(numer)) / BigInt(denom))),
                     ...Record.map(decodeBytes(usage), ByteSize.bytes),
                 };
