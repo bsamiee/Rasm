@@ -15,22 +15,17 @@ const Milliseconds = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const Pressure = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const Tilt = Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 }));
 const Sample = Schema.Union([Schema.Tuple([Schema.Finite, Schema.Finite]), Schema.Tuple([Schema.Finite, Schema.Finite, Pressure]), Schema.Tuple([Schema.Finite, Schema.Finite, Pressure, Tilt, Tilt])]);
+const isSample = Schema.is(Sample);
 const pointed = Schema.makeFilter(
     ({ pointer, path = [], button, by, count = 1 }: { readonly pointer?: unknown; readonly path?: readonly unknown[]; readonly button?: string; readonly by?: readonly [number, number]; readonly count?: number }) => {
-        const points = [pointer, ...path].filter((position): position is readonly number[] => globalThis.Array.isArray(position));
+        const points = [pointer, ...path].filter(isSample);
         const pens = new Set(points.map((point) => point.length > 2));
-        const planar = points.every(([x = 0, y = 0]) => Math.abs(x) <= PLANE && Math.abs(y) <= PLANE);
+        const planar = points.every(([x, y]) => Math.abs(x) <= PLANE && Math.abs(y) <= PLANE);
         const reach = by === undefined ? 1 : Math.round(Math.max(Math.abs(by[0]), Math.abs(by[1])));
         return planar && reach >= 1 && reach < PLANE && (path.length === 0 || (by === undefined && count === 1)) && (!pens.has(true) || (points.length === path.length + 1 && !pens.has(false) && by === undefined && (button ?? 'left') === 'left'));
     },
     { expected: 'coordinates within 32 bits, by of 1 or more, path without by or count, pen data on every point of a left press without by' },
 );
-const keyed = Schema.makeFilter(
-    ({ key, text, modifiers, hold, edge }: { readonly key?: unknown; readonly text?: string; readonly modifiers?: readonly string[]; readonly hold?: number; readonly edge?: string }) =>
-        (key !== undefined) !== (text !== undefined) && (text === undefined || Iterator.from(GRAPHEMES.segment(text)).take(2).toArray().length === 1 || ((hold ?? 0) === 0 && edge === undefined && !(modifiers ?? []).some((modifier) => modifier === 'command' || modifier === 'control'))),
-    { expected: 'key or text; multi-character text cannot use hold, edge, command, or control' },
-);
-const ranged = Schema.makeFilter(({ to, range }: { readonly to?: unknown; readonly range?: unknown }) => range === undefined || to === undefined || Predicate.isString(to), { expected: 'to as text beside range' });
 const timing = {
     hold: Schema.optionalKey(Milliseconds),
     count: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
@@ -59,15 +54,21 @@ const Step = Schema.Union([
         at: Schema.optionalKey(Element.Ref),
         ...timing,
         from,
-    }).check(keyed),
-    Schema.TaggedStruct('pointer', { ...input(Schema.Union([Element.Ref, Sample])).fields, windows: Element.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }).check(pointed),
+    }).check(
+        Schema.makeFilter(
+            ({ key, text, modifiers = [], hold, edge }: { readonly key?: unknown; readonly text?: string; readonly modifiers?: readonly (typeof Element.Modifier.Type)[]; readonly hold?: number; readonly edge?: string }) =>
+                (key !== undefined) !== (text !== undefined) && (text === undefined || Iterator.from(GRAPHEMES.segment(text)).take(2).toArray().length === 1 || ((hold ?? 0) === 0 && edge === undefined && !modifiers.some((modifier) => modifier === 'command' || modifier === 'control'))),
+            { expected: 'key or text; multi-character text cannot use hold, edge, command, or control' },
+        ),
+    ),
+    input(Schema.Union([Element.Ref, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: Element.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }), { unsafePreserveChecks: true }),
     Schema.TaggedStruct('press', {
         at: Element.Ref,
         action: Schema.optionalKey(Schema.String),
         to: Schema.optionalKey(Schema.Union([Element.Value, Element.Frame])),
         range: Schema.optionalKey(Schema.Union([Schema.Tuple([Schema.Natural, Schema.Natural]), Schema.String])),
         from,
-    }).check(ranged),
+    }).check(Schema.makeFilter(({ to, range }) => range === undefined || to === undefined || Predicate.isString(to), { expected: 'to as text beside range' })),
     Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Element.Modifier), hold: Milliseconds }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
 const StepOutcome = Schema.Struct({

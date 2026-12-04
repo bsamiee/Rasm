@@ -1,6 +1,6 @@
 import { spawn } from '@rasm/process/spawn';
 import { Subprocess } from '@rasm/rpc/subprocess';
-import { Array, Cause, Context, Deferred, type Duration, Effect, Fiber, Layer, Number, Option, Path, PubSub, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Context, Deferred, type Duration, Effect, Fiber, Filter, Function, Layer, Number, Option, Path, Predicate, PubSub, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { Action } from '#/action';
@@ -114,27 +114,26 @@ class AutomationClient extends Context.Service<AutomationClient, Effect.Success<
 
 const firstRef = Effect.fnUntraced(function* <A>() {
     const ready = yield* Deferred.make<SubscriptionRef.SubscriptionRef<A>>();
-    const set = (value: A): Effect.Effect<void> =>
-        Deferred.poll(ready).pipe(
-            Effect.flatMap(
-                Option.match({
-                    onNone: () =>
-                        SubscriptionRef.make(value).pipe(
-                            Effect.tap((created) => Deferred.succeed(ready, created)),
-                            Effect.asVoid,
-                        ),
-                    onSome: (done) => Effect.flatMap(done, (ref) => SubscriptionRef.set(ref, value)),
-                }),
-            ),
-        );
+    const set = Effect.fnUntraced(function* (value: A) {
+        const done = Option.getOrUndefined(yield* Deferred.poll(ready));
+        if (done === undefined) {
+            const created = yield* SubscriptionRef.make(value);
+            yield* Deferred.succeed(ready, created);
+            return;
+        }
+        const ref = yield* done;
+        yield* SubscriptionRef.set(ref, value);
+    });
     return { set, ready: Deferred.await(ready) };
 });
 
-const onResult = <A, E>(subject: string, read: Result.Result<A, E>, onSuccess: (value: A) => Effect.Effect<void>): Effect.Effect<void> =>
-    Result.match(read, {
-        onSuccess,
-        onFailure: (failure) => Effect.logWarning(`${subject} read failed`, failure),
-    });
+const onResult =
+    <A, E>(subject: string, onSuccess: (value: A) => Effect.Effect<void>) =>
+    ({ read }: { readonly read: Result.Result<A, E> }): Effect.Effect<void> =>
+        Result.match(read, {
+            onSuccess,
+            onFailure: (failure) => Effect.logWarning(`${subject} read failed`, failure),
+        });
 
 const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof AutomationRpcs, RpcClientError.RpcClientError>, connections: SubscriptionRef.SubscriptionRef<number>) {
     const [listings, snapshots, sessionRef, pressureRef, changes, observations] = yield* Effect.all([
@@ -148,22 +147,24 @@ const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Aut
     const connected = SubscriptionRef.changes(connections).pipe(Stream.map(Number.max(1)), Stream.changes);
     const routed = Event.match({
         installations: listings.set,
-        instances: ({ read }) => onResult('instances', read, snapshots.set),
-        changed: ({ read }) => onResult('event', read, (event) => Effect.asVoid(PubSub.publish(changes, event))),
+        instances: onResult('instances', snapshots.set),
+        changed: onResult('event', (event) => Effect.asVoid(PubSub.publish(changes, event))),
         observed: (report) => Effect.asVoid(PubSub.publish(observations, report)),
-        session: ({ read }) => onResult('session', read, (value) => SubscriptionRef.set(sessionRef, Option.some(value))),
-        pressure: ({ read }) => onResult('pressure', read, (value) => SubscriptionRef.set(pressureRef, Option.some(value))),
+        session: onResult('session', (value) => SubscriptionRef.set(sessionRef, Option.some(value))),
+        pressure: onResult('pressure', (value) => SubscriptionRef.set(pressureRef, Option.some(value))),
     });
+    const subscription = client.subscribe().pipe(Stream.catchIf(Predicate.mapInput(Predicate.not(Schema.is(Socket.SocketOpenError)), Struct.get('reason')), (error) => Stream.fromEffectDrain(Effect.logWarning('server connection ended, resubscribing', error))));
     const pushing = yield* connected.pipe(
-        Stream.switchMap(() =>
-            client.subscribe().pipe(
-                Stream.catchIf(
-                    ({ reason }) => !Schema.is(Socket.SocketOpenError)(reason),
-                    (error) => Stream.fromEffectDrain(Effect.logWarning('server connection ended, resubscribing', error)),
-                ),
-            ),
+        Stream.switchMap(Function.constant(subscription)),
+        Stream.runForEach(
+            Effect.fnUntraced(function* (pushed) {
+                const decoded = yield* Effect.result(Schema.decodeEffect(Pushed)(pushed));
+                if (Result.isFailure(decoded)) {
+                    return yield* Effect.logError('server push decode failed', decoded.failure);
+                }
+                return yield* routed(decoded.success);
+            }),
         ),
-        Stream.runForEach((pushed) => Effect.matchEffect(Schema.decodeEffect(Pushed)(pushed), { onFailure: (issue) => Effect.logError('server push decode failed', issue), onSuccess: routed })),
         Effect.forkScoped,
     );
     const ended = Effect.andThen(Fiber.join(pushing), Effect.never);
@@ -171,30 +172,17 @@ const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Aut
     return {
         ...client,
         launch: Effect.fnUntraced(function* <R>(payload: Parameters<typeof client.launch>[0], launching: (launched: typeof Launched.cases.launched.Type) => Effect.Effect<void, never, R>) {
-            const { launched, ...outcome } = yield* client.launch(payload).pipe(
-                Stream.tap(Launched.matchOrElse({ launched: launching }, () => Effect.void)),
-                Stream.runFold(
-                    () => ({
-                        launched: Option.none<typeof Launched.cases.launched.Type>(),
-                        state: Option.none<typeof Instance.State.Type>(),
-                        opened: Option.none<Schema.Json>(),
-                        failed: Array.empty<ApplicationFailure>(),
-                    }),
-                    (folded, event) =>
-                        Launched.match(event, {
-                            launched: (begun) => ({ ...folded, launched: Option.some(begun) }),
-                            state: ({ state }) => ({ ...folded, state: Option.some(state) }),
-                            opened: ({ reply }) => ({ ...folded, opened: Option.some(reply) }),
-                            failed: ({ failure }) => ({ ...folded, failed: Array.append(folded.failed, failure) }),
-                        }),
-                ),
-            );
-            const refused = Array.match(outcome.failed, {
-                onEmpty: () => ApplicationFailure.of('cancelled', `launch ${payload.url.href}`),
-                onNonEmpty: ([head, ...rest]) => ApplicationFailure.of(head.reason, head.subject, [...head.values, ...rest.map(({ message }) => message)]),
-            });
-            const begun = yield* Effect.fromOption(launched, () => refused);
-            return { ...begun, ...outcome };
+            const events = yield* client.launch(payload).pipe(Stream.tap(Launched.matchOrElse({ launched: launching }, Function.constant(Effect.void))), Stream.runCollect);
+            const launched = Array.last(Array.filterMap(events, Filter.tagged<typeof Launched.Type>()('launched')));
+            const state = Option.map(Array.last(Array.filterMap(events, Filter.tagged<typeof Launched.Type>()('state'))), Struct.get('state'));
+            const opened = Option.map(Array.last(Array.filterMap(events, Filter.tagged<typeof Launched.Type>()('opened'))), Struct.get('reply'));
+            const failed = Array.map(Array.filterMap(events, Filter.tagged<typeof Launched.Type>()('failed')), Struct.get('failure'));
+            const begun = Option.getOrUndefined(launched);
+            if (begun === undefined) {
+                const [head, ...rest] = failed;
+                return yield* head === undefined ? ApplicationFailure.of('cancelled', `launch ${payload.url.href}`) : ApplicationFailure.of(head.reason, head.subject, [...head.values, ...rest.map(Struct.get('message'))]);
+            }
+            return { ...begun, state, opened, failed };
         }),
         installed: listing,
         running: instances,

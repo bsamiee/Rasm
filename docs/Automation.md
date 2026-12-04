@@ -53,8 +53,8 @@ Swift also pushes a stream the Node server keeps current: installed applications
 
 `libs/swift/macos` holds the Swift server and its macOS calls:
 
-| [INDEX] | [FOLDER]                   | [HOLDS]                                                                        |
-| :-----: | :------------------------- | :----------------------------------------------------------------------------- |
+| [INDEX] | [FOLDER]                   | [HOLDS]                                                                                     |
+| :-----: | :------------------------- | :------------------------------------------------------------------------------------------ |
 |  [01]   | `Automation/Accessibility` | Accessibility reads, action steps, one session per running instance                         |
 |  [02]   | `Automation/Input`         | Keystrokes from the active keyboard layout, Unicode text, pointer paths, and event delivery |
 |  [03]   | `Automation/Interface`     | Interface tree, locators, pointer placement, `InterfaceSnapshot` records                    |
@@ -79,17 +79,18 @@ Key files:
 
 TypeScript holds the protocol and the tools:
 
-| [INDEX] | [PACKAGE]                 | [FOLDER]                                | [HOLDS]                                                      |
-| :-----: | :------------------------ | :-------------------------------------- | :----------------------------------------------------------- |
-|  [01]   | `@rasm/macos-automation`  | `libs/typescript/macos/automation`      | Swift server client, wire shapes, app listing, interface map                                         |
-|  [02]   | `@rasm/darwin`            | `libs/typescript/macos/darwin`          | Core Foundation values, the launchd job, and the unified log and system counters behind telemetry   |
-|  [03]   | `@rasm/mcp`               | `libs/typescript/ai/protocol/mcp`       | MCP server: handles, notices, early answers, stored state                                            |
-|  [04]   | `@rasm/application-tools` | `libs/typescript/ai/tools/applications` | Six tools: `applications`, `inspect`, `view` with text recognition, `act`, `execute_script`, `diagnostics` |
+| [INDEX] | [PACKAGE]                 | [FOLDER]                                | [HOLDS]                                                     |
+| :-----: | :------------------------ | :-------------------------------------- | :---------------------------------------------------------- |
+|  [01]   | `@rasm/macos-automation`  | `libs/typescript/macos/automation`      | Swift client, wire shapes, catalog, map, and descriptions   |
+|  [02]   | `@rasm/darwin`            | `libs/typescript/macos/darwin`          | Core Foundation values, launchd job, and telemetry counters |
+|  [03]   | `@rasm/mcp`               | `libs/typescript/ai/protocol/mcp`       | MCP server: handles, notices, early answers, stored state   |
+|  [04]   | `@rasm/application-tools` | `libs/typescript/ai/tools/applications` | Six application tools (listed below)                        |
 
 Key files in `libs/typescript/macos/automation`:
 - `client.ts` lists every request the Swift server answers and keeps the pushed state
-- `event.ts`, `element.ts`, `action.ts`, `capture.ts`, `failure.ts`, and `application/instance.ts` declare the shapes Swift sends
+- `event.ts`, `element.ts`, `action.ts`, `capture.ts`, `failure.ts`, `application/installation.ts`, and `application/instance.ts` declare the shapes Swift sends
 - `application/catalog.ts` lists the installed applications a server offers and resolves a name to one
+- `interface/description.ts` declares the plug-in interface description contract, builds toolbar sources, merges sources, and composes them into the interface tree
 - `interface/map.ts` remembers each application's menus and dialogs between runs
 
 Key files in `libs/typescript/ai/protocol/mcp`:
