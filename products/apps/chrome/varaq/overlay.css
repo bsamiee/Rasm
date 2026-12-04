@@ -47,9 +47,7 @@
         corner-shape: squircle;
         box-shadow:
             inset 0 0 0 1px var(--line),
-            inset 0 1px var(--lift),
-            inset 0 0 24px var(--glow),
-            0 18px 50px var(--shadow);
+            0 16px 48px var(--shadow);
         backdrop-filter: var(--backdrop);
     }
 
@@ -57,14 +55,14 @@
         inset-block-start: var(--top);
         inline-size: calc(--span(--flat(var(--count))) + 2 * var(--edge) + 2 * --over(var(--count)) * var(--stack));
         block-size: var(--tray-block);
-        border-radius: 38px;
+        border-radius: 40px;
     }
 
     &::after {
         inset-block-start: var(--bar-top);
         inline-size: var(--bar-inline);
         block-size: var(--bar-block);
-        border-radius: 22px;
+        border-radius: 26px;
     }
 
     iframe {

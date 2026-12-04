@@ -54,8 +54,7 @@
 :root {
     --ring: light-dark(oklch(from var(--accent) min(l, 0.6) c h), oklch(from var(--accent) max(l, 0.7) c h));
     --soft: oklch(from var(--ink) l c h / 0.88);
-    --card-fill: light-dark(oklch(100% 0 0deg), oklch(26.73% 0.0204 293.3deg));
-    --card-edge: light-dark(oklch(0% 0 0deg / 0.11), oklch(100% 0 0deg / 0.141));
+    --card-fill: light-dark(oklch(100% 0 0deg), oklch(from var(--seed) 23% 0.03 h));
     --flip: 1;
 
     overflow: clip;
@@ -68,7 +67,6 @@
     @media (prefers-contrast: more) {
         --soft: var(--ink);
         --card-fill: Canvas;
-        --card-edge: CanvasText;
     }
 }
 
@@ -99,7 +97,6 @@ body {
     margin: 0;
     font-size: 1rem;
     text-align: center;
-    text-shadow: var(--halo);
 
     #cards:not(:empty) ~ & {
         display: none;
@@ -115,7 +112,6 @@ body {
     --side: sign(var(--index) - var(--start));
     --tier: max(0, var(--start) - var(--index), var(--index) - var(--start) - var(--flat) + 1);
     --beyond: calc(((1 - var(--side)) * var(--start) + (1 + var(--side)) * (sibling-count() - var(--start) - var(--flat))) / 2 - 3);
-    --shade: 0 8px 22px light-dark(oklch(15.94% 0.0413 282.9deg / 0.2), transparent), 0 10px 28px light-dark(transparent, oklch(0% 0 0deg / 0.4)), 0 2px 6px light-dark(oklch(15.94% 0.0413 282.9deg / 0.141), oklch(0% 0 0deg / 0.314));
     --scaled: calc(var(--size) - var(--shrink) * (var(--tier) - 1));
     --x: if(style(--tier: 0): calc((var(--index) - var(--start)) * (var(--card-inline) + var(--gap)) + (var(--card-inline) - --span(var(--flat))) / 2); else: calc(var(--side) * (--span(var(--flat)) / 2 + var(--first) + (var(--tier) - 1) * var(--lean) - var(--near) * var(--scaled))));
 
@@ -133,20 +129,16 @@ body {
     text-align: center;
     cursor: pointer;
     counter-set: beyond var(--beyond);
-    background: color-mix(in oklab, var(--card-fill) 45%, transparent);
-    border: 1px solid var(--card-edge);
-    border-radius: 16px;
+    background: var(--card-fill);
+    border-radius: 18px;
     corner-shape: squircle;
-    box-shadow: var(--shade);
+    box-shadow: if(style(--tier: 0): none; else: 0 4px 16px var(--shadow));
     transform: if(style(--tier: 0): none; else: perspective(var(--perspective)) rotateY(calc(-1 * var(--flip) * var(--side) * var(--tilt))));
     scale: if(style(--tier: 0): 1; else: var(--scaled));
     translate: calc(var(--flip) * var(--x));
 
     &[aria-selected='true'] {
-        outline: 2.5px solid var(--ring);
-        outline-offset: 4px;
-        border-color: transparent;
-        scale: 1.04;
+        outline: 2px solid var(--ring);
     }
 
     @media (prefers-reduced-motion: no-preference) {
@@ -177,15 +169,14 @@ body {
 
     .shot[src] + & {
         position: absolute;
-        inset-block-end: -10px;
-        inset-inline-start: 12px;
+        inset-block-end: 8px;
+        inset-inline-start: 8px;
         box-sizing: border-box;
-        inline-size: 28px;
-        block-size: 28px;
-        padding: 4.5px;
+        inline-size: 26px;
+        block-size: 26px;
+        padding: 4px;
         background: var(--card-fill);
-        border: 1px solid var(--card-edge);
-        border-radius: 8px;
+        border-radius: 9px;
         corner-shape: squircle;
     }
 }
@@ -240,8 +231,8 @@ body {
     font-variant-numeric: tabular-nums;
     line-height: 1;
     background: var(--card-fill);
-    border: 1px solid var(--card-edge);
-    border-radius: 8px;
+    border-radius: 9px;
+    corner-shape: squircle;
 }
 
 .group {
@@ -255,7 +246,6 @@ body {
     color: contrast-color(var(--tone));
     white-space: nowrap;
     background: var(--tone);
-    border: 0;
 }
 
 .pin,
@@ -332,7 +322,6 @@ body {
     inset-inline: 0;
     inline-size: var(--bar-inline);
     block-size: var(--bar-block);
-    text-shadow: var(--halo);
 }
 
 #query {
@@ -402,7 +391,16 @@ body {
     mask: url('@material-symbols/svg-400/rounded/search.svg') center / contain no-repeat;
 }
 
-/* --- [FORCED_COLORS] ---------------------------------------------------------------- */
+/* --- [CONTRAST] --------------------------------------------------------------------- */
+
+@media (prefers-contrast: more), (forced-colors: active) {
+    .card,
+    .card::after,
+    .shot[src] + .icon,
+    :is(.group, .pin, .audio, .asleep) {
+        border: 1px solid CanvasText;
+    }
+}
 
 @media (forced-colors: active) {
     .card[aria-selected='true'] {
