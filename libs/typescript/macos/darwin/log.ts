@@ -24,7 +24,7 @@ const UnifiedLog = Layer.effect(
         const { _dyld_image_count: imageCount, _dyld_get_image_header: imageHeader, _os_log_impl: logImpl } = native;
         const { segment, section, buffer, argument } = sdk.os_log;
         const handles = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
-        const literal = Buffer.from(`\0${sdk.os_log.format}\0`);
+        const literal = Buffer.from(`${sdk.os_log.format}\0`);
         const open = (subsystem: string) =>
             Effect.suspend(() => {
                 const length = new BigUint64Array(1);
@@ -32,7 +32,7 @@ const UnifiedLog = Layer.effect(
                     const strings = header === 0n ? 0n : native.getsectiondata(header, segment, section, length);
                     const size = Number(length[0] ?? 0n);
                     const at = strings === 0n || size <= 0 ? -1 : ffi.toBuffer(strings, size, false).indexOf(literal);
-                    return at === -1 ? Option.none() : Option.some({ dso: header, format: strings + BigInt(at + 1) });
+                    return at === -1 ? Option.none() : Option.some({ dso: header, format: strings + BigInt(at) });
                 }).pipe(Effect.fromOption(() => PlatformError.systemError({ _tag: 'NotFound', module: SystemLog.key, method: 'open', syscall: 'getsectiondata', pathOrDescriptor: `${segment},${section}`, description: sdk.os_log.format })));
             }).pipe(
                 Effect.mapBoth({
