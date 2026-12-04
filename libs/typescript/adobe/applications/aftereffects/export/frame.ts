@@ -1,5 +1,5 @@
 import { HostError } from '@rasm/object-model/host-error';
-import { Callable, HostObject } from '@rasm/object-model/host-object';
+import { HostObject } from '@rasm/object-model/host-object';
 import { Unmatched } from '@rasm/search/unmatched';
 import { UxpHost } from '@rasm/uxp/plugin';
 import type { Render } from '@rasm/uxp/requests';
@@ -9,8 +9,8 @@ import { AfterEffects } from '#/scripting/application';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Composition = HostObject({ time: Schema.Finite, resolutionFactor: Schema.Tuple([Schema.Int, Schema.Int]), saveFrameToPng: Callable });
-const Deferred = HostObject({ wait: Callable });
+const Composition = HostObject({ time: Schema.Finite, resolutionFactor: Schema.Tuple([Schema.Int, Schema.Int]), saveFrameToPng: HostObject.Callable });
+const Deferred = HostObject({ wait: HostObject.Callable });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,11 +1,11 @@
 import { HostError } from '@rasm/object-model/host-error';
-import { Callable, HostObject } from '@rasm/object-model/host-object';
+import { HostObject } from '@rasm/object-model/host-object';
 import { Array, Effect, Exit, Option, Predicate, Schema, Stream, Struct } from 'effect';
 import { MediaEncoder } from '#/scripting/application';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Emitter = HostObject({ subscribeToEvent: Callable, addEventListener: Callable, removeEventListener: Callable });
+const Emitter = HostObject({ subscribeToEvent: HostObject.Callable, addEventListener: HostObject.Callable, removeEventListener: HostObject.Callable });
 const Payload = Schema.Struct({ jobId: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Int), isOkToMoveFile: Schema.optionalKey(Schema.Boolean) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

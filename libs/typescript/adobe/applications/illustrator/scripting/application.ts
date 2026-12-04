@@ -1,5 +1,5 @@
 import { Containment } from '@rasm/object-model/containment';
-import { Callable, HostObject } from '@rasm/object-model/host-object';
+import { HostObject } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/plugin';
 import { Context, Effect, Layer, Path, Predicate, Schema, Struct } from 'effect';
 
@@ -10,12 +10,12 @@ const Application = HostObject({
     path: Schema.NonEmptyString,
     userInteractionLevel: Schema.String,
     documents: UxpHost.Collection,
-    getSelectedToolName: Callable,
-    selectTool: Callable,
+    getSelectedToolName: HostObject.Callable,
+    selectTool: HostObject.Callable,
 });
 const Module = Schema.Struct({ app: Application });
 const Filed = Schema.Struct({ fullName: Schema.Unknown });
-const Document = HostObject({ ...Filed.fields, artboards: UxpHost.Collection, layers: UxpHost.Collection, pageItems: UxpHost.Collection, getPageItemFromUuid: Callable, imageCapture: Callable });
+const Document = HostObject({ ...Filed.fields, artboards: UxpHost.Collection, layers: UxpHost.Collection, pageItems: UxpHost.Collection, getPageItemFromUuid: HostObject.Callable, imageCapture: HostObject.Callable });
 const Identified = Schema.Struct({ uuid: Schema.String });
 const PageItem = Identified.mapFields(Struct.assign({ parentDocument: Schema.Unknown }));
 const Globals = Schema.Struct({ UserInteractionLevel: Schema.Struct({ DONTDISPLAYALERTS: Schema.String }), ImageCaptureOptions: Schema.declare((value: unknown): value is new (options: object) => object => Predicate.isFunction(value)) });

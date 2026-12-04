@@ -2,7 +2,7 @@ import 'core-js/modules/web.url.can-parse.js';
 import type { Containment } from '@rasm/object-model/containment';
 import { encode } from '@rasm/object-model/encoding.es5';
 import { HostError } from '@rasm/object-model/host-error';
-import { Callable, HostObject } from '@rasm/object-model/host-object';
+import { HostObject } from '@rasm/object-model/host-object';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Link } from '@rasm/rpc/link';
 import { layer } from '@rasm/telemetry/otlp';
@@ -31,9 +31,9 @@ const RENDERED = 'rendered.png';
 
 const Thrown = Schema.Struct({ message: Schema.Unknown });
 const ImageSize = Schema.Struct({ width: Schema.Int, height: Schema.Int });
-const Entrypoints = Schema.Struct({ setup: Callable });
-const ThemeDocument = Schema.Struct({ theme: HostObject({ getCurrent: Callable, onUpdated: Schema.Struct({ addListener: Callable, removeListener: Callable }) }) });
-const GlobalRequire = Schema.Struct({ require: Callable });
+const Entrypoints = Schema.Struct({ setup: HostObject.Callable });
+const ThemeDocument = Schema.Struct({ theme: HostObject({ getCurrent: HostObject.Callable, onUpdated: Schema.Struct({ addListener: HostObject.Callable, removeListener: HostObject.Callable }) }) });
+const GlobalRequire = Schema.Struct({ require: HostObject.Callable });
 const HostInfo = Schema.Struct({ applicationPath: Schema.NonEmptyString });
 const WebSocketUrl = Schema.URLFromString.check(Schema.makeFilter(({ protocol }) => protocol === 'ws:' || protocol === 'wss:'));
 
@@ -79,7 +79,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
                     if (Predicate.isNumber(line)) {
                         lines.set(error, line);
                     }
-                    return Schema.is(Callable)(prepare) ? prepare(error, frames) : [String(error), ...frames.map((frame) => `    at ${frame.toString()}`)].join('\n');
+                    return Schema.is(HostObject.Callable)(prepare) ? prepare(error, frames) : [String(error), ...frames.map((frame) => `    at ${frame.toString()}`)].join('\n');
                 };
                 return { prepare, lines };
             }),
@@ -114,7 +114,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
         const body = yield* Effect.try({
             try: (): unknown => new globalThis.Function(`{ ${Record.keys(scope).join(', ')} }`, 'return eval(arguments[1])')(scope, `${code}\n//# sourceURL=${url}`),
             catch: toHostError,
-        }).pipe(Effect.filterOrFail(Schema.is(Callable), (value) => new Cause.IllegalArgumentError(`code evaluates to ${typeof value}, not a body function`)));
+        }).pipe(Effect.filterOrFail(Predicate.isFunction, (value) => new Cause.IllegalArgumentError(`code evaluates to ${typeof value}, not a body function`)));
         return {
             ran: Effect.try({ try: (): unknown => body(), catch: toHostError }),
             settled: (value: unknown) => Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(value), catch: toHostError }),

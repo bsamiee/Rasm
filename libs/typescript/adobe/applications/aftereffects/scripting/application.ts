@@ -1,6 +1,6 @@
 import { Containment } from '@rasm/object-model/containment';
 import { HostError } from '@rasm/object-model/host-error';
-import { Callable, HostObject } from '@rasm/object-model/host-object';
+import { HostObject } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/plugin';
 import { Array, Context, Effect, Layer, Option, Predicate, Record, Schema } from 'effect';
 
@@ -9,9 +9,9 @@ import { Array, Context, Effect, Layer, Option, Predicate, Record, Schema } from
 const Class = HostObject({ name: Schema.NonEmptyString }, (value): value is abstract new () => object => Predicate.isFunction(value));
 const Identified = Schema.Struct({ id: Schema.Int });
 const Placed = Schema.Struct({ containingComp: Identified });
-const Project = HostObject({ items: UxpHost.Collection, itemByID: Callable, layerByID: Callable, toolType: Schema.mutableKey(Schema.Finite) });
+const Project = HostObject({ items: UxpHost.Collection, itemByID: HostObject.Callable, layerByID: HostObject.Callable, toolType: Schema.mutableKey(Schema.Finite) });
 const Composition = HostObject({ ...Identified.fields, layers: UxpHost.Collection });
-const Application = HostObject({ project: Project, beginSuppressDialogs: Callable, endSuppressDialogs: Callable, beginUndoGroup: Callable, endUndoGroup: Callable });
+const Application = HostObject({ project: Project, beginSuppressDialogs: HostObject.Callable, endSuppressDialogs: HostObject.Callable, beginUndoGroup: HostObject.Callable, endUndoGroup: HostObject.Callable });
 const Module = Schema.Struct({
     app: Application,
     CompItem: Class,

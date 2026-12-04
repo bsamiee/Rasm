@@ -1,26 +1,26 @@
 import { Containment } from '@rasm/object-model/containment';
-import { Callable, HostObject } from '@rasm/object-model/host-object';
+import { HostObject } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/plugin';
 import { Array, Context, Effect, Function, Layer, Option, Predicate, Schema, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Module = Schema.Struct({
-    RenderQueue: HostObject({ getInstance: Callable, getJob: Callable, getJobGroup: Callable, RENDER_QUEUE_STATUS_CHANGED: Schema.String, NEXT_JOB_ENCODING_EVENT: Schema.String, MEDIA_ITEM_CREATED_EVENT: Schema.String, ENCODE_COMPLETE_EVENT: Schema.String }, Predicate.isFunction),
-    WatchFolder: HostObject({ getInstance: Callable, WATCH_FOLDER_ENCODER_STATUS_CHANGED: Schema.String }, Predicate.isFunction),
-    ProgressCategoryContainer: HostObject({ getContainer: Callable }, Predicate.isFunction),
-    PresetManager: HostObject({ getFormatNameList: Callable, getPresetsForFormat: Callable }, Predicate.isFunction),
+    RenderQueue: HostObject({ getInstance: HostObject.Callable, getJob: HostObject.Callable, getJobGroup: HostObject.Callable, RENDER_QUEUE_STATUS_CHANGED: Schema.String, NEXT_JOB_ENCODING_EVENT: Schema.String, MEDIA_ITEM_CREATED_EVENT: Schema.String, ENCODE_COMPLETE_EVENT: Schema.String }, Predicate.isFunction),
+    WatchFolder: HostObject({ getInstance: HostObject.Callable, WATCH_FOLDER_ENCODER_STATUS_CHANGED: Schema.String }, Predicate.isFunction),
+    ProgressCategoryContainer: HostObject({ getContainer: HostObject.Callable }, Predicate.isFunction),
+    PresetManager: HostObject({ getFormatNameList: HostObject.Callable, getPresetsForFormat: HostObject.Callable }, Predicate.isFunction),
 });
-const Container = HostObject({ getAllProgressCategories: Callable });
+const Container = HostObject({ getAllProgressCategories: HostObject.Callable });
 const Formats = Schema.Array(Schema.String);
 const Listed = Schema.Array(Schema.Unknown);
 const Identified = Schema.Struct({ id: Schema.String });
 const Batched = Schema.Struct({ batchItemID: Schema.String });
-const JobGroup = Identified.mapFields(Struct.assign({ getOutputCount: Callable }));
-const Job = Batched.mapFields(Struct.assign({ groupID: Schema.String, getGroup: Callable }));
-const Category = Identified.mapFields(Struct.assign({ getProgressItems: Callable }));
-const Item = Schema.Struct({ referenceId: Schema.Unknown, getProgressState: Callable });
-const Preset = Schema.Struct({ getID: Callable, getFormatName: Callable, getSummaryJSON: Callable });
+const JobGroup = Identified.mapFields(Struct.assign({ getOutputCount: HostObject.Callable }));
+const Job = Batched.mapFields(Struct.assign({ groupID: Schema.String, getGroup: HostObject.Callable }));
+const Category = Identified.mapFields(Struct.assign({ getProgressItems: HostObject.Callable }));
+const Item = Schema.Struct({ referenceId: Schema.Unknown, getProgressState: HostObject.Callable });
+const Preset = Schema.Struct({ getID: HostObject.Callable, getFormatName: HostObject.Callable, getSummaryJSON: HostObject.Callable });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
