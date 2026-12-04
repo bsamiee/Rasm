@@ -81,9 +81,10 @@ extension ProcessInstance {
         let (events, event) = AsyncStream<Result<DispatchSource.ProcessEvent, Errno>>.makeStream()
         switch Result(catching: { () throws(Errno) -> FileHandle in try watch(UInt32(truncatingIfNeeded: mask.union(.exit).rawValue), flags: EV_CLEAR) }) {
             case .success(let queue):
+                let watched: UInt = mask.rawValue
                 let deliver: @Sendable (FileHandle) -> Void = { (queue: FileHandle) -> Void in
                     let happened: Result<DispatchSource.ProcessEvent, Errno> = Result { () throws(Errno) in try Self.event(from: queue)?.notes ?? [] }
-                    let reported: Result<DispatchSource.ProcessEvent, Errno> = happened.map { (notes: DispatchSource.ProcessEvent) in notes.intersection(mask) }
+                    let reported: Result<DispatchSource.ProcessEvent, Errno> = happened.map { (notes: DispatchSource.ProcessEvent) in notes.intersection(.init(rawValue: watched)) }
                     if reported != .success([]) { event.yield(reported) }
                     if happened.map({ (notes: DispatchSource.ProcessEvent) in notes.contains(.exit) }) != .success(false) { event.finish() }
                 }
