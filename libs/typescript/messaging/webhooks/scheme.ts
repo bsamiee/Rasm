@@ -1,7 +1,8 @@
-import { Array, Bytes, Cause, Data, DateTime, Effect, ErrorReporter, Formatter, Option, Record, Redacted, Result, Schema, SchemaTransformation, UndefinedOr } from 'effect';
+import { Array, Bytes, Cause, Data, DateTime, Effect, Option, Record, Redacted, Result, Schema, SchemaTransformation, UndefinedOr } from 'effect';
 import { type CryptoError, Mac, Signature } from 'effect/crypto';
 import { Base64, type EncodingError, Hex } from 'effect/encoding';
-import { Headers, HttpServerRespondable, HttpServerResponse, HttpStatus } from 'effect/http';
+import { Headers } from 'effect/http';
+import { WebhookError } from '#/error';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -98,26 +99,10 @@ class Scheme extends Data.Class<{
     });
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-class WebhookError extends Schema.TaggedError<WebhookError, { readonly brand: unique symbol }>()('WebhookError', {
-    reason: Schema.TaggedUnion({ Unsigned: {}, Mismatch: {}, Stale: { skew: Schema.Duration } }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
-    static readonly of = (reason: WebhookError['reason'], subject: string) => (cause?: unknown) => WebhookError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [`${reason._tag}: ${subject}`, ...(cause === undefined ? [] : [Formatter.format(cause)])].join(': ') });
-    override readonly [ErrorReporter.ignore] = true;
-
-    [HttpServerRespondable.symbol]() {
-        return Effect.succeed(HttpServerResponse.text(this.message, { status: HttpStatus.fromLiteral('Unauthorized') }));
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const found = (name: string, value: Option.Option<string>) => Effect.fromOption(value, WebhookError.of({ _tag: 'Unsigned' }, name));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Scheme, Stamp, WebhookError };
+export { Scheme, Stamp };

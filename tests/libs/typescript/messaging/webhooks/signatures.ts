@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
-import { Scheme, WebhookError } from '@rasm/webhooks/scheme';
-import { Bytes, DateTime, Duration, Effect, Function, Option, Record } from 'effect';
+import { Scheme } from '@rasm/webhooks/scheme';
+import { Bytes, Cause, DateTime, Duration, Effect, Function, Option, Record } from 'effect';
 import { Headers } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { type Crypto, encoder, made, outcome, standard, vectors } from '#/fixtures';
@@ -22,7 +22,7 @@ const references = {
         secret: standard.secret,
         exchanged: Effect.fnUntraced(function* (ours: Headers.Headers, now: DateTime.Utc) {
             const reference = new standardwebhooks.Webhook(standard.secret);
-            const accepted = yield* Effect.as(Effect.try({ try: () => reference.verify(standard.body, { ...ours }), catch: WebhookError.of({ _tag: 'Mismatch' }, 'standardwebhooks reference') }), true);
+            const accepted = yield* Effect.as(Effect.try({ try: () => reference.verify(standard.body, { ...ours }), catch: (cause) => new Cause.UnknownError(cause, 'standardwebhooks reference') }), true);
             return { accepted, theirs: { 'webhook-id': standard.id, 'webhook-timestamp': `${DateTime.toEpochSeconds(now)}`, 'webhook-signature': reference.sign(standard.id, DateTime.toDate(now), standard.body) } };
         }),
     },
@@ -31,7 +31,7 @@ const references = {
         secret: vectors.svix.secret,
         exchanged: Effect.fnUntraced(function* (ours: Headers.Headers, now: DateTime.Utc) {
             const reference = new svix.Webhook(vectors.svix.secret);
-            const accepted = yield* Effect.as(Effect.try({ try: () => reference.verify(standard.body, { ...ours }), catch: WebhookError.of({ _tag: 'Mismatch' }, 'svix reference') }), true);
+            const accepted = yield* Effect.as(Effect.try({ try: () => reference.verify(standard.body, { ...ours }), catch: (cause) => new Cause.UnknownError(cause, 'svix reference') }), true);
             return { accepted, theirs: { 'svix-id': standard.id, 'svix-timestamp': `${DateTime.toEpochSeconds(now)}`, 'svix-signature': reference.sign(standard.id, DateTime.toDate(now), standard.body) } };
         }),
     },
@@ -40,7 +40,7 @@ const references = {
         secret: vectors.stripe.secret,
         exchanged: Effect.fnUntraced(function* (ours: Headers.Headers, now: DateTime.Utc) {
             const header = yield* Effect.fromOption(Headers.get(ours, Scheme.stripe.signature));
-            const accepted = yield* Effect.as(Effect.tryPromise({ try: () => Stripe.webhooks.constructEventAsync(standard.body, header, vectors.stripe.secret), catch: WebhookError.of({ _tag: 'Mismatch' }, 'stripe reference') }), true);
+            const accepted = yield* Effect.as(Effect.tryPromise({ try: () => Stripe.webhooks.constructEventAsync(standard.body, header, vectors.stripe.secret), catch: (cause) => new Cause.UnknownError(cause, 'stripe reference') }), true);
             return { accepted, theirs: { [Scheme.stripe.signature]: yield* Effect.promise(() => Stripe.webhooks.generateTestHeaderStringAsync({ payload: standard.body, secret: vectors.stripe.secret, timestamp: DateTime.toEpochSeconds(now) })) } };
         }),
     },

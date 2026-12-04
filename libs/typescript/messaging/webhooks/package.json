@@ -19,6 +19,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./error": "./error.ts",
         "./scheme": "./scheme.ts",
         "./webhook": "./webhook.ts",
         "./tailscale": "./tailscale.ts",
@@ -29,6 +30,7 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./error": "./dist/error.js",
             "./scheme": "./dist/scheme.js",
             "./webhook": "./dist/webhook.js",
             "./tailscale": "./dist/tailscale.js",

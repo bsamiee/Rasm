@@ -2,7 +2,8 @@ import { Array, DateTime, Duration, Effect, Option, type Redacted, type Schedule
 import { Digest } from 'effect/crypto';
 import { type Headers, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { PersistedQueue } from 'effect/persistence';
-import { Scheme, Stamp, WebhookError } from '#/scheme';
+import { WebhookError } from '#/error';
+import { Scheme, Stamp } from '#/scheme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
