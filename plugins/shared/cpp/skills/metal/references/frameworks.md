@@ -1,6 +1,15 @@
 # [FRAMEWORKS]
 
-## [01]-[MPSGRAPH]
+## [01]-[MPS]
+
+`MPSImage` overrides `isEqual:`, so wrappers of one texture compare equal, and keeps `NSObject`'s `hash`, so equal wrappers hash apart:
+- Hash containers keyed by `MPSImage` (`NSSet`, Swift `Set`) keep some wrappers of one texture and drop others
+- `removeObject:` of an array removes every wrapper of that texture
+- Containers tracking wrappers key by identity: `NSPointerFunctionsObjectPointerPersonality`, `removeObjectIdenticalTo:`, Swift `ObjectIdentifier`
+
+`MPSCommandBuffer` methods can commit the command buffer it wraps and continue on another, so `rootCommandBuffer` read after encoding names the one to wait on, and a reference held from before names an earlier one.
+
+## [02]-[MPSGRAPH]
 
 Padding modes refuse by process abort where `MPSGraph` documents no limit:
 
@@ -12,13 +21,9 @@ Padding modes refuse by process abort where `MPSGraph` documents no limit:
 |  [04]   | `Periodic`, `AntiPeriodic`        | None                 |
 
 - Periodic padding takes `concatTensors:dimension:name:` over slices
-- `encodeToCommandBuffer:` can commit the buffer its `MPSCommandBuffer` wraps and continue on another
-- `rootCommandBuffer` read after that call returns its current command buffer, which a reference held from before is not
-- Results and graph hold GPU memory until released, and `MPSCommandBuffer.heapProvider` receives part of a run's allocations
-- `MPSGraphExecutable` compiled with a -1 dimension accepts another size at run time
-- `runWithMTL4CommandQueue:` runs an executable on a Metal 4 queue, and no call encodes a graph into an `MTL4CommandBuffer`
+- `runAsyncWithMTL4CommandQueue:` runs a graph or an executable on a Metal 4 queue, and no method encodes a graph into an `MTL4CommandBuffer`
 
-## [02]-[METALFX]
+## [03]-[METALFX]
 
 Temporal scaler properties start at conventions a renderer rarely has:
 
@@ -27,19 +32,16 @@ Temporal scaler properties start at conventions a renderer rarely has:
 |  [01]   | `motionVectorScaleX`, `motionVectorScaleY` | Negative `inputWidth` and `inputHeight` | 1 for pixel vectors toward an earlier position |
 |  [02]   | `depthReversed`                            | YES                                     | NO where 0 is nearest                          |
 
-- `newTemporalScalerWithDevice:` answers nil, with no error, past `supportedInputContentMaxScaleForDevice:`
-- Output is a private texture with `outputTextureUsage`
-- `requiresSynchronousInitialization` defaults to NO, so early frames run an interim scaler, which a timing excludes
-- Denoised scaler accepts equal input and output size
-- Metal 4 forms come from `newTemporalScalerWithDevice:compiler:`, where `supportsMetal4FX:` answers YES
+- `newTemporalScalerWithDevice:` answers nil with no error past `supportedInputContentMaxScaleForDevice:`
+- Metal 4 scalers come from `newTemporalScalerWithDevice:compiler:` where `supportsMetal4FX:` answers YES, and encode into an `MTL4CommandBuffer`
 
-## [03]-[CORE_IMAGE]
+## [04]-[CORE_IMAGE]
 
-Core Image kernels compile as `[[stitchable]]` functions, linked against Core Image alone:
+Core Image kernels compile as `[[stitchable]]` functions inside `extern "C"` and `namespace coreimage`:
 
 ```bash
-xcrun -sdk macosx metal -std=metal4.1 -framework CoreImage <name>.metal -o <name>.metallib
+xcrun -sdk macosx metal -std=metal4.1 -mmacosx-version-min=27.0 -framework CoreImage <name>.metal -o <name>.metallib
 ```
 
-- Without `-framework CoreImage` a link fails on undefined symbols
+- `-framework CoreImage` links `sampler` members (`sample`, `transform`), and a kernel calling none links without it
 - `-fcikernel` builds a library that `kernelWithFunctionName:fromMetalLibraryData:error:` refuses for a `[[stitchable]]` function

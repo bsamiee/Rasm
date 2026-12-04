@@ -2,10 +2,12 @@
 
 ## [01]-[RESIDENCY]
 
-Metal 4 queues make nothing resident themselves. Work reaching a resource outside a committed `MTLResidencySet` reads a right value, garbage, or 0 with a nil feedback error, and `addAllocation:` takes effect after `commit` alone:
+Metal 4 queues make nothing resident themselves. Work reaching a buffer outside a committed `MTLResidencySet` reads a right value or 0 with a nil feedback error, a texture reached through an argument buffer can fault and restart the GPU, and `addAllocation:` takes effect after `commit` alone:
 
 ```objc
-id<MTLResidencySet> resident(id<MTL4CommandQueue> queue, NSArray<id<MTLAllocation>>* allocations, NSError** error)
+#import <Metal/Metal.h>
+
+inline id<MTLResidencySet> resident(id<MTL4CommandQueue> queue, NSArray<id<MTLAllocation>>* allocations, NSError** error)
 {
     MTLResidencySetDescriptor* const descriptor = [MTLResidencySetDescriptor new];
     descriptor.initialCapacity = allocations.count;
@@ -20,13 +22,14 @@ id<MTLResidencySet> resident(id<MTL4CommandQueue> queue, NSArray<id<MTLAllocatio
 }
 ```
 
-- Sets hold argument buffers, tensors, and heaps beside buffers and textures, and a queue takes 32 sets
-- Command buffers retain no resource, so a host keeps each one until its feedback handler runs
+- Sets hold buffers, textures, heaps, and tensors, and a tensor made from a resident buffer is an allocation of its own
+- Queues take 32 sets, and a set retains its allocations
+- Command buffers retain no resource, so a host keeps each one alive until its feedback handler runs
 - Metal 3 queues take a residency set through `addResidencySet:` in place of `useResource:` and `useHeap:` per encoder
 
 ## [02]-[BARRIERS]
 
-Dispatches of one encoder, encoders of one command buffer, and command buffers of one queue overlap until a barrier orders them. Missing barriers leave from none to nearly all elements stale in one run, so a single passing run proves no barrier, and no layer reports one:
+Dispatches of one encoder, encoders of one command buffer, and command buffers of one queue overlap until a barrier orders them. Missing barriers leave from none to nearly all elements stale in one run, and no layer reports one:
 
 | [INDEX] | [ORDERED_WORK]                          | [BARRIER]                                                          |
 | :-----: | :-------------------------------------- | :----------------------------------------------------------------- |
@@ -36,7 +39,9 @@ Dispatches of one encoder, encoders of one command buffer, and command buffers o
 |  [04]   | Work of another queue                   | `signalEvent:value:`, then `waitForEvent:value:` on its consumer   |
 
 ```objc
-void encode(
+#import <Metal/Metal.h>
+
+inline void encode(
     id<MTL4CommandBuffer> commands,
     id<MTL4ArgumentTable> table,
     id<MTLComputePipelineState> producer,
@@ -58,10 +63,12 @@ void encode(
 
 ## [03]-[SUBMISSION]
 
-`MTL4CommandBuffer` has no status, error, or GPU time. `MTL4CommitOptions` feedback holds `error`, `GPUStartTime`, and `GPUEndTime`:
+`MTL4CommandBuffer` has no status, error, or GPU time. Feedback of `MTL4CommitOptions` holds `error`, `GPUStartTime`, and `GPUEndTime`:
 
 ```objc
-NSError* commit(id<MTL4CommandQueue> queue, id<MTL4CommandBuffer> commands)
+#import <Metal/Metal.h>
+
+inline NSError* commit(id<MTL4CommandQueue> queue, id<MTL4CommandBuffer> commands)
 {
     __block NSError* failure = nil;
     dispatch_semaphore_t const done = dispatch_semaphore_create(0);
@@ -76,7 +83,8 @@ NSError* commit(id<MTL4CommandQueue> queue, id<MTL4CommandBuffer> commands)
 }
 ```
 
-- Command buffers are reused right after `commit`, and an `MTL4CommandAllocator` resets only after work encoded from it completes
-- Argument tables are read at each dispatch or draw, so a table changes between dispatches without a copy
+- `MTL4CommandAllocator` serves one command buffer between `beginCommandBufferWithAllocator:` and `endCommandBuffer`
+- `reset` of an allocator waits for nothing, so a host calls it after feedback of every command buffer encoded from it
+- Argument tables are read at each dispatch, so a table changes between dispatches with no copy
 - Metal 4 encoders have no `setBytes:`, so constants sit in a resident buffer bound through `setAddress:atIndex:`
-- `MTL4ArgumentTableDescriptor.initializeBindings` defaults to NO, so an unset entry is undefined, and YES makes it nil
+- `MTL4ArgumentTableDescriptor.initializeBindings` defaults to NO, which leaves an unset entry uninitialized
