@@ -1,6 +1,6 @@
 import { Array, Context, Effect, Layer, Match, Option, Predicate, Record, Result } from 'effect';
 import { CoreFoundation, type PropertyList, type Value } from '#/core-foundation';
-import { type Call, DarwinFfi } from '#/ffi';
+import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,9 +11,9 @@ type Attributes = { readonly [Key in keyof typeof sdk.strings.SecItem]?: keyof (
 
 class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
     make: Effect.gen(function* () {
-        const [{ native }, cf] = yield* Effect.all([DarwinFfi, CoreFoundation]);
+        const [{ native }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
         const { errSecSuccess, errSecItemNotFound } = sdk.constants;
-        const call = (method: string, syscall: string): Call => ({ module: Keychain.key, method, syscall });
+        const call = (method: string, syscall: string): Parameters<Ffi['Service']['failPosix']>[0] => ({ module: Keychain.key, method, syscall });
         const keys = Record.map(sdk.strings.SecItem, ({ key, values }) => {
             const entries = Object.entries<string>(values);
             return { value: key, encoded: new Map(entries), decoded: new Map(Array.map(entries, ([name, text]) => [text, name] as const)) };
@@ -85,7 +85,7 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
         };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Layer.merge(CoreFoundation.layer, DarwinFfi.layer)));
+    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide([CoreFoundation.layer, Ffi.layer]));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { X509Certificate } from 'node:crypto';
 import { Array, Cause, Context, DateTime, Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record } from 'effect';
-import { type Call, DarwinFfi } from '#/ffi';
+import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,7 +13,7 @@ type Value = PropertyList<URL | X509Certificate>;
 
 class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/core-foundation/CoreFoundation', {
     make: Effect.gen(function* () {
-        const { ffi, lib, native, send } = yield* DarwinFfi;
+        const { ffi, native, symbols, send } = yield* Ffi;
         const { kCFStringEncodingUTF16LE, kCFNumberFloat64Type, kCFNumberSInt64Type, kCFCompareGreaterThan, kCFURLPOSIXPathStyle, kCFPropertyListImmutable, errSecSuccess } = sdk.constants;
         const { errSecItemNotFound, errSecDuplicateItem, errSecAuthFailed, errSecInteractionNotAllowed, errSecMissingEntitlement } = sdk.constants;
         const { errSecCSStaticCodeNotFound, errSecCSNoSuchCode, errSecCSUnsigned, errSecCSSignatureFailed, errSecCSReqFailed } = sdk.constants;
@@ -25,7 +25,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                 InvalidData: [errSecCSUnsigned, errSecCSSignatureFailed, errSecCSReqFailed],
             }).flatMap(([tag, statuses]) => statuses.map((status) => [status, tag] as const)),
         );
-        const epoch = ffi.getFloat64(lib.getSymbol('kCFAbsoluteTimeIntervalSince1970'));
+        const epoch = sdk.constants.kCFAbsoluteTimeIntervalSince1970;
         const zero = yield* Effect.acquireRelease(
             Effect.sync(() => native.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(0n))),
             (number) => Effect.sync(() => native.CFRelease(number)),
@@ -90,7 +90,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
             [native.CFArrayGetTypeID(), (array) => globalThis.Array.from({ length: Number(native.CFArrayGetCount(array)) }, (_, index) => readValue(native.CFArrayGetValueAtIndex(array, index))).filter(Predicate.isNotUndefined)],
             [native.CFDictionaryGetTypeID(), readRecord],
         ]);
-        const readDictionary = <const Name extends string>(ref: bigint, keys: Record.ReadonlyRecord<Name, string>, call: Call) =>
+        const readDictionary = <const Name extends string>(ref: bigint, keys: Record.ReadonlyRecord<Name, string>, call: Parameters<Ffi['Service']['failPosix']>[0]) =>
             Effect.suspend(() => {
                 if (ref === 0n || native.CFGetTypeID(ref) !== native.CFDictionaryGetTypeID()) {
                     return PlatformError.systemError({ _tag: 'InvalidData', ...call, description: 'returned no CFDictionary' });
@@ -107,13 +107,13 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                         const units = Buffer.from(text, 'utf16le');
                         return native.CFStringCreateWithBytes(null, units, units.byteLength, kCFStringEncodingUTF16LE, 0);
                     }),
-                    Match.when(Predicate.isBoolean, (flag) => native.CFRetain(ffi.getUint64(lib.getSymbol(flag ? 'kCFBooleanTrue' : 'kCFBooleanFalse')))),
+                    Match.when(Predicate.isBoolean, (flag) => native.CFRetain(ffi.getUint64(flag ? symbols.kCFBooleanTrue : symbols.kCFBooleanFalse))),
                     Match.when(Predicate.isBigInt, (integer) => {
                         if (BigInt.asIntN(64, integer) === integer) {
                             return native.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(integer));
                         }
                         if (BigInt.asUintN(64, integer) === integer) {
-                            return send['initWithUnsignedLongLong:'](send.alloc(native.objc_getClass('NSNumber')), integer);
+                            return send['initWithUnsignedLongLong:'](send['NSNumber.alloc'](), integer);
                         }
                         throw new Cause.IllegalArgumentError(`${integer} lies outside ${-(2n ** 63n)} to ${2n ** 64n - 1n}, the integers a CFNumber holds`);
                     }),
@@ -122,19 +122,19 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                     Match.when(DateTime.isDateTime, (instant) => native.CFDateCreate(null, DateTime.toEpochMillis(instant) / 1000 - epoch)),
                     Match.when(Array.isArray<PropertyList>, (items) => {
                         const refs = BigUint64Array.from(items, (item) => createValue(item, stack));
-                        return native.CFArrayCreate(null, refs, refs.length, lib.getSymbol('kCFTypeArrayCallBacks'));
+                        return native.CFArrayCreate(null, refs, refs.length, symbols.kCFTypeArrayCallBacks);
                     }),
                     Match.orElse((entries) => {
                         const pairs = Record.toEntries(entries);
                         const keys = BigUint64Array.from(pairs, ([key]) => createValue(key, stack));
                         const values = BigUint64Array.from(pairs, ([, entry]) => createValue(entry, stack));
-                        return native.CFDictionaryCreate(null, keys, values, pairs.length, lib.getSymbol('kCFTypeDictionaryKeyCallBacks'), lib.getSymbol('kCFTypeDictionaryValueCallBacks'));
+                        return native.CFDictionaryCreate(null, keys, values, pairs.length, symbols.kCFTypeDictionaryKeyCallBacks, symbols.kCFTypeDictionaryValueCallBacks);
                     }),
                 ),
                 native.CFRelease,
             );
         const describe = (error: bigint) => readCopied(error, (owned) => readCopied(native.CFErrorCopyDescription(owned), readString));
-        const securityRefused = (call: Call, status: number, error = 0n) =>
+        const securityRefused = (call: Parameters<Ffi['Service']['failPosix']>[0], status: number, error = 0n) =>
             PlatformError.systemError({
                 _tag: tags.get(status) ?? 'Unknown',
                 ...call,
@@ -177,7 +177,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
         return { readValue, readDictionary, createValue, securityRefused, readBundle, decodePropertyList, encodePropertyList, readPreference, writePreference };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(DarwinFfi.layer));
+    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Ffi.layer));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

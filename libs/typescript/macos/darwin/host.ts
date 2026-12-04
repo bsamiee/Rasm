@@ -1,7 +1,7 @@
-import { Context, Duration, Effect, Layer, Match, Option, PlatformError, Record, Schema, Stream } from 'effect';
+import { Context, Duration, Effect, Function, Layer, Match, Option, PlatformError, Record, Schema, Stream } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { CoreFoundation } from '#/core-foundation';
-import { type Call, DarwinFfi, enumerator, mask, scopedStack } from '#/ffi';
+import { Ffi } from '#/ffi';
 import { DarwinNotification } from '#/notify';
 import { sdk } from '#/sdk';
 
@@ -17,30 +17,30 @@ const Advisory = Schema.Record(Schema.String, Schema.Int);
 
 class Host extends Context.Service<Host>()('@rasm/darwin/host', {
     make: Effect.gen(function* () {
-        const [{ lib, native, send, refused }, cf, notification, random] = yield* Effect.all([DarwinFfi, CoreFoundation, DarwinNotification, SecureRandom.SecureRandom]);
+        const [{ native, symbols, send, failPosix }, cf, notification, random] = yield* Effect.all([Ffi, CoreFoundation, DarwinNotification, SecureRandom.SecureRandom]);
         const { DISPATCH_QUEUE_PRIORITY_DEFAULT, kIOPSTimeRemainingUnknown, kIOPSTimeRemainingUnlimited } = sdk.constants;
         const { dispatch_source_memorypressure_flags_t: pressures, OSThermalPressureLevel, IOSystemLoadAdvisoryLevel, IOPSLowBatteryWarningLevel } = sdk.enumerations;
         const { notify, IOPSGetProvidingPowerSourceType, IOPSGetPowerSourceDescription, IOPSCopyExternalPowerAdapterDetails } = sdk.strings;
-        const call = (method: string, syscall: string, pathOrDescriptor?: string): Call => ({ module: Host.key, method, syscall, pathOrDescriptor });
+        const call = (method: string, syscall: string, pathOrDescriptor?: string): Parameters<Ffi['Service']['failPosix']>[0] => ({ module: Host.key, method, syscall, pathOrDescriptor });
         const thermal = notify.kOSThermalNotificationPressureLevelName;
-        const processInfo = send.processInfo(native.objc_getClass('NSProcessInfo'));
+        const processInfo = send['NSProcessInfo.processInfo']();
         yield* Effect.when(PlatformError.systemError({ _tag: 'NotFound', ...call('make', 'objc_getClass', 'NSProcessInfo') }), Effect.succeed(processInfo === 0n));
-        const memory = <A, E>(name: string, decode: (value: number, called: Call) => Effect.Effect<A, E>) => {
+        const memory = <A, E>(name: string, decode: (value: number, called: Parameters<Ffi['Service']['failPosix']>[0]) => Effect.Effect<A, E>) => {
             const called = call('memory', 'sysctlbyname', name);
             return Effect.suspend(() => {
                 const value = new Int32Array(1);
-                return native.sysctlbyname(name, value, BigUint64Array.of(BigInt(value.byteLength)), null, 0n) === 0 ? Effect.succeed(value[0] ?? 0) : refused(called);
+                return native.sysctlbyname(name, value, BigUint64Array.of(BigInt(value.byteLength)), null, 0n) === 0 ? Effect.succeed(value[0] ?? 0) : failPosix(called);
             }).pipe(Effect.flatMap((value) => decode(value, called)));
         };
         const readers = {
             memory: Effect.all({
-                pressure: memory('kern.memorystatus_vm_pressure_level', (level, called) => enumerator(pressures, level, called)),
+                pressure: memory('kern.memorystatus_vm_pressure_level', (level, called) => Ffi.decodeEnum(pressures, level, called)),
                 freePercentage: memory('kern.memorystatus_level', Effect.succeed),
             }),
             thermal: Effect.scoped(
                 notification.register(thermal).pipe(
                     Effect.flatMap(({ state }) => state),
-                    Effect.flatMap((level) => enumerator(OSThermalPressureLevel, Number(level), call('thermal', 'notify_get_state', thermal))),
+                    Effect.flatMap((level) => Ffi.decodeEnum(OSThermalPressureLevel, Number(level), call('thermal', 'notify_get_state', thermal))),
                 ),
             ),
             advisory: Effect.gen(function* () {
@@ -50,7 +50,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                     return yield* PlatformError.systemError({ _tag: 'Unknown', ...call('advisory', 'IOCopySystemLoadAdvisoryDetailed') });
                 }
                 const levels = yield* Schema.decodeUnknownEffect(Advisory)(cf.readValue(stack.adopt(detailed, native.CFRelease)));
-                return yield* Effect.all(Record.map(levels, (level, factor) => enumerator(IOSystemLoadAdvisoryLevel, level, call('advisory', 'IOCopySystemLoadAdvisoryDetailed', factor))));
+                return yield* Effect.all(Record.map(levels, (level, factor) => Ffi.decodeEnum(IOSystemLoadAdvisoryLevel, level, call('advisory', 'IOCopySystemLoadAdvisoryDetailed', factor))));
             }),
             lowPowerMode: Effect.sync(() => send.isLowPowerModeEnabled(processInfo) === 1),
             power: Effect.gen(function* () {
@@ -67,8 +67,8 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                 );
                 const type = yield* Schema.decodeUnknownEffect(Schema.String)(cf.readValue(native.IOPSGetProvidingPowerSourceType(blob)));
                 return {
-                    providing: yield* enumerator(IOPSGetProvidingPowerSourceType, type, call('power', 'IOPSGetProvidingPowerSourceType')),
-                    warning: yield* enumerator(IOPSLowBatteryWarningLevel, native.IOPSGetBatteryWarningLevel(), call('power', 'IOPSGetBatteryWarningLevel')),
+                    providing: yield* Ffi.decodeEnum(IOPSGetProvidingPowerSourceType, type, call('power', 'IOPSGetProvidingPowerSourceType')),
+                    warning: yield* Ffi.decodeEnum(IOPSLowBatteryWarningLevel, native.IOPSGetBatteryWarningLevel(), call('power', 'IOPSGetBatteryWarningLevel')),
                     remaining: Match.value(native.IOPSGetTimeRemainingEstimate()).pipe(
                         Match.when(kIOPSTimeRemainingUnknown, () => Option.none<Duration.Duration>()),
                         Match.when(kIOPSTimeRemainingUnlimited, () => Option.some(Duration.infinity)),
@@ -87,22 +87,25 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
             Effect.gen(function* () {
                 const bridge = `${call('changes', 'notify_post').module}/${yield* random.uuidV7()}`;
                 const posted = yield* notification.notifications([bridge, LOW_POWER_MODE, ...Record.values(notify)]);
-                const owned = yield* scopedStack;
                 const context = native.strdup(bridge);
                 if (context === 0n) {
-                    return yield* refused(call('changes', 'strdup', bridge));
+                    return yield* failPosix(call('changes', 'strdup', bridge));
                 }
-                const source = native.dispatch_source_create(lib.getSymbol('_dispatch_source_type_memorypressure'), 0n, BigInt(mask(pressures, Record.keys(pressures))), native.dispatch_get_global_queue(BigInt(DISPATCH_QUEUE_PRIORITY_DEFAULT), 0n));
+                const { _dispatch_source_type_memorypressure: memoryPressureType } = symbols;
+                const allPressures = BigInt(Record.values(pressures).reduce((bits, flag) => bits + flag, 0));
+                const source = native.dispatch_source_create(memoryPressureType, 0n, allPressures, native.dispatch_get_global_queue(BigInt(DISPATCH_QUEUE_PRIORITY_DEFAULT), 0n));
                 if (source === 0n) {
                     native.free(context);
                     return yield* PlatformError.systemError({ _tag: 'Unknown', ...call('changes', 'dispatch_source_create', bridge) });
                 }
                 native.dispatch_set_context(source, context);
-                native.dispatch_set_finalizer_f(source, lib.getSymbol('free'));
-                native.dispatch_source_set_event_handler_f(source, lib.getSymbol('notify_post'));
+                native.dispatch_set_finalizer_f(source, native.free.pointer);
+                native.dispatch_source_set_event_handler_f(source, native.notify_post.pointer);
                 native.dispatch_activate(source);
-                owned.adopt(source, native.dispatch_release);
-                owned.adopt(source, native.dispatch_source_cancel);
+                yield* Effect.sync(() => {
+                    native.dispatch_source_cancel(source);
+                    native.dispatch_release(source);
+                }).pipe(Function.constant, Effect.addFinalizer);
                 return Stream.concat(
                     Stream.fromEffect(state),
                     Stream.mapEffect(posted, () => state),
@@ -112,7 +115,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
         return { ...readers, state, changes };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Layer.mergeAll(CoreFoundation.layer, DarwinNotification.layer, DarwinFfi.layer)));
+    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide([CoreFoundation.layer, DarwinNotification.layer, Ffi.layer]));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

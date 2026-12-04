@@ -1,18 +1,18 @@
 import { Buffer } from 'node:buffer';
 import { Socket } from 'node:net';
-import { Array, Context, Effect, Layer, PlatformError, Record, Stream } from 'effect';
-import { type Call, DarwinFfi, enumerator, scopedStack } from '#/ffi';
+import { Array, Context, Effect, Function, Layer, PlatformError, Record, Stream } from 'effect';
+import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class DarwinNotification extends Context.Service<DarwinNotification>()('@rasm/darwin/notify/DarwinNotification', {
     make: Effect.gen(function* () {
-        const { native, refused } = yield* DarwinFfi;
+        const { native, failPosix } = yield* Ffi;
         const { NOTIFY_REUSE } = sdk.constants;
         const statuses = sdk.enumerations.notify_status;
-        const call = (method: string, syscall: string, pathOrDescriptor: number | string): Call => ({ module: DarwinNotification.key, method, syscall, pathOrDescriptor });
-        const refusal = (called: Call, status: number) => enumerator(statuses, status, called).pipe(Effect.flatMap((description) => PlatformError.systemError({ _tag: status === statuses.NOTIFY_STATUS_NOT_AUTHORIZED ? 'PermissionDenied' : 'Unknown', ...called, description })));
+        const call = (method: string, syscall: string, pathOrDescriptor: number | string): Parameters<Ffi['Service']['failPosix']>[0] => ({ module: DarwinNotification.key, method, syscall, pathOrDescriptor });
+        const refusal = (called: Parameters<Ffi['Service']['failPosix']>[0], status: number) => Ffi.decodeEnum(statuses, status, called).pipe(Effect.flatMap((description) => PlatformError.systemError({ _tag: status === statuses.NOTIFY_STATUS_NOT_AUTHORIZED ? 'PermissionDenied' : 'Unknown', ...called, description })));
         const answered = <A extends readonly unknown[]>(method: string, name: string, invoke: (...args: A) => number, ...args: A) =>
             Effect.try({ try: () => invoke(...args), catch: (cause): PlatformError.PlatformError => PlatformError.badArgument({ module: DarwinNotification.key, method, cause }) }).pipe(Effect.flatMap((status) => (status === statuses.NOTIFY_STATUS_OK ? Effect.void : refusal(call(method, invoke.name, name), status))));
         const registered = <A extends readonly unknown[]>(method: string, name: string, invoke: (...args: [...A, Int32Array]) => number, ...args: A) =>
@@ -58,26 +58,26 @@ class DarwinNotification extends Context.Service<DarwinNotification>()('@rasm/da
             const descriptor = new Int32Array(1);
             const tokens = yield* Effect.forEach(unique, (name, index) => Effect.scoped(registered('notifications', name, native.notify_register_check, name)).pipe(Effect.andThen(registered('notifications', name, native.notify_register_file_descriptor, name, descriptor, index === 0 ? 0 : NOTIFY_REUSE))));
             const named = Record.fromEntries(Array.zip(unique, tokens));
-            const owned = yield* scopedStack;
             const [held = -1] = descriptor;
             const duplicate = native.dup(held);
-            const socket =
-                duplicate === -1
-                    ? yield* refused(call('notifications', native.dup.name, held))
-                    : owned.adopt(new Socket({ fd: duplicate, readable: true, writable: false }), (open) => {
-                          open.destroy();
-                      });
+            if (duplicate === -1) {
+                return yield* failPosix(call('notifications', native.dup.name, held));
+            }
+            const socket = new Socket({ fd: duplicate, readable: true, writable: false });
+            yield* Effect.sync(() => {
+                socket.destroy();
+            }).pipe(Function.constant, Effect.addFinalizer);
             const read = call('notifications', 'read', duplicate);
             return Stream.fromAsyncIterable<Buffer, PlatformError.PlatformError>(socket, (cause) => PlatformError.systemError({ _tag: 'Unknown', ...read, cause })).pipe(
                 Stream.flattenIterable,
                 Stream.grouped(Int32Array.BYTES_PER_ELEMENT),
-                Stream.mapEffect((bytes) => enumerator(named, Buffer.from(bytes).readInt32BE(), read)),
+                Stream.mapEffect((bytes) => Ffi.decodeEnum(named, Buffer.from(bytes).readInt32BE(), read)),
             );
         });
         return { post, register, notifications };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(DarwinFfi.layer));
+    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Ffi.layer));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

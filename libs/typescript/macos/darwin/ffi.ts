@@ -1,29 +1,32 @@
 import { Buffer } from 'node:buffer';
-import type { FunctionSignature, WrappedFunctionFromSignature } from 'node:ffi';
+import type { DynamicLibrary, FunctionSignature, WrappedFunctionFromSignature } from 'node:ffi';
 import { constants, endianness } from 'node:os';
 import { getSystemErrorMap } from 'node:util';
+import { isDataView } from 'node:util/types';
 import { classifyErrno } from '@rasm/process/errno';
-import { Array, Context, Effect, Layer, Option, PlatformError, Predicate, Record, Result, Struct } from 'effect';
+import { Array, Context, Effect, Layer, Option, PlatformError, Record, Result, Struct } from 'effect';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Call = Omit<Parameters<typeof PlatformError.systemError>[0], '_tag' | 'description' | 'cause'>;
-interface Field {
-    readonly offset: number;
-    readonly type: keyof typeof READERS;
-}
+type Field = { readonly offset: number; readonly type: keyof typeof READERS } | { readonly offset: number; readonly type: 'cstring'; readonly size: number };
 interface Read extends Struct.Lambda {
-    (field: Field): number | bigint;
-    readonly '~lambda.out': ReturnType<(typeof READERS)[Extract<this['~lambda.in'], Field>['type']]>;
+    (field: Field): number | bigint | string;
+    readonly '~lambda.out': Extract<this['~lambda.in'], Field>['type'] extends 'cstring' ? string : ReturnType<(typeof READERS)[Exclude<Extract<this['~lambda.in'], Field>['type'], 'cstring'>]>;
 }
 interface Method {
+    readonly receiver?: string;
     readonly selector: string;
     readonly signature: FunctionSignature;
 }
 interface Send extends Struct.Lambda {
-    (method: Method): (receiver: bigint, ...rest: readonly unknown[]) => unknown;
-    readonly '~lambda.out': WrappedFunctionFromSignature<Extract<this['~lambda.in'], Method>['signature']> extends (receiver: infer Receiver, selector: never, ...rest: infer Rest) => infer Result ? (receiver: Receiver, ...rest: Rest) => Result : never;
+    (method: Method): (...args: readonly unknown[]) => unknown;
+    readonly '~lambda.out': WrappedFunctionFromSignature<Extract<this['~lambda.in'], Method>['signature']> extends (receiver: infer Receiver, selector: never, ...rest: infer Rest) => infer Output
+        ? Extract<this['~lambda.in'], Method> extends { readonly receiver: string }
+            ? (...rest: Rest) => Output
+            : (receiver: Receiver, ...rest: Rest) => Output
+        : never;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -42,81 +45,150 @@ const READERS = {
     f64: (view, offset) => view.getFloat64(offset, LITTLE_ENDIAN),
 } satisfies Record.ReadonlyRecord<string, (view: DataView, offset: number) => number | bigint>;
 const DISJUNCTION = new Intl.ListFormat(undefined, { type: 'disjunction' });
+const ERRNO_NAMES: ReadonlyMap<number, string> = new Map([
+    ...Record.toEntries(constants.errno).map(([name, code]) => [code, name] as const),
+    ...getSystemErrorMap()
+        .entries()
+        .map(([code, [name]]) => [-code, name] as const),
+]);
+const KERN_RETURN_NAMES: ReadonlyMap<number, keyof typeof sdk.enumerations.kern_return_t> = new Map(Record.toEntries(sdk.enumerations.kern_return_t).map(([name, value]) => [value, name] as const));
+const SECURITY_TAGS: ReadonlyMap<number, PlatformError.SystemErrorTag> = new Map([
+    [sdk.constants.errSecItemNotFound, 'NotFound'],
+    [sdk.constants.errSecCSStaticCodeNotFound, 'NotFound'],
+    [sdk.constants.errSecCSNoSuchCode, 'NotFound'],
+    [sdk.constants.errSecDuplicateItem, 'AlreadyExists'],
+    [sdk.constants.errSecAuthFailed, 'PermissionDenied'],
+    [sdk.constants.errSecInteractionNotAllowed, 'PermissionDenied'],
+    [sdk.constants.errSecMissingEntitlement, 'PermissionDenied'],
+    [sdk.constants.errSecCSUnsigned, 'InvalidData'],
+    [sdk.constants.errSecCSSignatureFailed, 'InvalidData'],
+    [sdk.constants.errSecCSReqFailed, 'InvalidData'],
+]);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class DarwinFfi extends Context.Service<DarwinFfi>()('@rasm/darwin/ffi/DarwinFfi', {
+class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     make: Effect.gen(function* () {
-        const ffi = yield* Effect.tryPromise({ try: () => import('node:ffi'), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: DarwinFfi.key, method: 'make', pathOrDescriptor: 'node:ffi', cause }) });
-        const { functions: native, lib } = yield* Effect.acquireDisposable(Effect.try({ try: () => ffi.dlopen(null, sdk.functions), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', module: DarwinFfi.key, method: 'make', syscall: 'dlopen', cause }) }));
-        const messenger = lib.getSymbol('objc_msgSend');
-        const send = Struct.map(
-            sdk.methods,
-            Struct.lambda<Send>(({ selector, signature }) => {
-                const message = lib.toFunction(messenger, signature);
-                const named = native.sel_registerName(selector);
-                return (receiver, ...rest): unknown => message(receiver, named, ...rest);
+        const ffi = yield* Effect.tryPromise({ try: () => import('node:ffi'), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Ffi.key, method: 'make', pathOrDescriptor: 'node:ffi', cause }) });
+        const { functions: native, lib } = yield* Effect.acquireDisposable(Effect.try({ try: () => ffi.dlopen(null, sdk.functions), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', module: Ffi.key, method: 'make', syscall: 'dlopen', cause }) }));
+        const { objc_msgSend: messenger, ...symbols } = yield* Effect.all(
+            Record.map(sdk.symbols, (name) => Effect.try({ try: () => lib.getSymbol(name), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Ffi.key, method: 'make', syscall: 'dlsym', pathOrDescriptor: name, cause }) })),
+        );
+        const classNames = Array.dedupe(Array.filterMap(Record.values(sdk.methods), (method) => ('receiver' in method ? Result.succeed(method.receiver) : Result.failVoid)));
+        const classes = new Map(
+            yield* Effect.forEach(classNames, (name): Effect.Effect<readonly [string, bigint], PlatformError.PlatformError> => {
+                const handle = native.objc_getClass(name);
+                return handle === 0n ? PlatformError.systemError({ _tag: 'NotFound', module: Ffi.key, method: 'make', syscall: 'objc_getClass', pathOrDescriptor: name }) : Effect.succeed([name, handle] as const);
             }),
         );
-        const names = new Map([
-            ...Record.collect(constants.errno, (name, value) => [value, name] as const),
-            ...getSystemErrorMap()
-                .entries()
-                .map(([negative, [name]]) => [-negative, name] as const),
-        ]);
+        const send = yield* Effect.try({
+            try: () => bindMethods(lib, messenger, native.sel_registerName, classes),
+            catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', module: Ffi.key, method: 'make', syscall: 'toFunction', cause }),
+        });
         const location = native.__error();
-        const errno = () => ffi.getInt32(location);
-        const refused = (call: Call, code = errno()) => {
-            const name = names.get(code);
-            return PlatformError.systemError({ _tag: classifyErrno(name), ...call, description: `${ffi.toString(native.strerror(code))} (${name ?? code})` });
+        const readErrno = () => ffi.getInt32(location);
+        const failPosix = (call: Call, code = readErrno()) => {
+            const name = ERRNO_NAMES.get(code);
+            const buffer = Buffer.alloc(256);
+            const end = native.strerror_r(code, buffer, buffer.byteLength) === 0 ? buffer.indexOf(0) : -2;
+            const message = end === -2 ? 'unknown error' : buffer.toString('utf-8', 0, end === -1 ? buffer.byteLength : end);
+            return PlatformError.systemError({ _tag: classifyErrno(name), ...call, description: `${message} (${name ?? code})` });
         };
-        const { kern_return_t: kernReturns } = sdk.enumerations;
-        const machRefused = (call: Call, code: number) => {
-            const name = Option.match(
-                Record.findFirst(kernReturns, (value) => value === code),
-                { onNone: () => code, onSome: ([member]) => member },
-            );
-            return PlatformError.systemError({ _tag: code === kernReturns.KERN_NO_ACCESS || code === kernReturns.KERN_DENIED ? 'PermissionDenied' : 'Unknown', ...call, description: `${ffi.toString(native.mach_error_string(code))} (${name})` });
+        const { KERN_NO_ACCESS, KERN_DENIED } = sdk.enumerations.kern_return_t;
+        const failMach = (call: Call, code: number) =>
+            PlatformError.systemError({
+                _tag: code === KERN_NO_ACCESS || code === KERN_DENIED ? 'PermissionDenied' : 'Unknown',
+                ...call,
+                description: `${ffi.toString(native.mach_error_string(code)) ?? 'unknown Mach error'} (${KERN_RETURN_NAMES.get(code) ?? code})`,
+            });
+        const readCFString = (ref: bigint) => {
+            if (ref === 0n) {
+                return '';
+            }
+            const external = native.CFStringCreateExternalRepresentation(null, ref, sdk.constants.kCFStringEncodingUTF16LE, 0);
+            if (external === 0n) {
+                return '';
+            }
+            using stack = new DisposableStack();
+            const data = stack.adopt(external, native.CFRelease);
+            const length = Number(native.CFDataGetLength(data));
+            return length > 0 ? ffi.toBuffer(native.CFDataGetBytePtr(data), length, false).toString('utf16le') : '';
         };
-        return { ffi, lib, native, send, errno, refused, machRefused };
+        const describeCFError = (error: bigint): Option.Option<string> => {
+            if (error === 0n) {
+                return Option.none();
+            }
+            const description = native.CFErrorCopyDescription(error);
+            if (description === 0n) {
+                return Option.none();
+            }
+            using stack = new DisposableStack();
+            return Option.some(readCFString(stack.adopt(description, native.CFRelease)));
+        };
+        const failSecurity = (call: Call, status: number, error = 0n) => {
+            const description = Option.orElse(describeCFError(error), () => {
+                const message = native.SecCopyErrorMessageString(status, null);
+                if (message === 0n) {
+                    return Option.none();
+                }
+                using stack = new DisposableStack();
+                return Option.some(readCFString(stack.adopt(message, native.CFRelease)));
+            });
+            return PlatformError.systemError({
+                _tag: SECURITY_TAGS.get(status) ?? 'Unknown',
+                ...call,
+                ...(Option.isSome(description) ? { description: description.value } : {}),
+            });
+        };
+        return { ffi, native, symbols, send, readErrno, failPosix, failMach, failSecurity, readCFString, describeCFError };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
+    static readonly decodeStruct =
+        <Fields extends Record.ReadonlyRecord<string, Field>>(fields: Fields) =>
+        (record: Uint8Array | DataView) => {
+            const view = isDataView(record) ? record : new DataView(record.buffer, record.byteOffset, record.byteLength);
+            return Struct.map(
+                fields,
+                Struct.lambda<Read>((field) => {
+                    if (field.type === 'cstring') {
+                        if (field.offset < 0 || field.offset + field.size > view.byteLength) {
+                            throw new RangeError('Offset is outside the bounds of the DataView');
+                        }
+                        const bytes = Buffer.from(view.buffer, view.byteOffset + field.offset, field.size);
+                        const end = bytes.indexOf(0);
+                        return bytes.toString('utf-8', 0, end === -1 ? field.size : end);
+                    }
+                    return READERS[field.type](view, field.offset);
+                }),
+            );
+        };
+    static readonly decodeEnum = <const Name extends string, Value extends number | string>(group: Record.ReadonlyRecord<Name, Value>, value: [NoInfer<Value>] extends [number] ? number : [NoInfer<Value>] extends [string] ? string : never, call: Call): Effect.Effect<Name, PlatformError.PlatformError> =>
+        Option.match(
+            Record.findFirst(group, (member) => Object.is(member, value)),
+            {
+                onNone: () => PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `${value} matches none of ${DISJUNCTION.format(Record.keys(group))}` }),
+                onSome: ([name]) => Effect.succeed(name),
+            },
+        );
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decoder =
-    <Fields extends Record.ReadonlyRecord<string, Field>>(fields: Fields) =>
-    (record: Uint8Array) => {
-        const view = new DataView(record.buffer, record.byteOffset, record.byteLength);
-        return Struct.map(
-            fields,
-            Struct.lambda<Read>(({ offset, type }) => READERS[type](view, offset)),
-        );
-    };
-const enumerator = <const Name extends string, Value extends number | string>(group: Record.ReadonlyRecord<Name, Value>, value: Value, call: Call): Effect.Effect<Name, PlatformError.PlatformError> =>
-    Option.match(
-        Record.findFirst(group, (member) => member === value),
-        {
-            onNone: () => PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `${value} names none of ${DISJUNCTION.format(Record.keys(group))}` }),
-            onSome: ([name]) => Effect.succeed(name),
-        },
+const bindMethods = (lib: DynamicLibrary, messenger: bigint, registerSelector: (name: string) => bigint, classes: ReadonlyMap<string, bigint>) =>
+    Struct.map(
+        sdk.methods,
+        Struct.lambda<Send>((method) => {
+            const message = lib.toFunction(messenger, method.signature);
+            const named = registerSelector(method.selector);
+            if (method.receiver === undefined) {
+                return (receiver: unknown, ...rest: readonly unknown[]): unknown => message(receiver, named, ...rest);
+            }
+            const bound = classes.get(method.receiver);
+            return (...rest: readonly unknown[]): unknown => message(bound, named, ...rest);
+        }),
     );
-const mask = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, members: readonly (Name | number)[]) => Array.reduce(members, 0, (bits, member) => (bits | (Predicate.isNumber(member) ? member : group[member])) >>> 0);
-const flags = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, bits: number | bigint) => {
-    const value = Predicate.isBigInt(bits) ? BigInt.asUintN(64, bits) : BigInt(bits < 0 ? bits >>> 0 : bits);
-    const named = Array.filterMap(Record.toEntries(group), ([name, flag]) => (flag !== 0 && (value & BigInt(flag)) === BigInt(flag) ? Result.succeed(name) : Result.failVoid));
-    const unnamed = Array.unfold(value & ~BigInt(mask(group, named)), (rest) => (rest === 0n ? Option.none() : Option.some([Number(rest & -rest), rest & (rest - 1n)] as const)));
-    return [...named, ...unnamed];
-};
-const text = (record: Uint8Array, { offset, size }: { readonly offset: number; readonly size: number }) => {
-    const characters = Buffer.from(record.buffer, record.byteOffset + offset, size);
-    const end = characters.indexOf(0);
-    return characters.toString('utf-8', 0, end === -1 ? size : end);
-};
-const scopedStack = Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Call, DarwinFfi, decoder, enumerator, flags, mask, scopedStack, text };
+export { Ffi };

@@ -4,7 +4,7 @@ import process from 'node:process';
 import { Array, Cause, ConfigProvider, Context, Duration, Effect, FileSystem, flow, Layer, Match, Option, type PlatformError, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Host } from 'effect/net';
 import { CoreFoundation } from '#/core-foundation';
-import { DarwinFfi } from '#/ffi';
+import { Ffi } from '#/ffi';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ const Agent = Schema.Struct({
 
 class Job extends Context.Service<Job>()('@rasm/darwin/launchd/Job', {
     make: Effect.gen(function* () {
-        const [{ ffi, native, refused }, cf, files] = yield* Effect.all([DarwinFfi, CoreFoundation, FileSystem.FileSystem]);
+        const [{ ffi, native, failPosix }, cf, files] = yield* Effect.all([Ffi, CoreFoundation, FileSystem.FileSystem]);
         const activateSocket = (name: string) =>
             Effect.suspend(() => {
                 const slots = new BigUint64Array(2);
@@ -33,7 +33,7 @@ class Job extends Context.Service<Job>()('@rasm/darwin/launchd/Job', {
                         return Effect.succeedSome(fds === 0n || count === 0n ? [] : Array.fromIterable(new Int32Array(ffi.toArrayBuffer(fds, Number(count) * Int32Array.BYTES_PER_ELEMENT))));
                     }),
                     Match.when(constants.errno.ESRCH, () => Effect.succeedNone),
-                    Match.orElse((code): PlatformError.PlatformError => refused({ module: Job.key, method: 'activateSocket', syscall: 'launch_activate_socket', pathOrDescriptor: name }, code)),
+                    Match.orElse((code): PlatformError.PlatformError => failPosix({ module: Job.key, method: 'activateSocket', syscall: 'launch_activate_socket', pathOrDescriptor: name }, code)),
                 );
             });
         const bundles = Array.unfold(process.execPath, (path) => (path === dirname(path) ? Option.none() : Option.some([dirname(path), dirname(path)] as const)));
@@ -91,7 +91,7 @@ class Job extends Context.Service<Job>()('@rasm/darwin/launchd/Job', {
         return { identifier: info.CFBundleIdentifier, version: info.CFBundleShortVersionString, executable, address, descriptors, exitTimeout, preferences };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Layer.merge(CoreFoundation.layer, DarwinFfi.layer)));
+    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide([CoreFoundation.layer, Ffi.layer]));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

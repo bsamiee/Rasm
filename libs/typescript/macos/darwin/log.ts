@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { SystemLog } from '@rasm/telemetry/system-log';
 import { Array, Effect, Layer, type LogLevel, Option, PlatformError } from 'effect';
-import { DarwinFfi, scopedStack } from '#/ffi';
+import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -20,11 +20,11 @@ const LOG_TYPES = {
 const UnifiedLog = Layer.effect(
     SystemLog,
     Effect.gen(function* () {
-        const { ffi, native } = yield* DarwinFfi;
+        const { ffi, native } = yield* Ffi;
         const { _dyld_image_count, _dyld_get_image_header, _os_log_impl } = native;
         const { segment, section, argument } = sdk.os_log;
         const buffer = Buffer.from(sdk.os_log.buffer);
-        const handles = yield* scopedStack;
+        const handles = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
         const literal = Buffer.from(`${sdk.os_log.format}\0`);
         const length = new BigUint64Array(1);
         const located = Array.findFirst(Array.makeBy(_dyld_image_count(), _dyld_get_image_header), (dso) => {
@@ -53,7 +53,7 @@ const UnifiedLog = Layer.effect(
             }),
         };
     }),
-).pipe(Layer.provide(DarwinFfi.layer));
+).pipe(Layer.provide(Ffi.layer));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

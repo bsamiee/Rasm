@@ -19,6 +19,7 @@
 #include <net/if.h>
 #include <net/if_mib.h>
 #include <notify.h>
+#include <objc/message.h>
 #include <objc/runtime.h>
 #include <os/log.h>
 #include <sys/errno.h>
@@ -32,6 +33,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -51,23 +53,30 @@
 
 template <typename Type>
 consteval auto type_name() -> std::string_view {
-    if constexpr (std::is_void_v<Type>) {
+    using Plain = std::remove_cv_t<Type>;
+    if constexpr (std::is_void_v<Plain>) {
         return "void";
-    } else if constexpr (std::is_pointer_v<Type>) {
+    } else if constexpr (std::is_pointer_v<Plain>) {
         return "pointer";
-    } else if constexpr (std::is_same_v<Type, bool>) {
+    } else if constexpr (std::is_same_v<Plain, bool>) {
         return "bool";
-    } else if constexpr (std::is_enum_v<Type>) {
-        return type_name<std::underlying_type_t<Type>>();
-    } else if constexpr (std::is_integral_v<Type>) {
-        return std::array{std::array{"u8", "u16", "u32", "u64"}, std::array{"i8", "i16", "i32", "i64"}}[std::is_signed_v<Type>][std::countr_zero(sizeof(Type))];
-    } else if constexpr (std::is_same_v<Type, float>) {
+    } else if constexpr (std::is_enum_v<Plain>) {
+        return type_name<std::underlying_type_t<Plain>>();
+    } else if constexpr (std::is_integral_v<Plain> && sizeof(Plain) <= 8) {
+        return std::array{std::array{"u8", "u16", "u32", "u64"}, std::array{"i8", "i16", "i32", "i64"}}[std::is_signed_v<Plain>][std::countr_zero(sizeof(Plain))];
+    } else if constexpr (std::is_same_v<Plain, float>) {
         return "f32";
-    } else if constexpr (std::is_same_v<Type, double>) {
+    } else if constexpr (std::is_same_v<Plain, double>) {
         return "f64";
     } else {
-        static_assert(false, "node:ffi passes no struct, union, block, or long double by value");
+        static_assert(false, "node:ffi passes no struct, union, block, 128-bit integer, or long double by value");
     }
+}
+
+template <typename Field>
+consteval auto cstring_size() -> std::size_t {
+    static_assert(std::is_bounded_array_v<Field> && std::is_same_v<std::remove_cv_t<std::remove_extent_t<Field>>, char>, "CSTRING requires a bounded char array");
+    return sizeof(Field);
 }
 
 auto entry(const std::string_view name, const std::string_view value) -> std::string { return std::format("{:?}: {}", name, value); }
@@ -110,14 +119,17 @@ auto signature(Result (*)(Parameters..., ...)) -> std::string = delete("node:ffi
 #define GROUP(group, ...) entry(#group, object(__VA_ARGS__))
 #define LAYOUT(record, ...) entry(#record, object(entry("size", number(sizeof(record))) __VA_OPT__(, ) __VA_ARGS__))
 #define NUMBER(record, member) entry(#member, object(entry("offset", number(offsetof(record, member))), entry("type", text(type_name<decltype(std::declval<record>().member)>()))))
-#define BYTES(record, member) entry(#member, object(entry("offset", number(offsetof(record, member))), entry("size", number(sizeof(std::declval<record>().member)))))
+#define CSTRING(record, member) \
+    entry(#member, object(entry("offset", number(offsetof(record, member))), entry("size", number(cstring_size<decltype(std::declval<record>().member)>())), entry("type", text("cstring"))))
 #define CONSTANT(symbol) entry(#symbol, number(symbol))
+#define SYMBOL(symbol) (static_cast<void>(&(symbol)), entry(#symbol, text(#symbol)))
 #define TEXT(symbol) entry(#symbol, text(symbol))
 #define KEY(symbol, ...) entry(#symbol, object(entry("key", text(symbol)), GROUP(values, __VA_ARGS__)))
 #define FUNCTION(symbol) entry(#symbol, signature(static_cast<decltype(&symbol)>(nullptr)))
-#define METHOD(selector, type) entry(#selector, object(entry("selector", text(#selector)), entry("signature", signature(static_cast<type>(nullptr)))))
-#define CLASS_METHOD(receiver, selector) METHOD(selector, decltype([receiver selector]) (*)(Class, SEL))
-#define INSTANCE_METHOD(receiver, selector, ...) METHOD(selector, decltype([std::declval<receiver*>() selector __VA_OPT__(std::declval<__VA_ARGS__>())]) (*)(receiver*, SEL __VA_OPT__(, ) __VA_ARGS__))
+#define METHOD(key, selector, type, ...) entry(key, object(__VA_OPT__(__VA_ARGS__, ) entry("selector", text(#selector)), entry("signature", signature(static_cast<type>(nullptr)))))
+#define CLASS_METHOD(receiver, selector) METHOD(#receiver "." #selector, selector, decltype([receiver selector]) (*)(Class, SEL), entry("receiver", text(#receiver)))
+#define INSTANCE_METHOD(receiver, selector, ...) \
+    METHOD(#selector, selector, decltype([std::declval<receiver*>() selector __VA_OPT__(std::declval<__VA_ARGS__>())]) (*)(receiver*, SEL __VA_OPT__(, ) __VA_ARGS__))
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -145,9 +157,9 @@ int main() {
                          NUMBER(ifmibdata, ifmd_data.ifi_ierrors),
                          NUMBER(ifmibdata, ifmd_data.ifi_opackets),
                          NUMBER(ifmibdata, ifmd_data.ifi_oerrors),
-                         NUMBER(ifmibdata, ifmd_data.ifi_iqdrops)),
-                   GROUP(units, GROUP(bytes, NUMBER(ifmibdata, ifmd_data.ifi_ibytes), NUMBER(ifmibdata, ifmd_data.ifi_obytes))),
-                   GROUP(text, BYTES(ifmibdata, ifmd_name))),
+                         NUMBER(ifmibdata, ifmd_data.ifi_iqdrops),
+                         CSTRING(ifmibdata, ifmd_name)),
+                   GROUP(units, GROUP(bytes, NUMBER(ifmibdata, ifmd_data.ifi_ibytes), NUMBER(ifmibdata, ifmd_data.ifi_obytes)))),
             LAYOUT(
                 vm_statistics64,
                 GROUP(
@@ -162,7 +174,6 @@ int main() {
             LAYOUT(proc_fdinfo),
             LAYOUT(kinfo_proc,
                    GROUP(fields,
-                         NUMBER(kinfo_proc, kp_proc.p_pid),
                          NUMBER(kinfo_proc, kp_proc.p_stat),
                          NUMBER(kinfo_proc, kp_proc.p_starttime.tv_sec),
                          NUMBER(kinfo_proc, kp_proc.p_starttime.tv_usec),
@@ -170,9 +181,9 @@ int main() {
                          NUMBER(kinfo_proc, kp_eproc.e_pgid),
                          NUMBER(kinfo_proc, kp_eproc.e_ucred.cr_uid),
                          NUMBER(kinfo_proc, kp_eproc.e_pcred.p_ruid),
-                         NUMBER(kinfo_proc, kp_eproc.e_pcred.p_rgid)),
-                   GROUP(text, BYTES(kinfo_proc, kp_proc.p_comm))),
-            LAYOUT(proc_vnodepathinfo, GROUP(text, BYTES(proc_vnodepathinfo, pvi_cdir.vip_path))),
+                         NUMBER(kinfo_proc, kp_eproc.e_pcred.p_rgid),
+                         CSTRING(kinfo_proc, kp_proc.p_comm))),
+            LAYOUT(proc_vnodepathinfo, GROUP(fields, CSTRING(proc_vnodepathinfo, pvi_cdir.vip_path))),
             LAYOUT(proc_archinfo, GROUP(fields, NUMBER(proc_archinfo, p_cputype), NUMBER(proc_archinfo, p_cpusubtype))),
             LAYOUT(rusage_info_v6,
                    GROUP(fields,
@@ -231,7 +242,6 @@ int main() {
                                NUMBER(rusage_info_v6, ri_logical_writes))))),
         GROUP(constants,
               CONSTANT(CTL_KERN),
-              CONSTANT(KERN_ARGMAX),
               CONSTANT(KERN_PROC),
               CONSTANT(KERN_PROC_PID),
               CONSTANT(KERN_PROCARGS2),
@@ -267,19 +277,29 @@ int main() {
               CONSTANT(errSecCSUnsigned),
               CONSTANT(errSecCSSignatureFailed),
               CONSTANT(errSecCSReqFailed),
-              CONSTANT(kCFStringEncodingUTF8),
               CONSTANT(kCFStringEncodingUTF16LE),
               CONSTANT(kCFCompareGreaterThan),
               CONSTANT(kCFNumberSInt64Type),
               CONSTANT(kCFNumberFloat64Type),
               CONSTANT(kCFURLPOSIXPathStyle),
               CONSTANT(kCFPropertyListImmutable),
+              CONSTANT(kCFAbsoluteTimeIntervalSince1970),
               CONSTANT(kIOPSTimeRemainingUnknown),
               CONSTANT(kIOPSTimeRemainingUnlimited),
               CONSTANT(OS_LOG_TYPE_INFO),
               CONSTANT(OS_LOG_TYPE_DEBUG),
               CONSTANT(OS_LOG_TYPE_ERROR),
               CONSTANT(OS_LOG_TYPE_FAULT)),
+        GROUP(symbols,
+              SYMBOL(objc_msgSend),
+              SYMBOL(kCFBooleanTrue),
+              SYMBOL(kCFBooleanFalse),
+              SYMBOL(kCFTypeArrayCallBacks),
+              SYMBOL(kCFTypeDictionaryKeyCallBacks),
+              SYMBOL(kCFTypeDictionaryValueCallBacks),
+              SYMBOL(_dispatch_source_type_memorypressure),
+              SYMBOL(mach_task_self_),
+              SYMBOL(vm_kernel_page_size)),
         GROUP(enumerations,
               GROUP(p_stat, CONSTANT(SIDL), CONSTANT(SRUN), CONSTANT(SSLEEP), CONSTANT(SSTOP), CONSTANT(SZOMB)),
               GROUP(ri_flags, CONSTANT(RU_PROC_RUNS_RESLIDE)),
@@ -446,6 +466,15 @@ int main() {
                     CONSTANT(kSecCodeSignatureHashSHA384),
                     CONSTANT(kSecCodeSignatureHashSHA512))),
         GROUP(strings,
+              GROUP(CFBundle, TEXT(kCFBundleIdentifierKey)),
+              GROUP(launchd,
+                    TEXT(LAUNCH_JOBKEY_BUNDLEPROGRAM),
+                    TEXT(LAUNCH_JOBKEY_PROGRAM),
+                    TEXT(LAUNCH_JOBKEY_PROGRAMARGUMENTS),
+                    TEXT(LAUNCH_JOBKEY_EXITTIMEOUT),
+                    TEXT(LAUNCH_JOBKEY_SOCKETS),
+                    TEXT(LAUNCH_JOBSOCKETKEY_NODENAME),
+                    TEXT(LAUNCH_JOBSOCKETKEY_SERVICENAME)),
               GROUP(notify,
                     TEXT(kIOPSNotifyLowBattery),
                     TEXT(kIOPSNotifyTimeRemaining),
@@ -757,7 +786,7 @@ int main() {
               FUNCTION(sysctl),
               FUNCTION(sysctlbyname),
               FUNCTION(__error),
-              FUNCTION(strerror),
+              FUNCTION(strerror_r),
               FUNCTION(mach_host_self),
               FUNCTION(mach_port_deallocate),
               FUNCTION(mach_timebase_info),
