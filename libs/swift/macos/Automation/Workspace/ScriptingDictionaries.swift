@@ -15,7 +15,6 @@ private let caching = Logger(label: String(reflecting: ScriptingDictionaries.sel
 private enum DefinitionSource {
     case running(pid_t)
     case sdef(URL)
-    case scriptSuites(Bundle)
     case aete(URL)
 }
 
@@ -57,7 +56,6 @@ extension Installation {
         let statics: [DefinitionSource?] = [
             scriptingDefinitionFile.flatMap { name in bundle?.url(forResource: name, withExtension: URL(filePath: name).pathExtension.isEmpty ? "sdef" : nil) }.map(DefinitionSource.sdef),
             named.flatMap { name in bundle?.url(forResource: name, withExtension: "sdef") }.map(DefinitionSource.sdef),
-            bundle?.url(forResource: nil, withExtension: "scriptSuite").flatMap { _ in bundle }.map(DefinitionSource.scriptSuites),
             named.flatMap { name in bundle?.url(forResource: name, withExtension: "rsrc") }.map(DefinitionSource.aete),
         ]
         let live: [DefinitionSource?] = [running.map(DefinitionSource.running), cache.map(DefinitionSource.sdef), cachedDefinition.map(DefinitionSource.sdef)]
@@ -75,29 +73,25 @@ extension Installation {
                             AppleEventFailure(subject: file.path(percentEncoded: false), reason: .foundation(error as NSError))
                         }.get()
                         return try data.map { data throws(AppleEventFailure) in (try ScriptingDictionary(definition: data), nil) }
-                    case .scriptSuites(let bundle):
-                        return (try ScriptingDictionary(suites: bundle), nil)
                     case .aete(let resource):
                         let data = try await ScriptingDictionary.definition(terminology: resource)
                         return (try ScriptingDictionary(definition: data), nil)
                 }
             }
-            switch (read, source, cache) {
-                case (.success(nil), _, _): continue
-                case (.success(let loaded?), .running, .some(let cache)):
-                    if let raw = loaded.raw {
-                        do {
-                            try FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
-                            try raw.write(to: cache, options: .atomic)
-                        } catch {
-                            caching.error("cache write failed", error: AppleEventFailure(subject: cache.path(percentEncoded: false), reason: .foundation(error as NSError)))
-                        }
+            switch (read, cache) {
+                case (.success(nil), _): continue
+                case (.success(.some((let dictionary, let raw?))), .some(let cache)):
+                    do {
+                        try FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try raw.write(to: cache, options: .atomic)
+                    } catch {
+                        caching.error("cache write failed", error: AppleEventFailure(subject: cache.path(percentEncoded: false), reason: .foundation(error as NSError)))
                     }
-                    return loaded.dictionary
-                case (.success(let loaded?), _, _): return loaded.dictionary
-                case (.failure(let failure), _, _) where failure.reason.is(\.cancelled): throw failure
-                case (.failure(let failure), _, _) where failure.reason == .osa(AppleEventFailure.Status(OSStatus(resNotFound))): continue
-                case (.failure(let failure), _, _): refusal = refusal ?? failure
+                    return dictionary
+                case (.success(.some((let dictionary, _))), _): return dictionary
+                case (.failure(let failure), _) where failure.reason.is(\.cancelled): throw failure
+                case (.failure(let failure), _) where failure.reason == .osa(AppleEventFailure.Status(OSStatus(resNotFound))): continue
+                case (.failure(let failure), _): refusal = refusal ?? failure
             }
         }
         throw refusal ?? AppleEventFailure(subject: url.path(percentEncoded: false), reason: .undeclared)

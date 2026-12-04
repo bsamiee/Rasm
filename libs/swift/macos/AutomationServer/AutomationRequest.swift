@@ -5,6 +5,7 @@ import Automation
 import Diagnostics
 import Encoding
 import Host
+import OrderedCollections
 import Processes
 import RPC
 import System
@@ -66,44 +67,58 @@ private struct Scaled: Encodable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AutomationRequest {
+    private static func captureFrames<Frame: Encodable & Sendable>(
+        _ frames: [Result<Frame, ApplicationFailure>],
+        restored: ApplicationFailure?,
+    ) -> [EncodedResult<Frame>] {
+        (frames + [restored].compactMap { failure in failure.map(Result.failure) }).map(EncodedResult.init)
+    }
+
+    private static func subscriptions(
+        matching: @escaping @Sendable () -> NSPredicate,
+        sessions: SessionRegistry,
+    ) async -> RPCResponse {
+        let claimed: @Sendable (NSRunningApplication) -> Bool = { application in
+            matching().evaluate(bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL)
+        }
+        let listings = await Installation.search(matching(), in: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)).map(Pushed.installations)
+        let followed = sessions.updates(for: claimed)
+        let instances = sessions.states(of: claimed, following: followed).map { states in
+            Pushed.instances(
+                read: EncodedResult(
+                    states.flatMap { states in
+                        Result { () throws(ApplicationFailure) in
+                            var snapshots: [InstanceSnapshot] = []
+                            for (instance, tracked) in states {
+                                do throws(ApplicationFailure) {
+                                    snapshots.append(try InstanceSnapshot(instance, state: tracked.state, language: tracked.language))
+                                } catch  where error.reason == .absent {
+                                    continue
+                                }
+                            }
+                            return snapshots
+                        }
+                    }
+                )
+            )
+        }
+        let changes = sessions.events(from: followed).compactMap { (event: Result<InstanceEvent, ApplicationFailure>) -> Pushed? in
+            switch event.map(\.isPushed) {
+                case .success(false): nil
+                case .success(true), .failure: .changed(read: EncodedResult(event))
+            }
+        }
+        let reads = sessions.observations(from: followed).map(Pushed.observed)
+        let loginSessions = LoginSession.changes(from: sessions).map { session in Pushed.session(read: EncodedResult(session)) }
+        let pressures = SystemPressure.changes().map { pressure in Pushed.pressure(read: EncodedResult(pressure)) }
+        return .stream(merge(merge(listings, instances, changes), merge(reads, loginSessions, pressures)).map(\.self))
+    }
+
     func perform(matching: @escaping @Sendable () -> NSPredicate, dictionaries: ScriptingDictionaries, sessions: SessionRegistry) async throws -> RPCResponse {
         let predicate = matching()
         switch self {
             case .subscribe:
-                let claimed: @Sendable (NSRunningApplication) -> Bool = { application in
-                    matching().evaluate(bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL)
-                }
-                let listings = await Installation.search(predicate, in: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)).map(Pushed.installations)
-                let followed = sessions.updates(for: claimed)
-                let instances = sessions.states(of: claimed, following: followed).map { states in
-                    Pushed.instances(
-                        read: EncodedResult(
-                            states.flatMap { states in
-                                Result { () throws(ApplicationFailure) in
-                                    var snapshots: [InstanceSnapshot] = []
-                                    for (instance, tracked) in states {
-                                        do throws(ApplicationFailure) {
-                                            snapshots.append(try InstanceSnapshot(instance, state: tracked.state, language: tracked.language))
-                                        } catch  where error.reason == .absent {
-                                            continue
-                                        }
-                                    }
-                                    return snapshots
-                                }
-                            }
-                        )
-                    )
-                }
-                let changes = sessions.events(from: followed).compactMap { (event: Result<InstanceEvent, ApplicationFailure>) -> Pushed? in
-                    switch event.map(\.isPushed) {
-                        case .success(false): nil
-                        case .success(true), .failure: .changed(read: EncodedResult(event))
-                    }
-                }
-                let reads = sessions.observations(from: followed).map(Pushed.observed)
-                let loginSessions = LoginSession.changes(from: sessions).map { session in Pushed.session(read: EncodedResult(session)) }
-                let pressures = SystemPressure.changes().map { pressure in Pushed.pressure(read: EncodedResult(pressure)) }
-                return .stream(merge(merge(listings, instances, changes), merge(reads, loginSessions, pressures)).map(\.self))
+                return await Self.subscriptions(matching: matching, sessions: sessions)
             case .installations(let name):
                 let named = NSPredicate(format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@", NSMetadataItemDisplayNameKey, name, NSMetadataItemFSNameKey, name)
                 let found = await Installation.search(NSCompoundPredicate(andPredicateWithSubpredicates: [predicate, named]), in: []).first { _ in true }
@@ -155,20 +170,22 @@ extension AutomationRequest {
             case .execute(let process, let arguments):
                 let result = try await sessions.resolve(process, matching: matching).execute(arguments: arguments, dictionaries: dictionaries)
                 return .value(ExecuteResult(reply: result.reply, written: EncodedResult(result.written), released: result.released))
-            case .capture(let process, let source, let longestSide, .still(let annotations)):
+            case .capture(let process, let source, let longestSide, let mode):
                 let session = try await sessions.resolve(process, matching: matching)
-                try LoginSession.require("capture")
-                return try await .value(session.capture(source, longestSide: longestSide, annotations: annotations).map(EncodedResult.init))
-            case .capture(let process, let source, let longestSide, .recording(let keyFrameLimit, let duration, let movie)):
-                let session = try await sessions.resolve(process, matching: matching)
-                try LoginSession.require("recording")
-                let recorded = await session.record(source, keyFrames: keyFrameLimit, longestSide: longestSide, movie: movie) {
-                    (_: @escaping @Sendable (Int) -> Void) async throws(ApplicationFailure) in
-                    do { try await Task.sleep(for: duration) } catch { throw ApplicationFailure(subject: "recording", reason: .cancelled) }
+                switch mode {
+                    case .still(let annotations):
+                        try LoginSession.require("capture")
+                        let captured = try await session.capture(source, longestSide: longestSide, annotations: annotations)
+                        return .value(Self.captureFrames(captured.frames, restored: captured.restored))
+                    case .recording(let keyFrameLimit, let duration, let movie):
+                        try LoginSession.require("recording")
+                        let recorded = await session.record(source, keyFrames: keyFrameLimit, longestSide: longestSide, movie: movie) {
+                            (_: @escaping @Sendable (Int) -> Void) async throws(ApplicationFailure) in
+                            do { try await Task.sleep(for: duration) } catch { throw ApplicationFailure(subject: "recording", reason: .cancelled) }
+                        }
+                        try recorded.value.get()
+                        return try .value(Self.captureFrames(recorded.frames.get().map(Result.success), restored: recorded.restored))
                 }
-                try recorded.value.get()
-                let unrestored: [Result<KeyFrame, ApplicationFailure>] = [recorded.restored].compactMap { failure in failure.map(Result.failure) }
-                return try .value((recorded.frames.get().map(Result<KeyFrame, ApplicationFailure>.success) + unrestored).map(EncodedResult.init))
             case .scale(let image, let longestSide):
                 let scaled = try image.scale(longestSide: longestSide)
                 return try .value(Scaled(png: scaled.png(), width: scaled.width, height: scaled.height))

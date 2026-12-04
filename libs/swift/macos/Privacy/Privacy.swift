@@ -13,21 +13,21 @@ private let privacySettingsBase = "x-apple.systempreferences:com.apple.settings.
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package enum Permission: String, CaseIterable, Encodable, Sendable {
+package enum Permission: String, CaseIterable, Sendable {
     case accessibility
     case screenCapture
     case postEvent
 
     package static let automationSettingsURI: String = privacySettingsBase + "Privacy_Automation"
 
-    package var settingsURI: String {
+    private var settingsURI: String {
         switch self {
             case .accessibility, .postEvent: privacySettingsBase + "Privacy_Accessibility"
             case .screenCapture: privacySettingsBase + "Privacy_ScreenCapture"
         }
     }
 
-    package func isHeld(asking: Bool) -> Bool {
+    private func isHeld(asking: Bool) -> Bool {
         switch (self, asking) {
             case (.accessibility, _): privacyAccessibilityTrusted(prompt: asking)
             case (.screenCapture, false): CGPreflightScreenCaptureAccess()
@@ -84,11 +84,6 @@ package struct PrivacyFailure: ModuleError, Equatable {
 
     package let subject: String
     package let reason: Reason
-
-    package init(subject: String, reason: Reason) {
-        self.subject = subject
-        self.reason = reason
-    }
 
     package var errorUserInfo: [String: Any] {
         switch reason {

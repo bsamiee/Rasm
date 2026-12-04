@@ -60,25 +60,20 @@ package enum AutomationServer {
         exit(EXIT_SUCCESS)
     }
 
-    private static func serve(serving: Bool, disclaimed: Result<Void, Errno>, quits: AsyncStream<Void>, cachedDefinition: @escaping @Sendable (Installation) -> URL?) async -> Int32 {
-        let identity = ProgramIdentity.current
-        let telemetry = identity.telemetry(scopes: [AutomationRequest.self])
-        let logger = Logger(label: String(reflecting: AutomationRequest.self))
-        var context = InstrumentationContext.topLevel
-        InstrumentationSystem.instrument.extract(ProcessInfo.processInfo.environment, into: &context, using: EnvironmentCarrier())
-        let installation = Result { () throws(ApplicationFailure) in try Installation(at: Bundle.main.bundleURL) }
-        let agents = Result { () throws(LaunchdFailure) in try LaunchAgent.declared(in: Bundle.main.bundleURL) }
+    private static func registrationService(
+        agents: Result<[LaunchAgent], LaunchdFailure>,
+        identity: ProgramIdentity,
+        logger: Logger,
+    ) -> ClosureService {
         let installed: Bool = FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask).map(\.standardizedFileURL).contains(
             Bundle.main.bundleURL.deletingLastPathComponent().standardizedFileURL
         )
-        let registration = ClosureService {
+        return ClosureService {
             guard installed else { return logger.notice("agent registration skipped") }
             do {
                 let declared = try agents.get()
                 let registered: [Result<Void, LaunchdFailure>] = await withTaskGroup(of: Result<Void, LaunchdFailure>.self) { group in
-                    for agent in declared {
-                        group.addTask { await Result { () async throws(LaunchdFailure) in try await agent.register() } }
-                    }
+                    for agent in declared { group.addTask { await Result { () async throws(LaunchdFailure) in try await agent.register(for: identity) } } }
                     var outcomes: [Result<Void, LaunchdFailure>] = []
                     for await outcome in group { outcomes.append(outcome) }
                     return outcomes
@@ -89,10 +84,18 @@ package enum AutomationServer {
                 logger.notice("approval required", error: refused)
             }
         }
-        let requests = ClosureService { @MainActor in
+    }
+
+    private static func requestService(
+        disclaimed: Result<Void, Errno>,
+        identity: ProgramIdentity,
+        logger: Logger,
+        cachedDefinition: @escaping @Sendable (Installation) -> URL?,
+    ) -> ClosureService {
+        ClosureService { @MainActor in
             do {
                 try disclaimed.get()
-                let claim = try installation.get().claim
+                let claim = try Installation(at: Bundle.main.bundleURL).claim
                 do { try Permission.requestMissing(for: identity) } catch { logger.notice("missing permissions", error: error) }
                 do { try PermittedFrontList.recover() } catch { logger.error("front list recovery failed", error: error) }
                 let updater = Updater()
@@ -120,17 +123,30 @@ package enum AutomationServer {
                 logger.info("canceled")
             }
         }
+    }
+
+    private static func serve(serving: Bool, disclaimed: Result<Void, Errno>, quits: AsyncStream<Void>, cachedDefinition: @escaping @Sendable (Installation) -> URL?) async -> Int32 {
+        let identity = ProgramIdentity.current
+        let telemetry = identity.telemetry(scopes: [AutomationRequest.self])
+        let logger = Logger(label: String(reflecting: AutomationRequest.self))
+        var context = InstrumentationContext.topLevel
+        InstrumentationSystem.instrument.extract(ProcessInfo.processInfo.environment, into: &context, using: EnvironmentCarrier())
+        let agents = Result { () throws(LaunchdFailure) in try LaunchAgent.declared(in: Bundle.main.bundleURL) }
+        let primary =
+            serving
+            ? requestService(disclaimed: disclaimed, identity: identity, logger: logger, cachedDefinition: cachedDefinition)
+            : registrationService(agents: agents, identity: identity, logger: logger)
         let quitting = ClosureService { _ = await quits.cancelOnGracefulShutdown().first { _ in true } }
-        let services =
-            [ServiceGroupConfiguration.ServiceConfiguration(service: telemetry)] + (serving ? [.init(service: MetricKitReports(to: logger))] : [])
-            + (serving ? [requests, quitting] : [registration, quitting]).map { service in
+        let services: [ServiceGroupConfiguration.ServiceConfiguration] =
+            [ServiceGroupConfiguration.ServiceConfiguration(service: telemetry)]
+            + (serving ? [.init(service: MetricKitReports(to: logger))] : [])
+            + [primary, quitting].map { service in
                 ServiceGroupConfiguration.ServiceConfiguration(service: service, successTerminationBehavior: .gracefullyShutdownGroup, failureTerminationBehavior: .gracefullyShutdownGroup)
             }
         do {
             var configuration = ServiceGroupConfiguration(services: services, gracefulShutdownSignals: [.sigterm, .sigint], logger: logger)
             configuration.maximumGracefulShutdownDuration = try agents.get().compactMap(\.exitTimeOut).min().map { (bound: Duration) -> Duration in bound / 2 }
-            let group = ServiceGroup(configuration: configuration)
-            try await InstrumentationContext.withValue(context) { try await group.run() }
+            try await InstrumentationContext.withValue(context) { try await ServiceGroup(configuration: configuration).run() }
             return EXIT_SUCCESS
         } catch {
             logger.critical("failed", error: error)

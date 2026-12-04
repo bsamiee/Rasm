@@ -106,7 +106,7 @@ extension ApplicationSession {
         labels: Set<String>,
     ) async throws(ApplicationFailure) -> [CGWindowID: [RecognizedLine]] {
         guard !windows.isEmpty else { return [:] }
-        let captured = try await capture(.windows(numbers: windows))
+        let captured = try await capture(.windows(numbers: windows)).frames
         var shots: [(window: CGWindowID, screenshot: Screenshot)] = []
         for (window, result) in zip(windows, captured) {
             switch result {

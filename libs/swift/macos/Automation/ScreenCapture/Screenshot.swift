@@ -430,7 +430,7 @@ extension ApplicationSession {
         _ source: CaptureSource,
         longestSide: LongestSide? = nil,
         annotations: [Annotation] = [],
-    ) async throws(ApplicationFailure) -> [Result<Screenshot, ApplicationFailure>] {
+    ) async throws(ApplicationFailure) -> (frames: [Result<Screenshot, ApplicationFailure>], restored: ApplicationFailure?) {
         do throws(PrivacyFailure) { try Permission.screenCapture.check() } catch { throw ApplicationFailure(subject: "screenshot", reason: .privacy(error)) }
         async let documents: [CGWindowID: URL] = self.documents()
         let (taken, activation, restored) = try await presenting(source.ref) {
@@ -459,6 +459,6 @@ extension ApplicationSession {
                 )
             }
         }
-        return shots + [restored].compactMap { failure in failure.map(Result.failure) }
+        return (shots, restored)
     }
 }
