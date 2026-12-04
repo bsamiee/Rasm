@@ -1,7 +1,7 @@
 import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import { assert, layer } from '@effect/vitest';
 import { s3Storage } from '@rasm/object-storage/s3';
-import { ObjectStorage, Presignable } from '@rasm/object-storage/storage';
+import { ObjectStorage } from '@rasm/object-storage/storage';
 import { containers } from '@rasm/testing/containers';
 import { ByteSize, ConfigProvider, Effect, Layer, Option, Record, Schema } from 'effect';
 import { FetchHttpClient, Headers, HttpClient, HttpClientRequest } from 'effect/http';
@@ -19,9 +19,9 @@ const failure = /<Code>(?<code>[^<]+)<\/Code>/u;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const body = (size: number) => Uint8Array.from({ length: size }, (_, index) => (index * 31) % 253);
-const sent = Effect.fnUntraced(function* (request: typeof Presignable.Encoded, size: number, bytes?: Uint8Array) {
-    const decoded = yield* Schema.decodeEffect(Presignable)(request);
-    const { url, headers } = yield* ObjectStorage.use(({ sign }) => sign({ size: ByteSize.bytes(size), mime })(decoded));
+const sent = Effect.fnUntraced(function* (request: typeof ObjectStorage.Request.Encoded, size: number, bytes?: Uint8Array) {
+    const decoded = yield* Schema.decodeEffect(ObjectStorage.Request)(request);
+    const { url, headers } = yield* ObjectStorage.use(({ sign }) => sign(decoded, { size: ByteSize.bytes(size), mime }));
     const made = HttpClientRequest.make(request.method)(url, { headers });
     const response = yield* HttpClient.execute(bytes === undefined ? made : HttpClientRequest.bodyUint8Array(made, bytes, Option.getOrUndefined(Headers.get(Headers.fromInput(headers), 'content-type'))));
     const text = yield* response.text;
@@ -83,7 +83,7 @@ layer(served, { excludeTestServices: true })('presigned requests to S3', (it) =>
             const uploadId = yield* Effect.fromNullishOr(uploaded.exec((yield* sent({ method: 'POST', key }, 0)).text)?.groups?.['id']);
             yield* sent({ method: 'PUT', key, uploadId, partNumber: 1 }, 5, body(5));
             const held = yield* sent({ method: 'GET', key, uploadId }, 0);
-            yield* ObjectStorage.remove(key, Option.some(uploadId));
+            yield* ObjectStorage.use((storage) => storage.remove(key, Option.some(uploadId)));
             const gone = yield* sent({ method: 'GET', key, uploadId }, 0);
             assert.deepStrictEqual({ held: Array.from(held.text.matchAll(listed), (match) => match.groups?.['part']), gone: [gone.status, gone.code], stored: yield* stat(key) }, { held: ['1'], gone: [404, Option.some('NoSuchUpload')], stored: Option.none() });
         }),

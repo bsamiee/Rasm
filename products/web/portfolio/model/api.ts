@@ -1,4 +1,4 @@
-import { Presignable, Presigned } from '@rasm/object-storage/storage';
+import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Enrollment } from '@rasm/web-hosting/identity';
 import { Array, Option, Result, Schema, SchemaTransformation } from 'effect';
 import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiMiddleware, HttpApiSchema } from 'effect/http-api';
@@ -60,7 +60,7 @@ const Api = HttpApi.make('portfolio')
                 HttpApiEndpoint.get('recovery', '/assets/recovery', { success: Schema.Array(Recovery) }),
                 HttpApiEndpoint.post('discard', '/assets/:id/discard', { params: { id: AssetId }, error: [HttpApiError.NotFoundNoContent] }),
                 HttpApiEndpoint.post('begin', '/assets', { payload: Asset, success: Upload, error: [HttpApiError.ConflictNoContent] }),
-                HttpApiEndpoint.post('sign', '/assets/signatures', { payload: Presignable, success: Presigned, error: [UploadRefused] }),
+                HttpApiEndpoint.post('sign', '/assets/signatures', { payload: ObjectStorage.Request, success: ObjectStorage.Signed, error: [UploadRefused] }),
                 HttpApiEndpoint.post('complete', '/assets/:id/uploads/:attempt', { params: { id: AssetId, attempt: Schema.String }, error: [UploadRefused, HttpApiError.ConflictNoContent] }),
                 HttpApiEndpoint.delete('delete', '/assets/:id', { params: { id: AssetId }, error: [HttpApiError.ConflictNoContent] }),
             )

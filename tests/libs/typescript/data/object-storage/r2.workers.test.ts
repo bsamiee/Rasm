@@ -1,6 +1,6 @@
 import { assert, layer } from '@effect/vitest';
 import { r2Storage } from '@rasm/object-storage/r2';
-import { ObjectStorage, ObjectStorageError } from '@rasm/object-storage/storage';
+import { ObjectStorage } from '@rasm/object-storage/storage';
 import { env } from 'cloudflare:workers';
 import { Array, ByteSize, ConfigProvider, Effect, Layer, Option, Record } from 'effect';
 import { HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -14,10 +14,10 @@ const content = Uint8Array.from({ length: 61 }, (_, index) => (index * 37) % 251
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const stored = (key: string, bytes: Uint8Array) => Effect.tryPromise({ try: () => env.BUCKET.put(key, bytes, { httpMetadata: { contentType: media.mime } }), catch: ObjectStorageError.of('Unavailable', key) });
+const stored = (key: string, bytes: Uint8Array) => Effect.promise(() => env.BUCKET.put(key, bytes, { httpMetadata: { contentType: media.mime } }));
 const read = Effect.fn('read')(function* (key: string, init: RequestInit = {}) {
-    const response = HttpServerResponse.toWeb(yield* ObjectStorage.serve({ key, mime: media.mime }, media.options).pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request(`https://storage.test/${key}`, init)))));
-    return { status: response.status, headers: response.headers, body: yield* Effect.tryPromise({ try: () => response.bytes(), catch: ObjectStorageError.of('Unavailable', key) }) };
+    const response = HttpServerResponse.toWeb(yield* ObjectStorage.use((storage) => storage.serve({ key, mime: media.mime }, media.options)).pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request(`https://storage.test/${key}`, init)))));
+    return { status: response.status, headers: response.headers, body: yield* Effect.promise(() => response.bytes()) };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -48,11 +48,12 @@ layer(r2Storage({ bucket: env.BUCKET, name: 'objects' }).pipe(Layer.provide(Conf
     it.effect(
         'states the size and type of a stored object and none once it is removed',
         Effect.fnUntraced(function* () {
+            const storage = yield* ObjectStorage;
             const key = 'media/stated';
             yield* stored(key, content.subarray(0, 13));
-            const stat = ObjectStorage.use((storage) => storage.stat(key)).pipe(Effect.map(Option.map(({ size, mime }) => ({ size: ByteSize.toNumberUnsafe(size), mime }))));
+            const stat = storage.stat(key).pipe(Effect.map(Option.map(({ size, mime }) => ({ size: ByteSize.toNumberUnsafe(size), mime }))));
             const before = yield* stat;
-            yield* ObjectStorage.remove(key, Option.none());
+            yield* storage.remove(key, Option.none());
             assert.deepStrictEqual([before, yield* stat], [Option.some({ size: 13, mime: media.mime }), Option.none()]);
         }),
     );

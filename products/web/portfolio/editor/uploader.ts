@@ -1,6 +1,6 @@
 import { MediaError } from '@rasm/media/error';
 import { processUploads, selectUploadState } from '@rasm/media/uploads';
-import { Presignable } from '@rasm/object-storage/storage';
+import { ObjectStorage } from '@rasm/object-storage/storage';
 import AwsS3 from '@uppy/aws-s3';
 import Uppy, { type Body, type Meta, type UppyEventMap, type UppyFile } from '@uppy/core';
 import { Array, ByteSize, Data, Effect, Equivalence, Function, Layer, Match, Optic, Record, Result, Schema, Struct } from 'effect';
@@ -29,7 +29,7 @@ const Destination = Data.taggedEnum<Destination>();
 const nextDestination = Atom.make<Destination>(Destination.Library()).pipe(Atom.keepAlive);
 const signed = Effect.fn('signed')(function* (request: unknown) {
     const client = yield* HttpApiClient.make(Api);
-    return yield* client.assets.sign({ payload: yield* Schema.decodeUnknownEffect(Presignable)(request) });
+    return yield* client.assets.sign({ payload: yield* Schema.decodeUnknownEffect(ObjectStorage.Request)(request) });
 }, Effect.provide(FetchHttpClient.layer));
 const uppy = Atom.make((get) => {
     const uploader: Uppy<UploadMeta, Body> = new Uppy<UploadMeta, Body>({
@@ -73,7 +73,7 @@ const prepare = Effect.fnUntraced(
         yield* Effect.forEach(
             Array.zip(objects, renditions),
             Effect.fnUntraced(function* ([{ key }, rendition]) {
-                const { url, headers } = yield* api.assets.sign({ payload: Presignable.cases.PutObject.make({ key }) });
+                const { url, headers } = yield* api.assets.sign({ payload: ObjectStorage.Request.cases.PutObject.make({ key }) });
                 const body = yield* Effect.tryPromise({ try: () => rendition.bytes(), catch: MediaError.of('Unreadable', `${name} rendition ${rendition.name}`) });
                 yield* Effect.flatMap(http.execute(HttpClientRequest.put(url, { headers }).pipe(HttpClientRequest.bodyUint8Array(body, rendition.type))), HttpClientResponse.filterStatusOk).pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false));
             }),

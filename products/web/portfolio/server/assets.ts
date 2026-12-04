@@ -214,9 +214,9 @@ const read = HttpApiBuilder.handler(
     'assets',
     'read',
     Effect.fn('read')(function* ({ params }) {
-        const { objectKey, mime, name, published } = yield* readAsset(params);
+        const [storage, { objectKey, mime, name, published }] = yield* Effect.all([ObjectStorage, readAsset(params)]);
         yield* published ? Effect.void : Effect.catchTag(OwnerAccount.authorize, 'Forbidden', () => HttpApiError.NotFound.make());
-        return yield* ObjectStorage.use((storage) => storage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: `private, max-age=${Duration.toSeconds(Duration.days(1))}` }) }, { disposition: 'inline', securityHeaders: () => ({ 'X-Content-Type-Options': 'nosniff' }) }));
+        return yield* storage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: `private, max-age=${Duration.toSeconds(Duration.days(1))}` }) }, { disposition: 'inline', securityHeaders: () => ({ 'X-Content-Type-Options': 'nosniff' }) });
     }),
 );
 const assetGroup = HttpApiBuilder.group(Api, 'assets', (handlers) =>
