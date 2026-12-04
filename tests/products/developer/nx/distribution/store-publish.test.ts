@@ -7,7 +7,12 @@ import { describe, expect, vi } from 'vitest';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const extension = { 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n' };
-const clipper = { 'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3", "key": "dGVzdA==" }' };
+const clipper = { 'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }' };
+const item = 'jpignaibiiemhngfjkcpokkamffknabf';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const revision = (state: string, crxVersion: string) => ({ state, distributionChannels: [{ crxVersion }] });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -57,17 +62,21 @@ describe('nx-release-publish to the Blender extensions platform', () => {
 
         await publish({ credential });
 
-        expect(log).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^Skipped \\S+marker_tools-1\\.2\\.3\\.zip for https://extensions\\.blender\\.org: ${credential} is not set$`, 'u')));
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^skipped \\S+marker_tools-1\\.2\\.3\\.zip for https://extensions\\.blender\\.org: ${credential} not set$`, 'u')));
         expect(store.asked()).toStrictEqual([]);
     });
 
-    it('previews each package and calls no store under a dry run, tagged or not', async ({ published, store, log }) => {
+    it.for([
+        { listed: '1.2.2', printed: /^would publish \S+marker_tools-1\.2\.3\.zip to https:\/\/extensions\.blender\.org: lists 1\.2\.2$/u },
+        { listed: '1.2.3', printed: /^skipped \S+marker_tools-1\.2\.3\.zip for https:\/\/extensions\.blender\.org: lists 1\.2\.3$/u },
+    ])('prints what the store lists and uploads nothing under a dry run, tagged or not, here $listed', async ({ listed, printed }, { published, store, log }) => {
         const publish = await published(extension, ['tools', 'marker_tools-1.2.3.zip', 'blender_manifest.toml'], []);
+        store.answer('GET https://extensions.blender.org/api/v1/extensions/', Response.json({ data: [{ id: 'marker_tools', version: listed }] }));
 
         await publish({ dryRun: true });
 
-        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^Would publish \S+marker_tools-1\.2\.3\.zip to https:\/\/extensions\.blender\.org/u));
-        expect(store.asked()).toStrictEqual([]);
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(printed));
+        expect(store.asked()).toStrictEqual(['GET https://extensions.blender.org/api/v1/extensions/']);
     });
 
     it.for([
@@ -89,7 +98,7 @@ describe('nx-release-publish to the Blender extensions platform', () => {
 
         await expect(publish()).resolves.toStrictEqual({ success: true });
 
-        expect(log).toHaveBeenCalledWith(expect.stringMatching(/holds no extension marker_tools: its first version uploads by hand at https:\/\/extensions\.blender\.org\/submit\//u));
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(/holds no extension marker_tools, its first version uploads by hand at https:\/\/extensions\.blender\.org\/submit\//u));
     });
 
     it('refuses where the build it depends on wrote no archive, naming the task', async ({ workspace, published }) => {
@@ -109,50 +118,53 @@ describe('nx-release-publish to the Blender extensions platform', () => {
 });
 
 describe('nx-release-publish to the Chrome Web Store', () => {
-    const [item, media] = ['v2', 'upload/v2'].map((path) => `https://chromewebstore.googleapis.com/${path}/publishers/publisher-7/items/jpignaibiiemhngfjkcpokkamffknabf`);
-    const [status, upload, submit] = [`GET ${item}:fetchStatus`, `POST ${media}:upload`, `POST ${item}:publish`].map((said) => `${said} Bearer access-9`);
+    const [root, media] = ['v2', 'upload/v2'].map((path) => `https://chromewebstore.googleapis.com/${path}/publishers/publisher-7/items/${item}`);
+    const [status, upload, submit] = [`GET ${root}:fetchStatus`, `POST ${media}:upload`, `POST ${root}:publish`].map((said) => `${said} Bearer access-9`);
+    const archive = ['clipper', 'Clipper.zip', 'manifest.json'] as const;
 
-    it('names the first upload by hand and calls no store where the manifest states no key', async ({ published, store, log }) => {
-        const publish = await published({ 'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }' }, ['clipper', 'Clipper.zip', 'manifest.json'], ['clipper@1.2.3']);
+    it('names the first upload by hand and calls no store where no item ID is set', async ({ published, store, log }) => {
+        const publish = await published(clipper, archive, ['clipper@1.2.3']);
 
         await publish();
 
-        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^Skipped \S+Clipper\.zip for https:\/\/chrome\.google\.com\/webstore\/devconsole: .*first version uploads by hand.* key/u));
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped \S+Clipper\.zip for https:\/\/chrome\.google\.com\/webstore\/devconsole: option item not set, .*first version uploaded by hand$/u));
         expect(store.asked()).toStrictEqual([]);
     });
 
     it.for([
-        { channel: 'publishedItemRevisionStatus', asked: [status] },
-        { channel: 'submittedItemRevisionStatus', asked: [status] },
-        { channel: 'none', asked: [status, upload, submit] },
-    ])('uploads then submits for review under the access token alone where no store channel holds the version, here $channel', async ({ channel, asked }, { published, store }) => {
-        const publish = await published(clipper, ['clipper', 'Clipper.zip', 'manifest.json'], ['clipper@1.2.3']);
-        store.answer(`GET ${item}:fetchStatus`, Response.json({ itemId: 'jpignaibiiemhngfjkcpokkamffknabf', publishedItemRevisionStatus: { distributionChannels: [{ crxVersion: '1.2.2' }] }, [channel]: { distributionChannels: [{ crxVersion: '1.2.3' }] } }));
-        store.answer(`POST ${media}:upload`, Response.json({ itemId: 'jpignaibiiemhngfjkcpokkamffknabf', crxVersion: '1.2.3', uploadState: 'SUCCEEDED' }));
-        store.answer(`POST ${item}:publish`, Response.json({ itemId: 'jpignaibiiemhngfjkcpokkamffknabf', state: 'PENDING_REVIEW' }));
+        { held: { publishedItemRevisionStatus: revision('PUBLISHED', '1.2.3') }, asked: [status] },
+        { held: { publishedItemRevisionStatus: revision('PUBLISHED', '1.2.2'), submittedItemRevisionStatus: revision('PENDING_REVIEW', '1.2.3') }, asked: [status] },
+        { held: { publishedItemRevisionStatus: revision('PUBLISHED', '1.2.2') }, asked: [status, upload, submit] },
+        { held: { submittedItemRevisionStatus: revision('REJECTED', '1.2.3') }, asked: [status, upload, submit] },
+        { held: {}, asked: [status, upload, submit] },
+    ])('uploads then submits for review under the access token alone unless a live revision holds the version, here $held', async ({ held, asked }, { published, store }) => {
+        const publish = await published(clipper, archive, ['clipper@1.2.3']);
+        store.answer(`GET ${root}:fetchStatus`, Response.json({ itemId: item, ...held }));
+        store.answer(`POST ${media}:upload`, Response.json({ itemId: item, crxVersion: '1.2.3', uploadState: 'SUCCEEDED' }));
+        store.answer(`POST ${root}:publish`, Response.json({ itemId: item, state: 'PENDING_REVIEW' }));
 
-        await publish();
+        await publish({ item });
 
         expect(store.asked()).toStrictEqual(asked);
     });
 
     it('polls the item status while the upload is in progress, then submits it for review', async ({ published, store }) => {
-        const publish = await published(clipper, ['clipper', 'Clipper.zip', 'manifest.json'], ['clipper@1.2.3']);
-        store.answer(`GET ${item}:fetchStatus`, Response.json({ itemId: 'jpignaibiiemhngfjkcpokkamffknabf', lastAsyncUploadState: 'SUCCEEDED' }));
-        store.answer(`POST ${media}:upload`, Response.json({ itemId: 'jpignaibiiemhngfjkcpokkamffknabf', uploadState: 'IN_PROGRESS' }));
-        store.answer(`POST ${item}:publish`, Response.json({ itemId: 'jpignaibiiemhngfjkcpokkamffknabf', state: 'PENDING_REVIEW' }));
+        const publish = await published(clipper, archive, ['clipper@1.2.3']);
+        store.answer(`GET ${root}:fetchStatus`, Response.json({ itemId: item, lastAsyncUploadState: 'SUCCEEDED' }));
+        store.answer(`POST ${media}:upload`, Response.json({ itemId: item, uploadState: 'IN_PROGRESS' }));
+        store.answer(`POST ${root}:publish`, Response.json({ itemId: item, state: 'PENDING_REVIEW' }));
 
-        await publish();
+        await publish({ item });
 
         expect(store.asked()).toStrictEqual([status, upload, status, submit]);
     });
 
     it('fails naming the upload state where the store refuses the zip, submitting nothing', async ({ published, store }) => {
-        const publish = await published(clipper, ['clipper', 'Clipper.zip', 'manifest.json'], ['clipper@1.2.3']);
-        store.answer(`GET ${item}:fetchStatus`, Response.json({ itemId: 'jpignaibiiemhngfjkcpokkamffknabf' }));
-        store.answer(`POST ${media}:upload`, Response.json({ itemId: 'jpignaibiiemhngfjkcpokkamffknabf', crxVersion: '1.2.3', uploadState: 'FAILED' }));
+        const publish = await published(clipper, archive, ['clipper@1.2.3']);
+        store.answer(`GET ${root}:fetchStatus`, Response.json({ itemId: item }));
+        store.answer(`POST ${media}:upload`, Response.json({ itemId: item, crxVersion: '1.2.3', uploadState: 'FAILED' }));
 
-        await expect(publish()).rejects.toThrow(/uploads to https:\/\/chrome\.google\.com\/webstore\/devconsole in state FAILED/u);
+        await expect(publish({ item })).rejects.toThrow(/uploads to https:\/\/chrome\.google\.com\/webstore\/devconsole in state FAILED/u);
         expect(store.asked()).not.toContain(submit);
     });
 });

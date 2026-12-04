@@ -1,5 +1,5 @@
 import { executor } from '@rasm/nx/runtime';
-import { Config, Console, Effect, Option, Schema } from 'effect';
+import { Cause, Config, Console, Effect, Option, Schema } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import { find } from '#/host-packages';
 
@@ -7,24 +7,28 @@ import { find } from '#/host-packages';
 
 const execute = executor(
     Schema.Struct({
-        dryRun: Schema.Boolean.annotate({ description: 'Prints what the run publishes and publishes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey),
-        credential: Schema.String.annotate({ description: "Environment variable holding the store's credential, where it is unset or empty the run publishes nothing, names the variable, and succeeds" }),
+        dryRun: Schema.Boolean.annotate({ description: "Previews a project without a tag too and prints each store's state, default from NX_DRY_RUN" }).pipe(Schema.optionalKey),
+        credential: Schema.String.annotate({ description: "Environment variable holding the store's credential, unset or empty skipping the publish" }),
+        item: Schema.optionalKey(Schema.String).annotate({ description: 'Chrome Web Store item ID, CHROME_WEB_STORE_PUBLISHER naming its publisher' }),
     }).annotate({
         hidden: true,
-        description:
-            "Publishes each host package the target's dependency targets wrote to its host's store through the store's own upload, where the credential variable is set, the store lacks that version, and the checked-out commit holds the project's tag nx release made from release.releaseTag.pattern, and names the missing variable, tag, or the first upload a store takes by hand alone, where it is not; runs through nx release publish, a dry run previewing every project",
+        description: "Publishes packed host packages to their host's store, and skips a package the store holds and a project without a credential or a tag of it at HEAD",
     }),
-    function* ({ credential, dryRun, __unparsed__: words }, context) {
+    function* ({ credential, dryRun, ...options }, context) {
         const [, token, archives] = yield* Effect.all([context.tag, Config.option(Config.String(credential)), find(context, ({ host, packed }) => (packed ? host.publish : undefined))]);
         yield* Effect.forEach(
             archives,
-            Effect.fnUntraced(function* ([found, { store, command, open }]) {
-                const skipped = Option.match(token, {
-                    onNone: () => Effect.succeedSome(`${credential} is not set`),
-                    onSome: (key) => Effect.flatMap(open(found, store, key, words), ({ exists, push }) => (exists ? Effect.succeedSome('the store holds that version') : push)),
-                });
-                yield* Console.log(dryRun ? `Would publish ${found.at} to ${store} through ${command}` : Option.match(yield* skipped, { onNone: () => `Published ${found.at} to ${store} with ${command}`, onSome: (reason) => `Skipped ${found.at} for ${store}: ${reason}` }));
-            }, Effect.provide(FetchHttpClient.layer)),
+            Effect.fnUntraced(
+                function* ([found, { store, open }]) {
+                    const { state, push } = yield* Option.match(token, { onNone: () => Effect.succeed({ state: `${credential} not set`, push: undefined }), onSome: (key) => open(found, store, key, options) });
+                    if (push === undefined) {
+                        return yield* Console.log(`skipped ${found.at} for ${store}: ${state}`);
+                    }
+                    return yield* dryRun ? Console.log(`would publish ${found.at} to ${store}: ${state}`) : Effect.flatMap(push, (answer) => Console.log(`${found.at} to ${store}: ${answer.trim()}`));
+                },
+                Effect.catchReason('HttpClientError', 'StatusCodeError', ({ response }, error) => Effect.flatMap(response.text, (answer) => new Cause.UnknownError(error, answer))),
+                Effect.provide(FetchHttpClient.layer),
+            ),
             { discard: true },
         );
     },

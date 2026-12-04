@@ -1,4 +1,3 @@
-import { hash } from 'node:crypto';
 import { constants, openAsBlob } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { basename, dirname, extname, join, posix } from 'node:path';
@@ -11,9 +10,9 @@ import { install } from '@rasm/nx/install';
 import { type executor, spawn } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
-import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Order, pipe, Record, Result, Schedule, Schema, type Scope, SemVer, Stream, Struct } from 'effect';
+import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Order, pipe, Predicate, Record, Result, Schedule, Schema, type Scope, SemVer, Stream, Struct } from 'effect';
 import { Toml, Yaml, Zip } from 'effect/encoding';
-import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
+import { HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { parseDocument, Scalar } from 'yaml';
@@ -25,7 +24,6 @@ interface Manifest {
     readonly version?: string;
     readonly platforms?: readonly string[];
     readonly foreign?: boolean;
-    readonly key?: Uint8Array;
     readonly folders?: readonly string[];
     readonly references?: typeof References.Type;
     readonly packages?: (typeof Plugin.Type)['nx']['packages'];
@@ -63,7 +61,12 @@ interface Host {
     readonly publish?: Operation & {
         readonly store: string;
         readonly credential: string;
-        readonly open: (found: Package, store: string, token: string, words: readonly string[]) => Effect.Effect<{ readonly exists: boolean; readonly push: Effect.Effect<Option.Option<string>, Error, NodeServices | HttpClient.HttpClient> }, Error, HttpClient.HttpClient>;
+        readonly open: (
+            found: Package,
+            store: string,
+            token: string,
+            options: { readonly item?: string; readonly __unparsed__: readonly string[] },
+        ) => Effect.Effect<{ readonly state: string; readonly push?: Effect.Effect<string, Error | HttpClientError.HttpClientError, NodeServices | HttpClient.HttpClient> }, Error | HttpClientError.HttpClientError, HttpClient.HttpClient>;
     };
 }
 
@@ -83,12 +86,15 @@ const Extensions = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema
 const Yak = Schema.Struct({ name: Schema.String, version: Schema.String, authors: Schema.Array(Schema.String), description: Schema.String });
 const Distributions = Schema.Struct({ distributions: Schema.Array(Schema.Struct({ filename: Schema.String })) });
 const Stub = Schema.fromJsonString(Schema.Struct({ main_library: Schema.Struct({ install_names: Schema.Array(Schema.Struct({ name: Schema.String })) }) }));
-const Chrome = Schema.fromJsonString(Schema.Struct({ manifest_version: Schema.Literal(3), version: Schema.String, key: Schema.optionalKey(Schema.Uint8ArrayFromBase64) }));
+const Chrome = Schema.fromJsonString(Schema.Struct({ manifest_version: Schema.Literal(3), version: Schema.String }));
 const Answer = Schema.fromJsonString(Schema.Struct({ extensions: Schema.Struct({ id: Schema.String, path: Schema.String }).pipe(Schema.Array, Schema.optionalKey), extensionPages: Schema.Struct({ id: Schema.Int, url: Schema.String }).pipe(Schema.Array, Schema.optionalKey) }));
 const Claude = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }));
-const Revision = Schema.Struct({ distributionChannels: Schema.Array(Schema.Struct({ crxVersion: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
-const Status = Schema.Struct({ publishedItemRevisionStatus: Revision, submittedItemRevisionStatus: Revision, lastAsyncUploadState: Schema.optionalKey(Schema.String) });
+const Revision = Schema.Struct({ state: Schema.String, distributionChannels: Schema.Array(Schema.Struct({ crxVersion: Schema.String })) }).pipe(Schema.optionalKey);
+const Ended = Schema.Literals(['REJECTED', 'CANCELLED']);
+const Flag = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
+const Status = Schema.Struct({ publishedItemRevisionStatus: Revision, submittedItemRevisionStatus: Revision, takenDown: Flag, warned: Flag, lastAsyncUploadState: Schema.optionalKey(Schema.String) });
 const Upload = Schema.Struct({ uploadState: Schema.optionalKey(Schema.String) });
+const Submitted = Schema.Struct({ state: Schema.String, warningInfo: Schema.Struct({ warnings: Schema.Array(Schema.Struct({ description: Schema.String })) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({ warnings: [] }))) });
 const References = Schema.Array(Schema.Struct({ name: Schema.String, enabled: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) }).pipe(Schema.encodeKeys({ name: 'Name', enabled: 'Enabled' }))).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 const Project = Schema.fromJsonString(Schema.Struct({ Plugins: References, AdditionalPluginDirectories: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 const Plugin = Schema.fromJsonString(
@@ -193,19 +199,21 @@ const HOSTS: readonly Host[] = [
                 HttpClient.get(`${store}/api/v1/extensions/`).pipe(
                     Effect.flatMap(HttpClientResponse.filterStatusOk),
                     Effect.flatMap(HttpClientResponse.schemaBodyJson(Extensions)),
-                    Effect.map(({ data }) => ({
-                        exists: data.some((extension) => extension.id === name && extension.version === version && Array.difference(platforms, extension.platforms ?? []).length === 0),
-                        push: Effect.promise(() => openAsBlob(at)).pipe(
+                    Effect.map(({ data }) => {
+                        const listed = data.filter(({ id }) => id === name);
+                        const state = `lists ${listed.map((extension) => [extension.version, ...(extension.platforms ?? [])].join(' ')).join(', ') || 'no version'}`;
+                        const push = Effect.promise(() => openAsBlob(at)).pipe(
                             Effect.map((archive) => HttpClientRequest.bodyFormDataRecord(HttpClientRequest.post(`${store}/api/v1/extensions/${name}/versions/upload/`), { version_file: new File([archive], basename(at)) })),
                             Effect.flatMap((request) => HttpClient.execute(HttpClientRequest.bearerToken(request, token))),
                             Effect.flatMap(
                                 HttpClientResponse.matchStatus({
-                                    404: () => Effect.succeedSome(`${store} holds no extension ${name}: its first version uploads by hand at ${store}/submit/, and each later version publishes here`),
-                                    orElse: (response) => Effect.as(HttpClientResponse.filterStatusOk(response), Option.none()),
+                                    404: () => Effect.succeed(`holds no extension ${name}, its first version uploads by hand at ${store}/submit/`),
+                                    orElse: (response) => Effect.flatMap(HttpClientResponse.filterStatusOk(response), Struct.get('text')),
                                 }),
                             ),
-                        ),
-                    })),
+                        );
+                        return { state, ...(!listed.some((extension) => extension.version === version && Array.difference(platforms, extension.platforms ?? []).length === 0) && { push }) };
+                    }),
                 ),
         },
     },
@@ -256,12 +264,12 @@ const HOSTS: readonly Host[] = [
             store: 'https://yak.rhino3d.com',
             command: 'yak push',
             credential: 'YAK_TOKEN',
-            open: ({ at, name, version }, store, token, words) =>
+            open: ({ at, name, version }, store, token, { __unparsed__: words }) =>
                 HttpClient.get(`${store}/versions/${name}/${version}`).pipe(
                     Effect.flatMap(HttpClientResponse.matchStatus({ 404: () => Effect.succeed<typeof Distributions.Type>({ distributions: [] }), orElse: (response) => Effect.flatMap(HttpClientResponse.filterStatusOk(response), HttpClientResponse.schemaBodyJson(Distributions)) })),
                     Effect.map(({ distributions }) => ({
-                        exists: distributions.some(({ filename }) => filename.toLowerCase() === basename(at).toLowerCase()),
-                        push: Effect.as(spawn(['yak', 'push', at, '--source', store, ...words], { env: { YAK_TOKEN: token } }), Option.none()),
+                        state: `holds ${distributions.map(Struct.get('filename')).join(', ') || 'no file'} of ${version}`,
+                        ...(!distributions.some(({ filename }) => filename.toLowerCase() === basename(at).toLowerCase()) && { push: spawn(['yak', 'push', at, '--source', store, ...words], { env: { YAK_TOKEN: token } }) }),
                     })),
                 ),
         },
@@ -295,7 +303,7 @@ const HOSTS: readonly Host[] = [
         manifest: 'manifest.json',
         technology: 'chrome',
         archive: '.zip',
-        read: (text, file) => Effect.succeed(Option.map(Schema.decodeOption(Chrome)(text), ({ version, key }) => ({ name: basename(dirname(file), extname(dirname(file))), version, ...(key !== undefined && { key }) }))),
+        read: (text, file) => Effect.succeed(Option.map(Schema.decodeOption(Chrome)(text), ({ version }) => ({ name: basename(dirname(file), extname(dirname(file))), version }))),
         write: setVersion,
         build: { executor: 'package', command: 'a zip of the extension folder' },
         pack: zip,
@@ -320,35 +328,32 @@ const HOSTS: readonly Host[] = [
             store: 'https://chrome.google.com/webstore/devconsole',
             command: 'the Chrome Web Store API upload, then publish',
             credential: 'CHROME_WEB_STORE_TOKEN',
-            open: Effect.fnUntraced(function* ({ at, key, name, version }, store, token) {
-                if (key === undefined) {
-                    return { exists: false, push: Effect.succeedSome(`${name} states no key in its manifest.json: its first version uploads by hand at ${store}, then the public key the dashboard shows goes in as key, and each later version publishes here`) };
+            open: Effect.fnUntraced(function* ({ at, version }, store, token, { item }) {
+                if (item === undefined) {
+                    return { state: 'option item not set, the dashboard gives an item ID to the first version uploaded by hand' };
                 }
-                const [origin, variable] = ['https://chromewebstore.googleapis.com', 'CHROME_WEB_STORE_PUBLISHER'];
-                const [publisher, client] = yield* Effect.all([Effect.mapError(Config.NonEmptyString(variable), (cause) => new Cause.UnknownError(cause, `${variable} names no Chrome Web Store publisher`)), HttpClient.HttpClient]);
+                const [publisher, client] = yield* Effect.all([Config.NonEmptyString('CHROME_WEB_STORE_PUBLISHER'), HttpClient.HttpClient]);
                 const api = HttpClient.filterStatusOk(HttpClient.mapRequest(client, HttpClientRequest.bearerToken(token)));
-                const id = hash('sha256', key, 'hex')
-                    .slice(0, 32)
-                    .replaceAll(/./gu, (digit) => (Number.parseInt(digit, 16) + 10).toString(36));
-                const item = `publishers/${publisher}/items/${id}`;
-                const status = Effect.flatMap(api.get(`${origin}/v2/${item}:fetchStatus`), HttpClientResponse.schemaBodyJson(Status));
-                const { publishedItemRevisionStatus, submittedItemRevisionStatus } = yield* status;
+                const [origin, path] = ['https://chromewebstore.googleapis.com', `publishers/${publisher}/items/${item}`];
+                const status = Effect.flatMap(api.get(`${origin}/v2/${path}:fetchStatus`), HttpClientResponse.schemaBodyJson(Status));
+                const { publishedItemRevisionStatus, submittedItemRevisionStatus, takenDown, warned } = yield* status;
+                const revisions = [publishedItemRevisionStatus, submittedItemRevisionStatus].filter(Predicate.isNotUndefined);
+                const held = revisions.filter(({ state }) => !Schema.is(Ended)(state)).flatMap(Struct.get('distributionChannels'));
                 const processed = Effect.repeat(status, { schedule: Schedule.spaced('2 seconds'), until: ({ lastAsyncUploadState }) => lastAsyncUploadState !== 'IN_PROGRESS' });
-                return {
-                    exists: [publishedItemRevisionStatus, submittedItemRevisionStatus].flatMap(Struct.get('distributionChannels')).some(({ crxVersion }) => crxVersion === version),
-                    push: HttpClientRequest.bodyFile(HttpClientRequest.post(`${origin}/upload/v2/${item}:upload`), at, { contentType: 'application/zip' }).pipe(
-                        Effect.flatMap((request) => api.execute(request)),
-                        Effect.flatMap(HttpClientResponse.schemaBodyJson(Upload)),
-                        Effect.flatMap(({ uploadState }) => (uploadState === 'IN_PROGRESS' ? Effect.map(processed, Struct.get('lastAsyncUploadState')) : Effect.succeed(uploadState))),
-                        Effect.timeout('5 minutes'),
-                        Effect.filterOrFail(
-                            (state) => state === 'SUCCEEDED',
-                            (state) => new Cause.UnknownError(state, `${at} uploads to ${store} in state ${state}, so nothing is submitted for review`),
-                        ),
-                        Effect.andThen(api.post(`${origin}/v2/${item}:publish`)),
-                        Effect.as(Option.none()),
+                const push = HttpClientRequest.bodyFile(HttpClientRequest.post(`${origin}/upload/v2/${path}:upload`), at, { contentType: 'application/zip' }).pipe(
+                    Effect.flatMap((request) => api.execute(request)),
+                    Effect.flatMap(HttpClientResponse.schemaBodyJson(Upload)),
+                    Effect.flatMap(({ uploadState }) => (uploadState === 'IN_PROGRESS' ? Effect.map(processed, Struct.get('lastAsyncUploadState')) : Effect.succeed(uploadState))),
+                    Effect.filterOrFail(
+                        (state) => state === 'SUCCEEDED',
+                        (state) => new Cause.UnknownError(state, `${at} uploads to ${store} in state ${state}, so nothing is submitted for review`),
                     ),
-                };
+                    Effect.andThen(api.post(`${origin}/v2/${path}:publish`)),
+                    Effect.flatMap(HttpClientResponse.schemaBodyJson(Submitted)),
+                    Effect.map(({ state, warningInfo }) => [state, ...warningInfo.warnings.map(Struct.get('description'))].join(', ')),
+                );
+                const state = [...revisions.map((revision) => `${revision.distributionChannels.map(Struct.get('crxVersion')).join(' ')} ${revision.state}`), ...Struct.keys(Record.filter({ takenDown, warned }, Boolean))].join(', ');
+                return { state: state || 'no version', ...(!held.some(({ crxVersion }) => crxVersion === version) && { push }) };
             }),
         },
     },
