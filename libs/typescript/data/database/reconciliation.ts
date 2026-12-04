@@ -255,15 +255,15 @@ class Reconciliation<L extends LiveTable = LiveTable> {
         const removedSet = new Set(this.removed);
         const dropped = new Set([...this.removed, ...parts.replaced]);
         const all = [
-            ...this.matched.flatMap(({ live, declared, required }) => ReconcileError.finding(declared.name, populatedSet.has(live.name) ? required.map(({ column }) => column.name) : [], { _tag: 'Required' })),
+            ...this.matched.flatMap(({ live, declared, required }) => ReconcileError.required(declared.name, populatedSet.has(live.name) ? required.map(({ column }) => column.name) : [])),
             ...this.matched.flatMap((entry) => {
                 if (!entry.owned) {
                     return [];
                 }
                 const moved = entry.fields.filter((field) => field.owned && !field.definition.column.retype && parts.drifted(entry, field)).map(({ definition }) => definition.column.name);
-                return ReconcileError.finding(entry.declared.name, moved, { _tag: 'Retype' });
+                return ReconcileError.retype(entry.declared.name, moved);
             }),
-            ...this.kept.flatMap((row) => row.references.flatMap(({ columns: linked, target }) => ReconcileError.finding(row.name, dropped.has(target) ? linked : [], { _tag: 'RetainedReference', target }))),
+            ...this.kept.flatMap((row) => row.references.flatMap(({ columns: linked, target }) => ReconcileError.retainedReference(row.name, dropped.has(target) ? linked : [], target))),
             ...this.matched.flatMap((entry) => {
                 const declaredLinks = HashSet.fromIterable(entry.ddl.links.map(Struct.get('columns')));
                 const droppingNames = new Set(entry.dropping.map(Struct.get('name')));
@@ -271,7 +271,7 @@ class Reconciliation<L extends LiveTable = LiveTable> {
                     .filter(({ columns: linked, target }) => removedSet.has(target) && droppingNames.isDisjointFrom(new Set(linked)))
                     .map((reference) => ({ ...reference, columns: Array.map(reference.columns, entry.renamed) }))
                     .filter(({ columns: linked }) => !HashSet.has(declaredLinks, linked))
-                    .flatMap(({ columns: linked, target }) => ReconcileError.finding(entry.declared.name, linked, { _tag: 'RetainedReference', target }));
+                    .flatMap(({ columns: linked, target }) => ReconcileError.retainedReference(entry.declared.name, linked, target));
             }),
             ...parts.findings,
         ];
