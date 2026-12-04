@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-docker",
     "version": "0.1.0",
-    "description": "Nx plugin inferring project docker, the Docker Engine a Colima VM at a COLIMA_HOME inside the workspace holds or the system service manager keeps running, tagging packages requiring a container engine client host:docker, and moving the image tags a package.json names to their newest release",
+    "description": "Nx plugin running a Docker Engine (Colima or system service), tagging packages that need one, and upgrading image tags",
     "license": "MIT",
     "repository": {
         "type": "git",

@@ -29,7 +29,7 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
             command: start(' {args}'),
             inputs: [],
             metadata: {
-                description: `Starts the Colima VM of profile COLIMA_PROFILE holding the Docker Engine DOCKER_HOST names on half the cores of this machine${sizes.disk === undefined ? '' : ` with a data disk capped at ${sizes.disk} GiB`}, in the COLIMA_HOME folder it creates first as Colima reads that variable only once the folder exists, returning once the engine answers and leaving the VM up after the run, with colima start where colima status finds no VM running, followed by colima update, which moves the guest's container runtime to its newest release, as the Colima core image pins an older Docker Engine, then by storing discard as a default mount option of the disk holding /var/lib/docker with tune2fs and remounting it with it, so blocks the VM frees return to this machine as it frees them`,
+                description: 'Starts the Colima VM on half the cores where none runs, updates its container runtime, mounts /var/lib/docker with discard so freed blocks return to this machine, and leaves it running',
                 help: { command: 'colima start --help', example: { args: ['--verbose'] } },
             },
         },
@@ -50,8 +50,7 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
                 },
             },
             metadata: {
-                description:
-                    'Starts the VM as install--docker does, then removes images no container uses and dangling build cache with docker image prune and docker builder prune, their blocks returning to this machine through the discard mount option that start sets on the disk holding /var/lib/docker, and under configuration cache deletes the VM with its data with colima delete --data, which needs no running VM, then the guest images and Lima assets Colima downloaded with colima prune --all',
+                description: 'Starts the VM as install--docker does, then removes images no container uses and dangling build cache, and under configuration cache deletes the VM with its data and every asset Colima downloaded',
                 help: { command: 'colima delete --help', example: { args: [] } },
             },
         },
@@ -61,7 +60,7 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
             command: 'docker version',
             inputs: [],
             metadata: {
-                description: 'Confirms the Docker Engine DOCKER_HOST names, else the default socket the system service manager keeps running, answers, printing the client and engine versions and failing while the engine is down, with docker version',
+                description: 'Confirms the Docker Engine at DOCKER_HOST or the default socket answers, with docker version',
                 help: { command: 'docker version --help', example: { args: [] } },
             },
         },

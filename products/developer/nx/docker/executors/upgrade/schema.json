@@ -5,18 +5,17 @@
     "properties": {
         "dryRun": {
             "type": "boolean",
-            "description": "Prints each move and writes nothing, as NX_DRY_RUN=true does"
+            "description": "Default from NX_DRY_RUN"
         },
         "images": {
             "type": "object",
             "additionalProperties": {
                 "type": "string"
             },
-            "description": "Image reference each name of nx.metadata.docker.images holds"
+            "description": "Image references by their name in nx.metadata.docker.images"
         },
         "__unparsed__": {
             "type": "array",
-            "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
@@ -29,5 +28,5 @@
     },
     "required": ["images"],
     "additionalProperties": true,
-    "description": "Moves the tag of each image nx.metadata.docker.images of the project's package.json names to the newest tag regctl tag ls lists for its repository in the same form, the same leading v, count of version numbers, and text after them, rewriting each reference in place; under a dry run prints each move and writes nothing"
+    "description": "Moves image tags in nx.metadata.docker.images to the newest tag regctl tag ls lists with the same leading v, count of version numbers, and trailing text"
 }
