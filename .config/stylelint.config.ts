@@ -109,6 +109,7 @@ export default {
         'no-descending-specificity': null,
         'no-unknown-animations': true,
         'no-unknown-custom-media': true,
+        'no-unknown-custom-properties': null,
         'order/order': ['custom-properties', 'declarations', 'rules', 'at-rules'],
         'order/properties-order': [recess, { unspecified: 'bottomAlphabetical' }],
         'plugin/declaration-block-no-ignored-properties': true,
