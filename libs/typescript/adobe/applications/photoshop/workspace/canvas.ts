@@ -1,5 +1,5 @@
 import type { Action } from '@rasm/macos-automation/action';
-import { HostError } from '@rasm/object-model/host-object';
+import { HostError } from '@rasm/object-model/host-error';
 import { Unmatched } from '@rasm/search/unmatched';
 import { app, constants } from 'adobe:photoshop';
 import { Array, Effect, Match, Option, Predicate, Record, Schema, Struct } from 'effect';

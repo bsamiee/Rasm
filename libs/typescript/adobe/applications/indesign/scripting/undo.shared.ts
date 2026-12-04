@@ -1,4 +1,4 @@
-import { HostError } from '@rasm/object-model/host-object';
+import { HostError } from '@rasm/object-model/host-error';
 import type indesign from 'adobe:indesign';
 import { Array, Deferred, Effect } from 'effect';
 

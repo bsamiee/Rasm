@@ -1,4 +1,5 @@
-import { Callable, HostError, HostObject } from '@rasm/object-model/host-object';
+import { HostError } from '@rasm/object-model/host-error';
+import { Callable, HostObject } from '@rasm/object-model/host-object';
 import { Unmatched } from '@rasm/search/unmatched';
 import { UxpHost } from '@rasm/uxp/plugin';
 import type { Render } from '@rasm/uxp/requests';

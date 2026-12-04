@@ -1,5 +1,5 @@
 import { SourceMap } from 'node:module';
-import { HostError } from '@rasm/object-model/host-object';
+import { HostError } from '@rasm/object-model/host-error';
 import { type EnvConfig, transformSync } from '@swc/wasm';
 import { parse, type Token, tokTypes } from 'acorn';
 import { simple } from 'acorn-walk';

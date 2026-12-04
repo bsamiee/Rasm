@@ -1,4 +1,4 @@
-import { HostError } from '@rasm/object-model/host-object';
+import { HostError } from '@rasm/object-model/host-error';
 import { Cause, Deferred, Duration, Effect, FileSystem, Match, Option, Path, Record, Ref, Result, Schema, Stream } from 'effect';
 import { Socket } from 'effect/socket';
 import { UxpManifest } from '#/manifest.shared';

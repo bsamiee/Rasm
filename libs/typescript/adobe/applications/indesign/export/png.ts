@@ -1,4 +1,4 @@
-import { HostError } from '@rasm/object-model/host-object';
+import { HostError } from '@rasm/object-model/host-error';
 import { UxpHost } from '@rasm/uxp/plugin';
 import type { Document, Page, PageItem, Spread } from 'adobe:indesign';
 import { Effect, Match, Number } from 'effect';

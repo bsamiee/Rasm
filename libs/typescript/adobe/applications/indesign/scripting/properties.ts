@@ -1,5 +1,5 @@
 import { encode } from '@rasm/object-model/encoding.es5';
-import { HostError } from '@rasm/object-model/host-object';
+import { HostError } from '@rasm/object-model/host-error';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
 import { TextStyle } from '@rasm/typography/style/text';

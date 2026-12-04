@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { events } from '@rasm/mediaencoder/events/queue';
-import { HostError } from '@rasm/object-model/host-object';
+import { HostError } from '@rasm/object-model/host-error';
 import { Deferred, Effect, Fiber, Option, Stream } from 'effect';
 import { vi } from 'vitest';
 import { EVENTS, hosted, JOB } from '#/fixtures';

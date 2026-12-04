@@ -1,4 +1,4 @@
-import type { HostError } from '@rasm/object-model/host-object';
+import type { HostError } from '@rasm/object-model/host-error';
 import { Digits } from '@rasm/search/digits';
 import type { Unmatched } from '@rasm/search/unmatched';
 import { TextStyle } from '@rasm/typography/style/text';

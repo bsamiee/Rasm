@@ -4,7 +4,7 @@ import { layerWebSocketConstructor } from '@effect/platform-node/NodeSocket';
 import { assert, it } from '@effect/vitest';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Containment } from '@rasm/object-model/containment';
-import { HostError } from '@rasm/object-model/host-object';
+import { HostError } from '@rasm/object-model/host-error';
 import { Link } from '@rasm/rpc/link';
 import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';
 import { Dialogs, Evaluation } from '@rasm/uxp/requests';

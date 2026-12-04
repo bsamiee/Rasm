@@ -1,5 +1,5 @@
 import { Format } from '@rasm/format';
-import { HostError } from '@rasm/object-model/host-object';
+import { HostError } from '@rasm/object-model/host-error';
 import { Unmatched } from '@rasm/search/unmatched';
 import type { Text, TextDefault, TextStyleRange } from 'adobe:indesign';
 import { Array, Effect, flow, Match, Option, Predicate, Record, Result, Schema, Struct } from 'effect';

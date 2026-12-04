@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { platform } from 'node:process';
-import { HostError } from '@rasm/object-model/host-object';
+import { HostError } from '@rasm/object-model/host-error';
 import { Array, Cause, Config, Effect, FileSystem, Option, Path, Schema, SemVer, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { PluginsInfo, UXP_HOSTS, type UxpManifest } from '#/manifest.shared';

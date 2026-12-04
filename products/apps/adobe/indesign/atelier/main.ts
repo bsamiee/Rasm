@@ -13,7 +13,7 @@ import { workspace } from '@rasm/indesign/workspace/menus';
 import { toolbar } from '@rasm/indesign/workspace/toolbar';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { LinkedTools } from '@rasm/mcp/linked-tools';
-import { HostError } from '@rasm/object-model/host-object';
+import { HostError } from '@rasm/object-model/host-error';
 import { TextStyle } from '@rasm/typography/style/text';
 import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';
 import { Render } from '@rasm/uxp/requests';

@@ -1,4 +1,5 @@
-import { Callable, HostError, HostObject } from '@rasm/object-model/host-object';
+import { HostError } from '@rasm/object-model/host-error';
+import { Callable, HostObject } from '@rasm/object-model/host-object';
 import { Array, Effect, Exit, Option, Predicate, Schema, Stream, Struct } from 'effect';
 import { MediaEncoder } from '#/scripting/application';
 

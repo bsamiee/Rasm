@@ -11,7 +11,7 @@ import type { ApplicationEntry } from '@rasm/macos-automation/application/catalo
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { HostError } from '@rasm/object-model/host-object';
+import { HostError } from '@rasm/object-model/host-error';
 import { Link } from '@rasm/rpc/link';
 import { Unmatched } from '@rasm/search/unmatched';
 import { UXP_HOSTS, UxpManifest } from '@rasm/uxp/manifest';

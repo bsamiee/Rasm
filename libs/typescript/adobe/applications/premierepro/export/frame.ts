@@ -1,4 +1,4 @@
-import { HostError } from '@rasm/object-model/host-object';
+import { HostError } from '@rasm/object-model/host-error';
 import { Unmatched } from '@rasm/search/unmatched';
 import type { Render } from '@rasm/uxp/requests';
 import type { File } from 'adobe:uxp';
