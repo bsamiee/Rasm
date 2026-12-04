@@ -116,9 +116,9 @@ auto signature(Result (*)(Parameters..., ...)) -> std::string = delete("node:ffi
 #define TEXT(symbol) entry(#symbol, text(symbol))
 #define KEY(symbol, ...) entry(#symbol, object(entry("key", text(symbol)), GROUP(values, __VA_ARGS__)))
 #define FUNCTION(symbol) entry(#symbol, signature(static_cast<decltype(&symbol)>(nullptr)))
-#define CLASS_METHOD(receiver, selector) entry(#selector, signature(static_cast<decltype([receiver selector]) (*)(Class, SEL)>(nullptr)))
-#define INSTANCE_METHOD(receiver, selector, ...) \
-    entry(#selector, signature(static_cast<decltype([std::declval<receiver*>() selector __VA_OPT__(std::declval<__VA_ARGS__>())]) (*)(receiver*, SEL __VA_OPT__(, ) __VA_ARGS__)>(nullptr)))
+#define METHOD(selector, type) entry(#selector, object(entry("selector", text(#selector)), entry("signature", signature(static_cast<type>(nullptr)))))
+#define CLASS_METHOD(receiver, selector) METHOD(selector, decltype([receiver selector]) (*)(Class, SEL))
+#define INSTANCE_METHOD(receiver, selector, ...) METHOD(selector, decltype([std::declval<receiver*>() selector __VA_OPT__(std::declval<__VA_ARGS__>())]) (*)(receiver*, SEL __VA_OPT__(, ) __VA_ARGS__))
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

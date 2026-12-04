@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import type { FunctionSignature, WrappedFunction, WrappedFunctionFromSignature } from 'node:ffi';
+import type { FunctionSignature, WrappedFunctionFromSignature } from 'node:ffi';
 import { endianness } from 'node:os';
 import { getSystemErrorMap } from 'node:util';
 import { systemErrorTag } from '@rasm/process/errno';
@@ -17,9 +17,14 @@ interface Read extends Struct.Lambda {
     (field: Field): number | bigint;
     readonly '~lambda.out': ReturnType<(typeof READERS)[Extract<this['~lambda.in'], Field>['type']]>;
 }
+interface Method {
+    readonly selector: string;
+    readonly signature: FunctionSignature;
+}
+type Message<Signature extends FunctionSignature> = WrappedFunctionFromSignature<Signature> extends (receiver: infer Receiver, selector: never, ...rest: infer Rest) => infer Result ? (receiver: Receiver, ...rest: Rest) => Result : never;
 interface Send extends Struct.Lambda {
-    (signature: FunctionSignature): WrappedFunction;
-    readonly '~lambda.out': WrappedFunctionFromSignature<Extract<this['~lambda.in'], FunctionSignature>>;
+    (method: Method): (receiver: bigint, ...rest: readonly unknown[]) => unknown;
+    readonly '~lambda.out': Message<Extract<this['~lambda.in'], Method>['signature']>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -48,7 +53,11 @@ class DarwinFfi extends Context.Service<DarwinFfi>()('@rasm/darwin/ffi/DarwinFfi
         const messenger = lib.getSymbol('objc_msgSend');
         const send = Struct.map(
             sdk.methods,
-            Struct.lambda<Send>((signature) => lib.toFunction(messenger, signature)),
+            Struct.lambda<Send>(({ selector, signature }) => {
+                const message = lib.toFunction(messenger, signature);
+                const named = native.sel_registerName(selector);
+                return (receiver, ...rest) => message(receiver, named, ...rest);
+            }),
         );
         const names = getSystemErrorMap();
         const location = native.__error();

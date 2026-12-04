@@ -113,7 +113,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                             return native.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(integer));
                         }
                         if (BigInt.asUintN(64, integer) === integer) {
-                            return send['initWithUnsignedLongLong:'](send.alloc(native.objc_getClass('NSNumber'), native.sel_registerName('alloc')), native.sel_registerName('initWithUnsignedLongLong:'), integer);
+                            return send['initWithUnsignedLongLong:'](send.alloc(native.objc_getClass('NSNumber')), integer);
                         }
                         throw new Cause.IllegalArgumentError(`${integer} lies outside ${-(2n ** 63n)} to ${2n ** 64n - 1n}, the integers a CFNumber holds`);
                     }),
