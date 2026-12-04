@@ -660,9 +660,10 @@ extension ActionStep {
         let ranged: Bool = try element.settable(.selectedTextRange)
         let whole: CFTypeRef? = try marked && !ranged ? element.parameterized(.textMarkerRangeForUIElement, element) : nil
         let start: AXTextMarker? = whole.flatMap(AXTextMarkerRange.decode).map(AXTextMarkerRangeCopyStartMarker)
-        let base: Int? = try start.flatMap { (start: AXTextMarker) throws(ApplicationFailure) -> Int? in
-            (try element.parameterized(.indexForTextMarker, start) as? NSNumber).map(\.intValue).flatMap { (index: Int) -> Int? in index == NSNotFound ? nil : index }
+        let index = { (marker: AXTextMarker) throws(ApplicationFailure) -> Int? in
+            (try element.parameterized(.indexForTextMarker, marker) as? NSNumber).map(\.intValue).flatMap { (index: Int) -> Int? in index == NSNotFound ? nil : index }
         }
+        let base: Int? = try start.flatMap(index)
         let offsets: [Int] = base.map { base in [base + span.location, base + span.location + span.length] } ?? []
         let markers: [AXTextMarker] = try offsets.map { index throws(ApplicationFailure) in try element.parameterized(.textMarkerForIndex, index as NSNumber) }.compactMap { raw in
             raw.flatMap(AXTextMarker.decode)
@@ -678,9 +679,13 @@ extension ActionStep {
                 case (.success, .none): AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedTextRange.rawValue as CFString, boxed)
                 case (let refused, _): refused
             }
-        let selection: AXTextMarkerRange? = marking == nil ? nil : element.rawAttribute(.selectedTextMarkerRange).value.flatMap(AXTextMarkerRange.decode)
+        let reread: (answer: AXError, value: CFTypeRef?) = marking == nil ? (.noValue, nil) : element.rawAttribute(.selectedTextMarkerRange)
+        guard [.success, .noValue, .attributeUnsupported].contains(reread.answer) else {
+            throw element.failure(reread.answer, reading: NSAccessibility.Attribute.selectedTextMarkerRange.rawValue)
+        }
+        let selection: AXTextMarkerRange? = reread.value.flatMap(AXTextMarkerRange.decode)
         let ends: [AXTextMarker] = selection.map { selection in [AXTextMarkerRangeCopyStartMarker(selection), AXTextMarkerRangeCopyEndMarker(selection)] } ?? []
-        let indexes: [Int] = try ends.map { marker throws(ApplicationFailure) in (try element.parameterized(.indexForTextMarker, marker) as? NSNumber)?.intValue }.compactMap(\.self)
+        let indexes: [Int] = try ends.map(index).compactMap(\.self)
         let shown: (location: Int, length: Int)? =
             switch (marking, base, indexes.count) {
                 case (.some, .some(let origin), 2): (indexes[0] - origin, indexes[1] - indexes[0])
@@ -728,24 +733,20 @@ extension ActionStep {
 
     private static let scrollBarAttributes: [NSAccessibility.Attribute] = [.horizontalScrollBar, .verticalScrollBar]
 
-    private static func scrollBar(of area: AXUIElement, axis: Int) -> AXUIElement? {
-        area.rawAttribute(scrollBarAttributes[axis]).value.flatMap(AXUIElement.decode)
-    }
-
     private static func scrollArea(
         from element: AXUIElement,
         skipSelf: Bool = false,
         matching: (CGRect?, CGSize?, SIMD2<Double>?) -> Bool,
-    ) -> (element: AXUIElement, frame: CGRect?, content: CGSize?, span: SIMD2<Double>?)? {
-        let sequence = skipSelf ? AnySequence(element.ancestors.dropFirst()) : AnySequence(element.ancestors)
-        return sequence.lazy.compactMap { ancestor -> (element: AXUIElement, frame: CGRect?, content: CGSize?, span: SIMD2<Double>?)? in
-            guard ancestor.role == .scrollArea else { return nil }
-            let values = ancestor.attributes([.position, .size, .contentSize]).values
-            let frame: CGRect? = values.frame
-            let content: CGSize? = values[.contentSize]?.size
+    ) throws(ApplicationFailure) -> (element: AXUIElement, frame: CGRect?, content: CGSize?, span: SIMD2<Double>?)? {
+        for ancestor in element.ancestors.dropFirst(skipSelf ? 1 : 0) where ancestor.role == .scrollArea {
+            let read = ancestor.attributes([.position, .size, .contentSize])
+            guard read.answer == .success else { throw ancestor.failure(read.answer, reading: "attributes") }
+            let frame: CGRect? = read.values.frame
+            let content: CGSize? = read.values[.contentSize]?.size
             let span: SIMD2<Double>? = content.flatMap { content in frame.map { frame in SIMD2(content.width - frame.width, content.height - frame.height) } }
-            return matching(frame, content, span) ? (ancestor, frame, content, span) : nil
-        }.first
+            if matching(frame, content, span) { return (ancestor, frame, content, span) }
+        }
+        return nil
     }
 
     private static func scroll(_ aimed: AXUIElement?, at sample: Input.Sample?, of process: pid_t, by distance: SIMD2<Double>, scrolling: Scrolling) throws(ApplicationFailure) -> Scroll {
@@ -754,8 +755,8 @@ extension ActionStep {
         let under: AXUIElement? = deep ?? aimed ?? reached?.element
         let window: CGWindowID? = under?.drawingWindow
         let asked: [Int] = scrollBarAttributes.indices.filter { axis in distance[axis] != 0 }
-        let area = under.flatMap { under in
-            scrollArea(from: under) { _, _, span in span.map { span in asked.contains { axis in span[axis] > 0 } } ?? true }
+        let area = try under.flatMap { under throws(ApplicationFailure) in
+            try scrollArea(from: under) { _, _, span in span.map { span in asked.contains { axis in span[axis] > 0 } } ?? true }
         }
         guard let area else { return (window, reached?.host, [], nil, [], nil) }
         let host: CGWindowID? =
@@ -765,7 +766,7 @@ extension ActionStep {
             }
         let showing = { () throws(ApplicationFailure) -> StepOutcome.Scrolled? in
             guard scrolling != .reading else { return nil }
-            let values: [Double?] = try scrollBarAttributes.indices.map { axis throws(ApplicationFailure) in try Self.scrollBar(of: area.element, axis: axis)?.value(.value)?.number }
+            let values: [Double?] = try scrollBarAttributes.map { attribute throws(ApplicationFailure) in try area.element.elements(attribute).first?.value(.value)?.number }
             let documents: [(document: AXUIElement, rows: [AXUIElement])] = try area.element.elements(.contents).map {
                 (document: AXUIElement) throws(ApplicationFailure) -> (document: AXUIElement, rows: [AXUIElement]) in (document, try document.elements(.visibleRows))
             }
@@ -793,7 +794,7 @@ extension ActionStep {
         }
         let moving: [Int] = asked.filter { axis in area.span.map { span in span[axis] > 0 } ?? true }
         let scrollers: [(axis: Int, bar: AXUIElement, before: Double)] = try moving.map { axis throws(ApplicationFailure) -> (axis: Int, bar: AXUIElement, before: Double)? in
-            guard let bar = Self.scrollBar(of: area.element, axis: axis), let before = try bar.value(.value)?.number else { return nil }
+            guard let bar = try area.element.elements(scrollBarAttributes[axis]).first, let before = try bar.value(.value)?.number else { return nil }
             return (axis, bar, before)
         }.compactMap(\.self)
         let position: [Double] = scrollers.map(\.before)
@@ -923,16 +924,15 @@ extension ActionStep {
     ) throws(ApplicationFailure) -> Plan {
         let labeled = { (entries: [AXUIElement]) throws(ApplicationFailure) -> [(element: AXUIElement, label: String?)] in
             try entries.map { entry throws(ApplicationFailure) in
-                let values = entry.attributes([.title, .description, .titleUIElement, .value]).values
-                let titled: String? =
-                    if let title = values[.title]?.text ?? values[.description]?.text, !title.isEmpty {
-                        title
-                    } else if let titleElement = entry.rawAttribute(.titleUIElement).value.flatMap(AXUIElement.decode) {
-                        try titleElement.value(.value)?.text
-                    } else {
-                        nil
-                    }
-                return (entry, titled ?? values[.value]?.text)
+                var handles: [AXUIElement] = []
+                let read = entry.attributes([.title, .description, .titleUIElement, .value]) { handle in
+                    handles.append(handle)
+                    return handles.count - 1
+                }
+                guard read.answer == .success else { throw entry.failure(read.answer, reading: "attributes") }
+                let titled: String? = [read.values[.title]?.text, read.values[.description]?.text].compactMap(\.self).first { text in !text.isEmpty }
+                let captioned: String? = try titled == nil ? read.values[.titleUIElement]?.element.map { id in handles[id] }?.value(.value)?.text : nil
+                return (entry, titled ?? captioned ?? read.values[.value]?.text)
             }
         }
         let items = { (menus: [AXUIElement]) throws(ApplicationFailure) -> [(element: AXUIElement, label: String?)] in
@@ -1422,7 +1422,7 @@ extension ActionStep {
         var scrolled: StepOutcome.Scrolled?
         var descended: [StepOutcome.Attempt] = []
         if let aimed,
-            let area = scrollArea(
+            let area = try scrollArea(
                 from: element,
                 skipSelf: true,
                 matching: { frame, content, _ in
@@ -1451,7 +1451,7 @@ extension ActionStep {
                 }
             descended = refusal.map { failure in [StepOutcome.Attempt(route: .accessibility, failure: failure)] } ?? []
             let moved: [Double?] = try scrollBarAttributes.indices.map { axis throws(ApplicationFailure) -> Double? in
-                guard let bar = Self.scrollBar(of: area.element, axis: axis) else { return nil }
+                guard let bar = try area.element.elements(scrollBarAttributes[axis]).first else { return nil }
                 guard shown != .success else { return try bar.value(.value)?.number }
                 let (start, size, extent, center): (Double, Double, Double, Double) =
                     axis == 0 ? (frame.minX, frame.width, content.width, aimed.midX) : (frame.minY, frame.height, content.height, aimed.midY)
@@ -1464,11 +1464,12 @@ extension ActionStep {
                 scrolled = StepOutcome.Scrolled(horizontal: moved[0], vertical: moved[1], rows: nil, showing: [])
             }
         }
-        let values = element.attributes([.activationPoint, .position, .size]).values
-        let frame: CGRect? = values.frame
+        let read = element.attributes([.activationPoint, .position, .size])
+        guard read.answer == .success else { throw element.failure(read.answer, reading: "position") }
+        let frame: CGRect? = read.values.frame
         let revealed: AXError =
             revealing && element.actions().actions.contains(.showAlternateUI) ? AXUIElementPerformAction(element, NSAccessibility.Action.showAlternateUI.rawValue as CFString) : .success
-        guard let point = values[.activationPoint]?.point ?? frame.map({ frame in CGPoint(x: frame.midX, y: frame.midY) }) else {
+        guard let point = read.values[.activationPoint]?.point ?? frame.map({ frame in CGPoint(x: frame.midX, y: frame.midY) }) else {
             throw ApplicationFailure(subject: "position of \(element.name)", reason: .absent)
         }
         let tried: [StepOutcome.Attempt] =
