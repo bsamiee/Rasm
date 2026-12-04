@@ -593,38 +593,30 @@ extension ActionStep {
     }
 
     private func select(_ row: AXUIElement, read: Read, click: Result<ExecutionPlan, ApplicationFailure>) throws(ApplicationFailure) -> Plan {
+        let selecting: [NSAccessibility.Attribute] = [.selectedRows, .selectedChildren, .selectedCells]
         var owner: (element: AXUIElement, listed: [NSAccessibility.Attribute])?
         for ancestor in row.ancestors.dropFirst() {
             var listing: CFArray?
             let answer: AXError = unsafe AXUIElementCopyAttributeNames(ancestor, &listing)
             guard answer == .success else { throw ancestor.failure(answer, reading: "attributes") }
             let names: Set<NSAccessibility.Attribute> = Set(((listing as? [String]) ?? []).map(NSAccessibility.Attribute.init(rawValue:)))
-            let listed: [NSAccessibility.Attribute] = selecting.filter { attribute in names.contains(attribute) }
+            let listed: [NSAccessibility.Attribute] = selecting.filter(names.contains)
             owner = listed.isEmpty ? nil : (ancestor, listed)
             if owner != nil { break }
         }
-        let settable: [Bool] =
-            try owner.map { (owner: (element: AXUIElement, listed: [NSAccessibility.Attribute])) throws(ApplicationFailure) -> [Bool] in
-                try owner.listed.map { (attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> Bool in try owner.element.settable(attribute) }
-            } ?? []
-        let chosen: (element: AXUIElement, attribute: NSAccessibility.Attribute)? = owner.flatMap { (owner: (element: AXUIElement, listed: [NSAccessibility.Attribute])) in
-            settable.firstIndex(of: true).map { (index: Int) -> (element: AXUIElement, attribute: NSAccessibility.Attribute) in (owner.element, owner.listed[index]) }
+        let chosen: (element: AXUIElement, attribute: NSAccessibility.Attribute)? = try owner.flatMap { owner throws(ApplicationFailure) in
+            try owner.listed.filter { attribute throws(ApplicationFailure) in try owner.element.settable(attribute) }.first.map { attribute in (owner.element, attribute) }
         }
-        let written: (element: AXUIElement, answer: AXError)? = chosen.map { (chosen: (element: AXUIElement, attribute: NSAccessibility.Attribute)) -> (element: AXUIElement, answer: AXError) in
-            (chosen.element, AXUIElementSetAttributeValue(chosen.element, chosen.attribute.rawValue as CFString, [row] as CFArray))
-        }
-        let selected: Bool =
-            try chosen.map { (chosen: (element: AXUIElement, attribute: NSAccessibility.Attribute)) throws(ApplicationFailure) -> Bool in
-                try chosen.element.elements(chosen.attribute).contains { (held: AXUIElement) -> Bool in CFEqual(held, row) }
-            } ?? false
-        guard !(written?.answer == .success && selected) else { return (read.element.window, .proven(.value), []) }
+        let answer: AXError? = chosen.map { chosen in AXUIElementSetAttributeValue(chosen.element, chosen.attribute.rawValue as CFString, [row] as CFArray) }
+        let selected: Bool = try chosen.map { chosen throws(ApplicationFailure) in try chosen.element.elements(chosen.attribute).contains { held in CFEqual(held, row) } } ?? false
+        guard !(answer == .success && selected) else { return (read.element.window, .proven(.value), []) }
         let subject = "selection of \(row.name)"
         let refusal: ApplicationFailure =
-            switch (owner, written) {
+            switch (owner, answer) {
                 case (.none, _): ApplicationFailure(subject: subject, reason: .unmatched(Unmatched(subject: "list", query: nil, candidates: selecting.map(\.rawValue))))
                 case (.some, .none): ApplicationFailure(subject: subject, reason: .refused)
-                case (.some, .some((_, .success))): ApplicationFailure(subject: subject, reason: .readBack(nil))
-                case (.some, .some((let element, let answer))): ApplicationFailure(answer, subject: subject, process: element.process, call: .action)
+                case (.some, .success?): ApplicationFailure(subject: subject, reason: .readBack(nil))
+                case (.some(let owner), .some(let answer)): ApplicationFailure(answer, subject: subject, process: owner.element.process, call: .action)
             }
         return try (read.element.window, click.get(), [StepOutcome.Attempt(route: .accessibility, failure: refusal)])
     }
@@ -1209,10 +1201,7 @@ extension ActionStep {
             switch readBack {
                 case .posting: return (undrawn, nil, nil)
                 case .change:
-                    if let found = try await session.next(heard, in: events, clock: clock) {
-                        await session.prove(after: started.duration(to: clock.now))
-                        return (.change, found, nil)
-                    }
+                    if let found = try await session.next(heard, in: events, clock: clock) { return (.change, found, nil) }
                     let drawn: Result<Bool, ApplicationFailure>? =
                         if let pictured, let stills {
                             await Result { () async throws(ApplicationFailure) in try await session.still(pictured).drew(after: stills.first, stills.second) }
@@ -1235,24 +1224,20 @@ extension ActionStep {
                         read = try await reading(attribute)
                     }
                     switch (read?.states(after, masked: masked) == true, read == before) {
-                        case (true, _):
-                            await session.prove(after: started.duration(to: clock.now))
-                            return (.value, nil, nil)
+                        case (true, _): return (.value, nil, nil)
                         case (false, true): return (undrawn, nil, nil)
                         case (false, false): throw ApplicationFailure(subject: "\(attribute.rawValue) after \(description)", reason: .readBack(read))
                     }
                 case .position(let before):
-                    let answer: Duration = await session.answerTime
-                    let reached: [Double]? = try await Task.withTimeout(answer, clock: clock) { () async throws(ApplicationFailure) -> [Double] in
+                    let reached: [Double]? = try await Task.withTimeout(messagingTimeout, clock: clock) { () async throws(ApplicationFailure) -> [Double] in
                         var notices: AsyncStream<Void>.Iterator? = values?.makeAsyncIterator()
                         var read: [Double] = try await scrolling(.reading)?.position ?? before
-                        if read == before, try await session.drained(idles, clock: clock, within: answer) { read = try await scrolling(.reading)?.position ?? before }
+                        if read == before, try await session.drained(idles, clock: clock, within: messagingTimeout) { read = try await scrolling(.reading)?.position ?? before }
                         while read == before, await notices?.next() != nil { read = try await scrolling(.reading)?.position ?? before }
                         return read
                     }
                     let after: [Double] = reached ?? before
                     let moved: Bool = after != before && after.count == before.count
-                    if moved { await session.prove(after: started.duration(to: clock.now)) }
                     return (moved ? .value : undrawn, nil, nil)
             }
         }
@@ -1266,7 +1251,6 @@ extension ActionStep {
                             },
                             in: changes,
                             clock: clock,
-                            within: session.answerTime,
                         )
                     case .proven, .answered, .opening, .posting: nil
                 }

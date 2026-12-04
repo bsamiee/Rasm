@@ -40,7 +40,7 @@ private let windowSelection: Set<NSAccessibility.Notification> = [.mainWindowCha
 private let menuVisibility: Set<NSAccessibility.Notification> = [.menuOpened, .menuClosed]
 private let moving: Set<NSAccessibility.Notification> = [.windowMoved, .windowResized, .moved, .resized]
 private let menuRoles: Set<NSAccessibility.Role> = [.menuBar, .menuBarItem, .menu, .menuItem]
-private let budget: (nodes: Int, time: Duration) = (4000, .seconds(3))
+private let budget: Int = 4000
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -57,6 +57,7 @@ package actor ApplicationSession {
         String(describing: ApplicationSession.self),
         directoryHint: .isDirectory,
     )
+    private static let actions = DispatchQueue(label: String(reflecting: ApplicationSession.self), attributes: .concurrent)
 
     package nonisolated let instance: Instance
     package private(set) var language: Locale.Language
@@ -96,7 +97,6 @@ package actor ApplicationSession {
     private var steps: (running: Int, waiting: [CheckedContinuation<Void, Never>]) = (0, [])
     @TaskLocal private static var stepping: Bool = false
     private var drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:]
-    private var latency: Duration?
     private var owners: [Int: Int] = [:]
     private var controls: [Int: (control: Control, container: Int)] = [:]
     private var lists: [Int: Int] = [:]
@@ -631,12 +631,11 @@ package actor ApplicationSession {
     }
 
     private func walk(_ starts: [(id: Int, reach: Reach, depth: Int)], page: AccessibilitySnapshot.Page?) throws(ApplicationFailure) -> (elements: [Int: Element], truncated: [Int]) {
-        let deadline: SuspendingClock.Instant = SuspendingClock.now + budget.time
         let top: Int = intern(applicationElement)
         var elements: [Int: Element] = [:]
         var pending: [(id: Int, parent: Int?, reach: Reach, depth: Int)] = starts.reversed().map { start in (start.id, nil, start.reach, start.depth) }
         while let next = pending.popLast() {
-            guard elements.count < budget.nodes, SuspendingClock.now < deadline else { return (elements, ([next] + pending).compactMap(\.parent)) }
+            guard elements.count < budget, !Task.isCancelled else { return (elements, ([next] + pending).compactMap(\.parent)) }
             guard elements[next.id] == nil, let element = handles[next.id] else { continue }
             let (answer, node) = read(element)
             switch answer {
@@ -1220,41 +1219,39 @@ package actor ApplicationSession {
         let before: Set<CGWindowID> = Set(InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements], of: process).map(\.number))
         let existing: Set<Int> = Set(open.values.filter { held in held.kind != .menu || !held.locator.steps.dropLast().elementsEqual(opener.locator.steps) }.map(\.ref))
         let collapsed: Bool = shown.flag(.expanded) == false
-        let menus: AsyncStream<Void> = notices(of: .menuOpened)
+        let (replies, reply) = AsyncStream<Result<AXError, ApplicationFailure>>.makeStream(bufferingPolicy: .bufferingNewest(1))
         pressing(opener.ref)
         defer { pressing(nil) }
         let hold = try await ForegroundGrant.shared.holding(
             excluding: { application in application.processIdentifier == process },
-            { () async -> Task<Result<AXError, ApplicationFailure>, Never> in
-                let pressing = Task(executorPreference: self.queue) {
-                    Result { () throws(ApplicationFailure) -> AXError in try ApplicationSession.press(element, action: action) }
+            { () async throws(ApplicationFailure) -> (readback: Opening?, pressed: Task<Result<AXError, ApplicationFailure>, Never>) in
+                let pressed: Task<Result<AXError, ApplicationFailure>, Never> = Task(executorPreference: ApplicationSession.actions) {
+                    let answer = Result { () throws(ApplicationFailure) -> AXError in try ApplicationSession.press(element, action: action) }
+                    reply.yield(answer)
+                    reply.finish()
+                    return answer
                 }
-                _ = await Task.race(
-                    { () async -> Void? in await menus.first { _ in true } },
-                    against: { () async -> Void? in
-                        _ = await pressing.value
-                        return nil
-                    },
-                )
-                return pressing
+                let readback: Opening? = try await Task.withTimeout(messagingTimeout, clock: clock) { () async throws(ApplicationFailure) -> Opening in
+                    let states = events.filter { message in message.is(\.state) }.map { _ in Result<AXError, ApplicationFailure>?.none }
+                    if let read = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) { return read }
+                    for await wake in merge(states, replies.map(Optional.some)) {
+                        _ = try wake?.get()
+                        if let read = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) { return read }
+                    }
+                    throw ApplicationFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+                }
+                return (readback, pressed)
             },
         )
-        let answer = await hold.value.get().value
         if let released = hold.released { send(.failure(released)) }
-        let replied: AXError = try answer.get()
-        let readback: Opening? = try await Task.withTimeout(messagingTimeout, clock: clock) { () async throws(ApplicationFailure) -> Opening in
-            if let read = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) { return read }
-            for await message in events where message.is(\.state) {
-                if let read = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) { return read }
-            }
-            throw ApplicationFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
-        }
+        let (readback, pressed) = try hold.value.get()
         let activation: ActivationState = instance.application.isActive ? .foreground : .background
         switch readback {
             case .container(let container): return (container, activation, kept)
             case .expanded: return (nil, activation, kept)
-            case .none where replied == .cannotComplete: throw ApplicationFailure(replied, subject: subject, process: process, call: .action)
-            case .none: throw ApplicationFailure(subject: subject, reason: .noChangeSeen)
+            case .none:
+                let replied: AXError = try await pressed.value.get()
+                throw replied == .cannotComplete ? ApplicationFailure(replied, subject: subject, process: process, call: .action) : ApplicationFailure(subject: subject, reason: .noChangeSeen)
         }
     }
 
@@ -1491,10 +1488,6 @@ package actor ApplicationSession {
     func faults(since began: Date) async -> Result<[LogEntry], ProcessFailure> {
         await Result { () async throws(ProcessFailure) -> [LogEntry] in try await LogEntry.history(of: .process(instance.process.pid), since: began, limit: .max, levels: [.fault]) }
     }
-
-    var answerTime: Duration { min(latency ?? messagingTimeout, messagingTimeout) }
-
-    func prove(after elapsed: Duration) { latency = max(latency ?? .zero, elapsed) }
 
     func documents() -> [CGWindowID: URL] {
         Dictionary(open.values.compactMap { container in container.window.flatMap { window in container.document.map { document in (window, document) } } }) { first, _ in first }

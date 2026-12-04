@@ -1,9 +1,7 @@
 package import AppKit
-import AppleEvents
 @unsafe @preconcurrency import ApplicationServices
 import AsyncAlgorithms
 import CasePathsCore
-import Concurrency
 package import Diagnostics
 package import Encoding
 import Files
@@ -87,33 +85,21 @@ package actor SessionRegistry {
         }
     }
 
-    func instance(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) async throws(ApplicationFailure) -> Instance {
-        let listed = { @Sendable () throws(ApplicationFailure) -> Instance? in
-            try NSWorkspace.shared.instances { application in application.processIdentifier == process.pid }
-                .first { listed in listed.process == process }
-        }
-        var found: Instance? = held[process]?.instance
-        if found == nil { found = try listed() }
-        if found == nil, !process.hasExited {
-            let (listings, listing) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-            let observation: NSKeyValueObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.initial]) { _, _ in listing.yield() }
-            defer { observation.invalidate() }
-            let waited: Instance?? = try await Task.withTimeout(NSAppleEventDescriptor.replyDeadline, clock: ContinuousClock()) { () async throws(ApplicationFailure) -> Instance? in
-                for await _ in merge(listings, process.exits().map { (_: Result<ProcessExit, Errno>) -> Void in () }) {
-                    if let running = try listed() { return running }
-                    if process.hasExited { return nil }
+    func instance(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) throws(ApplicationFailure) -> Instance {
+        let running: Instance?
+        do throws(ApplicationFailure) {
+            running =
+                if let session = held[process] {
+                    session.instance
+                } else {
+                    try NSRunningApplication(processIdentifier: process.pid).map { application throws(ApplicationFailure) in try Instance(application) }
                 }
-                return nil
-            }
-            found = waited.flatMap(\.self)
+        } catch  where error.reason == .system(.noSuchProcess) {
+            running = nil
         }
-        let missing: ApplicationFailure.Reason =
-            switch (process.hasExited, Task.isCancelled) {
-                case (true, _): .absent
-                case (false, true): .cancelled
-                case (false, false): .pastReplyDeadline(NSAppleEventDescriptor.replyDeadline)
-            }
-        guard let found else { throw ApplicationFailure(subject: "process \(process.pid)", reason: missing) }
+        guard let found = running, found.process == process, !found.application.isTerminated else {
+            throw ApplicationFailure(subject: "process \(process.pid)", reason: .absent)
+        }
         let application: NSRunningApplication = found.application
         guard matching().evaluate(bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL) else {
             throw ApplicationFailure(subject: application.name, reason: .outsideClaim)
@@ -135,7 +121,7 @@ package actor SessionRegistry {
     }
 
     package func resolve(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) async throws(ApplicationFailure) -> ApplicationSession {
-        await session(for: try await instance(process, matching: matching))
+        await session(for: try instance(process, matching: matching))
     }
 
     package func diagnostics(
@@ -147,7 +133,7 @@ package actor SessionRegistry {
         matching: @escaping @Sendable () -> NSPredicate,
     ) async throws(ApplicationFailure) -> DiagnosticsReport {
         let predicate = matching()
-        let running: Instance? = if let process = application?.instance { try await instance(process, matching: matching) } else { nil }
+        let running: Instance? = if let process = application?.instance { try instance(process, matching: matching) } else { nil }
         let bundle: Bundle? =
             try running == nil
             ? application.map { application throws(ApplicationFailure) in Bundle(url: try Installation(at: application.url, matching: predicate).url) } ?? Bundle.main : nil
