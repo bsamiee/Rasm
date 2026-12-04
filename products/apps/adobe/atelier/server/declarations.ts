@@ -17,7 +17,7 @@ import { readTypeScript } from '@rasm/object-model/typescript-declarations.node'
 import { source as photoshop } from '@rasm/photoshop/scripting/declarations.node';
 import { source as premierepro } from '@rasm/premierepro/scripting/declarations.node';
 import { UXP_HOSTS } from '@rasm/uxp/manifest';
-import { Array, Cause, Context, Duration, Effect, Exit, FileSystem, Layer, Option, Path, Record, Schema, Scope, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Exit, Layer, Option, Record, Schema, Scope, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -44,16 +44,17 @@ const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffe
 
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
-        const [{ entries: rows }, server, { folder: stored }, files, posix, scope] = yield* Effect.all([ApplicationCatalog, Handles, Folders, FileSystem.FileSystem, Path.Path, Effect.scope]);
+        const [{ entries: rows }, server, { folder: stored }, scope] = yield* Effect.all([ApplicationCatalog, Handles, Folders, Effect.scope]);
         const opened = yield* Effect.cached(Scope.provide(readTypeScript(Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea), join(import.meta.dirname, 'node_modules')), scope));
         const compiled = yield* Effect.all(Record.map(CHECKED, (row) => Effect.cached(Effect.flatMap(opened, (open) => open(Struct.omit(row, ['product']))))));
-        const services = yield* Effect.context<Effect.Services<ReturnType<typeof readOmv>>>();
-        const read = (core: Option.Option<string>) =>
-            Effect.provideContext(
-                Effect.flatMap(readInstalledOmv, (text) => readOmv([text], core)),
-                services,
-            );
-        const [whole, partial] = yield* Effect.all([Effect.cachedWithTTL(read(Option.some(stored('ExtendScript', DECLARATIONS))), (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)), Option.none().pipe(read, Effect.cached)]);
+        const installed = Effect.map(readInstalledOmv, (text) => readOmv([text]));
+        const [whole, partial] = yield* Effect.all([
+            Effect.cachedWithTTL(
+                Effect.flatMap(installed, (read) => read.readCore(stored('ExtendScript', DECLARATIONS))),
+                (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+            ),
+            Effect.cached(Effect.flatMap(installed, Struct.get('catalog'))),
+        ]);
         const illustrator = whole.pipe(
             Effect.tapCause((cause) => Effect.logWarning('Illustrator declarations lack the core ExtendScript classes', cause)),
             Effect.catchCause(() => partial),
@@ -63,9 +64,10 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                 Array.findFirst(yield* rows, (row) => row.product === UXP_HOSTS.ame.product),
                 () => new Cause.NoSuchElementError(`No installed application with product code ${UXP_HOSTS.ame.product}`),
             );
-            return yield* readInstalledManifest(url).pipe(Effect.provideService(FileSystem.FileSystem, files), Effect.provideService(Path.Path, posix));
+            return yield* readInstalledManifest(url);
         });
-        const catalogs = { illustrator, ...(yield* Effect.all({ mediaencoder: Effect.cached(mediaencoder), aftereffects: Effect.cached(readDocuments(AFTEREFFECTS)) })) };
+        const services = yield* Effect.context<Effect.Services<typeof illustrator | typeof mediaencoder>>();
+        const catalogs = { illustrator: Effect.provideContext(illustrator, services), ...(yield* Effect.all({ mediaencoder: Effect.cached(Effect.provideContext(mediaencoder, services)), aftereffects: Effect.cached(readDocuments(AFTEREFFECTS)) })) };
         const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<typeof catalogs.illustrator>, Effect.Error<(typeof catalogs)[keyof typeof catalogs]>>> = { ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))), ...catalogs };
         const refuse = Effect.fnUntraced(function* (row: ApplicationEntry, line: (at: number) => Option.Option<number>, host: keyof typeof CHECKED, listed: Array.NonEmptyReadonlyArray<Finding>) {
             const { index } = yield* resolved[host];
