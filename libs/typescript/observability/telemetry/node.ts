@@ -44,7 +44,7 @@ const readMetricExporter = Config.schema(NonEmptyToken, 'OTEL_EXPORTER_OTLP_METR
 const isInterrupted = <A, E>(exit: Exit.Exit<A, E>) => Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause);
 const readPositiveInt = (variable: string, fallback: number) => Config.schema(PositiveInt, variable).pipe(Effect.orElseSucceed(Function.constant(fallback)));
 const readLogSetting = <A>(setting: string, config: Config.Config<A>) => config.pipe(Config.option, Config.nested(setting), Config.nested('log'));
-const readOption = <A>(result: Result.Result<Option.Option<A>, Config.ConfigError>) => Result.getOrElse(result, Option.none);
+const readOption = <A>(result: Result.Result<Option.Option<A>, Config.ConfigError>): Option.Option<A> => Result.getOrElse(result, Option.none);
 const shutdownSdk = (sdk: { readonly shutdown: () => Promise<void> }) => Effect.promise(() => sdk.shutdown()).pipe(Effect.ignoreCause({ log: 'Warn', message: 'OpenTelemetry SDK shutdown failed' }), Effect.andThen(Effect.sync(() => diag.disable())));
 const makeSystemLogger = (self: ReturnType<typeof Logging.record>, subsystem: string, write: Effect.Success<ReturnType<SystemLog['Service']['open']>>) =>
     Logger.make((entry: Logger.Options<unknown>) => {
@@ -140,13 +140,26 @@ const layerFromConfig = Effect.fnUntraced(function* ({ resource, target, level, 
             level: readLogSetting('level', Config.schema(Level)),
             filter: readLogSetting('filter', Config.Array(Scope).pipe(Config.map(Record.fromEntries))),
             target: readLogSetting('target', Config.schema(Target)),
-            size: readLogSetting('size', Config.schema(RotatingFile.fields.size)),
-            age: readLogSetting('age', Config.schema(RotatingFile.fields.age)),
-            backups: readLogSetting('backups', Config.schema(RotatingFile.fields.backups)),
+            size: readLogSetting('size', Config.schema(RotatingFile.Size)),
+            age: readLogSetting('age', Config.schema(RotatingFile.Age)),
+            backups: readLogSetting('backups', Config.schema(RotatingFile.Backups)),
         },
         { mode: 'result' },
     );
-    const rotation = Record.getSomes({ size: readOption(results.size), age: readOption(results.age), backups: readOption(results.backups) });
+    const rotation = {
+        ...readOption(results.size).pipe(
+            Option.map((size) => ({ size })),
+            Option.getOrUndefined,
+        ),
+        ...readOption(results.age).pipe(
+            Option.map((age) => ({ age })),
+            Option.getOrUndefined,
+        ),
+        ...readOption(results.backups).pipe(
+            Option.map((backups) => ({ backups })),
+            Option.getOrUndefined,
+        ),
+    };
     const base = layer({
         resource,
         level: level ?? Option.getOrElse(readOption(results.level), References.MinimumLogLevel.defaultValue),
