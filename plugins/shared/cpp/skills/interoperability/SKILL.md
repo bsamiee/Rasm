@@ -13,7 +13,7 @@ Compilers accept an interface that frees an object early, loses a type in its re
 - [03]-[SWIFT](references/swift.md): Swift import of a C module
 - [04]-[DYNAMIC_LIBRARIES](references/dynamic-libraries.md): Exports, loading, signing, and hosts
 
-Use `swift:coding` for Swift callers, `dotnet:coding` for C# callers, `rhino:host` for the Rhino SDK, `cpp:metal` for GPU memory, and `cpp:debugging` for a defect in a running library.
+Use `swift:coding` for Swift callers, `dotnet:coding` for C# callers, `rhino:host` for the Rhino SDK, `cpp:metal` for GPU memory, `cpp:build` for CMake and hardening modes, and `cpp:debugging` for a defect in a running library.
 
 ## [01]-[TERMS]
 
@@ -124,7 +124,7 @@ echo '#include <version>' | xcrun clang++ -std=c++26 -x c++ -E -dM - | rg '__cpp
 |  [06]   | Fixed-capacity sequence       | `std::array` and a count                                   | `std::inplace_vector`               |
 |  [07]   | Vector arithmetic             | `<simd/simd.h>`                                            | `<simd>`                            |
 |  [08]   | Binding or digest from types  | Binding generator over headers                             | Reflection                          |
-|  [09]   | Bounds of a caller's memory   | `std::span` under `_LIBCPP_HARDENING_MODE_FAST`            | `-fbounds-safety` in C++            |
+|  [09]   | Bounds of a caller's memory   | `std::span` under libc++ hardening                         | `-fbounds-safety` in C++            |
 |  [10]   | Dangling view                 | `[[clang::lifetimebound]]`, LLVM clang `-Wlifetime-safety` | Reports of that flag in Apple clang |
 
 - `#pragma clang unsafe_buffer_usage begin` and `end` enclose functions turning a pointer and count into a span, and `-Wunsafe-buffer-usage` covers the rest
