@@ -9,7 +9,10 @@ import { sdk } from '#/sdk';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Call = Omit<Parameters<typeof PlatformError.systemError>[0], '_tag' | 'description' | 'cause'>;
-type Field = { readonly offset: number; readonly type: keyof typeof READERS };
+interface Field {
+    readonly offset: number;
+    readonly type: keyof typeof READERS;
+}
 interface Read extends Struct.Lambda {
     (field: Field): number | bigint;
     readonly '~lambda.out': ReturnType<(typeof READERS)[Extract<this['~lambda.in'], Field>['type']]>;

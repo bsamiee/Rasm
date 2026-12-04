@@ -55,7 +55,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             Effect.sync(() => native.sysctl(Int32Array.of(CTL_KERN, KERN_ARGMAX), 2, limit, BigUint64Array.of(BigInt(limit.byteLength)), null, 0n) !== 0),
         );
         const [argmax = 0] = limit;
-        const started = (values: ReturnType<typeof decodeKinfo>) => DateTime.makeUnsafe(Number(values['kp_proc.p_starttime.tv_sec']) * 1000 + Math.trunc(Number(values['kp_proc.p_starttime.tv_usec']) / 1000));
+        const started = (values: ReturnType<typeof decodeKinfo>) => DateTime.makeUnsafe(Number(values['kp_proc.p_starttime.tv_sec']) * 1000 + Math.trunc(values['kp_proc.p_starttime.tv_usec'] / 1000));
         const kernel = (pid: number) =>
             Effect.suspend(() => {
                 const record = Buffer.alloc(kinfo.size);
@@ -80,10 +80,11 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 Match.whenOr(constants.errno.ENOENT, constants.errno.ESRCH, () => Effect.succeedNone),
                 Match.orElse((code) => refused(call('instance', 'proc_pidpath', pid), code)),
             );
-            const values = Record.map(decodeKinfo(record), Number);
+            const decoded = decodeKinfo(record);
+            const values = Record.map(decoded, Number);
             const found = new ProcessInstance({
                 pid,
-                started: started(values),
+                started: started(decoded),
                 ppid: values['kp_eproc.e_ppid'],
                 pgid: values['kp_eproc.e_pgid'],
                 uid: values['kp_eproc.e_ucred.cr_uid'],
@@ -197,7 +198,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 return {
                     ...Record.map(counts, BigInt),
                     ri_flags: flags(usageFlags, bits),
-                    ...Record.map(decodeTicks(usage), (ticks) => Duration.nanos((BigInt(ticks) * BigInt(numer)) / BigInt(denom))),
+                    ...Record.map(decodeTicks(usage), (ticks) => Duration.nanos((ticks * BigInt(numer)) / BigInt(denom))),
                     ...Record.map(decodeBytes(usage), ByteSize.bytes),
                 };
             }),

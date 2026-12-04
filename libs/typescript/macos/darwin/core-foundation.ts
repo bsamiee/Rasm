@@ -17,7 +17,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
         const { kCFStringEncodingUTF16LE, kCFNumberFloat64Type, kCFNumberSInt64Type, kCFCompareGreaterThan, kCFURLPOSIXPathStyle, kCFPropertyListImmutable, errSecSuccess } = sdk.constants;
         const { errSecItemNotFound, errSecDuplicateItem, errSecAuthFailed, errSecInteractionNotAllowed, errSecMissingEntitlement } = sdk.constants;
         const { errSecCSStaticCodeNotFound, errSecCSNoSuchCode, errSecCSUnsigned, errSecCSSignatureFailed, errSecCSReqFailed } = sdk.constants;
-        const tags = new Map(
+        const tags: ReadonlyMap<number, PlatformError.SystemErrorTag> = new Map(
             Record.toEntries({
                 NotFound: [errSecItemNotFound, errSecCSStaticCodeNotFound, errSecCSNoSuchCode],
                 AlreadyExists: [errSecDuplicateItem],

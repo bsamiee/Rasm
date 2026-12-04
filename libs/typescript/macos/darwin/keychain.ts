@@ -18,7 +18,7 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
             const entries = Object.entries<string>(values);
             return { value: key, encoded: new Map(entries), decoded: new Map(Array.map(entries, ([name, text]) => [text, name] as const)) };
         });
-        const named = new Map(Record.collect(keys, (key, { value, decoded }) => [value, { key, decoded }] as const));
+        const named: ReadonlyMap<string, { readonly key: keyof typeof keys; readonly decoded: ReadonlyMap<string, string> }> = new Map(Record.collect(keys, (key, { value, decoded }) => [value, { key, decoded }] as const));
         const encode = (attributes: Attributes, stack: DisposableStack) =>
             cf.createValue(
                 Object.fromEntries(

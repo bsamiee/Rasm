@@ -35,7 +35,7 @@ const KernelStatistics = Layer.effect(
             Effect.suspend(() => (native.sysctl(mib, mib.length, into, BigUint64Array.of(BigInt(into.byteLength)), null, 0n) === 0 ? Effect.succeed(into) : refused({ module: SystemSamples.key, method: 'interfaces', syscall: 'sysctl', pathOrDescriptor: mib.join('.') })));
         const readInterface = (record: Buffer) => {
             const values = decodeInterface(record);
-            if ((Number(values.ifmd_flags) & running) !== running) {
+            if ((values.ifmd_flags & running) !== running) {
                 return Result.failVoid;
             }
             const sizes = Record.map(decodeTraffic(record), ByteSize.bytes);
@@ -81,7 +81,7 @@ const KernelStatistics = Layer.effect(
             }
             const usage = yield* processes.resourceUsage(self);
             return {
-                threads: Number(decodeTask(info).pti_threadnum),
+                threads: decodeTask(info).pti_threadnum,
                 virtual: ByteSize.bytes(decodeSizes(info).pti_virtual_size),
                 footprint: usage.ri_phys_footprint,
                 descriptors: held / fdinfo.size,
