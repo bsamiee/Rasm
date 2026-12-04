@@ -60,6 +60,16 @@ steps {
     }
   }
   ["clang-format-config"] = (everyFile("clang-format")) { glob = "**/.clang-format" }
+  ["clang-tidy-config"] {
+    glob = "**/.clang-tidy"
+    workspace_indicator = ".clang-tidy"
+    check = new CommandSpec {
+      command = new Command {
+        argv = List("clang-tidy", "--verify-config", "--config-file={{workspace_indicator}}")
+      }
+      effect = "read"
+    }
+  }
   ["cmake-presets"] {
     glob = "**/CMakePresets.json"
     workspace_indicator = "CMakePresets.json"

@@ -8,7 +8,6 @@ Checks:
     - clang-analyzer-*
     - concurrency-*
     - cppcoreguidelines-*
-    - custom-*
     - darwin-*
     - google-build-using-namespace
     - google-default-arguments
@@ -32,8 +31,8 @@ Checks:
     - -cppcoreguidelines-noexcept-destructor
     - -cppcoreguidelines-noexcept-move-operations
     - -cppcoreguidelines-noexcept-swap
-    - -cppcoreguidelines-non-private-member-variables-in-classes
     - -cppcoreguidelines-use-default-member-init
+    - -misc-non-private-member-variables-in-classes
     - -performance-faster-string-find
     # Binary numeric functions can require matching operand types
     - -bugprone-easily-swappable-parameters
@@ -102,7 +101,6 @@ CheckOptions:
     misc-const-correctness.WarnPointersAsValues: true
     # A name LLVM's symbol table lacks resolves to the private libc++ header defining it, which no unit includes
     misc-include-cleaner.IgnoreHeaders: '/c\+\+/v1/__[a-z_]+/[^/]+\.h'
-    misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
     modernize-use-auto.MinTypeNameLength: 0
     performance-inefficient-string-concatenation.StrictMode: true
     portability-restrict-system-includes.Includes: '*,-iosfwd,-ios,-streambuf,-istream,-ostream,-iostream,-fstream,-sstream,-spanstream,-syncstream,-strstream,-iomanip,-cassert,-assert.h,-regex,-execution,-csetjmp,-setjmp.h'
@@ -208,7 +206,7 @@ CustomChecks:
     - Name: leading-return
       Query: |-
           let c anyOf(hasAncestor(linkageSpecDecl()), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
-          match functionDecl(unless(isExternC()), unless(hasTrailingReturn()), unless(returns(voidType())), unless(returns(autoType())), unless(cxxConversionDecl()), unless(cxxMethodDecl(ofClass(isLambda()))), unless(isImplicit()), unless(isTemplateInstantiation()), unless(isExpansionInSystemHeader()), unless(c)).bind("function")
+          match functionDecl(unless(isExternC()), unless(hasTrailingReturn()), unless(cxxConstructorDecl()), unless(cxxDestructorDecl()), unless(returns(autoType())), unless(cxxConversionDecl()), unless(cxxMethodDecl(ofClass(isLambda()))), unless(isImplicit()), unless(isTemplateInstantiation()), unless(isExpansionInSystemHeader()), unless(c)).bind("function")
       Diagnostic:
           - BindName: function
             Message: 'Leading return type on a C++ function, declare `auto <name>(<parameters>) -> <type>`'
@@ -322,7 +320,7 @@ CustomChecks:
       Query: |-
           let entry functionDecl(anyOf(isMain(), isExternC(), cxxMethodDecl(anyOf(forEachOverridden(isExpansionInSystemHeader()), forEachOverridden(forEachOverridden(isExpansionInSystemHeader())), allOf(isOverride(), unless(forEachOverridden(anything())))))))
           let site stmt(unless(forCallable(entry)), unless(isInTemplateInstantiation()))
-          match callExpr(callee(functionDecl(anyOf(matchesName("^::std::chrono::[a-z_]+_clock::now$"), hasAnyName("::std::chrono::current_zone", "::std::filesystem::current_path", "::std::filesystem::temp_directory_path", "::getenv", "::secure_getenv", "::setlocale", "::localeconv", "::getcwd", "::time", "::clock", "::clock_gettime", "::clock_gettime_nsec_np", "::gettimeofday", "::mach_absolute_time", "::mach_approximate_time", "::mach_continuous_time", "::CFAbsoluteTimeGetCurrent", "::rand", "::random", "::arc4random", "::arc4random_buf", "::arc4random_uniform")))), site).bind("read")
+          match callExpr(callee(functionDecl(anyOf(matchesName("^::std::chrono::[a-z_]+_clock::now$"), hasAnyName("::std::chrono::current_zone", "::std::filesystem::current_path", "::std::filesystem::temp_directory_path", "::secure_getenv", "::getcwd", "::time", "::clock", "::clock_gettime", "::clock_gettime_nsec_np", "::gettimeofday", "::mach_absolute_time", "::mach_approximate_time", "::mach_continuous_time", "::CFAbsoluteTimeGetCurrent", "::random", "::arc4random", "::arc4random_buf", "::arc4random_uniform")))), site).bind("read")
           match cxxConstructExpr(hasDeclaration(cxxConstructorDecl(ofClass(hasName("::std::random_device")))), site).bind("read")
           match objcMessageExpr(isClassMessage(), anyOf(allOf(hasReceiverType(asString("NSDate")), hasAnySelector("date", "now")), allOf(hasReceiverType(asString("NSProcessInfo")), hasSelector("processInfo")), allOf(hasReceiverType(asString("NSLocale")), hasAnySelector("currentLocale", "autoupdatingCurrentLocale", "preferredLanguages")), allOf(hasReceiverType(asString("NSTimeZone")), hasAnySelector("localTimeZone", "systemTimeZone", "defaultTimeZone")), allOf(hasReceiverType(asString("NSUserDefaults")), hasSelector("standardUserDefaults"))), site).bind("read")
       Diagnostic:
