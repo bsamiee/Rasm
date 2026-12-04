@@ -27,7 +27,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
-        <GlobalPackageReference Remove="$(PackageId)" />
         <ProjectReference Include="CodeFixes/Rasm.Analyzers.CodeFixes.csproj" ReferenceOutputAssembly="false" OutputItemType="CodeFix" />
     </ItemGroup>
 

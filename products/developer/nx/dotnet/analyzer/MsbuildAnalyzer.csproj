@@ -44,7 +44,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Source Checksums">
-        <SourceChecksum Include="$(MSBuildProjectFile);@(Compile);$([MSBuild]::ValueOrDefault('$(NuGetLockFilePath)', 'packages.lock.json'))" />
+        <SourceChecksum Include="$(MSBuildProjectFile);@(Compile);packages.lock.json" />
     </ItemGroup>
 
     <ItemGroup Label="Test Access">
