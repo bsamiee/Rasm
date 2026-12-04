@@ -4,7 +4,7 @@ import { SshError } from '@rasm/ssh/error';
 import { Array, Effect, Exit, FileSystem, Path, Schema, Scope, Struct } from 'effect';
 import { NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-import { principal, printed, reasoned, Sshd, served } from '#/sshd';
+import { classify, principal, readLine, Sshd, served } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -17,7 +17,7 @@ const silent = socketServer({ host: '127.0.0.1', port: 0 }).pipe(
     Effect.filterOrFail(NetAddress.isInetAddress),
     Effect.map(({ port }) => ({ host: '127.0.0.1', port })),
 );
-const ending = Effect.flatMap(Effect.scope, Scope.fork);
+const forkScope = Effect.flatMap(Effect.scope, Scope.fork);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -34,9 +34,9 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
         Effect.fnUntraced(function* ({ preferred, env, taken }) {
             const sshd = yield* Sshd;
             const [{ ssh }, answering, refusing, quiet] = yield* Effect.all([sshd.client, sshd.port, sshd.port, silent]);
-            yield* sshd.listening(answering.inside);
+            yield* sshd.startSshd(answering.inside);
             const dials = { answering: answering.dial, refusing: refusing.dial, silent: quiet };
-            const host = yield* sshd.hosted('dialed', { route: { _tag: 'Direct', preferred: Array.map(preferred, (kind) => ({ ...dials[kind], timeout: 1000 })) } });
+            const host = yield* sshd.hostFor('dialed', { route: { _tag: 'Direct', preferred: Array.map(preferred, (kind) => ({ ...dials[kind], timeout: 1000 })) } });
             assert.strictEqual(yield* ssh.run(host, listener, { env }), `${{ preferred: answering.inside, stated: served }[taken]}\n`);
         }),
     );
@@ -46,8 +46,8 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const [{ ssh }, { inside, dial }] = yield* Effect.all([sshd.client, sshd.port]);
-            yield* sshd.listening(inside);
-            const host = yield* sshd.hosted('portless', {
+            yield* sshd.startSshd(inside);
+            const host = yield* sshd.hostFor('portless', {
                 ...dial,
                 route: {
                     _tag: 'Direct',
@@ -65,17 +65,17 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
         'keeps a shared connection on its dial while it lives, and chooses the dial again for each connection that starts',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
-            const [{ ssh, terminated }, { inside, dial }, answering] = yield* Effect.all([sshd.client, sshd.port, ending]);
-            const host = yield* sshd.hosted('chosen', { route: { _tag: 'Direct', preferred: [{ ...dial, timeout: 1000 }] } });
-            yield* Scope.provide(sshd.listening(inside), answering);
+            const [{ ssh, terminate }, { inside, dial }, answering] = yield* Effect.all([sshd.client, sshd.port, forkScope]);
+            const host = yield* sshd.hostFor('chosen', { route: { _tag: 'Direct', preferred: [{ ...dial, timeout: 1000 }] } });
+            yield* Scope.provide(sshd.startSshd(inside), answering);
             const first = yield* ssh.run(host, listener);
             yield* Scope.close(answering, Exit.void);
             const kept = yield* ssh.run(host, listener);
-            const stated = yield* Effect.andThen(terminated(host.name), ssh.run(host, listener));
-            yield* sshd.listening(inside);
-            const held = yield* ssh.run(host, listener);
-            const again = yield* Effect.andThen(terminated(host.name), ssh.run(host, listener));
-            assert.deepStrictEqual([first, kept, stated, held, again], [`${inside}\n`, `${inside}\n`, `${served}\n`, `${served}\n`, `${inside}\n`]);
+            const fallback = yield* Effect.andThen(terminate(host.name), ssh.run(host, listener));
+            yield* sshd.startSshd(inside);
+            const steady = yield* ssh.run(host, listener);
+            const again = yield* Effect.andThen(terminate(host.name), ssh.run(host, listener));
+            assert.deepStrictEqual([first, kept, fallback, steady, again], [`${inside}\n`, `${inside}\n`, `${served}\n`, `${served}\n`, `${inside}\n`]);
         }),
     );
 
@@ -84,12 +84,12 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const [{ ssh }, { inside }] = yield* Effect.all([sshd.client, sshd.port]);
-            yield* sshd.listening(inside);
+            yield* sshd.startSshd(inside);
             const hop = { name: 'hop', user: 'root', ...sshd.served.dial, identity: { _tag: 'Key', file: sshd.files.client }, trust: { _tag: 'HostKeys', keys: [sshd.trusted] } };
-            const host = yield* sshd.hosted('jumped', { host: sshd.name, port: inside, route: { _tag: 'Jump', hops: [hop] } });
+            const host = yield* sshd.hostFor('jumped', { host: sshd.name, port: inside, route: { _tag: 'Jump', hops: [hop] } });
             const shared = yield* ssh.run(host, listener);
             const own = yield* ssh.spawn(host, listener, { env: { SENT: 'sent' }, stdin: 'ignore' });
-            assert.deepStrictEqual([shared, yield* printed(own, 'the own connection')], [`${inside}\n`, `${inside}`]);
+            assert.deepStrictEqual([shared, yield* readLine(own, 'the own connection')], [`${inside}\n`, `${inside}`]);
         }),
     );
 
@@ -99,9 +99,9 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
             const [sshd, fs, path, spawner] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
             const [{ ssh }, folder] = yield* Effect.all([sshd.client, fs.makeTempDirectoryScoped()]);
             const socket = path.join(folder, 'agent');
-            yield* printed(yield* ChildProcess.make('ssh-agent', ['-D', '-a', socket], { stdin: 'ignore' }), 'ssh-agent');
+            yield* readLine(yield* ChildProcess.make('ssh-agent', ['-D', '-a', socket], { stdin: 'ignore' }), 'ssh-agent');
             const added = yield* spawner.exitCode(ChildProcess.make('ssh-add', ['-q', sshd.files.client], { env: { SSH_AUTH_SOCK: socket }, extendEnv: true, stdin: 'ignore' }));
-            const host = yield* sshd.hosted('agent', { identity: { _tag: 'Agent', socket } });
+            const host = yield* sshd.hostFor('agent', { identity: { _tag: 'Agent', socket } });
             assert.deepStrictEqual([added, yield* ssh.run(host, listener)], [0, `${served}\n`]);
         }),
     );
@@ -112,10 +112,10 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
             const sshd = yield* Sshd;
             const [{ ssh }, certified, bare] = yield* Effect.all([
                 sshd.client,
-                sshd.hosted(principal, { identity: { _tag: 'Key', file: sshd.files.certified, certificate: sshd.files.certificate }, trust: { _tag: 'Authority', keys: [sshd.signer] } }),
-                sshd.hosted('bare', { identity: { _tag: 'Key', file: sshd.files.certified } }),
+                sshd.hostFor(principal, { identity: { _tag: 'Key', file: sshd.files.certified, certificate: sshd.files.certificate }, trust: { _tag: 'Authority', keys: [sshd.signer] } }),
+                sshd.hostFor('bare', { identity: { _tag: 'Key', file: sshd.files.certified } }),
             ]);
-            assert.deepStrictEqual([yield* ssh.run(certified, listener), yield* reasoned(ssh.run(bare, listener))], [`${served}\n`, 'Unreachable']);
+            assert.deepStrictEqual([yield* ssh.run(certified, listener), yield* classify(ssh.run(bare, listener))], [`${served}\n`, 'Unreachable']);
         }),
     );
 
@@ -123,9 +123,9 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
         'refuses a host whose key its %s trust does not hold, and reports the failed verification',
         Effect.fnUntraced(function* (_tag) {
             const sshd = yield* Sshd;
-            const [{ ssh }, host] = yield* Effect.all([sshd.client, sshd.hosted(principal, { trust: { _tag, keys: ['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'] } })]);
+            const [{ ssh }, host] = yield* Effect.all([sshd.client, sshd.hostFor(principal, { trust: { _tag, keys: ['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'] } })]);
             const failed = yield* Effect.flip(ssh.run(host, listener));
-            assert.deepStrictEqual([yield* failed.pipe(Effect.fail, reasoned), Schema.is(SshError)(failed) && failed.message.includes('Host key verification failed.')], ['Unreachable', true]);
+            assert.deepStrictEqual([yield* failed.pipe(Effect.fail, classify), Schema.is(SshError)(failed) && failed.message.includes('Host key verification failed.')], ['Unreachable', true]);
         }),
     );
 });
