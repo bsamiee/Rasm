@@ -11,6 +11,7 @@ import Files
 import Host
 import IOKit
 import IOKit.hidsystem
+import OrderedCollections
 import Processes
 import SPI.AppKit
 import SPI.HIServices
@@ -57,7 +58,7 @@ package struct ActionStep: TaggedDecoding, Hashable, Sendable, CustomStringConve
     }
 
     enum TextRange: Decodable, Hashable, Sendable, CustomStringConvertible {
-        case characters(location: Int, length: Int)
+        case characters(Range<Int>)
         case text(String)
 
         init(from decoder: any Decoder) throws {
@@ -67,15 +68,16 @@ package struct ActionStep: TaggedDecoding, Hashable, Sendable, CustomStringConve
                 return
             }
             let bounds: [Int] = try value.decode([Int].self)
-            guard bounds.count == 2, bounds.allSatisfy({ bound in bound >= 0 }) else {
-                throw DecodingError.dataCorruptedError(in: value, debugDescription: "\(bounds) is not text or [location, length]")
+            let end: (partialValue: Int, overflow: Bool)? = bounds.count == 2 ? bounds[0].addingReportingOverflow(bounds[1]) : nil
+            guard let end, !end.overflow, bounds.allSatisfy({ bound in bound >= 0 }) else {
+                throw DecodingError.dataCorruptedError(in: value, debugDescription: "\(bounds) is not text or [location, length] within \(Int.max)")
             }
-            self = .characters(location: bounds[0], length: bounds[1])
+            self = .characters(bounds[0]..<end.partialValue)
         }
 
         var description: String {
             switch self {
-                case .characters(let location, let length): "\(location)+\(length)"
+                case .characters(let span): "\(span.lowerBound)+\(span.count)"
                 case .text(let text): text.debugDescription
             }
         }
@@ -193,7 +195,7 @@ package struct ActionStep: TaggedDecoding, Hashable, Sendable, CustomStringConve
     fileprivate enum ReadBack {
         case posting
         case change
-        case value(attribute: NSAccessibility.Attribute, before: AttributeValue.Scalar?, after: AttributeValue.Scalar)
+        case value(attribute: NSAccessibility.Attribute, before: AttributeValue.Scalar?, after: AttributeValue.Scalar, masked: Bool = false)
         case position(before: [Double])
 
         init(contact: Input.Contact, edges: Set<Input.Edge>) {
@@ -642,7 +644,7 @@ extension ActionStep {
         let value: String = read.element.text(.value) ?? ""
         let span: NSRange? =
             switch range {
-                case .characters(let location, let length): location + length <= value.utf16.count ? NSRange(location: location, length: length) : nil
+                case .characters(let span): span.upperBound <= value.utf16.count ? NSRange(span) : nil
                 case .text(let sought): value.range(of: sought).map { found in NSRange(found, in: value) }
             }
         guard let span else { throw unmatched }
@@ -666,9 +668,9 @@ extension ActionStep {
             raw.flatMap(AXTextMarker.decode)
         }
         let marking: AXTextMarkerRange? = markers.count == 2 ? AXTextMarkerRangeCreate(nil, markers[0], markers[1]) : nil
-        let webProcess: Bool = marked && element.actualProcess != element.process
+        let remote: Bool = try element.isRemoteWebContent
         let focused: AXError =
-            main != .success || read.element.values[.focused]?.bool == true || webProcess
+            main != .success || read.element.values[.focused]?.bool == true || remote
             ? main : AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.focused.rawValue as CFString, true as NSNumber)
         let selected: AXError =
             switch (focused, marking) {
@@ -705,7 +707,7 @@ extension ActionStep {
         let keyed: ExecutionPlan = .posting(
             route: .process(receiver: element.actualProcess),
             inputs: inputs,
-            readBack: .value(attribute: .value, before: .text(value), after: .text(expected)),
+            readBack: .value(attribute: .value, before: .text(value), after: .text(expected), masked: read.element.subrole == .secureTextField),
         )
         guard settled, try window?.value(.document)?.text == nil else {
             let skipped: ApplicationFailure =
@@ -777,9 +779,15 @@ extension ActionStep {
                 let placed: Element = try row.element().element
                 let index: Int? = placed.values[.index]?.number.map(Int.init)
                 guard let index, placed.frame.map({ frame in area.frame?.intersects(frame) ?? true }) ?? true else { return nil }
-                let cells: [AXUIElement] = Array(try row.elements(.children).map { cell throws(ApplicationFailure) -> [AXUIElement] in [cell] + (try cell.elements(.children)) }.joined())
-                let shown: [Element] = try cells.map { cell throws(ApplicationFailure) in try cell.element().element }
-                return StepOutcome.Scrolled.Row(index: index, label: placed.rowLabel(over: shown, in: [:])?.text)
+                var pending: [AXUIElement] = try row.elements(.children).reversed()
+                var seen: Set<AXUIElement> = [row]
+                var label: Control.Label? = placed.rowLabel(over: [], in: [:])
+                while label == nil, let next = pending.popLast() {
+                    guard seen.insert(next).inserted else { continue }
+                    label = try next.element().element.rowLabel(over: [], in: [:])
+                    pending += try next.elements(.children).reversed()
+                }
+                return StepOutcome.Scrolled.Row(index: index, label: label?.text)
             }.compactMap(\.self)
             return StepOutcome.Scrolled(horizontal: values[0], vertical: values[1], rows: list?.total, showing: rows)
         }
@@ -820,6 +828,7 @@ extension ActionStep {
         accessible: Bool,
     ) throws(ApplicationFailure) -> Plan {
         let attribute: NSAccessibility.Attribute = read.element.role == .row ? .selected : .value
+        let masked: Bool = read.element.subrole == .secureTextField
         let current = { () throws(ApplicationFailure) -> AttributeValue.Scalar? in try element.value(attribute)?.scalar }
         let shown: AttributeValue.Scalar? = read.element.values[attribute]?.scalar
         let settable: Bool = try accessible ? element.settable(attribute) : false
@@ -838,7 +847,8 @@ extension ActionStep {
                 ? Self.typing([(Key.special(.delete), [])])
                 : [Input(contact: .text(text), path: [], hold: .zero, modifiers: [], schedule: once, edges: everyEdge)]
             let entry: [Input] = Self.typing([(Key.character("a"), [.command])]) + body + Self.typing([(Key.special(.return), [])])
-            return try aim(entry, at: element, read: read, click: click, accessible: accessible, readBack: .value(attribute: attribute, before: shown, after: target), tried: tried)
+            let readBack: ReadBack = .value(attribute: attribute, before: shown, after: target, masked: masked)
+            return try aim(entry, at: element, read: read, click: click, accessible: accessible, readBack: readBack, tried: tried)
         }
         var date: Date?
         if case .date? = shown, let text = target.text {
@@ -875,7 +885,7 @@ extension ActionStep {
                         ? ApplicationFailure(subject: "value of \(element.name)", reason: .readBack(after))
                         : ApplicationFailure(answer, subject: "value of \(element.name)", process: element.process, call: .action),
                 )
-                switch (answer, after?.states(value, within: step) == true, target.text, value) {
+                switch (answer, after?.states(value, within: step, masked: masked) == true, target.text, value) {
                     case (.success, true, _, _): return (read.element.window, .proven(.value), [])
                     case (_, false, .some, _): return try typed([attempt])
                     case (_, false, .none, .bool): return try toggled([attempt])
@@ -985,28 +995,30 @@ extension ActionStep {
             try window.map { window throws(ApplicationFailure) -> AXError in
                 try (accessible ? window.settable(.main) : false) ? AXUIElementSetAttributeValue(window, NSAccessibility.Attribute.main.rawValue as CFString, true as NSNumber) : .success
             } ?? .success
-        let webProcess: Bool = try element.actualProcess == element.process ? false : element.parameterizedAttributes().contains(.textMarkerRangeForUIElement)
+        let remote: Bool = try element.isRemoteWebContent
         let selection: AXValue? = read.element.values[.selectedTextRange]?.range.flatMap { range in AXValue.encode(CFRange(location: range.location, length: range.length)) }
         let written: AXError =
-            switch (accessible && main == .success, webProcess, selection) {
+            switch (accessible && main == .success, remote, selection) {
                 case (false, _, _): main
                 case (true, false, _): AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.focused.rawValue as CFString, true as NSNumber)
                 case (true, true, .some(let selection)): AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedTextRange.rawValue as CFString, selection)
                 case (true, true, .none): .attributeUnsupported
             }
-        let application: AXUIElement? = written == .success && accessible && !webProcess ? element.process.map(AXUIElementCreateApplication) : nil
-        let holder: AXUIElement? = try application?.elements(.focusedUIElement).first
-        let editor: AXUIElement? = holder?.parent
-        let focused: Bool = try written == .success && accessible && webProcess ? element.value(.focused)?.bool == true : false
-        guard !focused, ![holder, editor].compactMap(\.self).contains(where: { held in CFEqual(held, element) }) else {
-            return (read.element.window, keyed, tried)
+        let asked: Bool = written == .success && accessible
+        let serving: OrderedSet<pid_t> = asked && !remote ? OrderedSet([element.process, element.actualProcess].compactMap(\.self)) : []
+        let holders: [AXUIElement] = Array(try serving.map { process throws(ApplicationFailure) in try AXUIElementCreateApplication(process).elements(.focusedUIElement) }.joined())
+        let focused: Bool =
+            try asked && remote
+            ? element.value(.focused)?.bool == true
+            : holders.contains { holder in CFEqual(holder, element) || holder.parent.map { editor in CFEqual(editor, element) } == true }
+        guard !focused else { return (read.element.window, keyed, tried) }
+        if case .success(.posting(let route, let clicked, _)) = click { return (read.element.window, .posting(route: route, inputs: clicked + typed, readBack: readBack), tried) }
+        let unheld = ApplicationFailure(subject: "focus of \(element.name)", reason: .readBack(holders.first.map { holder in AttributeValue.Scalar.text(holder.name) }))
+        switch (written, holders.isEmpty) {
+            case (.success, true) where !serving.isEmpty: return (read.element.window, keyed, tried + [StepOutcome.Attempt(route: .accessibility, failure: unheld)])
+            case (.success, _): throw unheld
+            case (let refused, _): throw ApplicationFailure(refused, subject: "focus of \(element.name)", process: element.process, call: .action)
         }
-        guard case .success(.posting(let route, let clicked, _)) = click else {
-            throw written == .success
-                ? ApplicationFailure(subject: "focus of \(element.name)", reason: .readBack(nil))
-                : ApplicationFailure(written, subject: "focus of \(element.name)", process: element.process, call: .action)
-        }
-        return (read.element.window, .posting(route: route, inputs: clicked + typed, readBack: readBack), tried)
     }
 
     fileprivate func run(
@@ -1213,18 +1225,16 @@ extension ActionStep {
                         case (.failure(let failure), false): return (undrawn, nil, StepOutcome.Attempt(route: kind, failure: failure))
                         case (.success(false), false), (.none, false): return (undrawn, nil, nil)
                     }
-                case .value(let attribute, let before, let after):
+                case .value(let attribute, let before, let after, let masked):
                     let deadline = started.advanced(by: messagingTimeout)
+                    let idled: Bool = try await session.drained(idles, clock: clock, within: clock.now.duration(to: deadline))
                     var read: AttributeValue.Scalar? = try await reading(attribute)
-                    if read?.states(after) != true, try await session.drained(idles, clock: clock, within: clock.now.duration(to: deadline)) {
-                        read = try await reading(attribute)
-                    }
-                    while read?.states(after) != true, clock.now < deadline,
+                    while !idled, read?.states(after, masked: masked) != true, clock.now < deadline,
                         try await session.next(heard, in: events, clock: clock, within: clock.now.duration(to: deadline)) != nil
                     {
                         read = try await reading(attribute)
                     }
-                    switch (read?.states(after) == true, read == before) {
+                    switch (read?.states(after, masked: masked) == true, read == before) {
                         case (true, _):
                             await session.prove(after: started.duration(to: clock.now))
                             return (.value, nil, nil)
@@ -1475,8 +1485,9 @@ extension ActionStep {
 }
 
 extension AttributeValue.Scalar {
-    fileprivate func states(_ asked: Self, within step: Double? = nil) -> Bool {
+    fileprivate func states(_ asked: Self, within step: Double? = nil, masked: Bool = false) -> Bool {
         switch (self, asked, number, asked.number, step) {
+            case (.text(let shown), .text(let goal), _, _, _) where masked: shown.utf16.count == goal.utf16.count
             case (.number(let shown), .bool(let flag), _, _, _): (shown != 0) == flag
             case (_, _, .some(let shown), .some(let goal), .some(let step)): abs(shown - goal) < step
             case (_, _, .some(let shown), .some(let goal), .none): Float(shown) == Float(goal)
