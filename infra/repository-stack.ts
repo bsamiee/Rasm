@@ -38,7 +38,7 @@ const Release = Schema.String.check(Schema.isPattern(/^[0-9.]+$/u));
 const Feed = Schema.TemplateLiteralParser(['SPARKLE_FEED_URL = ', Schema.URLFromString]);
 const Form = Schema.String.pipe(
     Schema.decodeTo(Schema.Unknown, {
-        decode: SchemaGetter.transformEffect((text: string, options) => Effect.try({ try: () => Yaml.parse(text), catch: (cause) => new SchemaIssue.InvalidValue({ expected: 'YAML', cause }, text, options) })),
+        decode: SchemaGetter.transformEffect((text: string, options) => Effect.mapError(Effect.fromResult(Yaml.parse(text)), (cause) => new SchemaIssue.InvalidValue({ expected: 'YAML', cause }, text, options))),
         encode: SchemaGetter.forbiddenEncoding,
     }),
     Schema.decodeTo(Schema.Struct({ description: Schema.NonEmptyString, labels: Schema.NonEmptyArray(Schema.Literals(Struct.keys(palette))) })),
