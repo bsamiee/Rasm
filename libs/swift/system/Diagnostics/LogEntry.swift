@@ -139,19 +139,17 @@ extension LogEntry.Source {
             levels.map { _ in types }, text.map { (text: String) -> NSPredicate in NSPredicate(format: "%K CONTAINS[c] %@", #keyPath(OSLogEntry.composedMessage), text) },
         ]
         guard levels == nil, text == nil else { return NSCompoundPredicate(andPredicateWithSubpredicates: scope + asked.compactMap(\.self)) }
-        var (code, location): (SecStaticCode?, CFURL?) = (nil, nil)
-        let created: OSStatus = image.map { (image: FilePath) -> OSStatus in unsafe SecStaticCodeCreateWithPath(URL(filePath: image.string) as CFURL, [], &code) } ?? errSecCSStaticCodeNotFound
-        let status: OSStatus = code.map { (code: SecStaticCode) -> OSStatus in unsafe SecCodeCopyPath(code, [], &location) } ?? created
-        let root: FilePath? =
-            switch (status, location) {
-                case (errSecSuccess, let location?): FilePath((location as URL).path(percentEncoded: false))
-                case (errSecCSStaticCodeNotFound, _): nil
-                case (let status, _): throw ProcessFailure(subject: subject, reason: .security(ProcessFailure.Status(security: status), nil))
-            }
+        let signing: SigningInformation?
+        do throws(ProcessFailure) {
+            signing = try image.flatMap { (image: FilePath) throws(ProcessFailure) -> SigningInformation? in try ProcessInstance.signingInformation(of: image) }
+        } catch  where error.reason == .security(ProcessFailure.Status(security: errSecCSStaticCodeNotFound), nil) {
+            signing = nil
+        }
+        let root: FilePath? = signing.map { (signing: SigningInformation) -> FilePath in FilePath(signing.location.path(percentEncoded: false)) }
         let sender: [NSPredicate] =
             root.map { (root: FilePath) -> [NSPredicate] in [NSPredicate(format: "senderImagePath == %@ OR senderImagePath BEGINSWITH %@", root.string, root.string + "/")] } ?? []
         let subsystem: [NSPredicate] =
-            root.flatMap { (root: FilePath) -> String? in Bundle(path: root.string)?.bundleIdentifier }
+            signing?.bundleIdentifier
             .map { (identifier: String) -> [NSPredicate] in
                 [NSPredicate(format: "%K == %@ OR %K BEGINSWITH %@", #keyPath(OSLogEntryLog.subsystem), identifier, #keyPath(OSLogEntryLog.subsystem), identifier + ".")]
             } ?? []
@@ -176,11 +174,12 @@ extension LogEntry {
                         case .process(let instance) where instance == current: try OSLogStore(scope: .currentProcessIdentifier)
                         case .process, .executable: try OSLogStore.local()
                     }
-                let earliest: Date =
+                let floor: Date =
                     switch source {
                         case .process(let instance): max(since, Date(timeIntervalSince1970: TimeInterval(instance.started) / TimeInterval(USEC_PER_SEC)))
-                        case .executable: try max(since, store.getEntries(at: store.position(date: since)).first { _ in true }?.date ?? .now)
+                        case .executable: since
                     }
+                let earliest: Date = try max(floor, store.getEntries(at: store.position(date: floor)).first { _ in true }?.date ?? .now)
                 var found: [Self] = []
                 var end: Date = .now
                 while found.count < limit, end > earliest {
