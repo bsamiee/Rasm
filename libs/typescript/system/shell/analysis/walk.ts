@@ -1,7 +1,7 @@
 import { Array, type Cause, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, Option, Predicate, Record, Ref, Stream } from 'effect';
 import { BinCmdOperator, type CallExpr, type Command, type Node, type Stmt, walk as visit, type Word } from 'sh-syntax';
-import { bind } from '#/analysis/binding';
-import { Invocation, Loop, Place, Program, Redirection, Stdin, Within, Written } from '#/analysis/invocation';
+import { Arguments } from '#/analysis/arguments';
+import { Invocation, Loop, Place, Program, Redirection, Stdin, Within } from '#/analysis/invocation';
 import { Callee, Flow, State } from '#/analysis/state';
 import type { ShellError } from '#/error';
 import { Binding } from '#/evaluation/binding';
@@ -15,6 +15,7 @@ import type { Script } from '#/syntax/script';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type CommandWord = Arguments['subcommands'][number];
 type Form = (stmt: Stmt, state: State, context: Context) => Effect.Effect<Flow, ShellError>;
 type Transfer = (simple: SimpleCommand, invocation: Invocation) => Effect.Effect<Flow, ShellError>;
 interface Visit {
@@ -32,8 +33,8 @@ interface Hosts {
 interface Body {
     readonly source: Effect.Effect<Option.Option<string>>;
     readonly shell: boolean;
-    readonly zero: Option.Option<Written>;
-    readonly operands: readonly Written[];
+    readonly zero: Option.Option<CommandWord>;
+    readonly operands: readonly CommandWord[];
     readonly frames: readonly Within[];
     readonly stdin: Stdin;
 }
@@ -123,7 +124,7 @@ class Context extends Data.Class<{
 
 class SimpleCommand extends Data.Class<{
     readonly stmt: Stmt;
-    readonly words: readonly Written[];
+    readonly words: readonly CommandWord[];
     readonly assigns: Invocation['assigns'];
     readonly redirections: readonly Redirection[];
     readonly scope: Scope;
@@ -137,7 +138,7 @@ class SimpleCommand extends Data.Class<{
     invoke(program: Program, usage: Option.Option<Usage> = Option.none()): Invocation {
         const { context, stmt, words, assigns, redirections } = this;
         const [cwd, { source, tree }] = [context.cwd(this.scope), context.script];
-        const args = bind(usage, words, cwd);
+        const args = Arguments.parse(usage, words, cwd);
         const opaque = Program.$match(program, { Function: () => false, Builtin: () => args.opaque && Option.isSome(usage), External: () => args.opaque, Unknown: () => true });
         const place = Option.match(context.remote, { onNone: () => Place.Local({ cwd }), onSome: (host) => Place.Remote({ host }) });
         const node = Option.liftPredicate(stmt, () => context.script === context.walk.origin);
@@ -173,7 +174,7 @@ const limit = (clause: Node, state: State, context: Context): ReadonlySet<string
     const written = descend([clause]).flatMap(({ node }) => (node.type === 'Word' ? Option.toArray(Expansion.text(Expansion.expand(node, context.script.dialect).expansion)) : []));
     return new Set([...held, ...written]);
 };
-const pass = (words: readonly Written[]): State['positional'] =>
+const pass = (words: readonly CommandWord[]): State['positional'] =>
     Option.map(
         Option.liftPredicate(words, (all) => all.every(({ exact }) => exact)),
         Array.map(({ binding }) => binding),
@@ -495,14 +496,14 @@ const execute = (expr: CallExpr, stmt: Stmt, state: State, scope: Scope, context
     );
     const words = Array.zipWith(expr.args, argExpansions, (word, expansion) => {
         const node = Option.filter(Option.some(word), () => expansion._tag === 'Expanded' && expansion.fields.length === 1 && context.script === context.walk.origin);
-        return expansion._tag === 'Expanded' ? expansion.fields.map((field) => new Written({ field, exact: expansion.exact, node })) : [];
+        return expansion._tag === 'Expanded' ? expansion.fields.map((field) => Arguments.word({ field, exact: expansion.exact, node })) : [];
     }).flat();
     const assigns = Array.zipWith(expr.assigns, assignExpansions, ({ name, value }, held) =>
         Option.match(held, {
-            onNone: () => [{ name: name?.value ?? '', value: Written.of('') }],
+            onNone: () => [{ name: name?.value ?? '', value: Arguments.word('') }],
             onSome: (expansion) => {
                 const node = Option.filter(Option.fromNullOr(value), () => expansion._tag === 'Expanded' && expansion.fields.length === 1 && context.script === context.walk.origin);
-                return expansion._tag === 'Expanded' ? Array.take(expansion.fields, 1).map((field) => ({ name: name?.value ?? '', value: new Written({ field, exact: expansion.exact, node }) })) : [];
+                return expansion._tag === 'Expanded' ? Array.take(expansion.fields, 1).map((field) => ({ name: name?.value ?? '', value: Arguments.word({ field, exact: expansion.exact, node }) })) : [];
             },
         }),
     ).flat();

@@ -1,12 +1,12 @@
 import { Array, Data, Equal, Match, Option } from 'effect';
 import { RedirOperator, type Stmt, type Word } from 'sh-syntax';
-import type { Arguments } from '#/analysis/binding';
-import { Binding } from '#/evaluation/binding';
+import type { Arguments } from '#/analysis/arguments';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type CommandWord = Arguments['subcommands'][number];
 type Place = Data.TaggedEnum<{ Local: { readonly cwd: Field }; Remote: { readonly host: Field } }>;
 type Program = Data.TaggedEnum<{ Builtin: { readonly name: string }; Function: { readonly name: string }; External: { readonly name: string }; Unknown: { readonly origin: Origin } }>;
 type Within = Data.TaggedEnum<{ Function: { readonly name: string }; Substitution: object; Subshell: object; Eval: object; Wrapper: { readonly name: string }; File: { readonly path: string } }>;
@@ -37,28 +37,6 @@ const modes: Partial<Record<RedirOperator, readonly ('read' | 'write' | 'append'
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Written extends Data.Class<{ readonly field: Field; readonly exact: boolean; readonly node: Option.Option<Word> }> {
-    get text(): Option.Option<string> {
-        return Option.filter(this.field.text, () => this.exact);
-    }
-
-    get binding(): Binding {
-        return Binding.from(this.text, this.field.origins);
-    }
-
-    test(pattern: RegExp): boolean {
-        return Option.exists(this.text, (text) => pattern.test(text));
-    }
-
-    spells(...words: readonly string[]): boolean {
-        return Option.exists(this.text, (text) => words.includes(text));
-    }
-
-    static of(text: string): Written {
-        return new Written({ field: Field.known(text), exact: true, node: Option.none() });
-    }
-}
-
 class Redirection extends Data.Class<{ readonly modes: NonNullable<(typeof modes)[RedirOperator]>; readonly descriptor: Option.Option<string>; readonly target: Option.Option<Field>; readonly text: Option.Option<string> }> {
     get stdin(): Stdin {
         const [copied, unknown] = [this.modes.includes('duplicate'), Field.unknown(Origin.Unsupported())];
@@ -87,9 +65,9 @@ class Invocation extends Data.Class<{
     readonly source: string;
     readonly start: number;
     readonly end: number;
-    readonly words: readonly Written[];
+    readonly words: readonly CommandWord[];
     readonly node: Option.Option<Stmt>;
-    readonly assigns: readonly { readonly name: string; readonly value: Written }[];
+    readonly assigns: readonly { readonly name: string; readonly value: CommandWord }[];
     readonly arguments: Arguments;
     readonly redirections: readonly Redirection[];
     readonly opaque: boolean;
@@ -175,7 +153,7 @@ class Invocation extends Data.Class<{
         return this.flags.every((bound) => bound.spells(...spellings));
     }
 
-    values(...spellings: readonly string[]): readonly Written[] {
+    values(...spellings: readonly string[]): readonly CommandWord[] {
         return this.flags.filter((bound) => bound.spells(...spellings)).flatMap(({ values }) => values);
     }
 
@@ -202,4 +180,4 @@ class Invocation extends Data.Class<{
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Invocation, Loop, Place, Program, Redirection, Stdin, Within, Written };
+export { Invocation, Loop, Place, Program, Redirection, Stdin, Within };

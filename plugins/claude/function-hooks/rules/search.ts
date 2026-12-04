@@ -1,5 +1,5 @@
 import type { FlagEdit, Table, Verdict } from '@rasm/agent-policy/policy';
-import type { Invocation, Written } from '@rasm/shell/invocation';
+import type { Invocation } from '@rasm/shell/invocation';
 import { Array, Effect, Filter, Option, Record, String, Struct } from 'effect';
 import { covers, execute } from '#/rules/rule';
 
@@ -46,7 +46,7 @@ const parseExec = ({ words, inner }: Invocation, bound: Bound) => {
     const command = Array.findFirst(inner, (nested) => Option.exists(Option.all([nested.head, head]), ([run, written]) => run === written));
     const given = Option.getOrElse(
         Option.map(command, ({ words: run }) => run),
-        Array.empty<Written>,
+        Array.empty<Invocation['words'][number]>,
     );
     const fed = given.flatMap(({ field }, at) => (field.pieces.some((piece) => piece._tag === 'Unknown' && piece.origin._tag === 'Input') ? [at] : []));
     const trailing = Array.isReadonlyArrayNonEmpty(given) && fed.length === 1 && fed[0] === given.length - 1 && Array.lastNonEmpty(given).field.pieces.length === 1;

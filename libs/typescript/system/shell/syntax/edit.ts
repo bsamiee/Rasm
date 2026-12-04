@@ -1,8 +1,7 @@
 import { Array, Data, Effect, Equal, Function, Match, Option, Predicate, Record, Redacted, Reducer, Result } from 'effect';
 import { CommandLine } from 'effect/process';
 import { type Assign, BinTestOperator, type File, type Lit, type Node, type Redirect, RedirOperator, type SglQuoted, type Stmt, UnTestOperator, type Word, type WordPart } from 'sh-syntax';
-import { bind } from '#/analysis/binding';
-import { Written } from '#/analysis/invocation';
+import { Arguments } from '#/analysis/arguments';
 import { ShellError } from '#/error';
 import { Expansion } from '#/evaluation/expansion';
 import { Field } from '#/evaluation/field';
@@ -577,18 +576,18 @@ const quote = (quoting: Option.Option<Quoting>, content: Content, dialect: Diale
 
 // --- [TEMPLATE]
 
-const evaluates = Effect.fnUntraced(function* (programs: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError>, words: readonly Written[], target: Word): Effect.fn.Return<boolean, ShellError> {
+const evaluates = Effect.fnUntraced(function* (programs: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError>, words: readonly Arguments['code'][number][], target: Word): Effect.fn.Return<boolean, ShellError> {
     const program = Option.map(
         Option.flatMap(Array.head(words), (held) => held.text),
         (name) => name.slice(name.lastIndexOf('/') + 1),
     );
-    const { code, commands, flags } = bind(Option.flatten(yield* Effect.transposeOption(Option.map(program, programs))), words, Field.known('/'));
-    const holds = ({ node }: Written) => Option.exists(node, (word) => word === target);
+    const { code, commands, flags } = Arguments.parse(Option.flatten(yield* Effect.transposeOption(Option.map(program, programs))), words, Field.known('/'));
+    const holds = ({ node }: Arguments['code'][number]) => Option.exists(node, (word) => word === target);
     const attached = flags.some(({ spelled, values }) => holds(spelled) && values.some((value) => code.includes(value)));
     return code.some(holds) || attached || Option.isSome(yield* Effect.findFirst(commands.filter(Array.some(holds)), (list) => evaluates(programs, list, target)));
 });
-const spell = (text: Option.Option<string>, node: Option.Option<Word>) => new Written({ field: Option.match(text, { onNone: () => Field.unknown(Origin.Unsupported()), onSome: Field.known }), exact: true, node });
-const argvOf = (command: Node, literal: (word: Word) => Option.Option<string>, held: number | null, target: Option.Option<Word>): readonly Written[] =>
+const spell = (text: Option.Option<string>, node: Option.Option<Word>) => Arguments.word({ field: Option.match(text, { onNone: () => Field.unknown(Origin.Unsupported()), onSome: Field.known }), exact: true, node });
+const argvOf = (command: Node, literal: (word: Word) => Option.Option<string>, held: number | null, target: Option.Option<Word>): readonly Arguments['code'][number][] =>
     Match.value(command).pipe(
         Match.when({ type: 'CallExpr' }, ({ args }) => args.map((word) => spell(literal(word), Option.some(word)))),
         Match.when({ type: 'DeclClause' }, ({ variant, args }) => [
