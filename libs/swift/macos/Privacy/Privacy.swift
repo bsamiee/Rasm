@@ -45,18 +45,14 @@ package enum Permission: CaseIterable, Sendable {
         }
     }
 
-    private var access: IOHIDAccessType {
-        let (generation, known): (UInt64, IOHIDAccessType?) = Self.authorizations.withLock { state in (state.generation, state.known?[self]) }
-        if let known { return known }
-        let read: IOHIDAccessType = TCCAccessPreflight(host.service, nil)
-        Self.authorizations.withLock { state in
-            if state.generation == generation { state.known?[self] = read }
-        }
-        return read
-    }
-
     package var missing: PrivacyFailure? {
-        let state: IOHIDAccessType = access
+        let (generation, known): (UInt64, IOHIDAccessType?) = Self.authorizations.withLock { held in (held.generation, held.known?[self]) }
+        let state: IOHIDAccessType = known ?? TCCAccessPreflight(host.service, nil)
+        if known == nil {
+            Self.authorizations.withLock { held in
+                if held.generation == generation { held.known?[self] = state }
+            }
+        }
         guard state != kIOHIDAccessTypeGranted else { return nil }
         let settings: URL = Self.settings.appending(queryItems: [URLQueryItem(name: host.anchor, value: nil)])
         let reason: PrivacyFailure.Reason =
@@ -86,9 +82,9 @@ package enum Permission: CaseIterable, Sendable {
     }
 
     private static func invalidate() {
-        authorizations.withLock { state in
-            state.generation &+= 1
-            state.known?.removeAll()
+        authorizations.withLock { held in
+            held.generation &+= 1
+            held.known?.removeAll()
         }
     }
 
