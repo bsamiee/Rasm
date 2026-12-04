@@ -1,8 +1,8 @@
-import { Array, type Cause, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, Option, Predicate, Record, Ref, Stream } from 'effect';
+import { Array, type Cause, Combiner, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, Option, Predicate, Record, Ref, Stream, Struct } from 'effect';
 import { BinCmdOperator, type CallExpr, type Command, type Node, RedirOperator, type Stmt, walk as visit, type Word } from 'sh-syntax';
 import { Arguments } from '#/analysis/arguments';
 import { Invocation } from '#/analysis/invocation';
-import { Callee, Flow, State } from '#/analysis/state';
+import { State } from '#/analysis/state';
 import type { ShellError } from '#/error';
 import { Binding } from '#/evaluation/binding';
 import { Expansion } from '#/evaluation/expansion';
@@ -21,6 +21,7 @@ type Program = Invocation['program'];
 type Within = Invocation['within'][number];
 type Stdin = Invocation['stdin'];
 type Redirection = Invocation['redirections'][number];
+type Channel = keyof typeof channels;
 type Form = (stmt: Stmt, state: State, context: Context) => Effect.Effect<Flow, ShellError>;
 type Transfer = (simple: SimpleCommand, invocation: Invocation) => Effect.Effect<Flow, ShellError>;
 interface Visit {
@@ -62,6 +63,7 @@ const modes: Partial<Record<RedirOperator, Redirection['modes']>> = {
     [RedirOperator.AppAll]: ['write'],
     [RedirOperator.AppAllClob]: ['write'],
 };
+const status = '?';
 const specials = ['PWD', 'OLDPWD', 'HOME', 'IFS'] as const;
 const arithmetic: ReadonlySet<string | undefined> = new Set(['ArithmCmd', 'ArithmExp', 'BinaryArithm', 'CallArithm', 'CStyleLoop', 'FlagsArithm', 'LetClause', 'ParenArithm', 'UnaryArithm'] satisfies readonly Node['type'][]);
 const subscripts: ReadonlySet<string | null> = new Set(['index', 'offset', 'length', 'subscripts']);
@@ -76,6 +78,60 @@ const Place = Data.taggedEnum<Place>();
 const Program = Data.taggedEnum<Program>();
 const Within = Data.taggedEnum<Within>();
 const Stdin = Data.taggedEnum<Stdin>();
+const reached = Option.makeReducer(Combiner.make((self: State, that: State) => self.join(that)));
+const channels = Struct.Record(['zero', 'nonzero', 'breaks', 'continues', 'returns', 'exits'], reached);
+const flowReducer = Struct.makeReducer({ ...channels, found: Array.getReadonlyReducerConcat<Invocation>() });
+
+class Flow extends Data.Class<Readonly<typeof flowReducer.initialValue>> {
+    static readonly none = new Flow(flowReducer.initialValue);
+
+    static of(channel: Channel, state: State, found: readonly Invocation[] = []): Flow {
+        return new Flow({ ...flowReducer.initialValue, [channel]: Option.some(state), found });
+    }
+
+    static status(zero: Option.Option<State>, nonzero: Option.Option<State>, found: readonly Invocation[] = []): Flow {
+        return new Flow({ ...flowReducer.initialValue, zero: Option.map(zero, (state) => state.bind(status, Binding.Known({ value: '0' }))), nonzero: Option.map(nonzero, (state) => state.bind(status, Binding.Unknown({ origins: HashSet.empty() }))), found });
+    }
+
+    static havoc(state: State, found: readonly Invocation[]): Flow {
+        return Flow.status(Option.some(state.havoc()), Option.some(state.havoc()), found);
+    }
+
+    static join(joining: readonly Flow[]): Flow {
+        return new Flow(flowReducer.combineAll(joining));
+    }
+
+    prepend(found: readonly Invocation[]): Flow {
+        return new Flow({ ...this, found: [...found, ...this.found] });
+    }
+
+    route<C extends Channel>(sources: Readonly<Record<C, readonly Channel[]>>): Flow {
+        return new Flow({ ...this, ...Record.map(sources, (from) => reached.combineAll(from.map((channel) => this[channel]))) });
+    }
+
+    map(change: (state: State) => State): Flow {
+        return new Flow({ ...this, ...Record.map(channels, (_, channel) => Option.map(this[channel], change)) });
+    }
+
+    branch<C extends Channel, E, R>(arms: Readonly<Record<C, (state: State) => Effect.Effect<Flow, E, R>>>): Effect.Effect<Flow, E, R> {
+        return Effect.map(
+            Effect.forEach(Record.toEntries(arms), ([channel, arm]) => Effect.transposeOption(Option.map(this[channel], arm))),
+            (ran) => Flow.join([this.route(Record.map(arms, () => [])), ...Array.getSomes(ran)]),
+        );
+    }
+
+    contain(outer: State): Flow {
+        return Flow.status(Option.as(reached.combine(this.zero, this.exits), outer), Option.as(reached.combine(this.nonzero, this.exits), outer), this.found);
+    }
+
+    conclude(change: (state: State) => State): Flow {
+        return this.route({ zero: ['zero', 'returns'], nonzero: ['nonzero', 'returns'], returns: [], breaks: [], continues: [] }).map(change);
+    }
+
+    andThen<E, R>(step: (state: State) => Effect.Effect<Flow, E, R>): Effect.Effect<Flow, E, R> {
+        return this.route({ zero: ['zero', 'nonzero'], nonzero: [] }).branch({ zero: step });
+    }
+}
 
 class Context extends Data.Class<{
     readonly walk: Hosts & { readonly origin: Script; readonly files: Ref.Ref<HashMap.HashMap<string, Option.Option<string>>> };
@@ -501,7 +557,7 @@ const transfers: Readonly<Record<string, Transfer>> = {
     echo: spawn(echo),
     printf: spawn(printf),
 };
-const call = (simple: SimpleCommand, name: string, { body, script }: Extract<Callee, { readonly _tag: 'Defined' }>): Effect.Effect<Flow, ShellError> => {
+const call = (simple: SimpleCommand, name: string, { body, script }: { readonly body: Stmt; readonly script: Script }): Effect.Effect<Flow, ShellError> => {
     const { context, state } = simple;
     const locals = descend([body]).flatMap(({ node }) => (node.type === 'DeclClause' && declarators.has(node.variant?.value) ? node.args.flatMap((declared) => Array.fromNullishOr(declared.name?.value)) : []));
     const entered = context.read(script, [body]).enter(Within.Function({ name }));
@@ -517,7 +573,13 @@ const resolve = Effect.fnUntraced(function* (simple: SimpleCommand, name: string
         () => spawn(Option.none),
     );
     const program = own ? Program.Builtin({ name }) : Program.External({ name: short });
-    const flows = yield* Effect.forEach(simple.state.functions.get(name), (callee) => (callee._tag === 'Defined' ? call(simple, name, callee) : transfer(simple, simple.invoke(program, usage))));
+    const flows = yield* Effect.forEach(
+        simple.state.functions.get(name),
+        Option.match({
+            onNone: () => transfer(simple, simple.invoke(program, usage)),
+            onSome: (callee) => call(simple, name, callee),
+        }),
+    );
     return Flow.join(flows);
 });
 const execute = (expr: CallExpr, stmt: Stmt, state: State, scope: Scope, context: Context): Effect.Effect<Flow, ShellError> => {
@@ -661,7 +723,7 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
     CaseClause: (clause) => (_, state, context) => concretize([...Array.fromNullishOr(clause.word), ...clause.items.flatMap(({ patterns }) => patterns)], state, context, (scope) => select(clause, state, scope, context)),
     FuncDecl: (declared) => (stmt, state, context) => {
         const names = [...Array.fromNullishOr(declared.name), ...declared.names].map(({ value }) => value);
-        return Effect.succeed(Flow.status(Option.some(state.define(names, Callee.Defined({ body: declared.body ?? stmt, script: context.script }))), Option.none()));
+        return Effect.succeed(Flow.status(Option.some(state.define(names, declared.body ?? stmt, context.script)), Option.none()));
     },
     DeclClause: (clause) => (stmt, state, context) => concretize([clause], state, context, (scope) => Effect.succeed(declare(clause, new SimpleCommand({ stmt, words: [], assigns: [], redirections: redirect(stmt, scope, context), scope, state, context })))),
     ArithmCmd: (clause) => (_, state, context) => concretize([clause], state, context, () => Effect.succeed(Flow.status(Option.some(forget(clause, state)), Option.some(forget(clause, state))))),
