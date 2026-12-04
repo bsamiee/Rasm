@@ -4,7 +4,6 @@ import type { Assign, BinaryCmd, Lit, Node, Redirect, SglQuoted, Stmt, Word, Wor
 import { ShellError } from '#/error';
 import { Expansion } from '#/evaluation/expansion';
 import { breaks, type Change, Content, grammarOf, hole, quote, Quoting, quotingAt, type Refused, refusal, shapeOf } from '#/syntax/construction';
-import { identifier } from '#/syntax/dialect';
 import { Fragment, Script } from '#/syntax/script';
 import type { Tree } from '#/syntax/tree';
 
@@ -24,6 +23,8 @@ interface Unit {
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
+
+const identifier = /^[A-Za-z_]\w*$/u;
 
 const joints = {
     ';': { text: '; ', separates: true, pipes: false },

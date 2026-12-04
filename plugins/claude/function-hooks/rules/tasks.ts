@@ -1,7 +1,7 @@
 import type { Table, Verdict } from '@rasm/agent-policy/policy';
 import { Call } from '@rasm/agent-report';
 import { Shell } from '@rasm/shell';
-import { posix } from '@rasm/shell/dialect';
+import { Dialect } from '@rasm/shell/dialect';
 import type { Invocation } from '@rasm/shell/invocation';
 import { Array, Cache, Config, Effect, FileSystem, Filter, Function, Match, Option, Path, Predicate, Record, Schema, String } from 'effect';
 import type { Word } from 'sh-syntax';
@@ -20,7 +20,7 @@ const LAUNCHERS: ReadonlySet<string> = new Set(['', 'pnpm exec', 'npx', 'uv run'
 const LAUNCHER_PROGRAMS: ReadonlySet<string> = new Set([...LAUNCHERS].flatMap((launcher) => launcher.split(' ').slice(0, 1).filter(String.isNonEmpty)));
 const BOUNDED_PROGRAMS: ReadonlySet<string> = new Set([...LAUNCHER_PROGRAMS, 'timeout']);
 const PLAIN_WORD = /^[\w./:@%+=,-]+$/u;
-const RUN_COMMANDS_SHELL = posix('sh', {});
+const RUN_COMMANDS_SHELL = Dialect.posix('sh', {});
 const finiteVerbs: ReadonlySet<string> = new Set(['sync', 'sync:check', 'conformance:check']);
 const stackOperations: Readonly<Record<string, { readonly aggregate: string; readonly args: readonly string[]; readonly applies: boolean }>> = {
     up: { aggregate: 'deploy', args: [], applies: true },

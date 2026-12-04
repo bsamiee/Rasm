@@ -3,7 +3,7 @@ import { ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { createSourceIndex, type DblQuoted, ErrorCode, type Node, ParseError, ShSyntaxError, type Word, type WordPart } from 'sh-syntax';
 import type { Processor } from 'sh-syntax/sync';
 import { Place } from '#/analysis/invocation';
-import { builtins, interpret } from '#/analysis/walk';
+import { interpret } from '#/analysis/walk';
 import { ShellError } from '#/error';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
@@ -11,7 +11,7 @@ import { Scope } from '#/evaluation/scope';
 import { catalog } from '#/programs/catalog';
 import type { Usage } from '#/programs/usage';
 import { interpolate } from '#/syntax/construction';
-import { type Dialect, probe } from '#/syntax/dialect';
+import { Dialect } from '#/syntax/dialect';
 import { type Edit, Editor } from '#/syntax/edit';
 import { Fragment, Script } from '#/syntax/script';
 import { Tree } from '#/syntax/tree';
@@ -56,7 +56,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                         Match.orElse((error) => ShellError.of({ _tag: 'Host' }, dialect.binary)(error)),
                     ),
             });
-        const detect = (at: Parameters<typeof probe>[0]) => Effect.provideService(probe(at, builtins, parse), ChildProcessSpawner.ChildProcessSpawner, spawner);
+        const detect = (at: Parameters<typeof Dialect.probe>[0]) => Effect.provideService(Dialect.probe(at, parse), ChildProcessSpawner.ChildProcessSpawner, spawner);
         const dialects = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (at: { readonly shell: string; readonly environment: Readonly<Record<string, string>> }) => Effect.option(detect(at)) });
         const locate = Effect.fnUntraced(function* (dialect: Dialect, at: { readonly cwd?: string; readonly operands?: readonly string[] }) {
             const logical = Record.get(dialect.environment, 'PWD');

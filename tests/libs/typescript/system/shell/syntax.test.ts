@@ -59,7 +59,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('syntax', (suite) => {
         'probes the options and the command, global, and suffix aliases a shell sets at startup or in a file sourced first, whatever the startup prints, as each shell running them shows',
         Effect.fnUntraced(function* () {
             const [oracle, { probed }] = yield* Effect.all([Oracle, Dialects]);
-            const home = yield* oracle.zshenv(String.raw`print -r -- '"'; printf '\0rasm'; setopt nonomatch; alias ll='rec -l' quoted='it'\''s' tabbed=$'rec \tt'; alias -g G=mid; alias -s txt=rec`);
+            const home = yield* oracle.zshenv(String.raw`print -r -- '"'; printf '\0shell-probe'; setopt nonomatch; alias ll='rec -l' quoted='it'\''s' tabbed=$'rec \tt'; alias -g G=mid; alias -s txt=rec`);
             const [bashenv, sourced] = yield* Effect.all([oracle.written('echo noise; shopt -s expand_aliases nullglob; alias q=\'rec "b c" d\' p=plain'), oracle.written('alias s=\'rec "s t"\'')]);
             const [zsh, bash, dash] = yield* Effect.all([probed('zsh', { ZDOTDIR: home }), probed('bash', { BASH_ENV: bashenv }), probed('dash', {}, sourced)], { concurrency: 'unbounded' });
             const binary = yield* oracle.located('dash');

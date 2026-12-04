@@ -571,9 +571,9 @@ const split = (chunks: readonly Chunk[], ifs: Option.Option<string>, dialect: Di
         (literal: boolean) =>
         (state: Splitting): Splitting => {
             const kept = Match.value({ after: state.after, literal }).pipe(
-                Match.when({ after: false }, () => dialect.supports('leadingnulls')),
+                Match.when({ after: false }, () => dialect.supports('leadingNulls')),
                 Match.when({ literal: true }, () => dialect.supports('nulls')),
-                Match.orElse(() => dialect.supports('expandednulls')),
+                Match.orElse(() => dialect.supports('expandedNulls')),
             );
             return kept ? { ...state, current: { ...state.current, certain: true }, started: true, spaced: false, after: false } : state;
         };
@@ -590,7 +590,7 @@ const split = (chunks: readonly Chunk[], ifs: Option.Option<string>, dialect: Di
             .matchAll(pattern)
             .flatMap(([piece, space, delimiter]) =>
                 Match.value({ space, delimiter }).pipe(
-                    Match.when({ space: Match.string }, (found) => (hard ? Array.makeBy(found.space.length, () => delimit) : [end(true, dialect.supports('leadingnulls'))])),
+                    Match.when({ space: Match.string }, (found) => (hard ? Array.makeBy(found.space.length, () => delimit) : [end(true, dialect.supports('leadingNulls'))])),
                     Match.when({ delimiter: Match.string }, () => [delimit]),
                     Match.orElse(() => [append({ ...text, text: piece })]),
                 ),
@@ -599,13 +599,13 @@ const split = (chunks: readonly Chunk[], ifs: Option.Option<string>, dialect: Di
     const read = (chunk: Chunk, at: { readonly literal: boolean; readonly hard: boolean }): readonly ((state: Splitting) => Splitting)[] =>
         Chunk.$match(chunk, {
             Break: ({ split: joins }) =>
-                Match.value({ hard: at.hard, glue: Option.getOrUndefined(joins && dialect.supports('ifsjoin') ? glue : Option.none()) }).pipe(
+                Match.value({ hard: at.hard, glue: Option.getOrUndefined(joins && dialect.supports('ifsJoin') ? glue : Option.none()) }).pipe(
                     Match.when({ hard: true }, () => [delimit]),
                     Match.when({ glue: Match.string }, (found) => read(Chunk.Text({ text: found.glue, quoted: false, split: true, glob: false, secret: false }), at)),
-                    Match.orElse(() => [end(true, dialect.supports('leadingnulls'))]),
+                    Match.orElse(() => [end(true, dialect.supports('leadingNulls'))]),
                 ),
             Items: ({ items, spread }) =>
-                spread && !dialect.supports('listnulls')
+                spread && !dialect.supports('listNulls')
                     ? items.flatMap((item, index) => [...(index === 0 ? [] : [push]), ...(item === '' ? [] : [append(quote(item))])])
                     : Array.intersperse(
                           items.map((item) => append(quote(item))),
@@ -627,8 +627,8 @@ const split = (chunks: readonly Chunk[], ifs: Option.Option<string>, dialect: Di
         const empty = chunk._tag === 'Refusal' || (chunk._tag === 'Text' && chunk.text === '');
         const regional = chunk._tag === 'Break' || (chunk._tag === 'Text' && chunk.split);
         const starts = regional && chunk._tag === 'Text' && !held.joined;
-        const hard = regional && (starts ? held.listed && !dialect.supports('listspaces') : held.hard);
-        const leaked = held.open && lone && !dialect.supports('adjacentnulls');
+        const hard = regional && (starts ? held.listed && !dialect.supports('listSpaces') : held.hard);
+        const leaked = held.open && lone && !dialect.supports('adjacentNulls');
         const next = {
             open: lone || (held.open && empty),
             listed: chunk._tag === 'Items' && chunk.spread ? Array.isReadonlyArrayNonEmpty(chunk.items) : held.listed && !starts,
@@ -638,7 +638,7 @@ const split = (chunks: readonly Chunk[], ifs: Option.Option<string>, dialect: Di
         return [next, leaked ? [append(Chunk.Unknown({ origin: Origin.Bytes(), certain: true, many: false }))] : read(chunk, { literal: trailing && at === chunks.length - 1, hard })] as const;
     });
     const last = steps.flat().reduce((state, step) => step(state), emptySplit);
-    const pending = !last.started && region.listed && !dialect.supports('listnulls');
+    const pending = !last.started && region.listed && !dialect.supports('listNulls');
     const fields = [...last.fields, ...(last.started ? [last.current] : []), ...(pending ? [{ ...last.current, certain: true }] : [])];
     const nulled = Array.isReadonlyArrayEmpty(fields) && chunks.every((chunk) => chunk._tag === 'Refusal' || (chunk._tag === 'Text' && chunk.text === '')) && chunks.some((chunk) => chunk._tag === 'Text' && chunk.quoted);
     return { fields: nulled ? [{ ...blank, certain: true }] : fields, exact: last.exact && (!last.started || last.current.certain) };

@@ -145,7 +145,7 @@ const evaluate = (expression: ArithmExpr | null, scope: Scope, at: Operands): Ou
                 Word: (word): Outcome => {
                     const [next, text] = at.text(word, scope);
                     const written = Option.filter(Option.map(text, String.trim), String.isNonEmpty);
-                    const quoted = word.parts.some((part) => part.type === 'SglQuoted' || (part.type === 'DblQuoted' && !at.dialect.supports('quotedarithmetic')));
+                    const quoted = word.parts.some((part) => part.type === 'SglQuoted' || (part.type === 'DblQuoted' && !at.dialect.supports('quotedArithmetic')));
                     return [next, quoted ? Refused() : Option.match(written, { onNone: () => Unknown(), onSome: (raw) => read(raw, next, at.dialect, HashSet.empty()) })];
                 },
                 ParenArithm: ({ x }) => evaluate(x, scope, at),

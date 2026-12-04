@@ -10,7 +10,7 @@ import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
 import type { Scope } from '#/evaluation/scope';
 import type { Usage } from '#/programs/usage';
-import { posix } from '#/syntax/dialect';
+import { Dialect } from '#/syntax/dialect';
 import type { Script } from '#/syntax/script';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -332,7 +332,7 @@ const nest = Effect.fnUntraced(function* (simple: SimpleCommand, invocation: Inv
     const inner = yield* Effect.forEach(
         embed(invocation, remote, context),
         Effect.fnUntraced(function* (body) {
-            const probed = Option.isSome(args.host) ? Option.some(posix('sh', {})) : yield* context.walk.probe(body.shell ? shell : 'sh', context.script.dialect.environment);
+            const probed = Option.isSome(args.host) ? Option.some(Dialect.posix('sh', {})) : yield* context.walk.probe(body.shell ? shell : 'sh', context.script.dialect.environment);
             const source = yield* Effect.fromOption(Option.filter(yield* body.source, (written) => !context.saw(remote, written)));
             const script = yield* Effect.fromOption(yield* Effect.option(context.walk.parse(source, yield* Effect.fromOption(probed))));
             const zero = Option.getOrElse(
@@ -641,8 +641,6 @@ const interpret = Effect.fnUntraced(function* (script: Script, hosts: Hosts) {
     const context = new Context({ walk: { ...hosts, origin: script, files }, script, remote: Option.none(), visited: HashSet.make([Option.none(), script.source] as const), aliased: new Set(), calls: new Set(), at });
     return Array.dedupe((yield* run(script.syntax.stmts, State.start(script.scope, script.dialect), context)).found);
 });
-const builtins = Record.keys(transfers);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { builtins, interpret };
+export { interpret };
