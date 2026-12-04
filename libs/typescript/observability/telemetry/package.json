@@ -1,7 +1,7 @@
 {
     "name": "@rasm/telemetry",
     "version": "0.1.0",
-    "description": "Logs, traces, and metrics of Effect programs exported over OTLP, with Node log rotation, crash reports, runtime and host metrics, and the system log and system samples contracts an operating system library implements",
+    "description": "Logs, traces, and metrics of Effect programs over OTLP, with log rotation and crash reports on Node",
     "license": "MIT",
     "repository": {
         "type": "git",

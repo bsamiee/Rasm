@@ -212,7 +212,7 @@ const toRotatingFile = Effect.fnUntraced(function* <Message>(self: Logger.Logger
         Result.try(() => append(`${self.log(entry)}\n`, entry.date.getTime())).pipe(
             Result.match({
                 onSuccess: () => MutableRef.set(failing, false),
-                onFailure: (cause) => MutableRef.getAndSet(failing, true) || process.stderr.write(`Log record append failed for ${file}: ${Formatter.format(cause)}\n`),
+                onFailure: (cause) => MutableRef.getAndSet(failing, true) || process.stderr.write(`${file}: log record append failed, ${Formatter.format(cause)}\n`),
             }),
         );
     });
@@ -423,7 +423,7 @@ const layerRuntimeMetrics = Effect.gen(function* () {
     const [collected, queued, ran] = [Metric.histogram(METRIC_V8JS_GC_DURATION, { boundaries: DURATIONS }), Metric.histogram('nodejs.threadpool.work.queue.duration', { boundaries: DURATIONS }), Metric.histogram('nodejs.threadpool.work.run.duration', { boundaries: DURATIONS })];
     yield* Effect.sleep(interval).pipe(
         Effect.andThen(sample),
-        Effect.catch((error) => Effect.logWarning('Runtime metrics sample failed', error)),
+        Effect.catch((error) => Effect.logWarning('runtime metrics sample failed', error)),
         Effect.forever,
         Effect.forkScoped,
     );
@@ -472,7 +472,7 @@ const layerNode = ({ resource, level, filter, file }: { readonly resource: Param
                 onSome: (log) =>
                     toSystemLog(record, resource.serviceName, log).pipe(
                         Effect.map((logger) => Layer.merge(Logger.layer([logger], { mergeWithExisting: true }), Layer.succeed(References.MinimumLogLevel, 'Trace'))),
-                        Effect.catch((error) => Effect.as(Effect.logWarning('System log unavailable', error), Layer.empty)),
+                        Effect.catch((error) => Effect.as(Effect.logWarning('system log unavailable', error), Layer.empty)),
                     ),
             }),
         ),
@@ -513,11 +513,11 @@ const layerNodeFromConfig = Effect.fnUntraced(function* ({ resource, target, lev
     const path = file ?? join(envPaths(resource.serviceName, { suffix: '' }).log, `${resource.serviceName}.log`);
     return Ref.get(refused).pipe(
         Effect.flatMap(
-            Effect.forEach(([setting, error]) => Effect.flatMap(Effect.option(Config.String(setting).pipe(Config.nested(group))), (value) => Effect.annotateLogs(Effect.logWarning('Setting value unrecognized, default stands', Cause.fail(error)), { variable: `${group}.${setting}`, ...Record.getSomes({ value }) })), {
+            Effect.forEach(([setting, error]) => Effect.flatMap(Effect.option(Config.String(setting).pipe(Config.nested(group))), (value) => Effect.annotateLogs(Effect.logWarning('setting value unrecognized, default kept', Cause.fail(error)), { variable: `${group}.${setting}`, ...Record.getSomes({ value }) })), {
                 discard: true,
             }),
         ),
-        Effect.andThen(Effect.addFinalizer((exit) => (interrupted(exit) ? Effect.logInfo('Process interrupted') : Effect.void))),
+        Effect.andThen(Effect.addFinalizer((exit) => (interrupted(exit) ? Effect.logInfo('process interrupted') : Effect.void))),
         Layer.effectDiscard,
         Layer.provideMerge(
             layerNode({
