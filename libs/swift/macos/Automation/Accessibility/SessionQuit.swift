@@ -1,5 +1,5 @@
 import AppKit
-package import AppleEvents
+import AppleEvents
 import AsyncAlgorithms
 import CasePathsCore
 import Foundation
@@ -25,7 +25,7 @@ extension ApplicationSession {
         }
     }
 
-    package nonisolated func quit(
+    private nonisolated func quit(
         _ mode: QuitMode,
         within deadline: Duration = NSAppleEventDescriptor.replyDeadline,
         in dictionary: ScriptingDictionary? = nil,
@@ -132,7 +132,7 @@ extension ApplicationSession {
         let installation = try [.saving, .discarding].contains(mode) ? instance.application.bundleURL.map { url throws(ApplicationFailure) in try Installation(at: url) } : nil
         let dictionary: ScriptingDictionary? = if let installation, try installation.scriptable { try await dictionaries.dictionary(of: installation) } else { nil }
         let pid = instance.process.pid
-        let hold = try await PermittedFrontList.shared.holding(
+        let hold = try await ForegroundGrant.shared.holding(
             excluding: { application in application.processIdentifier == pid },
             { () async throws(ApplicationFailure) in try await quit(mode, in: dictionary) },
         )

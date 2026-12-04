@@ -79,11 +79,11 @@ extension Pasteboard {
         let server: ProcessInstance? = try Self.server(of: name)
         let board = NSPasteboard(name: name)
         let changeCount: Int = board.prepareForNewContents(with: .currentHostOnly)
-        guard board.setString(text, forType: .string) else { throw ApplicationFailure(subject: "Writing \(text.count) characters to pasteboard \(name.rawValue)", reason: .refused) }
+        guard board.setString(text, forType: .string) else { throw ApplicationFailure(subject: "pasteboard \(name.rawValue)", reason: .refused) }
         writes.withLock { writes in writes[name] = server.map { server in (server, changeCount) } }
     }
 
-    package init?(_ name: NSPasteboard.Name, since changeCount: Int, writer process: pid_t) async throws(ApplicationFailure) {
+    init?(_ name: NSPasteboard.Name, since changeCount: Int, writer process: pid_t) async throws(ApplicationFailure) {
         guard NSPasteboard(name: name).changeCount != changeCount else { return nil }
         let read = try await Pasteboard(name, reading: true)
         let current: Int = NSPasteboard(name: name).changeCount

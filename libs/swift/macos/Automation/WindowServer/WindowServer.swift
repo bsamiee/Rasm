@@ -1,7 +1,7 @@
-package import AppKit
+import AppKit
 import CAutomation
 import CDarwin
-package import Darwin
+import Darwin
 import Files
 import Foundation
 import OrderedCollections
@@ -71,7 +71,7 @@ extension ApplicationFailure {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package final class PermittedFrontList: Sendable {
+package final class ForegroundGrant: Sendable {
     private struct Held {
         let journal: FileHandle
         let launches: any NSObjectProtocol
@@ -86,9 +86,9 @@ package final class PermittedFrontList: Sendable {
                 let low = notification.userInfo?[kNSApplicationProcessSerialNumberLowKey] as? UInt32
                 guard let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, let high, let low else { return }
                 let serial = ProcessSerialNumber(highLongOfPSN: high, lowLongOfPSN: low)
-                PermittedFrontList.shared.held.withLock { (held: inout Self?) in
+                ForegroundGrant.shared.held.withLock { (held: inout Self?) in
                     guard let joining = held, joining.permits(application), joining.listed[serial.number] == nil else { return }
-                    let added: Result<Void, ApplicationFailure> = Result { () throws(ApplicationFailure) in try PermittedFrontList.add([serial], to: joining.journal) }
+                    let added: Result<Void, ApplicationFailure> = Result { () throws(ApplicationFailure) in try ForegroundGrant.add([serial], to: joining.journal) }
                     held?.listed[serial.number] = serial
                     held?.joined = joining.joined.flatMap { _ in added }
                 }
@@ -110,26 +110,26 @@ package final class PermittedFrontList: Sendable {
             let wanted: OrderedDictionary<UInt64, ProcessSerialNumber> = OrderedDictionary((holders + running).map { serial in (serial.number, serial) }) { first, _ in first }
             let removed: OrderedDictionary<UInt64, ProcessSerialNumber> = listed.filter { number, _ in wanted[number] == nil }
             let added: OrderedDictionary<UInt64, ProcessSerialNumber> = wanted.filter { number, _ in listed[number] == nil }
-            try PermittedFrontList.add(added.values.elements, to: journal)
+            try ForegroundGrant.add(added.values.elements, to: journal)
             listed.merge(added) { kept, _ in kept }
             listed.removeAll { number, _ in removed[number] != nil }
-            try PermittedFrontList.remove(removed.values.elements).removed.get()
+            try ForegroundGrant.remove(removed.values.elements).removed.get()
         }
     }
 
-    package static let shared = PermittedFrontList()
-    private static let path: String = URL.temporaryDirectory.appending(component: String(reflecting: PermittedFrontList.self)).path(percentEncoded: false)
+    static let shared = ForegroundGrant()
+    private static let path: String = URL.temporaryDirectory.appending(component: String(reflecting: ForegroundGrant.self)).path(percentEncoded: false)
     private let held: Mutex<Held?> = Mutex(nil)
 
     private init() {}
 
-    package static var entries: Int { Int(wsPermittedFrontCount()) }
+    private static var entries: Int { Int(wsPermittedFrontCount()) }
 
     package static func recover() throws(ApplicationFailure) {
         do throws(ApplicationFailure) { try clear(try open([.exclusiveLock, .nonBlocking])) } catch  where error.reason == .system(.wouldBlock) {}
     }
 
-    package func holding<Value, Failure: Error>(
+    func holding<Value, Failure: Error>(
         excluding target: @escaping @Sendable (NSRunningApplication) -> Bool,
         _ body: () async throws(Failure) -> Value,
     ) async throws(ApplicationFailure) -> (value: Result<Value, Failure>, released: ApplicationFailure?) {

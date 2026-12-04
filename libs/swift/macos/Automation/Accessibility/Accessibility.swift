@@ -129,7 +129,7 @@ struct Element: Hashable, Sendable {
     var descriptions: [NSAccessibility.Action: String] = [:]
     var settable: Bool?
     var rows: Int?
-    var recognized: RecognizedLine?
+    var recognized: RecognizedText?
 
     func text(_ attribute: NSAccessibility.Attribute) -> String? { values[attribute]?.text.flatMap { text in text.isEmpty ? nil : text } }
 
@@ -137,12 +137,16 @@ struct Element: Hashable, Sendable {
 
     var subrole: NSAccessibility.Subrole? { text(.subrole).map(NSAccessibility.Subrole.init(rawValue:)) }
 
-    var frame: CGRect? { values[.position]?.point.flatMap { origin in values[.size]?.size.map { size in CGRect(origin: origin, size: size) } } }
+    var frame: CGRect? { values.frame }
 
     var activation: CGPoint? { values[.activationPoint]?.point }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension [NSAccessibility.Attribute: AttributeValue] {
+    var frame: CGRect? { self[.position]?.point.flatMap { origin in self[.size]?.size.map { size in CGRect(origin: origin, size: size) } } }
+}
 
 extension AttributeValue {
     init?(_ value: Any, interning intern: (AXUIElement) -> Int) {

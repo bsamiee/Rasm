@@ -24,7 +24,7 @@ enum AutomationRequest: Decodable, Sendable {
     case pasteboard(content: Bool)
     case watch(instance: ProcessInstance, mode: ApplicationSession.ObservationMode)
     case release(instance: ProcessInstance)
-    case interface(instance: ProcessInstance, scope: InterfaceTree.ReadScope, known: InterfaceTree.KnownContainers?)
+    case interface(instance: ProcessInstance, scope: InterfaceTree.ReadScope, known: InterfaceTree.CachedContainers?)
     case intern(instance: ProcessInstance, locators: [Locator])
     case installationsOpening(document: URL)
     case launch(url: URL, documents: [URL], arguments: [String], environment: [String: String], new: Bool, opening: [String: AppleEventValue])
@@ -42,7 +42,7 @@ private enum Pushed: CaseTagged, Sendable {
     case installations(Installation.Listing)
     case instances(read: EncodedResult<[InstanceSnapshot]>)
     case changed(read: EncodedResult<InstanceEvent>)
-    case observed(ApplicationSession.ObservedSnapshot)
+    case observed(ApplicationSession.SessionSnapshot)
     case session(read: EncodedResult<LoginSession>)
     case pressure(read: EncodedResult<SystemPressure>)
 }
@@ -173,9 +173,9 @@ extension AutomationRequest {
             case .capture(let process, let source, let longestSide, let mode):
                 let session = try await sessions.resolve(process, matching: matching)
                 switch mode {
-                    case .still(let annotations):
+                    case .still(let annotations, let text):
                         try LoginSession.require("capture")
-                        let captured = try await session.capture(source, longestSide: longestSide, annotations: annotations)
+                        let captured = try await session.capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text)
                         return .value(Self.captureFrames(captured.frames, restored: captured.restored))
                     case .recording(let keyFrameLimit, let duration, let movie):
                         try LoginSession.require("recording")

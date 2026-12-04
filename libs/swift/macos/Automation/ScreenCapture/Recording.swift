@@ -88,7 +88,7 @@ package struct KeyFrame: Encodable, Sendable {
             let following: [Marker] = Array(kept[last].markers[split...])
             kept[last].markers.removeSubrange(split...)
             let shot: Screenshot = start.screenshot
-            let screenshot = Screenshot(image: completed.image, frame: shot.frame, windows: shot.windows, backingStore: false, document: shot.document, activation: nil)
+            let screenshot = Screenshot(image: completed.image, frame: shot.frame, windows: shot.windows, backingStore: false, document: shot.document, activation: nil, recognizedText: nil)
             kept.append(Self(at: completed.at, changed: completed.changed, screenshot: screenshot, markers: following))
             guard kept.count > limit.rawValue else { continue }
             let areas: [CGFloat] = kept.map { frame in frame.changed.map { rect in rect.width * rect.height } ?? 0 }
@@ -108,7 +108,7 @@ package struct KeyFrame: Encodable, Sendable {
                 let pixels: CGRect = change.offsetBy(dx: -shot.frame.minX, dy: -shot.frame.minY).applying(scale).integral.intersection(whole)
                 return shot.image.cropping(to: pixels).map { image in
                     let area: CGRect = pixels.applying(scale.inverted()).offsetBy(dx: shot.frame.minX, dy: shot.frame.minY)
-                    return Screenshot(image: image, frame: area, windows: shot.windows, backingStore: shot.backingStore, document: shot.document, activation: shot.activation)
+                    return Screenshot(image: image, frame: area, windows: shot.windows, backingStore: shot.backingStore, document: shot.document, activation: shot.activation, recognizedText: nil)
                 }
             }
             return Self(at: frame.at, changed: changed, screenshot: cropped ?? shot, markers: frame.markers)
@@ -274,8 +274,10 @@ extension ApplicationSession {
                 }
                 return try await body(output, start, (shown, joint.windows))
             }
+            let wasCapturing: Bool = stream.isCapturing
             let stopping: Result<Void, ApplicationFailure> = await withTaskCancellationShield {
                 await Result { () async throws(ApplicationFailure) in
+                    guard wasCapturing else { return }
                     try await Task.withTimeout(bound, expired: expired) { () async throws(ApplicationFailure) in
                         do { try await stream.stopCapture() } catch is CancellationError { throw cancelled } catch {
                             throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
@@ -284,9 +286,9 @@ extension ApplicationSession {
                 }
             }
             output.finish()
-            switch (stopping, recorder) {
-                case (.success, .some): break
-                case (.success, .none), (.failure, _): output.outcomes.continuation.yield(stopping)
+            switch (stopping, recorder != nil && wasCapturing) {
+                case (.success, true): break
+                case (.success, false), (.failure, _): output.outcomes.continuation.yield(stopping)
             }
             let ended: Result<Void, ApplicationFailure> = await Result { () async throws(ApplicationFailure) in
                 try await Task.withTimeout(bound, expired: expired) { () async throws(ApplicationFailure) in
@@ -315,7 +317,7 @@ extension ApplicationSession {
                 (output: CaptureStreamDelegate, start: CaptureStreamDelegate.Frame, shown: (frame: CGRect, windows: [CGWindowID])) async throws(ApplicationFailure) -> [KeyFrame] in
                 guard let image = start.image else { throw ApplicationFailure(subject: "image of \(output.subject)", reason: .absent) }
                 let document: URL? = shown.windows.lazy.compactMap { number in documents[number] }.first
-                let screenshot = Screenshot(image: image, frame: shown.frame, windows: shown.windows, backingStore: false, document: document, activation: nil)
+                let screenshot = Screenshot(image: image, frame: shown.frame, windows: shown.windows, backingStore: false, document: document, activation: nil, recognizedText: nil)
                 let (steps, stepping) = AsyncStream<KeyFrame.Marker>.makeStream()
                 let events = await messages().compactMap { message in message[case: \.event] }
                 let markers = merge(events.filter { event in event.isPushed && !event.change.is(\.started) }.map(KeyFrame.Marker.event), steps)

@@ -88,10 +88,11 @@ extension InputRoute {
             }
         let chords: Set<SIMD2<Int>> = try hotKeys.get()
         let claimed: [String] = timeline.compactMap { _, event in
-            guard event.type == .keyDown else { return nil }
+            let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
+            guard event.type == .keyDown, keyCode != Int(unmappedKeyCode) else { return nil }
             let held: [Modifier] = Modifier.allCases.filter { modifier in event.flags.contains(modifier.key.flag) }
             let function: Int = event.flags.contains(.maskSecondaryFn) ? kEventKeyModifierFnMask : 0
-            let chord = SIMD2(Int(event.getIntegerValueField(.keyboardEventKeycode)), held.reduce(function) { state, modifier in state | Int(modifier.key.state) << 8 })
+            let chord = SIMD2(keyCode, held.reduce(function) { state, modifier in state | Int(modifier.key.state) << 8 })
             return chords.contains(chord) ? "key \(chord.x)+\(held.map(\.rawValue).joined(separator: "+"))" : nil
         }
         guard claimed.isEmpty else { throw ApplicationFailure(subject: claimed.joined(separator: ", "), reason: .systemShortcut) }
@@ -165,8 +166,10 @@ extension InputRoute {
         }
         let opened: CGError = activation.map { record in wsPostEvent(record, to: serial) } ?? .success
         guard opened == .success else { throw ApplicationFailure(subject: subject, reason: .windowServer(opened)) }
+        let mouseDowns: Set<CGEventType> = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         let start = clock.now
         var walked: ApplicationFailure?
+        var hovered = false
         var held: Set<SIMD2<Int64>> = []
         for ((offset, event), edge) in zip(timeline, edges) {
             if walked == nil {
@@ -177,6 +180,14 @@ extension InputRoute {
             event.setSource(source)
             let isKey = keys.contains(event.type)
             let local: CGPoint = origin.map { origin in CGPoint(x: event.location.x - origin.x, y: event.location.y - origin.y) } ?? event.location
+            if origin != nil, !tapped, !hovered, mouseDowns.contains(event.type),
+                let enter = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: event.location, mouseButton: .left)
+            {
+                enter.flags = event.flags
+                for (field, value) in stamps { enter.setIntegerValueField(field, value: value) }
+                wsDeliverEvent(enter, receiver: receiver, version: version, windowLocation: local, authenticate: false, setWindowLocation: true, toSystemTap: false)
+                hovered = true
+            }
             if origin != nil, !isKey {
                 for (field, value) in stamps { event.setIntegerValueField(field, value: value) }
             }

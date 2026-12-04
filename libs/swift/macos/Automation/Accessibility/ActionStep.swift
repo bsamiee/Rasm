@@ -8,12 +8,13 @@ import CasePathsCore
 import Concurrency
 import CoreGraphics
 import DequeModule
-package import Diagnostics
+import Diagnostics
 package import Encoding
 import Files
-package import Host
-package import Processes
-package import System
+import Host
+import Processes
+import Synchronization
+import System
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -122,7 +123,7 @@ package struct ActionStep: TaggedDecoding, Hashable, Sendable, CustomStringConve
         }
     }
 
-    package struct ActionOutcome: Encodable, Equatable, Sendable {
+    struct StepOutcome: Encodable, Equatable, Sendable {
         enum Proof: String, Encodable, Sendable {
             case accepted, change, value, scrollLimit, posted, unanswered, exit, unchanged
         }
@@ -206,7 +207,7 @@ package struct ActionStep: TaggedDecoding, Hashable, Sendable, CustomStringConve
 
     @CasePathable
     fileprivate enum ExecutionPlan {
-        case proven(ActionOutcome.Proof)
+        case proven(StepOutcome.Proof)
         case answered(ReadBack)
         case posting(route: InputRoute, inputs: [Input], readBack: ReadBack)
         case opening(action: NSAccessibility.Action)
@@ -289,7 +290,17 @@ extension ActionStep {
                 let modifiers: Set<Modifier> = try fields.decodeIfPresent(Set<Modifier>.self, forKey: .modifiers) ?? []
                 let text: String? = try fields.decodeIfPresent(String.self, forKey: .text)
                 let key: Key? = try fields.decodeIfPresent(Key.self, forKey: .key)
-                let contact: Input.Contact = try text.map(Input.Contact.text) ?? .key(key ?? fields.decode(Key.self, forKey: .key))
+                let keyLike: Bool = !modifiers.isDisjoint(with: [.command, .control]) || paced.hold > .zero || paced.edges != everyEdge
+                let contact: Input.Contact =
+                    if let text {
+                        if text.count == 1, keyLike, let single = text.first {
+                            .key(Key.Special(character: single).map(Key.special) ?? .character(single))
+                        } else {
+                            .text(text)
+                        }
+                    } else {
+                        try .key(key ?? fields.decode(Key.self, forKey: .key))
+                    }
                 action = try .input(
                     contact: contact,
                     path: [],
@@ -303,12 +314,13 @@ extension ActionStep {
                 from = try fields.decodeIfPresent(InputRoute.Kind.self, forKey: .from)
                 let textRules: [Rule] =
                     text.map { text in
-                        [
+                        let multi: Bool = text.count > 1
+                        return [
                             (key != nil, .text, .keyAndText),
                             (text.isEmpty, .text, .emptyText),
-                            (!modifiers.isDisjoint(with: [.command, .control]), .modifiers, .textModifiers),
-                            (paced.edges != everyEdge, .edge, .textEdge),
-                            (paced.hold > .zero, .hold, .textHold),
+                            (multi && !modifiers.isDisjoint(with: [.command, .control]), .modifiers, .textModifiers),
+                            (multi && paced.edges != everyEdge, .edge, .textEdge),
+                            (multi && paced.hold > .zero, .hold, .textHold),
                         ]
                     } ?? []
                 rules = paced.rules + textRules
@@ -414,13 +426,61 @@ extension ActionStep {
     }
 }
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
+private final class InputTimings: Sendable {
+    struct Values: Sendable {
+        let doubleClick: Duration
+        let keyRepeat: (delay: Duration, interval: Duration)
+        let frames: [CGDirectDisplayID: Duration]
+        let fallbackFrame: Duration
+    }
+
+    static let shared = InputTimings()
+
+    private let cached: Mutex<Values?> = Mutex(nil)
+
+    private init() {
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { _ in
+            self.cached.withLock { $0 = nil }
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: nil) { _ in
+            self.cached.withLock { $0 = nil }
+        }
+    }
+
+    func current() async -> Values {
+        if let hit = cached.withLock({ $0 }) { return hit }
+        let read: Values = await MainActor.run { () -> Values in
+            let screens = NSScreen.screens
+            let frames: [CGDirectDisplayID: Duration] = Dictionary(
+                screens.compactMap { screen -> (CGDirectDisplayID, Duration)? in
+                    guard let number = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value,
+                        screen.minimumRefreshInterval > 0
+                    else { return nil }
+                    return (number, Duration.seconds(screen.minimumRefreshInterval))
+                }
+            ) { first, _ in first }
+            let firstInterval = screens.first?.minimumRefreshInterval ?? 0
+            return Values(
+                doubleClick: Duration.seconds(NSEvent.doubleClickInterval),
+                keyRepeat: (delay: Duration.seconds(NSEvent.keyRepeatDelay), interval: Duration.seconds(NSEvent.keyRepeatInterval)),
+                frames: frames,
+                fallbackFrame: Duration.seconds(firstInterval > 0 ? firstInterval : 1.0 / 60.0),
+            )
+        }
+        cached.withLock { $0 = read }
+        return read
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ActionStep {
-    fileprivate typealias Plan = (window: CGWindowID?, plan: ExecutionPlan, tried: [ActionOutcome.Attempt])
+    fileprivate typealias Plan = (window: CGWindowID?, plan: ExecutionPlan, tried: [StepOutcome.Attempt])
     fileprivate typealias Read = (element: Element, handles: [AXUIElement])
     fileprivate typealias InputEnvironment = (layout: KeyboardLayout, frame: Duration, doubleClick: Duration, keyRepeat: (delay: Duration, interval: Duration))
-    fileprivate typealias Scroll = (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: ActionOutcome.Proof?, tried: [ActionOutcome.Attempt], scrolled: ActionOutcome.Scrolled?)
+    fileprivate typealias Scroll = (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?)
     fileprivate typealias HitTarget = (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect?)
 
     fileprivate static func window(holding sample: Input.Sample, of process: pid_t, among numbers: [CGWindowID] = []) throws(ApplicationFailure) -> HitTarget? {
@@ -524,12 +584,12 @@ extension ActionStep {
                 switch (answer, action == .press, click) {
                     case (.success, _, _): return (read.element.window, .proven(.accepted), [])
                     case (.actionUnsupported, true, .success(let click)):
-                        return (read.element.window, click, [ActionOutcome.Attempt(route: .accessibility, failure: refusal)])
+                        return (read.element.window, click, [StepOutcome.Attempt(route: .accessibility, failure: refusal)])
                     case (.actionUnsupported, _, _):
                         let taken: [String] = read.element.actions.filter { held in held != named }.map(\.rawValue)
                         throw ApplicationFailure(subject: element.name, reason: .unmatched(Unmatched(subject: "action", query: action.rawValue, candidates: taken)))
                     case (.failure, true, .success(let click)):
-                        return (read.element.window, click, [ActionOutcome.Attempt(route: .accessibility, failure: refusal)])
+                        return (read.element.window, click, [StepOutcome.Attempt(route: .accessibility, failure: refusal)])
                     case (_, _, _): throw refusal
                 }
             case (.press, _): return try (read.element.window, click.get(), [])
@@ -573,7 +633,7 @@ extension ActionStep {
                 case (.some, .some(.success)): ApplicationFailure(subject: subject, reason: .readBack(nil))
                 case (.some(let owner), .some(let answer)): ApplicationFailure(answer, subject: subject, process: owner.element.process, call: .action)
             }
-        return try (read.element.window, click.get(), [ActionOutcome.Attempt(route: .accessibility, failure: refusal)])
+        return try (read.element.window, click.get(), [StepOutcome.Attempt(route: .accessibility, failure: refusal)])
     }
 
     private func select(_ range: TextRange, in element: AXUIElement, read: Read, replacing text: String?) throws(ApplicationFailure) -> Plan {
@@ -649,12 +709,12 @@ extension ActionStep {
             readBack: .value(attribute: .value, before: .text(value), after: .text(expected)),
         )
         guard try window?.value(.document)?.text == nil else {
-            return (read.element.window, keyed, [ActionOutcome.Attempt(route: .accessibility, failure: ApplicationFailure(subject: "document undo", reason: .refused))])
+            return (read.element.window, keyed, [StepOutcome.Attempt(route: .accessibility, failure: ApplicationFailure(subject: "document undo", reason: .refused))])
         }
         let written: AXError = AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedText.rawValue as CFString, text as CFString)
         let after: String = try element.value(.value)?.text ?? ""
         guard written != .success || after != expected else { return (read.element.window, .proven(.value), []) }
-        let attempt = ActionOutcome.Attempt(
+        let attempt = StepOutcome.Attempt(
             route: .accessibility,
             failure: written == .success
                 ? ApplicationFailure(subject: "text of \(element.name)", reason: .readBack(.text(after)))
@@ -678,7 +738,7 @@ extension ActionStep {
         return sequence.lazy.compactMap { ancestor -> (element: AXUIElement, frame: CGRect?, content: CGSize?, span: SIMD2<Double>?)? in
             guard ancestor.role == .scrollArea else { return nil }
             let values = ancestor.attributes([.position, .size, .contentSize]).values
-            let frame: CGRect? = values[.position]?.point.flatMap { origin in values[.size]?.size.map { size in CGRect(origin: origin, size: size) } }
+            let frame: CGRect? = values.frame
             let content: CGSize? = values[.contentSize]?.size
             let span: SIMD2<Double>? = content.flatMap { content in frame.map { frame in SIMD2(content.width - frame.width, content.height - frame.height) } }
             return matching(frame, content, span) ? (ancestor, frame, content, span) : nil
@@ -700,7 +760,7 @@ extension ActionStep {
             ?? area.frame.flatMap { frame in
                 InstanceState.Window.all(.optionOnScreenOnly, of: process).first { row in row.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }?.number
             }
-        let showing = { () throws(ApplicationFailure) -> ActionOutcome.Scrolled? in
+        let showing = { () throws(ApplicationFailure) -> StepOutcome.Scrolled? in
             guard scrolling != .reading else { return nil }
             let values: [Double?] = try scrollBarAttributes.indices.map { axis throws(ApplicationFailure) in try Self.scrollBar(of: area.element, axis: axis)?.value(.value)?.number }
             let holders: Set<NSAccessibility.Role> = [.group, .scrollArea, .splitGroup, .layoutArea]
@@ -715,15 +775,15 @@ extension ActionStep {
                     queue.append(contentsOf: try current.elements(.children))
                 }
             }
-            let rows: [ActionOutcome.Scrolled.Row] = try (list?.rows ?? []).map { row throws(ApplicationFailure) -> ActionOutcome.Scrolled.Row? in
+            let rows: [StepOutcome.Scrolled.Row] = try (list?.rows ?? []).map { row throws(ApplicationFailure) -> StepOutcome.Scrolled.Row? in
                 let placed: Element = try row.element().element
                 let index: Int? = placed.values[.index]?.number.map(Int.init)
                 guard let index, placed.frame.map({ frame in area.frame?.intersects(frame) ?? true }) ?? true else { return nil }
                 let cells: [AXUIElement] = Array(try row.elements(.children).map { cell throws(ApplicationFailure) -> [AXUIElement] in [cell] + (try cell.elements(.children)) }.joined())
                 let shown: [Element] = try cells.map { cell throws(ApplicationFailure) in try cell.element().element }
-                return ActionOutcome.Scrolled.Row(index: index, label: placed.rowLabel(over: shown, in: [:])?.text)
+                return StepOutcome.Scrolled.Row(index: index, label: placed.rowLabel(over: shown, in: [:])?.text)
             }.compactMap(\.self)
-            return ActionOutcome.Scrolled(horizontal: values[0], vertical: values[1], rows: list?.total, showing: rows)
+            return StepOutcome.Scrolled(horizontal: values[0], vertical: values[1], rows: list?.total, showing: rows)
         }
         let moving: [Int] = asked.filter { axis in area.span.map { span in span[axis] > 0 } ?? true }
         let scrollers: [(axis: Int, bar: AXUIElement, before: Double)] = try moving.map { axis throws(ApplicationFailure) -> (axis: Int, bar: AXUIElement, before: Double)? in
@@ -773,7 +833,7 @@ extension ActionStep {
                 case (false, _): nil
             }
         let stepping: Double? = accessible && read.element.actions.contains(.increment) && read.element.actions.contains(.decrement) ? target.number : nil
-        let typed = { (tried: [ActionOutcome.Attempt]) throws(ApplicationFailure) -> Plan in
+        let typed = { (tried: [StepOutcome.Attempt]) throws(ApplicationFailure) -> Plan in
             let text = target.text ?? ""
             let body: [Input] =
                 text.isEmpty
@@ -794,7 +854,7 @@ extension ActionStep {
                 case (_, _, _, _): target
             }
         let step: Double? = read.element.values[.valueIncrement]?.number.flatMap { step in step > 0 ? step : nil }
-        let toggled = { (tried: [ActionOutcome.Attempt]) throws(ApplicationFailure) -> Plan in
+        let toggled = { (tried: [StepOutcome.Attempt]) throws(ApplicationFailure) -> Plan in
             let pressed: Plan = try ActionStep(action: .press(ref: ref, action: .press), from: from).plan(on: element, presented: presented)
             let readBack: ReadBack = .value(attribute: attribute, before: shown, after: value)
             let plan: ExecutionPlan =
@@ -811,7 +871,7 @@ extension ActionStep {
                 guard let boxed = value.accessibility else { throw ApplicationFailure(subject: "value \(value)", reason: .refused) }
                 let answer = AXUIElementSetAttributeValue(element, attribute.rawValue as CFString, boxed as CFTypeRef)
                 let after: AttributeValue.Scalar? = try answer == .success ? current() : nil
-                let attempt = ActionOutcome.Attempt(
+                let attempt = StepOutcome.Attempt(
                     route: .accessibility,
                     failure: answer == .success
                         ? ApplicationFailure(subject: "value of \(element.name)", reason: .readBack(after))
@@ -916,7 +976,7 @@ extension ActionStep {
         click: Result<ExecutionPlan, ApplicationFailure>,
         accessible: Bool,
         readBack: ReadBack,
-        tried: [ActionOutcome.Attempt] = [],
+        tried: [StepOutcome.Attempt] = [],
     ) throws(ApplicationFailure) -> Plan {
         let keyed: ExecutionPlan = .posting(route: .process(receiver: element.actualProcess), inputs: typed, readBack: readBack)
         guard read.element.values[.focused]?.bool != true else { return (read.element.window, keyed, tried) }
@@ -950,7 +1010,7 @@ extension ActionStep {
         using generator: inout some RandomNumberGenerator,
         clock: some Clock<Duration> & Sendable,
         reaching: Bool = true,
-    ) async throws(ApplicationFailure) -> ActionOutcome {
+    ) async throws(ApplicationFailure) -> StepOutcome {
         if reaching {
             let references: [Int] =
                 switch action {
@@ -967,7 +1027,7 @@ extension ActionStep {
                 }
             }
             if !closed.isEmpty {
-                let scoped = try await session.presenting(closed[...], clock: clock) { _ async throws(ApplicationFailure) -> ActionOutcome in
+                let scoped = try await session.presenting(closed[...], clock: clock) { _ async throws(ApplicationFailure) -> StepOutcome in
                     try await run(on: session, clipboard: clipboard, environment: environment, held: &held, source: source, using: &generator, clock: clock, reaching: false)
                 }
                 var outcome = scoped.value
@@ -993,15 +1053,15 @@ extension ActionStep {
         var activation: ApplicationSession.ActivationState?
         var openedContainer: Int?
         var landing: HitTarget?
-        var resolution: ActionOutcome.Resolved?
-        var revealed: ActionOutcome.Scrolled?
+        var resolution: StepOutcome.Resolved?
+        var revealed: StepOutcome.Scrolled?
         var unrestored: ApplicationFailure?
         var aimed: Int? = action.ref
         switch action {
             case .set(clipboard, let value):
                 guard let text = value.text else { throw ApplicationFailure(subject: "clipboard", reason: .invalidValue(value)) }
                 try Pasteboard.write(text, to: .general)
-                return ActionOutcome(proof: .accepted)
+                return StepOutcome(proof: .accepted)
             case .press(let ref, _), .set(let ref, _), .select(let ref, _), .replace(let ref, _, _), .input(_, _, .some(let ref), _, _, _, _, _):
                 let pending: Result<Plan, ApplicationFailure> = await Result { () async throws(ApplicationFailure) in
                     try await session.perform(on: ref) { element throws(ApplicationFailure) in try plan(on: element, presented: false) }
@@ -1029,13 +1089,13 @@ extension ActionStep {
                 let scrolled: Scroll? = try await scrolling(from == nil || from == .accessibility ? .writing : .reading)
                 if let proof = scrolled?.proof {
                     if proof == .value, let window = scrolled?.host ?? scrolled?.window { await session.invalidate(window: window) }
-                    return ActionOutcome(proof: proof, scrolled: scrolled?.scrolled)
+                    return StepOutcome(proof: proof, scrolled: scrolled?.scrolled)
                 }
                 var samples: [Input.Sample] = []
                 var numbers: [CGWindowID] = windows
-                var tried: [ActionOutcome.Attempt] = scrolled?.tried ?? []
+                var tried: [StepOutcome.Attempt] = scrolled?.tried ?? []
                 for target in path {
-                    let reached: (sample: Input.Sample, window: CGWindowID?, tried: [ActionOutcome.Attempt], scrolled: ActionOutcome.Scrolled?) =
+                    let reached: (sample: Input.Sample, window: CGWindowID?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) =
                         switch target {
                             case .point(let sample): (sample, nil, [], nil)
                             case .element(let ref): try await session.perform(on: ref) { element throws(ApplicationFailure) in try Self.reach(element, at: ref, revealing: contact == .hover) }
@@ -1073,7 +1133,7 @@ extension ActionStep {
                 let plain: Bool =
                     (from == .accessibility || served && fronted != process) && contact == .button(.left) && samples.count == 1
                     && edges == everyEdge && schedule.count == 1 && modifiers.isEmpty && hold == .zero
-                var (meant, effect): (AXUIElement?, ActionOutcome.Resolved.Effect) = (nil, .pressed)
+                var (meant, effect): (AXUIElement?, StepOutcome.Resolved.Effect) = (nil, .pressed)
                 if plain, let start = landing?.element {
                     for current in start.ancestors {
                         let actions = current.actions().actions
@@ -1089,7 +1149,7 @@ extension ActionStep {
                 let named: Int? = if let meant { await session.reference(of: meant) } else { nil }
                 let pressed: Plan? = if let meant, let named { try ActionStep(action: .press(ref: named, action: .press), from: from).plan(on: meant, presented: false) } else { nil }
                 let answered: Bool = pressed.map { pressed in pressed.plan.is(\.proven) || pressed.plan.is(\.answered) } == true
-                resolution = answered ? named.map { ref in ActionOutcome.Resolved(ref: ref, effect: effect) } : nil
+                resolution = answered ? named.map { ref in StepOutcome.Resolved(ref: ref, effect: effect) } : nil
                 planned =
                     if let pressed, !pressed.plan.is(\.opening) {
                         (pressed.window ?? window, pressed.plan, tried + pressed.tried)
@@ -1104,7 +1164,7 @@ extension ActionStep {
         let foreign: Bool = owner.map { owner in owner != process } == true
         let target = ApplicationSession.ActionTarget(window: foreign ? landing?.host ?? planned.window : planned.window, control: aimed, placed: placed)
         let pictured: Int? = await session.pictured(aimed, in: target.window)
-        let heard = { @Sendable (change: InstanceEvent.Change) async -> ActionOutcome.Evidence? in await session.evidence(of: change, target: target) }
+        let heard = { @Sendable (change: InstanceEvent.Change) async -> StepOutcome.Evidence? in await session.evidence(of: change, target: target) }
         let confirming = {
             (
                 readBack: ReadBack,
@@ -1113,8 +1173,8 @@ extension ActionStep {
                 values: AsyncStream<Void>?,
                 stills: (first: CGImage, second: CGImage)?,
                 fallback: Bool
-            ) async throws(ApplicationFailure) -> (proof: ActionOutcome.Proof, evidence: ActionOutcome.Evidence?, note: ActionOutcome.Attempt?) in
-            let undrawn: ActionOutcome.Proof = kind == .accessibility ? .accepted : .posted
+            ) async throws(ApplicationFailure) -> (proof: StepOutcome.Proof, evidence: StepOutcome.Evidence?, note: StepOutcome.Attempt?) in
+            let undrawn: StepOutcome.Proof = kind == .accessibility ? .accepted : .posted
             let started = clock.now
             switch readBack {
                 case .posting: return (.posted, nil, nil)
@@ -1130,9 +1190,9 @@ extension ActionStep {
                             nil
                         }
                     switch (drawn, fallback) {
-                        case (.success(true), _): return (.change, ActionOutcome.Evidence(ref: pictured, change: .drawn), nil)
+                        case (.success(true), _): return (.change, StepOutcome.Evidence(ref: pictured, change: .drawn), nil)
                         case (_, true): throw ApplicationFailure(subject: "\(kind)", reason: .noChangeSeen)
-                        case (.failure(let failure), false): return (undrawn, nil, ActionOutcome.Attempt(route: kind, failure: failure))
+                        case (.failure(let failure), false): return (undrawn, nil, StepOutcome.Attempt(route: kind, failure: failure))
                         case (.success(false), false), (.none, false): return (undrawn, nil, nil)
                     }
                 case .value(let attribute, let before, let after):
@@ -1178,13 +1238,13 @@ extension ActionStep {
                         )
                     case .proven, .answered, .opening, .posting: nil
                 }
-            let confirmed: (proof: ActionOutcome.Proof, evidence: ActionOutcome.Evidence?, note: ActionOutcome.Attempt?) =
+            let confirmed: (proof: StepOutcome.Proof, evidence: StepOutcome.Evidence?, note: StepOutcome.Attempt?) =
                 switch planned.plan {
                     case .proven(let proof): (asked == nil ? proof : .change, nil, nil)
                     case .answered(let readBack): try await confirming(readBack, changes, .accessibility, nil, nil, false)
                     case .opening, .posting: (.change, nil, nil)
                 }
-            return ActionOutcome(
+            return StepOutcome(
                 proof: confirmed.proof,
                 tried: planned.tried + [confirmed.note].compactMap(\.self),
                 activation: activation ?? asked.flatMap(\.self),
@@ -1213,14 +1273,14 @@ extension ActionStep {
             }
         let values: AsyncStream<Void>? = if case .position = readBack { session.notices(of: .valueChanged) } else { nil }
         let pressing: Bool = inputs.contains { input in input.contact.is(\.button) }
-        var tried: [ActionOutcome.Attempt] = planned.tried
+        var tried: [StepOutcome.Attempt] = planned.tried
         var thrown: ApplicationFailure?
-        var delivered: ActionOutcome?
+        var delivered: StepOutcome?
         var undelivered: [InputRoute.Kind: ApplicationFailure.Reason] = [:]
         for route in partial ? Array(routes.prefix(1)) : routes where thrown == nil && delivered == nil {
             let attempt = await Result {
                 () async throws(ApplicationFailure) -> (
-                    proof: ActionOutcome.Proof, clickState: Int64, restored: ApplicationFailure?, notes: [ActionOutcome.Attempt], evidence: ActionOutcome.Evidence?
+                    proof: StepOutcome.Proof, clickState: Int64, restored: ApplicationFailure?, notes: [StepOutcome.Attempt], evidence: StepOutcome.Evidence?
                 ) in
                 var timeline: [(offset: Duration, event: CGEvent)] = []
                 for input in inputs {
@@ -1239,12 +1299,20 @@ extension ActionStep {
                 let listed: Set<CGWindowID> = hosted()
                 let fronted: pid_t? = try WindowServerConnection.focusedProcesses().front.get()
                 let ahead: Bool = summoning && fronted == process
-                if summoning { try PermittedFrontList.shared.permit(process).get() }
+                if summoning { try ForegroundGrant.shared.permit(process).get() }
                 let fronts: AsyncStream<ApplicationSession.Message>? = if ahead { await session.messages() } else { nil }
                 let pointed: Input.Sample? = pressing ? inputs.first?.path.first : nil
                 if let landing, let pointed {
                     let under: HitTarget? = try Self.window(holding: pointed, of: process, among: [landing.number])
-                    guard under?.number == landing.number, under?.frame == landing.frame else { throw ApplicationFailure(subject: "target under pointer", reason: .notOpen(nearest: [])) }
+                    let frameMatches: Bool =
+                        switch (landing.frame, under?.frame) {
+                            case (.none, .none): true
+                            case (.some(let before), .some(let after)):
+                                abs(before.minX - after.minX) <= 4 && abs(before.minY - after.minY) <= 4
+                                    && abs(before.maxX - after.maxX) <= 4 && abs(before.maxY - after.maxY) <= 4
+                            default: false
+                        }
+                    guard under?.number == landing.number, frameMatches else { throw ApplicationFailure(subject: "target under pointer", reason: .notOpen(nearest: [])) }
                 }
                 let captured: Result<(first: CGImage, second: CGImage), ApplicationFailure>? =
                     if let drawing {
@@ -1252,10 +1320,10 @@ extension ActionStep {
                     } else {
                         nil
                     }
-                let (stills, missed): ((first: CGImage, second: CGImage)?, ActionOutcome.Attempt?) =
+                let (stills, missed): ((first: CGImage, second: CGImage)?, StepOutcome.Attempt?) =
                     switch captured {
                         case .success(let held): (held, nil)
-                        case .failure(let failure): (nil, ActionOutcome.Attempt(route: route.kind, failure: failure))
+                        case .failure(let failure): (nil, StepOutcome.Attempt(route: route.kind, failure: failure))
                         case .none: (nil, nil)
                     }
                 let fallback: Bool = route.kind == .window && !foreign && pressing && fronted != process
@@ -1263,7 +1331,7 @@ extension ActionStep {
                 let (confirmed, restored) = try await route.post(timeline, to: process, from: source, frame: environment.frame, clock: clock) {
                     () async throws(ApplicationFailure) in try await confirming(readBack, seen, route.kind, values, stills, fallback)
                 }
-                let notes: [ActionOutcome.Attempt] = [missed, confirmed.note].compactMap(\.self)
+                let notes: [StepOutcome.Attempt] = [missed, confirmed.note].compactMap(\.self)
                 guard summoning else { return (confirmed.proof, clickState, restored, notes, confirmed.evidence) }
                 let shown: Set<CGWindowID> = hosted()
                 if let fronts, shown.isStrictSubset(of: listed) {
@@ -1282,7 +1350,7 @@ extension ActionStep {
                 case .success(let reached):
                     let down: Input? = inputs.last { input in input.edges == [.down] }
                     if partial { held[inputs[0].contact] = down.map { down in (reached.clickState, route, Array(down.path.suffix(1))) } }
-                    delivered = ActionOutcome(
+                    delivered = StepOutcome(
                         proof: reached.proof,
                         route: route,
                         tried: tried + reached.notes,
@@ -1293,7 +1361,7 @@ extension ActionStep {
                 case .failure(let failure):
                     switch failure.reason {
                         case .refused, .absent, .noChangeSeen, .systemShortcut, .frontElsewhere, .keyFocusElsewhere, .covered, .windowServer:
-                            tried.append(ActionOutcome.Attempt(route: route.kind, failure: failure))
+                            tried.append(StepOutcome.Attempt(route: route.kind, failure: failure))
                             undelivered[route.kind] = failure.reason
                         default: thrown = failure
                     }
@@ -1314,10 +1382,10 @@ extension ActionStep {
         _ element: AXUIElement?,
         at ref: Int,
         revealing: Bool,
-    ) throws(ApplicationFailure) -> (sample: Input.Sample, window: CGWindowID?, tried: [ActionOutcome.Attempt], scrolled: ActionOutcome.Scrolled?) {
+    ) throws(ApplicationFailure) -> (sample: Input.Sample, window: CGWindowID?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) {
         guard let element else { throw ApplicationFailure(subject: "ref \(ref)", reason: .notOpen(nearest: [])) }
         let aimed: CGRect? = element.frame
-        var scrolled: ActionOutcome.Scrolled?
+        var scrolled: StepOutcome.Scrolled?
         if let aimed,
             let area = scrollArea(
                 from: element,
@@ -1338,21 +1406,21 @@ extension ActionStep {
                 return answer == .success ? try bar.value(.value)?.number : nil
             }
             if moved.contains(where: { $0 != nil }) {
-                scrolled = ActionOutcome.Scrolled(horizontal: moved[0], vertical: moved[1], rows: nil, showing: [])
+                scrolled = StepOutcome.Scrolled(horizontal: moved[0], vertical: moved[1], rows: nil, showing: [])
             }
         }
         let values = element.attributes([.activationPoint, .position, .size]).values
-        let frame: CGRect? = values[.position]?.point.flatMap { origin in values[.size]?.size.map { size in CGRect(origin: origin, size: size) } }
+        let frame: CGRect? = values.frame
         let revealed: AXError =
             revealing && element.actions().actions.contains(.showAlternateUI) ? AXUIElementPerformAction(element, NSAccessibility.Action.showAlternateUI.rawValue as CFString) : .success
         guard let point = values[.activationPoint]?.point ?? frame.map({ frame in CGPoint(x: frame.midX, y: frame.midY) }) else {
             throw ApplicationFailure(subject: "position of \(element.name)", reason: .absent)
         }
-        let tried: [ActionOutcome.Attempt] =
+        let tried: [StepOutcome.Attempt] =
             revealed == .success
             ? []
             : [
-                ActionOutcome.Attempt(
+                StepOutcome.Attempt(
                     route: .accessibility,
                     failure: ApplicationFailure(revealed, subject: "\(NSAccessibility.Action.showAlternateUI.rawValue) on \(element.name)", process: element.process, call: .action),
                 )
@@ -1387,21 +1455,21 @@ extension AXUIElement {
 }
 
 extension ApplicationSession {
-    package struct ActionBatchOutcome: Sendable {
-        package struct Diagnosis: Sendable {
-            package let usage: Result<ResourceUsage.Interval, Errno>
-            package let load: Result<SystemLoad.Interval, ProcessFailure>
-            package let faults: Result<[LogEntry], ProcessFailure>
+    struct ActionBatchOutcome: Sendable {
+        struct Diagnosis: Sendable {
+            let usage: Result<ResourceUsage.Interval, Errno>
+            let load: Result<SystemLoad.Interval, ProcessFailure>
+            let faults: Result<[LogEntry], ProcessFailure>
         }
 
-        package let outcomes: [Result<ActionStep.ActionOutcome, ApplicationFailure>]
-        package let state: InstanceState
-        package let diagnosis: Diagnosis?
-        package let released: [ApplicationFailure]
+        let outcomes: [Result<ActionStep.StepOutcome, ApplicationFailure>]
+        let state: InstanceState
+        let diagnosis: Diagnosis?
+        let released: [ApplicationFailure]
     }
 
     @concurrent
-    package nonisolated func act(
+    nonisolated func act(
         _ steps: [ActionStep],
         stepping: @escaping @Sendable (_ index: Int) -> Void = { _ in },
         clock: some Clock<Duration> & Sendable = ContinuousClock(),
@@ -1420,23 +1488,23 @@ extension ApplicationSession {
             let keyboardType: CGEventSourceKeyboardType = source.keyboardType
             let typing: Bool = steps.contains { step in
                 switch step.action {
-                    case .set, .replace, .input(.key, _, _, _, _, _, _, _): true
-                    case .press, .select, .input: false
+                    case .set, .input(.key, _, _, _, _, _, _, _): true
+                    case .press, .select, .replace, .input: false
                 }
             }
             let front: CGRect? = InstanceState.Window.all(.optionOnScreenOnly, of: process.pid).first { row in row.layer == CGWindowLevelForKey(.normalWindow) }?.frame
-            let environment: ActionStep.InputEnvironment = await MainActor.run { () -> ActionStep.InputEnvironment in
-                let display: CGDirectDisplayID = front.map(displayForRect) ?? 0
-                let screen: NSScreen? = NSScreen.screens.first { screen in display != 0 && screen.cgDirectDisplayID == display } ?? NSScreen.screens.first
-                return (
-                    layout: typing ? KeyboardLayout.current(keyboardType: keyboardType) : KeyboardLayout(strokes: [:]),
-                    frame: Duration.seconds(screen?.minimumRefreshInterval ?? 1),
-                    doubleClick: Duration.seconds(NSEvent.doubleClickInterval),
-                    keyRepeat: (delay: Duration.seconds(NSEvent.keyRepeatDelay), interval: Duration.seconds(NSEvent.keyRepeatInterval)),
-                )
-            }
+            let display: CGDirectDisplayID = front.map(displayForRect) ?? 0
+            let resolvedDisplay: CGDirectDisplayID = display != 0 ? display : CGMainDisplayID()
+            let refreshHz: Double = CGDisplayCopyDisplayMode(resolvedDisplay)?.refreshRate ?? 0
+            let timings = await InputTimings.shared.current()
+            let environment: ActionStep.InputEnvironment = (
+                layout: typing ? KeyboardLayout.current(keyboardType: keyboardType) : KeyboardLayout(strokes: [:]),
+                frame: refreshHz > 0 ? Duration.seconds(1 / refreshHz) : timings.frames[resolvedDisplay] ?? timings.fallbackFrame,
+                doubleClick: timings.doubleClick,
+                keyRepeat: timings.keyRepeat,
+            )
             let clipboard: Int = await intern([Pasteboard.locator(of: .general)])[0]
-            var outcomes: [Result<ActionStep.ActionOutcome, ApplicationFailure>] = []
+            var outcomes: [Result<ActionStep.StepOutcome, ApplicationFailure>] = []
             var held: [Input.Contact: (clickState: Int64, route: InputRoute, path: [Input.Sample])] = [:]
             var generator = SystemRandomNumberGenerator()
             let popUps = { () -> [CGWindowID] in
@@ -1471,8 +1539,8 @@ extension ApplicationSession {
                 outcomes.append(
                     outcome.flatMapError { failure in
                         switch (failure.reason == .unansweredMayHaveRun, failure.reason == .system(.noSuchProcess) || failure.reason == .cancelled && process.hasExited) {
-                            case (true, _): .success(ActionStep.ActionOutcome(proof: .unanswered))
-                            case (_, true): .success(ActionStep.ActionOutcome(proof: .exit))
+                            case (true, _): .success(ActionStep.StepOutcome(proof: .unanswered))
+                            case (_, true): .success(ActionStep.StepOutcome(proof: .exit))
                             case (false, false): .failure(failure)
                         }
                     }
@@ -1508,7 +1576,7 @@ extension ApplicationSession {
             for (index, numbers) in opened.enumerated() where !numbers.isEmpty {
                 outcomes[index] = outcomes[index].map { outcome in
                     var stated = outcome
-                    stated.popUps = numbers.map { number in ActionStep.ActionOutcome.PopUp(window: number, closed: !open.contains(number)) }
+                    stated.popUps = numbers.map { number in ActionStep.StepOutcome.PopUp(window: number, closed: !open.contains(number)) }
                     return stated
                 }
             }
@@ -1523,13 +1591,13 @@ extension ApplicationSession {
     }
 
     package struct PerformedAction: Encodable, Sendable {
-        package struct Diagnosis: Encodable, Sendable {
+        struct Diagnosis: Encodable, Sendable {
             let usage: EncodedResult<ResourceUsage.Interval>
             let load: EncodedResult<SystemLoad.Interval>
             let faults: EncodedResult<[LogEntry]>
         }
 
-        let outcomes: [EncodedResult<ActionStep.ActionOutcome>]
+        let outcomes: [EncodedResult<ActionStep.StepOutcome>]
         let state: InstanceState
         let diagnosis: Diagnosis?
         let written: EncodedResult<[URL]>
@@ -1546,7 +1614,7 @@ extension ApplicationSession {
         let pid = instance.process.pid
         let changeCount: Int = NSPasteboard.general.changeCount
         let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(ApplicationFailure) in
-            try await PermittedFrontList.shared.holding(
+            try await ForegroundGrant.shared.holding(
                 excluding: { application in application.processIdentifier == pid },
                 { () async in
                     guard let record else {

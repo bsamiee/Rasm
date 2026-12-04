@@ -97,7 +97,7 @@ package enum AutomationServer {
                 try disclaimed.get()
                 let claim = try Installation(at: Bundle.main.bundleURL).claim
                 do { try Permission.requestMissing(for: identity) } catch { logger.notice("missing permissions", error: error) }
-                do { try PermittedFrontList.recover() } catch { logger.error("front list recovery failed", error: error) }
+                do { try ForegroundGrant.recover() } catch { logger.error("front list recovery failed", error: error) }
                 let updater = Updater()
                 let dictionaries = ScriptingDictionaries(cachedDefinition: cachedDefinition)
                 let sessions = SessionRegistry()

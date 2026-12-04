@@ -3,14 +3,16 @@ import CAutomation
 import CasePathsCore
 import Concurrency
 package import CoreGraphics
-import CoreImage.CIFilterBuiltins
+import CoreImage
 import Encoding
 package import Foundation
 import ImageIO
 import Privacy
 import Processes
 @unsafe @preconcurrency import ScreenCaptureKit
+import Synchronization
 import UniformTypeIdentifiers
+import Vision
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -58,10 +60,18 @@ package struct Annotation: Decodable, Sendable {
     let label: String
 }
 
+struct RecognizedText: Encodable, Hashable, Sendable {
+    let text: String
+    let frame: CGRect
+    let shortcut: String?
+    let isTitle: Bool
+    let enabled: Bool
+}
+
 package struct RecordingOptions: Decodable, Sendable {
-    package let source: CaptureSource
-    package let longestSide: LongestSide?
-    package let keyFrameLimit: KeyFrameLimit
+    let source: CaptureSource
+    let longestSide: LongestSide?
+    let keyFrameLimit: KeyFrameLimit
 }
 
 package enum CaptureMode: TaggedDecoding, Sendable {
@@ -70,17 +80,21 @@ package enum CaptureMode: TaggedDecoding, Sendable {
     }
 
     private enum CodingKeys: CodingKey {
-        case annotations, keyFrameLimit, duration, movie
+        case annotations, text, keyFrameLimit, duration, movie
     }
 
-    case still(annotations: [Annotation])
+    case still(annotations: [Annotation], text: Bool)
     case recording(keyFrameLimit: KeyFrameLimit, duration: Duration, movie: URL?)
 
     package init(tag: Tag, from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self =
             switch tag {
-                case .still: try .still(annotations: fields.decode([Annotation].self, forKey: .annotations))
+                case .still:
+                    try .still(
+                        annotations: fields.decode([Annotation].self, forKey: .annotations),
+                        text: fields.decodeIfPresent(Bool.self, forKey: .text) ?? false,
+                    )
                 case .recording:
                     try .recording(
                         keyFrameLimit: fields.decode(KeyFrameLimit.self, forKey: .keyFrameLimit),
@@ -92,10 +106,8 @@ package enum CaptureMode: TaggedDecoding, Sendable {
 }
 
 package struct Screenshot: Encodable, Sendable {
-    // --- [ENCODING]
-
     private enum CodingKeys: CodingKey {
-        case png, width, height, frame, windows, backingStore, document, activation
+        case png, width, height, frame, windows, backingStore, document, activation, text
     }
 
     let image: CGImage
@@ -104,6 +116,7 @@ package struct Screenshot: Encodable, Sendable {
     let backingStore: Bool
     let document: URL?
     var activation: ApplicationSession.ActivationState?
+    let recognizedText: [RecognizedText]?
 
     package func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
@@ -115,6 +128,7 @@ package struct Screenshot: Encodable, Sendable {
         try fields.encode(backingStore, forKey: .backingStore)
         try fields.encodeIfPresent(document, forKey: .document)
         try fields.encodeIfPresent(activation, forKey: .activation)
+        if let lines = recognizedText, !lines.isEmpty { try fields.encode(lines, forKey: .text) }
     }
 }
 
@@ -144,13 +158,26 @@ struct CapturePlan {
 
     func fit(at scale: CGFloat, longestSide: LongestSide?) -> (width: Int, height: Int) {
         let factor: CGFloat = scale * min(1, longestSide.map { limit in CGFloat(limit.rawValue) / (max(frame.width, frame.height) * scale) } ?? 1)
-        return (Int((frame.width * factor).rounded()), Int((frame.height * factor).rounded()))
+        return (max(1, Int((frame.width * factor).rounded())), max(1, Int((frame.height * factor).rounded())))
     }
 
     // --- [CAPTURE]
 
+    private static func take(subject: String, _ work: @escaping @Sendable () async throws -> SCScreenshotOutput) async throws(ApplicationFailure) -> CGImage {
+        try await Task.withTimeout(messagingTimeout * 2, expired: ApplicationFailure(subject: subject, reason: .unanswered)) { () async throws(ApplicationFailure) -> CGImage in
+            let output: SCScreenshotOutput
+            do { output = try await work() } catch is CancellationError {
+                throw ApplicationFailure(subject: subject, reason: .cancelled)
+            } catch {
+                throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
+            }
+            guard let image = output.sdrImage else { throw ApplicationFailure(subject: subject, reason: .absent) }
+            return image
+        }
+    }
+
     func capture(longestSide: LongestSide?) async throws(ApplicationFailure) -> CGImage {
-        let subject = "capture of \(self.subject)"
+        let subject = "capture \(self.subject)"
         let parts: [(filter: SCContentFilter, frame: CGRect)]
         switch content {
             case .region(let density):
@@ -159,16 +186,7 @@ struct CapturePlan {
                 configuration.showsCursor = false
                 configuration.width = size.width
                 configuration.height = size.height
-                return try await Task.withTimeout(messagingTimeout * 2, expired: ApplicationFailure(subject: subject, reason: .unanswered)) { () async throws(ApplicationFailure) -> CGImage in
-                    let output: SCScreenshotOutput
-                    do { output = try await SCScreenshotManager.captureScreenshot(rect: frame, configuration: configuration) } catch is CancellationError {
-                        throw ApplicationFailure(subject: subject, reason: .cancelled)
-                    } catch {
-                        throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
-                    }
-                    guard let image = output.sdrImage else { throw ApplicationFailure(subject: "image of \(subject)", reason: .absent) }
-                    return image
-                }
+                return try await Self.take(subject: subject) { try await SCScreenshotManager.captureScreenshot(rect: frame, configuration: configuration) }
             case .composite(let filter, let windows, let displays) where filter.style == .window && !displays.isEmpty:
                 let shown: [SCDisplay] = displays.filter { display in display.frame.intersects(frame) }
                 let regions: [(filter: SCContentFilter, frame: CGRect)] = shown.map { display in
@@ -186,16 +204,8 @@ struct CapturePlan {
             case .composite(let filter, _, _): parts = [(filter, frame)]
             case .displays(let held, _): parts = held
             case .backingStore(let row):
-                let stored: CGImage? = wsCaptureWindow(row.number)
-                let source: CIImage = stored.map(CIImage.init(cgImage:)) ?? CIImage.empty()
-                let peak = CIFilter.areaMaximumAlpha()
-                peak.inputImage = source
-                peak.extent = source.extent
-                var pixel: [UInt8] = [0, 0, 0, 0]
-                if let output = peak.outputImage {
-                    unsafe rendering.render(output, toBitmap: &pixel, rowBytes: pixel.count, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
-                }
-                guard pixel[3] > 0 else { throw ApplicationFailure(subject: "\(row)", reason: .noBackingStore) }
+                guard let stored = wsCaptureWindow(row.number), imageHasAlpha(stored) else { throw ApplicationFailure(subject: "\(row)", reason: .noBackingStore) }
+                let source = CIImage(cgImage: stored)
                 let scale: (x: CGFloat, y: CGFloat) = (source.extent.width / row.frame.width, source.extent.height / row.frame.height)
                 let size: (width: Int, height: Int) = fit(at: scale.x, longestSide: longestSide)
                 let area = CGRect(x: (frame.minX - row.frame.minX) * scale.x, y: (row.frame.maxY - frame.maxY) * scale.y, width: frame.width * scale.x, height: frame.height * scale.y)
@@ -203,8 +213,8 @@ struct CapturePlan {
                     by: CGAffineTransform(scaleX: CGFloat(size.width) / area.width, y: CGFloat(size.height) / area.height).translatedBy(x: -area.minX, y: -area.minY),
                     highQualityDownsample: true,
                 )
-                guard let scaled = rendering.createCGImage(placed, from: CGRect(x: 0, y: 0, width: size.width, height: size.height), format: .RGBA8, colorSpace: stored?.colorSpace) else {
-                    throw ApplicationFailure(subject: "image of \(subject)", reason: .absent)
+                guard let scaled = rendering.createCGImage(placed, from: CGRect(x: 0, y: 0, width: size.width, height: size.height), format: .RGBA8, colorSpace: stored.colorSpace) else {
+                    throw ApplicationFailure(subject: subject, reason: .absent)
                 }
                 return scaled
         }
@@ -216,20 +226,11 @@ struct CapturePlan {
         for (filter, part) in parts {
             let configuration = SCScreenshotConfiguration()
             configuration.showsCursor = false
-            configuration.width = Int((part.width * across).rounded())
-            configuration.height = Int((part.height * down).rounded())
+            configuration.ignoreShadows = true
+            configuration.width = max(1, Int((part.width * across).rounded()))
+            configuration.height = max(1, Int((part.height * down).rounded()))
             configuration.sourceRect = part.offsetBy(dx: -filter.contentRect.minX, dy: -filter.contentRect.minY)
-            let image: CGImage = try await Task.withTimeout(messagingTimeout * 2, expired: ApplicationFailure(subject: subject, reason: .unanswered)) {
-                () async throws(ApplicationFailure) -> CGImage in
-                let output: SCScreenshotOutput
-                do { output = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration) } catch is CancellationError {
-                    throw ApplicationFailure(subject: subject, reason: .cancelled)
-                } catch {
-                    throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
-                }
-                guard let image = output.sdrImage else { throw ApplicationFailure(subject: "image of \(subject)", reason: .absent) }
-                return image
-            }
+            let image: CGImage = try await Self.take(subject: subject) { try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration) }
             shots.append((image, part))
         }
         if let only = shots.first, shots.count == 1, only.frame == frame { return only.image }
@@ -238,14 +239,14 @@ struct CapturePlan {
             return CIImage(cgImage: shot.image).transformed(by: offset).composited(over: joint)
         }
         guard let joined = rendering.createCGImage(placed, from: CGRect(x: 0, y: 0, width: size.width, height: size.height), format: .RGBA8, colorSpace: shots.first?.image.colorSpace) else {
-            throw ApplicationFailure(subject: "image of \(subject)", reason: .absent)
+            throw ApplicationFailure(subject: subject, reason: .absent)
         }
         return joined
     }
 }
 
 extension InstanceState.Window: CustomStringConvertible {
-    var description: String { title.map { title in "window \(AttributeValue.Scalar.text(title))" } ?? "untitled window at \(SIMD2(frame.minX, frame.minY).coordinates)" }
+    var description: String { title.map { title in "window \(AttributeValue.Scalar.text(title))" } ?? "window \(SIMD2(frame.minX, frame.minY).coordinates)" }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -257,14 +258,14 @@ extension CGImage {
             throw ApplicationFailure(subject: UTType.png.identifier, reason: .noEncoder(extensions: []))
         }
         CGImageDestinationAddImage(destination, self, [kCGImageDestinationOptimizeColorForSharing: true] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { throw ApplicationFailure(subject: "PNG image of \(width)×\(height)", reason: .absent) }
+        guard CGImageDestinationFinalize(destination) else { throw ApplicationFailure(subject: "png \(width)x\(height)", reason: .absent) }
         return encoded as Data
     }
 
     func draw(_ annotations: [Annotation], in area: CGRect) throws(ApplicationFailure) -> CGImage {
         let meeting: [Annotation] = annotations.filter { annotation in annotation.frame.intersects(area) }
         guard !meeting.isEmpty else { return self }
-        let subject = "\(meeting.count) annotations on \(width)×\(height) image"
+        let subject = "annotations \(width)x\(height)"
         guard let space = colorSpace,
             let context = unsafe CGContext(
                 data: nil,
@@ -330,15 +331,90 @@ extension Data {
     package func scale(longestSide: LongestSide) throws(ApplicationFailure) -> CGImage {
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: longestSide.rawValue] as CFDictionary
         guard let image = CGImageSourceCreateWithData(self as CFData, nil).flatMap({ source in CGImageSourceCreateThumbnailAtIndex(source, 0, options) }) else {
-            throw ApplicationFailure(subject: "image from \(count) bytes", reason: .absent)
+            throw ApplicationFailure(subject: "image", reason: .absent)
         }
         return image
     }
 }
 
+extension Screenshot {
+    private static let languageCache: Mutex<[Locale.Language: Locale.Language?]> = Mutex([:])
+
+    private static func recognitionLanguage(for language: Locale.Language, from request: RecognizeTextRequest) -> Locale.Language? {
+        languageCache.withLock { cache in
+            if let matched = cache[language] { return matched }
+            let languages: [Locale.Language] = request.supportedRecognitionLanguages
+            let supported: [String] = languages.map(\.minimalIdentifier)
+            let listed: [String: Locale.Language] = Dictionary(zip(supported, languages)) { first, _ in first }
+            let matched: Locale.Language? = Bundle.preferredLocalizations(from: supported, forPreferences: [language.minimalIdentifier]).first
+                .flatMap { identifier in listed[identifier] }
+                .flatMap { match in match.languageCode == language.languageCode ? match : nil }
+            cache[language] = matched
+            return matched
+        }
+    }
+
+    static func recognizeText(in image: CGImage, frame: CGRect, language: Locale.Language, labels: Set<String> = []) async throws(ApplicationFailure) -> [RecognizedText] {
+        var request = RecognizeTextRequest()
+        if let matched = recognitionLanguage(for: language, from: request) {
+            request.recognitionLanguages = [matched]
+        } else {
+            request.automaticallyDetectsLanguage = true
+        }
+        request.minimumTextHeightFraction = 0
+        let subject = "ocr \(SIMD2<Double>(frame.minX, frame.minY).coordinates)"
+        let observations: [RecognizedTextObservation]
+        do { observations = try await request.perform(on: image) } catch VisionError.requestCancelled, is CancellationError {
+            throw ApplicationFailure(subject: subject, reason: .cancelled)
+        } catch {
+            throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
+        }
+        guard !observations.isEmpty else { return [] }
+        let lines: [[RecognizedTextObservation]] =
+            observations
+            .sorted { first, second in first.boundingBox.cgRect.midY > second.boundingBox.cgRect.midY }
+            .reduce(into: []) { lines, observation in
+                let band: ClosedRange<CGFloat>? = lines.last?.first.map { leading in leading.boundingBox.cgRect.minY...leading.boundingBox.cgRect.maxY }
+                if band?.contains(observation.boundingBox.cgRect.midY) == true { lines[lines.count - 1].append(observation) } else { lines.append([observation]) }
+            }
+        let rows: [(title: RecognizedTextObservation, label: String?, trailing: [String])] = lines.map { line in
+            let ordered: [RecognizedTextObservation] = line.sorted { first, second in first.boundingBox.cgRect.minX < second.boundingBox.cgRect.minX }
+            let labelled: [String?] =
+                labels.isEmpty
+                ? Array(repeating: nil, count: ordered.count)
+                : ordered.map { observation in observation.topCandidates(10).first { candidate in labels.contains(candidate.string) }?.string }
+            let title: Int = labelled.firstIndex { label in label != nil } ?? 0
+            return (ordered[title], labelled[title], ordered[(title + 1)...].map(\.transcript))
+        }
+        let pixels = CGSize(width: image.width, height: image.height)
+        let rects: [CGRect] = rows.map { row in row.title.boundingBox.toImageCoordinates(pixels, origin: .upperLeft) }
+        var contrasts = Array(repeating: Float.zero, count: rows.count)
+        rects.withUnsafeBufferPointer { rectBuffer in
+            contrasts.withUnsafeMutableBufferPointer { outBuffer in
+                unsafe imageRegionContrasts(image, rects: rectBuffer.baseAddress, count: rectBuffer.count, out: outBuffer.baseAddress)
+            }
+        }
+        let full: CGFloat = NSColor.controlTextColor.alphaComponent
+        let threshold: Float = (contrasts.max() ?? 0) * Float((full + NSColor.disabledControlTextColor.alphaComponent) / (2 * full))
+        return zip(rows, contrasts).map { row, contrast in
+            RecognizedText(
+                text: row.label ?? row.title.transcript,
+                frame: row.title.boundingBox.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY),
+                shortcut: row.trailing.isEmpty ? nil : row.trailing.joined(separator: " "),
+                isTitle: row.title.isTitle,
+                enabled: contrast >= threshold,
+            )
+        }
+    }
+
+    func recognizeText(in language: Locale.Language, labels: Set<String> = []) async throws(ApplicationFailure) -> [RecognizedText] {
+        try await Self.recognizeText(in: image, frame: frame, language: language, labels: labels)
+    }
+}
+
 extension ApplicationSession {
     nonisolated func shareable() async throws(ApplicationFailure) -> SCShareableContent {
-        let subject = "ScreenCaptureKit window list"
+        let subject = "ScreenCaptureKit"
         await NSApplication.loadApplication()
         return try await Task.withTimeout(messagingTimeout * 2, expired: ApplicationFailure(subject: subject, reason: .unanswered)) { () async throws(ApplicationFailure) -> SCShareableContent in
             do { return try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) } catch is CancellationError {
@@ -351,7 +427,7 @@ extension ApplicationSession {
 
     nonisolated func still(_ ref: Int) async throws(ApplicationFailure) -> CGImage {
         do throws(PrivacyFailure) { try Permission.screenCapture.check() } catch { throw ApplicationFailure(subject: "screenshot", reason: .privacy(error)) }
-        guard let plan = try await capturePlan(.element(ref: ref), showing: []).first else { throw ApplicationFailure(subject: "window for ref \(ref)", reason: .absent) }
+        guard let plan = try await capturePlan(.element(ref: ref), showing: []).first else { throw ApplicationFailure(subject: "window ref \(ref)", reason: .absent) }
         return try await plan.get().capture(longestSide: nil)
     }
 
@@ -366,18 +442,18 @@ extension ApplicationSession {
                     [try await frame(of: ref)].map { element in
                         let row: InstanceState.Window? = element.window.flatMap { number in rows[number] }
                         return switch (element.window, row) {
-                            case (_, .some(let row)): .success((row: row, crop: element.frame, subject: "element of \(row)"))
-                            case (.none, _): .success((row: nil, crop: element.frame, subject: "element at \(SIMD2(element.frame.minX, element.frame.minY).coordinates)"))
+                            case (_, .some(let row)): .success((row: row, crop: element.frame, subject: "element \(row)"))
+                            case (.none, _): .success((row: nil, crop: element.frame, subject: "element \(SIMD2(element.frame.minX, element.frame.minY).coordinates)"))
                             case (.some, .none): .failure(closed)
                         }
                     }
                 case (.element, false):
                     menus.map { menu in
-                        let named: String = menu.title.map { title in "menu \(AttributeValue.Scalar.text(title))" } ?? "open menu"
+                        let named: String = menu.title.map { title in "menu \(AttributeValue.Scalar.text(title))" } ?? "menu"
                         return menu.window.flatMap { window in rows[window] }.map { row in .success((row: row, crop: menu.frame, subject: named)) }
-                            ?? .failure(ApplicationFailure(subject: "window of \(named)", reason: .absent))
+                            ?? .failure(ApplicationFailure(subject: named, reason: .absent))
                     }
-                case (.region(let frame), _): [.success((row: nil, crop: frame, subject: "region at \(SIMD2(frame.minX, frame.minY).coordinates)"))]
+                case (.region(let frame), _): [.success((row: nil, crop: frame, subject: "region \(SIMD2(frame.minX, frame.minY).coordinates)"))]
             }
         let parents: [CGWindowID: CGWindowID] = rows.compactMapValues(\.parent)
         let listed: Result<(windows: [SCWindow], displays: [SCDisplay]), ApplicationFailure> = await Result { () async throws(ApplicationFailure) in
@@ -389,7 +465,7 @@ extension ApplicationSession {
             Result { () throws(ApplicationFailure) -> CapturePlan in
                 let (row, crop, subject) = try target.get()
                 let bounds: CGRect = [row?.frame, crop].compactMap(\.self).reduce(CGRect.infinite) { area, bound in area.intersection(bound) }
-                guard !bounds.isEmpty else { throw ApplicationFailure(subject: "capture of \(subject)", reason: .outsideWindow) }
+                guard !bounds.isEmpty else { throw ApplicationFailure(subject: subject, reason: .outsideWindow) }
                 let shown: (windows: [SCWindow], displays: [SCDisplay]) = try row?.onScreen == false ? ([], []) : listed.get()
                 let named: SCWindow? = row.flatMap { row in shown.windows.first { window in window.windowID == row.number } }
                 let floor: Int = named?.windowLayer ?? .min
@@ -402,7 +478,7 @@ extension ApplicationSession {
                 let displays: [SCDisplay] = shown.displays.filter { display in display.frame.intersects(area) }
                 if windows.isEmpty, row == nil {
                     let visible: CGRect = displays.map { display in area.intersection(display.frame) }.filter { rect in !rect.isEmpty }.reduce(CGRect.null) { acc, next in acc.union(next) }
-                    guard !visible.isEmpty else { throw ApplicationFailure(subject: "display for \(subject)", reason: .absent) }
+                    guard !visible.isEmpty else { throw ApplicationFailure(subject: subject, reason: .absent) }
                     let density: Float = displays.map { display in SCContentFilter(display: display, excludingWindows: []).pointPixelScale }.max() ?? 1
                     return CapturePlan(content: .region(scale: density), frame: visible, subject: subject)
                 }
@@ -420,7 +496,7 @@ extension ApplicationSession {
                         CapturePlan(content: .displays(parts, windows: windows), frame: parts.reduce(CGRect.null) { joint, part in joint.union(part.frame) }, subject: subject)
                     case (.none, .some(let row)) where row.shared: CapturePlan(content: .backingStore(row), frame: bounds, subject: subject)
                     case (.none, .some(let row)): throw ApplicationFailure(subject: "\(row)", reason: .closedToCapture)
-                    case (.none, .none): throw ApplicationFailure(subject: "display for \(subject)", reason: .absent)
+                    case (.none, .none): throw ApplicationFailure(subject: subject, reason: .absent)
                 }
             }
         }
@@ -430,17 +506,26 @@ extension ApplicationSession {
         _ source: CaptureSource,
         longestSide: LongestSide? = nil,
         annotations: [Annotation] = [],
+        recognizeText: Bool = false,
     ) async throws(ApplicationFailure) -> (frames: [Result<Screenshot, ApplicationFailure>], restored: ApplicationFailure?) {
         do throws(PrivacyFailure) { try Permission.screenCapture.check() } catch { throw ApplicationFailure(subject: "screenshot", reason: .privacy(error)) }
         async let documents: [CGWindowID: URL] = self.documents()
+        let targetLanguage: Locale.Language? = recognizeText ? await language : nil
         let (taken, activation, restored) = try await presenting(source.ref) {
-            (menus: [Container]) async throws(ApplicationFailure) -> [Result<(image: CGImage, plan: CapturePlan), ApplicationFailure>] in
-            var captured: [Result<(image: CGImage, plan: CapturePlan), ApplicationFailure>] = []
+            (menus: [Container]) async throws(ApplicationFailure) -> [Result<(image: CGImage, plan: CapturePlan, text: [RecognizedText]?), ApplicationFailure>] in
+            var captured: [Result<(image: CGImage, plan: CapturePlan, text: [RecognizedText]?), ApplicationFailure>] = []
             for plan in try await capturePlan(source, showing: menus) {
                 captured.append(
-                    await Result { () async throws(ApplicationFailure) -> (image: CGImage, plan: CapturePlan) in
+                    await Result { () async throws(ApplicationFailure) -> (image: CGImage, plan: CapturePlan, text: [RecognizedText]?) in
                         let planned: CapturePlan = try plan.get()
-                        return (try await planned.capture(longestSide: longestSide).draw(annotations, in: planned.frame), planned)
+                        let raw: CGImage = try await planned.capture(longestSide: longestSide)
+                        let recognized: [RecognizedText]? =
+                            if let targetLanguage {
+                                try await Screenshot.recognizeText(in: raw, frame: planned.frame, language: targetLanguage)
+                            } else {
+                                nil
+                            }
+                        return (try raw.draw(annotations, in: planned.frame), planned, recognized)
                     }
                 )
             }
@@ -456,9 +541,43 @@ extension ApplicationSession {
                     backingStore: shot.plan.backingStore,
                     document: shot.plan.windows.lazy.compactMap { number in shown[number] }.first,
                     activation: activation,
+                    recognizedText: shot.text,
                 )
             }
         }
         return (shots, restored)
+    }
+
+    nonisolated func recognizeText(
+        in windows: [CGWindowID],
+        labels: Set<String>,
+    ) async throws(ApplicationFailure) -> [CGWindowID: [RecognizedText]] {
+        guard !windows.isEmpty else { return [:] }
+        let captured = try await capture(.windows(numbers: windows)).frames
+        var shots: [(window: CGWindowID, screenshot: Screenshot)] = []
+        for (window, result) in zip(windows, captured) {
+            switch result {
+                case .success(let screenshot): shots.append((window, screenshot))
+                case .failure(let failure) where failure.reason.is(\.absent) || failure.reason.is(\.noBackingStore): continue
+                case .failure(let failure): throw failure
+            }
+        }
+        let targetLanguage = await language
+        return try await withTaskGroup(of: (CGWindowID, Result<[RecognizedText], ApplicationFailure>).self) { group -> Result<[CGWindowID: [RecognizedText]], ApplicationFailure> in
+            for (window, screenshot) in shots {
+                group.addTask { (window, await Result { () async throws(ApplicationFailure) in try await screenshot.recognizeText(in: targetLanguage, labels: labels) }) }
+            }
+            var found: [CGWindowID: [RecognizedText]] = [:]
+            for await (window, result) in group {
+                switch result {
+                    case .success(let lines): found[window] = lines
+                    case .failure(let failure):
+                        group.cancelAll()
+                        return .failure(failure)
+                }
+            }
+            return .success(found)
+        }
+        .get()
     }
 }

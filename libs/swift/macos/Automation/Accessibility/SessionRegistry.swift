@@ -88,7 +88,7 @@ package actor SessionRegistry {
         }
     }
 
-    package func instance(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) async throws(ApplicationFailure) -> Instance {
+    func instance(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) async throws(ApplicationFailure) -> Instance {
         let listed = { @Sendable () throws(ApplicationFailure) -> Instance? in
             try NSWorkspace.shared.instances { application in application.processIdentifier == process.pid }
                 .first { listed in listed.process == process }
@@ -122,7 +122,7 @@ package actor SessionRegistry {
         return found
     }
 
-    package func session(for instance: Instance) async -> ApplicationSession {
+    func session(for instance: Instance) async -> ApplicationSession {
         if let existing = held[instance.process] { return existing }
         let started = ApplicationSession(instance)
         held[instance.process] = started
@@ -349,7 +349,7 @@ package actor SessionRegistry {
         }
     }
 
-    package nonisolated func observations(from updates: some AsyncSequence<Update, Never> & Sendable) -> some AsyncSequence<ApplicationSession.ObservedSnapshot, Never> & Sendable {
+    package nonisolated func observations(from updates: some AsyncSequence<Update, Never> & Sendable) -> some AsyncSequence<ApplicationSession.SessionSnapshot, Never> & Sendable {
         updates.compactMap { update in update.message?[case: \.observation] }
     }
 }

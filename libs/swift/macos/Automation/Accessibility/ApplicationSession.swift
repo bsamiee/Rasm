@@ -1,4 +1,4 @@
-package import AppKit
+import AppKit
 package import AppleEvents
 @unsafe @preconcurrency import ApplicationServices
 import AsyncAlgorithms
@@ -10,6 +10,7 @@ import Concurrency
 import Diagnostics
 import Encoding
 package import Files
+package import Foundation
 import OrderedCollections
 import Processes
 import Synchronization
@@ -94,7 +95,7 @@ package actor ApplicationSession {
     private var lists: [Int: Int] = [:]
     private var open: OrderedDictionary<Int, Container> = [:]
     private var secured: [Int: InstanceEvent.Answer] = [:]
-    private var sent: [Int: Observation] = [:]
+    private var sent: [Int: InterfaceSnapshot] = [:]
     private var pressed: (control: Control, container: Int)?
     private var openedBy: [Int: (control: Control, container: Int)] = [:]
     private var bars: [Container] = []
@@ -378,15 +379,15 @@ package actor ApplicationSession {
     enum Message: Sendable {
         case state(InstanceState)
         case event(InstanceEvent)
-        case observation(ObservedSnapshot)
+        case observation(SessionSnapshot)
         case failure(ApplicationFailure)
     }
 
-    package struct ObservedSnapshot: Encodable, Sendable {
+    package struct SessionSnapshot: Encodable, Sendable {
         let instance: ProcessInstance
         let identifier: String?
         let language: String
-        let observation: Observation
+        let observation: InterfaceSnapshot
     }
 
     func messages(replaying: Bool = true) -> AsyncStream<Message> {
@@ -681,9 +682,9 @@ package actor ApplicationSession {
     }
 
     private func observe(_ container: Container, opener: (control: Control, container: Int)?) throws(ApplicationFailure) {
-        guard let observation = try Observation(container, in: open, build: build, opener: opener, after: sent[container.ref], at: .now, locator: { ref in locators[ref] }) else { return }
+        guard let observation = try InterfaceSnapshot(container, in: open, build: build, opener: opener, after: sent[container.ref], at: .now, locator: { ref in locators[ref] }) else { return }
         sent[container.ref] = observation
-        send(.observation(ObservedSnapshot(instance: instance.process, identifier: instance.application.bundleIdentifier, language: language.minimalIdentifier, observation: observation)))
+        send(.observation(SessionSnapshot(instance: instance.process, identifier: instance.application.bundleIdentifier, language: language.minimalIdentifier, observation: observation)))
     }
 
     private func shut(_ container: Container) {
@@ -839,7 +840,7 @@ package actor ApplicationSession {
 
     // --- [INTERFACE]
 
-    package func interface(_ scope: InterfaceTree.ReadScope, known: InterfaceTree.KnownContainers? = nil) async throws(ApplicationFailure) -> InterfaceTree {
+    package func interface(_ scope: InterfaceTree.ReadScope, known: InterfaceTree.CachedContainers? = nil) async throws(ApplicationFailure) -> InterfaceTree {
         while !ApplicationSession.stepping, steps.running > 0 { await withCheckedContinuation { waiter in steps.waiting.append(waiter) } }
         setActive()
         update()
@@ -947,7 +948,7 @@ package actor ApplicationSession {
         let subject = "activating \(instance.application.name)"
         let ahead: Bool = instance.application.isActive
         let activations: AsyncStream<Message> = messages()
-        try PermittedFrontList.shared.permit(instance.process.pid).get()
+        try ForegroundGrant.shared.permit(instance.process.pid).get()
         let front: NSRunningApplication = try WindowServerConnection.focusedProcesses().front.get().flatMap(NSRunningApplication.init(processIdentifier:)) ?? .current
         guard ahead || instance.application.activate(from: front, options: []) else { throw ApplicationFailure(subject: subject, reason: .refused) }
         let seen: Void? = if ahead { () } else { try await next({ change in change[case: \.frontmost] == true ? () : nil }, in: activations, clock: clock) }
@@ -960,7 +961,7 @@ package actor ApplicationSession {
         return revealing ? nil : instance.application.unhide()
     }
 
-    package func consent() async {
+    private func consent() async {
         let process: pid_t = instance.process.pid
         let read: OSStatus = await NSAppleEventDescriptor(processIdentifier: process).consent(to: AEEventClass(kAECoreSuite), AEEventID(kAEGetData), asking: false)
         guard read == OSStatus(errAEEventWouldRequireUserConsent) else { return }
@@ -1110,7 +1111,7 @@ package actor ApplicationSession {
         let menus: AsyncStream<Void> = notices(of: .menuOpened)
         pressing(opener.ref)
         defer { pressing(nil) }
-        let hold = try await PermittedFrontList.shared.holding(
+        let hold = try await ForegroundGrant.shared.holding(
             excluding: { application in application.processIdentifier == process },
             { () async -> Task<Result<AXError, ApplicationFailure>, Never> in
                 let pressing = Task(executorPreference: self.queue) {
@@ -1188,8 +1189,7 @@ package actor ApplicationSession {
             guard row?.onScreen == true else { return false }
         }
         let (answer, values) = element.attributes([.position, .size])
-        let frame: CGRect? = values[.position]?.point.flatMap { origin in values[.size]?.size.map { size in CGRect(origin: origin, size: size) } }
-        return answer == .success && frame?.isEmpty == false
+        return answer == .success && values.frame?.isEmpty == false
     }
 
     private func openers(along steps: [Locator.Step], by opening: NSAccessibility.Action?) -> some Sequence<(control: Control, action: NSAccessibility.Action)> {
@@ -1246,7 +1246,7 @@ package actor ApplicationSession {
         Dictionary(uniqueKeysWithValues: open.values.compactMap { container in container.window.map { window in (container.ref, window) } })
     }
 
-    func evidence(of change: InstanceEvent.Change, target: ActionTarget) -> ActionStep.ActionOutcome.Evidence? {
+    func evidence(of change: InstanceEvent.Change, target: ActionTarget) -> ActionStep.StepOutcome.Evidence? {
         let windowed = { (number: CGWindowID?) -> Bool in
             number != nil && (number == target.window || self.rows.first { row in row.number == number }?.parent == target.window)
         }
@@ -1260,15 +1260,15 @@ package actor ApplicationSession {
             }
         }
         return switch change {
-            case .value(let control, _, _): owned(control) ? ActionStep.ActionOutcome.Evidence(ref: control, change: .value) : nil
-            case .selection(let control, _, _): owned(control) ? ActionStep.ActionOutcome.Evidence(ref: control, change: .selection) : nil
-            case .title(let control): owned(control) ? ActionStep.ActionOutcome.Evidence(ref: control, change: .title) : nil
-            case .expanded(let control): owned(control) ? ActionStep.ActionOutcome.Evidence(ref: control, change: .expanded) : nil
-            case .focused(let control, _): control == target.control ? ActionStep.ActionOutcome.Evidence(ref: control, change: .focused) : nil
+            case .value(let control, _, _): owned(control) ? ActionStep.StepOutcome.Evidence(ref: control, change: .value) : nil
+            case .selection(let control, _, _): owned(control) ? ActionStep.StepOutcome.Evidence(ref: control, change: .selection) : nil
+            case .title(let control): owned(control) ? ActionStep.StepOutcome.Evidence(ref: control, change: .title) : nil
+            case .expanded(let control): owned(control) ? ActionStep.StepOutcome.Evidence(ref: control, change: .expanded) : nil
+            case .focused(let control, _): control == target.control ? ActionStep.StepOutcome.Evidence(ref: control, change: .focused) : nil
             case .opened(let container, let kind, _), .prompting(let container, let kind, _, _, _, _, _, _, _, _):
-                shown(container, kind) ? ActionStep.ActionOutcome.Evidence(ref: container, change: .opened) : nil
-            case .closed(let container, let kind, _, _): kind == .menu || windowed(target.placed[container]) ? ActionStep.ActionOutcome.Evidence(ref: container, change: .closed) : nil
-            case .window(let notice, let window): window.number == target.window && [.destroyed, .hidden].contains(notice) ? ActionStep.ActionOutcome.Evidence(ref: nil, change: .window) : nil
+                shown(container, kind) ? ActionStep.StepOutcome.Evidence(ref: container, change: .opened) : nil
+            case .closed(let container, let kind, _, _): kind == .menu || windowed(target.placed[container]) ? ActionStep.StepOutcome.Evidence(ref: container, change: .closed) : nil
+            case .window(let notice, let window): window.number == target.window && [.destroyed, .hidden].contains(notice) ? ActionStep.StepOutcome.Evidence(ref: nil, change: .window) : nil
             case .started, .consenting, .moved, .frontmost, .hidden, .status, .announced, .reported, .sampled, .exited: nil
         }
     }
@@ -1372,8 +1372,8 @@ package actor ApplicationSession {
         let element = try await resolve(ref)
         let (answer, values) = element.attributes([.position, .size])
         guard answer == .success else { throw element.failure(answer, reading: "frame") }
-        guard let origin = values[.position]?.point, let size = values[.size]?.size else { throw ApplicationFailure(subject: "frame of \(element.name)", reason: .absent) }
-        return (open[controls[ref]?.container ?? ref]?.window, CGRect(origin: origin, size: size))
+        guard let frame = values.frame else { throw ApplicationFailure(subject: "frame of \(element.name)", reason: .absent) }
+        return (open[controls[ref]?.container ?? ref]?.window, frame)
     }
 
     func faults(since began: Date) async -> Result<[LogEntry], ProcessFailure> {
@@ -1390,7 +1390,7 @@ package actor ApplicationSession {
 
     func addOpenCommandDocuments(_ documents: [URL]) { openCommandDocuments.append(contentsOf: documents) }
 
-    package var documentFiles: [URL] { openCommandDocuments.union(open.values.compactMap(\.document)).elements.filter(\.isFileURL) }
+    var documentFiles: [URL] { openCommandDocuments.union(open.values.compactMap(\.document)).elements.filter(\.isFileURL) }
 
     package nonisolated func execute(
         arguments: [String: AppleEventValue],
@@ -1401,7 +1401,7 @@ package actor ApplicationSession {
         let dictionary = try await dictionaries.dictionary(of: Installation(at: url))
         let pid = instance.process.pid
         let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(ApplicationFailure) in
-            try await PermittedFrontList.shared.holding(
+            try await ForegroundGrant.shared.holding(
                 excluding: { application in application.processIdentifier == pid },
                 { () async throws(AggregateError<AppleEventFailure>) in try await dictionary.send(nil, arguments: arguments, target: NSAppleEventDescriptor(processIdentifier: pid)) },
             )

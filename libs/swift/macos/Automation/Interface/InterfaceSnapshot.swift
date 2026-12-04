@@ -6,7 +6,7 @@ import OrderedCollections
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Observation: Encodable, Sendable {
+struct InterfaceSnapshot: Encodable, Sendable {
     struct ControlDescriptor: Encodable, Equatable, Sendable {
         let kind: Control.Kind
         let role: String

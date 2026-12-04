@@ -28,6 +28,7 @@ enum Modifier: String, CaseIterable, Codable, Sendable {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 private let maxUnicodeChunkUTF16Units = 20
+let unmappedKeyCode: CGKeyCode = 0xFFFF
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -54,6 +55,14 @@ enum Key: Codable, Hashable, Sendable {
         init?(glyph: Int) {
             guard let special = Self.glyphs[glyph] else { return nil }
             self = special
+        }
+
+        init?(character: Character) {
+            switch character {
+                case "\r\n", "\n", "\r": self = .return
+                case "\t": self = .tab
+                default: return nil
+            }
         }
 
         var codes: (key: CGKeyCode, glyph: Int) {
@@ -115,7 +124,9 @@ enum Key: Codable, Hashable, Sendable {
             let text = try value.decode(String.self)
             switch (Special(rawValue: text), text.count) {
                 case (.some(let special), _): self = .special(special)
-                case (.none, 1): self = .character(Character(text))
+                case (.none, 1):
+                    let character = Character(text)
+                    self = Special(character: character).map(Self.special) ?? .character(character)
                 case (.none, _):
                     throw DecodingError.dataCorruptedError(in: value, debugDescription: "invalid key \(text.debugDescription)")
             }
@@ -138,7 +149,12 @@ enum Key: Codable, Hashable, Sendable {
             switch self {
                 case .code(let code): [Stroke(code: code, flags: [], text: nil)]
                 case .special(let special): [Stroke(code: special.codes.key, flags: [], text: nil)]
-                case .character(let character): layout.lookup(character, holding: modifiers) ?? [Stroke(code: 0, flags: [], text: String(character))]
+                case .character(let character):
+                    if let special = Special(character: character) {
+                        [Stroke(code: special.codes.key, flags: [], text: nil)]
+                    } else {
+                        layout.lookup(character, holding: modifiers) ?? [Stroke(code: unmappedKeyCode, flags: [], text: String(character))]
+                    }
             }
         let held = CGEventFlags(modifiers.map(\.key.flag))
         return typed.map { stroke in Stroke(code: stroke.code, flags: stroke.flags.union(held), text: stroke.text) }
@@ -171,7 +187,8 @@ struct KeyboardLayout: Sendable {
 
     func lookup(_ character: Character, holding modifiers: Set<Modifier>) -> [Stroke]? {
         let commandOrControl = !modifiers.isDisjoint(with: [.command, .control])
-        let candidates: [Character] = (commandOrControl ? Array(character.lowercased()) : []) + [character]
+        let lowered: String = commandOrControl ? character.lowercased() : ""
+        let candidates: [Character] = commandOrControl && lowered != String(character) ? Array(lowered) + [character] : [character]
         switch backing {
             case .table(let strokes):
                 let tables: [[Character: [Stroke]]] = strokes.filter { held, _ in held.isSubset(of: modifiers) }
@@ -198,6 +215,7 @@ struct KeyboardLayout: Sendable {
             let carbon: Int = Modifier.allCases.reduce(kEventKeyModifierFnMask) { mask, modifier in mask | Int(modifier.key.state) << 8 }
             var found: Set<SIMD2<Int>> = []
             let status = enumerateSymbolicHotKeys { keyCode, modifiers in
+                guard keyCode != Int32(unmappedKeyCode) else { return }
                 found.insert(SIMD2(Int(keyCode), Int(modifiers) & carbon))
             }
             guard status == noErr else { throw ApplicationFailure(subject: "symbolic hot keys", reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))) }
@@ -220,28 +238,24 @@ extension String {
             bufferUnits = 0
         }
         for character in self {
-            switch character {
-                case "\r\n", "\n", "\r":
+            if let special = Key.Special(character: character) {
+                flush()
+                segments.append(.special(special))
+            } else {
+                let units = character.utf16.count
+                if units > maxUnicodeChunkUTF16Units {
                     flush()
-                    segments.append(.special(.return))
-                case "\t":
-                    flush()
-                    segments.append(.special(.tab))
-                default:
-                    let units = character.utf16.count
-                    if units > maxUnicodeChunkUTF16Units {
-                        flush()
-                        for scalar in character.unicodeScalars {
-                            let scalarUnits = scalar.utf16.count
-                            if bufferUnits + scalarUnits > maxUnicodeChunkUTF16Units { flush() }
-                            buffer.unicodeScalars.append(scalar)
-                            bufferUnits += scalarUnits
-                        }
-                    } else {
-                        if bufferUnits + units > maxUnicodeChunkUTF16Units { flush() }
-                        buffer.append(character)
-                        bufferUnits += units
+                    for scalar in character.unicodeScalars {
+                        let scalarUnits = scalar.utf16.count
+                        if bufferUnits + scalarUnits > maxUnicodeChunkUTF16Units { flush() }
+                        buffer.unicodeScalars.append(scalar)
+                        bufferUnits += scalarUnits
                     }
+                } else {
+                    if bufferUnits + units > maxUnicodeChunkUTF16Units { flush() }
+                    buffer.append(character)
+                    bufferUnits += units
+                }
             }
         }
         flush()

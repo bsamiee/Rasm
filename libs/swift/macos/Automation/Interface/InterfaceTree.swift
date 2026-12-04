@@ -26,7 +26,7 @@ struct AccessibilitySnapshot: Sendable {
     var truncated: [Int]
     let extras: Int?
     var full: Set<Int> = []
-    var recognized: [CGWindowID: [RecognizedLine]] = [:]
+    var recognized: [CGWindowID: [RecognizedText]] = [:]
     var runs: [Int: [Control.Run]] = [:]
     var page: Page?
 
@@ -372,7 +372,7 @@ package struct InterfaceTree: Encodable, Sendable {
         }
     }
 
-    package struct KnownContainers: Decodable, Sendable {
+    package struct CachedContainers: Decodable, Sendable {
         let build: String?
         let containers: Set<String>
         let labels: Set<String>
@@ -586,13 +586,13 @@ extension InterfaceTree {
         let geometry = { (frame: CGRect) -> [NSAccessibility.Attribute: AttributeValue] in [.position: .point(value: frame.origin), .size: .size(value: frame.size)] }
         return snapshot.undescribed.map { row in
             let id: Int = ~(Int(row.number) << 32)
-            let recognized: [RecognizedLine] = (snapshot.recognized[row.number] ?? []).sorted { first, second in (first.frame.minY, first.frame.minX) < (second.frame.minY, second.frame.minX) }
+            let recognized: [RecognizedText] = (snapshot.recognized[row.number] ?? []).sorted { first, second in (first.frame.minY, first.frame.minX) < (second.frame.minY, second.frame.minX) }
             let column: CGFloat? = recognized.map { line in
                 (shared: recognized.count { other in abs(other.frame.minX - line.frame.minX) < line.frame.height }, edge: line.frame.minX)
             }.max { first, second in (first.shared, second.edge) < (second.shared, first.edge) }?.edge
             let menu: Bool = popUps.contains(row.number)
-            let lines: [(line: RecognizedLine, heading: Bool, section: String?)] = (menu ? recognized : []).reduce(
-                into: (section: String?.none, members: [(line: RecognizedLine, heading: Bool, section: String?)]())
+            let lines: [(line: RecognizedText, heading: Bool, section: String?)] = (menu ? recognized : []).reduce(
+                into: (section: String?.none, members: [(line: RecognizedText, heading: Bool, section: String?)]())
             ) { walk, line in
                 let heading: Bool = line.isTitle || column.map { edge in line.frame.minX < edge - line.frame.height } == true
                 if heading { walk.section = line.text }
@@ -935,7 +935,7 @@ extension InterfaceTree {
                 range: range.minimum == nil && range.maximum == nil && range.step == nil && range.wraps == nil ? nil : range,
                 mark: kind == .item ? element.text(.menuItemMarkChar) : nil,
                 shortcut: kind == .item ? key.map { key in Control.Shortcut(key: key, modifiers: modifiers) } : nil,
-                keyEquivalent: element.recognized?.keyEquivalentTranscript,
+                keyEquivalent: element.recognized?.shortcut,
                 opens: opens,
                 separated: separated.contains(element.id) ? true : nil,
                 alternate: primary,

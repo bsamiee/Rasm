@@ -57,7 +57,7 @@ extension NSWorkspace {
         fresh.setParam(NSAppleEventDescriptor(enumCode: OSType(kAENo)), forKeyword: AEKeyword(keyAERestoreAppState))
         configuration.appleEvent = creates ? fresh : nil
         let ends = clock.now.advanced(by: deadline)
-        let hold = try await PermittedFrontList.shared.holding(
+        let hold = try await ForegroundGrant.shared.holding(
             excluding: { application in installation.runs(application) && !(creates && before.contains(application.processIdentifier)) },
             { () async throws(ApplicationFailure) -> (session: ApplicationSession, settled: InstanceState?) in
                 let opened: NSRunningApplication
