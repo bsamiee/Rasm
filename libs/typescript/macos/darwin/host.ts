@@ -17,7 +17,7 @@ const Advisory = Schema.Record(Schema.String, Schema.Int);
 
 class Host extends Context.Service<Host>()('@rasm/darwin/host', {
     make: Effect.gen(function* () {
-        const [{ lib, native, errno, refused }, cf, notification, random] = yield* Effect.all([DarwinFfi, CoreFoundation, DarwinNotification, SecureRandom.SecureRandom]);
+        const [{ lib, native, refused }, cf, notification, random] = yield* Effect.all([DarwinFfi, CoreFoundation, DarwinNotification, SecureRandom.SecureRandom]);
         const { DISPATCH_QUEUE_PRIORITY_DEFAULT, kIOPSTimeRemainingUnknown, kIOPSTimeRemainingUnlimited } = sdk.constants;
         const { dispatch_source_memorypressure_flags_t: pressures, OSThermalPressureLevel, IOSystemLoadAdvisoryLevel, IOPSLowBatteryWarningLevel } = sdk.enumerations;
         const { notify, IOPSGetProvidingPowerSourceType, IOPSGetPowerSourceDescription, IOPSCopyExternalPowerAdapterDetails } = sdk.strings;
@@ -92,7 +92,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                 const owned = yield* scopedStack;
                 const context = native.strdup(bridge);
                 if (context === 0n) {
-                    return yield* refused(call('changes', 'strdup', bridge), errno());
+                    return yield* refused(call('changes', 'strdup', bridge));
                 }
                 const source = native.dispatch_source_create(lib.getSymbol('_dispatch_source_type_memorypressure'), 0n, BigInt(mask(pressures, Record.keys(pressures))), native.dispatch_get_global_queue(BigInt(DISPATCH_QUEUE_PRIORITY_DEFAULT), 0n));
                 if (source === 0n) {

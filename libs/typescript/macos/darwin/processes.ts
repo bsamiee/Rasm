@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { constants } from 'node:os';
 import { Array, ByteSize, Context, Data, DateTime, Duration, Effect, Equal, flow, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, UndefinedOr } from 'effect';
 import { CoreFoundation } from '#/core-foundation';
-import { type Call, DarwinFfi, enumerator, flags, mask, scopedStack, text } from '#/ffi';
+import { type Call, DarwinFfi, decoder, enumerator, flags, mask, scopedStack, text } from '#/ffi';
 import sdk from '#/sdk.json' with { type: 'json' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -34,11 +34,15 @@ const SigningNumbers = Schema.Struct({
 
 class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
     make: Effect.gen(function* () {
-        const [{ ffi, lib, native, errno, refused, machRefused, fields, read }, cf] = yield* Effect.all([DarwinFfi, CoreFoundation]);
+        const [{ ffi, lib, native, errno, refused, machRefused }, cf] = yield* Effect.all([DarwinFfi, CoreFoundation]);
         const { CTL_KERN, KERN_ARGMAX, KERN_PROC, KERN_PROC_PID, KERN_PROCARGS2, PROC_PIDVNODEPATHINFO, PROC_PIDARCHINFO, PROC_PIDPATHINFO_MAXSIZE, RUSAGE_INFO_V6, TASK_AUDIT_TOKEN, TASK_AUDIT_TOKEN_COUNT, errSecSuccess } = sdk.constants;
         const { kinfo_proc: kinfo, proc_vnodepathinfo: vnodepathinfo, proc_archinfo: archinfo, rusage_info_v6: rusage } = sdk.structs;
         const { p_stat, SecCodeCopySigningInformation: informationFlags, SecCSFlags, SecStaticCodeCheckValidity, SecCodeSignatureFlags, kSecCodeInfoStatus, SecCSDigestAlgorithm } = sdk.enumerations;
-        const [kinfoFields, archFields, usageFields, tickFields, byteFields] = yield* Effect.all([fields(kinfo.fields), fields(archinfo.fields), fields(rusage.fields), fields(rusage.units.mach_absolute_time), fields(rusage.units.bytes)]);
+        const decodeKinfo = decoder(kinfo.fields);
+        const decodeArchitecture = decoder(archinfo.fields);
+        const decodeUsage = decoder(rusage.fields);
+        const decodeTicks = decoder(rusage.units.mach_absolute_time);
+        const decodeBytes = decoder(rusage.units.bytes);
         const call = (method: string, syscall: string, pathOrDescriptor: number | string): Call => ({ module: Processes.key, method, syscall, pathOrDescriptor });
         const task = ffi.getUint32(lib.getSymbol('mach_task_self_'));
         const timebase = new Uint32Array(2);
@@ -51,7 +55,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             Effect.sync(() => native.sysctl(Int32Array.of(CTL_KERN, KERN_ARGMAX), 2, limit, BigUint64Array.of(BigInt(limit.byteLength)), null, 0n) !== 0),
         );
         const [argmax = 0] = limit;
-        const started = (record: Uint8Array) => DateTime.makeUnsafe(Number(read(record, kinfoFields['kp_proc.p_starttime.tv_sec'])) * 1000 + Math.trunc(Number(read(record, kinfoFields['kp_proc.p_starttime.tv_usec'])) / 1000));
+        const started = (values: ReturnType<typeof decodeKinfo>) => DateTime.makeUnsafe(Number(values['kp_proc.p_starttime.tv_sec']) * 1000 + Math.trunc(Number(values['kp_proc.p_starttime.tv_usec']) / 1000));
         const kernel = (pid: number) =>
             Effect.suspend(() => {
                 const record = Buffer.alloc(kinfo.size);
@@ -60,7 +64,9 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             });
         const verify = Effect.fnUntraced(function* (process: ProcessInstance, method: string) {
             const current = yield* kernel(process.pid);
-            return Option.exists(current, (record) => Equal.equals(started(record), process.started)) ? undefined : yield* PlatformError.systemError({ _tag: 'NotFound', ...call(method, 'sysctl', process.pid), description: `process ${process.pid} started ${DateTime.formatIso(process.started)} has exited` });
+            return Option.exists(current, (record) => Equal.equals(started(decodeKinfo(record)), process.started))
+                ? undefined
+                : yield* PlatformError.systemError({ _tag: 'NotFound', ...call(method, 'sysctl', process.pid), description: `process ${process.pid} started ${DateTime.formatIso(process.started)} has exited` });
         });
         const instance = Effect.fnUntraced(function* (pid: number) {
             const record = yield* Option.match(yield* kernel(pid), {
@@ -74,15 +80,16 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 Match.whenOr(constants.errno.ENOENT, constants.errno.ESRCH, () => Effect.succeedNone),
                 Match.orElse((code) => refused(call('instance', 'proc_pidpath', pid), code)),
             );
+            const values = Record.map(decodeKinfo(record), Number);
             const found = new ProcessInstance({
                 pid,
-                started: started(record),
-                ppid: Number(read(record, kinfoFields['kp_eproc.e_ppid'])),
-                pgid: Number(read(record, kinfoFields['kp_eproc.e_pgid'])),
-                uid: Number(read(record, kinfoFields['kp_eproc.e_ucred.cr_uid'])),
-                ruid: Number(read(record, kinfoFields['kp_eproc.e_pcred.p_ruid'])),
-                rgid: Number(read(record, kinfoFields['kp_eproc.e_pcred.p_rgid'])),
-                stat: yield* enumerator(p_stat, Number(read(record, kinfoFields['kp_proc.p_stat'])), call('instance', 'sysctl', pid)),
+                started: started(values),
+                ppid: values['kp_eproc.e_ppid'],
+                pgid: values['kp_eproc.e_pgid'],
+                uid: values['kp_eproc.e_ucred.cr_uid'],
+                ruid: values['kp_eproc.e_pcred.p_ruid'],
+                rgid: values['kp_eproc.e_pcred.p_rgid'],
+                stat: yield* enumerator(p_stat, values['kp_proc.p_stat'], call('instance', 'sysctl', pid)),
                 comm: text(record, kinfo.text['kp_proc.p_comm']),
                 executable,
             });
@@ -176,8 +183,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                     return yield* refused(call('architecture', 'proc_pidinfo', process.pid));
                 }
                 yield* verify(process, 'architecture');
-                const type = Number(read(info, archFields.p_cputype));
-                const subtype = Number(read(info, archFields.p_cpusubtype));
+                const { p_cputype: type, p_cpusubtype: subtype } = Record.map(decodeArchitecture(info), Number);
                 const name = ffi.toString(native.macho_arch_name_for_cpu_type(type, subtype));
                 return name ?? (yield* PlatformError.systemError({ _tag: 'InvalidData', ...call('architecture', 'macho_arch_name_for_cpu_type', process.pid), description: `cpu type ${type} subtype ${subtype} names no architecture` }));
             }),
@@ -188,9 +194,9 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 }
                 yield* verify(process, 'resourceUsage');
                 return {
-                    ...Record.map(usageFields, (field) => BigInt(read(usage, field))),
-                    ...Record.map(tickFields, (field) => Duration.nanos((BigInt(read(usage, field)) * BigInt(numer)) / BigInt(denom))),
-                    ...Record.map(byteFields, (field) => ByteSize.bytes(read(usage, field))),
+                    ...Record.map(decodeUsage(usage), BigInt),
+                    ...Record.map(decodeTicks(usage), (ticks) => Duration.nanos((BigInt(ticks) * BigInt(numer)) / BigInt(denom))),
+                    ...Record.map(decodeBytes(usage), ByteSize.bytes),
                 };
             }),
             signingInformation: Effect.fnUntraced(function* (target: string | ProcessInstance, kinds: readonly (keyof typeof informationFlags | keyof typeof SecCSFlags)[]) {

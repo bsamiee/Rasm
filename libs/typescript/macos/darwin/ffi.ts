@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { endianness } from 'node:os';
 import { getSystemErrorMap } from 'node:util';
 import { systemErrorTag } from '@rasm/process/errno';
 import { Array, Context, Effect, Layer, Option, PlatformError, Predicate, Record, Schema, Struct } from 'effect';
@@ -123,6 +124,23 @@ const IMAGE = {
     proc_pidpath: { arguments: ['i32', 'buffer', 'u32'], return: 'i32' },
     proc_pid_rusage: { arguments: ['i32', 'i32', 'buffer'], return: 'i32' },
 } as const;
+const LITTLE_ENDIAN = endianness() === 'LE';
+const READERS = {
+    i8: (view, offset) => view.getInt8(offset),
+    u8: (view, offset) => view.getUint8(offset),
+    i16: (view, offset) => view.getInt16(offset, LITTLE_ENDIAN),
+    u16: (view, offset) => view.getUint16(offset, LITTLE_ENDIAN),
+    i32: (view, offset) => view.getInt32(offset, LITTLE_ENDIAN),
+    u32: (view, offset) => view.getUint32(offset, LITTLE_ENDIAN),
+    i64: (view, offset) => view.getBigInt64(offset, LITTLE_ENDIAN),
+    u64: (view, offset) => view.getBigUint64(offset, LITTLE_ENDIAN),
+    f32: (view, offset) => view.getFloat32(offset, LITTLE_ENDIAN),
+    f64: (view, offset) => view.getFloat64(offset, LITTLE_ENDIAN),
+} satisfies Record.ReadonlyRecord<string, (view: DataView, offset: number) => number | bigint>;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Field = Schema.Struct({ offset: Schema.Int, type: Schema.Literals(Struct.keys(READERS)) });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -137,17 +155,21 @@ class DarwinFfi extends Context.Service<DarwinFfi>()('@rasm/darwin/ffi/DarwinFfi
             return PlatformError.systemError({ _tag: name === undefined ? 'Unknown' : systemErrorTag(name), ...call, description: `${ffi.toString(native.strerror(code))} (${name ?? code})` });
         };
         const machRefused = (call: Call, code: number) => PlatformError.systemError({ _tag: 'Unknown', ...call, description: `${ffi.toString(native.mach_error_string(code))} (${code})` });
-        const readers = { i8: ffi.getInt8, u8: ffi.getUint8, i16: ffi.getInt16, u16: ffi.getUint16, i32: ffi.getInt32, u32: ffi.getUint32, i64: ffi.getInt64, u64: ffi.getUint64, f32: ffi.getFloat32, f64: ffi.getFloat64 } as const;
-        const Field = Schema.Struct({ offset: Schema.Int, type: Schema.Literals(Struct.keys(readers)) });
-        const fields = <const Name extends string>(declared: Record.ReadonlyRecord<Name, unknown>) => Schema.decodeUnknownEffect(Schema.Struct(Record.map(declared, () => Field)))(declared).pipe(Effect.orDie);
-        const read = (record: Uint8Array, { offset, type }: typeof Field.Type) => readers[type](ffi.getRawPointer(record), offset);
-        return { ffi, lib, native, errno, refused, machRefused, fields, read };
+        return { ffi, lib, native, errno, refused, machRefused };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decoder = <const Name extends string>(fields: Record.ReadonlyRecord<Name, unknown>) => {
+    const typed = Record.map(fields, (field) => Schema.decodeUnknownSync(Field)(field));
+    return (record: Uint8Array) => {
+        const view = new DataView(record.buffer, record.byteOffset, record.byteLength);
+        return Record.map(typed, ({ offset, type }) => READERS[type](view, offset));
+    };
+};
 
 const enumerator = <const Name extends string, Value extends number | string>(group: Record.ReadonlyRecord<Name, Value>, value: Value, call: Call) =>
     Option.match(
@@ -172,4 +194,4 @@ const scopedStack = Effect.acquireDisposable(Effect.sync(() => new DisposableSta
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Call, DarwinFfi, enumerator, flags, mask, scopedStack, text };
+export { type Call, DarwinFfi, decoder, enumerator, flags, mask, scopedStack, text };
