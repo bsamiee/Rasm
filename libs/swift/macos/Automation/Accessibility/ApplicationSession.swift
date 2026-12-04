@@ -1487,7 +1487,7 @@ package actor ApplicationSession {
     }
 
     func faults(since began: Date) async -> Result<[LogEntry], ProcessFailure> {
-        await Result { () async throws(ProcessFailure) -> [LogEntry] in try await LogEntry.history(of: .process(instance.process.pid), since: began, limit: .max, levels: [.fault]) }
+        await Result { () async throws(ProcessFailure) -> [LogEntry] in try await LogEntry.history(of: .process(instance.process), since: began, limit: .max, levels: [.fault]) }
     }
 
     func documents() -> [CGWindowID: URL] {

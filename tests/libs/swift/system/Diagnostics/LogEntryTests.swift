@@ -1,6 +1,7 @@
 import CustomDump
 import Foundation
 import OSLog
+import Processes
 import Testing
 
 @testable import Diagnostics
@@ -36,33 +37,31 @@ struct LogEntryTests {
     @Test
     func readsOwnErrorsAndFaultsNewestFirst() async throws {
         let token = UUID().uuidString
-        let start = Date.now.addingTimeInterval(-1)
         logger.error("error \(token, privacy: .public)")
         logger.fault("fault \(token, privacy: .public)")
-        let entries = try await LogEntry.history(of: .process(getpid()), since: start, limit: 10, containing: token)
+        let entries = try await LogEntry.history(of: .process(ProcessInstance.current()), since: .distantPast, limit: 10, containing: token)
         expectNoDifference(entries.map(\.level), [.fault, .error])
         expectNoDifference(entries.map(\.composedMessage), ["fault \(token)", "error \(token)"])
     }
 
     @Test
-    func historyStartsAtItsInstantNotItsSecond() async throws {
+    func historyExcludesEntriesBeforeItsStart() async throws {
         let token = UUID().uuidString
-        let now = Date.now.timeIntervalSince1970
-        try await Task.sleep(for: .seconds(now.rounded(.up) - now + 0.1))
+        let own: LogEntry.Source = try .process(ProcessInstance.current())
         logger.error("before \(token, privacy: .public)")
-        try await Task.sleep(for: .milliseconds(100))
-        let start = Date.now
+        let read = try await LogEntry.history(of: own, since: .distantPast, limit: 1, containing: token)
+        let before = try #require(read.first)
         logger.error("after \(token, privacy: .public)")
-        let entries = try await LogEntry.history(of: .process(getpid()), since: start, limit: 10, containing: token)
+        let start = Date(timeIntervalSinceReferenceDate: before.date.timeIntervalSinceReferenceDate.nextUp)
+        let entries = try await LogEntry.history(of: own, since: start, limit: 10, containing: token)
         expectNoDifference(entries.map(\.composedMessage), ["after \(token)"])
     }
 
     @Test
     func historyKeepsTheNewestEntriesUpToItsLimit() async throws {
         let token = UUID().uuidString
-        let start = Date.now
         for index in 1...3 { logger.error("\(index, privacy: .public) \(token, privacy: .public)") }
-        let entries = try await LogEntry.history(of: .process(getpid()), since: start, limit: 2, containing: token)
+        let entries = try await LogEntry.history(of: .process(ProcessInstance.current()), since: .distantPast, limit: 2, containing: token)
         expectNoDifference(entries.map(\.composedMessage), ["3 \(token)", "2 \(token)"])
     }
 }

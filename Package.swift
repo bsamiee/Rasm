@@ -205,7 +205,7 @@ let tests: [Target] = [
         dependencies: ["Processes", .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "Subprocess", package: "swift-subprocess")],
         path: "tests/libs/swift/system/Processes",
     ),
-    .testTarget(name: "DiagnosticsTests", dependencies: ["Diagnostics", .product(name: "CustomDump", package: "swift-custom-dump")], path: "tests/libs/swift/system/Diagnostics"),
+    .testTarget(name: "DiagnosticsTests", dependencies: ["Diagnostics", "Processes", .product(name: "CustomDump", package: "swift-custom-dump")], path: "tests/libs/swift/system/Diagnostics"),
     .testTarget(name: "DiagnosticsPerformanceTests", dependencies: ["Diagnostics"], path: "tests/libs/swift/system/DiagnosticsPerformance"),
     .testTarget(name: "HostTests", dependencies: ["Host", "Processes", .product(name: "CustomDump", package: "swift-custom-dump")], path: "tests/libs/swift/system/Host"),
     .testTarget(

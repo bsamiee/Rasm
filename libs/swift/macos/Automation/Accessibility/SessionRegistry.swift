@@ -137,11 +137,11 @@ package actor SessionRegistry {
         let bundle: Bundle? =
             try running == nil
             ? application.map { application throws(ApplicationFailure) in Bundle(url: try Installation(at: application.url, matching: predicate).url) } ?? Bundle.main : nil
-        let (owns, source): ((DiagnosticReport) -> Bool, LogEntry.Source?) =
+        let owns: (DiagnosticReport) -> Bool =
             switch (running?.process, bundle) {
-                case (.some(let process), _): ({ report in report.isWritten(by: process) }, .process(process.pid))
-                case (.none, .some(let bundle)): ({ report in report.isWritten(by: bundle) }, bundle.executableURL.map(LogEntry.Source.executable))
-                case (.none, .none): ({ _ in false }, nil)
+                case (.some(let process), _): { report in report.isWritten(by: process) }
+                case (.none, .some(let bundle)): { report in report.isWritten(by: bundle) }
+                case (.none, .none): { _ in false }
             }
         let earliest = [since.map { since in Date.now.addingTimeInterval(-since) }, running?.application.launchDate].compactMap(\.self).max()
         let reports = DiagnosticReport.reports(since: earliest ?? .distantPast, limit: limit, where: owns)
@@ -152,8 +152,14 @@ package actor SessionRegistry {
             }
         let logs = LogLine.newest(in: folders, since: earliest, limit: limit) { line in find.map { text in line.text.localizedCaseInsensitiveContains(text) } ?? true }
         let unified = await Result { () async throws(any Error) -> [LogEntry] in
-            guard let source else { throw ApplicationFailure(subject: (application?.url ?? Bundle.main.bundleURL).path(percentEncoded: false), reason: .absent) }
-            return try await LogEntry.history(of: source, since: earliest, limit: limit, containing: find)
+            let source: LogEntry.Source =
+                switch (running?.process, application, bundle?.executableURL) {
+                    case (let process?, _, _): .process(process)
+                    case (nil, nil, _): try .process(ProcessInstance.current())
+                    case (nil, _?, let executable?): .executable(executable)
+                    case (nil, let application?, nil): throw ApplicationFailure(subject: application.url.path(percentEncoded: false), reason: .absent)
+                }
+            return try await LogEntry.history(of: source, since: earliest ?? .distantPast, limit: limit, containing: find)
         }
         let unreadable: [[any ModuleError]] = [reports.failures, logs.failures, unsampled]
         return DiagnosticsReport(reports: reports.reports, samples: samples, logs: logs.lines, unified: EncodedResult(unified), unreadable: unreadable.flatMap(\.self))

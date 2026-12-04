@@ -82,7 +82,7 @@ const Diagnostics = {
                 const entries = events.map(({ date, level, subsystem, category, process, sender, composedMessage }) => ({
                     process,
                     at: Option.some(date),
-                    text: [level, subsystem, category, ...(sender === process ? [] : [`from ${sender}`]), composedMessage].filter(String.isNonEmpty).join(' '),
+                    text: [...Array.fromNullishOr(level), subsystem, category, `from ${sender}`, composedMessage].filter(String.isNonEmpty).join(' '),
                 }));
                 return Record.collect(
                     Array.groupBy(entries, ({ process }) => process),
