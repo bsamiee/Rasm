@@ -13,6 +13,7 @@
         "@effect/sql-clickhouse": "catalog:",
         "@effect/sql-d1": "catalog:",
         "@effect/sql-pg": "catalog:",
+        "@effect/sql-sqlite-do": "catalog:",
         "@effect/sql-sqlite-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/database": "workspace:*",

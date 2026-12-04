@@ -1,6 +1,6 @@
 import { assert, layer } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { d1Engine } from '@rasm/database/d1';
+import { D1 } from '@rasm/database/d1';
 import { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/table';
 import { reset } from 'cloudflare:test';
@@ -34,7 +34,7 @@ const schema = SqlClient.SqlClient.use((sql) => sql`SELECT type, name, sql FROM 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(d1Engine({ db: env.DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(reset)))), { buildPerTest: true, excludeTestServices: true })('d1', (it) => {
+layer(D1.layer({ db: env.DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(reset)))), { buildPerTest: true, excludeTestServices: true })('d1', (it) => {
     it.effect(
         'renames a table and its column keeping rows',
         Effect.fnUntraced(function* () {

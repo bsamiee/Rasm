@@ -1,7 +1,7 @@
 {
     "name": "@rasm/database",
     "version": "0.1.0",
-    "description": "SQLite, D1, PostgreSQL, and ClickHouse databases reconciled to their declared schemas",
+    "description": "SQLite, D1, Durable Objects, PostgreSQL, and ClickHouse databases reconciled to their declared schemas",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -27,6 +27,7 @@
         "./d1": "./d1.ts",
         "./pg": "./pg.ts",
         "./sqlite": "./sqlite.ts",
+        "./sqlite-do": "./sqlite-do.ts",
         "./sqlite-node": "./sqlite-node.ts",
         "./package.json": "./package.json"
     },
@@ -44,6 +45,7 @@
             "./d1": "./dist/d1.js",
             "./pg": "./dist/pg.js",
             "./sqlite": "./dist/sqlite.js",
+            "./sqlite-do": "./dist/sqlite-do.js",
             "./sqlite-node": "./dist/sqlite-node.js",
             "./package.json": "./package.json"
         },
@@ -59,6 +61,7 @@
         "@effect/sql-clickhouse": "catalog:",
         "@effect/sql-d1": "catalog:",
         "@effect/sql-pg": "catalog:",
+        "@effect/sql-sqlite-do": "catalog:",
         "@effect/sql-sqlite-node": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
@@ -67,6 +70,7 @@
         "@effect/sql-clickhouse": "catalog:peers",
         "@effect/sql-d1": "catalog:peers",
         "@effect/sql-pg": "catalog:peers",
+        "@effect/sql-sqlite-do": "catalog:peers",
         "@effect/sql-sqlite-node": "catalog:peers",
         "effect": "catalog:peers"
     },
@@ -78,6 +82,9 @@
             "optional": true
         },
         "@effect/sql-pg": {
+            "optional": true
+        },
+        "@effect/sql-sqlite-do": {
             "optional": true
         },
         "@effect/sql-sqlite-node": {

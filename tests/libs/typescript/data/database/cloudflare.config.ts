@@ -1,5 +1,13 @@
-import { bindings, defineConfig, defineWorker } from 'cf/config';
+import { bindings, defineConfig, defineWorker, exports as workerExports } from 'cf/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig({ worker: defineWorker({ name: 'database', compatibilityDate: '2026-10-01', env: { DB: bindings.d1() } }) });
+export default defineConfig({
+    worker: defineWorker({
+        name: 'database',
+        entrypoint: './do.worker.ts',
+        compatibilityDate: '2026-10-01',
+        exports: { DatabaseObject: workerExports.durableObject({ storage: 'sqlite' }) },
+        env: { DB: bindings.d1(), DO: bindings.durableObject({ worker: 'database', exportName: 'DatabaseObject' }) },
+    }),
+});

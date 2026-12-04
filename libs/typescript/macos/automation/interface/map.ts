@@ -1,7 +1,7 @@
 import { type UserInfo, userInfo } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { Catalog } from '@rasm/database/catalog';
-import { sqliteNodeEngine } from '@rasm/database/sqlite-node';
+import { SqliteNode } from '@rasm/database/sqlite-node';
 import { Table } from '@rasm/database/table';
 import { Array, Context, Data, DateTime, Duration, Effect, Equal, Filter, Function, HashMap, HashSet, Layer, Optic, Option, Order, Predicate, RcMap, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, String, Struct, SubscriptionRef, SynchronizedRef } from 'effect';
 import { SqlClient } from 'effect/sql';
@@ -428,7 +428,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
             observePointer: (pointer: (typeof Element.InterfaceTree.Type)['pointer']) => session.observePointer(pointer),
         };
     });
-    static readonly layer = (folder: string) => Layer.effect(InterfaceMap.Store, makeStore).pipe(Layer.provide(Catalog.layer(InterfaceMap.catalog, sqliteNodeEngine({ filename: join(folder, 'map.sqlite') }))));
+    static readonly layer = (folder: string) => Layer.effect(InterfaceMap.Store, makeStore).pipe(Layer.provide(Catalog.layer(InterfaceMap.catalog, SqliteNode.layer({ filename: join(folder, 'map.sqlite') }))));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

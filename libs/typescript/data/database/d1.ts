@@ -1,17 +1,30 @@
 import { D1Client } from '@effect/sql-d1';
-import { Layer } from 'effect';
+import { Config, Effect, Struct } from 'effect';
 import { Engine } from '#/engine';
 import { Sqlite } from '#/sqlite';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type D1Config = Omit<D1Client.D1ClientConfig, keyof Engine['Service']['names']>;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const dialect = (names: Engine['Service']['names']): Engine['Service'] => ({
+    ...Struct.omit(Sqlite, ['open']),
+    names,
+    plan: Sqlite.plan(['_cf_*']),
+    transactional: false,
+    execute: Engine.batch,
+    rows: { ...Sqlite.rows, atomic: Engine.batch },
+});
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { open: _open, ...dialect } = Sqlite;
-const d1Engine = (config: Omit<D1Client.D1ClientConfig, keyof Engine['Service']['names']>, names: Engine['Service']['names'] = Engine.names.snake) =>
-    Layer.effect(
-        Engine,
-        D1Client.D1Client.useSync((client) => ({ ...dialect, names, plan: Sqlite.plan(['_cf_*']), transactional: false, execute: client.batch, rows: { ...Sqlite.rows, atomic: client.batch } })),
-    ).pipe(Layer.provideMerge(D1Client.layer({ ...config, ...names })));
+const D1 = {
+    layer: (config: D1Config, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(D1Client.D1Client, D1Client.make({ ...config, ...names }), () => dialect(names)),
+    layerConfig: (config: Config.Wrap<D1Config>, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(D1Client.D1Client, Config.unwrap(config).pipe(Effect.flatMap((settings) => D1Client.make({ ...settings, ...names }))), () => dialect(names)),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { d1Engine };
+export { D1 };

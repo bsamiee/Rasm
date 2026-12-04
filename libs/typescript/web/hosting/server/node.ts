@@ -13,9 +13,8 @@ import { mount } from '#/server/mount';
 
 const runtime: Parameters<typeof mount>[1] = {
     sqlite: Effect.fnUntraced(function* (variable: string) {
-        const filename = yield* Config.NonEmptyString(variable);
-        const { sqliteNodeEngine } = yield* Effect.promise(() => import('@rasm/database/sqlite-node'));
-        return Layer.provide(sqliteNodeEngine({ filename }), fileSystem);
+        const { SqliteNode } = yield* Effect.promise(() => import('@rasm/database/sqlite-node'));
+        return SqliteNode.layerConfig({ filename: Config.NonEmptyString(variable) }).pipe(Layer.provide(fileSystem));
     }),
     bucket: Effect.fnUntraced(function* (variable: string) {
         const bucket = yield* Config.NonEmptyString(variable);

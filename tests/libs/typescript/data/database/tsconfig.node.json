@@ -4,7 +4,7 @@
         "types": ["node"]
     },
     "include": ["**/*"],
-    "exclude": ["*.workers.test.ts"],
+    "exclude": ["*.workers.test.ts", "*.worker.ts"],
     "references": [
         {
             "path": "../../../../../libs/typescript/data/database"

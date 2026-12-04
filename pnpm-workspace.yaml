@@ -614,6 +614,7 @@ catalogs:
         '@effect/sql-clickhouse': ^4.1.4
         '@effect/sql-d1': ^4.1.4
         '@effect/sql-pg': ^4.1.4
+        '@effect/sql-sqlite-do': ^4.1.4
         '@effect/sql-sqlite-node': ^4.1.4
         '@nx/devkit': '>=24.1.0-0'
         '@nx/web': '>=24.1.0-0' # Nx resolves the executor from the workspace's own `@nx/web`, released in step with its `nx`

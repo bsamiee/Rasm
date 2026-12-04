@@ -2,7 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { layer as services } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { sqliteNodeEngine } from '@rasm/database/sqlite-node';
+import { SqliteNode } from '@rasm/database/sqlite-node';
 import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
@@ -66,7 +66,7 @@ const instant = (minute: number) => DateTime.formatIso(DateTime.makeUnsafe(START
 const identified = (index: number) => JSON.stringify([{ key: { identifier: { value: `item${index}` } }, role: 'AXButton' }]);
 const store = Effect.map(
     FileSystem.FileSystem.use((fs) => fs.makeTempFileScoped({ suffix: '.sqlite' })),
-    (filename) => Catalog.layer(InterfaceMap.catalog, sqliteNodeEngine({ filename })),
+    (filename) => Catalog.layer(InterfaceMap.catalog, SqliteNode.layer({ filename })),
 );
 const newDocument = Effect.forEach(
     [

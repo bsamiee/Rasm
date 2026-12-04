@@ -1,4 +1,4 @@
-import { sqliteNodeEngine } from '@rasm/database/sqlite-node';
+import { SqliteNode } from '@rasm/database/sqlite-node';
 import type { Installation } from '@rasm/macos-automation/application/installation';
 import { Array, Context, Effect, FileSystem, Option, Order, Path, Record, Result, Schema, Struct } from 'effect';
 import { SqlClient, SqlSchema } from 'effect/sql';
@@ -16,7 +16,7 @@ class ProductRegistry extends Context.Service<ProductRegistry, string>()('@rasm/
     );
     static readonly fromInstallations = Effect.fnUntraced(function* (offered: readonly Installation[]) {
         const [files, path, registry] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ProductRegistry]);
-        const rows = yield* findProducts(undefined).pipe(Effect.provide(sqliteNodeEngine({ filename: registry, readonly: true })), Effect.when(files.exists(registry)), Effect.map(Option.getOrElse(Array.empty)));
+        const rows = yield* findProducts(undefined).pipe(Effect.provide(SqliteNode.layer({ filename: registry, readonly: true })), Effect.when(files.exists(registry)), Effect.map(Option.getOrElse(Array.empty)));
         const registered = Record.fromIterableBy(rows, Struct.get('executable'));
         const listed = yield* Effect.filterMapEffect(
             offered,

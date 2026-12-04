@@ -1,4 +1,4 @@
-import { d1Engine } from '@rasm/database/d1';
+import { D1 } from '@rasm/database/d1';
 import { r2Storage } from '@rasm/object-storage/r2';
 import { env } from 'cloudflare:workers';
 import { Config, Effect, Layer, Predicate, type Record, Redacted, Schema, Struct } from 'effect';
@@ -26,7 +26,7 @@ const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][strin
     const runtime: Parameters<typeof mount>[1] = {
         sqlite: Effect.fnUntraced(function* (variable) {
             const db = yield* readBinding('sqlite', variable);
-            return d1Engine({ db });
+            return D1.layer({ db });
         }),
         bucket: Effect.fnUntraced(function* (variable) {
             const [mode, bucket] = yield* Effect.all([Config.Literals(Struct.keys(WebApp.modes), WebApp.bundle.mode), readBinding('bucket', variable)]);
