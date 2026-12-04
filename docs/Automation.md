@@ -94,12 +94,15 @@ Key files in `libs/typescript/macos/automation`:
 - `interface/map.ts` remembers each application's menus and dialogs between runs
 
 Key files in `libs/typescript/ai/protocol/mcp`:
-- `server.ts` gives every tool call a handle, holds notices per handle, and decides which notices reach a running or idle agent
-- `server.ts` returns a call early after the `answer-within` setting, 50 seconds by default
-- `store.ts` saves handle state to `handles.sqlite`, so a server restart keeps it
-- `handles.ts` declares the HTTP API risman calls
-- `cli.ts` starts the server and reads its settings
-- `upstream.ts` forwards tools, resources, and prompts of other MCP servers and linked plug-ins, which Atelier uses for Adobe's own servers and its UXP plug-ins
+- `server.ts` (`Server`) gives every tool call a handle, holds notices per handle, and returns calls early after `answer-within` (50s default)
+- `store.ts` (`HandleStore`) saves handle state to `handles.sqlite`, so a server restart keeps it
+- `handles.ts` (`HandlesApi`) declares the HTTP API risman calls
+- `tool-call.ts` (`ToolCall`) registers toolkits with strict validation, nearest-parameter hints, progress reporting, and extra content blocks
+- `peer-tools.ts` (`PeerTools`) defines the peer RPC group for forwarding tool calls to connected plug-ins
+- `resource.ts` (`Resource`) registers schema-backed static and templated resources with change tracking
+- `upstream.ts` (`Upstream`) forwards tools, resources, and prompts of other MCP servers and peer plug-ins, which Atelier uses for Adobe's own servers and its UXP plug-ins
+- `cli.ts` (`Cli`) starts the server over Streamable HTTP or stdio and reads its settings
+- `config.ts` (`McpConfig`) reads `.mcp.json` server entries and resolves configured server URLs
 
 Key files in `libs/typescript/ai/tools/applications`:
 - `applications.ts`, `view.ts`, `inspect.ts`, `act.ts`, `execute-script.ts`, `diagnostics.ts` hold one tool each
