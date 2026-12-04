@@ -20,6 +20,7 @@
     },
     "exports": {
         "./error": "./error.ts",
+        "./destination": "./destination.ts",
         "./scheme": "./scheme.ts",
         "./webhook": "./webhook.ts",
         "./tailscale": "./tailscale.ts",
@@ -31,6 +32,7 @@
         },
         "exports": {
             "./error": "./dist/error.js",
+            "./destination": "./dist/destination.js",
             "./scheme": "./dist/scheme.js",
             "./webhook": "./dist/webhook.js",
             "./tailscale": "./dist/tailscale.js",
