@@ -123,7 +123,7 @@ describe('package versions', () => {
         const actions = await actioned(tree);
 
         await expect(actions.readCurrentVersionFromSourceManifest(tree)).resolves.toStrictEqual({ manifestPath: 'Cargo.toml', currentVersion: '3.2.1' });
-        await expect(actions.validate(tree)).rejects.toThrow(`${MANIFEST}: inherits the version in Cargo.toml, which every inheriting member shares, so my-lib needs a fixed release group in place of the independent group crates`);
+        await expect(actions.validate(tree)).rejects.toThrow(`${MANIFEST}: version inherited from Cargo.toml, my-lib needs a fixed release group, crates is independent`);
     });
 });
 

@@ -5,7 +5,7 @@
     "properties": {
         "dryRun": {
             "type": "boolean",
-            "description": "Prints what the run publishes and publishes nothing, as NX_DRY_RUN=true does"
+            "description": "Previews a project without a tag or credential too, default from NX_DRY_RUN"
         },
         "cwd": {
             "type": "string",
@@ -20,15 +20,14 @@
             "additionalProperties": {
                 "type": "string"
             },
-            "description": "Folder of each workspace crate the crate reaches through path dependencies, relative to the Nx workspace root, by package name, published beside it under a dry run"
+            "description": "Folder of each workspace crate it depends on by name, relative to the Nx workspace root, published beside it in a dry run"
         },
         "registry": {
             "type": "string",
-            "description": "Registry the crate names alone in its publish list, which cargo publish infers; it selects the sparse index this executor reads and the token variable it requires"
+            "description": "Registry of the token variable and version index, crates.io without it"
         },
         "__unparsed__": {
             "type": "array",
-            "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
@@ -41,6 +40,6 @@
     },
     "required": ["cwd", "package", "packages"],
     "additionalProperties": true,
-    "description": "Publishes a crate with cargo publish at the version of the project's tag at the checked-out commit, the tag nx release made from release.releaseTag.pattern, where the registry token variable Cargo reads (CARGO_REGISTRY_TOKEN, or CARGO_REGISTRIES_<NAME>_TOKEN for a named registry) is set and the sparse index of the registry lists no such version; names the variable where it is unset, publishes nothing where nx release released no version of the project at that commit or the registry holds it, and under a dry run runs cargo publish --dry-run over the crate and its workspace dependencies whatever the tags; runs through nx release publish",
+    "description": "Publishes a crate with cargo publish, and skips one without CARGO_REGISTRY_TOKEN, or CARGO_REGISTRIES_<NAME>_TOKEN for a named registry, without a tag of it at HEAD, or with the tagged version in the registry",
     "hidden": true
 }

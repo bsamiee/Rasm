@@ -19,22 +19,22 @@ const SOURCES = ['default', '^default'];
 
 const workspacePath = (at: string) => posix.join('{workspaceRoot}', at);
 
-const cargoTarget = (help: string, description: string, options: typeof execute.options.Encoded, extra: Partial<TargetConfiguration> = {}): TargetConfiguration => ({
+const cargoTarget = (help: string, options: typeof execute.options.Encoded, extra: Partial<TargetConfiguration> = {}): TargetConfiguration => ({
     executor: 'cargo',
     options,
     inputs: SOURCES,
-    metadata: { description, help: { command: `cargo ${help} --help`, example: { args: ['--verbose'] } } },
+    metadata: { help: { command: `cargo ${help} --help`, example: { args: ['--verbose'] } } },
     ...extra,
 });
 
 const workspaceTargets = ({ root: cwd, members, lock, configs, deny, sheared, collected, libraries }: CargoWorkspace): Record<string, TargetConfiguration> => {
     const graph = [...Array.dedupe([...members.map(Struct.get('manifest_path')), posix.join(cwd, MANIFEST)]), lock, ...configs].map(workspacePath);
     const linted = libraries.length > 0;
-    const shear = (suffix: readonly string[], description: string) => ({
+    const shear = (...suffix: readonly string[]) => ({
         executor: 'nx:run-commands',
         options: { cwd, command: ['cargo', 'shear', '--locked', '--deny-warnings', ...members.flatMap(({ name }) => ['--package', name]), ...suffix] },
         inputs: [...graph, ...members.map(({ root }) => workspacePath(posix.join(root, '**/*.rs'))), { runtime: 'cargo shear --version' }],
-        metadata: { description, help: { command: 'cargo shear --help', example: { args: ['--expand'] } } },
+        metadata: { help: { command: 'cargo shear --help', example: { args: ['--expand'] } } },
     });
     return {
         ...(deny.length > 0 &&
@@ -43,26 +43,22 @@ const workspaceTargets = ({ root: cwd, members, lock, configs, deny, sheared, co
                 executor: 'nx:run-commands',
                 options: { cwd, command: ['cargo', 'deny', '--locked', '--workspace', 'check', '--deny', 'warnings', ...checks] },
                 inputs: [...graph, ...deny.map(workspacePath), { runtime: 'cargo deny --version' }],
-                metadata: { description: `Reports the cargo-deny ${checks.join(', ')} findings of the workspace graph with cargo deny check, failing on any warning, outside the Cargo batch as it reads the whole graph once`, help: { command: 'cargo deny check --help', example: { args: ['--show-stats'] } } },
+                metadata: { help: { command: 'cargo deny check --help', example: { args: ['--show-stats'] } } },
             }))),
         ...(sheared && {
-            'check--cargo-shear': { cache: true, ...shear([], 'Reports the dependencies no source of a workspace member names and the source files no module tree links, with cargo shear over every member, failing on any warning') },
-            'fix--cargo-shear': shear(['--fix'], 'Removes the dependencies no source of a workspace member names with cargo shear --fix over every member'),
+            'check--cargo-shear': { cache: true, ...shear() },
+            'fix--cargo-shear': shear('--fix'),
         }),
         'upgrade--cargo': {
             inputs: graph,
-            metadata: { description: 'Moves every dependency requirement to its newest release, prereleases above a stable line included, with cargo upgrade, then the lock with cargo update', help: { command: 'cargo upgrade --help', example: { options: { dryRun: true } } } },
+            metadata: { help: { command: 'cargo upgrade --help', example: { options: { dryRun: true } } } },
         },
         'clean--cargo': {
             options: { commands: [['cargo', 'clean']], cwd },
             configurations: { cache: { commands: [['cargo', 'clean'], ...(collected ? [['cargo', 'clean', 'gc', '--max-download-age=0 seconds']] : [])], folders: linted ? [{ variable: 'DYLINT_DRIVER_PATH', home: '.dylint_drivers' }] : [] } },
             parallelism: false,
             metadata: {
-                description: [
-                    'Removes the build folder of the workspace with cargo clean',
-                    ...(collected ? ['under configuration cache deletes every registry and git download under $CARGO_HOME with cargo clean gc --max-download-age="0 seconds"'] : []),
-                    ...(linted ? ['under configuration cache empties the Dylint drivers folder DYLINT_DRIVER_PATH names, ~/.dylint_drivers where it is unset'] : []),
-                ].join(', and '),
+                description: `Removes the build folder of the workspace${collected ? ', and under configuration cache every registry and git download of CARGO_HOME' : ''}`,
                 help: { command: 'cargo clean --help', example: { args: ['--dry-run'] } },
             },
         },
@@ -88,7 +84,6 @@ const crateProject = (workspace: CargoWorkspace, { name, root, version, publish,
         ...(built.length > 0 && {
             'build--cargo': cargoTarget(
                 'build',
-                `Builds ${name} with cargo build from the committed Cargo.lock`,
                 { ...selected, commands: [{ args: ['build', ...COMPILER_FLAGS] }], outputs: outputs('debug') },
                 {
                     ...(workspace.artifacts.length > 0 && { cache: true }),
@@ -100,7 +95,6 @@ const crateProject = (workspace: CargoWorkspace, { name, root, version, publish,
             tested && {
                 'test--nextest': cargoTarget(
                     'nextest run',
-                    `Tests ${name} with cargo nextest run`,
                     {
                         ...selected,
                         suites: true,
@@ -110,49 +104,38 @@ const crateProject = (workspace: CargoWorkspace, { name, root, version, publish,
                 ),
             }),
         ...((targets.some(Struct.get('doctest')) || (plain && tested)) && {
-            'test--cargo': cargoTarget('test', plain ? `Tests ${name} with cargo test` : `Runs the documentation tests of ${name} with cargo test --doc`, { ...selected, commands: [{ args: ['test', ...(plain ? [] : ['--doc']), '--locked'] }] }, { cache: true }),
+            'test--cargo': cargoTarget('test', { ...selected, commands: [{ args: ['test', ...(plain ? [] : ['--doc']), '--locked'] }] }, { cache: true }),
         }),
         ...(workspace.libraries.length > 0 && {
             'check--dylint': cargoTarget(
                 'dylint',
-                `Reports the Dylint findings of ${name} with cargo dylint`,
                 { ...selected, commands: Array.map(checked, (selection) => ({ args: Array.make('dylint', '--all', '--fail-on-no-libraries'), trailing: ['--', ...selection] })) },
                 { cache: true, inputs: [...SOURCES, ...workspace.libraries, { env: 'DYLINT_RUSTFLAGS' }, { runtime: 'cargo dylint --version' }] },
             ),
-            'fix--dylint': cargoTarget('dylint', `Applies the Dylint suggestions for ${name} with cargo dylint --fix`, { ...selected, commands: [{ args: ['dylint', '--all', '--fail-on-no-libraries', '--fix'], trailing: ['--', '--allow-dirty', ...features, ...COMPILER_FLAGS] }] }),
+            'fix--dylint': cargoTarget('dylint', { ...selected, commands: [{ args: ['dylint', '--all', '--fail-on-no-libraries', '--fix'], trailing: ['--', '--allow-dirty', ...features, ...COMPILER_FLAGS] }] }),
         }),
-        'check--rustdoc': cargoTarget('doc', `Reports the rustdoc lint findings of ${name} under every feature with cargo doc --no-deps --all-features`, { ...selected, commands: [{ args: ['doc', '--no-deps', '--all-features', ...COMPILER_FLAGS] }] }, { cache: true }),
-        'check--clippy': cargoTarget('clippy', `Reports the clippy findings of ${name} with cargo clippy`, { ...selected, commands: Array.map(checked, (selection) => ({ args: Array.make('clippy', ...selection) })) }, { cache: true, inputs: [...SOURCES, ...linted.map(workspacePath), { env: 'CLIPPY_CONF_DIR' }] }),
-        'fix--clippy': cargoTarget('clippy --fix', `Applies the clippy suggestions for ${name} with cargo clippy --fix`, { ...selected, commands: [{ args: ['clippy', '--fix', '--allow-dirty', ...features, ...COMPILER_FLAGS] }] }),
+        'check--rustdoc': cargoTarget('doc', { ...selected, commands: [{ args: ['doc', '--no-deps', '--all-features', ...COMPILER_FLAGS] }] }, { cache: true }),
+        'check--clippy': cargoTarget('clippy', { ...selected, commands: Array.map(checked, (selection) => ({ args: Array.make('clippy', ...selection) })) }, { cache: true, inputs: [...SOURCES, ...linted.map(workspacePath), { env: 'CLIPPY_CONF_DIR' }] }),
+        'fix--clippy': cargoTarget('clippy --fix', { ...selected, commands: [{ args: ['clippy', '--fix', '--allow-dirty', ...features, ...COMPILER_FLAGS] }] }),
         ...(kinds.has('bin') &&
             !kinds.has('test') && {
-                'install--cargo': cargoTarget(
-                    'install',
-                    `Installs the binaries of ${name} into Cargo's install root with cargo install --path, building in the workspace target folder, in release unless a configuration names a profile`,
-                    { cwd, commands: [{ args: install }] },
-                    { configurations: Record.fromIterableWith(profiles, (profile) => [profile, { commands: [{ args: [...install, '--profile', profile] }] }]) },
-                ),
+                'install--cargo': cargoTarget('install', { cwd, commands: [{ args: install }] }, { configurations: Record.fromIterableWith(profiles, (profile) => [profile, { commands: [{ args: [...install, '--profile', profile] }] }]) }),
             }),
         'clean--cargo': {
             options: { commands: cleaned.map((profile) => ['cargo', 'clean', '--package', name, '--profile', profile, '--locked']), cwd },
             configurations: {},
             parallelism: false,
-            metadata: { description: `Removes the build artifacts of ${name} in profiles ${cleaned.join(', ')} with cargo clean --profile`, help: { command: 'cargo clean --help', example: { args: ['--dry-run'] } } },
+            metadata: { help: { command: 'cargo clean --help', example: { args: ['--dry-run'] } } },
         },
         ...(packed.length > 0 && {
-            'pack--cargo': cargoTarget(
-                'package',
-                `Packs ${name} into a .crate archive with cargo package beside the workspace crates it depends on, without the verification build`,
-                { cwd, packages: { ...packages, [name]: root }, process: name, commands: [{ args: ['package', '--no-verify', '--locked'] }] },
-                { cache: true, outputs: packed },
-            ),
+            'pack--cargo': cargoTarget('package', { cwd, packages: { ...packages, [name]: root }, process: name, commands: [{ args: ['package', '--no-verify', '--locked'] }] }, { cache: true, outputs: packed }),
         }),
         ...(versioned &&
             publish?.length !== 0 && {
                 'nx-release-publish': {
                     options: { cwd, package: name, packages, ...registry },
                     inputs: SOURCES,
-                    metadata: { description: `Publishes ${name} with cargo publish at the version nx release tagged at the checked-out commit, skipping a version the sparse index of its registry lists`, help: { command: 'cargo publish --help', example: { options: { dryRun: true } } } },
+                    metadata: { help: { command: 'cargo publish --help', example: { options: { dryRun: true } } } },
                 },
             }),
         ...(root === cwd && workspaceTargets(workspace)),

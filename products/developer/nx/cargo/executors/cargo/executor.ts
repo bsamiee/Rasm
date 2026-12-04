@@ -29,21 +29,17 @@ const read = Match.type<unknown>().pipe(
 const execute = batchExecutor(
     Schema.Struct({
         cwd: Schema.String.annotate({ description: 'Cargo workspace root, relative to the Nx workspace root' }),
-        commands: Schema.NonEmptyArray(
-            Schema.Struct({
-                args: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Subcommand and its arguments, led by the +toolchain of a workspace a rustup toolchain file pins, a JSON message format among them where each task is decided from the messages of its own package' }),
-                trailing: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Arguments after the selected packages, led by the -- ending the arguments of the subcommand' }),
-                env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({ description: "Environment variables the command runs with, over the caller's" }),
-            }),
-        ).annotate({ description: 'Cargo invocations in order, a task stopping at its first failure' }),
+        commands: Schema.NonEmptyArray(Schema.Struct({ args: Schema.NonEmptyArray(Schema.String), trailing: Schema.String.pipe(Schema.Array, Schema.optionalKey), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) })).annotate({
+            description: 'Cargo invocations in order up to the first failure, --package flags going between args and trailing',
+        }),
         packages: Schema.Record(Schema.String, Schema.String)
-            .annotate({ description: 'Folder of each package the task selects, relative to the Nx workspace root, by package name, passed to cargo as package ID specs' })
+            .annotate({ description: 'Folder of each selected package by name, relative to the Nx workspace root' })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-        process: Schema.optionalKey(Schema.String).annotate({ description: 'Name of the cargo process the task runs in, tasks of a batch naming one or none sharing theirs, stated where cargo unifies features over the packages one process selects' }),
-        suites: Schema.Boolean.annotate({ description: 'Decides the task by the libtest-json-plus suite events of its package in place of compiler artifacts, failing a package a passing run reports no suite of' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-        outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Paths the commands write, which the target's outputs name through {options.outputs.<n>}" }),
+        process: Schema.optionalKey(Schema.String).annotate({ description: 'Batched tasks of different names share no process, as cargo unifies features over the packages of one' }),
+        suites: Schema.Boolean.annotate({ description: 'Decides the task by libtest-json-plus suites of its package, failing one with no suite' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+        outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Paths the target outputs name as {options.outputs.<n>}' }),
     }).annotate({
-        description: 'Runs cargo commands from a workspace root, one process per command for every selected package, each task decided by the compiler messages or nextest suites of its own package, or by the exit status where the command prints neither',
+        description: 'Runs cargo commands, batched tasks of one command sharing a process and each decided by the messages of its package and the packages it depends on, or by the exit status where cargo prints none',
     }),
     (tasks, { root, projectGraph }) =>
         Stream.paginate(

@@ -10,7 +10,7 @@
         "commands": {
             "type": "array",
             "minItems": 1,
-            "description": "Cargo invocations in order, a task stopping at its first failure",
+            "description": "Cargo invocations in order up to the first failure, --package flags going between args and trailing",
             "items": [
                 {
                     "type": "object",
@@ -18,7 +18,6 @@
                         "args": {
                             "type": "array",
                             "minItems": 1,
-                            "description": "Subcommand and its arguments, led by the +toolchain of a workspace a rustup toolchain file pins, a JSON message format among them where each task is decided from the messages of its own package",
                             "items": [
                                 {
                                     "type": "string"
@@ -30,7 +29,6 @@
                         },
                         "trailing": {
                             "type": "array",
-                            "description": "Arguments after the selected packages, led by the -- ending the arguments of the subcommand",
                             "items": {
                                 "type": "string"
                             }
@@ -39,8 +37,7 @@
                             "type": "object",
                             "additionalProperties": {
                                 "type": "string"
-                            },
-                            "description": "Environment variables the command runs with, over the caller's"
+                            }
                         }
                     },
                     "required": ["args"],
@@ -53,7 +50,6 @@
                     "args": {
                         "type": "array",
                         "minItems": 1,
-                        "description": "Subcommand and its arguments, led by the +toolchain of a workspace a rustup toolchain file pins, a JSON message format among them where each task is decided from the messages of its own package",
                         "items": [
                             {
                                 "type": "string"
@@ -65,7 +61,6 @@
                     },
                     "trailing": {
                         "type": "array",
-                        "description": "Arguments after the selected packages, led by the -- ending the arguments of the subcommand",
                         "items": {
                             "type": "string"
                         }
@@ -74,8 +69,7 @@
                         "type": "object",
                         "additionalProperties": {
                             "type": "string"
-                        },
-                        "description": "Environment variables the command runs with, over the caller's"
+                        }
                     }
                 },
                 "required": ["args"],
@@ -87,26 +81,25 @@
             "additionalProperties": {
                 "type": "string"
             },
-            "description": "Folder of each package the task selects, relative to the Nx workspace root, by package name, passed to cargo as package ID specs"
+            "description": "Folder of each selected package by name, relative to the Nx workspace root"
         },
         "process": {
             "type": "string",
-            "description": "Name of the cargo process the task runs in, tasks of a batch naming one or none sharing theirs, stated where cargo unifies features over the packages one process selects"
+            "description": "Batched tasks of different names share no process, as cargo unifies features over the packages of one"
         },
         "suites": {
             "type": "boolean",
-            "description": "Decides the task by the libtest-json-plus suite events of its package in place of compiler artifacts, failing a package a passing run reports no suite of"
+            "description": "Decides the task by libtest-json-plus suites of its package, failing one with no suite"
         },
         "outputs": {
             "type": "array",
-            "description": "Paths the commands write, which the target's outputs name through {options.outputs.<n>}",
+            "description": "Paths the target outputs name as {options.outputs.<n>}",
             "items": {
                 "type": "string"
             }
         },
         "__unparsed__": {
             "type": "array",
-            "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
@@ -119,5 +112,5 @@
     },
     "required": ["cwd", "commands"],
     "additionalProperties": true,
-    "description": "Runs cargo commands from a workspace root, one process per command for every selected package, each task decided by the compiler messages or nextest suites of its own package, or by the exit status where the command prints neither"
+    "description": "Runs cargo commands, batched tasks of one command sharing a process and each decided by the messages of its package and the packages it depends on, or by the exit status where cargo prints none"
 }

@@ -14,9 +14,8 @@ const Row = Schema.Union([Schema.String, Schema.Struct({ version: Schema.String,
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(
-    Schema.Struct({ dryRun: Schema.Boolean.annotate({ description: 'Prints each move and writes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey) }).annotate({
-        description:
-            'Moves every dependency requirement of a Cargo workspace to its newest release with cargo upgrade --incompatible allow, then each crates.io requirement on a stable release to the newest prerelease above it with cargo upgrade --package <crate>@<version>, then the lock with cargo update; a prerelease counts where it names no commit build and was published at or after the newest stable release, as cargo upgrade follows prereleases only from a requirement already on one',
+    Schema.Struct({ dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey) }).annotate({
+        description: 'Moves each unpinned requirement to its newest release with cargo upgrade, then the lock with cargo update; a crates.io prerelease counts above a stable requirement where it names no commit build and is no older than the newest stable release',
     }),
     function* ({ dryRun }, { root, project }) {
         const fs = yield* FileSystem.FileSystem;

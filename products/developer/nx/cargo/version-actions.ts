@@ -60,9 +60,7 @@ const CargoVersionActions = versionActions(import.meta.url, {
     lock: ['cargo', 'update', '--workspace'],
     validate: ({ actions, tree, file }) =>
         Effect.flatMap(readCrate(actions, tree, file), ({ version }) =>
-            version.inherited && actions.releaseGroup['projectsRelationship'] === 'independent'
-                ? new Cause.UnknownError(file, `${file}: inherits the version in ${version.file}, which every inheriting member shares, so ${actions.projectGraphNode.name} needs a fixed release group in place of the independent group ${actions.releaseGroup.name}`)
-                : Effect.void,
+            version.inherited && actions.releaseGroup['projectsRelationship'] === 'independent' ? new Cause.UnknownError(file, `${file}: version inherited from ${version.file}, ${actions.projectGraphNode.name} needs a fixed release group, ${actions.releaseGroup.name} is independent`) : Effect.void,
         ),
     read: ({ actions, tree, file }) => Effect.map(readCrate(actions, tree, file), ({ version }) => ({ manifestPath: version.file, currentVersion: version.current })),
     write: ({ actions, tree, file }, value) => Effect.map(readCrate(actions, tree, file), ({ version, catalog }) => patchManifests([version, ...catalog].map((row) => ({ ...row, value })))),
