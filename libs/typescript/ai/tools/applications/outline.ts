@@ -96,6 +96,10 @@ const nest = (marks: Marks, within: Option.Option<Container>, children: readonly
         rows: rows.map((each) => new Row({ ...each, facts: (each.facts ?? []).filter((fact) => !common.has(fact)) })),
     };
 };
+const runRows = (kind: Parameters<typeof InterfaceIndex.formatValue>[0], runs: Container['runs']) => {
+    const print = InterfaceIndex.formatValue(kind);
+    return (runs ?? []).map(({ range, text, attributes }) => new Row({ head: [], value: print(text), facts: [...label({ range: print({ _tag: 'range', ...range }) }), ...Record.collect(attributes, (key, value) => `${key}: ${print(value)}`)] }));
+};
 const container = (marks: Marks, held: Container): Row => {
     const { read, gone } = marks;
     const token = InterfaceIndex.refer(held.kind, held.ref);
@@ -104,7 +108,7 @@ const container = (marks: Marks, held: Container): Row => {
     const below = nest(marks, Option.some(held), held.children);
     const rows = [
         ...below.rows,
-        ...held.text.filter((text) => !said.has(text) && !said.has(InterfaceIndex.formatValue('text')(text))).map((text) => new Row({ head: [], value: InterfaceIndex.formatValue('text')(text), cut: CUTS.indexOf('text') })),
+        ...(held.runs === undefined ? held.text.filter((text) => !said.has(text) && !said.has(InterfaceIndex.formatValue('text')(text))).map((text) => new Row({ head: [], value: InterfaceIndex.formatValue('text')(text), cut: CUTS.indexOf('text') })) : runRows('text', held.runs)),
         ...Array.fromNullishOr(gone.get(held.ref))
             .filter(Array.isReadonlyArrayNonEmpty)
             .map((tokens) => new Row({ head: ['gone'], value: tokens.join(', ') })),
@@ -160,10 +164,7 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
     const valueEntry = Option.filter(Option.fromUndefinedOr(held.value), () => Array.isReadonlyArrayEmpty(inline) && source !== 'value' && held.kind !== 'label');
     const role = { default: Option.exists(within, (scope) => scope.default === held.ref), cancel: Option.exists(within, (scope) => scope.cancel === held.ref), focused: held.focused, changed: HashSet.has(changed, held.ref) };
     const kept = held.kind === 'collection' ? { cut: CUTS.indexOf('rows'), through: Tools.rows - 1 } : { cut: CUTS.indexOf('options'), through: listed.findIndex((child) => child._tag === 'option' && child.label === text) + KEPT.options };
-    const rows = [
-        ...(held.runs ?? []).map(({ range, text: run, attributes }) => new Row({ head: [], value: print(run), facts: [...label({ range: print({ _tag: 'range', ...range }) }), ...Record.collect(attributes, (key, value) => `${key}: ${print(value)}`)] })),
-        ...below.rows.map((each, at) => (at > kept.through ? new Row({ ...each, cut: kept.cut }) : each)),
-    ];
+    const rows = [...runRows(held.kind, held.runs), ...below.rows.map((each, at) => (at > kept.through ? new Row({ ...each, cut: kept.cut }) : each))];
     return new Row({
         head: [token, ...classify(held), ...[[...naming, ...inline].join(', ')].filter(String.isNonEmpty)],
         ...Option.getOrUndefined(Option.map(valueEntry, (stated) => ({ value: print(stated) }))),
@@ -174,6 +175,7 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
                 selected: held.selected === 'marked' ? held.selected : held.kind === 'row' && held.selected !== undefined,
                 mark: UndefinedOr.map(held.mark, Format.quoted),
                 opens: link(read, held.opens),
+                'opens popup': held.opensPopup,
                 'alternate of': link(read, held.alternate),
                 separated: held.separated,
                 ...(whole ? held.range : UndefinedOr.map(held.range, (range) => Struct.pick(range, ['minimum', 'maximum']))),

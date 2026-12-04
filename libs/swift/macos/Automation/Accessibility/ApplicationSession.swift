@@ -476,9 +476,9 @@ package actor ApplicationSession {
         guard case .success = observer, answered.contains(.eventProcessed) else { return nil }
         let (reports, continuation) = AsyncStream<Processed>.makeStream()
         let id = UUID()
-        continuation.onTermination = { _ in
+        continuation.onTermination = { [updates] _ in
             self.processing.withLock { held in held[id] = nil }
-            Task { await self.register() }
+            updates.continuation.yield()
         }
         processing.withLock { held in held[id] = continuation }
         register()
@@ -652,7 +652,7 @@ package actor ApplicationSession {
                 switch (depth > 0, searched, reach, page?.collection == next.id) {
                     case (false, _, _, _), (true, false, .web, false): ([], reach)
                     case (true, true, _, _):
-                        (try element.elements(matching: [.anyTypeSearchKey], containing: nil, visibleOnly: true).map { (found: AXUIElement) -> Int in intern(found) }, .web)
+                        (try element.elements(matching: [.anyTypeSearchKey], containing: nil, visibleOnly: false).map { (found: AXUIElement) -> Int in intern(found) }, .web)
                     case (true, false, .web, true): (node.children(paging: page), .window)
                     case (true, false, .window, _), (true, false, .menu, _): (node.children(paging: page), reach)
                 }
@@ -662,11 +662,19 @@ package actor ApplicationSession {
         return (elements, [])
     }
 
-    private func snapshot(of app: Element, full: Set<Int>, menus: Bool = false, page: AccessibilitySnapshot.Page? = nil) throws(ApplicationFailure) -> AccessibilitySnapshot {
+    private func snapshot(
+        of app: Element,
+        full: Set<Int>,
+        menus: Bool = false,
+        page: AccessibilitySnapshot.Page? = nil,
+        reaching target: Int? = nil,
+    ) throws(ApplicationFailure) -> AccessibilitySnapshot {
         let windows: [Int] = app.values[.windows]?.elements ?? []
         let bars: [Int] = [NSAccessibility.Attribute.menuBar, .extrasMenuBar].compactMap { attribute in app.values[attribute]?.element }.filter { bar in menus || full.contains(bar) }
+        let targets: [Int] = [page?.collection, target].compactMap(\.self)
         let starts: [(id: Int, reach: Reach, depth: Int)] =
             bars.map { bar in (id: bar, reach: Reach.menu, depth: 2) } + windows.map { window in (id: window, reach: Reach.window, depth: full.contains(window) ? Int.max : 0) }
+            + targets.map { id in (id: id, reach: Reach.window, depth: Int.max) }
         let (elements, truncated) = try walk(starts, page: page)
         var read = AccessibilitySnapshot(
             elements: Array(elements.values),
@@ -1006,7 +1014,7 @@ package actor ApplicationSession {
                     controls[ref].map { (held: (control: Control, container: Int)) -> (locator: Locator, container: Int) in (held.control.locator, held.container) }
                     ?? open[ref].map { (held: Container) -> (locator: Locator, container: Int) in (held.locator, held.ref) }
                 guard let id = located[ref], let element = handles[id], let scope, let root = root(of: scope.locator) else { throw stale(ref) }
-                var read = try snapshot(of: try application(), full: [root])
+                var read = try snapshot(of: try application(), full: [root], reaching: id)
                 let record: Element? = read.elements.first { record in record.id == id }
                 read.runs[id] = try record.map { (record: Element) throws(ApplicationFailure) in try element.runs(of: record, interning: intern) } ?? []
                 let tree = InterfaceTree(read, sequence: sequence, ref: intern)
@@ -1301,7 +1309,7 @@ package actor ApplicationSession {
             let control: Control? = self.locators.firstIndex(of: Locator(steps: Array(steps[...index]))).flatMap { ref in self.controls[ref]?.control }
             return switch (control, index < steps.count - 1, opening) {
                 case (.some(let control), false, .some(let action)): (control, action)
-                case (.some(let control), _, _) where control.opens != nil || control.opensPopup: (control, .press)
+                case (.some(let control), _, _) where control.opens != nil || control.opensPopup == true: (control, .press)
                 case (.some(let control), true, _) where steps[index + 1].role == .element(.menu): (control, .showMenu)
                 case (.some, _, _), (.none, _, _): nil
             }

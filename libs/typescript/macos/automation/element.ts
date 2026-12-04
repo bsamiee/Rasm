@@ -83,6 +83,7 @@ const control = {
     selected: Schema.optionalKey(Schema.Literals(['attribute', 'marked'])),
     frame: Schema.optionalKey(Frame),
     opens: Schema.optionalKey(Ref),
+    opensPopup: Schema.optionalKey(Schema.Boolean),
     alternate: Schema.optionalKey(Ref),
     placeholder: Schema.optionalKey(Schema.String),
     settable: Schema.optionalKey(Schema.Boolean),
@@ -127,6 +128,7 @@ const container = {
     close: Schema.optionalKey(Ref),
     windowButtons: Ref.pipe(Schema.Array, Schema.optionalKey),
     text: Schema.Array(Schema.String),
+    runs: control.runs,
     truncated: Schema.Boolean,
     opaque: Schema.Boolean,
 };

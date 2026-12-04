@@ -201,7 +201,7 @@ struct Control: Encodable, Equatable, Sendable {
 
         func referring(to refs: [Int: Int], in held: [Int: Element]) -> Self {
             let attachment: Element? = attributes[NSAttributedString.Key.accessibilityAttachment.rawValue]?.element.flatMap { (id: Int) -> Element? in held[id] }
-            return Run(
+            return Self(
                 range: range,
                 text: text,
                 attributes: attributes.compactMapValues { (value: AttributeValue) -> AttributeValue? in value.referring(to: refs) },
@@ -238,7 +238,7 @@ struct Control: Encodable, Equatable, Sendable {
     let mark: String?
     let shortcut: Shortcut?
     let opens: Int?
-    let opensPopup: Bool
+    let opensPopup: Bool?
     let separated: Bool?
     let alternate: Int?
     let placeholder: String?
@@ -262,7 +262,7 @@ struct Control: Encodable, Equatable, Sendable {
     let current: Current?
 
     private enum CodingKeys: CodingKey {
-        case ref, locator, kind, group, label, labels, section, value, settable, enabled, focused, selected, help, frame, positional, range, mark, shortcut, opens, separated,
+        case ref, locator, kind, group, label, labels, section, value, settable, enabled, focused, selected, help, frame, positional, range, mark, shortcut, opens, opensPopup, separated,
             alternate, placeholder, level, index, expanded, actions, alternateUIVisible, disclosedBy, total, sort, column, scroll, selectedTextRanges, numberOfCharacters,
             insertionPointLineNumber, runs, invalid, required, current
     }
@@ -948,7 +948,7 @@ extension InterfaceTree {
                 mark: kind == .item ? element.text(.menuItemMarkChar) : nil,
                 shortcut: kind == .item ? key.map { key in Control.Shortcut(key: key, modifiers: modifiers) } : nil,
                 opens: opens,
-                opensPopup: element.opensPopup,
+                opensPopup: element.opensPopup ? true : nil,
                 separated: separated.contains(element.id) ? true : nil,
                 alternate: primary,
                 placeholder: element.text(.placeholderValue),

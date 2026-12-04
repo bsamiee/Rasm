@@ -628,10 +628,7 @@ extension ActionStep {
     }
 
     private func select(_ range: TextRange, in element: AXUIElement, read: Read, replacing text: String?) throws(ApplicationFailure) -> Plan {
-        var names: CFArray?
-        let listedError = unsafe AXUIElementCopyParameterizedAttributeNames(element, &names)
-        guard [.success, .noValue, .attributeUnsupported, .notImplemented].contains(listedError) else { throw element.failure(listedError, reading: "parameterized attributes") }
-        let parameterized: [NSAccessibility.ParameterizedAttribute] = ((names as? [String]) ?? []).map(NSAccessibility.ParameterizedAttribute.init(rawValue:))
+        let parameterized: Set<NSAccessibility.ParameterizedAttribute> = try element.parameterizedAttributes()
         let unmatched = ApplicationFailure(subject: "text of \(element.name)", reason: .unmatched(Unmatched(subject: "text", query: "\(range)", candidates: [])))
         if case .text(let sought) = range, parameterized.contains(.selectTextWithCriteria) {
             let replacing: [String: Any] = text.map { text in [kAXSelectTextActivity: kAXSelectTextActivityFindAndReplace, kAXSelectTextReplacementString: text] } ?? [:]
@@ -688,12 +685,18 @@ extension ActionStep {
                 case (.some, _, _): nil
                 case (.none, _, _): try element.value(.selectedTextRange)?.range
             }
-        guard selected == .success, shown?.location == span.location, shown?.length == span.length else {
-            throw selected == .success
-                ? ApplicationFailure(subject: "selection of \(element.name)", reason: .readBack(nil))
-                : ApplicationFailure(selected, subject: "selection of \(element.name)", process: element.process, call: .action)
+        let stated: (location: Int, length: Int)? = read.element.values[.selectedTextRange]?.range
+        let held: AttributeValue.Scalar? = read.element.values[.selectedText]?.scalar
+        let chosen: AttributeValue.Scalar = .text((value as NSString).substring(with: span))
+        let settled: Bool = shown.map { (shown: (location: Int, length: Int)) -> Bool in shown == (span.location, span.length) } == true
+        let unmoved: Bool = shown.flatMap { (shown: (location: Int, length: Int)) -> Bool? in stated.map { (stated: (location: Int, length: Int)) -> Bool in shown == stated } } == true
+        switch (selected, settled, unmoved) {
+            case (.success, true, _), (.success, false, true): break
+            case (.success, false, false): throw ApplicationFailure(subject: "selection of \(element.name)", reason: .readBack(try element.value(.selectedText)?.scalar))
+            case (let refused, _, _): throw ApplicationFailure(refused, subject: "selection of \(element.name)", process: element.process, call: .action)
         }
-        guard let text else { return (read.element.window, .proven(.value), []) }
+        let pending: ReadBack = held == chosen || span.length == 0 ? .change : .value(attribute: .selectedText, before: held, after: chosen)
+        guard let text else { return (read.element.window, settled ? .proven(.value) : .answered(pending), []) }
         let expected: String = (value as NSString).replacingCharacters(in: span, with: text)
         let inputs: [Input] =
             text.isEmpty
@@ -704,8 +707,10 @@ extension ActionStep {
             inputs: inputs,
             readBack: .value(attribute: .value, before: .text(value), after: .text(expected)),
         )
-        guard try window?.value(.document)?.text == nil else {
-            return (read.element.window, keyed, [StepOutcome.Attempt(route: .accessibility, failure: ApplicationFailure(subject: "document undo", reason: .refused))])
+        guard settled, try window?.value(.document)?.text == nil else {
+            let skipped: ApplicationFailure =
+                settled ? ApplicationFailure(subject: "document undo", reason: .refused) : ApplicationFailure(subject: "selection of \(element.name)", reason: .readBack(held))
+            return (read.element.window, keyed, [StepOutcome.Attempt(route: .accessibility, failure: skipped)])
         }
         let written: AXError = AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedText.rawValue as CFString, text as CFString)
         let after: String = try element.value(.value)?.text ?? ""
@@ -1211,10 +1216,10 @@ extension ActionStep {
                 case .value(let attribute, let before, let after):
                     let deadline = started.advanced(by: messagingTimeout)
                     var read: AttributeValue.Scalar? = try await reading(attribute)
-                    if read == before, read?.states(after) != true, try await session.drained(idles, clock: clock, within: clock.now.duration(to: deadline)) {
+                    if read?.states(after) != true, try await session.drained(idles, clock: clock, within: clock.now.duration(to: deadline)) {
                         read = try await reading(attribute)
                     }
-                    while read == before, read?.states(after) != true, clock.now < deadline,
+                    while read?.states(after) != true, clock.now < deadline,
                         try await session.next(heard, in: events, clock: clock, within: clock.now.duration(to: deadline)) != nil
                     {
                         read = try await reading(attribute)
