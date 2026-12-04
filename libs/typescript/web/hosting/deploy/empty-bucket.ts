@@ -1,6 +1,6 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { Cause, Config, Duration, Effect, Option, Redacted, Schedule, Schema } from 'effect';
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
+import { FetchHttpClient, HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse } from 'effect/http';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,16 +15,15 @@ const Job = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const executeJobRequest = Effect.fnUntraced(function* (client: HttpClient.HttpClient, request: HttpClientRequest.HttpClientRequest) {
-    const response = yield* client.execute(request).pipe(
-        Effect.catchReason('HttpClientError', 'StatusCodeError', (reason) =>
-            reason.response.text.pipe(
-                Effect.timeoutOrElse({ duration: Duration.seconds(5), orElse: () => Effect.succeed('') }),
-                Effect.orElseSucceed(() => ''),
-                Effect.flatMap((body) => new Cause.UnknownError(reason, `R2 jobs API returned HTTP ${reason.response.status}${body === '' ? '' : `: ${body}`}`)),
-            ),
-        ),
+const failStatusCode = Effect.fnUntraced(function* (reason: HttpClientError.StatusCodeError) {
+    const body = yield* reason.response.text.pipe(
+        Effect.timeoutOrElse({ duration: Duration.seconds(5), orElse: () => Effect.succeed('') }),
+        Effect.orElseSucceed(() => ''),
     );
+    return yield* new Cause.UnknownError(reason, `R2 jobs API returned HTTP ${reason.response.status}${body === '' ? '' : `: ${body}`}`);
+});
+const executeJobRequest = Effect.fnUntraced(function* (client: HttpClient.HttpClient, request: HttpClientRequest.HttpClientRequest) {
+    const response = yield* client.execute(request).pipe(Effect.catchReason('HttpClientError', 'StatusCodeError', failStatusCode));
     return yield* HttpClientResponse.schemaBodyJson(Job)(response).pipe(Effect.timeout(Duration.seconds(30)));
 });
 
