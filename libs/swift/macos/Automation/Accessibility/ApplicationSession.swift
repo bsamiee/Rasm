@@ -705,9 +705,8 @@ package actor ApplicationSession {
                         return []
                     }
                 } ?? []
-            let shown: AXUIElement? = try listed.map { (element: AXUIElement) throws(ApplicationFailure) -> (element: AXUIElement, window: CGWindowID?) in (element, try element.window) }
-                .first { (read: (element: AXUIElement, window: CGWindowID?)) -> Bool in read.window == row.number }?.element
-            return shown.map { element in (id: intern(element), host: hollow[row.number]) }
+            for element in listed where try element.window == row.number { return (id: intern(element), host: hollow[row.number]) }
+            return nil
         }
         .compactMap(\.self)
         let (reached, cut) = try walk(served.map { entry in (id: entry.id, reach: Reach.window, depth: Int.max) }, page: page)
@@ -1211,11 +1210,10 @@ package actor ApplicationSession {
         guard !extra || opening != nil || opener.ref != ref else { return nil }
         let element: AXUIElement = try await resolve(opener.ref)
         let shown: Element = try read(element).element
-        let standing: Container? = try open.values.filter { (held: Container) -> Bool in
+        let anchored: [Container] = open.values.filter { (held: Container) -> Bool in
             held.kind == .menu ? held.locator.steps.dropLast().elementsEqual(opener.locator.steps) : openedBy[held.ref]?.control.ref == opener.ref
-        }.map { (held: Container) throws(ApplicationFailure) -> (held: Container, usable: Bool) in (held, try usable(held)) }
-            .first(where: \.usable)?.held
-        if let standing { return (standing, nil, kept) }
+        }
+        for standing in anchored where try usable(standing) { return (standing, nil, kept) }
         let action: NSAccessibility.Action = !terminal && !shown.actions.contains(requested) && shown.actions.contains(.showMenu) ? .showMenu : requested
         let subject: String = "\(action.rawValue) on \(element.name)"
         guard action != .showMenu || shown.actions.contains(.showMenu) else { throw ApplicationFailure(subject: subject, reason: .refused) }
@@ -1283,13 +1281,12 @@ package actor ApplicationSession {
             } catch  where error.reason == .unanswered {}
         }
         let fresh = open.values.filter { held in !existing.contains(held.ref) }
-        let scope: Container? = try fresh.filter { (held: Container) -> Bool in
+        let attached: [Container] = fresh.filter { (held: Container) -> Bool in
             guard let id = located[held.ref] else { return false }
             let addressed: Bool = held.kind == .menu && held.locator.steps.dropLast().elementsEqual(opener.locator.steps)
             return addressed || children.contains(id) || linked.contains(id)
-        }.map { (held: Container) throws(ApplicationFailure) -> (held: Container, usable: Bool) in (held, try usable(held)) }
-            .first(where: \.usable)?.held
-        if let scope { return .container(scope) }
+        }
+        for scope in attached where try usable(scope) { return .container(scope) }
         let appeared: [Container] = try fresh.filter { (held: Container) throws(ApplicationFailure) -> Bool in
             guard held.parent == nil, openedBy[held.ref]?.control.ref == opener.ref, held.window.map({ number in !windows.contains(number) }) == true else { return false }
             return try usable(held)
