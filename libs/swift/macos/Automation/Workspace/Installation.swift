@@ -195,19 +195,17 @@ package struct Installation: Encodable, Hashable, Sendable {
 
     package var scriptable: Bool { get throws(ApplicationFailure) { try resources.get().scriptable } }
 
-    var appIntents: [AppIntent] {
-        get throws(ApplicationFailure) { try AppIntent.declared(by: url) }
-    }
-
     package func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        let intents: Result<[AppIntent], ApplicationFailure> = Result { () throws(ApplicationFailure) -> [AppIntent] in try appIntents }
-        let resolved: Resources? = resources[case: \.success]
-        let scriptable: Bool? = resolved?.scriptable
-        let quarantine: Quarantine? = resolved?.quarantine
-        let declared: [AppIntent]? = intents[case: \.success]
-        let failures: [ApplicationFailure?] = [resources[case: \.failure], intents[case: \.failure]]
-        let unread: [ApplicationFailure] = failures.compactMap(\.self)
+        let intents: Result<[AppIntent], ApplicationFailure> = Result { () throws(ApplicationFailure) -> [AppIntent] in try AppIntent.declared(by: url) }
+        let unread: [ApplicationFailure] = [resources[case: \.failure], intents[case: \.failure]].compactMap(\.self)
+        let policy: String =
+            switch activationPolicy {
+                case .regular: "regular"
+                case .accessory: "accessory"
+                case .prohibited: "prohibited"
+                @unknown default: String(activationPolicy.rawValue)
+            }
         try fields.encode(url, forKey: .url)
         try fields.encodeIfPresent(executable, forKey: .executable)
         try fields.encode(identifier, forKey: .identifier)
@@ -215,26 +213,15 @@ package struct Installation: Encodable, Hashable, Sendable {
         try fields.encodeIfPresent(bundleName, forKey: .bundleName)
         try fields.encodeIfPresent(version, forKey: .version)
         try fields.encodeIfPresent(build, forKey: .build)
-        try fields.encodeIfPresent(scriptable, forKey: .scriptable)
-        try fields.encode(activationPolicy.name, forKey: .activationPolicy)
+        try fields.encodeIfPresent(resources[case: \.success]?.scriptable, forKey: .scriptable)
+        try fields.encode(policy, forKey: .activationPolicy)
         try fields.encodeIfPresent(documentTypes, forKey: .documentTypes)
         try fields.encodeIfPresent(urlSchemes, forKey: .urlSchemes)
         try fields.encodeIfPresent(multipleInstancesProhibited, forKey: .multipleInstancesProhibited)
-        try fields.encodeIfPresent(quarantine, forKey: .quarantine)
+        try fields.encodeIfPresent(resources[case: \.success]?.quarantine, forKey: .quarantine)
         try fields.encodeIfPresent(claim, forKey: .claim)
-        try fields.encodeIfPresent(declared, forKey: .appIntents)
+        try fields.encodeIfPresent(intents[case: \.success], forKey: .appIntents)
         if !unread.isEmpty { try fields.encode(unread, forKey: .unread) }
-    }
-}
-
-extension NSApplication.ActivationPolicy {
-    var name: String {
-        switch self {
-            case .regular: "regular"
-            case .accessory: "accessory"
-            case .prohibited: "prohibited"
-            @unknown default: String(rawValue)
-        }
     }
 }
 

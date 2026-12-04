@@ -46,14 +46,12 @@ extension RotatingFile {
         try locked.descriptor.closeAfter {
             let shifting = try needsRotation(locked.stat, adding: count, before: expiry) && url.ifPresent({ () throws(Errno) in try path.stat().inode }) == locked.stat.inode
             for index in stride(from: backups, through: shifting ? 0 : 1, by: -1) {
-                let source = file(index).path(percentEncoded: false)
-                let kept =
-                    try (index < backups || !shifting) && file(index).ifPresent({ () throws(Errno) in try FilePath(source).stat().st_mtim }).map { modified in Duration(modified) > expiry } == true
+                let source = FilePath(file(index).path(percentEncoded: false))
+                let kept = try (index < backups || !shifting) && file(index).ifPresent({ () throws(Errno) in try source.stat().st_mtim }).map { modified in Duration(modified) > expiry } == true
                 guard shifting || !kept else { continue }
-                let target = FilePath(file(index + 1).path(percentEncoded: false))
                 _ = try file(index).ifPresent { () throws(Errno) -> Void in
-                    guard !kept else { return try FilePath(source).rename(to: target) }
-                    guard unsafe unlink(source) == 0 else { throw Errno(rawValue: errno) }
+                    guard !kept else { return try source.rename(to: FilePath(file(index + 1).path(percentEncoded: false))) }
+                    guard unsafe unlink(source.string) == 0 else { throw Errno(rawValue: errno) }
                 }
             }
         }

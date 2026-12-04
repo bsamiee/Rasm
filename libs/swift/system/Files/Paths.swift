@@ -56,7 +56,7 @@ package enum IOPolicy: Hashable, Sendable {
     }
 }
 
-package struct Quarantine: CustomStringConvertible, Encodable, Hashable, Sendable {
+package struct Quarantine: Encodable, Hashable, Sendable {
     package enum Kind: CaseIterable, Hashable, RawRepresentable, Sendable {
         case webDownload
         case otherDownload
@@ -87,15 +87,6 @@ package struct Quarantine: CustomStringConvertible, Encodable, Hashable, Sendabl
     package let type: Lenient<Kind>?
     package let agentName: String?
     package let timeStamp: Date?
-
-    package var description: String {
-        let facts: [String?] = [
-            type?.rawValue,
-            agentName.map { (agent: String) -> String in "by \(agent)" },
-            timeStamp.map { (stamp: Date) -> String in "at \(stamp.formatted(.iso8601))" },
-        ]
-        return facts.compactMap(\.self).joined(separator: " ")
-    }
 }
 
 extension Quarantine {
