@@ -45,6 +45,8 @@ package struct LogLine: Encodable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LogLine {
+    // --- [HISTORY]
+
     package static func newest(in folders: [LogFolder], since earliest: Date?, limit: Int, where matching: (Self) -> Bool) -> (lines: [Self], failures: [FileFailure]) {
         let floor = earliest ?? .distantPast
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
@@ -78,6 +80,8 @@ extension LogLine {
         }
         return (ranked.sorted { first, second in first.at > second.at }.prefix(limit).map(\.line), failures)
     }
+
+    // --- [STREAM]
 
     static func follow(in folder: LogFolder) -> some AsyncSequence<(lines: [Self], failures: [FileFailure]), Never> & Sendable {
         let keys: Set<URLResourceKey> = [.fileIdentifierKey, .fileSizeKey]
@@ -126,7 +130,7 @@ extension LogLine {
         let following = Task {
             await withDiscardingTaskGroup { group in
                 for await (file, handle, from) in found.flatMap(\.found.async) {
-                    group.addTask { for await batch in follow(file, through: handle, from: from) where !batch.lines.isEmpty || !batch.failures.isEmpty { delivery.yield(batch) } }
+                    group.addTask { await follow(file, through: handle, from: from, into: delivery) }
                 }
             }
             delivery.finish()
@@ -136,15 +140,15 @@ extension LogLine {
         return batches
     }
 
-    private static func follow(_ file: URL, through handle: FileHandle, from offset: Int64) -> some AsyncSequence<(lines: [Self], failures: [FileFailure]), Never> {
+    private static func follow(_ file: URL, through handle: FileHandle, from offset: Int64, into delivery: AsyncStream<(lines: [Self], failures: [FileFailure])>.Continuation) async {
+        let descriptor = FileDescriptor(rawValue: handle.fileDescriptor)
         let events: AsyncPrefixWhileSequence<AsyncStream<DispatchSource.FileSystemEvent?>> = FileEvent.events(of: handle, eventMask: [.write, .extend, .rename, .delete]).prefix {
             (event: DispatchSource.FileSystemEvent?) -> Bool in event?.contains(.delete) != true
         }
         let deleted: [DispatchSource.FileSystemEvent?] = [.delete]
         let initial: (file: URL, offset: Int64, lines: [Self], failures: [FileFailure]) = (file, offset, [], [])
-        return chain(events, deleted.async)
+        let reads = chain(events, deleted.async)
             .reductions(into: initial) { held, event in
-                let descriptor = FileDescriptor(rawValue: handle.fileDescriptor)
                 do {
                     if event?.contains(.rename) == true {
                         var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
@@ -162,6 +166,6 @@ extension LogLine {
                     (held.lines, held.failures) = ([], [FileFailure(file: held.file, reason: .filesystem(error))])
                 }
             }
-            .map { held in (held.lines, held.failures) }
+        for await held in reads where !held.lines.isEmpty || !held.failures.isEmpty { delivery.yield((held.lines, held.failures)) }
     }
 }

@@ -151,6 +151,8 @@ package struct DiagnosticReport: Encodable, Hashable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DiagnosticReport {
+    // --- [DECODING]
+
     init?(_ file: URL) throws(ProcessFailure) {
         let subject = file.path(percentEncoded: false)
         let read: Data?
@@ -226,6 +228,24 @@ extension DiagnosticReport {
         }
     }
 
+    private static func read(_ file: URL, since earliest: Date) -> Result<Self, ProcessFailure>? {
+        do throws(ProcessFailure) {
+            return try Self(file).flatMap { report in report.date >= earliest ? .success(report) : nil }
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private static func date(_ text: String, at path: [any CodingKey]) throws(DecodingError) -> Date {
+        let parsed: [Result<Date, any Error>] = dateTimes.map { strategy in Result { try strategy.parse(text) } }
+        guard let date = parsed.lazy.compactMap({ read in read[case: \.success] }).first else {
+            throw .dataCorrupted(DecodingError.Context(codingPath: path, debugDescription: "", underlyingError: parsed.last?[case: \.failure]))
+        }
+        return date
+    }
+
+    // --- [MATCHING]
+
     package func isWritten(by process: ProcessInstance) -> Bool {
         pid == process.pid && (launched.map { launched in launched.timeIntervalSince1970.rounded(.down) == TimeInterval(process.started / USEC_PER_SEC) } ?? true)
     }
@@ -237,6 +257,8 @@ extension DiagnosticReport {
             case .none: reported == path
         }
     }
+
+    // --- [HISTORY]
 
     package static func reports(
         since earliest: Date = .distantPast,
@@ -254,6 +276,27 @@ extension DiagnosticReport {
         }
         return (Array(found.reports.sorted(using: KeyPathComparator(\.date, order: .reverse)).prefix(limit)), found.failures)
     }
+
+    private static func list(_ directory: URL, since earliest: Date) -> (files: [URL], failures: [ProcessFailure]) {
+        do {
+            return modified(try directory.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) } ?? [], since: earliest)
+        } catch {
+            return ([], [ProcessFailure(subject: directory.path(percentEncoded: false), error)])
+        }
+    }
+
+    private static func modified(_ entries: some Sequence<URL>, since earliest: Date) -> (files: [URL], failures: [ProcessFailure]) {
+        entries.reduce(into: (files: [URL](), failures: [ProcessFailure]())) { found, url in
+            do {
+                let values = try url.ifPresent { try url.resourceValues(forKeys: keys) }
+                if values?.isRegularFile == true, values?.isHidden == false, let modified = values?.contentModificationDate, modified >= earliest { found.files.append(url) }
+            } catch {
+                found.failures.append(ProcessFailure(subject: url.path(percentEncoded: false), error))
+            }
+        }
+    }
+
+    // --- [STREAM]
 
     package static func written(since earliest: Date, in directory: URL = directories[0]) -> some AsyncSequence<Result<Self, ProcessFailure>, Never> & Sendable {
         let initial: (read: Set<URL>, found: [Result<Self, ProcessFailure>]) = ([], [])
@@ -295,41 +338,6 @@ extension DiagnosticReport {
                 }
             }
             throw (Task.isCancelled ? nil : ended) ?? ProcessFailure(subject: process.rawValue, reason: .cancelled)
-        }
-    }
-
-    private static func list(_ directory: URL, since earliest: Date) -> (files: [URL], failures: [ProcessFailure]) {
-        do {
-            return modified(try directory.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) } ?? [], since: earliest)
-        } catch {
-            return ([], [ProcessFailure(subject: directory.path(percentEncoded: false), error)])
-        }
-    }
-
-    private static func modified(_ entries: some Sequence<URL>, since earliest: Date) -> (files: [URL], failures: [ProcessFailure]) {
-        entries.reduce(into: (files: [URL](), failures: [ProcessFailure]())) { found, url in
-            do {
-                let values = try url.ifPresent { try url.resourceValues(forKeys: keys) }
-                if values?.isRegularFile == true, values?.isHidden == false, let modified = values?.contentModificationDate, modified >= earliest { found.files.append(url) }
-            } catch {
-                found.failures.append(ProcessFailure(subject: url.path(percentEncoded: false), error))
-            }
-        }
-    }
-
-    private static func date(_ text: String, at path: [any CodingKey]) throws(DecodingError) -> Date {
-        let parsed: [Result<Date, any Error>] = dateTimes.map { strategy in Result { try strategy.parse(text) } }
-        guard let date = parsed.lazy.compactMap({ read in read[case: \.success] }).first else {
-            throw .dataCorrupted(DecodingError.Context(codingPath: path, debugDescription: "", underlyingError: parsed.last?[case: \.failure]))
-        }
-        return date
-    }
-
-    private static func read(_ file: URL, since earliest: Date) -> Result<Self, ProcessFailure>? {
-        do throws(ProcessFailure) {
-            return try Self(file).flatMap { report in report.date >= earliest ? .success(report) : nil }
-        } catch {
-            return .failure(error)
         }
     }
 }
