@@ -73,7 +73,7 @@ private func refusal(of subject: String, _ status: OSStatus, _ error: CFError?) 
 
 private func decode(entitlements: Any?, of subject: String) throws(ProcessFailure) -> [String: JSONValue] {
     do {
-        return try PropertyListDecoder().decode([String: JSONValue].self, from: PropertyListSerialization.data(fromPropertyList: entitlements ?? NSDictionary(), format: .binary, options: 0))
+        return try PropertyListDecoder().decode([String: JSONValue].self, from: PropertyListSerialization.data(fromPropertyList: entitlements ?? [String: Any](), format: .binary, options: 0))
     } catch {
         throw ProcessFailure(subject: subject, error)
     }
@@ -346,7 +346,7 @@ extension ProcessInstance {
         return try candidates.map { (instance: Self) throws(ProcessFailure) -> Self? in
             do throws(ProcessFailure) {
                 return try instance.withTask { (task: SecTask) throws -> Bool in try SecTaskValidateForRequirement(task: task, requirement: requirement) } ? instance : nil
-            } catch where error.reason == .system(.noSuchProcess) {
+            } catch  where error.reason == .system(.noSuchProcess) {
                 return nil
             }
         }
@@ -421,7 +421,8 @@ extension ProcessInstance {
     private func withCode<Value>(_ read: (SecCode) throws(ProcessFailure) -> Value) throws(ProcessFailure) -> Value {
         try confirmed { () throws(ProcessFailure) -> Value in
             var code: SecCode?
-            let found: OSStatus = if pid == getpid() { unsafe SecCodeCopySelf([], &code) } else { unsafe SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) }
+            let found: OSStatus =
+                if pid == getpid() { unsafe SecCodeCopySelf([], &code) } else { unsafe SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) }
             guard let code else { throw refusal(of: rawValue, found, nil) }
             return try read(code)
         }
@@ -469,7 +470,7 @@ extension ProcessInstance {
         let report: URL = reports.appending(component: "\(Date.now.formatted(.iso8601)).sample.txt")
         do { try FileManager.default.createDirectory(at: reports, withIntermediateDirectories: true) } catch { throw ProcessFailure(subject: reports.path(percentEncoded: false), error) }
         try await Configuration(executable: .name("sample"), arguments: [String(pid), String(Int((duration / .seconds(1)).rounded(.up))), "-mayDie", "-file", report.path(percentEncoded: false)])
-            .run(input: .none, output: .discarded)
+            .run(input: .none, output: .discarded, error: .string(limit: 1 << 20)) { _ in }
         return report
     }
 }
@@ -522,7 +523,7 @@ extension SigningInformation {
             entitlements: decode(entitlements: information[kSecCodeInfoEntitlementsDict as String], of: subject),
             cdHashes: cdHashes,
             unique: unique,
-            stapledNotarizationTicket: information[kSecCodeInfoStapledNotarizationTicket as String] as? Data
+            stapledNotarizationTicket: information[kSecCodeInfoStapledNotarizationTicket as String] as? Data,
         )
     }
 }
@@ -532,7 +533,7 @@ extension SocketPeer {
         try self.init(
             auditToken: Self.option(LOCAL_PEERTOKEN, of: socket, audit_token_t()),
             effectivePID: Self.option(LOCAL_PEEREPID, of: socket, pid_t.zero),
-            effectiveUUID: UUID(uuid: Self.option(LOCAL_PEEREUUID, of: socket, UUID_NULL))
+            effectiveUUID: UUID(uuid: Self.option(LOCAL_PEEREUUID, of: socket, UUID_NULL)),
         )
     }
 

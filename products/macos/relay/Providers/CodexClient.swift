@@ -168,7 +168,7 @@ actor CodexClient: ProviderClient {
                 "CODEX_HOME": FilePath(home.path(percentEncoded: false)).string
             ]
             ),
-            platformOptions: .session,
+            platformOptions: .session(shutDownWithin: .seconds(2)),
         )
         let subject = "Codex app server"
         let ready = AsyncStream<Result<Connection, AccountFailure>>.makeStream()

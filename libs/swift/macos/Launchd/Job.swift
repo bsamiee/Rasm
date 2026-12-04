@@ -267,7 +267,8 @@ extension Job {
                     try service.register()
                 case (.enabled, false, true, let target?):
                     Self.logger.info("job.restart", metadata: metadata)
-                    try await Subprocess.Configuration(executable: .name("launchctl"), arguments: ["kickstart", "-k", target]).run(input: .none, output: .discarded)
+                    try await Subprocess.Configuration(executable: .name("launchctl"), arguments: ["kickstart", "-k", target])
+                        .run(input: .none, output: .discarded, error: .string(limit: 1 << 20)) { _ in }
                 case (.enabled, false, false, _), (.requiresApproval, _, _, _):
                     break
                 @unknown default:

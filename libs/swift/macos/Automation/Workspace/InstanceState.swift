@@ -176,16 +176,19 @@ extension InstanceState.Termination: Encodable {
 
     package func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        let (tag, field, value): (CodingKeys, CodingKeys, any Encodable) =
-            switch exit.status {
-                case .success(.exited(let status)): (.status, .status, status)
-                case .success(.signaled(let signal)): (.signal, .signal, signal)
-                case .failure(let error): (.unread, .failure, ApplicationFailure(subject: "Exit status", reason: .system(error)))
+        let (tag, field, value, detail): (CodingKeys, CodingKeys, any Encodable, [ExitDetail]) =
+            switch exit {
+                case .exited(.exited(let status), let detail): (.status, .status, status, detail)
+                case .exited(.signaled(let signal), let detail): (.signal, .signal, signal, detail)
+                case .unobserved(.exited(let status)?): (.status, .status, status, [])
+                case .unobserved(.signaled(let signal)?): (.signal, .signal, signal, [])
+                case .statusWithheld(let detail): (.unread, .failure, ApplicationFailure(subject: "Exit status", reason: .system(.permissionDenied)), detail)
+                case .unobserved(nil): (.unread, .failure, ApplicationFailure(subject: "Exit status", reason: .system(.noSuchProcess)), [])
             }
         try fields.encode(tag.stringValue, forKey: .tag)
         try fields.encode(value, forKey: field)
-        if !exit.detail.isEmpty { try fields.encode(exit.detail, forKey: .detail) }
-        if report == nil, exit.producesReport { try fields.encode(true, forKey: .reportPending) }
+        if !detail.isEmpty { try fields.encode(detail, forKey: .detail) }
+        if report == nil, exit.producesReport != false { try fields.encode(true, forKey: .reportPending) }
         let reported: EncodedResult<DiagnosticReport>? = report.map { read in EncodedResult(read) }
         try fields.encodeIfPresent(reported, forKey: .report)
     }
@@ -248,7 +251,7 @@ extension Instance {
         [false, true].async.compactMap { (reported: Bool) -> InstanceState? in
             switch (reported, exit.producesReport) {
                 case (false, _): .exited(termination: InstanceState.Termination(exit: exit, report: nil))
-                case (true, true):
+                case (true, true), (true, nil):
                     .exited(
                         termination: InstanceState.Termination(
                             exit: exit,

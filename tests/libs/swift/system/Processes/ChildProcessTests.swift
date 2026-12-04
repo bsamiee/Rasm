@@ -14,7 +14,12 @@ struct ChildProcessTests {
     @Test
     func failsWithTheExitStatusAndWholeStandardErrorOfAChildExitingNonzero() async throws {
         let failure = await #expect(throws: ProcessFailure.self) {
-            try await Configuration(executable: .path("/bin/sh"), arguments: ["-c", "printf 'first\\nlast\\n \\n' >&2; exit 3"]).run(output: .discarded, within: .seconds(10))
+            try await Configuration(executable: .path("/bin/sh"), arguments: ["-c", "printf 'first\\nlast\\n \\n' >&2; exit 3"]).run(
+                input: .none,
+                output: .discarded,
+                error: .string(limit: 1 << 20),
+                within: .seconds(10),
+            ) { _ in }
         }
         expectNoDifference(failure?.reason, .exit(.exited(3), standardError: "first\nlast\n \n"))
     }
@@ -23,7 +28,7 @@ struct ChildProcessTests {
     func reportsCancellationInPlaceOfTheSignalItsTeardownSent() async {
         let reason = await Task { () async -> ProcessFailure.Reason? in
             do throws(ProcessFailure) {
-                try await Configuration(executable: .path("/bin/sleep"), arguments: ["60"]).run(input: .none, output: .discarded) { _ in
+                try await Configuration(executable: .path("/bin/sleep"), arguments: ["60"]).run(input: .none, output: .discarded, error: .string(limit: 1 << 20)) { _ in
                     unsafe withUnsafeCurrentTask { task in unsafe task?.cancel() }
                 }
                 return nil
@@ -45,9 +50,9 @@ struct ChildProcessTests {
             try await Configuration(
                 executable: .path("/bin/sh"),
                 arguments: ["-c", "sleep 600 & echo $! > \"$0\"; wait", file.path(percentEncoded: false)],
-                platformOptions: .session,
+                platformOptions: .session(shutDownWithin: .seconds(2)),
             )
-            .run(output: .discarded, within: .seconds(1))
+            .run(input: .none, output: .discarded, error: .string(limit: 1 << 20), within: .seconds(1)) { _ in }
         }
         expectNoDifference(failure?.reason, .timedOut(.seconds(1)))
         let grandchild = try #require(pid_t(try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .newlines)))

@@ -23,7 +23,7 @@ struct LifetimeTests {
         let lifetime = Instance(application: .current, process: process).lifetime(clock: ContinuousClock())
         try process.signal(SIGTERM)
         let states = await lifetime.reduce(into: [InstanceState]()) { states, state in states.append(state) }
-        let ends: [Result<TerminationStatus, Errno>?] = states.map { state in state[case: \.exited]?.exit.status }
-        expectNoDifference(ends, [.success(.signaled(SIGTERM))])
+        let ends: [ProcessExit?] = states.map { state in state[case: \.exited]?.exit }
+        expectNoDifference(ends, [.exited(.signaled(SIGTERM), detail: [])])
     }
 }

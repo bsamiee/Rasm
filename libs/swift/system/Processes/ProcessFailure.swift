@@ -1,6 +1,7 @@
 package import CasePaths
 package import Encoding
 package import Foundation
+package import LightweightCodeRequirements
 import Security
 package import Subprocess
 package import System
@@ -32,6 +33,7 @@ package struct ProcessFailure: ModuleError, Equatable {
         case system(Errno)
         case mach(Status)
         case security(Status, NSError?)
+        case constraint(ConstraintError)
         case foundation(NSError)
     }
 
@@ -50,13 +52,14 @@ package struct ProcessFailure: ModuleError, Equatable {
                 case let error as SubprocessError: Self(subject: subject, reason: .subprocess(error))
                 case let error as DecodingError: Self(subject: subject, reason: .corrupt(error as NSError))
                 case let error as Errno: Self(subject: subject, reason: .system(error))
+                case let error as ConstraintError: Self(subject: subject, reason: .constraint(error))
                 default: Self(subject: subject, reason: .foundation(error as NSError))
             }
     }
 
     package var errorUserInfo: [String: Any] {
         switch reason {
-            case .subprocess(let error as any Error), .corrupt(let error as any Error), .system(let error as any Error), .foundation(let error as any Error):
+            case .subprocess(let error as any Error), .corrupt(let error as any Error), .system(let error as any Error), .constraint(let error as any Error), .foundation(let error as any Error):
                 [NSUnderlyingErrorKey: error]
             case .mach(let status): [NSUnderlyingErrorKey: NSError(domain: NSMachErrorDomain, code: Int(status.code))]
             case .security(let status, let error):

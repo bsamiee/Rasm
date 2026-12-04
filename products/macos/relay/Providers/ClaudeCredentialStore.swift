@@ -220,10 +220,10 @@ nonisolated struct ClaudeCredentialStore: Sendable {
             arguments: arguments,
             environment: .custom([:]),
             workingDirectory: FilePath(URL.homeDirectory.path(percentEncoded: false)),
-            platformOptions: .session,
+            platformOptions: .session(shutDownWithin: .seconds(2)),
         )
         do throws(ProcessFailure) {
-            return try await invocation.run(output: .string(limit: 1 << 20), within: .seconds(15), input: input)
+            return try await invocation.run(input: input, output: .string(limit: 1 << 20), error: .string(limit: 1 << 20), within: .seconds(15)) { _ in }.standardOutput
         } catch {
             return switch error.reason {
                 case .exit(.exited(code(errSecItemNotFound)), _): nil

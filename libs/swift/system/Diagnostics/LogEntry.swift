@@ -187,7 +187,7 @@ extension LogEntry {
         let (lines, continuation) = AsyncStream<Result<String, ProcessFailure>>.makeStream()
         let reading = Task { () async -> Result<Void, ProcessFailure> in
             await Result { () async throws(ProcessFailure) -> Void in
-                try await log.run(input: .none, output: .sequence) { execution in
+                try await log.run(input: .none, output: .sequence, error: .string(limit: 1 << 20)) { execution in
                     for try await line in execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])) where line.hasPrefix("{") { continuation.yield(.success(line)) }
                 }
             }

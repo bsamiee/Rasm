@@ -104,7 +104,7 @@ extension NSWorkspace {
                     guard case (let state, let finished)? = element else { break }
                     if state != settled { output.yield(.state(state: state)) }
                     settled = state
-                    let reported: Bool = state[case: \.exited].map { ended in ended.report != nil || !ended.exit.producesReport } == true
+                    let reported: Bool = state[case: \.exited].map { (ended: InstanceState.Termination) -> Bool in ended.report != nil || ended.exit.producesReport == false } == true
                     if finished || reported || state.is(\.failed) || state[case: \.running]?.prompting.isEmpty == false { break }
                 }
                 finishing.invalidate()

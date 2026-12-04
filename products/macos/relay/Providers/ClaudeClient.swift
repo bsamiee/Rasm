@@ -344,10 +344,10 @@ actor ClaudeClient: ProviderClient {
             executable: .name("claude"),
             arguments: arguments,
             environment: .custom(environment.filter { key, _ in !["ANTHROPIC_", "CLAUDE_", "CCR_"].contains(where: key.rawValue.hasPrefix) }).updating(store.variables),
-            platformOptions: .session,
+            platformOptions: .session(shutDownWithin: .seconds(2)),
         )
         do throws(ProcessFailure) {
-            return try await invocation.run(output: output, within: timeout, input: input)
+            return try await invocation.run(input: input, output: output, error: .string(limit: 1 << 20), within: timeout) { _ in }.standardOutput
         } catch {
             throw AccountFailure(.claude, child: error)
         }

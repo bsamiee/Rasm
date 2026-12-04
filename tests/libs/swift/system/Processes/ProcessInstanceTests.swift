@@ -115,16 +115,16 @@ struct ProcessInstanceTests {
 
     @Test(
         arguments: [
-            (.success(.signaled(SIGSEGV)), [], true),
-            (.success(.signaled(SIGABRT)), [], true),
-            (.success(.signaled(SIGXCPU)), [], false),
-            (.success(.signaled(SIGXFSZ)), [], false),
-            (.success(.signaled(SIGKILL)), [], false),
-            (.success(.exited(0)), .codeSigning, true),
-            (.failure(.permissionDenied), [], false),
-        ] as [(Result<TerminationStatus, Errno>, ExitDetail, Bool)]
+            (.exited(.signaled(SIGSEGV), detail: []), true),
+            (.exited(.signaled(SIGABRT), detail: []), true),
+            (.exited(.signaled(SIGXCPU), detail: []), false),
+            (.exited(.signaled(SIGXFSZ), detail: []), false),
+            (.exited(.signaled(SIGKILL), detail: []), false),
+            (.exited(.exited(0), detail: [.codeSigning]), true),
+            (.statusWithheld(detail: []), nil),
+        ] as [(ProcessExit, Bool?)]
     )
-    func expectsACrashReportFromACrashingSignalOrACodeSigningKillAlone(status: Result<TerminationStatus, Errno>, detail: ExitDetail, reports: Bool) {
-        expectNoDifference(ProcessExit(status: status, detail: detail).producesReport, reports)
+    func expectsACrashReportFromACrashingSignalOrACodeSigningKillAlone(exit: ProcessExit, reports: Bool?) {
+        expectNoDifference(exit.producesReport, reports)
     }
 }
