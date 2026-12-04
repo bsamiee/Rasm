@@ -19,7 +19,7 @@ Effect.gen(function* () {
     return yield* serve(
         { description: manifest.description, version, identifier },
         {
-            instructions: ['Rasad drives the applications installed on this Mac that no dedicated MCP server claims: their windows, dialogs, menus, documents, and scripting dictionaries. Use its tools for any work in one of them in place of osascript or System Events.'],
+            instructions: ['Rasad drives applications on this Mac that no dedicated MCP server claims: windows, dialogs, menus, documents, and scripting dictionaries. Use its tools for work in them in place of osascript and System Events.'],
             settings: ApplicationTools.settings,
         },
         { address, descriptors, gracefulShutdownTimeout: exitWindow, provider: preferences },
