@@ -2,6 +2,7 @@
 #include <mach/vm_statistics.h>
 #include <net/if.h>
 #include <net/if_mib.h>
+#include <net/if_var.h>
 #include <sys/proc_info.h>
 
 #include <cstddef>

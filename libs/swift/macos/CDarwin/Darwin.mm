@@ -9,12 +9,13 @@
 #include <spawn.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <ranges>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -40,49 +41,34 @@ struct CfDeleter {
 template <typename Ref>
 using CfRef = std::unique_ptr<std::remove_pointer_t<Ref>, CfDeleter>;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class SpawnAttributes {
-public:
-    static auto create_disclaimed_exec() noexcept -> std::expected<SpawnAttributes, int> {
-        posix_spawnattr_t raw = nullptr;
-        int status = posix_spawnattr_init(&raw);
-        if (status != 0) {
-            return std::unexpected{status};
-        }
-        SpawnAttributes attributes{raw};
-        status = responsibility_spawnattrs_setdisclaim(&attributes.attrs_, true);
-        if (status != 0) {
-            return std::unexpected{status};
-        }
-        status = posix_spawnattr_setflags(&attributes.attrs_, POSIX_SPAWN_SETEXEC);
-        if (status != 0) {
-            return std::unexpected{status};
-        }
-        return attributes;
-    }
-
-    SpawnAttributes(const SpawnAttributes&) = delete("owns posix_spawnattr_t");
-    auto operator=(const SpawnAttributes&) -> SpawnAttributes& = delete("owns posix_spawnattr_t");
-    auto operator=(SpawnAttributes&&) -> SpawnAttributes& = delete("spawn attributes are not reassigned");
-
-    SpawnAttributes(SpawnAttributes&& other) noexcept
-        : attrs_{std::exchange(other.attrs_, nullptr)} {}
-
-    ~SpawnAttributes() {
-        if (attrs_ != nullptr) {
-            const int _ = posix_spawnattr_destroy(&attrs_);
-        }
-    }
-
-    auto raw() noexcept -> posix_spawnattr_t* { return &attrs_; }
-
-private:
-    explicit SpawnAttributes(posix_spawnattr_t attrs) noexcept
-        : attrs_{attrs} {}
-
-    posix_spawnattr_t attrs_ = nullptr;
+struct SpawnAttributesDeleter {
+    auto operator()(posix_spawnattr_t attributes) const noexcept -> void { posix_spawnattr_destroy(&attributes); }
 };
+
+using SpawnAttributes = std::unique_ptr<std::remove_pointer_t<posix_spawnattr_t>, SpawnAttributesDeleter>;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Ref>
+auto copied(auto copy, auto... leading) noexcept -> std::expected<CfRef<Ref>, OSStatus> {
+    CfRef<Ref> value;
+    const OSStatus status = copy(leading..., std::out_ptr(value));
+    return status != errSecSuccess ? std::unexpected{status} : value ? std::expected<CfRef<Ref>, OSStatus>{std::move(value)} : std::unexpected{errSecCSUnsigned};
+}
+
+template <typename Ref>
+auto typed_value(CFDictionaryRef dictionary, CFStringRef key, CFTypeID type) noexcept -> Ref _Nullable {
+    const CFTypeRef _Nullable value = CFDictionaryGetValue(dictionary, key);
+    return value != nullptr && CFGetTypeID(value) == type ? static_cast<Ref>(value) : nullptr;
+}
+
+auto disclaimed_exec_attributes() noexcept -> std::expected<SpawnAttributes, int> {
+    SpawnAttributes attributes;
+    const int initialized = posix_spawnattr_init(std::out_ptr(attributes));
+    const int disclaimed = initialized != 0 ? initialized : responsibility_spawnattrs_setdisclaim(std::inout_ptr(attributes), true);
+    const int status = disclaimed != 0 ? disclaimed : posix_spawnattr_setflags(std::inout_ptr(attributes), POSIX_SPAWN_SETEXEC);
+    return status == 0 ? std::expected<SpawnAttributes, int>{std::move(attributes)} : std::unexpected{status};
+}
 
 }
 
@@ -92,56 +78,25 @@ private:
 
 extern "C" OSStatus cd_code_self_signature(void(CF_NOESCAPE ^ visitor)(NSData* requirement, NSData* unique)) noexcept {
     @autoreleasepool {
-        CfRef<SecCodeRef> running;
-        OSStatus status = SecCodeCopySelf(kSecCSDefaultFlags, std::out_ptr(running));
-        if (status != errSecSuccess || !running) {
-            return status == errSecSuccess ? errSecCSUnsigned : status;
+        const auto code = copied<SecCodeRef>(SecCodeCopySelf, kSecCSDefaultFlags);
+        const auto requirement = code.and_then([](const CfRef<SecCodeRef>& running) noexcept { return copied<SecRequirementRef>(SecCodeCopyDesignatedRequirement, running.get(), kSecCSDefaultFlags); })
+                                     .and_then([](const CfRef<SecRequirementRef>& designated) noexcept { return copied<CFDataRef>(SecRequirementCopyData, designated.get(), kSecCSDefaultFlags); });
+        const auto info = code.and_then([](const CfRef<SecCodeRef>& running) noexcept { return copied<CFDictionaryRef>(SecCodeCopySigningInformation, running.get(), kSecCSDefaultFlags); });
+        const CFDataRef _Nullable unique = info ? typed_value<CFDataRef>(info->get(), kSecCodeInfoUnique, CFDataGetTypeID()) : nullptr;
+        if (!requirement || !info || unique == nullptr) {
+            return !requirement ? requirement.error() : !info ? info.error() : errSecCSUnsigned;
         }
-        CfRef<SecStaticCodeRef> static_code;
-        status = SecCodeCopyStaticCode(running.get(), kSecCSDefaultFlags, std::out_ptr(static_code));
-        if (status != errSecSuccess || !static_code) {
-            return status == errSecSuccess ? errSecCSUnsigned : status;
-        }
-        CfRef<SecRequirementRef> designated;
-        status = SecCodeCopyDesignatedRequirement(static_code.get(), kSecCSDefaultFlags, std::out_ptr(designated));
-        if (status != errSecSuccess || !designated) {
-            return status == errSecSuccess ? errSecCSUnsigned : status;
-        }
-        CfRef<CFDataRef> requirement;
-        status = SecRequirementCopyData(designated.get(), kSecCSDefaultFlags, std::out_ptr(requirement));
-        if (status != errSecSuccess || !requirement) {
-            return status == errSecSuccess ? errSecCSUnsigned : status;
-        }
-        CfRef<CFDictionaryRef> info;
-        status = SecCodeCopySigningInformation(static_code.get(), kSecCSDefaultFlags, std::out_ptr(info));
-        if (status != errSecSuccess || !info) {
-            return status == errSecSuccess ? errSecCSUnsigned : status;
-        }
-        const CFTypeRef raw_unique = CFDictionaryGetValue(info.get(), kSecCodeInfoUnique);
-        if (raw_unique == nullptr || CFGetTypeID(raw_unique) != CFDataGetTypeID()) {
-            return errSecCSUnsigned;
-        }
-        visitor((__bridge NSData*)requirement.get(), (__bridge NSData*)raw_unique);
+        visitor((__bridge NSData*)requirement->get(), (__bridge NSData*)unique);
         return errSecSuccess;
     }
 }
 
 extern "C" OSStatus cd_code_static_identifier(NSURL* url, void(CF_NOESCAPE ^ visitor)(NSString* _Nullable identifier)) noexcept {
     @autoreleasepool {
-        CfRef<SecStaticCodeRef> code;
-        OSStatus status = SecStaticCodeCreateWithPath((__bridge CFURLRef)url, kSecCSDefaultFlags, std::out_ptr(code));
-        if (status != errSecSuccess || !code) {
-            return status == errSecSuccess ? errSecCSUnsigned : status;
-        }
-        CfRef<CFDictionaryRef> info;
-        status = SecCodeCopySigningInformation(code.get(), kSecCSDefaultFlags, std::out_ptr(info));
-        if (status != errSecSuccess || !info) {
-            return status == errSecSuccess ? errSecCSUnsigned : status;
-        }
-        const CFTypeRef raw_id = CFDictionaryGetValue(info.get(), kSecCodeInfoIdentifier);
-        NSString* const _Nullable identifier = raw_id != nullptr && CFGetTypeID(raw_id) == CFStringGetTypeID() ? (__bridge NSString*)raw_id : nil;
-        visitor(identifier);
-        return errSecSuccess;
+        return copied<SecStaticCodeRef>(SecStaticCodeCreateWithPath, (__bridge CFURLRef)url, kSecCSDefaultFlags)
+            .and_then([](const CfRef<SecStaticCodeRef>& code) noexcept { return copied<CFDictionaryRef>(SecCodeCopySigningInformation, code.get(), kSecCSDefaultFlags); })
+            .transform([visitor](const CfRef<CFDictionaryRef>& info) noexcept { visitor((__bridge NSString*)typed_value<CFStringRef>(info.get(), kSecCodeInfoIdentifier, CFStringGetTypeID())); })
+            .error_or(errSecSuccess);
     }
 }
 
@@ -157,39 +112,16 @@ extern "C" int32_t cd_process_disclaim_and_exec(NSString* executable, NSArray<NS
         if (path == nullptr || path[0] == '\0') {
             return ENOENT;
         }
-        auto attrs = SpawnAttributes::create_disclaimed_exec();
-        if (!attrs) {
-            return attrs.error();
+        auto attributes = disclaimed_exec_attributes();
+        const auto texts =
+            std::views::iota(NSUInteger{0U}, arguments.count) | std::views::transform([arguments](NSUInteger index) noexcept { return arguments[index].UTF8String; }) | std::ranges::to<std::vector>();
+        if (!attributes || std::ranges::contains(texts, nullptr)) {
+            return attributes ? EINVAL : attributes.error();
         }
-        std::vector<std::size_t> offsets;
-        std::string storage;
-        if (arguments.count == 0U) {
-            offsets.push_back(0U);
-            storage.append(path);
-            storage.push_back('\0');
-        } else {
-            offsets.reserve(arguments.count);
-            for (NSString* arg in arguments) {
-                const char* const _Nullable utf8 = arg.UTF8String;
-                if (utf8 == nullptr) {
-                    return EINVAL;
-                }
-                const char* const nonnull_utf8 = utf8;
-                offsets.push_back(storage.size());
-                storage.append(nonnull_utf8);
-                storage.push_back('\0');
-            }
-        }
-        std::vector<char*> argv;
-        argv.reserve(offsets.size() + 1U);
-        char* const base = storage.data();
-#pragma clang unsafe_buffer_usage begin
-        for (const std::size_t offset : offsets) {
-            argv.push_back(base + offset);
-        }
-#pragma clang unsafe_buffer_usage end
+        auto words = texts.empty() ? std::vector{std::string{path}} : texts | std::views::transform([](const char* text) { return std::string{text}; }) | std::ranges::to<std::vector>();
+        auto argv = words | std::views::transform([](std::string& word) noexcept { return word.data(); }) | std::ranges::to<std::vector>();
         argv.push_back(nullptr);
-        return posix_spawn(nullptr, path, nullptr, attrs->raw(), argv.data(), *_NSGetEnviron());
+        return posix_spawn(nullptr, path, nullptr, std::inout_ptr(*attributes), argv.data(), *_NSGetEnviron());
     }
 }
 
@@ -197,30 +129,21 @@ extern "C" pid_t cd_process_responsible_pid(pid_t pid) noexcept { return respons
 
 extern "C" NSString* _Nullable cd_process_name(pid_t pid) noexcept {
     @autoreleasepool {
-        if (NSRunningApplication* const _Nullable app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid]) {
-            if (app.localizedName != nil) {
-                return app.localizedName;
-            }
+        if (NSString* const _Nullable localized = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].localizedName) {
+            return localized;
         }
         std::array<char, 256> name{};
         const int length = proc_name(pid, name.data(), static_cast<std::uint32_t>(name.size()));
-        if (length > 0 && static_cast<std::size_t>(length) <= name.size()) {
-            return [[NSString alloc] initWithBytes:name.data() length:static_cast<NSUInteger>(length) encoding:NSUTF8StringEncoding];
-        }
-        return nil;
+        return length > 0 && std::cmp_less_equal(length, name.size()) ? [[NSString alloc] initWithBytes:name.data() length:static_cast<NSUInteger>(length) encoding:NSUTF8StringEncoding] : nil;
     }
 }
 
 // --- [PRIVACY]
 
 extern "C" bool cd_privacy_accessibility_trusted(bool prompt) noexcept {
-    if (!prompt) {
-        return AXIsProcessTrusted() != 0U;
+    @autoreleasepool {
+        return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef) @{(__bridge NSString*)kAXTrustedCheckOptionPrompt : @(prompt)}) != 0U;
     }
-    std::array<const void*, 1> keys{kAXTrustedCheckOptionPrompt};
-    std::array<const void*, 1> values{kCFBooleanTrue};
-    const CfRef<CFDictionaryRef> options{CFDictionaryCreate(kCFAllocatorDefault, keys.data(), values.data(), 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks)};
-    return AXIsProcessTrustedWithOptions(options.get()) != 0U;
 }
 
 // --- [SCRIPTING]
