@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { LinkedTools } from '@rasm/mcp/linked-tools';
+import { PeerTools } from '@rasm/mcp/peer-tools';
 import { Upstream } from '@rasm/mcp/upstream';
 import { Peer } from '@rasm/rpc/peer';
 import { Array, Effect, Layer, Schema, Stream, Struct } from 'effect';
@@ -20,9 +20,9 @@ const Plugin = Toolkit.make(Tool.make('unique', { description: 'Tool of the plug
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const linked = Effect.fnUntraced(function* (silent: readonly Stream.Stream<readonly Upstream<string>[]>[] = []) {
-    const client = yield* RpcTest.makeClient(LinkedTools.Rpcs.merge(EventRpcs)).pipe(Effect.provide(Layer.merge(LinkedTools.toLayer(Plugin).pipe(Layer.provide(Plugin.toLayer({ unique: () => Effect.succeed('own') }))), EventRpcs.toLayer({ events: () => Stream.never }))));
-    const requests = new Set(LinkedTools.Rpcs.requests.keys());
-    const peer: Peer<RpcGroup.Rpcs<typeof LinkedTools.Rpcs | typeof EventRpcs>, string> = {
+    const client = yield* RpcTest.makeClient(PeerTools.Rpcs.merge(EventRpcs)).pipe(Effect.provide(Layer.merge(PeerTools.toLayer(Plugin).pipe(Layer.provide(Plugin.toLayer({ unique: () => Effect.succeed('own') }))), EventRpcs.toLayer({ events: () => Stream.never }))));
+    const requests = new Set(PeerTools.Rpcs.requests.keys());
+    const peer: Peer<RpcGroup.Rpcs<typeof PeerTools.Rpcs | typeof EventRpcs>, string> = {
         key: 'ext in Host',
         identity: 'Host',
         requests,

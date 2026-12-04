@@ -18,7 +18,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./linked-tools": "./linked-tools.ts",
+        "./peer-tools": "./peer-tools.ts",
         "./resource": "./resource.ts",
         "./server": "./server.ts",
         "./tool-call": "./tool-call.ts",
@@ -33,7 +33,7 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./linked-tools": "./dist/linked-tools.js",
+            "./peer-tools": "./dist/peer-tools.js",
             "./resource": "./dist/resource.js",
             "./server": "./dist/server.js",
             "./tool-call": "./dist/tool-call.js",

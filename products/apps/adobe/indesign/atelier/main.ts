@@ -12,11 +12,11 @@ import { KASHIDA_WIDTHS, TextSettings, thousandths } from '@rasm/indesign/text/s
 import { workspace } from '@rasm/indesign/workspace/menus';
 import { toolbar } from '@rasm/indesign/workspace/toolbar';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { LinkedTools } from '@rasm/mcp/linked-tools';
+import { PeerTools } from '@rasm/mcp/peer-tools';
 import { HostError } from '@rasm/object-model/host-error';
 import { TextStyle } from '@rasm/typography/style/text';
+import { UxpPeer } from '@rasm/uxp/peer';
 import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';
-import { Render } from '@rasm/uxp/requests';
 import { createElement, createPicker } from '@rasm/uxp/spectrum';
 import { Array, Cause, Effect, Function, flow, Layer, Match, Number, Option, Record, Result, Schema, Scope, Semaphore, Stream, Struct } from 'effect';
 import { Tools } from '#/tools';
@@ -121,10 +121,10 @@ const panel = Effect.fnUntraced(function* (root: HTMLElement, fork: <A, X>(work:
 UxpPlugin.serve({
     layer: UxpPlugin.dial({
         application,
-        group: Render.Rpcs.merge(Typeset.Rpcs, InterfaceDescription.Rpcs, LinkedTools.Rpcs),
+        group: UxpPeer.Render.merge(Typeset.Rpcs, InterfaceDescription.Rpcs, PeerTools.Rpcs),
         handlers: Layer.mergeAll(
-            LinkedTools.toLayer(Tools).pipe(Layer.provide(Tools.toLayer({ read: flow(inspect, hosted), change: flow(change, hosted), call: flow(call, hosted), find_change: flow(findChange, hosted), adjust: flow(adjust, hosted), preflight: flow(preflight, hosted) }))),
-            Render.Rpcs.toLayer({ render: ({ target }) => hosted(UxpHost.renderFile((file) => render(target, file.nativePath))) }),
+            PeerTools.toLayer(Tools).pipe(Layer.provide(Tools.toLayer({ read: flow(inspect, hosted), change: flow(change, hosted), call: flow(call, hosted), find_change: flow(findChange, hosted), adjust: flow(adjust, hosted), preflight: flow(preflight, hosted) }))),
+            UxpPeer.Render.toLayer({ render: ({ target }) => hosted(UxpHost.renderFile((file) => render(target, file.nativePath))) }),
             Typeset.Rpcs.toLayer({ runs: flow(runs, hosted), kerns: flow(kerns, hosted), typeset: flow(typeset, hosted), font: flow(font, hosted), fontSource: flow(fontSource, hosted) }),
             described.handlers,
         ),

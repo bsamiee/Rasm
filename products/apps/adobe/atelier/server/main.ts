@@ -14,15 +14,14 @@ import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Cli } from '@rasm/mcp/cli';
-import { LinkedTools } from '@rasm/mcp/linked-tools';
+import { PeerTools } from '@rasm/mcp/peer-tools';
 import { Upstream } from '@rasm/mcp/upstream';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Peer } from '@rasm/rpc/peer';
 import { Unmatched } from '@rasm/search/unmatched';
 import { NodeTelemetry } from '@rasm/telemetry/node';
 import { TypographyTools } from '@rasm/typography-tools';
-import { UxpManifest } from '@rasm/uxp/manifest';
-import { Dialogs, Evaluation, Render, UxpPeer } from '@rasm/uxp/requests';
+import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Context, Duration, Effect, FileSystem, Function, Layer, Option, Predicate, Schema, Struct } from 'effect';
 import { type Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Applications } from '#/applications';
@@ -34,12 +33,7 @@ import { scripts } from '#/scripts';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const tools = Effect.fnUntraced(function* (identifier: string) {
-    const links = yield* Peer.listen(UxpPeer.Rpcs.merge(Evaluation.Rpcs.merge(Render.Rpcs, Typeset.Rpcs, InterfaceDescription.Rpcs, LinkedTools.Rpcs).middleware(Dialogs)), {
-        path: UxpPeer.path,
-        origin: UxpManifest.origin,
-        peer: UxpPeer,
-        key: UxpPeer.key,
-    }).pipe(Effect.provide(RpcSerialization.layerJson));
+    const links = yield* Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(UxpPeer.Render, Typeset.Rpcs, InterfaceDescription.Rpcs, PeerTools.Rpcs)), UxpPeer.listener()).pipe(Effect.provide(RpcSerialization.layerJson));
     type Connected = Effect.Success<typeof links.peers>[number];
     const [applications, files, built] = yield* Effect.all([Applications, FileSystem.FileSystem, Effect.map(Effect.context<AutomationClient | ApplicationCatalog>(), Context.pick(AutomationClient, ApplicationCatalog))]);
     const label = ({ identity: { application, plugin } }: Connected) => `${plugin} in ${Predicate.isString(application) ? application : parse(fileURLToPath(application)).name}`;
@@ -71,7 +65,7 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
                 run: (yield* scripts(links, identifier)).run,
             },
             render: Effect.fnUntraced(function* (row, id) {
-                const [target, { client }] = yield* Effect.all([Schema.decodeEffect(Specifier.FromString)(id), pick(matching(row, Render.Rpcs), `linked plugin of ${row.name} rendering objects`)]);
+                const [target, { client }] = yield* Effect.all([Schema.decodeEffect(Specifier.FromString)(id), pick(matching(row, UxpPeer.Render), `linked plugin of ${row.name} rendering objects`)]);
                 return { image: (yield* client.render({ target })).image, title: target.leaf };
             }),
             logs: applications.logs,

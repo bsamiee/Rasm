@@ -6,7 +6,7 @@ import { McpClient, McpClientError, McpProtocol, McpSchema, McpServer } from 'ef
 import { SecureRandom } from 'effect/crypto';
 import type { HttpClient } from 'effect/http';
 import { Rpc, RpcClientError, type RpcGroup } from 'effect/rpc';
-import { LinkedTools } from '#/linked-tools';
+import { PeerTools } from '#/peer-tools';
 import { Handles } from '#/server';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -20,8 +20,8 @@ interface UpstreamEvent {
     readonly target: Option.Option<string>;
     readonly detail: Option.Option<Schema.Json>;
 }
-type ToolCallInput = Rpc.Payload<Extract<RpcGroup.Rpcs<typeof LinkedTools.Rpcs>, { readonly _tag: 'tools/call' }>>;
-type ToolPeer<Identity> = Pick<Peer<RpcGroup.Rpcs<typeof LinkedTools.Rpcs>, Identity>, 'key' | 'identity' | 'serves'> & {
+type ToolCallInput = Rpc.Payload<Extract<RpcGroup.Rpcs<typeof PeerTools.Rpcs>, { readonly _tag: 'tools/call' }>>;
+type ToolPeer<Identity> = Pick<Peer<RpcGroup.Rpcs<typeof PeerTools.Rpcs>, Identity>, 'key' | 'identity' | 'serves'> & {
     readonly client: {
         readonly 'tools/list': (input: undefined) => Effect.Effect<McpSchema.ListToolsResult, { readonly message: string }>;
         readonly 'tools/call': (input: ToolCallInput) => Effect.Effect<McpSchema.CallToolResult, { readonly message: string }>;
@@ -153,7 +153,7 @@ class Upstream<P = unknown> extends Data.Class<
     ) => {
         const connect = Effect.fnUntraced(function* (peer: Session) {
             const peerLabel = options.label(peer);
-            const { tools } = yield* peer.serves(LinkedTools.Rpcs) ? peer.client['tools/list'](undefined) : Effect.succeed(McpSchema.ListToolsResult.make({ tools: [] }));
+            const { tools } = yield* peer.serves(PeerTools.Rpcs) ? peer.client['tools/list'](undefined) : Effect.succeed(McpSchema.ListToolsResult.make({ tools: [] }));
             const unserved = () => McpSchema.InternalError.make({ message: `${peerLabel}: serves tools alone` });
             const events = options.events === undefined ? Stream.empty : options.events(peer).pipe(Stream.catchIf(Schema.is(RpcClientError.RpcClientError), (error) => Stream.fromEffectDrain(Effect.logInfo(`${peer.key}: events ended`, error))));
             const source = new Upstream<Session['identity']>({
