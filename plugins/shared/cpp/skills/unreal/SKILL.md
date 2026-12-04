@@ -5,7 +5,7 @@ description: "Use when writing code an Unreal Engine module or a package it link
 
 # [CPP_UNREAL]
 
-Covers code an Unreal editor, commandlet, or automation run executes on a Mac, and the C++ its modules compile. Use `tool:debugging` for the method and sessions, `cpp:debugging` for C++ values and LLDB commands, `python:debugging` for debugpy sessions, and `cpp:coding` for the C++ a fix writes.
+Covers code an Unreal editor, commandlet, or automation run executes on a Mac, and the C++ its modules compile. Use `tool:debugging` for the method and sessions, `cpp:debugging` for C++ values and LLDB commands, and `python:debugging` for debugpy sessions.
 
 [REFERENCES]:
 - [01]-[BLUEPRINT](references/blueprint.md): Script stops, the editor's Blueprint debugger, and headless compile checks

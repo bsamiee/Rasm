@@ -206,7 +206,7 @@ inline auto plane_of(const NativePlane& plane) -> std::optional<ON_Plane> {
 }
 ```
 
-`ON_UUID`, `ON_3dPoint`, `ON_3dVector`, and `ON_Xform` default their copies and destructor, so `std::bit_cast` converts each, and the layout asserts of `cpp:coding` (`references/c-abi.md`) stand beside their aggregates. `ON_Plane` declares its destructor and has no trivial copy, so `plane_of` copies its fields. RhinoCommon's `Plane` names its origin and axes in 96 of its 128 bytes and C# sends the other 32 as padding, so `UpdateEquation` recomputes the equation, and a degenerate frame fails `IsValid` before any SDK call reads it.
+`ON_UUID`, `ON_3dPoint`, `ON_3dVector`, and `ON_Xform` default their copies and destructor, so `std::bit_cast` converts each, and asserts of size, alignment, and each field offset stand beside their aggregates. `ON_Plane` declares its destructor and has no trivial copy, so `plane_of` copies its fields. RhinoCommon's `Plane` names its origin and axes in 96 of its 128 bytes and C# sends the other 32 as padding, so `UpdateEquation` recomputes the equation, and a degenerate frame fails `IsValid` before any SDK call reads it.
 - `Point3d` is `[StructLayout(LayoutKind.Sequential, Pack = 8, Size = 24)]` over `m_x`, `m_y`, `m_z`, and `Transform` is `Size = 128` over `m_00` to `m_33` row by row
 - `Guid` holds `int`, `short`, `short`, and 8 bytes as `ON_UUID` does, which `rhinoSdkMacTypes.h` aliases as `GUID`
 - Fields the SDK states as `float` (`ON_2fPoint`, a grip's radius) stay `float`

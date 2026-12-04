@@ -20,7 +20,7 @@ Sanitizer builds compile optimized with `-g` and debug libc++ hardening, one set
 - `-fno-sanitize-recover=all` ends the process at the first `undefined` report, and `-fno-omit-frame-pointer` keeps every caller in a report
 - Clang refuses `address` beside `thread`, refuses `memory` on arm64 macOS, and Apple's clang refuses `realtime`
 - `fuzzer-no-link` builds link `-fsanitize=fuzzer` into their harness alone, and harnesses compile as an object library outside a fuzz build, so lint reads them
-- Libraries a package manager builds apart carry a sanitizer only when the toolchain file their build reads holds it: use `cpp:coding` for toolchain flags
+- Libraries a package manager builds apart carry a sanitizer only when the toolchain file their build reads holds it
 
 ## [02]-[STOPS]
 

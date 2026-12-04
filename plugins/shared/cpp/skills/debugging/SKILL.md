@@ -5,7 +5,7 @@ description: "Use when C, C++, or Objective-C misbehaves at run time and its cau
 
 # [CPP_DEBUGGING]
 
-Covers native programs and tests built from C, C++, and Objective-C, debugged under LLVM's `lldb-dap`. Use `tool:debugging` for the method, session answers, and crash reports. Use `cpp:coding` for the fix.
+Covers native programs and tests built from C, C++, and Objective-C, debugged under LLVM's `lldb-dap`. Use `tool:debugging` for the method, session answers, and crash reports.
 
 [REFERENCES]:
 - [01]-[SANITIZERS](references/sanitizers.md): Sanitizer sets per build, the stop and report each leaves, runtime options, and symbolizers
