@@ -22,9 +22,10 @@ struct Document {
     NSData* contents;
 };
 
-extern "C" DocumentStatus document_open(const char* path, Document** document, CFErrorRef* error) noexcept;
+extern "C" DocumentStatus document_create(const char* path, Document** document, CFErrorRef* error) noexcept;
+extern "C" void document_release(Document* document) noexcept;
 
-DocumentStatus document_open(const char* path, Document** document, CFErrorRef* error) noexcept {
+DocumentStatus document_create(const char* path, Document** document, CFErrorRef* error) noexcept {
     *document = nullptr;
     @autoreleasepool {
         try {
@@ -44,12 +45,14 @@ DocumentStatus document_open(const char* path, Document** document, CFErrorRef* 
         }
     }
 }
+
+void document_release(Document* document) noexcept { delete document; }
 ```
 
 - Sources compiled without `-fobjc-arc` build with no warning, and their strong fields retain nothing
-- `*error` takes one reference through `__bridge_retained`, which the caller releases, as an `NSError*` written to an out parameter inside a pool is freed at its end
+- `__bridge_retained` gives `*error` one reference the caller releases, as an `NSError*` out parameter written inside a pool is freed at its end
 - `return (__bridge void*)[Item new]` frees the object before its caller reads it, with no report from `-Weverything` or `--analyze`
-- Threads .NET or `std::thread` starts hold no pool, so each function allocating objects encloses them in one
+- Objects autoreleased on a .NET thread or `std::thread` with no pool live until the thread exits, so each function allocating objects holds a pool
 - `OBJC_DEBUG_MISSING_POOLS=YES` prints each object autoreleased without a pool
 - `<AutoreleasePoolSupport>true</AutoreleasePoolSupport>` drains a pool per .NET thread pool work item, and none on the main thread
 
@@ -87,7 +90,7 @@ Objective-C and C++ exceptions unwind one stack, and destructors run for both:
 
 ## [04]-[DYNAMIC_LOOKUP]
 
-Classes missing from public headers or from a lower deployment target resolve at run time through a declared interface:
+Classes missing from public headers resolve at run time through a declared interface:
 
 ```objcpp
 #import <Foundation/Foundation.h>
@@ -98,7 +101,9 @@ __attribute__((objc_runtime_visible))
 - (float)scaleForWidth:(float)width;
 @end
 
-static float scale(float width) {
+extern "C" float renderer_scale(float width) noexcept;
+
+float renderer_scale(float width) noexcept {
     if ([RemoteRenderer class] == Nil || ![RemoteRenderer instancesRespondToSelector:@selector(scaleForWidth:)]) {
         return 1;
     }
@@ -107,5 +112,5 @@ static float scale(float width) {
 ```
 
 - `objc_runtime_visible` makes each class reference a lookup by name answering `Nil`, where a plain `@interface` of an absent class fails to link
-- Declared methods give each send its argument types, as `objc_msgSend` cast to a variadic function type passes `float` arguments wrong with no warning
+- Declared methods give each send its argument types, as `objc_msgSend` cast to a variadic function type passes `float` wrong with no warning
 - Selectors of an object whose class is unknown go in a `@protocol`, and `respondsToSelector:` precedes a cast to `NSObject<Name>*`

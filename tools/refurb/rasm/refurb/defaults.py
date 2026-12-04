@@ -37,6 +37,11 @@ from refurb.error import Error
 from rasm.refurb._findings import fullname, RasmError
 from rasm.refurb._loops import Traverser
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_STRUCT = fullname(msgspec.Struct)
+_FIELD = fullname(msgspec.field)
+
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
@@ -69,10 +74,42 @@ class ErrorRestatedDefaultError(RasmError):
     categories = ("function",)
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [SERVICES] -------------------------------------------------------------------------
 
-_STRUCT = fullname(msgspec.Struct)
-_FIELD = fullname(msgspec.field)
+
+class _Walk(Traverser):
+    """Undecorated functions of one module, its keyword calls, and the times each variable is bound."""
+
+    def __init__(self) -> None:
+        """Holds no function and no call yet."""
+        super().__init__()
+        self.functions: set[FuncDef] = set()
+        self.calls: list[CallExpr] = []
+        self.assigned: Counter[Var] = Counter()
+
+    @override
+    def visit_func_def(self, o: FuncDef) -> None:
+        if not o.is_decorated:
+            self.functions.add(o)
+        super().visit_func_def(o)
+
+    @override
+    def visit_decorator(self, o: Decorator) -> None:
+        if not o.decorators:
+            self.functions.add(o.func)
+        super().visit_decorator(o)
+
+    @override
+    def visit_call_expr(self, o: CallExpr) -> None:
+        if any(o.arg_names):
+            self.calls.append(o)
+        super().visit_call_expr(o)
+
+    @override
+    def visit_assignment_stmt(self, o: AssignmentStmt) -> None:
+        self.assigned.update(target.node for target in o.lvalues if isinstance(target, NameExpr) and isinstance(target.node, Var))
+        super().visit_assignment_stmt(o)
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -127,43 +164,6 @@ def _fields(base: TypeInfo, /) -> dict[str, Expression]:
             case AssignmentStmt(lvalues=[NameExpr(name=name, node=Var(is_classvar=False))], rvalue=value, type=annotation) if annotation is not None:
                 held[name] = value
     return held
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
-
-
-class _Walk(Traverser):
-    """Undecorated functions of one module, its keyword calls, and the times each variable is bound."""
-
-    def __init__(self) -> None:
-        """Holds no function and no call yet."""
-        super().__init__()
-        self.functions: set[FuncDef] = set()
-        self.calls: list[CallExpr] = []
-        self.assigned: Counter[Var] = Counter()
-
-    @override
-    def visit_func_def(self, o: FuncDef) -> None:
-        if not o.is_decorated:
-            self.functions.add(o)
-        super().visit_func_def(o)
-
-    @override
-    def visit_decorator(self, o: Decorator) -> None:
-        if not o.decorators:
-            self.functions.add(o.func)
-        super().visit_decorator(o)
-
-    @override
-    def visit_call_expr(self, o: CallExpr) -> None:
-        if any(o.arg_names):
-            self.calls.append(o)
-        super().visit_call_expr(o)
-
-    @override
-    def visit_assignment_stmt(self, o: AssignmentStmt) -> None:
-        self.assigned.update(target.node for target in o.lvalues if isinstance(target, NameExpr) and isinstance(target.node, Var))
-        super().visit_assignment_stmt(o)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

@@ -49,6 +49,7 @@
         "@rasm/uxp": "workspace:*",
         "effect": "catalog:",
         "jsonc-parser": "catalog:",
+        "sharp": "catalog:",
         "yaml": "catalog:"
     },
     "devDependencies": {

@@ -17,7 +17,6 @@ from rasm.records import accumulated, Fault, Name, NonNegative, Outcome, paired,
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-
 type Stops = Annotated[float, msgspec.Meta(ge=-float(np.finfo(np.float32).maxexp), le=float(np.finfo(np.float32).maxexp))]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

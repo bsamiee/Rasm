@@ -278,9 +278,6 @@ def followers(tree: bpy.types.NodeTree, identity: Identity) -> Outcome[tuple[tup
     return WorldEnvironment.attachment.bound(identity).map(lambda attached: found(attached.struct(tree)) if attached.stored(tree) else ())
 
 
-# --- [STUDIO]
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 

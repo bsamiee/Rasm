@@ -76,7 +76,7 @@ const execute = executor(
             { concurrency: 'unbounded', discard: true },
         );
         const locals = yield* fs.glob('*.whl', { root: vendor });
-        yield* uv(['run', '--script', yield* path.fromFileUrl(new URL(import.meta.resolve('#/executors/extension-build/vendored.py'))), source, ...locals.map((wheel) => path.join(vendor, wheel))], root);
+        yield* uv(['run', '--locked', '--script', yield* path.fromFileUrl(new URL(import.meta.resolve('#/executors/extension-build/vendored.py'))), source, ...locals.map((wheel) => path.join(vendor, wheel))], root);
         const records = yield* Effect.forEach(
             platforms ?? Record.keys(TARGETS),
             Effect.fnUntraced(function* (platform) {

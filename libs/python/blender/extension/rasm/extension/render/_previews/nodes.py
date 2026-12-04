@@ -48,8 +48,6 @@ from rasm.extension.ui._screens.areas import AreaQuery, areas, Located, view_sca
 from rasm.imaging import Depth, DisplayView, Format, ImageFile, read_file, Storage
 from rasm.records import accumulated, content_hash, ContentHash, Fault, Outcome, paired, Reason, removed, Retention
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _SUFFIX: Final = ".exr"

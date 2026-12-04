@@ -1,6 +1,6 @@
 ---
 name: interoperability
-description: "Use when writing, reviewing, or binding C++ or Objective-C++ that C#, Swift, or another language calls through a C API, covering API design, file kinds, Objective-C++, Swift import, dynamic libraries, host processes, and call cost"
+description: "Use when writing, reviewing, or binding C++ or Objective-C++ that C#, Swift, or another language calls through a C API, covering interface choice, file kinds, API design, Objective-C++, Swift import, exports, allocation failures, host processes, and call cost"
 ---
 
 # [INTEROPERABILITY]
@@ -11,9 +11,12 @@ Covers C++ and Objective-C++ libraries that other languages call through a C API
 - [01]-[C_API](references/c-api.md): C API header, its C++ functions, and versions
 - [02]-[OBJECTIVE_CPP](references/objective-cpp.md): Objective-C++ sources under ARC
 - [03]-[SWIFT](references/swift.md): Swift import of a C module, and Swift functions C calls
-- [04]-[DYNAMIC_LIBRARIES](references/dynamic-libraries.md): Exports, loading, signing, and host processes
+- [04]-[DYNAMIC_LIBRARIES](references/dynamic-libraries.md): Linking, loading, signing, and host processes
+- [05]-[ALLOCATION_FAILURES](references/allocation-failures.md): Test program failing each allocation a library makes
 
 ## [01]-[BOUNDARIES]
+
+Clients decide the interface:
 
 | [INDEX] | [BOUNDARY]                 | [CRITERION]                                                                   |
 | :-----: | :------------------------- | :---------------------------------------------------------------------------- |
@@ -23,49 +26,52 @@ Covers C++ and Objective-C++ libraries that other languages call through a C API
 |  [04]   | Swift `@c` function        | Swift implements, and C or C++ calls                                          |
 
 - Swift modules built with C++ interoperability fail to import into a client built without it, `internal import` included
-- Swift C++ interoperability imports scoped enumerations as open enums, passes no closure to a `std::function` parameter, and derives no Swift class from a C++ class
+- Swift C++ interoperability imports scoped enumerations as open enums and derives no Swift class from a C++ class
 
 ## [02]-[FILES]
 
-| [INDEX] | [KIND] | [CRITERION]                                                              |
-| :-----: | :----- | :----------------------------------------------------------------------- |
-|  [01]   | `.h`   | C declarations each client language reads                                |
-|  [02]   | `.hpp` | C++ declarations that C++ and Objective-C++ sources alone include        |
-|  [03]   | `.cpp` | Source naming no Objective-C class                                       |
-|  [04]   | `.mm`  | Source naming an Objective-C class or including an Objective-C framework |
+Includes and declarations decide each file's kind:
 
-- Clang parses `.h` as C, and Swift's Clang importer as Objective-C in `gnu11`, so a C API header includes `<stdint.h>` and holds no `constexpr`
-- Core Foundation, Core Graphics, IOSurface, Accelerate, dispatch, and `objc/runtime.h` compile in `.cpp`, and Foundation, AppKit, Metal, and Vision fail there
-- Objective-C++ sources include headers, as Apple clang refuses `import` in `.mm` and LLVM clang compiles no Objective-C++ module interface
-- Apple clang compiles `.cppm` as plain C++ and refuses `export module` without `-fcxx-modules`, and Xcode holds no `clang-scan-deps` or `std` module
+| [INDEX] | [KIND] | [CRITERION]                                                                                             |
+| :-----: | :----- | :------------------------------------------------------------------------------------------------------ |
+|  [01]   | `.h`   | C declarations each client language reads                                                               |
+|  [02]   | `.hpp` | C++ declarations that C++ and Objective-C++ sources alone include                                       |
+|  [03]   | `.cpp` | Source including C frameworks alone (Core Foundation, Core Graphics, IOSurface, Accelerate, `dispatch`) |
+|  [04]   | `.mm`  | Source naming an Objective-C class or including Foundation, AppKit, Metal, or Vision                    |
+
+- Swift's Clang importer reads `.h` as Objective-C in `gnu11`, so a C API header holds no `constexpr`, which C23 accepts
+- C++ modules stay out of `.mm` sources and Apple clang builds, as `.mm` refuses `import` and Xcode holds no `clang-scan-deps` or `std` module
 
 ## [03]-[STEPS]
 
 1. List what each function passes (value, borrowed memory, owned object, callback), and give each callback its thread, held locks, and last call
-2. Compile the header as C and as C++
-3. Read each client's declarations (`swift-synthesize-interface`, the C# file of `dotnet:coding`), and change the header or its API notes until each type is right
-4. Implement each function `noexcept` over C++ functions, compiled with hidden visibility and `-ftrap-function=abort`
-5. Link against the export list the header derives
-6. Fail each C++ allocation of each function in turn under AddressSanitizer, and check its status, out parameters, and context releases
-7. Run callbacks that remove themselves and calls from concurrent threads under ThreadSanitizer
-8. Run each client in its host process
+2. Compile the header alone as C and as C++, and fix each warning in the header
+3. Read each client's declarations (`swift-synthesize-interface`, the generated C# file), and change the header or API notes until each type is right
+4. Compile each source with hidden visibility and `-ftrap-function=abort`, each C function `noexcept` over C++ functions
+5. Link against the export list the header derives, until `nm -gjU` prints each listed name
+6. Run the allocation-failure test program under `leaks --atExit`, until it prints a nonzero count per function, no other line, and `0 leaks`
+7. Run the test program under AddressSanitizer, then callbacks removing themselves and calls from concurrent threads under ThreadSanitizer
+8. Run each client in its host process, where exit 134 marks a trap or an exception leaving a function
 
 ```bash
 echo '#include "<header>"' | xcrun -sdk macosx clang -x c -std=c23 <warnings> -Wno-nullability-extension -I <include> -fsyntax-only -
 echo '#include "<header>"' | xcrun -sdk macosx clang++ -x c++ -std=c++26 <warnings> -Wno-nullability-extension -I <include> -fsyntax-only -
-xcrun -sdk macosx clang++ -std=c++26 <warnings> -Wno-nullability-extension -D<API>_BUILD -fvisibility=hidden -ftrap-function=abort -c <source> -o <object>
 xcrun swift-synthesize-interface -module-name <Module> -I <include> -sdk "$(xcrun --show-sdk-path)" -target "arm64-apple-macos$(xcrun --show-sdk-version)"
+xcrun -sdk macosx clang++ -std=c++26 <warnings> -Wno-nullability-extension -D<API>_BUILD -fvisibility=hidden -ftrap-function=abort -c <source> -o <object>
+xcrun clang -extract-api -x c-header "$PWD/<header>" --product-name=<Module> -isysroot "$(xcrun --show-sdk-path)" -o <dir>/api.json
+jq -r '.symbols[] | select(.kind.identifier == "c.func") | "_" + .names.title' <dir>/api.json > <dir>/exports.txt
+xcrun -sdk macosx clang++ -dynamiclib <objects> -install_name @rpath/lib<name>.dylib -Wl,-exported_symbols_list,<dir>/exports.txt -o lib<name>.dylib
+nm -gjU lib<name>.dylib
+leaks --atExit -- <test-program>
 ```
 
 - `<warnings>` is the warning list of `cpp:build`, and Objective-C++ sources add `-fobjc-arc`
 - `-Wnullability-extension` reports each `_Nullable` in a source including the header, the form Swift and ClangSharp read
 - `-ftrap-function=abort` makes `__builtin_trap`, `__builtin_verbose_trap`, libc++ hardening checks, and `-fsanitize-trap` call `abort`
-- Step 6 arms a countdown before each call, the test program's `operator new` throws `std::bad_alloc` at zero, and a call leaving it unspent ends the loop
-- Replacements of `operator new` inside a library linked against its export list miss each allocation libc++ makes for that library
+- Listed names without a definition fail the link, and listed names of hidden visibility stay unexported with no message
+- Patterns in place of names (`_image_*`) link an empty library with no message when none matches
 
 ## [04]-[COST]
-
-Ratios compare the smallest of 300 interleaved rounds per form in one process on Apple silicon, measured again under another machine load.
 
 Native calls, against a call through a function pointer:
 

@@ -9,6 +9,10 @@ from refurb.settings import Settings
 
 from rasm.refurb._findings import fullname, RasmError
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_UNSUBSCRIPTABLE = frozenset((*map(fullname, (classmethod, memoryview, slice, staticmethod, ctypes.py_object)), "types.UnionType"))
+
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
@@ -31,10 +35,6 @@ class ErrorUnsubscriptableBuiltinError(RasmError):
     code = 109
     categories = ("typing",)
 
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_UNSUBSCRIPTABLE = frozenset((*map(fullname, (classmethod, memoryview, slice, staticmethod, ctypes.py_object)), "types.UnionType"))
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 

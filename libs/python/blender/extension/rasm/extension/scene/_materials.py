@@ -173,8 +173,6 @@ _AOVS: Final[Mapping[DataPass, Expr]] = MappingProxyType({
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [HOLDERS]
-
 
 def shaded(held: bpy.types.Material, setup: _ShadingSetup, identity: Identity) -> Outcome[bpy.types.Material]:
     """Reconciles owned material tree to the setup graph, its output and every AOV output lowered as roots, map colorspaces resolved by `Tag` on load, `BOTH` displacement method when enabled."""

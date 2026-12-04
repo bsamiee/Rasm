@@ -339,8 +339,6 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [SOURCES]
-
 
 def reads_render(node: bpy.types.Node) -> TypeGuard[bpy.types.CompositorNodeRLayers | bpy.types.CompositorNodeCryptomatteV2]:
     """Answers whether a compositor node reads a scene render: a Render Layers node, or a Cryptomatte node sourcing the render."""

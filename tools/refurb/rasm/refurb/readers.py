@@ -13,6 +13,7 @@ from typing import override
 
 from expression.extra.result import catch
 import msgspec
+from mypy.find_sources import create_source_list
 from mypy.nodes import (
     AssignmentStmt,
     BytesExpr,
@@ -51,6 +52,7 @@ from mypy.nodes import (
     Var,
     WhileStmt,
 )
+from mypy.options import Options
 from mypy.types import get_proper_type, Instance, Type, TypeType, TypeVarType
 from mypy.util import correct_relative_import
 from refurb.checks.common import get_mypy_type
@@ -59,6 +61,28 @@ from refurb.settings import Settings
 
 from rasm.refurb._findings import RasmError
 from rasm.refurb._loops import Traverser
+
+# --- [MODELS] ---------------------------------------------------------------------------
+
+
+class _Project(msgspec.Struct, frozen=True, kw_only=True, rename="kebab"):
+    """Console scripts and entry point groups of a member manifest, each value a `<module>:<name>` target."""
+
+    scripts: Mapping[str, str] = MappingProxyType({})
+    entry_points: Mapping[str, Mapping[str, str]] = MappingProxyType({})
+
+
+class _Index(msgspec.Struct, frozen=True, kw_only=True):
+    """Reads of every member file: the count of loads per name in each module, reader units per name with the nesting of each read, names read outside a call or as a comparison operand, the modules reading each name, and names a host, an entry, or an importable module publishes."""
+
+    loads: MappingProxyType[str, Counter[str]]
+    readers: MappingProxyType[tuple[str, str], tuple[tuple[str, str, int], ...]]
+    values: frozenset[tuple[str, str]]
+    compared: frozenset[tuple[str, str]]
+    importers: MappingProxyType[tuple[str, str], frozenset[str]]
+    public: frozenset[tuple[str, str]]
+    members: MappingProxyType[str, frozenset[str]]
+
 
 # --- [ERRORS] ---------------------------------------------------------------------------
 
@@ -95,26 +119,80 @@ class ErrorNameReadersError(RasmError):
     categories = ("readability",)
 
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [SERVICES] -------------------------------------------------------------------------
 
 
-class _Project(msgspec.Struct, frozen=True, kw_only=True, rename="kebab"):
-    """Console scripts and entry point groups of a member manifest, each value a `<module>:<name>` target."""
+class _Walk(Traverser):
+    """Names one reading unit reads with the nesting of each read, the callees of its calls, the operands of its comparisons, and the deepest nesting under its root."""
 
-    scripts: Mapping[str, str] = MappingProxyType({})
-    entry_points: Mapping[str, Mapping[str, str]] = MappingProxyType({})
+    def __init__(self, root: Node) -> None:
+        """Holds no read yet, the root and each chained `elif` or conditional alternative adding no level."""
+        super().__init__()
+        self.found: list[tuple[NameExpr | MemberExpr, int]] = []
+        self.callees: set[int] = set()
+        self.operands: set[int] = set()
+        self.flat: set[int] = {id(root.func if isinstance(root, Decorator) else root)}
+        self.level = 0
+        self.depth = 0
 
+    def _nested[N: Node](self, o: N, visit: Callable[[N], None], /) -> None:
+        step = id(o) not in self.flat
+        self.level += step
+        self.depth = max(self.depth, self.level)
+        visit(o)
+        self.level -= step
 
-class _Index(msgspec.Struct, frozen=True, kw_only=True):
-    """Reads of every member file: the count of loads per name in each module, reader units per name with the nesting of each read, names read outside a call or as a comparison operand, the modules reading each name, and names a host, an entry, or an importable module publishes."""
+    @override
+    def visit_if_stmt(self, o: IfStmt) -> None:
+        chained = o.else_body.body if o.else_body is not None else []
+        self.flat.update(id(held) for held in chained if len(chained) == 1 and isinstance(held, IfStmt))
+        self._nested(o, super().visit_if_stmt)
 
-    loads: MappingProxyType[str, Counter[str]]
-    readers: MappingProxyType[tuple[str, str], tuple[tuple[str, str, int], ...]]
-    values: frozenset[tuple[str, str]]
-    compared: frozenset[tuple[str, str]]
-    importers: MappingProxyType[tuple[str, str], frozenset[str]]
-    public: frozenset[tuple[str, str]]
-    members: MappingProxyType[str, frozenset[str]]
+    @override
+    def visit_conditional_expr(self, o: ConditionalExpr) -> None:
+        self.flat.update((id(o.else_expr),) if isinstance(o.else_expr, ConditionalExpr) else ())
+        self._nested(o, super().visit_conditional_expr)
+
+    @override
+    def visit_for_stmt(self, o: ForStmt) -> None:
+        self._nested(o, super().visit_for_stmt)
+
+    @override
+    def visit_while_stmt(self, o: WhileStmt) -> None:
+        self._nested(o, super().visit_while_stmt)
+
+    @override
+    def visit_match_stmt(self, o: MatchStmt) -> None:
+        self._nested(o, super().visit_match_stmt)
+
+    @override
+    def visit_lambda_expr(self, o: LambdaExpr) -> None:
+        self._nested(o, super().visit_lambda_expr)
+
+    @override
+    def visit_func_def(self, o: FuncDef) -> None:
+        self._nested(o, super().visit_func_def)
+
+    @override
+    def visit_comparison_expr(self, o: ComparisonExpr) -> None:
+        self.operands.update(map(id, o.operands))
+        super().visit_comparison_expr(o)
+
+    @override
+    def visit_call_expr(self, o: CallExpr) -> None:
+        self.callees.add(id(o.callee))
+        super().visit_call_expr(o)
+
+    @override
+    def visit_name_expr(self, o: NameExpr) -> None:
+        if not o.is_new_def:
+            self.found.append((o, self.level))
+        super().visit_name_expr(o)
+
+    @override
+    def visit_member_expr(self, o: MemberExpr) -> None:
+        self.found.append((o, self.level))
+        super().visit_member_expr(o)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -133,13 +211,10 @@ def _dotted(node: ast.expr, bound: dict[str, str], /) -> str | None:
 @cache
 def _index(roots: tuple[Path, ...], /) -> _Index:
     """Walks every member file once per reading unit: resolved imports, reads with their nesting, private attribute reads, manifest entry points, `<module>:<name>` strings, and the `__all__` of each module an entry exports or a consumer imports by a public path."""
-    paths = {
-        ".".join(part for part in relative.with_suffix("").parts if part != "__init__"): relative
-        for root in roots
-        for path in ((root,) if root.is_file() else root.rglob("*.py"))
-        for relative in (path.relative_to(Path.cwd()),)
-        if not any(part.startswith((".", "__pycache__")) for part in relative.parts)
-    }
+    options = Options()
+    options.explicit_package_bases = options.namespace_packages = True
+    options.exclude = [r"\.pyi$"]
+    paths = {source.module: Path(source.path) for source in create_source_list(list(map(str, roots)), options) if source.path is not None}
     trees = {module: ast.parse(path.read_bytes()) for module, path in paths.items()}
     modules = frozenset(trees)
     readers: defaultdict[tuple[str, str], list[tuple[str, str, int]]] = defaultdict(list)
@@ -287,82 +362,6 @@ def _assigned(statement: Statement, /) -> tuple[NameExpr, Expression] | None:
             return target, value
         case _:
             return None
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
-
-
-class _Walk(Traverser):
-    """Names one reading unit reads with the nesting of each read, the callees of its calls, the operands of its comparisons, and the deepest nesting under its root."""
-
-    def __init__(self, root: Node) -> None:
-        """Holds no read yet, the root and each chained `elif` or conditional alternative adding no level."""
-        super().__init__()
-        self.found: list[tuple[NameExpr | MemberExpr, int]] = []
-        self.callees: set[int] = set()
-        self.operands: set[int] = set()
-        self.flat: set[int] = {id(root.func if isinstance(root, Decorator) else root)}
-        self.level = 0
-        self.depth = 0
-
-    def _nested[N: Node](self, o: N, visit: Callable[[N], None], /) -> None:
-        step = id(o) not in self.flat
-        self.level += step
-        self.depth = max(self.depth, self.level)
-        visit(o)
-        self.level -= step
-
-    @override
-    def visit_if_stmt(self, o: IfStmt) -> None:
-        chained = o.else_body.body if o.else_body is not None else []
-        self.flat.update(id(held) for held in chained if len(chained) == 1 and isinstance(held, IfStmt))
-        self._nested(o, super().visit_if_stmt)
-
-    @override
-    def visit_conditional_expr(self, o: ConditionalExpr) -> None:
-        self.flat.update((id(o.else_expr),) if isinstance(o.else_expr, ConditionalExpr) else ())
-        self._nested(o, super().visit_conditional_expr)
-
-    @override
-    def visit_for_stmt(self, o: ForStmt) -> None:
-        self._nested(o, super().visit_for_stmt)
-
-    @override
-    def visit_while_stmt(self, o: WhileStmt) -> None:
-        self._nested(o, super().visit_while_stmt)
-
-    @override
-    def visit_match_stmt(self, o: MatchStmt) -> None:
-        self._nested(o, super().visit_match_stmt)
-
-    @override
-    def visit_lambda_expr(self, o: LambdaExpr) -> None:
-        self._nested(o, super().visit_lambda_expr)
-
-    @override
-    def visit_func_def(self, o: FuncDef) -> None:
-        self._nested(o, super().visit_func_def)
-
-    @override
-    def visit_comparison_expr(self, o: ComparisonExpr) -> None:
-        self.operands.update(map(id, o.operands))
-        super().visit_comparison_expr(o)
-
-    @override
-    def visit_call_expr(self, o: CallExpr) -> None:
-        self.callees.add(id(o.callee))
-        super().visit_call_expr(o)
-
-    @override
-    def visit_name_expr(self, o: NameExpr) -> None:
-        if not o.is_new_def:
-            self.found.append((o, self.level))
-        super().visit_name_expr(o)
-
-    @override
-    def visit_member_expr(self, o: MemberExpr) -> None:
-        self.found.append((o, self.level))
-        super().visit_member_expr(o)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

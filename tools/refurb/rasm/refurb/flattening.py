@@ -8,6 +8,10 @@ from refurb.settings import Settings
 
 from rasm.refurb._findings import fullname, RasmError
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_CHAIN = fullname(chain)
+
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
@@ -32,10 +36,6 @@ class ErrorChainFlatteningError(RasmError):
     code = 107
     categories = ("iterable",)
 
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_CHAIN = fullname(chain)
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 

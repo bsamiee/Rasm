@@ -254,6 +254,15 @@ steps {
       effect = "write"
     }
   }
+  ["ty-scripts"] {
+    glob = "**/*.py"
+    depends = "ruff-format"
+    check = new CommandSpec {
+      command =
+        #"grep -l '^# /// script$' {{files}} | xargs -r -n 1 sh -c 'uv lock --quiet --check --script "$0" && ty check --output-format concise "$0"'"#
+      effect = "read"
+    }
+  }
   ["vulture"] {
     glob = "**/*.py"
     workspace_indicator = "pyproject.toml"

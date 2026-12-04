@@ -6,7 +6,7 @@ import shutil
 import socket
 import sys
 
-# --- [OPERATIONS] ----------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def inject(*, site: str, host: str, answer: int, folder: str, children: bool) -> None:

@@ -25,6 +25,7 @@ from rasm.extension.nodes._trees import endpoints
 from rasm.records import accumulated, content_hash, ContentHash, Fault, Outcome, paired, reached, Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
 type _Elements[T] = bpy.types.bpy_prop_collection[T]
 type _Subject = bpy.types.ID | bpy.types.Node | bpy.types.SceneCompositorEffect
 

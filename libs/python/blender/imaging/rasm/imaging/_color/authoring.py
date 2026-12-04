@@ -14,9 +14,6 @@ from rasm.imaging._color.luts import LutFormat
 from rasm.imaging._color.processors import called, processor
 from rasm.records import accumulated, committed, files_copied, Outcome, paired
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
 # --- [MODELS] ---------------------------------------------------------------------------
 
 

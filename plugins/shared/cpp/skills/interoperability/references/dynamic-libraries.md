@@ -1,34 +1,31 @@
 # [DYNAMIC_LIBRARIES]
 
-Covers a native library from its exports to the host processes loading it.
+Covers a native library from its link to the host processes loading it.
 
-## [01]-[EXPORTS]
+## [01]-[LINKING]
 
-Compile with `-fvisibility=hidden`, export each function by attribute, and link against the list of names the header declares:
-
-```bash
-xcrun clang -extract-api -x c-header "$PWD/<header>" --product-name=<Module> -isysroot "$(xcrun --show-sdk-path)" -o <dir>/api.json
-jq -r '.symbols[] | select(.kind.identifier == "c.func") | "_" + .names.title' <dir>/api.json > <dir>/exports.txt
-xcrun clang++ -dynamiclib <objects> -install_name @rpath/lib<name>.dylib -Wl,-exported_symbols_list,<dir>/exports.txt -o lib<name>.dylib
-```
-
-- Listed names without a definition fail the link, and listed names of hidden visibility stay unexported with no message
-- Patterns in place of names (`_image_*`) link an empty library with no message when none matches
-- Hidden visibility keeps each library's `inline` variables and template statics apart, which default visibility merges under `RTLD_GLOBAL`, `dlopen`'s default
-- Archives link the objects a symbol refers to, so Objective-C categories and static registrations in others need `-Wl,-ObjC` or `-Wl,-force_load,<archive>`
+- `inline` variables and template statics of default visibility merge across libraries under `RTLD_GLOBAL`, the default of `dlopen`
+- Archives link only objects a symbol refers to, so Objective-C categories and static registrations need `-Wl,-ObjC` or `-Wl,-force_load,<archive>`
 
 ## [02]-[LOADING]
 
-- Install name `@rpath/lib<name>.dylib` and a client's `-Wl,-rpath,@loader_path` load from a moved folder, where the default install name is the output path
+- Clients link with `-Wl,-rpath,@loader_path` to find an `@rpath` library in their own folder, as the default install name is the output path
 - Second plug-ins linking `@rpath/lib<name>.dylib` get the first plug-in's copy in place of their own, as dyld loads one library per install name
 - `dlopen` by path loads each copy with its own state
 - Libraries that plug-ins bundle take an install name per version, or link into each plug-in from an archive
 
 ## [03]-[SIGNING]
 
-- `install_name_tool` invalidates each signature but the linker's own, and a process loading the result ends with signal 9 until `codesign --force --sign <identity>` follows
-- Hardened processes refuse a relative `dlopen` path and each library signed by a team other than theirs or Apple's
-- `com.apple.security.cs.disable-library-validation` in a host's entitlements accepts other teams, and an ad hoc signed hardened host accepts Apple's libraries alone
+- `install_name_tool` breaks a `codesign` signature, and loading the result ends with signal 9 until `codesign --force --sign <identity>` runs
+- Hardened processes refuse a relative `dlopen` path
+
+Hardened hosts load libraries by their own signature:
+
+| [INDEX] | [HOST]                                                      | [LOADS]                             |
+| :-----: | :---------------------------------------------------------- | :---------------------------------- |
+|  [01]   | Signed by a team                                            | Libraries of that team, and Apple's |
+|  [02]   | Entitled `com.apple.security.cs.disable-library-validation` | Libraries of any team or ad hoc     |
+|  [03]   | Ad hoc signed                                               | Apple's libraries alone             |
 
 ## [04]-[HOSTS]
 

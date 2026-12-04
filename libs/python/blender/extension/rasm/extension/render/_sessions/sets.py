@@ -272,8 +272,6 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [STEPS]
-
 
 def render_set_convert(members: Members, call: Call[Converting]) -> Outcome[Answer]:
     """Transfers render sets between copied scenes and view layers, removing created owners on failure and changing nothing under the current form."""

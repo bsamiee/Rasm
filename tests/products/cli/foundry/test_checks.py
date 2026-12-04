@@ -10,18 +10,6 @@ import pytest
 from rasm.foundry._checks import inspected
 from rasm.records import Reason
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-@pytest.fixture
-def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Returns the path of the only `fontspector` on `PATH`, a shell script the case writes."""
-    written = tmp_path / "bin" / "fontspector"
-    written.parent.mkdir()
-    monkeypatch.setenv("PATH", str(written.parent))
-    return written
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -69,3 +57,15 @@ def test_the_installed_fontspector_report_decodes_for_every_face(tmp_path: Path)
         builder.save(face)
     family = inspected(faces).map(lambda checks: {face: frozenset(check.check_id.startswith("opentype/family/") for check in held) for face, held in checks.items()})
     assert family == Ok(dict.fromkeys(faces, frozenset({True, False})))
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Returns the path of the only `fontspector` on `PATH`, a shell script the case writes."""
+    written = tmp_path / "bin" / "fontspector"
+    written.parent.mkdir()
+    monkeypatch.setenv("PATH", str(written.parent))
+    return written

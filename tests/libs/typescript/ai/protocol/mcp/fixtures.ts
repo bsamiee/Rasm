@@ -117,7 +117,7 @@ const served = ({ calls }: Probe['Service']) => {
             ),
         test_input: Effect.fnUntraced(function* () {
             const [{ requestState }, { input }] = yield* Effect.all([McpSchema.McpRequestContext, ToolCall]);
-            return yield* called('test_input', UndefinedOr.match(requestState, { onUndefined: () => input(new McpSchema.InputRequired({ requestState: STATE })), onDefined: Effect.succeed }));
+            return yield* called('test_input', UndefinedOr.match(requestState, { onUndefined: () => input(McpSchema.InputRequired.make({ requestState: STATE })), onDefined: Effect.succeed }));
         }),
     });
 };

@@ -41,6 +41,12 @@ from refurb.visitor import RefurbVisitor
 from rasm.refurb._findings import fullname, RasmError
 from rasm.refurb._loops import Traverser
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_ERROR = fullname(expression.Error)
+_EMPTY = frozenset(map(fullname, (expression.Nothing, expression.Error)))
+_REJECTED = frozenset(map(fullname, (str, Exception, BaseException)))
+
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
@@ -70,11 +76,60 @@ class ErrorMisusedExpressionError(RasmError):
     categories = ("expression",)
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [SERVICES] -------------------------------------------------------------------------
 
-_ERROR = fullname(expression.Error)
-_EMPTY = frozenset(map(fullname, (expression.Nothing, expression.Error)))
-_REJECTED = frozenset(map(fullname, (str, Exception, BaseException)))
+
+class _Walk(RefurbVisitor, Traverser):
+    """Iterated operands of one module, each with the type refurb resolves for it."""
+
+    def __init__(self) -> None:
+        """Registers the operand reader on every construct that iterates."""
+        super().__init__(defaultdict(list, {kind: [self.record] for kind in (ForStmt, GeneratorExpr, DictionaryComprehension, StarExpr, AssignmentStmt, ComparisonExpr, CallExpr)}), Settings())
+        self.operands: dict[Expression, Type | None] = {}
+
+    def record(self, node: Node, _errors: list[Error]) -> None:
+        """Holds the operands one construct iterates, a call's being each argument its matched signature takes as an iterable."""
+        match node:
+            case StarExpr(expr=sequence):
+                self.operands[sequence] = _typed(sequence)
+            case ForStmt(index=target, expr=sequence, is_async=False):
+                self.operands.update(((sequence, found := _typed(sequence)), *_unpacked(target, _element(found))))
+            case GeneratorExpr(indices=targets, sequences=sequences, is_async=asynchronous) | DictionaryComprehension(indices=targets, sequences=sequences, is_async=asynchronous):
+                self.operands.update(
+                    chain.from_iterable(
+                        ((sequence, found), *_unpacked(target, _element(found))) for target, sequence, waited in zip(targets, sequences, asynchronous) if not waited for found in (_typed(sequence),)
+                    )
+                )
+            case AssignmentStmt(lvalues=targets, rvalue=value):
+                self.operands.update(chain.from_iterable(_unpacked(target, value) for target in targets))
+            case ComparisonExpr(operators=operators, operands=[_, *rights]):
+                self.operands.update((right, _typed(right)) for operator, right in zip(operators, rights) if operator in {"in", "not in"})
+            case CallExpr(args=arguments, arg_kinds=kinds, arg_names=names, callee=callee):
+                actuals = tuple(AnyType(TypeOfAny.special_form) if (found := _typed(argument)) is None else found for argument in arguments)
+                called = _called(callee) if any(map(_held, actuals)) else None
+                selected = next(
+                    (
+                        formals
+                        for signature in (called.items if isinstance(called, Overloaded) else (called,) if isinstance(called, CallableType) else ())
+                        for mapped in (map_actuals_to_formals(kinds, names, signature.arg_kinds, signature.arg_names, actuals.__getitem__),)
+                        for formals in (tuple((index, flatten_nested_unions([erase_typevars(formal)])) for indices, formal in zip(mapped, signature.arg_types) for index in indices),)
+                        if sorted(index for index, _ in formals) == list(range(len(actuals)))
+                        and all(indices or not kind.is_required() for indices, kind in zip(mapped, signature.arg_kinds))
+                        and all(any(is_subtype(actuals[index], member) for member in members) for index, members in formals)
+                    ),
+                    (),
+                )
+                self.operands.update((
+                    *((argument, _typed(argument)) for argument, kind in zip(arguments, kinds) if kind is ArgKind.ARG_STAR),
+                    *(
+                        (arguments[index], actuals[index])
+                        for index, members in selected
+                        if all(isinstance(proper := get_proper_type(member), Instance) and _iterating(proper.type) for member in members if is_subtype(actuals[index], member))
+                    ),
+                ))
+            case _:
+                pass
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -164,61 +219,6 @@ def _unpacked(target: Expression, source: Expression | Type | None, /) -> tuple[
                     return tuple(chain.from_iterable(_unpacked(item, _element(found)) for item in items))
         case _:
             return ()
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
-
-
-class _Walk(RefurbVisitor, Traverser):
-    """Iterated operands of one module, each with the type refurb resolves for it."""
-
-    def __init__(self) -> None:
-        """Registers the operand reader on every construct that iterates."""
-        super().__init__(defaultdict(list, {kind: [self.record] for kind in (ForStmt, GeneratorExpr, DictionaryComprehension, StarExpr, AssignmentStmt, ComparisonExpr, CallExpr)}), Settings())
-        self.operands: dict[Expression, Type | None] = {}
-
-    def record(self, node: Node, _errors: list[Error]) -> None:
-        """Holds the operands one construct iterates, a call's being each argument its matched signature takes as an iterable."""
-        match node:
-            case StarExpr(expr=sequence):
-                self.operands[sequence] = _typed(sequence)
-            case ForStmt(index=target, expr=sequence, is_async=False):
-                self.operands.update(((sequence, found := _typed(sequence)), *_unpacked(target, _element(found))))
-            case GeneratorExpr(indices=targets, sequences=sequences, is_async=asynchronous) | DictionaryComprehension(indices=targets, sequences=sequences, is_async=asynchronous):
-                self.operands.update(
-                    chain.from_iterable(
-                        ((sequence, found), *_unpacked(target, _element(found))) for target, sequence, waited in zip(targets, sequences, asynchronous) if not waited for found in (_typed(sequence),)
-                    )
-                )
-            case AssignmentStmt(lvalues=targets, rvalue=value):
-                self.operands.update(chain.from_iterable(_unpacked(target, value) for target in targets))
-            case ComparisonExpr(operators=operators, operands=[_, *rights]):
-                self.operands.update((right, _typed(right)) for operator, right in zip(operators, rights) if operator in {"in", "not in"})
-            case CallExpr(args=arguments, arg_kinds=kinds, arg_names=names, callee=callee):
-                actuals = tuple(AnyType(TypeOfAny.special_form) if (found := _typed(argument)) is None else found for argument in arguments)
-                called = _called(callee) if any(map(_held, actuals)) else None
-                selected = next(
-                    (
-                        formals
-                        for signature in (called.items if isinstance(called, Overloaded) else (called,) if isinstance(called, CallableType) else ())
-                        for mapped in (map_actuals_to_formals(kinds, names, signature.arg_kinds, signature.arg_names, actuals.__getitem__),)
-                        for formals in (tuple((index, flatten_nested_unions([erase_typevars(formal)])) for indices, formal in zip(mapped, signature.arg_types) for index in indices),)
-                        if sorted(index for index, _ in formals) == list(range(len(actuals)))
-                        and all(indices or not kind.is_required() for indices, kind in zip(mapped, signature.arg_kinds))
-                        and all(any(is_subtype(actuals[index], member) for member in members) for index, members in formals)
-                    ),
-                    (),
-                )
-                self.operands.update((
-                    *((argument, _typed(argument)) for argument, kind in zip(arguments, kinds) if kind is ArgKind.ARG_STAR),
-                    *(
-                        (arguments[index], actuals[index])
-                        for index, members in selected
-                        if all(isinstance(proper := get_proper_type(member), Instance) and _iterating(proper.type) for member in members if is_subtype(actuals[index], member))
-                    ),
-                ))
-            case _:
-                pass
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

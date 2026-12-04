@@ -48,6 +48,8 @@ Configuration lookup of ty:
 - `ty` overrides hold `rules` and `analysis` alone, with no `environment`
 - `src.exclude` keeps a root `ty check` with no paths off Blender roots, and command-line paths bypass it
 - `project-manager.project = "uv"` makes ty ask uv for the workspace root and environment, as preview rule `missing-direct-dependency` needs both under `all = "error"`, and a set `TY_UV` overrides it
+- `project-manager.script = "uv"` makes ty check each PEP 723 script in its own environment, and an inline `[tool.ty]` table of a script replaces root options whole
+- Step `ty-scripts` of hk runs `uv lock --check` before `ty` on each script, as ty rewrites a stale script lock
 
 ## [05]-[RUFF]
 
