@@ -31,7 +31,7 @@ const Toolbar = Schema.Uint8Array.pipe(
                     const descriptor: unknown = readVersionAndDescriptor(reader);
                     return { signature, descriptor };
                 },
-                catch: (cause) => new SchemaIssue.InvalidValue({ expected: 'a Photoshop settings descriptor', message: `Expected a Photoshop settings descriptor: ${Formatter.format(cause)}` }, bytes),
+                catch: (cause) => new SchemaIssue.InvalidValue({ message: `Expected a Photoshop settings descriptor: ${Formatter.format(cause)}` }, bytes),
             }),
         ),
         encode: SchemaGetter.forbiddenEncoding,

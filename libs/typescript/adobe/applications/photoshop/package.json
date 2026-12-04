@@ -2,7 +2,7 @@
     "name": "@rasm/photoshop",
     "version": "0.1.0",
     "private": true,
-    "description": "Photoshop object model inside the application, with modal scopes, history suspension, descriptor plays, script evaluation, PNG renders, notifications of documents, tools, and modal states, the current tool and its options as interface controls, canvas input, and on Node the tool names, shortcuts, and toolbar slots its shortcut sets and toolbar settings declare",
+    "description": "Photoshop object model for UXP plugins: modal scopes, descriptor plays, script evaluation, PNG renders, notifications, tools, and canvas input",
     "license": "MIT",
     "repository": {
         "type": "git",

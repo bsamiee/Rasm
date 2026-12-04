@@ -31,7 +31,7 @@ const render = Effect.fnUntraced(function* ({ target, label }: Render, file: Fil
         label,
         Effect.fnUntraced(function* ({ hostControl }) {
             const { document, placed } = found instanceof app.Layer ? { document: found.document, placed: [found] } : { document: found, placed: [] };
-            const closing = yield* Effect.fromResult(Result.liftPredicate(hostControl, Schema.is(Closing), HostError.refused('registerAutoCloseDocument of the modal scope, which this Photoshop lacks')));
+            const closing = yield* Effect.fromResult(Result.liftPredicate(hostControl, Schema.is(Closing), HostError.refused('modal scope without registerAutoCloseDocument')));
             const copy = yield* Effect.tryPromise({ try: () => document.duplicate(), catch: HostError.refused(`duplicate of document ${document.id}`) });
             yield* Effect.tryPromise({ try: () => closing.registerAutoCloseDocument(copy.id), catch: HostError.refused(`registerAutoCloseDocument of document ${copy.id}`) }).pipe(
                 Effect.onError(() => Effect.orDie(Effect.try({ try: () => copy.closeWithoutSaving(), catch: HostError.refused(`closeWithoutSaving of document ${copy.id}`) }))),

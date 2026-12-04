@@ -1,6 +1,6 @@
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Unmatched } from '@rasm/search/unmatched';
-import { Array, Cause, Effect, flow, Match, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Effect, flow, Formatter, Match, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Notifications } from '#/events/notifications';
 import { Photoshop } from '#/scripting/application';
 import { canvas } from '#/workspace/canvas';
@@ -58,7 +58,7 @@ const update = ({ _obj: owner, ...held }: typeof ActionObject.Type, [key, ...bel
             Object.hasOwn(held, key)
                 ? Result.fromOption(
                       Option.flatMap(leaf(value), ({ write }): Option.Option<unknown> => write(to)),
-                      () => new Cause.IllegalArgumentError(`option ${key} of ${owner} takes a value of the kind it holds, received ${typeof to}`),
+                      () => new Cause.IllegalArgumentError(`option ${key} of ${owner} holds ${Formatter.format(value)}, received ${typeof to}`),
                   )
                 : unmatched,
         onNonEmpty: (deeper) => (Schema.is(ActionObject)(value) ? Result.map(update(value, deeper, to), (inner) => ({ ...value, [Array.headNonEmpty(deeper)]: inner })) : unmatched),
