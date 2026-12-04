@@ -29,6 +29,7 @@
 *.entitlements linguist-language=XML-Property-List
 *.globalconfig linguist-language=EditorConfig
 *.xcscheme linguist-language=XML
+AnalyzerReleases.*.md linguist-generated=true
 
 # --- [LOCK] -----------------------------------------------------------------------------
 

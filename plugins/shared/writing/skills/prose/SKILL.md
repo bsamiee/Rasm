@@ -203,7 +203,7 @@ Code files hold section dividers and tool directives alone, laid out by the file
 - Commit and pull request bodies state past facts
 - Commit types mark behavior: `feat` adds, `fix` corrects, `refactor` reworks, and `perf` improves performance
 - Changes with no product behavior use `build`, `ci`, `docs`, `test`, `style`, or `chore`
-- Commit scopes are the exact project name the workspace tool prints (`@acme/react-controls` from `nx show projects`, never `ui`), changes across projects omit scope
+- Commit scopes are the exact project name the workspace tool prints (`@acme/react-controls` in `nx show projects`, never `ui`), none across projects
 - Comments warning of a wrong call result go; calls use parameters or forms that return the required result
 
 ## [06]-[PROCESS]
@@ -217,11 +217,10 @@ Rewrite of an existing file:
 
 Guidance and message edits rewrite or delete owning lines and widen categories for new cases. Appended restatements are regressions. New text uses direct positive statements without framing or validation language.
 
-`scripts/prose.py` fixes format Markdown blocks and tables, normalize dividers, delete empty sections and lone subsections, and set one blank line beside each divider except gaps the file's formatter owns. Reports cover code comments outside dividers and directives, sections out of the section order the project instructions set, and wording. Markdown below a top-level `<!-- timeline -->` comment is GBrain's timeline grammar, which neither command reads.
+`scripts/prose.py` reads each Markdown and source file `git ls-files` lists under its paths, the working folder without paths, and skips files `.gitattributes` marks `linguist-generated`. Fixes format Markdown blocks and tables, normalize dividers, delete empty sections and lone subsections, and set one blank line beside each divider except gaps the file's formatter owns. Reports cover code comments outside dividers and directives, sections out of the section order the project instructions set, list items and table rows over 150 columns, and wording. Markdown below a top-level `<!-- timeline -->` comment is GBrain's timeline grammar, which the script leaves unread.
 
-Run `scripts/prose.py` inside the repository holding the paths (`git ls-files` lists them): `check` reports findings at their lines on disk, `fix` writes fixes and reports remaining findings:
+Runs report findings at their lines on disk, and `--fix` writes fixes and reports remaining findings:
 
 ```bash
-uv run --locked --script scripts/prose.py check <path>...
-uv run --locked --script scripts/prose.py fix <path>...
+uv run --locked --script scripts/prose.py [--fix] [<path>...]
 ```
