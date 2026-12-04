@@ -23,7 +23,7 @@
         "./rotating-file": "./rotating-file.ts",
         "./runtime-metrics": "./runtime-metrics.ts",
         "./node": "./node.ts",
-        "./system-log": "./system-log.ts",
+        "./logs/system": "./logs/system.ts",
         "./system-samples": "./system-samples.ts",
         "./package.json": "./package.json"
     },
@@ -37,7 +37,7 @@
             "./rotating-file": "./dist/rotating-file.js",
             "./runtime-metrics": "./dist/runtime-metrics.js",
             "./node": "./dist/node.js",
-            "./system-log": "./dist/system-log.js",
+            "./logs/system": "./dist/logs/system.js",
             "./system-samples": "./dist/system-samples.js",
             "./package.json": "./package.json"
         },
