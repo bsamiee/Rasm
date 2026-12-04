@@ -12,6 +12,9 @@
             "path": "../../../../../libs/typescript/network/ssh"
         },
         {
+            "path": "../../../../../libs/typescript/network/rpc"
+        },
+        {
             "path": "../../../../../libs/typescript/system/process"
         }
     ]

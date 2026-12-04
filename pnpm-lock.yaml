@@ -3616,6 +3616,9 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/system/process
+      '@rasm/rpc':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/network/rpc
       '@rasm/ssh':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/network/ssh

@@ -1,8 +1,7 @@
 {
     "name": "@rasm/ssh",
     "version": "0.1.0",
-    "private": true,
-    "description": "Commands, sockets, copies, and forwards over OpenSSH hosts, one master connection per host across processes",
+    "description": "Effect SSH SDK over OpenSSH ControlMaster, binary PROTOCOL.mux v4, and pipelined SFTP v3: multiplexed commands, PTY shells, remote FileSystem and ChildProcessSpawner, keys and certificates, config parsing, sockets, and tunnels",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -23,7 +22,9 @@
         "./error": "./error.ts",
         "./forward": "./forward.ts",
         "./host": "./host.ts",
+        "./key": "./key.ts",
         "./mux": "./mux.ts",
+        "./sftp": "./sftp.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -35,13 +36,17 @@
             "./error": "./dist/error.js",
             "./forward": "./dist/forward.js",
             "./host": "./dist/host.js",
+            "./key": "./dist/key.js",
             "./mux": "./dist/mux.js",
+            "./sftp": "./dist/sftp.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
         "@effect/platform-node": "catalog:",
+        "@opentelemetry/semantic-conventions": "catalog:",
+        "@peculiar/ssh": "catalog:",
         "@rasm/process": "workspace:*",
         "ssh-config": "catalog:"
     },
