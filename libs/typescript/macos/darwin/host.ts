@@ -49,7 +49,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                 if (detailed === 0n) {
                     return yield* PlatformError.systemError({ _tag: 'Unknown', ...call('advisory', 'IOCopySystemLoadAdvisoryDetailed') });
                 }
-                const levels = yield* Schema.decodeUnknownEffect(Advisory)(cf.readValue(stack.adopt(detailed, native.CFRelease)));
+                const levels = yield* cf.readValue(stack.adopt(detailed, native.CFRelease)).pipe(Option.getOrUndefined, Schema.decodeUnknownEffect(Advisory));
                 return yield* Effect.all(Record.map(levels, (level, factor) => Ffi.decodeEnum(IOSystemLoadAdvisoryLevel, level, call('advisory', 'IOCopySystemLoadAdvisoryDetailed', factor))));
             }),
             lowPowerMode: Effect.sync(() => send.isLowPowerModeEnabled(processInfo) === 1),
@@ -65,7 +65,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                     Array.from({ length: Number(native.CFArrayGetCount(list)) }, (_, index) => native.IOPSGetPowerSourceDescription(blob, native.CFArrayGetValueAtIndex(list, index))),
                     (description) => cf.readDictionary(description, IOPSGetPowerSourceDescription, call('power', 'IOPSGetPowerSourceDescription')),
                 );
-                const type = yield* Schema.decodeUnknownEffect(Schema.String)(cf.readValue(native.IOPSGetProvidingPowerSourceType(blob)));
+                const type = yield* cf.readValue(native.IOPSGetProvidingPowerSourceType(blob)).pipe(Option.getOrUndefined, Schema.decodeUnknownEffect(Schema.String));
                 return {
                     providing: yield* Ffi.decodeEnum(IOPSGetProvidingPowerSourceType, type, call('power', 'IOPSGetProvidingPowerSourceType')),
                     warning: yield* Ffi.decodeEnum(IOPSLowBatteryWarningLevel, native.IOPSGetBatteryWarningLevel(), call('power', 'IOPSGetBatteryWarningLevel')),

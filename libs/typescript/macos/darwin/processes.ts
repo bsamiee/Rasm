@@ -24,17 +24,17 @@ class ProcessInstance extends Data.Class<{
     readonly executable: Option.Option<string>;
 }> {}
 const SigningNumbers = Schema.Struct({
-    kSecCodeInfoFlags: Schema.optional(Schema.Int),
-    kSecCodeInfoStatus: Schema.optional(Schema.Int),
-    kSecCodeInfoDigestAlgorithm: Schema.optional(Schema.Int),
-    kSecCodeInfoDigestAlgorithms: Schema.Int.pipe(Schema.Array, Schema.optional),
+    kSecCodeInfoFlags: Schema.optionalKey(Schema.Int),
+    kSecCodeInfoStatus: Schema.optionalKey(Schema.Int),
+    kSecCodeInfoDigestAlgorithm: Schema.optionalKey(Schema.Int),
+    kSecCodeInfoDigestAlgorithms: Schema.Int.pipe(Schema.Array, Schema.optionalKey),
 });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
     make: Effect.gen(function* () {
-        const [{ ffi, native, symbols, readErrno, failPosix, failMach }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
+        const [{ ffi, native, symbols, readErrno, failPosix, failMach, failSecurity }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
         const { CTL_KERN, KERN_PROC, KERN_PROC_PID, KERN_PROCARGS2, PROC_PIDVNODEPATHINFO, PROC_PIDARCHINFO, PROC_PIDPATHINFO_MAXSIZE, RUSAGE_INFO_V6, TASK_AUDIT_TOKEN, TASK_AUDIT_TOKEN_COUNT, errSecSuccess } = sdk.constants;
         const { kinfo_proc: kinfo, proc_vnodepathinfo: vnodepathinfo, proc_archinfo: archinfo, rusage_info_v6: rusage } = sdk.structs;
         const { p_stat, ri_flags: usageFlags, SecCodeCopySigningInformation: informationFlags, SecCSFlags, SecStaticCodeCheckValidity, SecCodeSignatureFlags, kSecCodeInfoStatus, SecCSDigestAlgorithm } = sdk.enumerations;
@@ -123,7 +123,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                         const url = stack.adopt(native.CFURLCreateFromFileSystemRepresentation(null, representation, representation.byteLength, 0), native.CFRelease);
                         const status = native.SecStaticCodeCreateWithPath(url, 0, held);
                         if (status !== errSecSuccess) {
-                            return yield* cf.securityRefused(call('code', 'SecStaticCodeCreateWithPath', target), status);
+                            return yield* failSecurity(call('code', 'SecStaticCodeCreateWithPath', target), status);
                         }
                     } else {
                         const name = new Uint32Array(1);
@@ -139,9 +139,10 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                         if (tokened !== 0) {
                             return yield* failMach(call('code', 'task_info', target.pid), tokened);
                         }
-                        const status = native.SecCodeCopyGuestWithAttributes(null, cf.createValue({ [sdk.strings.SecCodeCopyGuestWithAttributes.kSecGuestAttributeAudit]: new Uint8Array(token.buffer) }, stack), 0, held);
+                        const attributes = yield* Effect.fromResult(cf.createValue({ [sdk.strings.SecCodeCopyGuestWithAttributes.kSecGuestAttributeAudit]: new Uint8Array(token.buffer) }, stack));
+                        const status = native.SecCodeCopyGuestWithAttributes(null, attributes, 0, held);
                         if (status !== errSecSuccess) {
-                            return yield* cf.securityRefused(call('code', 'SecCodeCopyGuestWithAttributes', target.pid), status);
+                            return yield* failSecurity(call('code', 'SecCodeCopyGuestWithAttributes', target.pid), status);
                         }
                         yield* verify(target, 'code');
                     }
@@ -216,7 +217,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 const called = call('signingInformation', 'SecCodeCopySigningInformation', subject(target));
                 const status = native.SecCodeCopySigningInformation(yield* code(target), mask({ ...informationFlags, ...SecCSFlags }, kinds), copied);
                 if (status !== errSecSuccess) {
-                    return yield* cf.securityRefused(called, status);
+                    return yield* failSecurity(called, status);
                 }
                 const signed = yield* cf.readDictionary(stack.adopt(copied[0] ?? 0n, native.CFRelease), sdk.strings.SecCodeCopySigningInformation, called);
                 const numbers = yield* Schema.decodeUnknownEffect(SigningNumbers)(signed);
@@ -234,14 +235,16 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 const held = yield* code(target);
                 const errors = new BigUint64Array(1);
                 const created = new BigUint64Array(1);
-                const parsed = requirement === undefined ? errSecSuccess : native.SecRequirementCreateWithStringAndErrors(cf.createValue(requirement, stack), 0, errors, created);
+                const parsed = requirement === undefined ? errSecSuccess : native.SecRequirementCreateWithStringAndErrors(yield* Effect.fromResult(cf.createValue(requirement, stack)), 0, errors, created);
                 if (parsed !== errSecSuccess) {
-                    return yield* cf.securityRefused(call('checkValidity', 'SecRequirementCreateWithStringAndErrors', subject(target)), parsed, errors[0] ?? 0n);
+                    const error = errors[0] ?? 0n;
+                    return yield* failSecurity(call('checkValidity', 'SecRequirementCreateWithStringAndErrors', subject(target)), parsed, error === 0n ? 0n : stack.adopt(error, native.CFRelease));
                 }
                 const required = requirement === undefined ? 0n : stack.adopt(created[0] ?? 0n, native.CFRelease);
                 const bits = mask({ ...SecCSFlags, ...SecStaticCodeCheckValidity }, checks);
                 const status = Predicate.isString(target) ? native.SecStaticCodeCheckValidityWithErrors(held, bits, required, errors) : native.SecCodeCheckValidityWithErrors(held, bits, required, errors);
-                return status === errSecSuccess ? undefined : yield* cf.securityRefused(call('checkValidity', Predicate.isString(target) ? 'SecStaticCodeCheckValidityWithErrors' : 'SecCodeCheckValidityWithErrors', subject(target)), status, errors[0] ?? 0n);
+                const error = status === errSecSuccess ? 0n : (errors[0] ?? 0n);
+                return status === errSecSuccess ? undefined : yield* failSecurity(call('checkValidity', Predicate.isString(target) ? 'SecStaticCodeCheckValidityWithErrors' : 'SecCodeCheckValidityWithErrors', subject(target)), status, error === 0n ? 0n : stack.adopt(error, native.CFRelease));
             }, Effect.scoped),
         };
     }),

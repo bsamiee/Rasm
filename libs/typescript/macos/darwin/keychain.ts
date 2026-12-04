@@ -1,17 +1,19 @@
 import { Array, Context, Effect, Layer, Match, Option, Predicate, Record, Result } from 'effect';
-import { CoreFoundation, type PropertyList, type Value } from '#/core-foundation';
+import { CoreFoundation } from '#/core-foundation';
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type PropertyList = Parameters<CoreFoundation['Service']['createValue']>[0];
+type Value = Effect.Success<ReturnType<CoreFoundation['Service']['decodePropertyList']>>;
 type Attributes = { readonly [Key in keyof typeof sdk.strings.SecItem]?: keyof (typeof sdk.strings.SecItem)[Key]['values'] | PropertyList };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
     make: Effect.gen(function* () {
-        const [{ native }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
+        const [{ native, failSecurity }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
         const { errSecSuccess, errSecItemNotFound } = sdk.constants;
         const call = (method: string, syscall: string): Parameters<Ffi['Service']['failPosix']>[0] => ({ module: Keychain.key, method, syscall });
         const keys = Record.map(sdk.strings.SecItem, ({ key, values }) => {
@@ -46,41 +48,60 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
             );
         const returned = (result: bigint, stack: DisposableStack) =>
             Option.liftPredicate(result, (held) => held !== 0n).pipe(
-                Option.flatMapNullishOr((held) => cf.readValue(stack.adopt(held, native.CFRelease))),
+                Option.flatMap((held) => cf.readValue(stack.adopt(held, native.CFRelease))),
                 Option.map(item),
             );
         return {
             copyMatching: (query: Attributes) =>
                 Effect.suspend(() => {
                     using stack = new DisposableStack();
+                    const encoded = encode(query, stack);
+                    if (Result.isFailure(encoded)) {
+                        return encoded.failure;
+                    }
                     const result = new BigUint64Array(1);
-                    const status = native.SecItemCopyMatching(encode(query, stack), result);
+                    const status = native.SecItemCopyMatching(encoded.success, result);
                     const [found = 0n] = result;
-                    return Match.value(status).pipe(
-                        Match.when(errSecSuccess, () => Effect.succeed(returned(found, stack))),
-                        Match.when(errSecItemNotFound, () => Effect.succeedNone),
-                        Match.orElse((code) => cf.securityRefused(call('copyMatching', 'SecItemCopyMatching'), code)),
-                    );
+                    if (status === errSecSuccess) {
+                        return Effect.succeed(returned(found, stack));
+                    }
+                    return status === errSecItemNotFound ? Effect.succeedNone : failSecurity(call('copyMatching', 'SecItemCopyMatching'), status);
                 }),
             add: (attributes: Attributes) =>
                 Effect.suspend(() => {
                     using stack = new DisposableStack();
+                    const encoded = encode(attributes, stack);
+                    if (Result.isFailure(encoded)) {
+                        return encoded.failure;
+                    }
                     const result = new BigUint64Array(1);
-                    const status = native.SecItemAdd(encode(attributes, stack), result);
+                    const status = native.SecItemAdd(encoded.success, result);
                     const [added = 0n] = result;
-                    return status === errSecSuccess ? Effect.succeed(returned(added, stack)) : cf.securityRefused(call('add', 'SecItemAdd'), status);
+                    return status === errSecSuccess ? Effect.succeed(returned(added, stack)) : failSecurity(call('add', 'SecItemAdd'), status);
                 }),
             update: (query: Attributes, attributes: Attributes) =>
                 Effect.suspend(() => {
                     using stack = new DisposableStack();
-                    const status = native.SecItemUpdate(encode(query, stack), encode(attributes, stack));
-                    return status === errSecSuccess ? Effect.void : cf.securityRefused(call('update', 'SecItemUpdate'), status);
+                    const encodedQuery = encode(query, stack);
+                    if (Result.isFailure(encodedQuery)) {
+                        return encodedQuery.failure;
+                    }
+                    const encodedAttributes = encode(attributes, stack);
+                    if (Result.isFailure(encodedAttributes)) {
+                        return encodedAttributes.failure;
+                    }
+                    const status = native.SecItemUpdate(encodedQuery.success, encodedAttributes.success);
+                    return status === errSecSuccess ? Effect.void : failSecurity(call('update', 'SecItemUpdate'), status);
                 }),
             delete: (query: Attributes) =>
                 Effect.suspend(() => {
                     using stack = new DisposableStack();
-                    const status = native.SecItemDelete(encode(query, stack));
-                    return status === errSecSuccess ? Effect.void : cf.securityRefused(call('delete', 'SecItemDelete'), status);
+                    const encoded = encode(query, stack);
+                    if (Result.isFailure(encoded)) {
+                        return encoded.failure;
+                    }
+                    const status = native.SecItemDelete(encoded.success);
+                    return status === errSecSuccess ? Effect.void : failSecurity(call('delete', 'SecItemDelete'), status);
                 }),
         };
     }),

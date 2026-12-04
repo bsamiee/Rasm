@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { X509Certificate } from 'node:crypto';
-import { Array, Cause, Context, DateTime, Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record } from 'effect';
+import { Array, Context, DateTime, Effect, Layer, Option, PlatformError, Predicate, Record, Result } from 'effect';
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
@@ -9,45 +9,40 @@ import { sdk } from '#/sdk';
 type PropertyList<Leaf = never> = string | number | bigint | boolean | Uint8Array | DateTime.DateTime | Leaf | readonly PropertyList<Leaf>[] | { readonly [key: string]: PropertyList<Leaf> };
 type Value = PropertyList<URL | X509Certificate>;
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const MIN_INT64 = -(2n ** 63n);
+const MAX_UINT64 = 2n ** 64n - 1n;
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/core-foundation/CoreFoundation', {
     make: Effect.gen(function* () {
-        const { ffi, native, symbols, send } = yield* Ffi;
-        const { kCFStringEncodingUTF16LE, kCFNumberFloat64Type, kCFNumberSInt64Type, kCFCompareGreaterThan, kCFURLPOSIXPathStyle, kCFPropertyListImmutable, errSecSuccess } = sdk.constants;
-        const { errSecItemNotFound, errSecDuplicateItem, errSecAuthFailed, errSecInteractionNotAllowed, errSecMissingEntitlement } = sdk.constants;
-        const { errSecCSStaticCodeNotFound, errSecCSNoSuchCode, errSecCSUnsigned, errSecCSSignatureFailed, errSecCSReqFailed } = sdk.constants;
-        const tags: ReadonlyMap<number, PlatformError.SystemErrorTag> = new Map(
-            Record.toEntries({
-                NotFound: [errSecItemNotFound, errSecCSStaticCodeNotFound, errSecCSNoSuchCode],
-                AlreadyExists: [errSecDuplicateItem],
-                PermissionDenied: [errSecAuthFailed, errSecInteractionNotAllowed, errSecMissingEntitlement],
-                InvalidData: [errSecCSUnsigned, errSecCSSignatureFailed, errSecCSReqFailed],
-            }).flatMap(([tag, statuses]) => statuses.map((status) => [status, tag] as const)),
-        );
-        const epoch = sdk.constants.kCFAbsoluteTimeIntervalSince1970;
+        const { ffi, native, symbols, send, readCFString, describeCFError } = yield* Ffi;
+        const { kCFStringEncodingUTF16LE, kCFNumberFloat64Type, kCFNumberSInt64Type, kCFCompareGreaterThan, kCFURLPOSIXPathStyle, kCFPropertyListImmutable, kCFAbsoluteTimeIntervalSince1970: epoch, errSecSuccess } = sdk.constants;
+        const booleanTrue = ffi.getUint64(symbols.kCFBooleanTrue);
+        const booleanFalse = ffi.getUint64(symbols.kCFBooleanFalse);
+        const arrayCallbacks = symbols.kCFTypeArrayCallBacks;
+        const dictionaryKeyCallbacks = symbols.kCFTypeDictionaryKeyCallBacks;
+        const dictionaryValueCallbacks = symbols.kCFTypeDictionaryValueCallBacks;
+        const dictionaryType = native.CFDictionaryGetTypeID();
         const zero = yield* Effect.acquireRelease(
-            Effect.sync(() => native.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(0n))),
+            Effect.suspend((): Effect.Effect<bigint, PlatformError.PlatformError> => {
+                const ref = native.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(0n));
+                return ref === 0n ? PlatformError.systemError({ _tag: 'Unknown', module: CoreFoundation.key, method: 'make', syscall: 'CFNumberCreate', description: 'CoreFoundation returned a null reference' }) : Effect.succeed(ref);
+            }),
             (number) => Effect.sync(() => native.CFRelease(number)),
         );
-        const readOwned = <A>(use: (own: (ref: bigint) => Option.Option<bigint>, stack: DisposableStack) => A) =>
-            Effect.sync(() => {
-                using stack = new DisposableStack();
-                return use((ref) => (ref === 0n ? Option.none() : Option.some(stack.adopt(ref, native.CFRelease))), stack);
-            });
         const readData = (data: bigint) => {
             const length = Number(native.CFDataGetLength(data));
             return length > 0 ? ffi.toBuffer(native.CFDataGetBytePtr(data), length) : Buffer.alloc(0);
         };
-        const readString = (string: bigint) => {
-            using stack = new DisposableStack();
-            return readData(stack.adopt(native.CFStringCreateExternalRepresentation(null, string, kCFStringEncodingUTF16LE, 0), native.CFRelease)).toString('utf16le');
-        };
-        const readNumber = (number: bigint) => {
+        const readNumber = (number: bigint): number | bigint => {
             if (native.CFNumberIsFloatType(number) === 1) {
                 const real = new Float64Array(1);
                 native.CFNumberGetValue(number, kCFNumberFloat64Type, real);
-                return real[0];
+                const [value = 0] = real;
+                return value;
             }
             const integer = new BigInt64Array(1);
             native.CFNumberGetValue(number, kCFNumberSInt64Type, integer);
@@ -55,131 +50,226 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
             const held = low < 0n && native.CFNumberCompare(number, zero, null) === BigInt(kCFCompareGreaterThan) ? BigInt.asUintN(64, low) : low;
             return Number.isSafeInteger(Number(held)) ? Number(held) : held;
         };
-        const readCopied = <A>(copied: bigint, read: (owned: bigint) => A) => {
+        const readCopied = <A>(copied: bigint, read: (owned: bigint) => Option.Option<A>): Option.Option<A> => {
+            if (copied === 0n) {
+                return Option.none();
+            }
             using stack = new DisposableStack();
-            return copied === 0n ? undefined : read(stack.adopt(copied, native.CFRelease));
+            return read(stack.adopt(copied, native.CFRelease));
         };
-        const readValue = (ref: bigint): Value | undefined => (ref === 0n ? undefined : readers.get(native.CFGetTypeID(ref))?.(ref));
         const isKey = Predicate.or(Predicate.or(Predicate.isString, Predicate.isNumber), Predicate.isBigInt);
-        const readRecord = (dictionary: bigint) => {
+        const readRecord = (dictionary: bigint): Record.ReadonlyRecord<string, Value> => {
             const count = Number(native.CFDictionaryGetCount(dictionary));
+            if (count === 0) {
+                return {};
+            }
             const keys = new BigUint64Array(count);
             const values = new BigUint64Array(count);
             native.CFDictionaryGetKeysAndValues(dictionary, keys, values);
-            const entries = Array.zipWith(keys, values, (key, entry) => Option.all([Option.liftPredicate(readValue(key), isKey), Option.fromUndefinedOr(readValue(entry))]));
-            return Object.fromEntries(Array.getSomes(entries).map(([key, entry]) => [String(key), entry] as const));
+            return Record.fromEntries(
+                Array.filterMap(keys, (keyRef, index) => {
+                    const key = readValue(keyRef).pipe(Option.filter(isKey));
+                    const entry = readValue(values[index] ?? 0n);
+                    return Option.isSome(key) && Option.isSome(entry) ? Result.succeed([String(key.value), entry.value] as const) : Result.failVoid;
+                }),
+            );
         };
-        const readers = new Map<bigint, (ref: bigint) => Value | undefined>([
-            [native.CFStringGetTypeID(), readString],
-            [native.CFNumberGetTypeID(), readNumber],
-            [native.CFBooleanGetTypeID(), (boolean) => native.CFBooleanGetValue(boolean) === 1],
-            [native.CFDateGetTypeID(), (date) => Duration.seconds(native.CFDateGetAbsoluteTime(date) + epoch).pipe(Duration.toMillis, DateTime.make, Option.getOrUndefined)],
-            [native.CFDataGetTypeID(), readData],
-            [native.CFURLGetTypeID(), (url) => readCopied(native.CFURLCopyAbsoluteURL(url), (absolute) => URL.parse(readString(native.CFURLGetString(absolute))) ?? undefined)],
-            [native.SecCertificateGetTypeID(), (certificate) => readCopied(native.SecCertificateCopyData(certificate), (data) => new X509Certificate(readData(data)))],
+        const readers: ReadonlyMap<bigint, (ref: bigint) => Option.Option<Value>> = new Map([
+            [native.CFStringGetTypeID(), (ref) => Option.some(readCFString(ref))],
+            [native.CFNumberGetTypeID(), (ref) => Option.some(readNumber(ref))],
+            [native.CFBooleanGetTypeID(), (boolean) => Option.some(native.CFBooleanGetValue(boolean) === 1)],
+            [native.CFDateGetTypeID(), (date) => DateTime.make(Math.round((native.CFDateGetAbsoluteTime(date) + epoch) * 1000))],
+            [native.CFDataGetTypeID(), (ref) => Option.some(readData(ref))],
+            [native.CFURLGetTypeID(), (url) => readCopied(native.CFURLCopyAbsoluteURL(url), (absolute) => Option.fromNullishOr(URL.parse(readCFString(native.CFURLGetString(absolute)))))],
+            [native.SecCertificateGetTypeID(), (certificate) => readCopied(native.SecCertificateCopyData(certificate), (data) => parseCertificate(readData(data)))],
             [
                 native.SecRequirementGetTypeID(),
                 (requirement) => {
                     const text = new BigUint64Array(1);
                     const status = native.SecRequirementCopyString(requirement, 0, text);
-                    const [copied = 0n] = text;
-                    return status === errSecSuccess ? readCopied(copied, readString) : undefined;
+                    return status === errSecSuccess ? readCopied(text[0] ?? 0n, (owned) => Option.some(readCFString(owned))) : Option.none();
                 },
             ],
             [native.SecTrustGetTypeID(), (trust) => readCopied(native.SecTrustCopyCertificateChain(trust), readValue)],
-            [native.CFArrayGetTypeID(), (array) => globalThis.Array.from({ length: Number(native.CFArrayGetCount(array)) }, (_, index) => readValue(native.CFArrayGetValueAtIndex(array, index))).filter(Predicate.isNotUndefined)],
-            [native.CFDictionaryGetTypeID(), readRecord],
+            [native.CFArrayGetTypeID(), (array) => Option.some(Array.getSomes(Array.makeBy(Number(native.CFArrayGetCount(array)), (index) => readValue(native.CFArrayGetValueAtIndex(array, index)))))],
+            [dictionaryType, (dictionary) => Option.some(readRecord(dictionary))],
         ]);
+        const readValue = (ref: bigint): Option.Option<Value> => {
+            if (ref === 0n) {
+                return Option.none();
+            }
+            const reader = readers.get(native.CFGetTypeID(ref));
+            return reader === undefined ? Option.none() : reader(ref);
+        };
         const readDictionary = <const Name extends string>(ref: bigint, keys: Record.ReadonlyRecord<Name, string>, call: Parameters<Ffi['Service']['failPosix']>[0]) =>
-            Effect.suspend(() => {
-                if (ref === 0n || native.CFGetTypeID(ref) !== native.CFDictionaryGetTypeID()) {
-                    return PlatformError.systemError({ _tag: 'InvalidData', ...call, description: 'returned no CFDictionary' });
+            Effect.suspend(() => (ref === 0n || native.CFGetTypeID(ref) !== dictionaryType ? PlatformError.systemError({ _tag: 'InvalidData', ...call, description: 'returned no CFDictionary' }) : Effect.succeed(renameKeys(readRecord(ref), keys))));
+        const adoptRef = (ref: bigint, stack: DisposableStack, method: string, syscall: string): Result.Result<bigint, PlatformError.PlatformError> =>
+            ref === 0n ? Result.fail(PlatformError.systemError({ _tag: 'Unknown', module: CoreFoundation.key, method, syscall, description: 'CoreFoundation returned a null reference' })) : Result.succeed(stack.adopt(ref, native.CFRelease));
+        const createString = (text: string, stack: DisposableStack, method: string) => {
+            const units = Buffer.from(text, 'utf16le');
+            return adoptRef(native.CFStringCreateWithBytes(null, units, units.byteLength, kCFStringEncodingUTF16LE, 0), stack, method, 'CFStringCreateWithBytes');
+        };
+        const createValue = (value: PropertyList, stack: DisposableStack): Result.Result<bigint, PlatformError.PlatformError> => {
+            if (Predicate.isString(value)) {
+                return createString(value, stack, 'createValue');
+            }
+            if (Predicate.isBoolean(value)) {
+                return adoptRef(native.CFRetain(value ? booleanTrue : booleanFalse), stack, 'createValue', 'CFRetain');
+            }
+            if (Predicate.isBigInt(value)) {
+                if (BigInt.asIntN(64, value) === value) {
+                    return adoptRef(native.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(value)), stack, 'createValue', 'CFNumberCreate');
                 }
-                const named = new Set(Record.values(keys));
-                const entries = readRecord(ref);
-                const unnamed: Record.ReadonlyRecord<string, Value | undefined> = Record.filter(entries, (_, key) => !named.has(key));
-                return Effect.succeed({ ...unnamed, ...Record.map(keys, (key) => entries[key]) });
-            });
-        const createValue = (value: PropertyList, stack: DisposableStack): bigint =>
-            stack.adopt(
-                Match.value(value).pipe(
-                    Match.when(Predicate.isString, (text) => {
-                        const units = Buffer.from(text, 'utf16le');
-                        return native.CFStringCreateWithBytes(null, units, units.byteLength, kCFStringEncodingUTF16LE, 0);
-                    }),
-                    Match.when(Predicate.isBoolean, (flag) => native.CFRetain(ffi.getUint64(flag ? symbols.kCFBooleanTrue : symbols.kCFBooleanFalse))),
-                    Match.when(Predicate.isBigInt, (integer) => {
-                        if (BigInt.asIntN(64, integer) === integer) {
-                            return native.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(integer));
-                        }
-                        if (BigInt.asUintN(64, integer) === integer) {
-                            return send['initWithUnsignedLongLong:'](send['NSNumber.alloc'](), integer);
-                        }
-                        throw new Cause.IllegalArgumentError(`${integer} lies outside ${-(2n ** 63n)} to ${2n ** 64n - 1n}, the integers a CFNumber holds`);
-                    }),
-                    Match.when(Predicate.isNumber, (number) => (Number.isSafeInteger(number) ? native.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(BigInt(number))) : native.CFNumberCreate(null, kCFNumberFloat64Type, Float64Array.of(number)))),
-                    Match.when(Predicate.isUint8Array, (bytes) => native.CFDataCreate(null, bytes, bytes.byteLength)),
-                    Match.when(DateTime.isDateTime, (instant) => native.CFDateCreate(null, DateTime.toEpochMillis(instant) / 1000 - epoch)),
-                    Match.when(Array.isArray<PropertyList>, (items) => {
-                        const refs = BigUint64Array.from(items, (item) => createValue(item, stack));
-                        return native.CFArrayCreate(null, refs, refs.length, symbols.kCFTypeArrayCallBacks);
-                    }),
-                    Match.orElse((entries) => {
-                        const pairs = Record.toEntries(entries);
-                        const keys = BigUint64Array.from(pairs, ([key]) => createValue(key, stack));
-                        const values = BigUint64Array.from(pairs, ([, entry]) => createValue(entry, stack));
-                        return native.CFDictionaryCreate(null, keys, values, pairs.length, symbols.kCFTypeDictionaryKeyCallBacks, symbols.kCFTypeDictionaryValueCallBacks);
-                    }),
-                ),
-                native.CFRelease,
+                if (BigInt.asUintN(64, value) === value) {
+                    return adoptRef(send['initWithUnsignedLongLong:'](send['NSNumber.alloc'](), value), stack, 'createValue', 'NSNumber.initWithUnsignedLongLong:');
+                }
+                return Result.fail(PlatformError.badArgument({ module: CoreFoundation.key, method: 'createValue', description: `${value} lies outside ${MIN_INT64} to ${MAX_UINT64}` }));
+            }
+            if (Predicate.isNumber(value)) {
+                return adoptRef(Number.isSafeInteger(value) ? native.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(BigInt(value))) : native.CFNumberCreate(null, kCFNumberFloat64Type, Float64Array.of(value)), stack, 'createValue', 'CFNumberCreate');
+            }
+            if (Predicate.isUint8Array(value)) {
+                return adoptRef(native.CFDataCreate(null, value, value.byteLength), stack, 'createValue', 'CFDataCreate');
+            }
+            if (DateTime.isDateTime(value)) {
+                return adoptRef(native.CFDateCreate(null, (DateTime.toEpochMillis(value) - epoch * 1000) / 1000), stack, 'createValue', 'CFDateCreate');
+            }
+            if (Array.isArray<PropertyList>(value)) {
+                return Result.all(Array.map(value, (item) => createValue(item, stack))).pipe(Result.flatMap((refs) => adoptRef(native.CFArrayCreate(null, BigUint64Array.from(refs), refs.length, arrayCallbacks), stack, 'createValue', 'CFArrayCreate')));
+            }
+            const pairs = Record.toEntries(value);
+            return Result.all([Result.all(Array.map(pairs, ([key]) => createString(key, stack, 'createValue'))), Result.all(Array.map(pairs, ([, entry]) => createValue(entry, stack)))]).pipe(
+                Result.flatMap(([keys, values]) => adoptRef(native.CFDictionaryCreate(null, BigUint64Array.from(keys), BigUint64Array.from(values), pairs.length, dictionaryKeyCallbacks, dictionaryValueCallbacks), stack, 'createValue', 'CFDictionaryCreate')),
             );
-        const describe = (error: bigint) => readCopied(error, (owned) => readCopied(native.CFErrorCopyDescription(owned), readString));
-        const securityRefused = (call: Parameters<Ffi['Service']['failPosix']>[0], status: number, error = 0n) =>
-            PlatformError.systemError({
-                _tag: tags.get(status) ?? 'Unknown',
-                ...call,
-                description: error === 0n ? readCopied(native.SecCopyErrorMessageString(status, null), readString) : describe(error),
-            });
+        };
         const readBundle = (path: string) =>
-            readOwned((own) => {
+            Effect.sync((): Option.Option<{ readonly info: Value; readonly executable: string }> => {
+                using stack = new DisposableStack();
                 const representation = Buffer.from(path);
-                const opened = own(native.CFURLCreateFromFileSystemRepresentation(null, representation, representation.byteLength, 1)).pipe(Option.flatMap((url) => own(native.CFBundleCreate(null, url))));
-                const executable = opened.pipe(
-                    Option.flatMap((held) => own(native.CFBundleCopyExecutableURL(held))),
-                    Option.flatMap((url) => own(native.CFURLCopyAbsoluteURL(url))),
-                    Option.flatMap((url) => own(native.CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle))),
-                    Option.map(readString),
-                );
-                return Option.all({ info: Option.map(opened, (held) => readValue(native.CFBundleGetInfoDictionary(held))), executable });
+                const bundleUrl = native.CFURLCreateFromFileSystemRepresentation(null, representation, representation.byteLength, 1);
+                if (bundleUrl === 0n) {
+                    return Option.none();
+                }
+                const bundle = native.CFBundleCreate(null, stack.adopt(bundleUrl, native.CFRelease));
+                if (bundle === 0n) {
+                    return Option.none();
+                }
+                const info = readValue(native.CFBundleGetInfoDictionary(stack.adopt(bundle, native.CFRelease)));
+                if (Option.isNone(info)) {
+                    return Option.none();
+                }
+                const executableUrl = native.CFBundleCopyExecutableURL(bundle);
+                if (executableUrl === 0n) {
+                    return Option.none();
+                }
+                const absoluteUrl = native.CFURLCopyAbsoluteURL(stack.adopt(executableUrl, native.CFRelease));
+                if (absoluteUrl === 0n) {
+                    return Option.none();
+                }
+                const posixPath = native.CFURLCopyFileSystemPath(stack.adopt(absoluteUrl, native.CFRelease), kCFURLPOSIXPathStyle);
+                if (posixPath === 0n) {
+                    return Option.none();
+                }
+                return Option.some({ info: info.value, executable: readCFString(stack.adopt(posixPath, native.CFRelease)) });
             });
-        const decodePropertyList = (data: Uint8Array) =>
+        const decodePropertyList = (data: Uint8Array): Effect.Effect<Value, PlatformError.PlatformError> =>
             Effect.suspend(() => {
                 using stack = new DisposableStack();
+                const bytes = adoptRef(native.CFDataCreate(null, data, data.byteLength), stack, 'decodePropertyList', 'CFDataCreate');
+                if (Result.isFailure(bytes)) {
+                    return bytes.failure;
+                }
                 const error = new BigUint64Array(1);
-                const list = native.CFPropertyListCreateWithData(null, createValue(data, stack), kCFPropertyListImmutable, null, error);
-                return list === 0n ? PlatformError.systemError({ _tag: 'InvalidData', module: CoreFoundation.key, method: 'decodePropertyList', syscall: 'CFPropertyListCreateWithData', description: describe(error[0] ?? 0n) }) : Effect.succeed(readValue(stack.adopt(list, native.CFRelease)));
+                const list = native.CFPropertyListCreateWithData(null, bytes.success, kCFPropertyListImmutable, null, error);
+                if (list === 0n) {
+                    const cfError = error[0] ?? 0n;
+                    const description = describeCFError(cfError === 0n ? 0n : stack.adopt(cfError, native.CFRelease));
+                    return PlatformError.systemError({
+                        _tag: 'InvalidData',
+                        module: CoreFoundation.key,
+                        method: 'decodePropertyList',
+                        syscall: 'CFPropertyListCreateWithData',
+                        ...(Option.isSome(description) ? { description: description.value } : {}),
+                    });
+                }
+                const decoded = readValue(stack.adopt(list, native.CFRelease));
+                return Option.isSome(decoded) ? Effect.succeed(decoded.value) : PlatformError.systemError({ _tag: 'InvalidData', module: CoreFoundation.key, method: 'decodePropertyList', syscall: 'CFPropertyListCreateWithData', description: 'property list decoded to no supported value' });
             });
-        const encodePropertyList = (value: PropertyList, format: keyof typeof sdk.enumerations.CFPropertyListFormat) =>
+        const encodePropertyList = (value: PropertyList, format: keyof typeof sdk.enumerations.CFPropertyListFormat): Effect.Effect<Buffer, PlatformError.PlatformError> =>
             Effect.suspend(() => {
                 using stack = new DisposableStack();
+                const encoded = createValue(value, stack);
+                if (Result.isFailure(encoded)) {
+                    return encoded.failure;
+                }
                 const error = new BigUint64Array(1);
-                const data = native.CFPropertyListCreateData(null, createValue(value, stack), sdk.enumerations.CFPropertyListFormat[format], 0n, error);
-                return data === 0n ? PlatformError.systemError({ _tag: 'InvalidData', module: CoreFoundation.key, method: 'encodePropertyList', syscall: 'CFPropertyListCreateData', pathOrDescriptor: format, description: describe(error[0] ?? 0n) }) : Effect.succeed(readData(stack.adopt(data, native.CFRelease)));
+                const data = native.CFPropertyListCreateData(null, encoded.success, sdk.enumerations.CFPropertyListFormat[format], 0n, error);
+                if (data === 0n) {
+                    const cfError = error[0] ?? 0n;
+                    const description = describeCFError(cfError === 0n ? 0n : stack.adopt(cfError, native.CFRelease));
+                    return PlatformError.systemError({
+                        _tag: 'InvalidData',
+                        module: CoreFoundation.key,
+                        method: 'encodePropertyList',
+                        syscall: 'CFPropertyListCreateData',
+                        pathOrDescriptor: format,
+                        ...(Option.isSome(description) ? { description: description.value } : {}),
+                    });
+                }
+                return Effect.succeed(readData(stack.adopt(data, native.CFRelease)));
             });
-        const readPreference = (domain: string, key: string) => readOwned((own, stack) => own(native.CFPreferencesCopyAppValue(createValue(key, stack), createValue(domain, stack))).pipe(Option.flatMapNullishOr(readValue)));
-        const writePreference = (domain: string, key: string, value: Option.Option<PropertyList>) =>
+        const readPreference = (domain: string, key: string) =>
+            Effect.sync(() => {
+                using stack = new DisposableStack();
+                const keyRef = createString(key, stack, 'readPreference');
+                const domainRef = createString(domain, stack, 'readPreference');
+                if (Result.isFailure(keyRef) || Result.isFailure(domainRef)) {
+                    return Option.none<Value>();
+                }
+                const found = native.CFPreferencesCopyAppValue(keyRef.success, domainRef.success);
+                return found === 0n ? Option.none() : readValue(stack.adopt(found, native.CFRelease));
+            });
+        const writePreference = (domain: string, key: string, value: Option.Option<PropertyList>): Effect.Effect<void, PlatformError.PlatformError> =>
             Effect.suspend(() => {
                 using stack = new DisposableStack();
-                const application = createValue(domain, stack);
-                native.CFPreferencesSetAppValue(createValue(key, stack), Option.match(value, { onNone: () => null, onSome: (held) => createValue(held, stack) }), application);
-                return native.CFPreferencesAppSynchronize(application) === 1 ? Effect.void : PlatformError.systemError({ _tag: 'Unknown', module: CoreFoundation.key, method: 'writePreference', syscall: 'CFPreferencesAppSynchronize', pathOrDescriptor: `${domain} ${key}` });
+                const application = createString(domain, stack, 'writePreference');
+                if (Result.isFailure(application)) {
+                    return application.failure;
+                }
+                const keyRef = createString(key, stack, 'writePreference');
+                if (Result.isFailure(keyRef)) {
+                    return keyRef.failure;
+                }
+                const held = Option.isSome(value) ? createValue(value.value, stack) : Result.succeed(null);
+                if (Result.isFailure(held)) {
+                    return held.failure;
+                }
+                native.CFPreferencesSetAppValue(keyRef.success, held.success, application.success);
+                return native.CFPreferencesAppSynchronize(application.success) === 1 ? Effect.void : PlatformError.systemError({ _tag: 'Unknown', module: CoreFoundation.key, method: 'writePreference', syscall: 'CFPreferencesAppSynchronize', pathOrDescriptor: `${domain} ${key}` });
             });
-        return { readValue, readDictionary, createValue, securityRefused, readBundle, decodePropertyList, encodePropertyList, readPreference, writePreference };
+        return { readValue, readDictionary, createValue, readBundle, decodePropertyList, encodePropertyList, readPreference, writePreference };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Ffi.layer));
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const parseCertificate = Option.liftThrowable((bytes: Buffer) => new X509Certificate(bytes));
+const renameKeys = <const Name extends string>(entries: Record.ReadonlyRecord<string, Value>, keys: Record.ReadonlyRecord<Name, string>) => {
+    const known = new Set(Record.values(keys));
+    const unnamed = Record.fromEntries(Array.filterMap(Record.toEntries(entries), ([raw, value]) => (known.has(raw) ? Result.failVoid : Result.succeed([raw, value] as const))));
+    const named = Record.toEntries(keys).reduce<Partial<Record<Name, Value>>>(
+        (acc, [name, raw]) =>
+            Option.match(Record.get(entries, raw), {
+                onNone: () => acc,
+                onSome: (value) => ({ ...acc, [name]: value }),
+            }),
+        {},
+    );
+    return { ...unnamed, ...named };
+};
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { CoreFoundation, type PropertyList, type Value };
+export { CoreFoundation };
