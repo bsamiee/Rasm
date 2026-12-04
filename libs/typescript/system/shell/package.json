@@ -24,6 +24,7 @@
         ".": "./shell.ts",
         "./error": "./error.ts",
         "./script": "./syntax/script.ts",
+        "./tree": "./syntax/tree.ts",
         "./invocation": "./analysis/invocation.ts",
         "./dialect": "./syntax/dialect.ts",
         "./edit": "./syntax/edit.ts",
@@ -37,6 +38,7 @@
         "exports": {
             ".": "./dist/shell.js",
             "./error": "./dist/error.js",
+            "./tree": "./dist/syntax/tree.js",
             "./package.json": "./package.json"
         },
         "access": "public"

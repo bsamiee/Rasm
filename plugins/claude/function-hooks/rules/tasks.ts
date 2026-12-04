@@ -4,7 +4,7 @@ import { Shell } from '@rasm/shell';
 import { posix } from '@rasm/shell/dialect';
 import type { Invocation } from '@rasm/shell/invocation';
 import { Array, Cache, Config, Effect, FileSystem, Filter, Function, Match, Option, Path, Predicate, Record, Schema, String } from 'effect';
-import type { CallExpr, Word } from 'sh-syntax';
+import type { Word } from 'sh-syntax';
 import { readProjectGraph } from '#/rules/project-graph';
 import { covers, execute } from '#/rules/rule';
 
@@ -110,11 +110,7 @@ const readWords = Effect.runSync(
     Cache.makeWith(
         Effect.fnUntraced(function* (line: string) {
             const script = yield* Shell.use((shell) => shell.read(line, { dialect: RUN_COMMANDS_SHELL }));
-            return script.tree.links
-                .keys()
-                .filter((node): node is CallExpr => node.type === 'CallExpr')
-                .map(({ args }) => args.map((word) => script.expanded(word)))
-                .toArray();
+            return script.tree.nodes('CallExpr').map(({ args }) => args.map((word) => script.expanded(word)));
         }),
         { capacity: Number.POSITIVE_INFINITY, requireServicesAt: 'lookup' },
     ),
@@ -371,7 +367,7 @@ const tasks: Table = {
         decide: ({ tree }, { invocations }) =>
             invocations
                 .flatMap(({ assigns }) => assigns.filter(({ name, value }) => name === 'NX_DAEMON' && value.spells('true')))
-                .flatMap(({ value }) => Option.toArray(Option.flatMapNullishOr(value.node, (word) => tree.links.get(word)?.parent)))
+                .flatMap(({ value }) => Option.toArray(Option.flatMap(value.node, (word) => tree.parent(word))))
                 .flatMap((assign) => (assign.type === 'Assign' ? [{ edit: (editor) => [editor.remove(assign)] }, { subject: 'NX_DAEMON=true', note: 'dropped, it overrides useDaemonProcess of nx.json', once: 'agent' }] : [])),
     },
     'nx.bounded': {

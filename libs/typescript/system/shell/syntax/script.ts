@@ -1,20 +1,12 @@
-import { Array, Data, type Effect, Equal, Formatter, Inspectable, Match, Option, Redactable, Redacted, Reducer } from 'effect';
+import { Array, Data, type Effect, Formatter, Inspectable, Option, Redactable, Redacted, Reducer } from 'effect';
 import type { CommandLine } from 'effect/process';
-import { BinTestOperator, createSourceIndex, type DblQuoted, type File, type Node, type Redirect, RedirOperator, type Stmt, walk, type Word } from 'sh-syntax';
+import type { DblQuoted, File, Word } from 'sh-syntax';
 import type { Invocation, Place } from '#/analysis/invocation';
 import type { ShellError } from '#/error';
 import { Expansion } from '#/evaluation/expansion';
 import type { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Link {
-    readonly node: Node;
-    readonly parent: Node | null;
-    readonly prop: string | null;
-    readonly index: number | null;
-}
+import type { Tree } from '#/syntax/tree';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -45,72 +37,6 @@ class Fragment extends Data.Class<{ readonly source: string; readonly redacted: 
     override toString() {
         const [rest, shown] = Array.mapAccum(this.redacted, 0, (at, { start, end, shown: hidden }) => [end, `${this.source.slice(at, start)}${Formatter.format(hidden)}`]);
         return `${shown.join('')}${this.source.slice(rest)}`;
-    }
-}
-
-class Tree extends Data.Class<{
-    readonly syntax: File;
-    readonly located: (offset: number) => number;
-    readonly links: ReadonlyMap<Node, Link>;
-    readonly children: ReadonlyMap<Node | null, readonly Link[]>;
-    readonly ends: ReadonlyMap<Node, number>;
-    readonly heredocs: readonly Redirect[];
-}> {
-    // --- [STRUCTURE]
-
-    path(node: Node): readonly Link[] {
-        const linked = (held: Node | null) => Option.flatMap(Option.fromNullOr(held), (found) => Option.fromUndefinedOr(this.links.get(found)));
-        return Array.unfold(
-            linked(node),
-            Option.map((link) => [link, linked(link.parent)] as const),
-        ).toReversed();
-    }
-
-    siblings(stmt: Stmt): Option.Option<readonly Stmt[]> {
-        const listed = Option.filter(Option.fromUndefinedOr(this.links.get(stmt)), ({ index }) => index !== null);
-        return Option.map(listed, ({ parent, prop }) => (this.children.get(parent) ?? []).flatMap(({ node, prop: held, index }) => (node.type === 'Stmt' && held === prop && index !== null ? [node] : [])));
-    }
-
-    heredoc(word: Word): Option.Option<{ readonly redirect: Redirect; readonly expands: boolean; readonly strips: boolean }> {
-        const body = Option.filter(Option.fromUndefinedOr(this.links.get(word)), ({ prop }) => prop === 'hdoc');
-        const redirect = Option.flatMap(body, ({ parent }) => (parent?.type === 'Redirect' ? Option.some(parent) : Option.none()));
-        return Option.map(redirect, (held) => ({ redirect: held, expands: held.word?.parts.every((part) => part.type === 'Lit' && !part.value.includes('\\')) ?? false, strips: held.op === RedirOperator.DashHdoc }));
-    }
-
-    role(word: Word) {
-        const link = this.links.get(word);
-        const placed = Match.value({ parent: link?.parent ?? null, prop: link?.prop ?? null }).pipe(
-            Match.when({ parent: { type: 'Redirect', op: Match.is(RedirOperator.Hdoc, RedirOperator.DashHdoc, RedirOperator.WordHdoc) } }, () => 'Operand' as const),
-            Match.when({ parent: { type: 'Redirect' } }, () => 'Redirect' as const),
-            Match.when({ parent: { type: 'Assign' }, prop: 'value' }, () => 'Assignment' as const),
-            Match.when({ parent: { type: 'CaseItem' } }, () => 'Pattern' as const),
-            Match.when({ parent: { type: 'BinaryTest', op: Match.is(BinTestOperator.TsMatch, BinTestOperator.TsMatchShort, BinTestOperator.TsNoMatch) }, prop: 'y' }, () => 'Pattern' as const),
-            Match.when({ parent: { type: Match.is('CaseClause', 'BinaryTest', 'UnaryTest', 'TestClause', 'ParenTest') } }, () => 'Operand' as const),
-            Match.orElse(() => 'Argument' as const),
-        );
-        return Option.match(this.heredoc(word), { onNone: () => placed, onSome: ({ expands }) => (expands ? 'Heredoc' : 'VerbatimHeredoc') });
-    }
-
-    // --- [POSITIONS]
-
-    start(node: Node): number {
-        return this.located(node.start);
-    }
-
-    end(node: Node): number {
-        return Match.value(node).pipe(
-            Match.when({ type: 'Lit' }, (literal) => this.located(literal.start) + literal.value.length),
-            Match.when({ type: 'Word' }, (word) => Option.match(Array.last(word.parts), { onNone: () => this.located(word.end), onSome: (part) => this.end(part) })),
-            Match.orElse(() => this.located(node.end)),
-        );
-    }
-
-    visible(node: Node): number {
-        return this.located(this.ends.get(node) ?? node.end);
-    }
-
-    body(stmt: Stmt): number {
-        return this.located(Math.max(stmt.start, ...Array.getSomes([stmt.cmd, ...stmt.redirs].map(Option.fromNullOr)).map((node) => this.ends.get(node) ?? node.end)));
     }
 }
 
@@ -176,24 +102,6 @@ class Script extends Data.Class<{
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const index = (source: string, syntax: File): Tree => {
-    const visits: Link[] = [];
-    walk(syntax, (node, parent, prop, at) => {
-        visits.push({ node: Equal.byReferenceUnsafe(node), parent, prop, index: at });
-    });
-    const children = Map.groupBy(visits, ({ parent }) => parent);
-    const ends = visits.reduceRight((held, { node }) => {
-        const inner = children.get(node) ?? [];
-        const shown = inner.flatMap((child) => (child.prop === 'hdoc' || child.node.type === 'Comment' ? [] : Array.fromNullishOr(held.get(child.node))));
-        const own = node.end > Math.max(-1, ...inner.map((child) => child.node.end)) ? node.end : Math.max(-1, ...shown);
-        return held.set(node, node.type === 'Stmt' && node.semicolon.line > 0 ? Math.max(own, node.semicolon.offset + 1) : own);
-    }, new Map<Node, number>());
-    const heredocs = visits.flatMap(({ node }) => (node.type === 'Redirect' && node.hdoc !== null ? [node] : []));
-    return Equal.byReferenceUnsafe(new Tree({ syntax, located: createSourceIndex(source), links: new Map(visits.map((link) => [link.node, link])), children, ends, heredocs }));
-};
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Fragment, index, type Link, Script, Tree };
+export { Fragment, Script };

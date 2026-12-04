@@ -5,7 +5,8 @@ import { ShellError } from '#/error';
 import { Expansion } from '#/evaluation/expansion';
 import { breaks, type Change, Content, grammarOf, hole, quote, Quoting, quotingAt, type Refused, refusal, shapeOf } from '#/syntax/construction';
 import { identifier } from '#/syntax/dialect';
-import { Fragment, type Link, Script } from '#/syntax/script';
+import { Fragment, Script } from '#/syntax/script';
+import type { Tree } from '#/syntax/tree';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,7 +48,7 @@ class Editor {
 
     #quoting(target: Word | WordPart): Option.Option<Quoting> {
         const { tree, source, dialect } = this.script;
-        const parent = tree.links.get(target)?.parent ?? null;
+        const parent = Option.getOrNull(tree.parent(target));
         return target.type === 'Word' || parent === null ? quotingAt(tree, target, () => hole, '', dialect) : quotingAt(tree, parent, (word) => shapeOf(word, target), source.slice(tree.start(parent), tree.start(target)), dialect);
     }
 
@@ -56,7 +57,7 @@ class Editor {
         return Result.flatMap(contentOf(content), (held) => quote(whole, held, this.script.dialect));
     }
 
-    #kept<A extends readonly Change[]>(path: readonly Link[], changes: A): Result.Result<A, Refused> {
+    #kept<A extends readonly Change[]>(path: ReturnType<Tree['path']>, changes: A): Result.Result<A, Refused> {
         const { tree, source, dialect } = this.script;
         const broken = Array.findFirst(path, ({ node }) => (node.type === 'Word' ? breaks(tree, node, dialect, source, changes) : Option.none()));
         return Option.match(broken, { onNone: () => Result.succeed(changes), onSome: (kind) => Result.fail(refusal(kind)()) });
@@ -67,7 +68,7 @@ class Editor {
         const [first, last] = isSpan(target) ? target : [target, target];
         const [start, end] = [tree.start(first), tree.end(last)];
         const stmt = Option.toArray(Array.findLast(tree.path(first), ({ node }) => (node.type === 'Stmt' ? Option.some(node) : Option.none())));
-        const adjacent = tree.links.get(first)?.parent === tree.links.get(last)?.parent;
+        const adjacent = Option.exists(Option.all([tree.parent(first), tree.parent(last)]), ([left, right]) => left === right);
         return refuse(start)(
             Result.gen(this, function* () {
                 const held = yield* adjacent ? contentOf(content) : Result.fail(refusal('Position')());
@@ -116,7 +117,7 @@ class Editor {
 
     #place(stmt: Stmt, fragment: Fragment, at: readonly number[], changes: Array.NonEmptyReadonlyArray<Change>): Edit {
         const { tree } = this.script;
-        const joined = Option.isSome(tree.siblings(stmt)) || tree.links.get(stmt)?.parent?.type === 'BinaryCmd';
+        const joined = Option.isSome(tree.siblings(stmt)) || Option.exists(tree.parent(stmt), ({ type }) => type === 'BinaryCmd');
         const pending = (point: number) => tree.heredocs.some(({ start, hdoc }) => tree.located(start) < point && hdoc !== null && tree.start(hdoc) > point);
         return refuse(tree.start(stmt))(joined && !(fragment.source.includes('\n') && at.some(pending)) ? Result.succeed(changes) : Result.fail(refusal('Position')()));
     }
@@ -366,7 +367,7 @@ const contentOf = (content: Replacement): Result.Result<Content, Refused> =>
         : Result.succeed(Content.Words({ words: content, listed: content.length !== 1 }));
 const group = (script: Script, list: boolean): Fragment => {
     const { tree, text } = script;
-    const lined = tree.heredocs.length > 0 || tree.links.keys().some((node) => node.type === 'Comment');
+    const lined = tree.heredocs.length > 0 || tree.has('Comment');
     const single = Option.filter(Array.head(tree.syntax.stmts), (stmt) => tree.syntax.stmts.length === 1 && !lined && !stmt.background && !stmt.coprocess && (list || (!stmt.negated && stmt.cmd?.type !== 'BinaryCmd')));
     const closed = Option.exists(Array.last(tree.syntax.stmts), (last) => last.background || last.semicolon.line > 0);
     return Option.match(single, {

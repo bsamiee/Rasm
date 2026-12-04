@@ -2,7 +2,6 @@ import { assert, it } from '@effect/vitest';
 import { Shell } from '@rasm/shell';
 import type { Script } from '@rasm/shell/script';
 import { Arbitrary, Array, Effect, FileSystem, Formatter, Match, Option, Path, Record, Redacted, Schema, Struct } from 'effect';
-import { walk, type Word } from 'sh-syntax';
 import { charsets, Dialects, Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -109,15 +108,7 @@ const read = Effect.fnUntraced(function* (kind: Kind, source: string, at: { read
     const { records } = yield* oracle.run(kind === 'zsh -f' ? [script.dialect.binary, '-f', '-c', script.source, script.dialect.binary, ...(at.operands ?? [])] : script.argv(...(at.operands ?? [])), environment, at.cwd);
     return { script, records };
 }, Effect.scoped);
-const located = (script: Script, start: number) => {
-    const found: Word[] = [];
-    walk(script.syntax, (node) => {
-        if (node.type === 'Word' && node.start === start) {
-            found.push(node);
-        }
-    });
-    return script.expand(Option.getOrThrow(Array.last(found)))[0];
-};
+const located = (script: Script, start: number) => script.expand(Option.getOrThrow(Array.findLast(script.tree.nodes('Word'), (node) => node.start === start)))[0];
 const observed = Effect.fnUntraced(function* ({ shell, word, ...at }: Omit<Row, 'fields' | 'lacking' | 'exact'>) {
     const { script, records } = yield* read(shell, `rec ${word}`, { ...at, cwd: (yield* Oracle).fixture });
     return { expansion: located(script, 4), dialect: script.dialect, records };

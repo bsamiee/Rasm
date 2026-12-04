@@ -13,7 +13,8 @@ import type { Usage } from '#/programs/usage';
 import { interpolate } from '#/syntax/construction';
 import { type Dialect, probe } from '#/syntax/dialect';
 import { type Edit, Editor } from '#/syntax/edit';
-import { Fragment, index, Script } from '#/syntax/script';
+import { Fragment, Script } from '#/syntax/script';
+import { Tree } from '#/syntax/tree';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -67,13 +68,8 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
             return { place: Place.Local({ cwd: Option.match(pwd, { onNone: () => Field.unknown(Origin.Variable({ name: 'PWD', origins: HashSet.empty() })), onSome: Field.known }) }), scope: Scope.start({ dialect, operands: at.operands ?? [], pwd }) };
         });
         const assemble = Effect.fnUntraced(function* (text: Fragment, dialect: Dialect, start: Pick<Script, 'place' | 'scope'>): Effect.fn.Return<Script, ShellError> {
-            const tree = index(text.source, yield* parse(text.source, dialect));
-            const words = dialect.options.braceexpand
-                ? tree.links
-                      .keys()
-                      .filter((node): node is Word => node.type === 'Word')
-                      .toArray()
-                : [];
+            const tree = Tree.index(text.source, yield* parse(text.source, dialect));
+            const words = dialect.options.braceexpand ? tree.nodes('Word') : [];
             const braces = yield* Effect.try({
                 try: () => {
                     const top = new Map(words.flatMap((word) => split(facts.processor, word, word)));

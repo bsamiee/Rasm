@@ -3,7 +3,7 @@ import { Shell } from '@rasm/shell';
 import type { Editor } from '@rasm/shell/edit';
 import type { Script } from '@rasm/shell/script';
 import { Array, Effect, Option } from 'effect';
-import { createSourceIndex, type Node, walk } from 'sh-syntax';
+import type { Node } from 'sh-syntax';
 import { Dialects, Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,14 +16,8 @@ type Found = <T extends Node['type']>(type: T, written: string) => Extract<Node,
 
 const finder =
     (script: Script): Found =>
-    (type, written) => {
-        const located = createSourceIndex(script.source);
-        const found: Node[] = [];
-        walk(script.syntax, (node) => {
-            found.push(...(node.type === type && script.source.slice(located(node.start), located(node.end)) === written ? [node] : []));
-        });
-        return Option.getOrThrow(Array.findFirst(found, (node): node is Extract<Node, { readonly type: typeof type }> => node.type === type));
-    };
+    (type, written) =>
+        Option.getOrThrow(Array.findFirst(script.tree.nodes(type), (node) => script.source.slice(script.located(node.start), script.located(node.end)) === written));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

@@ -9,7 +9,8 @@ import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
 import type { Usage } from '#/programs/usage';
 import type { Dialect } from '#/syntax/dialect';
-import { Fragment, index, type Link, type Script, type Tree } from '#/syntax/script';
+import { Fragment, type Script } from '#/syntax/script';
+import { Tree } from '#/syntax/tree';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -175,7 +176,7 @@ const argvOf = (command: Node, literal: (word: Word) => Option.Option<string>, h
         ]),
         Match.orElse(() => []),
     );
-const commandsAt = (path: readonly Link[], literal: (word: Word) => Option.Option<string>) =>
+const commandsAt = (path: ReturnType<Tree['path']>, literal: (word: Word) => Option.Option<string>) =>
     Array.window(path, 2).flatMap(([{ node: outer }, { prop, index: held }], depth) => {
         const target = Array.findFirst(path.slice(depth + 1), ({ node }) => (node.type === 'Word' ? Option.some(node) : Option.none()));
         const words = prop === 'args' ? argvOf(outer, literal, held, target) : [];
@@ -213,7 +214,7 @@ const interpolate = Effect.fnUntraced(function* (
     const pattern = new RegExp(String.raw`\+${base}(\d+)_`, 'gu');
     const marked = strings.reduce((written, part, order) => `${written}+${base}${order - 1}_${part}`);
     const syntax = yield* Effect.catchReason(at.parse(marked), 'ShellError', 'Syntax', (reason, error) => ShellError.of({ ...reason, offset: Option.map(reason.offset, (found) => marked.slice(0, found).replaceAll(pattern, '').length) }, error.subject)(error.cause));
-    const tree = index(marked, syntax);
+    const tree = Tree.index(marked, syntax);
     const contents = holes.map((given) => (isNode(given) ? carry(given, at.origin) : Result.succeed(wordsOf(given))));
     const raw = contents.map(Result.match({ onFailure: () => '', onSuccess: Content.$match({ Words: ({ words }) => words.map(reveal).join(' '), Source: ({ fragment }) => fragment.source }) }));
     const fill = (text: string, by: readonly string[]) => text.replaceAll(pattern, (_, order: string) => by[Number(order)] ?? '');
