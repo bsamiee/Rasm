@@ -64,7 +64,7 @@ catalog:
     jsonc-parser: 4.0.0-next.2 # JSON edits keeping layout
     plist: 5.1.2 # Property-list parser and builder
     sh-syntax: 0.8.7 # mvdan/sh shell parser compiled to WebAssembly, typed syntax trees of POSIX, Bash, mksh, Bats, and Zsh
-    ssh-config: 5.3.1 # OpenSSH client configuration parser and writer
+    ssh-config: 5.3.2 # OpenSSH client configuration parser and writer
     yaml: 3.0.0-2
     yargs: 19.0.0-alpha.0 # The command-line parser Nx registers its run options on
 
@@ -104,6 +104,7 @@ catalog:
     # --- [AUTHENTICATION]
 
     '@otplib/core': 13.6.0
+    '@peculiar/ssh': 3.0.0 # OpenSSH keys, certificates, and RFC 4251 wire codecs over WebCrypto
     '@simplewebauthn/browser': 14.0.0
     '@simplewebauthn/server': 14.1.0
     openid-client: 6.9.1
@@ -164,6 +165,9 @@ catalog:
     '@opentelemetry/api': 1.10.0
     '@opentelemetry/api-logs': 0.223.2 # Severity numbers `@effect/opentelemetry` imports, `@opentelemetry/api` holds every other log type
     '@opentelemetry/baggage-span-processor': 0.6.1
+    '@opentelemetry/browser-api': 0.3.0
+    '@opentelemetry/browser-instrumentation': 0.13.0
+    '@opentelemetry/browser-sdk': 0.9.2
     '@opentelemetry/context-async-hooks': 3.1.2
     '@opentelemetry/context-zone': 3.1.2
     '@opentelemetry/core': 3.1.2
@@ -614,11 +618,16 @@ catalogs:
         '@nx/web': '>=24.1.0-0' # Nx resolves the executor from the workspace's own `@nx/web`, released in step with its `nx`
         '@opentelemetry/api': ^1.10.0
         '@opentelemetry/api-logs': '>=0.203.0 <0.300.0'
+        '@opentelemetry/browser-api': ^0.3.0
+        '@opentelemetry/browser-instrumentation': ^0.13.0
+        '@opentelemetry/browser-sdk': ^0.9.0
         '@opentelemetry/core': ^3.0.0
+        '@opentelemetry/exporter-logs-otlp-http': ^0.302.0
         '@opentelemetry/exporter-metrics-otlp-grpc': ^0.302.0
         '@opentelemetry/exporter-metrics-otlp-http': ^0.302.0
         '@opentelemetry/exporter-metrics-otlp-proto': ^0.302.0
         '@opentelemetry/exporter-prometheus': ^0.302.0
+        '@opentelemetry/exporter-trace-otlp-http': ^0.302.0
         '@opentelemetry/instrumentation': ^0.302.0
         '@opentelemetry/instrumentation-runtime-node': ^0.39.0
         '@opentelemetry/propagator-env-carrier': ^0.302.0
@@ -626,6 +635,7 @@ catalogs:
         '@opentelemetry/sdk-logs': ^3.0.0
         '@opentelemetry/sdk-metrics': ^3.0.0
         '@opentelemetry/sdk-node': ^0.302.0
+        '@opentelemetry/sdk-trace': ^3.0.0
         '@opentelemetry/semantic-conventions': ^1.33.0
         '@playwright/test': ^1.66.0-0
         '@pulumi/cloudflare': ^6.0.0-0
