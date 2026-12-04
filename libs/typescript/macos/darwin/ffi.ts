@@ -165,7 +165,7 @@ class DarwinFfi extends Context.Service<DarwinFfi>()('@rasm/darwin/ffi/DarwinFfi
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decoder = <const Name extends string>(fields: Record.ReadonlyRecord<Name, unknown>) =>
-    Schema.decodeUnknownEffect(Schema.Struct(Record.map(fields, () => Field)))(fields).pipe(
+    Schema.decodeUnknownEffect(Schema.Record(Schema.Literals(Record.keys(fields)), Field))(fields).pipe(
         Effect.orDie,
         Effect.map((layout) => (record: Uint8Array) => {
             const view = new DataView(record.buffer, record.byteOffset, record.byteLength);
