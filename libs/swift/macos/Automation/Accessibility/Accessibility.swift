@@ -530,7 +530,9 @@ extension AXUIElement {
 
     func runs(of read: Element, interning intern: (AXUIElement) -> Int) throws(ApplicationFailure) -> [Control.Run] {
         let listed: Set<NSAccessibility.ParameterizedAttribute> = try parameterizedAttributes()
-        let visible: CFRange? = read.values[.visibleCharacterRange]?.range.map { (range: (location: Int, length: Int)) -> CFRange in CFRange(location: range.location, length: range.length) }
+        let visible: CFRange? = read.values[.visibleCharacterRange]?.range.flatMap { (range: (location: Int, length: Int)) -> CFRange? in
+            range.length > 0 ? CFRange(location: range.location, length: range.length) : nil
+        }
         let source: (start: Int, styled: CFTypeRef?, indexed: Bool) =
             switch (listed.contains(.attributedStringForRange) ? visible : nil, listed.isSuperset(of: [.textMarkerRangeForUIElement, .attributedStringForTextMarkerRange])) {
                 case (.some(let visible), _):
