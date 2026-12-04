@@ -439,13 +439,22 @@ private final class InputTimings: Sendable {
     static let shared = InputTimings()
 
     private let cached: Mutex<Values?> = Mutex(nil)
+    private let observers: Mutex<[any NSObjectProtocol]> = Mutex([])
 
     private init() {
-        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { _ in
-            self.cached.withLock { $0 = nil }
+        observers.withLock { tokens in
+            tokens = [UserDefaults.didChangeNotification, NSApplication.didChangeScreenParametersNotification].map { name in
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                    self?.cached.withLock { $0 = nil }
+                }
+            }
         }
-        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: nil) { _ in
-            self.cached.withLock { $0 = nil }
+    }
+
+    deinit {
+        observers.withLock { tokens in
+            for observer in tokens { NotificationCenter.default.removeObserver(observer) }
+            tokens.removeAll()
         }
     }
 

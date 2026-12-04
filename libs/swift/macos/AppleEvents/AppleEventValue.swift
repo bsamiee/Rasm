@@ -298,7 +298,7 @@ extension AppleEventValue {
             }
     }
 
-    private func descriptorResult(as types: Set<String> = [], in dictionary: ScriptingDictionary) -> Result<NSAppleEventDescriptor, AggregateError<AppleEventFailure>> {
+    private func descriptorResult(in dictionary: ScriptingDictionary, as types: Set<String> = []) -> Result<NSAppleEventDescriptor, AggregateError<AppleEventFailure>> {
         Result { () throws(AggregateError<AppleEventFailure>) in try descriptor(as: types, in: dictionary) }
     }
 
@@ -324,7 +324,7 @@ extension AppleEventValue {
                     case .some, .none: NSAppleEventDescriptor(string: text)
                 }
             case .list(let items):
-                return try AggregateError.traverse(items) { item in item.descriptorResult(as: types, in: dictionary) }.get().reduce(into: .list()) { list, descriptor in list.insert(descriptor, at: 0)
+                return try AggregateError.traverse(items) { item in item.descriptorResult(in: dictionary, as: types) }.get().reduce(into: .list()) { list, descriptor in list.insert(descriptor, at: 0)
                 }
             case .record(let type, let fields):
                 let classed = fields.lazy.filter { key, _ in ScriptingDictionary.resolve(key, in: [dictionary.properties])[case: \.success]?.code == FourCharCode(pClass) }
@@ -332,7 +332,7 @@ extension AppleEventValue {
                 let scopes = dictionary.scope(classed.flatMap(dictionary.classCode(of:)) ?? type)
                 let entries = try AggregateError.traverse(fields.sorted { left, right in left.key < right.key }) { label, value in
                     let term = ScriptingDictionary.resolve(label, in: scopes)[case: \.success]
-                    return value.descriptorResult(as: term?.types ?? [], in: dictionary).map { descriptor in (keyword: term?.code, label: label, descriptor: descriptor) }
+                    return value.descriptorResult(in: dictionary, as: term?.types ?? []).map { descriptor in (keyword: term?.code, label: label, descriptor: descriptor) }
                 }
                 .get()
                 let (record, user) = entries.reduce(into: (NSAppleEventDescriptor.record(), NSAppleEventDescriptor.list())) { built, entry in
@@ -373,7 +373,7 @@ extension AppleEventValue {
                         case (.index, .number(let value)):
                             Int32(exactly: value).map { offset in .success(NSAppleEventDescriptor(int32: offset)) } ?? .failure(Self.unencodable("index \(value)"))
                         default:
-                            keyValue.descriptorResult(as: [ScriptingDictionary.Primitive.integer.rawValue], in: dictionary)
+                            keyValue.descriptorResult(in: dictionary, as: [ScriptingDictionary.Primitive.integer.rawValue])
                     }
                 let (resolvedClass, data, container) = try AggregateError.combine(desired, key, containerValue.descriptorResult(in: dictionary)).get()
                 guard let specifier = NSAppleEventDescriptor.specifier(resolvedClass, form: form, key: data, in: container) else { throw Self.unencodable("specifier \(desiredClass)") }
