@@ -23,6 +23,7 @@ Tags:
   SwiftImportAs: reference
   SwiftRetainOp: image_retain
   SwiftReleaseOp: image_release
+  SwiftConformsTo: Swift.Sendable
 Functions:
 - Name: image_create
   Parameters:
@@ -46,7 +47,7 @@ Functions:
 
 - SwiftPM targets keep a `module.modulemap` of their own beside the notes, as a generated module map drops the notes with no message
 - Notes naming no declaration change nothing and print nothing, so the synthesized interface is the check
-- Notes files added after a module's first build change nothing in that module cache until its `<Module>-*.pcm` files are deleted
+- Notes files added after a module's first build change nothing until its `<Module>-*.pcm` files under `-module-cache-path` are deleted
 
 ## [02]-[DECLARATIONS]
 
@@ -56,40 +57,44 @@ Functions:
 |  [02]   | Enum a later version adds cases to | Struct, its constants global                  | `EnumKind: CFEnum`, an open enum               |
 |  [03]   | Bit set                            | Struct, its constants global                  | `EnumKind: CFOptions`, an `OptionSet`          |
 |  [04]   | Incomplete struct with `_retain`   | `OpaquePointer`, as every other one           | `SwiftImportAs: reference`, a counted class    |
-|  [05]   | Function returning that object     | Warning, retained for Create Rule names alone | `SwiftReturnOwnership: retained`, `unretained` |
-|  [06]   | Pointer and count read in its call | `UnsafePointer` and `Int`                     | `NoEscape`, `BoundsSafety`, a `Span` overload  |
-|  [07]   | Callback run on another thread     | Trap in a closure of `@MainActor` code        | `Type` with `swift_attr("@Sendable")`          |
-|  [08]   | Function over an object            | Global function                               | `SwiftName: 'Type.method(self:_:)'`            |
+|  [05]   | That object, locking its own state | Class, not `Sendable`                         | `SwiftConformsTo: Swift.Sendable`              |
+|  [06]   | Function returning that object     | Warning, retained for Create Rule names alone | `SwiftReturnOwnership: retained`, `unretained` |
+|  [07]   | Pointer and count read in its call | `UnsafePointer` and `Int`                     | `NoEscape`, `BoundsSafety`, a `Span` overload  |
+|  [08]   | Callback run on another thread     | Trap in a closure of `@MainActor` code        | `Type` with `swift_attr("@Sendable")`          |
+|  [09]   | Function over an object            | Global function                               | `SwiftName: 'Type.method(self:_:)'`            |
 
 - `CFClosedEnum` fits an enum whose clients compare digests with their library, as an unnamed value ends the Swift process
 - Out parameters hand Swift one reference that ARC ends, and a borrowed object written to one is freed early
 - `@Sendable` holds on a parameter or a struct field, and a function pointer `typedef` drops it
 - `BoundsSafety` without `NoEscape` gives an `UnsafeBufferPointer` overload
+- Aggregates with a `_Nonnull` pointer field import with no zero initializer, so a field the caller sets after `size` stays `_Nullable`
 
 ## [03]-[CALLER]
 
-Swift callers set an aggregate's `size` and pass a `Span` where notes bound a pointer:
+Swift callers set an aggregate's `size`, pass a `Span` where notes bound a pointer, and throw a status inside an error type of their own:
 
 ```swift
 import Image
 
+struct ImageFailure: Error {
+    let status: ImageStatus
+}
+
 extension Image {
-    static func make(_ bytes: Span<UInt8>) -> Result<Image, ImageStatus> {
+    static func make(_ bytes: Span<UInt8>) throws(ImageFailure) -> Image {
         var options = ImageOptions()
         options.size = UInt32(MemoryLayout<ImageOptions>.size)
         options.width = UInt32(bytes.count)
         options.height = 1
         var image: Image?
         let status = image_create(&options, bytes, &image)
-        return switch (status, image) {
-            case (.success, let image?): .success(image)
-            case (let status, _): .failure(status)
-        }
+        guard status == .success, let image else { throw ImageFailure(status: status) }
+        return image
     }
 }
-
-extension ImageStatus: @retroactive Error {}
 ```
+
+`extension ImageStatus: @retroactive Error {}` warns in each file importing Foundation, which bridges the conformance to `NSError`.
 
 ## [04]-[EXPORTS]
 

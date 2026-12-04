@@ -5,7 +5,7 @@ description: "Use when writing, reviewing, or binding C++ or Objective-C++ that 
 
 # [INTEROPERABILITY]
 
-Covers C++ and Objective-C++ libraries that other languages call through a C API. Use `cpp:build` for warning flags and hardening modes, `dotnet:coding` for C# bindings and their callers, `swift:coding` for Swift callers of Apple frameworks, and `cpp:debugging` for a defect in a running library.
+Covers C++ and Objective-C++ libraries that other languages call through a C API. Use `cpp:build` for warning flags and hardening modes, `dotnet:coding` for C# bindings and their callers, `swift:coding` for Swift callers of Apple frameworks, `cpp:metal` for headers Metal kernels share with a host, and `cpp:debugging` for a defect in a running library.
 
 [REFERENCES]:
 - [01]-[C_API](references/c-api.md): C API header, its C++ functions, and versions
@@ -32,12 +32,12 @@ Clients decide the interface:
 
 Includes and declarations decide each file's kind:
 
-| [INDEX] | [KIND] | [CRITERION]                                                                                             |
-| :-----: | :----- | :------------------------------------------------------------------------------------------------------ |
-|  [01]   | `.h`   | C declarations each client language reads                                                               |
-|  [02]   | `.hpp` | C++ declarations that C++ and Objective-C++ sources alone include                                       |
-|  [03]   | `.cpp` | Source including C frameworks alone (Core Foundation, Core Graphics, IOSurface, Accelerate, `dispatch`) |
-|  [04]   | `.mm`  | Source naming an Objective-C class or including Foundation, AppKit, Metal, or Vision                    |
+| [INDEX] | [KIND] | [CRITERION]                                                                                            |
+| :-----: | :----- | :----------------------------------------------------------------------------------------------------- |
+|  [01]   | `.h`   | C declarations each client language reads                                                              |
+|  [02]   | `.hpp` | C++ declarations that C++ and Objective-C++ sources alone include                                      |
+|  [03]   | `.cpp` | Source whose frameworks are C APIs (Core Foundation, Core Graphics, IOSurface, Accelerate, `dispatch`) |
+|  [04]   | `.mm`  | Source naming an Objective-C class or including Foundation, AppKit, Metal, or Vision                   |
 
 - Swift's Clang importer reads `.h` as Objective-C in `gnu11`, so a C API header holds no `constexpr`, which C23 accepts
 - C++ modules stay out of `.mm` sources and Apple clang builds, as `.mm` refuses `import` and Xcode holds no `clang-scan-deps` or `std` module
@@ -47,25 +47,26 @@ Includes and declarations decide each file's kind:
 1. List what each function passes (value, borrowed memory, owned object, callback), and give each callback its thread, held locks, and last call
 2. Compile the header alone as C and as C++, and fix each warning in the header
 3. Read each client's declarations (`swift-synthesize-interface`, the generated C# file), and change the header or API notes until each type is right
-4. Compile each source with hidden visibility and `-ftrap-function=abort`, each C function `noexcept` over C++ functions
+4. Compile each source with hidden visibility and `-ftrap-function=abort`, defining each C API function `noexcept` around C++ code
 5. Link against the export list the header derives, until `nm -gjU` prints each listed name
-6. Run the allocation-failure test program under `leaks --atExit`, until it prints a nonzero count per function, no other line, and `0 leaks`
-7. Run the test program under AddressSanitizer, then callbacks removing themselves and calls from concurrent threads under ThreadSanitizer
-8. Run each client in its host process, where exit 134 marks a trap or an exception leaving a function
+6. Run the allocation-failure test program under `leaks --atExit`, until its own lines are one nonzero count per function and `leaks` finds 0 leaks
+7. Build the library and test program with `-fsanitize=address`, then `-fsanitize=thread`, and run callbacks removing themselves and concurrent calls
+8. Run each client in the process that loads the library, where exit 134 marks a trap or uncaught exception
 
 ```bash
 echo '#include "<header>"' | xcrun -sdk macosx clang -x c -std=c23 <warnings> -Wno-nullability-extension -I <include> -fsyntax-only -
 echo '#include "<header>"' | xcrun -sdk macosx clang++ -x c++ -std=c++26 <warnings> -Wno-nullability-extension -I <include> -fsyntax-only -
-xcrun swift-synthesize-interface -module-name <Module> -I <include> -sdk "$(xcrun --show-sdk-path)" -target "arm64-apple-macos$(xcrun --show-sdk-version)"
+xcrun swift-synthesize-interface -module-name <Module> -I <include> -module-cache-path <dir>/modules -sdk "$(xcrun --show-sdk-path)" -target "arm64-apple-macos$(xcrun --show-sdk-version)"
 xcrun -sdk macosx clang++ -std=c++26 <warnings> -Wno-nullability-extension -D<API>_BUILD -fvisibility=hidden -ftrap-function=abort -c <source> -o <object>
 xcrun clang -extract-api -x c-header "$PWD/<header>" --product-name=<Module> -isysroot "$(xcrun --show-sdk-path)" -o <dir>/api.json
 jq -r '.symbols[] | select(.kind.identifier == "c.func") | "_" + .names.title' <dir>/api.json > <dir>/exports.txt
-xcrun -sdk macosx clang++ -dynamiclib <objects> -install_name @rpath/lib<name>.dylib -Wl,-exported_symbols_list,<dir>/exports.txt -o lib<name>.dylib
+xcrun -sdk macosx clang++ -dynamiclib <objects> -framework <Framework> -install_name @rpath/lib<name>.dylib -Wl,-exported_symbols_list,<dir>/exports.txt -o lib<name>.dylib
 nm -gjU lib<name>.dylib
 leaks --atExit -- <test-program>
 ```
 
 - `<warnings>` is the warning list of `cpp:build`, and Objective-C++ sources add `-fobjc-arc`
+- `-framework <Framework>` repeats for each framework the sources include, as the link resolves their symbols no other way
 - `-Wnullability-extension` reports each `_Nullable` in a source including the header, the form Swift and ClangSharp read
 - `-ftrap-function=abort` makes `__builtin_trap`, `__builtin_verbose_trap`, libc++ hardening checks, and `-fsanitize-trap` call `abort`
 - Listed names without a definition fail the link, and listed names of hidden visibility stay unexported with no message

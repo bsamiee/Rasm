@@ -57,9 +57,9 @@ IMAGE_API void image_unobserve(Image *image, uint64_t token);
 #endif
 ```
 
-Functions ending in `_create`, `_copy`, or `_retain` give their caller one reference, as Core Foundation's Create Rule states, `_release` ends it, and every other pointer is borrowed for its call. `image_observe` owns `context` from a success alone, and calls `released` once, after the last `changed`. `changed` runs on the thread calling `image_invert`.
+Functions ending in `_create`, `_copy`, or `_retain` give their caller one reference, following Core Foundation's Create Rule, and `_release` ends it. Pointers a caller passes are borrowed for the call, and a pointer a function returns into an object lives while the caller holds that object. `image_observe` owns a non-null `context` from a success alone, and calls `released` once, after the last `changed`. `changed` runs on the thread calling `image_invert`.
 
-- Completions of submitted work end their context instead of a `released` callback, each running once, with a cancelled status at shutdown
+- Completions of submitted work run once each, with a cancelled status at shutdown, as the last use of their context in place of `released`
 - Failures with a message write an error object to a nullable out parameter, which the caller releases, as a thread-local error stays on its thread
 
 Header forms decide what each client reads:
@@ -74,7 +74,7 @@ Header forms decide what each client reads:
 |  [06]   | `long double`, `__int128`, vector, block                       | C# that fails to compile                                            |
 |  [07]   | Aggregate aligned past its fields                              | C# layout of smaller alignment                                      |
 |  [08]   | `#define X UINT32_C(4)`, `#define X 4`                         | Absent in Swift for the first, `Int32` for the second               |
-|  [09]   | `static const uint32_t X = 4`                                  | Constant of its type in both                                        |
+|  [09]   | `static const uint32_t X = 4`                                  | Constant of its type in C# and Swift                                |
 |  [10]   | Pointer to an incomplete `struct X`                            | Distinct C# type, one `OpaquePointer` type in Swift until API notes |
 
 - `visibility` stays inside a macro the library's build defines, and `nothrow`, `_Nullable`, `assume_nonnull`, and `deprecated` read in each client
@@ -222,7 +222,7 @@ void image_unobserve(Image* image, std::uint64_t token) noexcept {
 - Copied owners deliver one notification after `image_unobserve` returns, so a caller keeps its context valid until `released`
 - `ended` precedes `lock`, as destruction in reverse order runs `released` after the mutex opens
 - `image` is unread after the first `notify`, as a callback can release the last reference
-- Worker threads a library owns detach where a completion makes the last release on them, as `join` there throws `resource_deadlock_would_occur`
+- Worker threads a library owns detach when a completion on the worker makes the last release, as `join` there throws `resource_deadlock_would_occur`
 - Switches over a caller's enum return a status after their last case, as a fixed underlying type makes every integer a value
 - `std::unreachable` after that switch returns another case's result for an unknown integer, and `-fsanitize=enum` reports none
 

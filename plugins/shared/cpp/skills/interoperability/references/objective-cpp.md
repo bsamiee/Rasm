@@ -4,7 +4,7 @@ Covers Objective-C++ sources under ARC behind a C API.
 
 ## [01]-[FUNCTIONS]
 
-Sources refuse to compile without ARC, hold objects in strong fields of C++ aggregates, and open each pool outside the function's `try`, as a C++ exception leaving `@autoreleasepool` skips its drain:
+Sources stop compiling without ARC through `#error`, hold objects in strong fields of C++ aggregates, and open each pool outside the function's `try`, as a C++ exception leaving `@autoreleasepool` skips its drain:
 
 ```objcpp
 #import <Foundation/Foundation.h>
@@ -58,7 +58,7 @@ void document_release(Document* document) noexcept { delete document; }
 
 ## [02]-[BLOCKS]
 
-Blocks capture a C++ reference parameter as a reference and a member through a raw `this`, and a block running after either ends reads freed memory with no warning. Work passes to a queue as one owner its run ends:
+Blocks capture a C++ reference parameter as a reference and a member through a raw `this`, and a block running after the referenced object ends reads freed memory with no warning. Work passes to a queue as one owner its run ends:
 
 ```cpp
 #include <dispatch/dispatch.h>
@@ -84,7 +84,7 @@ void run_on(dispatch_queue_t queue, Work work) {
 
 ## [03]-[EXCEPTIONS]
 
-Objective-C and C++ exceptions unwind one stack, and destructors run for both:
+Objective-C and C++ exceptions unwind one stack, and destructors run for exceptions of each language:
 - `catch (...)` and `@catch (...)` take both kinds
 - `catch (const std::exception&)` passes Objective-C exceptions, and `catch (NSException*)`, `catch (id)`, and `@catch (id)` pass C++ ones
 
