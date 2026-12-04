@@ -7,11 +7,11 @@ import { diagLogLevelFromString, W3CTraceContextPropagator } from '@opentelemetr
 import { EnvironmentGetter } from '@opentelemetry/propagator-env-carrier';
 import type { PushMetricExporter } from '@opentelemetry/sdk-metrics';
 import { ATTR_PROCESS_PID } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, Cause, Config, Duration, Effect, Equal, Exit, Formatter, Function, flow, Layer, Logger, LogLevel, Metric, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Cause, Config, Effect, Equal, Exit, Formatter, Function, flow, Layer, Logger, LogLevel, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
 import envPaths from 'env-paths';
 import { Logging } from '#/logging';
+import { NodeMetrics } from '#/node-metrics';
 import { RotatingFile } from '#/rotating-file';
-import { runtimeMetrics } from '#/runtime-metrics';
 import { SystemLog } from '#/system-log';
 
 // --- [TABLES] --------------------------------------------------------------------------
@@ -94,7 +94,7 @@ const nodeSdkLayer = Effect.fnUntraced(function* (resource: Parameters<typeof co
     const [sdkLogs, otelLogger] = enabled.logs ? yield* Effect.all([Effect.promise(() => import('@opentelemetry/sdk-logs')), Effect.promise(() => import('@effect/opentelemetry/OtelLogger'))], { concurrency: 'unbounded' }) : [];
     const provider = logs.getLoggerProvider();
     const logged = sdkLogs !== undefined && otelLogger !== undefined && provider instanceof sdkLogs.LoggerProvider ? Layer.provide(otelLogger.layer({}), Layer.succeed(otelLogger.OtelLoggerProvider, provider)) : Layer.empty;
-    return Layer.mergeAll(enabled.traces ? layerGlobal : Layer.empty, enabled.metrics ? Layer.merge(Metric.enableRuntimeMetricsLayer, runtimeMetrics({ interval: Duration.millis(interval) })) : Layer.empty, logged);
+    return Layer.mergeAll(enabled.traces ? layerGlobal : Layer.empty, enabled.metrics ? NodeMetrics.layer() : Layer.empty, logged);
 }, Layer.unwrap);
 const processHooksLayer = (path?: string) =>
     Effect.gen(function* () {

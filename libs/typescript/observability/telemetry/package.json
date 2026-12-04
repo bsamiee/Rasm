@@ -21,7 +21,7 @@
         "./logging": "./logging.ts",
         "./otlp": "./otlp.ts",
         "./rotating-file": "./rotating-file.ts",
-        "./runtime-metrics": "./runtime-metrics.ts",
+        "./node-metrics": "./node-metrics.ts",
         "./node": "./node.ts",
         "./system-log": "./system-log.ts",
         "./os-counters": "./os-counters.ts",
@@ -35,7 +35,7 @@
             "./logging": "./dist/logging.js",
             "./otlp": "./dist/otlp.js",
             "./rotating-file": "./dist/rotating-file.js",
-            "./runtime-metrics": "./dist/runtime-metrics.js",
+            "./node-metrics": "./dist/node-metrics.js",
             "./node": "./dist/node.js",
             "./system-log": "./dist/system-log.js",
             "./os-counters": "./dist/os-counters.js",
@@ -50,6 +50,8 @@
         "@opentelemetry/exporter-metrics-otlp-grpc": "catalog:",
         "@opentelemetry/exporter-metrics-otlp-http": "catalog:",
         "@opentelemetry/exporter-metrics-otlp-proto": "catalog:",
+        "@opentelemetry/instrumentation": "catalog:",
+        "@opentelemetry/instrumentation-runtime-node": "catalog:",
         "@opentelemetry/propagator-env-carrier": "catalog:",
         "@opentelemetry/sdk-logs": "catalog:",
         "@opentelemetry/sdk-metrics": "catalog:",
@@ -66,6 +68,8 @@
         "@opentelemetry/exporter-metrics-otlp-grpc": "catalog:peers",
         "@opentelemetry/exporter-metrics-otlp-http": "catalog:peers",
         "@opentelemetry/exporter-metrics-otlp-proto": "catalog:peers",
+        "@opentelemetry/instrumentation": "catalog:peers",
+        "@opentelemetry/instrumentation-runtime-node": "catalog:peers",
         "@opentelemetry/propagator-env-carrier": "catalog:peers",
         "@opentelemetry/sdk-logs": "catalog:peers",
         "@opentelemetry/sdk-metrics": "catalog:peers",
@@ -88,6 +92,12 @@
             "optional": true
         },
         "@opentelemetry/exporter-metrics-otlp-proto": {
+            "optional": true
+        },
+        "@opentelemetry/instrumentation": {
+            "optional": true
+        },
+        "@opentelemetry/instrumentation-runtime-node": {
             "optional": true
         },
         "@opentelemetry/propagator-env-carrier": {
