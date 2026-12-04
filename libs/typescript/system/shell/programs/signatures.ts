@@ -4,28 +4,40 @@ import type { Usage } from '#/programs/usage';
 
 type Row = typeof Usage.Encoded;
 type Slot = NonNullable<Row['input']>;
+type Arity = Usage['flags'][number]['arity'];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const word = { roles: [], count: 'one' } as const;
-const words = { roles: [], count: 'rest' } as const;
+const word = {} as const;
+const words = { count: 'rest' } as const;
 const file = { roles: ['read'] } as const;
 const files = { roles: ['read'], count: 'rest' } as const;
 const trees = { roles: ['read'], count: 'rest', tree: true } as const;
+const copy = { roles: ['read', 'copy'] } as const;
 const edits = { roles: ['read', 'write'], count: 'rest' } as const;
-const removals = { roles: ['delete'], count: 'rest', tree: true } as const;
+const edit = { ...edits, count: 'optional' } as const;
+const writes = { roles: ['write'], count: 'rest', tree: true } as const;
+const deletes = { roles: ['delete'], count: 'rest' } as const;
+const removals = { ...deletes, tree: true } as const;
 const moves = { roles: ['read', 'delete'], count: 'rest', tree: true } as const;
 const target = { roles: ['create', 'write'] } as const;
+const targets = { ...target, count: 'rest' } as const;
 const folder = { roles: ['create', 'write'], tree: true } as const;
 const stdout = { roles: ['write'] } as const;
 const directory = { roles: ['directory'] } as const;
 const variable = { roles: ['variable'] } as const;
+const variables = { ...variable, count: 'rest' } as const;
 const user = { roles: ['user'] } as const;
-const host = { roles: ['host'], count: 'one' } as const;
-const container = { roles: ['container'], count: 'one' } as const;
+const host = { roles: ['host'] } as const;
+const container = { roles: ['container'] } as const;
+const assignment = { roles: ['assignment'] } as const;
+const unset = { roles: ['unset'] } as const;
+const placeholder = { roles: ['placeholder'] } as const;
 const code = { roles: ['code'] } as const;
 const program = { roles: ['read', 'execute'] } as const;
+const shell = { roles: ['shell'] } as const;
 const script = { roles: ['script'] } as const;
+const scripts = { ...script, count: 'rest' } as const;
 const command = { roles: ['command'], count: 'rest' } as const;
 const paths = /\{(?:\/{1,2}|\/?\.)?\}/u;
 const replacements = /\{\d*(?:\/{1,2}|\/?\.)\}|\{\d+\}|\{[#%]\}|\{\d*=[\s\S]*?=\}/u;
@@ -33,16 +45,18 @@ const placeholders = {
     find: /\{\}/u,
     fd: new RegExp(String.raw`(?<literal>${paths.source}(?=\})|\{(?=\{)|\}(?=\}))[{}]|${paths.source}`, 'u'),
     parallel: new RegExp(String.raw`\{\}|${replacements.source}`, 'u'),
-    renamed: replacements,
     plus: /\{\d*(?:\+\/|\+\.{1,3}|\.{2,3}|\/\.{2,3}|##|0[#%]|slot-1|seq-1|choose_k|uniq|slot|sshlogin|host|agrp|hgrp)\}|\{(?::-|:\d|##?|%%?|\/\/?|\^\^?|,,?)[^}]+\}/u,
 } as const;
 const wrapper = { operands: [command], interspersed: false } as const;
-const action = (holes: RegExp, ...ends: readonly string[]) => ({ roles: ['command'], ends, holes }) as const;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const embed = (holes: RegExp, ...ends: readonly string[]) => ({ roles: ['command'], ends, holes }) as const;
 const toggle = (otherwise: Slot, flagged: Slot, ...flags: readonly string[]) => [
     { ...otherwise, unless: flags },
     { ...flagged, when: flags },
 ];
-const recurse = (slot: Slot, ...flags: readonly string[]) => toggle(slot, { ...slot, tree: true }, ...flags);
+const recurse = (slot: Slot) => toggle(slot, { ...slot, tree: true }, '-R');
 const rewrite = (slot: Slot, ...flags: readonly string[]) => toggle(slot, { ...slot, roles: edits.roles }, ...flags);
 const repair = (...flags: readonly string[]) => [
     { ...trees, unless: flags },
@@ -50,13 +64,19 @@ const repair = (...flags: readonly string[]) => [
     { ...trees, when: ['--diff'] },
 ];
 const launch = (...names: readonly string[]) => names.map((name) => ({ name, ...wrapper }));
-const flag = <A extends 'none' | 'one' | 'rest'>(arity: A, ...spellings: readonly string[]) => spellings.map((spelling) => [arity, spelling] as const);
-const dashes = <A extends 'none' | 'one'>(arity: A, ...names: readonly string[]) => names.map((name) => [arity, `--${name}`, `-${name}`] as const);
+const flag = <A extends Arity>(arity: A, ...spellings: readonly string[]) => spellings.map((spelling) => [arity, spelling] as const);
+const dash = <A extends Arity>(arity: A, ...names: readonly string[]) => names.map((name) => [arity, `--${name}`, `-${name}`] as const);
 const interpret = (codes: readonly string[], ...rest: readonly Slot[]) => ({ operands: [{ ...program, count: 'optional', unless: codes }, ...rest], input: { ...code, unless: codes }, interspersed: false }) as const;
-const format = { flags: [...flag('none', '--check', '--all'), ['one', '-p', '--package'], ...flag('one', '--manifest-path', '--message-format')], values: { '--manifest-path': file } } as const satisfies Partial<Row>;
-const lint = { flags: [['none', '--fix', '--autocorrect']], operands: rewrite(trees, '--fix') } as const satisfies Partial<Row>;
+
+// --- [SIGNATURES] ----------------------------------------------------------------------
+
+const fdExec = { ...embed(placeholders.fd, ';'), appends: true } as const;
+const findExec = embed(placeholders.find, ';', '+');
+const findOk = embed(placeholders.find, ';');
+const cargoFmt = { flags: [...flag('none', '--check', '--all'), ['one', '-p', '--package'], ...flag('one', '--manifest-path', '--message-format')], values: { '--manifest-path': file } } as const;
+const swiftLint = { flags: [['none', '--fix', '--autocorrect']], operands: rewrite(trees, '--fix') } as const;
 const signatures: readonly Row[] = [
-    { name: 'cat', operands: [files], input: { roles: ['read', 'copy'] }, output: stdout, abbreviates: true },
+    { name: 'cat', operands: [files], input: copy, output: stdout, abbreviates: true },
     {
         name: 'cp',
         flags: [
@@ -64,12 +84,12 @@ const signatures: readonly Row[] = [
             ['one', '-t', '--target-directory'],
         ],
         values: { '-t': target },
-        operands: [...recurse(files, '-R'), { ...target, count: 'one', unless: ['-t'] }],
+        operands: [...recurse(files), { ...target, unless: ['-t'] }],
         abbreviates: true,
     },
-    { name: 'mv', flags: [['one', '-t', '--target-directory']], values: { '-t': target }, operands: [moves, { ...target, count: 'one', unless: ['-t'] }], abbreviates: true },
-    { name: 'rm', flags: [['none', '-R', '-r', '--recursive']], operands: recurse({ roles: ['delete'], count: 'rest' }, '-R'), abbreviates: true },
-    { name: 'rmdir', operands: [{ roles: ['delete'], count: 'rest' }], abbreviates: true },
+    { name: 'mv', flags: [['one', '-t', '--target-directory']], values: { '-t': target }, operands: [moves, { ...target, unless: ['-t'] }], abbreviates: true },
+    { name: 'rm', flags: [['none', '-R', '-r', '--recursive']], operands: recurse(deletes), abbreviates: true },
+    { name: 'rmdir', operands: [deletes], abbreviates: true },
     { name: 'rsync', aliases: ['ditto'], operands: [trees, word] },
     { name: 'mkdir', operands: [{ roles: ['create'], count: 'rest' }], abbreviates: true },
     {
@@ -79,14 +99,14 @@ const signatures: readonly Row[] = [
             ['one', '-t', '--target-directory'],
         ],
         values: { '-t': target },
-        operands: [{ ...file, count: 'one' }, files, { ...target, count: 'one', unless: ['-t'] }],
+        operands: [file, files, { ...target, unless: ['-t'] }],
         abbreviates: true,
     },
-    { name: 'touch', values: { '-r': file }, operands: [{ ...target, count: 'rest' }], abbreviates: true },
-    { name: 'truncate', operands: [{ ...target, count: 'rest' }], abbreviates: true },
-    { name: 'chmod', aliases: ['chown', 'chgrp'], flags: [['none', '-R', '--recursive']], operands: [word, ...recurse({ roles: ['write'], count: 'rest' }, '-R')], abbreviates: true },
+    { name: 'touch', values: { '-r': file }, operands: [targets], abbreviates: true },
+    { name: 'truncate', operands: [targets], abbreviates: true },
+    { name: 'chmod', aliases: ['chown', 'chgrp'], flags: [['none', '-R', '--recursive']], operands: [word, ...recurse({ roles: ['write'], count: 'rest' })], abbreviates: true },
     { name: 'xattr', operands: [edits] },
-    { name: 'ls', flags: [['none', '-R', '--recursive']], operands: recurse(files, '-R'), output: stdout, abbreviates: true },
+    { name: 'ls', flags: [['none', '-R', '--recursive']], operands: recurse(files), output: stdout, abbreviates: true },
     { name: 'du', operands: [trees], output: stdout, abbreviates: true },
     { name: 'stat', aliases: ['file', 'realpath', 'readlink', 'wait4path'], operands: [files], output: stdout, abbreviates: true },
     { name: 'head', aliases: ['tail', 'wc', 'cut', 'nl', 'shasum', 'sha256sum', 'md5sum', 'md5', 'cksum', 'sum', 'strings', 'od', 'xxd', 'hexdump', 'rev', 'fold', 'paste', 'expand', 'unexpand', 'tac', 'more', 'less'], operands: [files], input: file, output: stdout, abbreviates: true },
@@ -102,12 +122,11 @@ const signatures: readonly Row[] = [
         abbreviates: true,
     },
     { name: 'tr', operands: [word, { ...word, count: 'optional' }], input: file, output: stdout, abbreviates: true },
-    { name: 'tee', flags: [['none', '-a', '--append']], operands: [{ ...target, count: 'rest' }], input: { roles: ['read', 'copy'] }, output: stdout, abbreviates: true },
+    { name: 'tee', flags: [['none', '-a', '--append']], operands: [targets], input: copy, output: stdout, abbreviates: true },
     { name: 'shred', operands: [{ roles: ['write', 'delete'], count: 'rest' }], abbreviates: true },
-    { name: 'trash', operands: [removals] },
-    { name: 'rimraf', operands: [removals] },
+    { name: 'trash', aliases: ['rimraf'], operands: [removals] },
     { name: 'mktemp', operands: [{ ...word, count: 'optional' }], output: stdout, abbreviates: true },
-    { name: 'screencapture', operands: [{ ...target, count: 'rest' }] },
+    { name: 'screencapture', operands: [targets] },
     {
         name: 'base64',
         flags: [
@@ -150,12 +169,12 @@ const signatures: readonly Row[] = [
         abbreviates: true,
     },
     { name: 'sd', operands: [word, word, ...toggle(edits, files, '-p')], input: file, output: stdout },
-    { name: 'awk', values: { '-f': program }, operands: [{ ...code, count: 'one', unless: ['-f'] }, files], input: file, output: stdout },
+    { name: 'awk', values: { '-f': program }, operands: [{ ...code, unless: ['-f'] }, files], input: file, output: stdout },
     {
         name: 'grep',
         flags: [['none', '-R', '-r', '--recursive', '--dereference-recursive']],
         values: { '-f': file },
-        operands: [{ ...word, unless: ['-e', '-f'] }, ...recurse(files, '-R')],
+        operands: [{ ...word, unless: ['-e', '-f'] }, ...recurse(files)],
         input: file,
         output: stdout,
         abbreviates: true,
@@ -167,7 +186,7 @@ const signatures: readonly Row[] = [
             ['rest', '-x', '--exec'],
             ['rest', '-X', '--exec-batch'],
         ],
-        values: { '-x': { ...action(placeholders.fd, ';'), appends: true }, '-X': { ...action(placeholders.fd, ';'), appends: true } },
+        values: { '-x': fdExec, '-X': fdExec },
         operands: [{ ...word, count: 'optional' }, trees],
         output: stdout,
     },
@@ -180,7 +199,7 @@ const signatures: readonly Row[] = [
             ['none', '-a', '-and'],
             ['none', '-o', '-or'],
         ],
-        values: { '-exec': action(placeholders.find, ';', '+'), '-execdir': action(placeholders.find, ';', '+'), '-ok': action(placeholders.find, ';'), '-okdir': action(placeholders.find, ';'), '-newer': file, '-f': { ...file, tree: true } },
+        values: { '-exec': findExec, '-execdir': findExec, '-ok': findOk, '-okdir': findOk, '-newer': file, '-f': { ...file, tree: true } },
         operands: toggle(trees, moves, '-delete'),
         output: stdout,
     },
@@ -202,17 +221,14 @@ const signatures: readonly Row[] = [
             ['one', '-o', '--output'],
         ],
         values: { '-i': file, '-d': directory, '-o': target },
-        operands: [
-            { ...edits, count: 'optional' },
-            { ...file, count: 'optional' },
-        ],
+        operands: [edit, { ...file, count: 'optional' }],
         input: { ...file, unless: ['-i'] },
         abbreviates: true,
     },
     { name: 'curl', values: { '-o': target, '-T': file, '-K': file }, operands: [{ ...host, count: 'rest' }], output: { ...stdout, unless: ['-o', '-O'] } },
     { name: 'ping', operands: [host], output: stdout },
     { name: 'nc', operands: [host, { ...word, count: 'optional' }], input: file, output: stdout },
-    { name: 'ffmpeg', flags: flag('one', '-i', '-t'), values: { '-i': file }, operands: [{ ...target, count: 'rest' }] },
+    { name: 'ffmpeg', flags: flag('one', '-i', '-t'), values: { '-i': file }, operands: [targets] },
     { name: 'jq', flags: [['none', '-n', '--null-input']], values: { '-f': file }, operands: [{ ...word, unless: ['-f'] }, files], input: { ...file, unless: ['-n'] }, output: stdout },
     {
         name: 'yq',
@@ -231,10 +247,7 @@ const signatures: readonly Row[] = [
         aliases: ['sqlite3'],
         flags: [...flag('one', '-c', '-s', '-f', '-cmd', '-init'), ['none', '-no-stdin']],
         values: { '-c': code, '-s': code, '-cmd': code, '-f': program, '-init': program },
-        operands: [
-            { ...edits, count: 'optional' },
-            { ...code, count: 'rest' },
-        ],
+        operands: [edit, { ...code, count: 'rest' }],
         input: { ...code, unless: ['-c', '-s', '-f', '-no-stdin'] },
         output: stdout,
     },
@@ -253,22 +266,22 @@ const signatures: readonly Row[] = [
         aliases: ['typeset', 'local', 'export', 'readonly'],
         flags: flag('none', '-a', '-A', '-E', '-f', '-F', '-g', '-h', '-H', '-i', '-I', '-k', '-l', '-L', '-m', '-n', '-p', '-r', '-R', '-t', '-T', '-u', '-U', '-W', '-x', '-z', '-Z'),
         operands: [
-            { ...variable, count: 'rest', when: ['-a', '-A', '-i', '-n'] },
+            { ...variables, when: ['-a', '-A', '-i', '-n'] },
             { ...words, unless: ['-a', '-A', '-i', '-n'] },
         ],
     },
-    { name: 'integer', aliases: ['float'], operands: [{ ...variable, count: 'rest' }] },
+    { name: 'integer', aliases: ['float'], operands: [variables] },
     { name: 'echo', operands: [words], output: stdout },
-    { name: 'read', flags: [...flag('one', '-t', '-p', '-d', '-n', '-u', '-a'), ['none', '-r']], values: { '-a': variable }, operands: [{ ...variable, count: 'rest' }], input: file },
+    { name: 'read', flags: [...flag('one', '-t', '-p', '-d', '-n', '-u', '-a'), ['none', '-r']], values: { '-a': variable }, operands: [variables], input: file },
     { name: 'sleep', operands: [words] },
-    { name: 'eval', operands: [{ ...script, count: 'rest' }] },
-    { name: 'source', aliases: ['.'], operands: [{ ...program, count: 'one' }, words], interspersed: false },
+    { name: 'eval', operands: [scripts] },
+    { name: 'source', aliases: ['.'], operands: [program, words], interspersed: false },
     {
         name: 'sh',
         aliases: ['bash', 'zsh', 'dash', 'ksh', 'mksh'],
         flags: [...flag('none', '-c', '-s', '-i', '-e', '-u', '-x', '-n', '--version', '--help'), ['none', '-l', '--login'], ['one', '-o'], ['none', '-v', '--verbose']],
-        operands: [{ roles: ['shell'], count: 'one', when: ['-c'] }, { ...word, count: 'optional', when: ['-c'] }, { ...program, count: 'optional', unless: ['-c', '-s', '--version', '--help'] }, words],
-        input: { roles: ['shell'], unless: ['-c', '--version', '--help'] },
+        operands: [{ ...shell, when: ['-c'] }, { ...word, count: 'optional', when: ['-c'] }, { ...program, count: 'optional', unless: ['-c', '-s', '--version', '--help'] }, words],
+        input: { ...shell, unless: ['-c', '--version', '--help'] },
         interspersed: false,
     },
     { name: 'python', aliases: ['python3'], flags: flag('rest', '-c', '-m'), values: { '-c': code }, ...interpret(['-c', '-m'], words) },
@@ -293,13 +306,13 @@ const signatures: readonly Row[] = [
             ['none', '-b', '--background'],
         ],
         values: { '-P': program, '--python-expr': code },
-        operands: [{ ...edits, count: 'optional' }],
+        operands: [edit],
     },
-    { name: 'ssh', values: { '-l': user, '-J': { roles: ['host'] }, '-F': file, '-i': file }, operands: [host, { ...script, count: 'rest' }], input: { roles: ['shell'], unless: ['-n', '-f', '-N', '-O', '-G', '-V', '-Q'] }, output: stdout, interspersed: false },
+    { name: 'ssh', values: { '-l': user, '-J': host, '-F': file, '-i': file }, operands: [host, scripts], input: { ...shell, unless: ['-n', '-f', '-N', '-O', '-G', '-V', '-Q'] }, output: stdout, interspersed: false },
     {
         name: 'docker',
         commands: [
-            { name: 'exec', values: { '-w': directory, '-u': user, '-e': { roles: ['assignment'] } }, operands: [container, command], interspersed: false },
+            { name: 'exec', values: { '-w': directory, '-u': user, '-e': assignment }, operands: [container, command], interspersed: false },
             {
                 name: 'run',
                 flags: [
@@ -309,19 +322,19 @@ const signatures: readonly Row[] = [
                     ['one', '-v', '--volume'],
                     ['none', '--rm'],
                 ],
-                values: { '-w': directory, '-u': user, '-e': { roles: ['assignment'] } },
+                values: { '-w': directory, '-u': user, '-e': assignment },
                 operands: [container, command],
                 interspersed: false,
             },
         ],
     },
-    { name: 'kubectl', commands: [{ name: 'exec', values: { '-c': { roles: ['container'] } }, operands: [container, command] }] },
+    { name: 'kubectl', commands: [{ name: 'exec', values: { '-c': container }, operands: [container, command] }] },
     {
         name: 'sudo',
         values: { '-u': user, '-D': directory },
         operands: [
             { ...command, unless: ['-s', '-i', '-e', '-l'] },
-            { ...script, count: 'rest', when: ['-s', '-i'] },
+            { ...scripts, when: ['-s', '-i'] },
             { ...edits, when: ['-e'] },
         ],
         interspersed: false,
@@ -335,11 +348,11 @@ const signatures: readonly Row[] = [
             ['one', '-C', '--chdir'],
             ['one', '-S', '--split-string'],
         ],
-        values: { '-i': { roles: ['unset'] }, '-u': { roles: ['unset'] }, '-C': directory },
-        operands: [{ roles: ['assignment'], count: 'rest' }, command],
+        values: { '-i': unset, '-u': unset, '-C': directory },
+        operands: [{ ...assignment, count: 'rest' }, command],
         interspersed: false,
     },
-    { name: 'xargs', values: { '-I': { roles: ['placeholder'] }, '-J': { roles: ['placeholder'] }, '-a': file }, operands: toggle({ ...command, appends: true }, command, '-I'), interspersed: false, input: { roles: ['command'], unless: ['-a'] } },
+    { name: 'xargs', values: { '-I': placeholder, '-J': placeholder, '-a': file }, operands: toggle({ ...command, appends: true }, command, '-I'), interspersed: false, input: { roles: ['command'], unless: ['-a'] } },
     {
         name: 'parallel',
         flags: [
@@ -347,16 +360,15 @@ const signatures: readonly Row[] = [
             ['one', '-I'],
             ['none', '--plus'],
         ],
-        values: { '-I': { roles: ['placeholder'] }, '--plus': { roles: ['placeholder'], holes: placeholders.plus } },
-        operands: toggle({ ...command, holes: placeholders.parallel, appends: true }, { ...command, holes: placeholders.renamed, appends: true }, '-I'),
+        values: { '-I': placeholder, '--plus': { ...placeholder, holes: placeholders.plus } },
+        operands: toggle({ ...command, holes: placeholders.parallel, appends: true }, { ...command, holes: replacements, appends: true }, '-I'),
         interspersed: false,
         input: { roles: ['command'] },
     },
-    { name: 'watch', operands: toggle({ ...script, count: 'rest' }, command, '-x'), interspersed: false },
+    { name: 'watch', operands: toggle(scripts, command, '-x'), interspersed: false },
     { name: 'timeout', operands: [word, command], interspersed: false },
-    { name: 'nohup', aliases: ['setsid', 'builtin', 'noglob', 'nocorrect', 'caffeinate'], ...wrapper },
+    { name: 'nohup', aliases: ['setsid', 'builtin', 'noglob', 'nocorrect', 'caffeinate', 'nice'], ...wrapper },
     { name: 'arch', flags: [['one', '-arch'], ...flag('none', '-i386', '-x86_64', '-x86_64h', '-arm64', '-arm64e')], ...wrapper },
-    { name: 'nice', ...wrapper },
     {
         name: 'stdbuf',
         flags: [
@@ -369,7 +381,7 @@ const signatures: readonly Row[] = [
     { name: 'time', flags: [['one', '-o', '--output'], ['none', '-a', '--append'], ...flag('none', '-p', '-l', '-h')], values: { '-o': target }, ...wrapper },
     { name: 'exec', flags: [...flag('none', '-c', '-l'), ['one', '-a']], ...wrapper },
     { name: 'command', flags: flag('none', '-p', '-v', '-V'), operands: toggle(command, words, '-v', '-V'), interspersed: false },
-    { name: 'lockf', flags: [['one', '-t'], ...flag('none', '-k', '-n', '-s')], operands: [{ ...target, count: 'one' }, command], interspersed: false },
+    { name: 'lockf', flags: [['one', '-t'], ...flag('none', '-k', '-n', '-s')], operands: [target, command], interspersed: false },
     {
         name: 'xcodebuild',
         flags: [
@@ -512,7 +524,7 @@ const signatures: readonly Row[] = [
     },
     {
         name: 'xcrun',
-        flags: [...dashes('one', 'sdk', 'toolchain'), ['none', '-f', '--find', '-find'], ['none', '-r', '--run', '-run'], ['none', '-l', '--log', '-log'], ['none', '-n', '--no-cache', '-no-cache'], ['none', '-k', '--kill-cache', '-kill-cache'], ['none', '-v', '--verbose', '-verbose']],
+        flags: [...dash('one', 'sdk', 'toolchain'), ['none', '-f', '--find', '-find'], ['none', '-r', '--run', '-run'], ['none', '-l', '--log', '-log'], ['none', '-n', '--no-cache', '-no-cache'], ['none', '-k', '--kill-cache', '-kill-cache'], ['none', '-v', '--verbose', '-verbose']],
         operands: toggle(command, words, '-f'),
         interspersed: false,
     },
@@ -538,12 +550,10 @@ const signatures: readonly Row[] = [
     },
     { name: 'uv', commands: [...launch('run'), { name: 'tool', commands: launch('run') }] },
     { name: 'pnpm', commands: launch('exec', 'dlx') },
-    { name: 'npm', commands: [{ name: 'exec', aliases: ['x'], ...wrapper }] },
-    { name: 'poetry', aliases: ['hatch'], commands: launch('run') },
+    { name: 'npm', aliases: ['mise'], commands: [{ name: 'exec', aliases: ['x'], ...wrapper }] },
+    { name: 'poetry', aliases: ['hatch', 'doppler', 'op'], commands: launch('run') },
     { name: 'pixi', commands: launch('run', 'exec') },
-    { name: 'mise', commands: [{ name: 'exec', aliases: ['x'], ...wrapper }] },
     { name: 'brew', commands: [{ name: 'exec', aliases: ['x'], flags: [...flag('one', '--formulae', '--sandbox'), ['none', '--deny-network']], ...wrapper }] },
-    { name: 'doppler', aliases: ['op'], commands: launch('run') },
     {
         name: 'git',
         values: { '-C': directory, '--git-dir': directory, '--work-tree': directory },
@@ -552,20 +562,17 @@ const signatures: readonly Row[] = [
             {
                 name: 'rm',
                 operands: [
-                    { roles: ['delete'], count: 'rest', unless: ['-r', '--cached'] },
+                    { ...deletes, unless: ['-r', '--cached'] },
                     { ...removals, when: ['-r'], unless: ['--cached'] },
                     { ...files, when: ['--cached'] },
                 ],
             },
-            { name: 'mv', operands: [moves, { ...target, count: 'one' }] },
+            { name: 'mv', operands: [moves, target] },
             { name: 'clean', operands: [removals] },
-            { name: 'restore', operands: [{ roles: ['write'], count: 'rest', tree: true }] },
+            { name: 'restore', operands: [writes] },
             {
                 name: 'checkout',
-                operands: [
-                    { ...word, count: 'optional' },
-                    { roles: ['write'], count: 'rest', tree: true },
-                ],
+                operands: [{ ...word, count: 'optional' }, writes],
             },
             { name: 'apply', operands: [files], input: file },
             { name: 'commit', values: { '-F': file } },
@@ -580,7 +587,7 @@ const signatures: readonly Row[] = [
     { name: 'cpack', flags: flag('one', '--config', '-B'), values: { '--config': file, '-B': folder } },
     {
         name: 'clang-format',
-        flags: [...dashes('none', 'i', 'Werror'), ['none', '--dry-run', '-dry-run', '--n', '-n'], ...dashes('one', 'style')],
+        flags: [...dash('none', 'i', 'Werror'), ['none', '--dry-run', '-dry-run', '--n', '-n'], ...dash('one', 'style')],
         operands: rewrite(files, '-i'),
         input: file,
         output: { ...stdout, unless: ['-i'] },
@@ -588,8 +595,8 @@ const signatures: readonly Row[] = [
     {
         name: 'clang-tidy',
         flags: [
-            ...dashes('none', 'allow-no-checks', 'dump-config', 'enable-check-profile', 'enable-module-headers-parsing', 'experimental-custom-checks', 'explain-config', 'fix', 'fix-errors', 'fix-notes', 'help', 'help-list', 'list-checks', 'quiet', 'system-headers', 'use-color', 'verify-config', 'version'),
-            ...dashes('one', 'checks', 'config', 'config-file', 'exclude-header-filter', 'export-fixes', 'extra-arg', 'extra-arg-before', 'format-style', 'header-filter', 'line-filter', 'load', 'p', 'removed-arg', 'store-check-profile', 'vfsoverlay', 'warnings-as-errors'),
+            ...dash('none', 'allow-no-checks', 'dump-config', 'enable-check-profile', 'enable-module-headers-parsing', 'experimental-custom-checks', 'explain-config', 'fix', 'fix-errors', 'fix-notes', 'help', 'help-list', 'list-checks', 'quiet', 'system-headers', 'use-color', 'verify-config', 'version'),
+            ...dash('one', 'checks', 'config', 'config-file', 'exclude-header-filter', 'export-fixes', 'extra-arg', 'extra-arg-before', 'format-style', 'header-filter', 'line-filter', 'load', 'p', 'removed-arg', 'store-check-profile', 'vfsoverlay', 'warnings-as-errors'),
         ],
         values: { '--config-file': file, '--export-fixes': target, '--load': file, '-p': file, '--store-check-profile': folder, '--vfsoverlay': file },
         operands: rewrite(files, '--fix', '--fix-errors', '--fix-notes'),
@@ -605,9 +612,9 @@ const signatures: readonly Row[] = [
         input: file,
     },
     { name: 'rustfmt', flags: [['none', '--check'], ...flag('one', '--edition', '--config-path')], operands: toggle(edits, files, '--check'), input: file, output: stdout },
-    { name: 'cargo-fmt', ...format },
-    { name: 'cargo', commands: [{ name: 'fmt', ...format }] },
-    { name: 'swiftlint', ...lint, commands: [{ name: 'lint', ...lint }] },
+    { name: 'cargo-fmt', ...cargoFmt },
+    { name: 'cargo', commands: [{ name: 'fmt', ...cargoFmt }] },
+    { name: 'swiftlint', ...swiftLint, commands: [{ name: 'lint', ...swiftLint }] },
     {
         name: 'ruff',
         inherited: flag('one', '--cache-dir', '--config'),
@@ -641,8 +648,8 @@ const signatures: readonly Row[] = [
             },
         ],
     },
-    { name: 'mypy', aliases: ['refurb', 'pytest', 'ty'], operands: [trees] },
-    { name: 'mypy', aliases: ['refurb'], flags: flag('one', '--cache-dir', '--config-file', '--python-version') },
+    { name: 'pytest', aliases: ['ty'], operands: [trees] },
+    { name: 'mypy', aliases: ['refurb'], flags: flag('one', '--cache-dir', '--config-file', '--python-version'), operands: [trees] },
     { name: 'vitest', flags: [['one', '-c', '--config'], ['one', '-r', '--root'], ['one', '-t', '--testNamePattern'], ...flag('one', '--dir', '--exclude', '--mode', '--project', '--repeats', '--reporter', '--shard')] },
     {
         name: 'playwright',
