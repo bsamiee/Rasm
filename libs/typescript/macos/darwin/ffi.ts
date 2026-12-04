@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { getSystemErrorMessage, getSystemErrorName } from 'node:util';
 import { systemErrorTag } from '@rasm/process/errno';
-import { Array, Context, Effect, Layer, Option, PlatformError, Record, Schema, Struct } from 'effect';
+import { Array, Context, Effect, Layer, Option, PlatformError, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -74,7 +74,7 @@ const IMAGE = {
     IOPSGetPowerSourceDescription: { arguments: ['pointer', 'pointer'], return: 'pointer' },
     IOPSGetProvidingPowerSourceType: { arguments: ['pointer'], return: 'pointer' },
     IOPSGetTimeRemainingEstimate: { return: 'f64' },
-    IOPSGetBatteryWarningLevel: { return: 'i32' },
+    IOPSGetBatteryWarningLevel: { return: 'u32' },
     IOPSCopyExternalPowerAdapterDetails: { return: 'pointer' },
     IOCopySystemLoadAdvisoryDetailed: { return: 'pointer' },
     objc_getClass: { arguments: ['string'], return: 'pointer' },
@@ -114,7 +114,7 @@ const IMAGE = {
     mach_timebase_info: { arguments: ['buffer'], return: 'i32' },
     host_statistics64: { arguments: ['u32', 'i32', 'buffer', 'buffer'], return: 'i32' },
     task_name_for_pid: { arguments: ['u32', 'i32', 'buffer'], return: 'i32' },
-    task_info: { arguments: ['u32', 'i32', 'buffer', 'buffer'], return: 'i32' },
+    task_info: { arguments: ['u32', 'u32', 'buffer', 'buffer'], return: 'i32' },
     mach_error_string: { arguments: ['i32'], return: 'pointer' },
     macho_arch_name_for_cpu_type: { arguments: ['i32', 'i32'], return: 'pointer' },
     proc_listallpids: { arguments: ['buffer', 'i32'], return: 'i32' },
@@ -155,13 +155,12 @@ const enumerator = <const Name extends string, Value extends number | string>(gr
             onSome: ([name]) => Effect.succeed(name),
         },
     );
-const mask = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, names: readonly Name[]) =>
-    Array.reduce(
-        Array.map(names, (name) => group[name]),
-        0,
-        (bits, flag) => (bits | flag) >>> 0,
-    );
-const flags = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, bits: number) => Record.keys(Record.filter(group, (flag) => flag !== 0 && (bits & flag) === flag));
+const mask = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, members: readonly (Name | number)[]) => Array.reduce(members, 0, (bits, member) => (bits | (Predicate.isNumber(member) ? member : group[member])) >>> 0);
+const flags = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, bits: number) => {
+    const named = Record.keys(Record.filter(group, (flag) => flag !== 0 && (bits & flag) >>> 0 === flag));
+    const unnamed = Array.unfold((bits & ~mask(group, named)) >>> 0, (rest) => (rest === 0 ? Option.none() : Option.some([(rest & -rest) >>> 0, (rest & (rest - 1)) >>> 0] as const)));
+    return [...named, ...unnamed];
+};
 const text = (record: Uint8Array, { offset, size }: { readonly offset: number; readonly size: number }) => {
     const characters = Buffer.from(record.buffer, record.byteOffset + offset, size);
     const end = characters.indexOf(0);
