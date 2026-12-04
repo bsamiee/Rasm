@@ -10,7 +10,7 @@ vi.mock(import('node:path'), async (actual) => {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Planned = Schema.Struct({ command: Schema.String }).annotate({ description: 'The command of an inferred nx:run-commands target' });
+const Planned = Schema.Struct({ command: Schema.String });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

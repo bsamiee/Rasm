@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-vite",
     "version": "0.1.0",
-    "description": "Nx plugin inferring Vite builds per resolved environment, and development and preview servers for configs serving an app",
+    "description": "Nx plugin inferring Vite builds, and development and preview servers for configs serving an app",
     "license": "MIT",
     "repository": {
         "type": "git",

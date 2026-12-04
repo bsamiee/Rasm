@@ -64,20 +64,20 @@ const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mt
                         dependsOn: [...needs.dependsOn, '^build--vite'],
                         cache: true,
                         outputs: built.folders.map((at) => posix.join('{workspaceRoot}', at)),
-                        metadata: { description: 'Builds every environment of the Vite config with vite build', help: { command: `${workspace.exec} vite build --help`, example: { args: ['--mode', 'production'] } } },
+                        metadata: { help: { command: `${workspace.exec} vite build --help`, example: { args: ['--mode', 'production'] } } },
                     },
                     ...(built.served && {
-                        'serve--vite': { ...server('serve'), command: 'vite', metadata: { description: 'Serves every environment of the Vite config with vite', help: { command: `${workspace.exec} vite --help`, example: { args: ['--port', '<port>'] } } } },
+                        'serve--vite': { ...server('serve'), command: 'vite', metadata: { help: { command: `${workspace.exec} vite --help`, example: { args: ['--port', '<port>'] } } } },
                         'preview--vite': {
                             ...server('preview'),
                             executor: 'nx:run-commands',
                             options: { ...needs.options, command: ['vite', 'preview', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at])] },
                             dependsOn: ['build--vite'],
-                            metadata: { description: 'Serves the build output of the Vite config with vite preview', help: { command: `${workspace.exec} vite preview --help`, example: { args: ['--port', '<port>'] } } },
+                            metadata: { help: { command: `${workspace.exec} vite preview --help`, example: { args: ['--port', '<port>'] } } },
                         },
                     }),
                 }),
-                ...(cache !== undefined && { 'clean--vite': { configurations: { cache: { patterns: [Glob.escape(cache)] } }, metadata: { description: `Under configuration cache, removes ${cache}, the cacheDir Vite writes its dependency pre-bundling to` } } }),
+                ...(cache !== undefined && { 'clean--vite': { configurations: { cache: { patterns: [Glob.escape(cache)] } }, metadata: { description: `Under configuration cache, removes Vite cacheDir ${cache}` } } }),
             };
             return { projects: { [root]: { ...(built !== undefined && { projectType: built.type }), metadata: { technologies: ['vite'] }, targets } } };
         }),
