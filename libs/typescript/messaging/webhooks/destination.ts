@@ -21,11 +21,11 @@ class Destination extends Data.Class<{
 }> {
     static readonly make = (
         options: {
-            readonly protocols?: readonly string[];
-            readonly allowPrivate?: boolean;
-            readonly ports?: readonly number[];
-            readonly allowedHosts?: readonly string[];
-            readonly blockedNetworks?: readonly IpNetwork.IpNetworkInput[];
+            readonly protocols?: readonly string[] | undefined;
+            readonly allowPrivate?: boolean | undefined;
+            readonly ports?: readonly number[] | undefined;
+            readonly allowedHosts?: readonly string[] | undefined;
+            readonly blockedNetworks?: readonly IpNetwork.IpNetworkInput[] | undefined;
         } = {},
     ) =>
         new Destination({

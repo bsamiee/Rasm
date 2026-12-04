@@ -42,7 +42,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
             Endpoint['protocol'] & {
                 loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
                 signMessage(
-                    keys: readonly Types.NoInfer<Key>[],
+                    keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>,
                     input: {
                         readonly id: string;
                         readonly method: string;
@@ -72,7 +72,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
             Endpoint['protocol'] & {
                 loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
                 signMessage(
-                    keys: readonly Types.NoInfer<Key>[],
+                    keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>,
                     input: {
                         readonly id: string;
                         readonly method: string;
@@ -102,7 +102,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
             Endpoint['protocol'] & {
                 loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
                 signMessage(
-                    keys: readonly Types.NoInfer<Key>[],
+                    keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>,
                     input: {
                         readonly id: string;
                         readonly method: string;
@@ -313,7 +313,7 @@ const parseTimeout = (input: Duration.Input | undefined, fallback: Duration.Dura
 
 const validateConcurrency = (value: number): Effect.Effect<number, Cause.IllegalArgumentError> => (Number.isInteger(value) && value >= 1 ? Effect.succeed(value) : new Cause.IllegalArgumentError(`concurrency must be an integer >= 1, received ${value}`));
 
-const loadSigningKeys = <KeyInput, Key extends { readonly canSign: boolean }, ELoad, RLoad>(protocol: { loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad> }, secrets: Array.NonEmptyReadonlyArray<KeyInput>): Effect.Effect<readonly Key[], ELoad | Cause.IllegalArgumentError, RLoad> =>
+const loadSigningKeys = <KeyInput, Key extends { readonly canSign: boolean }, ELoad, RLoad>(protocol: { loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad> }, secrets: Array.NonEmptyReadonlyArray<KeyInput>): Effect.Effect<Array.NonEmptyArray<Key>, ELoad | Cause.IllegalArgumentError, RLoad> =>
     Effect.gen(function* () {
         const keys = yield* Effect.forEach(secrets, (secret) => protocol.loadKey(secret));
         if (keys.some((key) => !key.canSign)) {
@@ -347,7 +347,7 @@ const buildSender = <KeyInput, Key extends { readonly canSign: boolean }, ELoad,
         Endpoint['protocol'] & {
             loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
             signMessage(
-                keys: readonly Key[],
+                keys: Array.NonEmptyReadonlyArray<Key>,
                 input: {
                     readonly id: string;
                     readonly method: string;
@@ -360,7 +360,7 @@ const buildSender = <KeyInput, Key extends { readonly canSign: boolean }, ELoad,
         },
         Payload
     >,
-    keys: readonly Key[],
+    keys: Array.NonEmptyReadonlyArray<Key>,
     destination: Destination,
     timeout: Duration.Duration,
     defaultRetry: Schedule.Schedule<unknown, HttpClientError.HttpClientError, ERetry, RRetry> | undefined,
@@ -380,7 +380,7 @@ const buildSender = <KeyInput, Key extends { readonly canSign: boolean }, ELoad,
             }),
         );
 
-    const signWith = (activeKeys: readonly Key[], id: string, body: Uint8Array, request?: { readonly method?: string | undefined; readonly url?: string | undefined; readonly headers?: Headers.Headers | undefined }): Effect.Effect<Headers.Headers, ESign> =>
+    const signWith = (activeKeys: Array.NonEmptyReadonlyArray<Key>, id: string, body: Uint8Array, request?: { readonly method?: string | undefined; readonly url?: string | undefined; readonly headers?: Headers.Headers | undefined }): Effect.Effect<Headers.Headers, ESign> =>
         Effect.flatMap(DateTime.now, (now) =>
             endpoint.protocol.signMessage(activeKeys, {
                 id,
@@ -402,13 +402,13 @@ const buildSender = <KeyInput, Key extends { readonly canSign: boolean }, ELoad,
         return HttpClientRequest.setHeaders(outgoing, signedHeaders);
     });
 
-    const perAttemptClient = (client: HttpClient.HttpClient, activeKeys: readonly Key[], id: string, href: string, body: Uint8Array): HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign> => {
+    const perAttemptClient = (client: HttpClient.HttpClient, activeKeys: Array.NonEmptyReadonlyArray<Key>, id: string, href: string, body: Uint8Array): HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign> => {
         const signed = HttpClient.mapRequestEffect(client, (req) => Effect.map(signWith(activeKeys, id, body, { method: req.method, url: href, headers: req.headers }), (headers) => HttpClientRequest.setHeaders(req, headers)));
         return HttpClient.makeWith((requestEffect: Effect.Effect<HttpClientRequest.HttpClientRequest>) => Effect.flatMap(requestEffect, signed.execute), Effect.succeed);
     };
 
     const deliverResolved = <B = never, ES = never, RS = never>(
-        activeKeys: readonly Key[],
+        activeKeys: Array.NonEmptyReadonlyArray<Key>,
         url: string | URL,
         delivery: { readonly id?: string | undefined; readonly event: Payload['Type'] },
         overrideRetry: Schedule.Schedule<B, HttpClientError.HttpClientError, ES, RS> | undefined,

@@ -15,7 +15,7 @@ const consumedMessages = Metric.counter(METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGE
 });
 const processDuration = Metric.mapInput(
     Metric.histogram(METRIC_MESSAGING_PROCESS_DURATION, {
-        description: 'Duration of webhook verification and decoding',
+        description: 'Duration of webhook verification and decoding in seconds',
         boundaries: [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10],
     }),
     Duration.toSeconds,
@@ -44,7 +44,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
             Endpoint['protocol'] & {
                 loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
                 verifyMessage(
-                    keys: readonly Types.NoInfer<Key>[],
+                    keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>,
                     input: {
                         readonly method: string;
                         readonly url: string;
@@ -67,7 +67,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
             Endpoint['protocol'] & {
                 loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
                 verifyMessage(
-                    keys: readonly Types.NoInfer<Key>[],
+                    keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>,
                     input: {
                         readonly method: string;
                         readonly url: string;
@@ -91,7 +91,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
                 Endpoint['protocol'] & {
                     loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
                     verifyMessage(
-                        keys: readonly Types.NoInfer<Key>[],
+                        keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>,
                         input: {
                             readonly method: string;
                             readonly url: string;
@@ -111,7 +111,8 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
         return Effect.gen(function* () {
             const digest = yield* Digest.Digest;
             const load = (secret: KeyInput) => options.endpoint.protocol.loadKey(secret);
-            const resolveKeys: (headers: Headers.Headers) => Effect.Effect<readonly Key[], ESec | ELoad, RSec | RLoad> = options.secrets === undefined ? (headers) => Effect.flatMap(options.resolveSecrets(headers), Effect.forEach(load)) : Function.constant(Effect.succeed(yield* Effect.forEach(options.secrets, load)));
+            const resolveKeys: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Key>, ESec | ELoad, RSec | RLoad> =
+                options.secrets === undefined ? (headers) => Effect.flatMap(options.resolveSecrets(headers), Effect.forEach(load)) : Function.constant(Effect.succeed(yield* Effect.forEach(options.secrets, load)));
             const dedup = options.deduplicate === undefined ? noDedup : yield* makeDedup(options.deduplicate);
             return new Receiver(buildReceiver(options.endpoint, resolveKeys, digest, options.requireContentType ?? true, dedup));
         });
@@ -124,7 +125,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
             Endpoint['protocol'] & {
                 loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
                 verifyMessage(
-                    keys: readonly Types.NoInfer<Key>[],
+                    keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>,
                     input: {
                         readonly method: string;
                         readonly url: string;
@@ -158,7 +159,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
             Endpoint['protocol'] & {
                 loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
                 verifyMessage(
-                    keys: readonly Types.NoInfer<Key>[],
+                    keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>,
                     input: {
                         readonly method: string;
                         readonly url: string;
@@ -195,7 +196,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
             Endpoint['protocol'] & {
                 loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
                 verifyMessage(
-                    keys: readonly Types.NoInfer<Key>[],
+                    keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>,
                     input: {
                         readonly method: string;
                         readonly url: string;
@@ -229,7 +230,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
             Endpoint['protocol'] & {
                 loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
                 verifyMessage(
-                    keys: readonly Types.NoInfer<Key>[],
+                    keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>,
                     input: {
                         readonly method: string;
                         readonly url: string;
@@ -269,7 +270,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
             Endpoint['protocol'] & {
                 loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
                 verifyMessage(
-                    keys: readonly Types.NoInfer<Key>[],
+                    keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>,
                     input: {
                         readonly method: string;
                         readonly url: string;
@@ -462,7 +463,7 @@ const buildReceiver = <Key, Payload extends Schema.Top, EResolve, RResolve, EDed
     endpoint: Endpoint<
         Endpoint['protocol'] & {
             verifyMessage(
-                keys: readonly Key[],
+                keys: Array.NonEmptyReadonlyArray<Key>,
                 input: {
                     readonly method: string;
                     readonly url: string;
@@ -475,7 +476,7 @@ const buildReceiver = <Key, Payload extends Schema.Top, EResolve, RResolve, EDed
         },
         Payload
     >,
-    resolveKeys: (headers: Headers.Headers) => Effect.Effect<readonly Key[], EResolve, RResolve>,
+    resolveKeys: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Key>, EResolve, RResolve>,
     digest: Digest.Digest['Service'],
     requireContentType: boolean,
     dedup: { readonly isSeen: (id: string) => Effect.Effect<boolean, EDedup>; readonly markSeen: (id: string) => Effect.Effect<void, EDedup> },

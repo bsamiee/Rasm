@@ -26,9 +26,7 @@
         "./endpoint": "./endpoint.ts",
         "./receiver": "./receiver.ts",
         "./sender": "./sender.ts",
-        "./scheme": "./scheme.ts",
-        "./webhook": "./webhook.ts",
-        "./tailscale": "./tailscale.ts",
+        "./providers/tailscale": "./providers/tailscale.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -43,9 +41,7 @@
             "./endpoint": "./dist/endpoint.js",
             "./receiver": "./dist/receiver.js",
             "./sender": "./dist/sender.js",
-            "./scheme": "./dist/scheme.js",
-            "./webhook": "./dist/webhook.js",
-            "./tailscale": "./dist/tailscale.js",
+            "./providers/tailscale": "./dist/providers/tailscale.js",
             "./package.json": "./package.json"
         },
         "access": "public"

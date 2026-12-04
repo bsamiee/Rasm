@@ -1,9 +1,16 @@
 import { assert, it } from '@effect/vitest';
-import { Scheme } from '@rasm/webhooks/scheme';
-import { Bytes, Cause, DateTime, Duration, Effect, Function, Option, Record } from 'effect';
+import { Destination } from '@rasm/webhooks/destination';
+import { Endpoint } from '@rasm/webhooks/endpoint';
+import { Receiver } from '@rasm/webhooks/receiver';
+import { Sender } from '@rasm/webhooks/sender';
+import { HttpSignature } from '@rasm/webhooks/signing/rfc9421';
+import { Scheme } from '@rasm/webhooks/signing/scheme';
+import { Bytes, Cause, DateTime, Duration, Effect, Function, Option, Record, Redacted, Schema } from 'effect';
+import { Signature } from 'effect/crypto';
+import { Hex } from 'effect/encoding';
 import { Headers } from 'effect/http';
 import { TestClock } from 'effect/testing';
-import { type Crypto, encoder, invalidUtf8Json, makeWebhook, outcome, standard, vectors } from '#/fixtures';
+import { type Crypto, encoder, invalidUtf8Json, makePair, makeReceiver, makeSender, outcome, standard, tolerance, vectors } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -54,20 +61,22 @@ const references = {
         }),
     },
 };
+
 const signatures = (crypto: Crypto) => {
     it.effect.each(Record.keys(vectors))(
-        'signs the known-answer vector of scheme row %s, verifies it among other signatures, and refuses another body, a cut signature, another label, another key, and no signature',
+        'signs the known-answer vector of scheme row %s, verifies it among other signatures, and refuses tampered inputs',
         Effect.fnUntraced(function* (row) {
             const { scheme, secret, foreign, id, at, bytes, signed, crowded, accepted } = vectors[row];
-            const [webhook, stranger] = yield* Effect.all([makeWebhook(scheme, secret), makeWebhook(scheme, foreign)]);
+            const [{ sender, receiver }, stranger] = yield* Effect.all([makePair(scheme, secret), makeSender(scheme, foreign)]);
             yield* Duration.seconds(at).pipe(Duration.toMillis, TestClock.setTime);
-            const [headers, forged] = yield* Effect.all([webhook.sign(id, bytes), stranger.sign(id, bytes)]);
+            const [headers, forged] = yield* Effect.all([sender.sign(id, bytes), stranger.sign(id, bytes)]);
             const tampered = Record.map({ crowded: crowded(signed), cut: crowded(signed.replace(tail, '')), relabelled: signed.replace(label, 'v9') }, (text) => Headers.set(headers, scheme.signatureHeader, text));
-            const outcomes = yield* Effect.all(Record.map({ signed: headers, ...tampered, forged, unsigned: Headers.remove(headers, scheme.signatureHeader) }, (changed) => outcome(webhook.verify(changed, bytes))));
-            const result = { header: Headers.get(headers, scheme.signatureHeader), body: yield* outcome(webhook.verify(headers, bytes.subarray(1))), ...outcomes };
+            const outcomes = yield* Effect.all(Record.map({ signed: headers, ...tampered, forged, unsigned: Headers.remove(headers, scheme.signatureHeader) }, (changed) => outcome(receiver.verify(changed, bytes))));
+            const result = { header: Headers.get(headers, scheme.signatureHeader), body: yield* outcome(receiver.verify(headers, bytes.subarray(1))), ...outcomes };
             assert.deepStrictEqual(result, { header: Option.some(signed), body: 'Mismatch', signed: accepted, crowded: accepted, cut: 'Mismatch', relabelled: 'Mismatch', forged: 'Mismatch', unsigned: 'Unsigned' });
         }, Effect.provide(crypto)),
     );
+
     it.effect.each([
         { label: 'no id header', change: Headers.remove('webhook-id'), expected: 'Unsigned' },
         { label: 'no timestamp header', change: Headers.remove('webhook-timestamp'), expected: 'Unsigned' },
@@ -80,43 +89,145 @@ const signatures = (crypto: Crypto) => {
         'standard scheme: a request with $label verifies as $expected',
         Effect.fnUntraced(function* ({ change, expected }) {
             const { scheme, secret, id, at, bytes } = vectors.standard;
-            const webhook = yield* makeWebhook(scheme, secret);
+            const { sender, receiver } = yield* makePair(scheme, secret);
             yield* Duration.seconds(at).pipe(Duration.toMillis, TestClock.setTime);
-            assert.strictEqual(yield* outcome(webhook.verify(change(yield* webhook.sign(id, bytes)), bytes)), expected);
+            assert.strictEqual(yield* outcome(receiver.verify(change(yield* sender.sign(id, bytes)), bytes)), expected);
         }, Effect.provide(crypto)),
     );
+
     it.effect(
-        'standard scheme: refuses a secret holding no key, verifies with a secret written without its whsec_ prefix, and signs the bytes of a view alone',
+        'standard scheme: refuses empty secret, verifies unprefixed secret, and signs subarray bytes alone',
         Effect.fnUntraced(function* () {
             const { scheme, secret, id, at, bytes } = vectors.binary;
-            const [empty, webhook] = yield* Effect.all([Effect.match(makeWebhook(scheme, 'whsec_'), { onSuccess: () => 'built', onFailure: ({ _tag }) => _tag }), makeWebhook(scheme, secret)]);
+            const [empty, { sender }] = yield* Effect.all([Effect.match(makeReceiver(scheme, 'whsec_'), { onSuccess: Function.constant('built'), onFailure: ({ _tag }) => _tag }), makePair(scheme, secret)]);
             yield* Duration.seconds(at).pipe(Duration.toMillis, TestClock.setTime);
             const margin = encoder.encode('--');
-            const headers = yield* webhook.sign(id, Bytes.concat([margin, bytes, margin]).subarray(margin.length, margin.length + bytes.length));
-            const unprefixed = yield* Effect.flatMap(makeWebhook(scheme, secret.slice('whsec_'.length)), (reader) => outcome(reader.verify(headers, bytes))).pipe(Effect.orElseSucceed(Function.constant('refused at construction')));
+            const headers = yield* sender.sign(id, Bytes.concat([margin, bytes, margin]).subarray(margin.length, margin.length + bytes.length));
+            const unprefixed = yield* Effect.flatMap(makeReceiver(scheme, secret.slice('whsec_'.length)), (reader) => outcome(reader.verify(headers, bytes))).pipe(Effect.orElseSucceed(Function.constant('refused at construction')));
             assert.deepStrictEqual([empty, Headers.get(headers, scheme.signatureHeader), unprefixed], ['CryptoError', Option.some(vectors.binary.signed), vectors.binary.accepted]);
         }, Effect.provide(crypto)),
     );
+
     it.effect(
-        'standard scheme: signs a UTF-8 byte order mark like any other byte, decodes the JSON after it, and refuses invalid UTF-8 bytes inside JSON strings',
+        'standard scheme: signs a UTF-8 BOM like any other byte, decodes JSON after it, and refuses invalid UTF-8 bytes',
         Effect.fnUntraced(function* () {
             const { scheme, secret, id, bytes } = vectors.standard;
-            const webhook = yield* makeWebhook(scheme, secret);
-            const marked = Bytes.concat([encoder.encode('﻿'), bytes]);
-            const [headers, invalidHeaders] = yield* Effect.all([webhook.sign(id, marked), webhook.sign(id, invalidUtf8Json)]);
-            const [event, unmarked, invalid] = yield* Effect.all([Effect.match(webhook.verify(headers, marked), { onSuccess: (delivery) => delivery.event, onFailure: ({ _tag }) => _tag }), outcome(webhook.verify(headers, bytes)), outcome(webhook.verify(invalidHeaders, invalidUtf8Json))]);
+            const { sender, receiver } = yield* makePair(scheme, secret);
+            const marked = Bytes.concat([encoder.encode('\uFEFF'), bytes]);
+            const [headers, invalidHeaders] = yield* Effect.all([sender.sign(id, marked), sender.sign(id, invalidUtf8Json)]);
+            const [event, unmarked, invalid] = yield* Effect.all([Effect.match(receiver.verify(headers, marked), { onSuccess: (delivery) => delivery.event, onFailure: ({ _tag }) => _tag }), outcome(receiver.verify(headers, bytes)), outcome(receiver.verify(invalidHeaders, invalidUtf8Json))]);
             assert.deepStrictEqual([event, unmarked, invalid], [{ test: 2_432_232_314 }, 'Mismatch', 'SchemaError']);
         }, Effect.provide(crypto)),
     );
+
+    it.effect(
+        'signs and verifies slack, shopify, linear, and discord schemes across WebCrypto and NodeCrypto',
+        Effect.fnUntraced(function* () {
+            const body = encoder.encode(standard.body);
+            yield* Duration.seconds(standard.at).pipe(Duration.toMillis, TestClock.setTime);
+            const [slack, shopify, linear] = yield* Effect.all([makePair(Scheme.slack, 'slack_signing_secret'), makePair(Scheme.shopify, 'shopify_secret'), makePair(Scheme.linear, 'linear_secret')]);
+            const slackHeaders = yield* slack.sender.sign(standard.id, body);
+            const shopifyHeaders = yield* shopify.sender.sign(standard.id, body);
+            const linearHeaders = yield* linear.sender.sign(standard.id, body);
+            const sigService = yield* Signature.Signature;
+            const generated = yield* sigService.generateKeyPair(Signature.ed25519);
+            const discordPubHex = Hex.encode(yield* Signature.toBytes(generated.publicKey));
+            const discordEndpoint = Endpoint.make({ protocol: Scheme.discord, payload: Schema.Json, tolerance });
+            const [discordSender, discordReceiver] = yield* Effect.all([Sender.make({ endpoint: discordEndpoint, secrets: [generated.privateKey], destination: Destination.permissive }), Receiver.make({ endpoint: discordEndpoint, secrets: [Redacted.make(discordPubHex)] })]);
+            const discordHeaders = yield* discordSender.sign(standard.id, body);
+            const results = yield* Effect.all([
+                outcome(slack.receiver.verify(slackHeaders, body)),
+                outcome(shopify.receiver.verify(shopifyHeaders, body)),
+                outcome(linear.receiver.verify(linearHeaders, body)),
+                outcome(discordReceiver.verify(discordHeaders, body)),
+                outcome(discordReceiver.verify(discordHeaders, encoder.encode('{"tampered":true}'))),
+            ]);
+            assert.deepStrictEqual(results, ['verified', 'verified', 'verified', 'verified', 'Mismatch']);
+            assert.strictEqual(Option.getOrUndefined(Headers.get(slackHeaders, 'x-slack-signature'))?.startsWith('v0='), true);
+            assert.strictEqual(Option.isSome(Headers.get(shopifyHeaders, 'x-shopify-hmac-sha256')), true);
+            assert.strictEqual(Option.isSome(Headers.get(linearHeaders, 'linear-signature')), true);
+        }, Effect.provide(crypto)),
+    );
+
+    it.live(
+        'interoperates with standardwebhooks@1.4.1 for v2a asymmetric signatures and endpoint verification challenges',
+        Effect.fnUntraced(function* () {
+            const endpointId = 'ep_interoperability_1';
+            const scheme = Scheme.standardAsymmetric(endpointId);
+            const { privateKey, publicKey } = yield* Scheme.generateKeyPair();
+            const generatedSecret = yield* Scheme.generateSecret();
+            const now = yield* DateTime.now;
+            const body = encoder.encode(standard.body);
+            const endpoint = Endpoint.make({ protocol: scheme, payload: Schema.Json, tolerance });
+            const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint, secrets: [privateKey], destination: Destination.permissive }), Receiver.make({ endpoint, secrets: [Redacted.make(publicKey)] })]);
+            const ours = yield* sender.sign(standard.id, body);
+            const refVerifier = new standardwebhooks.WebhookAsymmetric(endpointId, [publicKey]);
+            const refSigner = new standardwebhooks.WebhookAsymmetricSigner(Redacted.value(privateKey));
+            const refVerified = refVerifier.verify(standard.body, { ...ours });
+            const refSig = refSigner.sign(endpointId, standard.id, DateTime.toDate(now), standard.body);
+            const fromRef = yield* receiver.verify(
+                Headers.fromInput({
+                    'webhook-id': standard.id,
+                    'webhook-timestamp': `${DateTime.toEpochSeconds(now)}`,
+                    'webhook-signature': refSig,
+                }),
+                body,
+            );
+            const challenge = 'challenge-token-2026';
+            const symRef = new standardwebhooks.Webhook(Redacted.value(generatedSecret));
+            const v1Ours = yield* Scheme.standard.signChallenge(generatedSecret, challenge);
+            const v2aOurs = yield* scheme.signChallenge(Redacted.make(publicKey), challenge);
+            symRef.verifyEndpointVerificationResponse(challenge, v1Ours);
+            refVerifier.verifyEndpointVerificationResponse(challenge, v2aOurs);
+            yield* Scheme.standard.verifyChallenge([generatedSecret], challenge, symRef.endpointVerificationResponse(challenge));
+            yield* scheme.verifyChallenge([Redacted.make(publicKey)], challenge, refVerifier.endpointVerificationResponse(challenge));
+            assert.deepStrictEqual([refVerified, fromRef.event], [{ test: 2_432_232_314 }, { test: 2_432_232_314 }]);
+        }, Effect.provide(crypto)),
+    );
+
+    it.effect(
+        'signs and verifies RFC 9421 HttpSignature across ed25519, ecdsa-p256, and hmac-sha256 with Content-Digest on Node and workerd',
+        Effect.fnUntraced(function* () {
+            const url = 'https://hooks.example.com/rfc9421';
+            const body = encoder.encode(standard.body);
+            yield* Duration.seconds(standard.at).pipe(Duration.toMillis, TestClock.setTime);
+            const sigService = yield* Signature.Signature;
+            const [edPair, ecPair] = yield* Effect.all([sigService.generateKeyPair(Signature.ed25519), sigService.generateKeyPair(Signature.ecdsaP256)]);
+            const edEndpoint = Endpoint.make({ protocol: HttpSignature.ed25519, payload: Schema.Json, tolerance });
+            const ecEndpoint = Endpoint.make({ protocol: HttpSignature.ecdsaP256, payload: Schema.Json, tolerance });
+            const hmacEndpoint = Endpoint.make({ protocol: HttpSignature.hmacSha256, payload: Schema.Json, tolerance });
+            const [edSender, edReceiver, ecSender, ecReceiver, hmacSender, hmacReceiver] = yield* Effect.all([
+                Sender.make({ endpoint: edEndpoint, secrets: [{ keyid: 'ed-1', key: edPair.privateKey }], destination: Destination.permissive }),
+                Receiver.make({ endpoint: edEndpoint, secrets: [{ keyid: 'ed-1', key: edPair.publicKey }] }),
+                Sender.make({ endpoint: ecEndpoint, secrets: [{ keyid: 'ec-1', key: ecPair.privateKey }], destination: Destination.permissive }),
+                Receiver.make({ endpoint: ecEndpoint, secrets: [{ keyid: 'ec-1', key: ecPair.publicKey }] }),
+                Sender.make({ endpoint: hmacEndpoint, secrets: [{ keyid: 'hm-1', key: Redacted.make('rfc9421-shared-secret') }], destination: Destination.permissive }),
+                Receiver.make({ endpoint: hmacEndpoint, secrets: [{ keyid: 'hm-1', key: Redacted.make('rfc9421-shared-secret') }] }),
+            ]);
+            const [edHeaders, ecHeaders, hmacHeaders] = yield* Effect.all([edSender.sign(standard.id, body, { method: 'POST', url }), ecSender.sign(standard.id, body, { method: 'POST', url }), hmacSender.sign(standard.id, body, { method: 'POST', url })]);
+            const results = yield* Effect.all([
+                outcome(edReceiver.verify(edHeaders, body, { method: 'POST', url })),
+                outcome(ecReceiver.verify(ecHeaders, body, { method: 'POST', url })),
+                outcome(hmacReceiver.verify(hmacHeaders, body, { method: 'POST', url })),
+                outcome(edReceiver.verify(edHeaders, encoder.encode('{"tampered":true}'), { method: 'POST', url })),
+                outcome(edReceiver.verify(edHeaders, body, { method: 'POST', url: 'https://other.example.com/rfc9421' })),
+                outcome(edReceiver.verify(Headers.remove(edHeaders, 'signature'), body, { method: 'POST', url })),
+            ]);
+            assert.deepStrictEqual(results, ['verified', 'verified', 'verified', 'Mismatch', 'Mismatch', 'Unsigned']);
+            assert.strictEqual(Option.isSome(Headers.get(edHeaders, 'content-digest')), true);
+            assert.strictEqual(Option.isSome(Headers.get(edHeaders, 'signature-input')), true);
+        }, Effect.provide(crypto)),
+    );
+
     it.live.each(Record.keys(references))(
         'exchanges signatures with the %s reference library',
         Effect.fnUntraced(function* (name) {
             const { scheme, secret, exchange } = references[name];
-            const webhook = yield* makeWebhook(scheme, secret);
+            const { sender, receiver } = yield* makePair(scheme, secret);
             const now = yield* DateTime.now;
             const bytes = encoder.encode(standard.body);
-            const { accepted, theirs } = yield* exchange(yield* webhook.sign(standard.id, bytes), now);
-            const { event } = yield* webhook.verify(Headers.fromInput(theirs), bytes);
+            const { accepted, theirs } = yield* exchange(yield* sender.sign(standard.id, bytes), now);
+            const { event } = yield* receiver.verify(Headers.fromInput(theirs), bytes);
             assert.deepStrictEqual([accepted, event], [true, { test: 2_432_232_314 }]);
         }, Effect.provide(crypto)),
     );

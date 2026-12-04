@@ -149,9 +149,9 @@ class Scheme<out ESecret = EncodingError.EncodingError, out ESign = CryptoError.
         signatureHeader: string,
         label: string,
         options: {
-            readonly timestamp?: string;
-            readonly idHeader?: string;
-            readonly algorithm?: Mac.Algorithm;
+            readonly timestamp?: string | undefined;
+            readonly idHeader?: string | undefined;
+            readonly algorithm?: Mac.Algorithm | undefined;
         } = {},
     ) =>
         new Scheme<never, CryptoError.CryptoError, Mac.Mac, Redacted.Redacted<string> | Mac.Key>({
@@ -313,7 +313,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out ESign = CryptoError.
     // --- [PROTOCOL]
 
     signMessage(
-        keys: readonly { readonly label: string; readonly sign: (content: Uint8Array) => Effect.Effect<Uint8Array, ESign> }[],
+        keys: Array.NonEmptyReadonlyArray<{ readonly label: string; readonly sign: (content: Uint8Array) => Effect.Effect<Uint8Array, ESign> }>,
         input: {
             readonly id: string;
             readonly method: string;
@@ -335,7 +335,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out ESign = CryptoError.
     }
 
     verifyMessage(
-        keys: readonly { readonly label: string; readonly verify: (signature: Uint8Array, content: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError> }[],
+        keys: Array.NonEmptyReadonlyArray<{ readonly label: string; readonly verify: (signature: Uint8Array, content: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError> }>,
         input: {
             readonly method: string;
             readonly url: string;

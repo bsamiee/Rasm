@@ -1,29 +1,37 @@
-import { TailscaleEvent } from '@rasm/webhooks/tailscale';
-import { Array, Config, Effect, Record, type Redacted, Schema, String } from 'effect';
-import { HttpRouter } from 'effect/http';
+import { Tailscale } from '@rasm/webhooks/providers/tailscale';
+import { Receiver } from '@rasm/webhooks/receiver';
+import { Array, Config, Effect, Function, Record, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const tailscaleLog = TailscaleEvent.matchOrElse({ KeyExpiry: () => Effect.logWarning, Policy: () => Effect.logWarning }, () => Effect.logInfo);
-const logTailscale = Effect.fnUntraced(
-    function* (name: string, id: string, events: typeof TailscaleEvent.Batch.Type) {
-        const prefix = (field: string) => `${name}.${field}`;
-        const encoded = yield* Effect.orDie(Schema.encodeEffect(TailscaleEvent.Batch)(events));
-        yield* Effect.forEach(Array.zip(events, encoded), ([event, { data, ...fields }]) => Effect.annotateLogs(tailscaleLog(event)('Webhook event'), { 'webhook.sender': name, 'webhook.id': id, ...Record.mapKeys<string, unknown, string>({ ...fields, ...data }, prefix) }), { discard: true });
-    },
-    (effect, name) => Effect.withSpan(effect, `${name} delivery`),
-);
+const encodeTailscale = Schema.encodeEffect(Tailscale.Batch);
+const isTailscaleWarning = Tailscale.Event.isAnyOf(['KeyExpiry', 'Policy']);
+const logTailscale = ({ id, event: events }: { readonly id: string; readonly event: typeof Tailscale.Batch.Type }) =>
+    encodeTailscale(events).pipe(
+        Effect.orDie,
+        Effect.map(
+            Array.zipWith(events, ({ data, ...fields }, event) =>
+                Effect.annotateLogs(
+                    (isTailscaleWarning(event) ? Effect.logWarning : Effect.logInfo)('Webhook event'),
+                    Record.mapKeys<string, unknown, string>({ ...fields, ...data }, (field) => `tailscale.${field}`),
+                ),
+            ),
+        ),
+        Effect.flatMap(Effect.forEach(Function.identity, { discard: true })),
+        Effect.annotateLogs({ 'webhook.sender': 'tailscale', 'webhook.id': id }),
+        Effect.withSpan('tailscale delivery'),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const senders = {
-    tailscale: Effect.fnUntraced(function* (name: string, secret: Redacted.Redacted) {
-        const webhook = yield* TailscaleEvent.webhook([secret]);
-        const enqueue = yield* webhook.queue({ name }, ({ id, event }) => logTailscale(name, id, event));
-        return HttpRouter.route('POST', `/${name}`, webhook.receive(enqueue));
+const routes = Receiver.router([
+    Receiver.mount(Tailscale.endpoint, {
+        path: '/tailscale',
+        secrets: Config.map(Config.Redacted('TAILSCALE_WEBHOOK_SECRET'), Array.of),
+        queue: { name: 'tailscale' },
+        handle: logTailscale,
     }),
-} as const;
-const routes = HttpRouter.addAll(Effect.forEach(Record.toEntries(senders), ([name, sender]) => Effect.flatMap(Config.Redacted(`${String.toUpperCase(name)}_WEBHOOK_SECRET`), (secret) => sender(name, secret))));
+]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

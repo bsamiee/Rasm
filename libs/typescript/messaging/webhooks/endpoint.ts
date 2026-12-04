@@ -1,4 +1,4 @@
-import { ByteSize, Cause, Data, type DateTime, Duration, Effect, type JsonSchema, Option, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
+import { type Array, ByteSize, Cause, Data, type DateTime, Duration, Effect, type JsonSchema, Option, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import type { Headers } from 'effect/http';
 import type { WebhookError } from '#/error';
@@ -19,16 +19,13 @@ const utf8 = Schema.Uint8Array.pipe(
         encode: SchemaGetter.transform((text) => encoder.encode(text)),
     }),
 );
-const jsonBytes = utf8.pipe(Schema.decodeTo(Schema.fromJsonString(Schema.Unknown)));
-const decodeJsonBytes = Schema.decodeEffect(jsonBytes);
-const encodeJsonBytes = Schema.encodeEffect(jsonBytes);
 
 class Endpoint<
     out P extends {
         readonly signatureHeader: string;
         loadKey(input: never): Effect.Effect<{ readonly canSign: boolean }, unknown, unknown>;
         signMessage(
-            keys: readonly never[],
+            keys: Array.NonEmptyReadonlyArray<never>,
             input: {
                 readonly id: string;
                 readonly method: string;
@@ -39,7 +36,7 @@ class Endpoint<
             },
         ): Effect.Effect<Headers.Headers, unknown>;
         verifyMessage(
-            keys: readonly never[],
+            keys: Array.NonEmptyReadonlyArray<never>,
             input: {
                 readonly method: string;
                 readonly url: string;
@@ -53,7 +50,7 @@ class Endpoint<
         readonly signatureHeader: string;
         loadKey(input: never): Effect.Effect<{ readonly canSign: boolean }, unknown, unknown>;
         signMessage(
-            keys: readonly never[],
+            keys: Array.NonEmptyReadonlyArray<never>,
             input: {
                 readonly id: string;
                 readonly method: string;
@@ -64,7 +61,7 @@ class Endpoint<
             },
         ): Effect.Effect<Headers.Headers, unknown>;
         verifyMessage(
-            keys: readonly never[],
+            keys: Array.NonEmptyReadonlyArray<never>,
             input: {
                 readonly method: string;
                 readonly url: string;
@@ -88,11 +85,11 @@ class Endpoint<
     static readonly make = <Protocol extends Endpoint['protocol'], Payload extends Schema.Top>(options: {
         readonly protocol: Protocol;
         readonly payload: Payload;
-        readonly tolerance?: Duration.Input;
-        readonly maxBodySize?: ByteSize.Input;
-        readonly contentType?: string;
-        readonly idPrefix?: string;
-        readonly eventType?: (event: Payload['Type']) => string;
+        readonly tolerance?: Duration.Input | undefined;
+        readonly maxBodySize?: ByteSize.Input | undefined;
+        readonly contentType?: string | undefined;
+        readonly idPrefix?: string | undefined;
+        readonly eventType?: ((event: Payload['Type']) => string) | undefined;
     }) => {
         const tolerance = options.tolerance === undefined ? defaultTolerance : Duration.fromInputUnsafe(options.tolerance);
         if (Duration.isLessThan(tolerance, Duration.zero)) {
@@ -114,11 +111,11 @@ class Endpoint<
     }
 
     decode(bytes: Uint8Array, options?: SchemaAST.ParseOptions): Effect.Effect<S['Type'], Schema.SchemaError, S['DecodingServices']> {
-        return Effect.flatMap(decodeJsonBytes(bytes, options), (parsed) => Schema.decodeUnknownEffect(Schema.toCodecJson(this.payload))(parsed, options));
+        return Schema.decodeEffect(this.asCodec())(bytes, options);
     }
 
     encode(event: S['Type'], options?: SchemaAST.ParseOptions): Effect.Effect<Uint8Array, Schema.SchemaError, S['EncodingServices']> {
-        return Effect.flatMap(Schema.encodeEffect(Schema.toCodecJson(this.payload))(event, options), (encoded) => encodeJsonBytes(encoded, options));
+        return Schema.encodeEffect(this.asCodec())(event, options);
     }
 
     eventTypeOf(event: S['Type']): Option.Option<string> {

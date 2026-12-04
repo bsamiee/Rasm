@@ -10,11 +10,11 @@ import { WebhookError } from '#/error';
 type AsymmetricAlgorithm = 'ed25519' | 'ecdsa-p256-sha256' | 'ecdsa-p384-sha384' | 'rsa-pss-sha512';
 type Algorithm = AsymmetricAlgorithm | 'hmac-sha256';
 type ContentDigestAlgorithm = 'sha-256' | 'sha-512';
-type KeyEntry<M> = M | { readonly keyid?: string; readonly key: M };
+type KeyEntry<M> = M | { readonly keyid?: string | undefined; readonly key: M };
 
 interface VerifyKey {
     readonly keyid: string | undefined;
-    readonly verify: (data: Uint8Array, signature: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>;
+    readonly verify: (signature: Uint8Array, data: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>;
     readonly digest: ((body: Uint8Array) => Effect.Effect<Uint8Array>) | undefined;
 }
 
@@ -57,7 +57,7 @@ class HmacLoader extends Data.Class<{ readonly algorithm: 'hmac-sha256' }> {
                 algorithm: this.algorithm,
                 canSign: true,
                 sign: (data: Uint8Array) => mac.sign(key, data),
-                verify: (data: Uint8Array, signature: Uint8Array) => mac.verify(key, signature, data),
+                verify: (signature: Uint8Array, data: Uint8Array) => mac.verify(key, signature, data),
             };
         });
     }
@@ -78,7 +78,7 @@ class AsymmetricLoader<Alg extends AsymmetricAlgorithm, Spec extends Signature.A
                     algorithm: this.algorithm,
                     canSign: true,
                     sign: (data: Uint8Array): Effect.Effect<Uint8Array, CryptoError.CryptoError | Cause.IllegalArgumentError> => signer.sign(key, data),
-                    verify: (data: Uint8Array, signature: Uint8Array) => signer.verify(publicKey, signature, data),
+                    verify: (signature: Uint8Array, data: Uint8Array) => signer.verify(publicKey, signature, data),
                 };
             }
             return {
@@ -86,7 +86,7 @@ class AsymmetricLoader<Alg extends AsymmetricAlgorithm, Spec extends Signature.A
                 algorithm: this.algorithm,
                 canSign: false,
                 sign: (): Effect.Effect<Uint8Array, CryptoError.CryptoError | Cause.IllegalArgumentError> => publicKeySignError,
-                verify: (data: Uint8Array, signature: Uint8Array) => signer.verify(key, signature, data),
+                verify: (signature: Uint8Array, data: Uint8Array) => signer.verify(key, signature, data),
             };
         });
     }
@@ -104,7 +104,7 @@ class HttpSignature<
     out Alg extends 'ed25519' | 'ecdsa-p256-sha256' | 'ecdsa-p384-sha384' | 'rsa-pss-sha512' | 'hmac-sha256' = 'ed25519' | 'ecdsa-p256-sha256' | 'ecdsa-p384-sha384' | 'rsa-pss-sha512' | 'hmac-sha256',
     out ESign = CryptoError.CryptoError | Cause.IllegalArgumentError,
     out R = Mac.Mac | Signature.Signature | Digest.Digest,
-    in K = Redacted.Redacted<string> | KeyFormat.JsonWebKey | { readonly keyid?: string; readonly key: Redacted.Redacted<string> | KeyFormat.JsonWebKey },
+    in K = Redacted.Redacted<string> | KeyFormat.JsonWebKey | { readonly keyid?: string | undefined; readonly key: Redacted.Redacted<string> | KeyFormat.JsonWebKey },
 > extends Data.Class<{
     readonly signatureHeader: 'signature';
     readonly algorithm: Alg;
@@ -121,7 +121,7 @@ class HttpSignature<
                 readonly algorithm: Alg;
                 readonly canSign: boolean;
                 readonly sign: (data: Uint8Array) => Effect.Effect<Uint8Array, ESign>;
-                readonly verify: (data: Uint8Array, signature: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>;
+                readonly verify: (signature: Uint8Array, data: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>;
             },
             CryptoError.CryptoError,
             R
@@ -133,12 +133,12 @@ class HttpSignature<
 
     static make<Alg extends 'ed25519' | 'ecdsa-p256-sha256' | 'ecdsa-p384-sha384' | 'rsa-pss-sha512' | 'hmac-sha256'>(options: {
         readonly algorithm: Alg;
-        readonly label?: string;
-        readonly components?: readonly SignatureComponent[];
+        readonly label?: string | undefined;
+        readonly components?: readonly SignatureComponent[] | undefined;
         readonly contentDigest: undefined;
-        readonly tag?: string;
-        readonly expires?: Duration.Input;
-        readonly idHeader?: string;
+        readonly tag?: string | undefined;
+        readonly expires?: Duration.Input | undefined;
+        readonly idHeader?: string | undefined;
     }): HttpSignature<
         Alg,
         Alg extends 'hmac-sha256' ? CryptoError.CryptoError : CryptoError.CryptoError | Cause.IllegalArgumentError,
@@ -153,7 +153,7 @@ class HttpSignature<
               readonly 'rsa-pss-sha512': Signature.PrivateKey<Signature.RsaPss> | Signature.PublicKey<Signature.RsaPss>;
           }[Alg]
         | {
-              readonly keyid?: string;
+              readonly keyid?: string | undefined;
               readonly key:
                   | Redacted.Redacted<string>
                   | KeyFormat.JsonWebKey
@@ -168,12 +168,12 @@ class HttpSignature<
     >;
     static make<Alg extends 'ed25519' | 'ecdsa-p256-sha256' | 'ecdsa-p384-sha384' | 'rsa-pss-sha512' | 'hmac-sha256'>(options: {
         readonly algorithm: Alg;
-        readonly label?: string;
-        readonly components?: readonly SignatureComponent[];
+        readonly label?: string | undefined;
+        readonly components?: readonly SignatureComponent[] | undefined;
         readonly contentDigest?: 'sha-256' | 'sha-512' | undefined;
-        readonly tag?: string;
-        readonly expires?: Duration.Input;
-        readonly idHeader?: string;
+        readonly tag?: string | undefined;
+        readonly expires?: Duration.Input | undefined;
+        readonly idHeader?: string | undefined;
     }): HttpSignature<
         Alg,
         Alg extends 'hmac-sha256' ? CryptoError.CryptoError : CryptoError.CryptoError | Cause.IllegalArgumentError,
@@ -188,7 +188,7 @@ class HttpSignature<
               readonly 'rsa-pss-sha512': Signature.PrivateKey<Signature.RsaPss> | Signature.PublicKey<Signature.RsaPss>;
           }[Alg]
         | {
-              readonly keyid?: string;
+              readonly keyid?: string | undefined;
               readonly key:
                   | Redacted.Redacted<string>
                   | KeyFormat.JsonWebKey
@@ -203,13 +203,17 @@ class HttpSignature<
     >;
     static make(options: {
         readonly algorithm: 'ed25519' | 'ecdsa-p256-sha256' | 'ecdsa-p384-sha384' | 'rsa-pss-sha512' | 'hmac-sha256';
-        readonly label?: string;
-        readonly components?: readonly SignatureComponent[];
+        readonly label?: string | undefined;
+        readonly components?: readonly SignatureComponent[] | undefined;
         readonly contentDigest?: 'sha-256' | 'sha-512' | undefined;
-        readonly tag?: string;
-        readonly expires?: Duration.Input;
-        readonly idHeader?: string;
+        readonly tag?: string | undefined;
+        readonly expires?: Duration.Input | undefined;
+        readonly idHeader?: string | undefined;
     }): HttpSignature {
+        const expires = options.expires === undefined ? undefined : Duration.fromInputUnsafe(options.expires);
+        if (expires !== undefined && (!Duration.isFinite(expires) || Duration.isLessThan(expires, Duration.zero))) {
+            throw new Cause.IllegalArgumentError(`expires must be a finite non-negative duration, received ${Duration.format(expires)}`);
+        }
         const contentDigest = 'contentDigest' in options ? options.contentDigest : 'sha-256';
         const idHeader = options.idHeader === undefined ? undefined : String.toLowerCase(options.idHeader);
         const base = options.components ?? defaultComponents;
@@ -223,7 +227,7 @@ class HttpSignature<
             components,
             contentDigest,
             tag: options.tag,
-            expires: options.expires === undefined ? undefined : Duration.fromInputUnsafe(options.expires),
+            expires,
             idHeader,
             digest,
         };
@@ -236,7 +240,7 @@ class HttpSignature<
                         readonly algorithm: A;
                         readonly canSign: boolean;
                         readonly sign: (data: Uint8Array) => Effect.Effect<Uint8Array, E>;
-                        readonly verify: (data: Uint8Array, signature: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>;
+                        readonly verify: (signature: Uint8Array, data: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>;
                     },
                     CryptoError.CryptoError,
                     S
@@ -267,7 +271,7 @@ class HttpSignature<
             readonly algorithm: Alg;
             readonly canSign: boolean;
             readonly sign: (data: Uint8Array) => Effect.Effect<Uint8Array, ESign>;
-            readonly verify: (data: Uint8Array, signature: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>;
+            readonly verify: (signature: Uint8Array, data: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>;
             readonly digest: ((body: Uint8Array) => Effect.Effect<Uint8Array>) | undefined;
         },
         CryptoError.CryptoError,
@@ -279,12 +283,12 @@ class HttpSignature<
     // --- [PROTOCOL]
 
     signMessage(
-        keys: readonly {
+        keys: Array.NonEmptyReadonlyArray<{
             readonly keyid: string | undefined;
             readonly algorithm: Alg;
             readonly sign: (data: Uint8Array) => Effect.Effect<Uint8Array, ESign>;
             readonly digest: ((body: Uint8Array) => Effect.Effect<Uint8Array>) | undefined;
-        }[],
+        }>,
         input: {
             readonly id: string;
             readonly method: string;
@@ -295,9 +299,6 @@ class HttpSignature<
         },
     ): Effect.Effect<Headers.Headers, ESign | Cause.IllegalArgumentError> {
         return Effect.gen({ self: this }, function* () {
-            if (!Array.isReadonlyArrayNonEmpty(keys)) {
-                return yield* new Cause.IllegalArgumentError('signature: at least one signing key is required');
-            }
             const runExit = Effect.runPromiseExitWith(yield* Effect.context<never>());
             const created = DateTime.toEpochSeconds(input.now);
             const expires = this.expires === undefined ? undefined : created + Math.floor(Duration.toSeconds(this.expires));
@@ -337,11 +338,11 @@ class HttpSignature<
     }
 
     verifyMessage(
-        keys: readonly {
+        keys: Array.NonEmptyReadonlyArray<{
             readonly keyid: string | undefined;
-            readonly verify: (data: Uint8Array, signature: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>;
+            readonly verify: (signature: Uint8Array, data: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>;
             readonly digest: ((body: Uint8Array) => Effect.Effect<Uint8Array>) | undefined;
-        }[],
+        }>,
         input: {
             readonly method: string;
             readonly url: string;
@@ -374,7 +375,7 @@ class HttpSignature<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isWrappedKey = <M>(input: KeyEntry<M>): input is { readonly keyid?: string; readonly key: M } => Predicate.isObject(input) && Predicate.hasProperty(input, 'key') && !Redacted.isRedacted(input) && !Mac.isKey(input) && !Signature.isPrivateKey(input) && !Signature.isPublicKey(input);
+const isWrappedKey = <M>(input: KeyEntry<M>): input is { readonly keyid?: string | undefined; readonly key: M } => Predicate.isObject(input) && Predicate.hasProperty(input, 'key') && !Redacted.isRedacted(input) && !Mac.isKey(input) && !Signature.isPrivateKey(input) && !Signature.isPublicKey(input);
 
 const unwrapKey = <M>(input: KeyEntry<M>): { readonly keyid: string | undefined; readonly key: M } => (isWrappedKey(input) ? { keyid: input.keyid, key: input.key } : { keyid: undefined, key: input });
 
@@ -502,7 +503,7 @@ const verifyWithLabel = (
             algorithm: protocol.algorithm,
             verify: (data: Uint8Array, signature: Uint8Array) =>
                 runExit(
-                    Effect.findFirst(active, (key) => key.verify(data, signature)),
+                    Effect.findFirst(active, (key) => key.verify(signature, data)),
                     { signal },
                 ).then(capture),
         };

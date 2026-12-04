@@ -4,4 +4,4 @@ import { signatures } from '#/signatures';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-signatures(Layer.mergeAll(Mac.layerWebCrypto, Signature.layerWebCrypto, Digest.layerWebCrypto).pipe(Layer.provide(SecureRandom.layerWebCrypto)));
+signatures(Layer.mergeAll(Mac.layerWebCrypto, Signature.layerWebCrypto, Digest.layerWebCrypto).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)));
