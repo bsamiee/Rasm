@@ -28,7 +28,6 @@ internal sealed partial class DarkroomReason : IFaultReason {
     public static readonly DarkroomReason Untitled = new("document never saved");
     public static readonly DarkroomReason Unrendered = new("rendering failed");
     public static readonly DarkroomReason Unsaved = new("rendering ended unsaved");
-    public static readonly DarkroomReason Unrecorded = new("rendering has no saved state");
     public static readonly DarkroomReason SystemCall = new("system call failed");
     public static readonly DarkroomReason Unviewed = new("names no view in the document");
     public static readonly DarkroomReason Overscan = new("sets overscan outside the active viewport");
