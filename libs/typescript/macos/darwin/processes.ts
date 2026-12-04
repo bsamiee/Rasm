@@ -52,7 +52,6 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             Effect.sync(() => native.sysctl(Int32Array.of(CTL_KERN, KERN_ARGMAX), 2, limit, BigUint64Array.of(BigInt(limit.byteLength)), null, 0n) !== 0),
         );
         const [argmax = 0] = limit;
-        const [audit, information] = yield* Effect.all([Schema.decodeUnknownEffect(Schema.String)(cf.readSymbol('kSecGuestAttributeAudit')), Effect.all(Record.map(sdk.symbols.SecCodeCopySigningInformation, (_, symbol) => Schema.decodeUnknownEffect(Schema.String)(cf.readSymbol(symbol))))]).pipe(Effect.orDie);
         const started = (record: Uint8Array) => DateTime.makeUnsafe(Number(read(record, kinfoFields['kp_proc.p_starttime.tv_sec'])) * 1000 + Math.trunc(Number(read(record, kinfoFields['kp_proc.p_starttime.tv_usec'])) / 1000));
         const kernel = (pid: number) =>
             Effect.suspend(() => {
@@ -131,7 +130,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 if (tokened !== 0) {
                     return yield* machRefused(call('code', 'task_info', target.pid), tokened);
                 }
-                const status = native.SecCodeCopyGuestWithAttributes(null, cf.createValue({ [audit]: new Uint8Array(token.buffer) }, stack), 0, held);
+                const status = native.SecCodeCopyGuestWithAttributes(null, cf.createValue({ [sdk.strings.SecCodeCopyGuestWithAttributes.kSecGuestAttributeAudit]: new Uint8Array(token.buffer) }, stack), 0, held);
                 if (status !== errSecSuccess) {
                     return yield* cf.securityRefused(call('code', 'SecCodeCopyGuestWithAttributes', target.pid), status);
                 }
@@ -203,7 +202,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 if (status !== errSecSuccess) {
                     return yield* cf.securityRefused(called, status);
                 }
-                const signed = yield* cf.readDictionary(owned.adopt(copied[0] ?? 0n, native.CFRelease), information, called);
+                const signed = yield* cf.readDictionary(owned.adopt(copied[0] ?? 0n, native.CFRelease), sdk.strings.SecCodeCopySigningInformation, called);
                 const numbers = yield* Schema.decodeUnknownEffect(SigningNumbers)(signed);
                 const algorithm = (value: number) => enumerator(SecCSDigestAlgorithm, value, called);
                 return {

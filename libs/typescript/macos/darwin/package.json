@@ -73,7 +73,7 @@
                     "commands": [
                         "git clean -dffxq -- .cache",
                         "mkdir .cache",
-                        "xcrun clang -std=c23 -Wall -Wextra -Werror -o .cache/sdk sdk.c",
+                        "xcrun clang -std=c23 -Wall -Wextra -Werror -framework CoreFoundation -framework Security -o .cache/sdk sdk.c",
                         ".cache/sdk > sdk.json",
                         "git clean -dffxq -- .cache"
                     ],
@@ -89,6 +89,9 @@
                     {
                         "runtime": "xcrun --show-sdk-build-version"
                     },
+                    {
+                        "runtime": "sw_vers -buildVersion"
+                    },
                     "platform",
                     {
                         "externalDependencies": []
@@ -98,7 +101,7 @@
                     "{projectRoot}/sdk.json"
                 ],
                 "metadata": {
-                    "description": "Compiles sdk.c against the macOS SDK and writes the struct layouts, constants, and os_log argument encoding it prints to sdk.json"
+                    "description": "Compiles sdk.c against the macOS SDK and writes the struct layouts, constants, key and notification names, and os_log argument encoding it prints to sdk.json"
                 }
             }
         }

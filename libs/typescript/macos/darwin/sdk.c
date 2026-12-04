@@ -56,9 +56,9 @@ typedef struct {
         unsigned long long: "u64", \
         float: "f32", \
         double: "f64")
-#define BYTES(record, member) {.name = #member, .offset = offsetof(struct record, member), .size = sizeof(MEMBER(record, member)), .type = nullptr, .unit = nullptr}
-#define NUMBER(record, member) {.name = #member, .offset = offsetof(struct record, member), .size = sizeof(MEMBER(record, member)), .type = FFI_TYPE(MEMBER(record, member)), .unit = nullptr}
-#define MEASURE(record, member, measure) {.name = #member, .offset = offsetof(struct record, member), .size = sizeof(MEMBER(record, member)), .type = FFI_TYPE(MEMBER(record, member)), .unit = measure}
+#define BYTES(record, member) {.name = #member, .offset = offsetof(struct record, member), .size = sizeof(MEMBER(record, member))}
+#define NUMBER(record, member) {.name = #member, .offset = offsetof(struct record, member), .type = FFI_TYPE(MEMBER(record, member))}
+#define MEASURE(record, member, measure) {.name = #member, .offset = offsetof(struct record, member), .type = FFI_TYPE(MEMBER(record, member)), .unit = measure}
 
 typedef struct {
     const char* name;
@@ -91,47 +91,26 @@ typedef struct {
         .name = #type, .count = sizeof((const constant[]){__VA_ARGS__}) / sizeof(constant), .members = (const constant[]) { __VA_ARGS__ } \
     }
 
-typedef struct {
+typedef struct text {
     const char* name;
-    const char* value;
+    const char* literal;
+    CFStringRef string;
+    const struct text* values;
 } text;
 
-#define TEXT(symbol) {.name = #symbol, .value = symbol}
-
-typedef struct {
-    const char* name;
-    size_t count;
-    const text* members;
-} texts;
-
+#define SPELLING(symbol) .literal = _Generic((symbol), CFStringRef: nullptr, default: (symbol)), .string = _Generic((symbol), CFStringRef: (symbol), default: nullptr)
+#define TEXT(symbol) {.name = #symbol, SPELLING(symbol)}
 #define TEXTS(group, ...) \
     { \
-        .name = #group, .count = sizeof((const text[]){__VA_ARGS__}) / sizeof(text), .members = (const text[]) { __VA_ARGS__ } \
-    }
-
-typedef struct {
-    const char* name;
-    size_t count;
-    const char* const* values;
-} key;
-
-#define SYMBOL(symbol) &#symbol[0 * sizeof(symbol)]
-#define KEY(symbol, ...) \
-    { \
-        .name = SYMBOL(symbol), .count = sizeof((const char* const[]){nullptr __VA_OPT__(, ) __VA_ARGS__}) / sizeof(const char*) - 1, .values = (const char* const[]) { \
-            nullptr __VA_OPT__(, ) __VA_ARGS__ \
+        .name = #group, .values = (const text[]) { \
+            __VA_ARGS__, {} \
         } \
     }
-
-typedef struct {
-    const char* name;
-    size_t count;
-    const key* keys;
-} symbols;
-
-#define SYMBOLS(group, ...) \
+#define KEY(symbol, ...) \
     { \
-        .name = #group, .count = sizeof((const key[]){__VA_ARGS__}) / sizeof(key), .keys = (const key[]) { __VA_ARGS__ } \
+        .name = #symbol, .values = (const text[]) { \
+            {.name = "key", SPELLING(symbol)}, {.name = "values", .values = (const text[]){__VA_ARGS__ __VA_OPT__(, ){}}}, {} \
+        } \
     }
 
 // --- [TABLES] --------------------------------------------------------------------------
@@ -236,7 +215,6 @@ static const constant constants[] = {
     CONSTANT(PROC_PIDARCHINFO),
     CONSTANT(PROC_PIDPATHINFO_MAXSIZE),
     CONSTANT(RUSAGE_INFO_V6),
-    CONSTANT(NOTIFY_STATUS_OK),
     CONSTANT(NOTIFY_REUSE),
     CONSTANT(DISPATCH_QUEUE_PRIORITY_DEFAULT),
     CONSTANT(errSecSuccess),
@@ -372,214 +350,241 @@ static const enumeration enumerations[] = {
                 CONSTANT(kSecCodeSignatureHashSHA512)),
 };
 
-static const texts strings[] = {
-    TEXTS(IOPowerSources, TEXT(kIOPSNotifyLowBattery), TEXT(kIOPSNotifyTimeRemaining), TEXT(kIOPSNotifyPowerSource), TEXT(kIOPSNotifyAttach), TEXT(kIOPSNotifyAnyPowerSource)),
-    TEXTS(IOPSGetProvidingPowerSourceType, TEXT(kIOPMACPowerKey), TEXT(kIOPMBatteryPowerKey), TEXT(kIOPMUPSPowerKey)),
-    TEXTS(IOPSGetPowerSourceDescription,
-          TEXT(kIOPSPowerSourceIDKey),
-          TEXT(kIOPSPowerSourceStateKey),
-          TEXT(kIOPSCurrentCapacityKey),
-          TEXT(kIOPSMaxCapacityKey),
-          TEXT(kIOPSDesignCapacityKey),
-          TEXT(kIOPSNominalCapacityKey),
-          TEXT(kIOPSTimeToEmptyKey),
-          TEXT(kIOPSTimeToFullChargeKey),
-          TEXT(kIOPSIsChargingKey),
-          TEXT(kIOPSIsChargedKey),
-          TEXT(kIOPSIsFinishingChargeKey),
-          TEXT(kIOPSInternalFailureKey),
-          TEXT(kIOPSIsPresentKey),
-          TEXT(kIOPSVoltageKey),
-          TEXT(kIOPSCurrentKey),
-          TEXT(kIOPSTemperatureKey),
-          TEXT(kIOPSNameKey),
-          TEXT(kIOPSTypeKey),
-          TEXT(kIOPSTransportTypeKey),
-          TEXT(kIOPSVendorIDKey),
-          TEXT(kIOPSProductIDKey),
-          TEXT(kIOPSVendorDataKey),
-          TEXT(kIOPSBatteryHealthKey),
-          TEXT(kIOPSBatteryHealthConditionKey),
-          TEXT(kIOPSBatteryFailureModesKey),
-          TEXT(kIOPSHealthConfidenceKey),
-          TEXT(kIOPSMaxErrKey),
-          TEXT(kIOPSHardwareSerialNumberKey),
-          TEXT(kIOPSLowWarnLevelKey),
-          TEXT(kIOPSDeadWarnLevelKey)),
-    TEXTS(IOPSCopyExternalPowerAdapterDetails,
-          TEXT(kIOPSPowerAdapterIDKey),
-          TEXT(kIOPSPowerAdapterWattsKey),
-          TEXT(kIOPSPowerAdapterRevisionKey),
-          TEXT(kIOPSPowerAdapterSerialNumberKey),
-          TEXT(kIOPSPowerAdapterFamilyKey),
-          TEXT(kIOPSPowerAdapterCurrentKey),
-          TEXT(kIOPSPowerAdapterSourceKey)),
-    TEXTS(IOPMLib, TEXT(kIOSystemLoadAdvisoryNotifyName)),
-};
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-static const symbols references[] = {
-    SYMBOLS(SecCodeCopySigningInformation,
-            KEY(kSecCodeInfoCertificates),
-            KEY(kSecCodeInfoChangedFiles),
-            KEY(kSecCodeInfoCMS),
-            KEY(kSecCodeInfoTotalSignatures),
-            KEY(kSecCodeInfoChosenSignature),
-            KEY(kSecCodeInfoDesignatedRequirement),
-            KEY(kSecCodeInfoEntitlements),
-            KEY(kSecCodeInfoEntitlementsDict),
-            KEY(kSecCodeInfoFlags),
-            KEY(kSecCodeInfoFormat),
-            KEY(kSecCodeInfoDigestAlgorithm),
-            KEY(kSecCodeInfoDigestAlgorithms),
-            KEY(kSecCodeInfoPlatformIdentifier),
-            KEY(kSecCodeInfoIdentifier),
-            KEY(kSecCodeInfoImplicitDesignatedRequirement),
-            KEY(kSecCodeInfoDefaultDesignatedLightweightCodeRequirement),
-            KEY(kSecCodeInfoMainExecutable),
-            KEY(kSecCodeInfoPList),
-            KEY(kSecCodeInfoRequirements),
-            KEY(kSecCodeInfoRequirementData),
-            KEY(kSecCodeInfoSource),
-            KEY(kSecCodeInfoStatus),
-            KEY(kSecCodeInfoTeamIdentifier),
-            KEY(kSecCodeInfoTime),
-            KEY(kSecCodeInfoTimestamp),
-            KEY(kSecCodeInfoTrust),
-            KEY(kSecCodeInfoUnique),
-            KEY(kSecCodeInfoCdHashes),
-            KEY(kSecCodeInfoRuntimeVersion),
-            KEY(kSecCodeInfoStapledNotarizationTicket),
-            KEY(kSecCodeInfoSignerInfoSKID)),
-    SYMBOLS(SecItem,
-            KEY(kSecClass, SYMBOL(kSecClassInternetPassword), SYMBOL(kSecClassGenericPassword), SYMBOL(kSecClassCertificate), SYMBOL(kSecClassKey), SYMBOL(kSecClassIdentity)),
-            KEY(kSecAttrAccessible,
-                SYMBOL(kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly),
-                SYMBOL(kSecAttrAccessibleWhenUnlockedThisDeviceOnly),
-                SYMBOL(kSecAttrAccessibleWhenUnlocked),
-                SYMBOL(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly),
-                SYMBOL(kSecAttrAccessibleAfterFirstUnlock)),
-            KEY(kSecAttrAccessGroup, SYMBOL(kSecAttrAccessGroupToken)),
-            KEY(kSecAttrSynchronizable, SYMBOL(kSecAttrSynchronizableAny)),
-            KEY(kSecAttrCreationDate),
-            KEY(kSecAttrModificationDate),
-            KEY(kSecAttrDescription),
-            KEY(kSecAttrComment),
-            KEY(kSecAttrCreator),
-            KEY(kSecAttrType),
-            KEY(kSecAttrLabel),
-            KEY(kSecAttrIsInvisible),
-            KEY(kSecAttrIsNegative),
-            KEY(kSecAttrAccount),
-            KEY(kSecAttrService),
-            KEY(kSecAttrGeneric),
-            KEY(kSecAttrSecurityDomain),
-            KEY(kSecAttrServer),
-            KEY(kSecAttrProtocol,
-                SYMBOL(kSecAttrProtocolFTP),
-                SYMBOL(kSecAttrProtocolFTPAccount),
-                SYMBOL(kSecAttrProtocolHTTP),
-                SYMBOL(kSecAttrProtocolIRC),
-                SYMBOL(kSecAttrProtocolNNTP),
-                SYMBOL(kSecAttrProtocolPOP3),
-                SYMBOL(kSecAttrProtocolSMTP),
-                SYMBOL(kSecAttrProtocolSOCKS),
-                SYMBOL(kSecAttrProtocolIMAP),
-                SYMBOL(kSecAttrProtocolLDAP),
-                SYMBOL(kSecAttrProtocolAppleTalk),
-                SYMBOL(kSecAttrProtocolAFP),
-                SYMBOL(kSecAttrProtocolTelnet),
-                SYMBOL(kSecAttrProtocolSSH),
-                SYMBOL(kSecAttrProtocolFTPS),
-                SYMBOL(kSecAttrProtocolHTTPS),
-                SYMBOL(kSecAttrProtocolHTTPProxy),
-                SYMBOL(kSecAttrProtocolHTTPSProxy),
-                SYMBOL(kSecAttrProtocolFTPProxy),
-                SYMBOL(kSecAttrProtocolSMB),
-                SYMBOL(kSecAttrProtocolRTSP),
-                SYMBOL(kSecAttrProtocolRTSPProxy),
-                SYMBOL(kSecAttrProtocolDAAP),
-                SYMBOL(kSecAttrProtocolEPPC),
-                SYMBOL(kSecAttrProtocolIPP),
-                SYMBOL(kSecAttrProtocolNNTPS),
-                SYMBOL(kSecAttrProtocolLDAPS),
-                SYMBOL(kSecAttrProtocolTelnetS),
-                SYMBOL(kSecAttrProtocolIMAPS),
-                SYMBOL(kSecAttrProtocolIRCS),
-                SYMBOL(kSecAttrProtocolPOP3S)),
-            KEY(kSecAttrAuthenticationType,
-                SYMBOL(kSecAttrAuthenticationTypeNTLM),
-                SYMBOL(kSecAttrAuthenticationTypeMSN),
-                SYMBOL(kSecAttrAuthenticationTypeDPA),
-                SYMBOL(kSecAttrAuthenticationTypeRPA),
-                SYMBOL(kSecAttrAuthenticationTypeHTTPBasic),
-                SYMBOL(kSecAttrAuthenticationTypeHTTPDigest),
-                SYMBOL(kSecAttrAuthenticationTypeHTMLForm),
-                SYMBOL(kSecAttrAuthenticationTypeDefault)),
-            KEY(kSecAttrPort),
-            KEY(kSecAttrPath),
-            KEY(kSecAttrSubject),
-            KEY(kSecAttrIssuer),
-            KEY(kSecAttrSerialNumber),
-            KEY(kSecAttrSubjectKeyID),
-            KEY(kSecAttrPublicKeyHash),
-            KEY(kSecAttrCertificateType),
-            KEY(kSecAttrCertificateEncoding),
-            KEY(kSecAttrKeyClass, SYMBOL(kSecAttrKeyClassPublic), SYMBOL(kSecAttrKeyClassPrivate), SYMBOL(kSecAttrKeyClassSymmetric)),
-            KEY(kSecAttrApplicationLabel),
-            KEY(kSecAttrIsPermanent),
-            KEY(kSecAttrIsSensitive),
-            KEY(kSecAttrIsExtractable),
-            KEY(kSecAttrApplicationTag),
-            KEY(kSecAttrKeyType,
-                SYMBOL(kSecAttrKeyTypeRSA),
-                SYMBOL(kSecAttrKeyTypeDSA),
-                SYMBOL(kSecAttrKeyTypeAES),
-                SYMBOL(kSecAttrKeyTypeDES),
-                SYMBOL(kSecAttrKeyType3DES),
-                SYMBOL(kSecAttrKeyTypeRC4),
-                SYMBOL(kSecAttrKeyTypeRC2),
-                SYMBOL(kSecAttrKeyTypeCAST),
-                SYMBOL(kSecAttrKeyTypeECSECPrimeRandom)),
-            KEY(kSecAttrPRF, SYMBOL(kSecAttrPRFHmacAlgSHA1), SYMBOL(kSecAttrPRFHmacAlgSHA224), SYMBOL(kSecAttrPRFHmacAlgSHA256), SYMBOL(kSecAttrPRFHmacAlgSHA384), SYMBOL(kSecAttrPRFHmacAlgSHA512)),
-            KEY(kSecAttrSalt),
-            KEY(kSecAttrRounds),
-            KEY(kSecAttrKeySizeInBits),
-            KEY(kSecAttrEffectiveKeySize),
-            KEY(kSecAttrCanEncrypt),
-            KEY(kSecAttrCanDecrypt),
-            KEY(kSecAttrCanDerive),
-            KEY(kSecAttrCanSign),
-            KEY(kSecAttrCanVerify),
-            KEY(kSecAttrCanWrap),
-            KEY(kSecAttrCanUnwrap),
-            KEY(kSecAttrSyncViewHint),
-            KEY(kSecAttrTokenID, SYMBOL(kSecAttrTokenIDSecureEnclave)),
-            KEY(kSecAttrPersistentReference),
-            KEY(kSecMatchIssuers),
-            KEY(kSecMatchEmailAddressIfPresent),
-            KEY(kSecMatchSubjectContains),
-            KEY(kSecMatchHostOrSubdomainOfHost),
-            KEY(kSecMatchSubjectStartsWith),
-            KEY(kSecMatchSubjectEndsWith),
-            KEY(kSecMatchSubjectWholeString),
-            KEY(kSecMatchCaseInsensitive),
-            KEY(kSecMatchDiacriticInsensitive),
-            KEY(kSecMatchWidthInsensitive),
-            KEY(kSecMatchTrustedOnly),
-            KEY(kSecMatchValidOnDate),
-            KEY(kSecMatchLimit, SYMBOL(kSecMatchLimitOne), SYMBOL(kSecMatchLimitAll)),
-            KEY(kSecReturnData),
-            KEY(kSecReturnAttributes),
-            KEY(kSecReturnPersistentRef),
-            KEY(kSecValueData),
-            KEY(kSecValuePersistentRef),
-            KEY(kSecUseAuthenticationUI, SYMBOL(kSecUseAuthenticationUISkip)),
-            KEY(kSecUseDataProtectionKeychain)),
-};
+static void print_text(const char* const separator, const text entry) {
+    printf("%s\"%s\":", separator, entry.name);
+    if (entry.values != nullptr) {
+        printf("{");
+        for (const text* value = entry.values; value->name != nullptr; ++value) {
+            print_text(value == entry.values ? "" : ",", *value);
+        }
+        printf("}");
+        return;
+    }
+    if (entry.string == nullptr) {
+        printf("\"%s\"", entry.literal);
+        return;
+    }
+    const CFIndex size = CFStringGetMaximumSizeForEncoding(CFStringGetLength(entry.string), kCFStringEncodingUTF8) + 1;
+    char spelling[size];
+    if (!CFStringGetCString(entry.string, spelling, size, kCFStringEncodingUTF8)) {
+        __builtin_verbose_trap("sdk", "CFStringGetCString holds no UTF-8 spelling of a key");
+    }
+    printf("\"%s\"", spelling);
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 int main(void) {
+    const text strings =
+        TEXTS(strings,
+              TEXTS(notify,
+                    TEXT(kIOPSNotifyLowBattery),
+                    TEXT(kIOPSNotifyTimeRemaining),
+                    TEXT(kIOPSNotifyPowerSource),
+                    TEXT(kIOPSNotifyAttach),
+                    TEXT(kIOPSNotifyAnyPowerSource),
+                    TEXT(kIOSystemLoadAdvisoryNotifyName),
+                    TEXT(kOSThermalNotificationPressureLevelName)),
+              TEXTS(IOPSGetProvidingPowerSourceType, TEXT(kIOPMACPowerKey), TEXT(kIOPMBatteryPowerKey), TEXT(kIOPMUPSPowerKey)),
+              TEXTS(IOPSGetPowerSourceDescription,
+                    TEXT(kIOPSPowerSourceIDKey),
+                    TEXT(kIOPSPowerSourceStateKey),
+                    TEXT(kIOPSCurrentCapacityKey),
+                    TEXT(kIOPSMaxCapacityKey),
+                    TEXT(kIOPSDesignCapacityKey),
+                    TEXT(kIOPSNominalCapacityKey),
+                    TEXT(kIOPSTimeToEmptyKey),
+                    TEXT(kIOPSTimeToFullChargeKey),
+                    TEXT(kIOPSIsChargingKey),
+                    TEXT(kIOPSIsChargedKey),
+                    TEXT(kIOPSIsFinishingChargeKey),
+                    TEXT(kIOPSInternalFailureKey),
+                    TEXT(kIOPSIsPresentKey),
+                    TEXT(kIOPSVoltageKey),
+                    TEXT(kIOPSCurrentKey),
+                    TEXT(kIOPSTemperatureKey),
+                    TEXT(kIOPSNameKey),
+                    TEXT(kIOPSTypeKey),
+                    TEXT(kIOPSTransportTypeKey),
+                    TEXT(kIOPSVendorIDKey),
+                    TEXT(kIOPSProductIDKey),
+                    TEXT(kIOPSVendorDataKey),
+                    TEXT(kIOPSBatteryHealthKey),
+                    TEXT(kIOPSBatteryHealthConditionKey),
+                    TEXT(kIOPSBatteryFailureModesKey),
+                    TEXT(kIOPSHealthConfidenceKey),
+                    TEXT(kIOPSMaxErrKey),
+                    TEXT(kIOPSHardwareSerialNumberKey),
+                    TEXT(kIOPSLowWarnLevelKey),
+                    TEXT(kIOPSDeadWarnLevelKey)),
+              TEXTS(IOPSCopyExternalPowerAdapterDetails,
+                    TEXT(kIOPSPowerAdapterIDKey),
+                    TEXT(kIOPSPowerAdapterWattsKey),
+                    TEXT(kIOPSPowerAdapterRevisionKey),
+                    TEXT(kIOPSPowerAdapterSerialNumberKey),
+                    TEXT(kIOPSPowerAdapterFamilyKey),
+                    TEXT(kIOPSPowerAdapterCurrentKey),
+                    TEXT(kIOPSPowerAdapterSourceKey)),
+              TEXTS(SecCodeCopyGuestWithAttributes, TEXT(kSecGuestAttributeAudit)),
+              TEXTS(SecCodeCopySigningInformation,
+                    TEXT(kSecCodeInfoCertificates),
+                    TEXT(kSecCodeInfoChangedFiles),
+                    TEXT(kSecCodeInfoCMS),
+                    TEXT(kSecCodeInfoTotalSignatures),
+                    TEXT(kSecCodeInfoChosenSignature),
+                    TEXT(kSecCodeInfoDesignatedRequirement),
+                    TEXT(kSecCodeInfoEntitlements),
+                    TEXT(kSecCodeInfoEntitlementsDict),
+                    TEXT(kSecCodeInfoFlags),
+                    TEXT(kSecCodeInfoFormat),
+                    TEXT(kSecCodeInfoDigestAlgorithm),
+                    TEXT(kSecCodeInfoDigestAlgorithms),
+                    TEXT(kSecCodeInfoPlatformIdentifier),
+                    TEXT(kSecCodeInfoIdentifier),
+                    TEXT(kSecCodeInfoImplicitDesignatedRequirement),
+                    TEXT(kSecCodeInfoDefaultDesignatedLightweightCodeRequirement),
+                    TEXT(kSecCodeInfoMainExecutable),
+                    TEXT(kSecCodeInfoPList),
+                    TEXT(kSecCodeInfoRequirements),
+                    TEXT(kSecCodeInfoRequirementData),
+                    TEXT(kSecCodeInfoSource),
+                    TEXT(kSecCodeInfoStatus),
+                    TEXT(kSecCodeInfoTeamIdentifier),
+                    TEXT(kSecCodeInfoTime),
+                    TEXT(kSecCodeInfoTimestamp),
+                    TEXT(kSecCodeInfoTrust),
+                    TEXT(kSecCodeInfoUnique),
+                    TEXT(kSecCodeInfoCdHashes),
+                    TEXT(kSecCodeInfoRuntimeVersion),
+                    TEXT(kSecCodeInfoStapledNotarizationTicket),
+                    TEXT(kSecCodeInfoSignerInfoSKID)),
+              TEXTS(SecItem,
+                    KEY(kSecClass, TEXT(kSecClassInternetPassword), TEXT(kSecClassGenericPassword), TEXT(kSecClassCertificate), TEXT(kSecClassKey), TEXT(kSecClassIdentity)),
+                    KEY(kSecAttrAccessible,
+                        TEXT(kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly),
+                        TEXT(kSecAttrAccessibleWhenUnlockedThisDeviceOnly),
+                        TEXT(kSecAttrAccessibleWhenUnlocked),
+                        TEXT(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly),
+                        TEXT(kSecAttrAccessibleAfterFirstUnlock)),
+                    KEY(kSecAttrAccessGroup, TEXT(kSecAttrAccessGroupToken)),
+                    KEY(kSecAttrSynchronizable, TEXT(kSecAttrSynchronizableAny)),
+                    KEY(kSecAttrCreationDate),
+                    KEY(kSecAttrModificationDate),
+                    KEY(kSecAttrDescription),
+                    KEY(kSecAttrComment),
+                    KEY(kSecAttrCreator),
+                    KEY(kSecAttrType),
+                    KEY(kSecAttrLabel),
+                    KEY(kSecAttrIsInvisible),
+                    KEY(kSecAttrIsNegative),
+                    KEY(kSecAttrAccount),
+                    KEY(kSecAttrService),
+                    KEY(kSecAttrGeneric),
+                    KEY(kSecAttrSecurityDomain),
+                    KEY(kSecAttrServer),
+                    KEY(kSecAttrProtocol,
+                        TEXT(kSecAttrProtocolFTP),
+                        TEXT(kSecAttrProtocolFTPAccount),
+                        TEXT(kSecAttrProtocolHTTP),
+                        TEXT(kSecAttrProtocolIRC),
+                        TEXT(kSecAttrProtocolNNTP),
+                        TEXT(kSecAttrProtocolPOP3),
+                        TEXT(kSecAttrProtocolSMTP),
+                        TEXT(kSecAttrProtocolSOCKS),
+                        TEXT(kSecAttrProtocolIMAP),
+                        TEXT(kSecAttrProtocolLDAP),
+                        TEXT(kSecAttrProtocolAppleTalk),
+                        TEXT(kSecAttrProtocolAFP),
+                        TEXT(kSecAttrProtocolTelnet),
+                        TEXT(kSecAttrProtocolSSH),
+                        TEXT(kSecAttrProtocolFTPS),
+                        TEXT(kSecAttrProtocolHTTPS),
+                        TEXT(kSecAttrProtocolHTTPProxy),
+                        TEXT(kSecAttrProtocolHTTPSProxy),
+                        TEXT(kSecAttrProtocolFTPProxy),
+                        TEXT(kSecAttrProtocolSMB),
+                        TEXT(kSecAttrProtocolRTSP),
+                        TEXT(kSecAttrProtocolRTSPProxy),
+                        TEXT(kSecAttrProtocolDAAP),
+                        TEXT(kSecAttrProtocolEPPC),
+                        TEXT(kSecAttrProtocolIPP),
+                        TEXT(kSecAttrProtocolNNTPS),
+                        TEXT(kSecAttrProtocolLDAPS),
+                        TEXT(kSecAttrProtocolTelnetS),
+                        TEXT(kSecAttrProtocolIMAPS),
+                        TEXT(kSecAttrProtocolIRCS),
+                        TEXT(kSecAttrProtocolPOP3S)),
+                    KEY(kSecAttrAuthenticationType,
+                        TEXT(kSecAttrAuthenticationTypeNTLM),
+                        TEXT(kSecAttrAuthenticationTypeMSN),
+                        TEXT(kSecAttrAuthenticationTypeDPA),
+                        TEXT(kSecAttrAuthenticationTypeRPA),
+                        TEXT(kSecAttrAuthenticationTypeHTTPBasic),
+                        TEXT(kSecAttrAuthenticationTypeHTTPDigest),
+                        TEXT(kSecAttrAuthenticationTypeHTMLForm),
+                        TEXT(kSecAttrAuthenticationTypeDefault)),
+                    KEY(kSecAttrPort),
+                    KEY(kSecAttrPath),
+                    KEY(kSecAttrSubject),
+                    KEY(kSecAttrIssuer),
+                    KEY(kSecAttrSerialNumber),
+                    KEY(kSecAttrSubjectKeyID),
+                    KEY(kSecAttrPublicKeyHash),
+                    KEY(kSecAttrCertificateType),
+                    KEY(kSecAttrCertificateEncoding),
+                    KEY(kSecAttrKeyClass, TEXT(kSecAttrKeyClassPublic), TEXT(kSecAttrKeyClassPrivate), TEXT(kSecAttrKeyClassSymmetric)),
+                    KEY(kSecAttrApplicationLabel),
+                    KEY(kSecAttrIsPermanent),
+                    KEY(kSecAttrIsSensitive),
+                    KEY(kSecAttrIsExtractable),
+                    KEY(kSecAttrApplicationTag),
+                    KEY(kSecAttrKeyType,
+                        TEXT(kSecAttrKeyTypeRSA),
+                        TEXT(kSecAttrKeyTypeDSA),
+                        TEXT(kSecAttrKeyTypeAES),
+                        TEXT(kSecAttrKeyTypeDES),
+                        TEXT(kSecAttrKeyType3DES),
+                        TEXT(kSecAttrKeyTypeRC4),
+                        TEXT(kSecAttrKeyTypeRC2),
+                        TEXT(kSecAttrKeyTypeCAST),
+                        TEXT(kSecAttrKeyTypeECSECPrimeRandom)),
+                    KEY(kSecAttrPRF, TEXT(kSecAttrPRFHmacAlgSHA1), TEXT(kSecAttrPRFHmacAlgSHA224), TEXT(kSecAttrPRFHmacAlgSHA256), TEXT(kSecAttrPRFHmacAlgSHA384), TEXT(kSecAttrPRFHmacAlgSHA512)),
+                    KEY(kSecAttrSalt),
+                    KEY(kSecAttrRounds),
+                    KEY(kSecAttrKeySizeInBits),
+                    KEY(kSecAttrEffectiveKeySize),
+                    KEY(kSecAttrCanEncrypt),
+                    KEY(kSecAttrCanDecrypt),
+                    KEY(kSecAttrCanDerive),
+                    KEY(kSecAttrCanSign),
+                    KEY(kSecAttrCanVerify),
+                    KEY(kSecAttrCanWrap),
+                    KEY(kSecAttrCanUnwrap),
+                    KEY(kSecAttrSyncViewHint),
+                    KEY(kSecAttrTokenID, TEXT(kSecAttrTokenIDSecureEnclave)),
+                    KEY(kSecAttrPersistentReference),
+                    KEY(kSecMatchIssuers),
+                    KEY(kSecMatchEmailAddressIfPresent),
+                    KEY(kSecMatchSubjectContains),
+                    KEY(kSecMatchHostOrSubdomainOfHost),
+                    KEY(kSecMatchSubjectStartsWith),
+                    KEY(kSecMatchSubjectEndsWith),
+                    KEY(kSecMatchSubjectWholeString),
+                    KEY(kSecMatchCaseInsensitive),
+                    KEY(kSecMatchDiacriticInsensitive),
+                    KEY(kSecMatchWidthInsensitive),
+                    KEY(kSecMatchTrustedOnly),
+                    KEY(kSecMatchValidOnDate),
+                    KEY(kSecMatchLimit, TEXT(kSecMatchLimitOne), TEXT(kSecMatchLimitAll)),
+                    KEY(kSecReturnData),
+                    KEY(kSecReturnAttributes),
+                    KEY(kSecReturnPersistentRef),
+                    KEY(kSecValueData),
+                    KEY(kSecValuePersistentRef),
+                    KEY(kSecUseAuthenticationUI, TEXT(kSecUseAuthenticationUISkip)),
+                    KEY(kSecUseDataProtectionKeychain)));
     const char* const argument = FORMAT;
     uint8_t buffer[__builtin_os_log_format_buffer_size(FORMAT, argument)];
     __builtin_os_log_format(buffer, FORMAT, argument);
@@ -596,11 +601,12 @@ int main(void) {
         printf("%s\"%s\":{\"size\":%zu,\"fields\":{", index == 0 ? "" : ",", layouts[index].name, layouts[index].size);
         for (size_t at = 0; at < layouts[index].count; ++at) {
             const field entry = layouts[index].fields[at];
-            printf("%s\"%s\":{\"offset\":%zu,\"size\":%zu", at == 0 ? "" : ",", entry.name, entry.offset, entry.size);
-            if (entry.type != nullptr) {
-                printf(",\"type\":\"%s\"", entry.type);
+            printf("%s\"%s\":{\"offset\":%zu", at == 0 ? "" : ",", entry.name, entry.offset);
+            if (entry.type == nullptr) {
+                printf(",\"size\":%zu}", entry.size);
+            } else {
+                printf(",\"type\":\"%s\"}", entry.type);
             }
-            printf("}");
         }
         printf("},\"units\":{");
         bool listed = false;
@@ -638,28 +644,9 @@ int main(void) {
         }
         printf("}");
     }
-    printf("},\"strings\":{");
-    for (size_t index = 0; index < sizeof strings / sizeof *strings; ++index) {
-        printf("%s\"%s\":{", index == 0 ? "" : ",", strings[index].name);
-        for (size_t at = 0; at < strings[index].count; ++at) {
-            printf("%s\"%s\":\"%s\"", at == 0 ? "" : ",", strings[index].members[at].name, strings[index].members[at].value);
-        }
-        printf("}");
-    }
-    printf("},\"symbols\":{");
-    for (size_t index = 0; index < sizeof references / sizeof *references; ++index) {
-        printf("%s\"%s\":{", index == 0 ? "" : ",", references[index].name);
-        for (size_t at = 0; at < references[index].count; ++at) {
-            const key entry = references[index].keys[at];
-            printf("%s\"%s\":{", at == 0 ? "" : ",", entry.name);
-            for (size_t value = 0; value < entry.count; ++value) {
-                printf("%s\"%s\":null", value == 0 ? "" : ",", entry.values[value + 1]);
-            }
-            printf("}");
-        }
-        printf("}");
-    }
-    printf("},\"os_log\":{\"segment\":\"%.*s\",\"section\":\"%.*s\",\"format\":\"%s\",\"argument\":%td,\"buffer\":[",
+    printf("},");
+    print_text("", strings);
+    printf(",\"os_log\":{\"segment\":\"%.*s\",\"section\":\"%.*s\",\"format\":\"%s\",\"argument\":%td,\"buffer\":[",
            (int)segment_length,
            location,
            (int)strcspn(section, ","),

@@ -9,7 +9,7 @@ import sdk from '#/sdk.json' with { type: 'json' };
 class DarwinNotification extends Context.Service<DarwinNotification>()('@rasm/darwin/notify/DarwinNotification', {
     make: Effect.gen(function* () {
         const { native, refused } = yield* DarwinFfi;
-        const { NOTIFY_STATUS_OK, NOTIFY_REUSE } = sdk.constants;
+        const { NOTIFY_REUSE } = sdk.constants;
         const statuses = sdk.enumerations.notify_status;
         const tags = new Map<number, PlatformError.SystemErrorTag>([
             [statuses.NOTIFY_STATUS_NOT_AUTHORIZED, 'PermissionDenied'],
@@ -17,7 +17,7 @@ class DarwinNotification extends Context.Service<DarwinNotification>()('@rasm/da
         ]);
         const call = (method: string, syscall: string, pathOrDescriptor: number | string): Call => ({ module: DarwinNotification.key, method, syscall, pathOrDescriptor });
         const answered = (called: Call, status: number) =>
-            status === NOTIFY_STATUS_OK
+            status === statuses.NOTIFY_STATUS_OK
                 ? Effect.void
                 : PlatformError.systemError({
                       _tag: tags.get(status) ?? 'Unknown',
@@ -55,7 +55,7 @@ class DarwinNotification extends Context.Service<DarwinNotification>()('@rasm/da
                 const registered = new Int32Array(1);
                 const status = native.notify_register_file_descriptor(name, descriptor, index === 0 ? 0 : NOTIFY_REUSE, registered);
                 const [token = -1] = registered;
-                if (status === NOTIFY_STATUS_OK) {
+                if (status === statuses.NOTIFY_STATUS_OK) {
                     owned.adopt(token, cancel);
                 }
                 return answered(call('notifications', 'notify_register_file_descriptor', name), status).pipe(Effect.as([token, name] as const));

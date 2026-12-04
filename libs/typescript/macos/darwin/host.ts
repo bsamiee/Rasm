@@ -17,12 +17,12 @@ const Advisory = Schema.Record(Schema.String, Schema.Int);
 
 class Host extends Context.Service<Host>()('@rasm/darwin/host', {
     make: Effect.gen(function* () {
-        const [{ ffi, lib, native, errno, refused }, cf, notification, random] = yield* Effect.all([DarwinFfi, CoreFoundation, DarwinNotification, SecureRandom.SecureRandom]);
+        const [{ lib, native, errno, refused }, cf, notification, random] = yield* Effect.all([DarwinFfi, CoreFoundation, DarwinNotification, SecureRandom.SecureRandom]);
         const { DISPATCH_QUEUE_PRIORITY_DEFAULT, kIOPSTimeRemainingUnknown, kIOPSTimeRemainingUnlimited } = sdk.constants;
         const { dispatch_source_memorypressure_flags_t: pressures, OSThermalPressureLevel, IOSystemLoadAdvisoryLevel, IOPSLowBatteryWarningLevel } = sdk.enumerations;
-        const { IOPowerSources, IOPSGetProvidingPowerSourceType, IOPSGetPowerSourceDescription, IOPSCopyExternalPowerAdapterDetails, IOPMLib } = sdk.strings;
+        const { notify, IOPSGetProvidingPowerSourceType, IOPSGetPowerSourceDescription, IOPSCopyExternalPowerAdapterDetails } = sdk.strings;
         const call = (method: string, syscall: string, pathOrDescriptor?: string): Call => ({ module: Host.key, method, syscall, pathOrDescriptor });
-        const thermal = yield* Effect.fromNullishOr(ffi.toString(ffi.getUint64(lib.getSymbol('kOSThermalNotificationPressureLevelName'))));
+        const thermal = notify.kOSThermalNotificationPressureLevelName;
         const processInfo = native.objc_msgSend(native.objc_getClass('NSProcessInfo'), native.sel_registerName('processInfo'));
         const lowPowerModeEnabled = lib.toFunction(lib.getSymbol('objc_msgSend'), { arguments: ['pointer', 'pointer'], return: 'bool' });
         const isLowPowerModeEnabled = native.sel_registerName('isLowPowerModeEnabled');
@@ -88,7 +88,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
         const changes = Stream.unwrap(
             Effect.gen(function* () {
                 const bridge = `${call('changes', 'notify_post').module}/${yield* random.uuidV7()}`;
-                const posted = yield* notification.notifications([bridge, thermal, LOW_POWER_MODE, IOPMLib.kIOSystemLoadAdvisoryNotifyName, ...Record.values(IOPowerSources)]);
+                const posted = yield* notification.notifications([bridge, LOW_POWER_MODE, ...Record.values(notify)]);
                 const owned = yield* scopedStack;
                 const context = native.strdup(bridge);
                 if (context === 0n) {

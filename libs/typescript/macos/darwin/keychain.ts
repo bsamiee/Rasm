@@ -1,11 +1,11 @@
-import { Array, Context, Effect, flow, Layer, Match, Option, Predicate, Record, Result, Schema } from 'effect';
+import { Array, Context, Effect, Layer, Match, Option, Predicate, Record, Result } from 'effect';
 import { CoreFoundation, type PropertyList, type Value } from '#/core-foundation';
 import { type Call, DarwinFfi } from '#/ffi';
 import sdk from '#/sdk.json' with { type: 'json' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Attributes = { readonly [Key in keyof typeof sdk.symbols.SecItem]?: keyof (typeof sdk.symbols.SecItem)[Key] | PropertyList };
+type Attributes = { readonly [Key in keyof typeof sdk.strings.SecItem]?: keyof (typeof sdk.strings.SecItem)[Key]['values'] | PropertyList };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -14,11 +14,10 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
         const [{ native }, cf] = yield* Effect.all([DarwinFfi, CoreFoundation]);
         const { errSecSuccess, errSecItemNotFound } = sdk.constants;
         const call = (method: string, syscall: string): Call => ({ module: Keychain.key, method, syscall });
-        const keys = yield* Effect.all(
-            Record.map(sdk.symbols.SecItem, (constants, key) =>
-                Effect.forEach(Array.prepend(Object.keys(constants), key), flow(cf.readSymbol, Schema.decodeUnknownEffect(Schema.String))).pipe(Effect.map(([value, ...held]) => ({ value, encoded: new Map(Array.zip(Object.keys(constants), held)), decoded: new Map(Array.zip(held, Object.keys(constants))) }))),
-            ),
-        ).pipe(Effect.orDie);
+        const keys = Record.map(sdk.strings.SecItem, ({ key, values }) => {
+            const entries = Object.entries<string>(values);
+            return { value: key, encoded: new Map(entries), decoded: new Map(Array.map(entries, ([name, text]) => [text, name] as const)) };
+        });
         const named = new Map(Record.collect(keys, (key, { value, decoded }) => [value, { key, decoded }] as const));
         const encode = (attributes: Attributes, stack: DisposableStack) =>
             cf.createValue(
