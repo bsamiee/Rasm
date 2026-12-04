@@ -4,7 +4,7 @@ import { Integer } from '#/evaluation/arithmetic';
 import { Binding } from '#/evaluation/binding';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
-import { Content, Value } from '#/evaluation/parameter';
+import { Parameter } from '#/evaluation/parameter';
 import { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
 
@@ -18,7 +18,7 @@ type Chunk = Data.TaggedEnum<{
     Unknown: { readonly origin: Origin; readonly certain: boolean; readonly many: boolean };
     Break: { readonly split: boolean };
     Items: { readonly items: readonly string[]; readonly spread: boolean };
-    Refusal: Value['refusals'][number];
+    Refusal: Parameter['refusals'][number];
 }>;
 type Segment = Extract<Chunk, { readonly _tag: 'Text' | 'Unknown' }>;
 type Evaluated = readonly [Scope, readonly Chunk[]];
@@ -46,7 +46,7 @@ interface Frame {
     readonly secret: (part: WordPart) => boolean;
 }
 interface Held {
-    readonly value: Value;
+    readonly value: Parameter;
     readonly scope: Scope;
     readonly spliced: Option.Option<readonly Chunk[]>;
 }
@@ -264,10 +264,10 @@ const calculate = (expression: ArithmExpr | null, scope: Scope, frame: Frame) =>
             return [next, spell(chunks)];
         },
     });
-const look = (exp: ParamExp, scope: Scope, frame: Frame): readonly [Scope, Value] => {
-    const direct = Value.read(exp.param?.value ?? '', scope);
+const look = (exp: ParamExp, scope: Scope, frame: Frame): readonly [Scope, Parameter] => {
+    const direct = Parameter.read(exp.param?.value ?? '', scope);
     const base = Match.value({ nested: exp.nestedParam, excl: exp.excl, shaped: exp.names !== ParNamesOperator.None || exp.index !== null }).pipe(
-        Match.when({ nested: { type: 'ParamExp' } }, ({ nested }) => direct.hold(look(nested, scope, frame)[1].content)),
+        Match.when({ nested: { type: 'ParamExp' } }, ({ nested }) => direct.adopt(look(nested, scope, frame)[1])),
         Match.when({ nested: Match.defined }, () => direct.obscure(false, Origin.Substitution({ programs: [] }))),
         Match.when({ excl: true, shaped: true }, () => direct.obscure(true)),
         Match.when({ excl: true }, () => direct.refer(scope)),
@@ -304,15 +304,15 @@ const substitute =
     (given: boolean): Operator =>
     (exp, { value, scope }, frame, plain) => {
         const [next, chunks] = Option.match(Option.fromNullishOr(given ? exp.exp?.word : null), { onNone: (): Evaluated => [scope, []], onSome: ({ parts }) => expandParts(parts, scope, { ...frame, result: true }, true) });
-        const read = value.refuse(...chunks.filter(Chunk.$is('Refusal'))).hold(Content.Scalar({ text: '' }));
-        const whole = !frame.quoted && splits(frame, exp) ? read.obscure(true) : read.map(() => spell(chunks));
+        const read = value.refuse(...chunks.filter(Chunk.$is('Refusal')));
+        const whole = !frame.quoted && splits(frame, exp) ? read.obscure(true) : read.set(spell(chunks));
         return plain ? { value, scope: next, spliced: Option.some(Array.isReadonlyArrayEmpty(chunks) ? [given ? Chunk.Text({ text: '', quoted: frame.quoted, split: false, glob: false, secret: false }) : emit('', frame, exp)] : chunks) } : { value: whole, scope: next, spliced: Option.none() };
     };
 const assign: Operator = (exp, { value, scope, spliced }, frame) => {
     const [next, chunks] = Option.match(Option.fromNullishOr(exp.exp?.word), { onNone: (): Evaluated => [scope, []], onSome: (word) => expandWord(word, scope, frame) });
     const assignable = value.named && exp.index === null && exp.nestedParam === null;
-    const stored = value.refuse(...chunks.filter(Chunk.$is('Refusal'))).hold(Content.Scalar({ text: '' }));
-    return { value: stored.map(() => Option.filter(spell(chunks), () => assignable)), scope: assignable ? next.set(exp.param?.value ?? '', Binding.from(spell(chunks), [value.origin])) : next, spliced };
+    const stored = value.refuse(...chunks.filter(Chunk.$is('Refusal')));
+    return { value: stored.set(Option.filter(spell(chunks), () => assignable)), scope: assignable ? next.set(exp.param?.value ?? '', Binding.from(spell(chunks), [value.origin])) : next, spliced };
 };
 const test =
     (colon: boolean, empty: Operator, full: Operator, unknown = forget): Operator =>
@@ -325,7 +325,7 @@ const remove =
         return Option.match(pattern, { onNone: () => next, onSome: (field) => ({ ...next, value: next.value.remove(field, prefix, largest) }) });
     };
 const support =
-    (feature: 'casing' | 'transforms', change: (value: Value, exp: ParamExp) => Value): Operator =>
+    (feature: 'casing' | 'transforms', change: (value: Parameter, exp: ParamExp) => Parameter): Operator =>
     (exp, held, frame) => ({ ...held, value: frame.dialect.supports(feature) ? change(held.value, exp) : held.value.obscure().refuse({ origin: Origin.Unsupported(), certain: true }) });
 const recase = (change: (text: string) => string) => support('casing', (value, exp) => (exp.exp?.word === null ? value.recase(change) : value.obscure()));
 const operators: Readonly<Record<ParExpOperator, Operator>> = {
@@ -383,13 +383,13 @@ const replace =
                 return { ...searched, scope, value: Option.match(pattern, { onNone: () => value.obscure(), onSome: (field) => value.replace(field, anchor, repl.all, put) }) };
             },
         });
-const render = ({ content, origin: read }: Value, frame: Frame, scope: Scope, exp?: ParamExp): readonly Chunk[] => {
+const render = (parameter: Parameter, frame: Frame, scope: Scope, exp?: ParamExp): readonly Chunk[] => {
     const { quoted, site, dialect } = frame;
     const strict = exp !== undefined && dialect.options.nounset;
-    return Content.$match(content, {
-        Unset: () => [...(strict ? [Chunk.Refusal({ origin: read, certain: true })] : []), ...(quoted || site.single ? [emit('', frame, exp)] : [])],
-        Scalar: ({ text }) => [emit(text, frame, exp)],
-        List: ({ items, spread }) => {
+    return parameter.fold({
+        Unset: () => [...(strict ? [Chunk.Refusal({ origin: parameter.origin, certain: true })] : []), ...(quoted || site.single ? [emit('', frame, exp)] : [])],
+        Scalar: (text) => [emit(text, frame, exp)],
+        List: (items, spread) => {
             const glue = spread && site.single && dialect.variant === LangVariant.LangBash ? Option.some(' ') : Option.map(separators(scope), (ifs) => [...ifs][0] ?? '');
             const joined = (write: (text: string) => Chunk) => Option.match(glue, { onNone: () => Chunk.Unknown({ origin: Origin.Variable({ name: 'IFS', origins: HashSet.empty() }), certain: true, many: false }), onSome: (between) => write(items.join(between)) });
             return Match.value({ single: site.single, quoted, spread, empty: Array.isReadonlyArrayEmpty(items) }).pipe(
@@ -405,14 +405,14 @@ const render = ({ content, origin: read }: Value, frame: Frame, scope: Scope, ex
                 ),
             );
         },
-        Unknown: ({ origin, many }) => [...(strict ? [Chunk.Refusal({ origin, certain: false })] : []), obscure(origin, frame, many, exp)],
+        Unknown: (origin, many) => [...(strict ? [Chunk.Refusal({ origin, certain: false })] : []), obscure(origin, frame, many, exp)],
     });
 };
 const expandParameter = (exp: ParamExp, trailing: readonly string[], scope: Scope, frame: Frame): Evaluated => {
     const { isSet: tests } = exp;
     const letters = [...exp.modifiers.map(({ value }) => value), ...trailing];
-    const flags = Value.flags(exp.flags?.value ?? '');
-    const plain = Array.isReadonlyArrayEmpty(letters) && Option.exists(flags, ({ size }) => size === 0) && !exp.length && exp.slice === null && exp.repl === null;
+    const flags = Parameter.flags(exp.flags?.value ?? '');
+    const plain = Array.isReadonlyArrayEmpty(letters) && Option.exists(flags, ({ empty }) => empty) && !exp.length && exp.slice === null && exp.repl === null;
     const modelled = !(exp.width || exp.rcExpand === 1 || exp.subscripts.length > 0 || (exp.names !== ParNamesOperator.None && !exp.excl));
     const [looked, found] = look(exp, scope, frame);
     const start: Held = { value: tests ? found.exists() : found, scope: looked, spliced: Option.none() };
