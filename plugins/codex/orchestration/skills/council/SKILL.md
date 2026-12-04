@@ -7,9 +7,9 @@ description: Trigger this if the user says 'council'.
 
 Before an audit, address outstanding PR comments, fix known issues, and run relevant checks. Give council the updated implementation; do not defer known fixes until reviews return. If the user wants to discard the implementation and explore new ideas, skip fixes to code being replaced.
 
-Bring in three delegates to help with the user's request, usually for review or feedback. Use one strong model from each of three different providers, at high reasoning effort. If the user's instructions name council members, use those. Otherwise the members are Claude Fable, GPT Sol, and Gemini Neon.
+Bring in one delegate per provider (Anthropic, OpenAI, Google) to help with the user's request, usually for review or feedback. Use one strong model from each, at high reasoning effort. If the user's instructions name council members, use those. Otherwise the members are Claude Fable, GPT Sol, and Gemini Neon.
 
-Your own provider's delegate is a fresh subagent. Reach the other two through their own harness as background commands run from the checkout, with the brief written to a file. Commands follow provider order Anthropic, OpenAI, Google:
+Your own provider's delegate is a fresh subagent. Reach the remaining delegates through their own harness as background commands run from the checkout, with the brief written to a file. Commands follow provider order Anthropic, OpenAI, Google:
 
 ```bash
 claude -p "$(cat <brief>)" --model fable --effort high --permission-mode plan
@@ -18,7 +18,7 @@ agy -p "$(cat <brief>)" --disable-slash-commands --model gemini-4-neon-xhigh --o
     --settings '{"permissions":{"deny":["write_file(*)"]}}'
 ```
 
-`agy` prints JSON: the answer is `.response`, and an empty one or a `.finished_reason` is a failed delegate whatever the exit code. If you cannot reach three providers, or a named member is unavailable, report it instead of substituting.
+`agy` prints JSON: the answer is `.response`, and an empty one or a `.finished_reason` is a failed delegate whatever the exit code. If you cannot reach every provider, or a named member is unavailable, report it instead of substituting.
 
 Give each delegate the request and relevant context. For review or feedback, keep their work read-only. Tell each delegate to start no delegates of its own. Collect their responses and summarize the useful findings, disagreements, and recommended next steps.
 

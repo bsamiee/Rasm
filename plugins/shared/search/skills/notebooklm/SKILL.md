@@ -32,7 +32,7 @@ Require `.status == "ok"` and `.checks.token_fetch == true`. If validation fails
 - In a headless environment, install `[cookies]` and use `notebooklm login --browser-cookies <browser>`. Use `notebooklm auth inspect --browser <browser>` first when account selection is unclear
 - If previously valid cookies became stale, try `notebooklm auth refresh`; use `notebooklm auth refresh --browser-cookies <browser>` after signing back into the browser
 
-The normal `--test` preflight may heal and persist refreshed cookies. Add `--passive` when the check must be strictly read-only, including the failure-diagnosis workflow below.
+`--test` preflights without `--passive` can heal and persist refreshed cookies. Add `--passive` when the check must be strictly read-only, including the failure-diagnosis workflow below.
 
 `notebooklm status` reports selected-notebook context, not authentication.
 
@@ -40,22 +40,28 @@ Treat both auth files as bearer credentials: never print, log, or commit them. A
 
 ## [02]-[OPERATING_INVARIANTS]
 
-1. Use `--json` for discovery and mutations, then retain the returned full UUIDs. Important envelopes are `.notebook.id` from `create`, `.source.id` from `source add`, and `.task_id` from asynchronous generators. `generate mind-map` instead returns `mind_map`, `note_id`, and `kind`; both kinds return a finished result with no task ID or separate `artifact wait` step
-2. Pass `-n/--notebook <id>` on every notebook-scoped command in automation or concurrent work. Do not rely on `notebooklm use`. For every concurrent run, also set a unique `NOTEBOOKLM_PROFILE=agent-<id>` so context and profile writes are isolated. A new profile has no credentials: put a `master_token.json` copy in that profile and mint its storage before use. Never share one writable `storage_state.json` across agents
-3. After adding sources, retain every `.source.id`, then run `source wait` for each before chat or generation. The add envelope has no status. Require wait exit 0 and `status == "ready"`; let the waiter handle media-specific transient `error` rows
-4. After an asynchronous generator returns a task/artifact ID, pass it positionally to `artifact wait` with `-n <notebook_id>`. Download that exact artifact with `-a <artifact_id> -n <notebook_id>`; never select the latest visible artifact. Mind-map generation returns its completed result directly and does not need `artifact wait`
-5. For overlapping research runs, always pass `--run-id <research_run_id>`
-6. Use a host's background facility only when it actually exists. Keep wait and dependent download commands in one sequential job, and download only after the wait exits 0. Otherwise run in the foreground or return exact ID-pinned commands to the user
+1. Use `--json` for discovery and mutations, then retain the returned full UUIDs: `.notebook.id` from `create`, `.source.id` from `source add`, and `.task_id` from asynchronous generators
+2. `generate mind-map` returns `mind_map`, `note_id`, and `kind` in place of a task ID; both kinds return a finished result with no separate `artifact wait` step
+3. Pass `-n/--notebook <id>` on every notebook-scoped command in automation or concurrent work. Do not rely on `notebooklm use`
+4. For every concurrent run, set a unique `NOTEBOOKLM_PROFILE=agent-<id>` so context and profile writes are isolated. Never share one writable `storage_state.json` across agents
+5. New profiles have no credentials: put a `master_token.json` copy in the profile and mint its storage before use
+6. After adding sources, retain every `.source.id`, then run `source wait` for each before chat or generation, as the add envelope has no status
+7. Require wait exit 0 and `status == "ready"`; let the waiter handle media-specific transient `error` rows
+8. After an asynchronous generator returns a task/artifact ID, pass it positionally to `artifact wait` with `-n <notebook_id>`
+9. Download that exact artifact with `-a <artifact_id> -n <notebook_id>`; never select the latest visible artifact
+10. For overlapping research runs, always pass `--run-id <research_run_id>`
+11. Use a host's background facility only when it exists, else run in the foreground or return exact ID-pinned commands to the user
+12. Keep wait and dependent download commands in one sequential job, and download only after the wait exits 0
 
 ## [03]-[AUTHORIZATION_BOUNDARIES]
 
 Safe inspection and explicitly requested creation, source addition, chat, and prompt suggestion can run directly. Diagnose failures with read-only commands before attempting recovery.
 
 Obtain confirmation immediately before an action when it was not already clearly authorized:
-- destructive commands such as notebook/source/note/artifact/label/profile deletion, sharing removal, logout, clear, research cancellation, and `ask --new`
+- Destructive commands such as notebook/source/note/artifact/label/profile deletion, sharing removal, logout, clear, research cancellation, and `ask --new`
 - `language set`, because the default mode changes the account-global output language (prefer a generation command's `--language` override)
-- generation or long foreground waits, which can take minutes and be rate-limited
-- downloads, which write files
+- Generation or long foreground waits, which can take minutes and be rate-limited
+- Downloads, which write files
 - `research wait --import-all`, which imports sources
 - `ask --save-as-note` and `history --save`, which create notes
 
@@ -98,7 +104,7 @@ For the full surface, consult the installed command help or, when available, the
 
 Keep `{notebook_id}`, every `{source_id}`, and `{artifact_id}` from JSON output:
 
-An explicit request for this completed workflow authorizes its normal prerequisite waits, requested generation, and requested output file. Confirm only work not already authorized by that request.
+Explicit requests for this completed workflow authorize its normal prerequisite waits, requested generation, and requested output file. Confirm only work not already authorized by that request.
 
 1. `notebooklm create "Research: topic" --json`
 2. `notebooklm source add <input> -n {notebook_id} --json` for each input
@@ -187,8 +193,8 @@ For prompts too long or awkward for shell quoting, use `--prompt-file PATH` on `
 ## [09]-[OUTPUT_AND_CITATIONS]
 
 Use JSON structurally rather than parsing human output. Common lifecycle values are:
-- sources: `unknown`/`preparing`/`processing` -> `ready` or `error`; proceed only on `ready`
-- artifacts: `pending`/`in_progress` -> `completed`, `failed`, or `removed`; `not_found` may be a brief listing lag. Proceed or download only on `completed`
+- Sources: `unknown`/`preparing`/`processing` -> `ready` or `error`; proceed only on `ready`
+- Artifacts: `pending`/`in_progress` -> `completed`, `failed`, or `removed`; `not_found` may be a brief listing lag. Proceed or download only on `completed`
 
 Chat JSON includes `answer`, `conversation_id`, and `references[].source_id`. A reference's `start_char`/`end_char` are UTF-16 offsets into the structured source document, not flat `SourceFulltext.content`. In Python, use `from notebooklm import resolve_chat_reference_passage`, then call `await resolve_chat_reference_passage(client, notebook_id, reference)`; it uses the exact document range and falls back to `find_citation_context()` when necessary.
 
@@ -210,8 +216,10 @@ Inspect only the commands relevant to the failed workflow. Do not mutate state d
 - Branch on exit code first. Ordinary handled JSON failures use `{error, code, message}`, while wait commands return domain envelopes such as `{"status": "timeout", "error": "..."}`
 - On auth failure, revalidate `checks.token_fetch`; log in only if it is not `true`
 - On a wait timeout, report it and inspect the exact source, artifact, or research run
-- Generation is rate-limited by Google. Preserve the task ID, inspect status, and retry only when the user authorizes it; do not loop indefinitely. For an existing failed Studio artifact, inspect `notebooklm artifact retry <artifact_id> -n {notebook_id} --help` before retrying in place
-- On a protocol error, record the installed version, exact command, relevant IDs, and redacted error. Check the project's issue tracker when network access exists; do not invent a workaround when it does not
+- Google rate-limits generation: preserve the task ID, inspect status, and retry only when the user authorizes it; do not loop indefinitely
+- For an existing failed Studio artifact, inspect `notebooklm artifact retry <artifact_id> -n {notebook_id} --help` before retrying in place
+- On a protocol error, record the installed version, exact command, relevant IDs, and redacted error
+- Check the project's issue tracker for a protocol error when network access exists; do not invent a workaround when it does not
 
 Keep progress updates brief and include the relevant returned ID. Never expose credential contents.
 

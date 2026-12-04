@@ -13,7 +13,8 @@ One store owns every trigger and account state change, views call it and provide
 - Accounts marked for sign-in read no usage until their own store holds a matching login that has not expired
 - Store reads alone mark an account for sign-in: no login, a login its tool ended, a past end date, or another account in an inactive store
 - Active stores holding another account move the active account and mark none
-- `accounts.json` records its accounts directory, and a launch under another directory moves each Claude login's Keychain items to their new names before any read, recording the new directory once every move succeeds
+- `accounts.json` records its accounts directory, and launches under another directory move each Claude login's Keychain items to their new names before any read
+- Launches under another directory record the new directory once every Keychain move succeeds
 - Active accounts read usage at most every 3 minutes, inactive accounts every 30 minutes, and every account at its next window reset
 - Log metadata marks account ids public and emails and paths private, errors pass as `error:`, failures hold no token
 - Pending and failed `accounts.json` loads start no trigger, a failed load leaves the file unwritten

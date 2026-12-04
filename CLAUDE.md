@@ -2,7 +2,8 @@
 
 @README.md
 
-- Tasks and sessions delete scratch files and session work (downloads, extractions, captures, conversions, probes, tabs opened, apps run, etc) before session completion
+- Tasks and sessions delete scratch files and session work (downloads, extractions, captures, conversions, probes, etc) before session completion
+- Tasks and sessions close tabs they opened and quit apps they ran before session completion
 - Every language uses functional programming: domain logic stays pure and expression-oriented, imperative code stays at system boundaries
 - Refactoring and removals delete every mention and adjust each consumer to the absence, nothing stands in for removed content
 - Defects and findings are fixed at their cause, never suppressed, lowered, or guarded
@@ -34,7 +35,6 @@ Values come from the code, host, or package that already states them:
 - Use `writing:prose` skill for when writing, editing, or reviewing prose of any kind
 
 [CLI_TOOLING]:
-
 - Use `hk check` and `hk fix` to lint and format changed files, and `nx affected -t <target>` to build, check, and test affected projects
 - Use `xcrun simctl` and `xcresulttool` for simulators and test results
 

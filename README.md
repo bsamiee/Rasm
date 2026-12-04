@@ -211,7 +211,7 @@ Products deliver through the same targets in every ecosystem, development builds
 - `attach` creates a tag's GitHub release where none exists, as `nx release` makes none for hand-made tags or dependents outside `--projects`
 - `nx run-many -t nx-release-publish -c release` sends the same files to each registry or store its ecosystem's publish setting allows, skipping until a credential is set
 - `NX_DRY_RUN=true nx run-many -t nx-release-publish -p <projects>` sends nothing and prints what each store holds, Chrome Web Store review state included
-- `Release` publishes each project it tags, to npm, PyPI, NuGet, and crates.io by trusted publishing alone, elsewhere by a `rasm/release` row named as the variable a target reads
+- `Release` publishes projects it tags to npm, PyPI, NuGet, and crates.io by trusted publishing alone, elsewhere by a `rasm/release` row named as the variable a target reads
 - Rows `NUGET_API_KEY` and `CARGO_REGISTRY_TOKEN` serve first publishes by hand alone, as crates.io takes a trusted publisher on a published crate
 - Store items take their first upload by hand at the store dashboard, as store APIs publish only to listed items
 

@@ -181,7 +181,7 @@ One manifest serves one host, `host.app` naming `ID`, `PS`, `premierepro`, `ame`
 |  [06]   | `clipboard: "read"` or `"readAndWrite"` | System clipboard reads, or reads and writes              | No clipboard access              |
 |  [07]   | `ipc.enablePluginCommunication`         | Calls to other installed plugins through `pluginManager` | Defaults to `false`              |
 |  [08]   | `webview` `allow: "yes"` with `domains` | Modal dialog WebViews for listed domains or `"all"`      | No WebView                       |
-|  [09]   | `enableUserInfo`                        | `userInfo.userId()` returns the signed-in Adobe account GUID | No user GUID                     |
+|  [09]   | `enableUserInfo`                        | `userInfo.userId()` returns signed-in Adobe account GUID | No user GUID                     |
 |  [10]   | `enableAddon`                           | Native `.uxpaddon` loads                                 | No addon load                    |
 |  [11]   | `featureFlags.enableAlerts`             | `alert`, `prompt`, and `confirm` dialogs                 | No dialogs                       |
 
