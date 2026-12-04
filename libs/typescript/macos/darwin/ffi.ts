@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { endianness } from 'node:os';
 import { getSystemErrorMap } from 'node:util';
 import { systemErrorTag } from '@rasm/process/errno';
-import { Array, Context, Effect, Layer, Option, PlatformError, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Context, Effect, Layer, Option, PlatformError, Predicate, Record, Result, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -137,6 +137,7 @@ const READERS = {
     f32: (view, offset) => view.getFloat32(offset, LITTLE_ENDIAN),
     f64: (view, offset) => view.getFloat64(offset, LITTLE_ENDIAN),
 } satisfies Record.ReadonlyRecord<string, (view: DataView, offset: number) => number | bigint>;
+const DISJUNCTION = new Intl.ListFormat(undefined, { type: 'disjunction' });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -164,24 +165,23 @@ class DarwinFfi extends Context.Service<DarwinFfi>()('@rasm/darwin/ffi/DarwinFfi
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decoder = <const Name extends string>(fields: Record.ReadonlyRecord<Name, unknown>) => {
-    const typed = Record.map(fields, (field) => Schema.decodeUnknownSync(Field)(field));
+    const layout = Record.map(fields, (field) => Schema.decodeUnknownSync(Field)(field));
     return (record: Uint8Array) => {
         const view = new DataView(record.buffer, record.byteOffset, record.byteLength);
-        return Record.map(typed, ({ offset, type }) => READERS[type](view, offset));
+        return Record.map(layout, ({ offset, type }) => READERS[type](view, offset));
     };
 };
-
 const enumerator = <const Name extends string, Value extends number | string>(group: Record.ReadonlyRecord<Name, Value>, value: Value, call: Call) =>
     Option.match(
         Record.findFirst(group, (member) => member === value),
         {
-            onNone: () => PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `${value} names none of ${new Intl.ListFormat(undefined, { type: 'disjunction' }).format(Record.keys(group))}` }),
+            onNone: () => PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `${value} names none of ${DISJUNCTION.format(Record.keys(group))}` }),
             onSome: ([name]) => Effect.succeed(name),
         },
     );
 const mask = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, members: readonly (Name | number)[]) => Array.reduce(members, 0, (bits, member) => (bits | (Predicate.isNumber(member) ? member : group[member])) >>> 0);
 const flags = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, bits: number) => {
-    const named = Record.keys(Record.filter(group, (flag) => flag !== 0 && (bits & flag) >>> 0 === flag));
+    const named = Array.filterMap(Record.toEntries(group), ([name, flag]) => (flag !== 0 && (bits & flag) >>> 0 === flag ? Result.succeed(name) : Result.failVoid));
     const unnamed = Array.unfold((bits & ~mask(group, named)) >>> 0, (rest) => (rest === 0 ? Option.none() : Option.some([(rest & -rest) >>> 0, (rest & (rest - 1)) >>> 0] as const)));
     return [...named, ...unnamed];
 };
