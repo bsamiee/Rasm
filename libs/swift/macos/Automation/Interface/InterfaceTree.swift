@@ -688,9 +688,10 @@ extension InterfaceTree {
                 return (element: element, kind: kind, set: set, label: shared ? element.labelled(.help) ?? label : label)
             }
             let steps: [Locator.Step] = Locator.Step.distinguish(
-                named.map { entry in
-                    let keys: [Locator.Step.Key] = [entry.label.flatMap { label in Locator.Step.Key.label(folding: label.text, withholding: withheld) }].compactMap(\.self) + [.members]
-                    return entry.set == nil ? entry.element.identify(by: entry.label, withholding: withheld) : (role: entry.element.role ?? .unknown, keys: keys)
+                named.map { entry -> (role: NSAccessibility.Role, keys: [Locator.Step.Key]) in
+                    guard entry.set != nil else { return entry.element.identify(by: entry.label, withholding: withheld) }
+                    let label: Locator.Step.Key? = entry.label.flatMap { (label: Control.Label) -> Locator.Step.Key? in .label(folding: label.text, withholding: withheld) }
+                    return (role: entry.element.role ?? .unknown, keys: [label].compactMap(\.self) + [.members])
                 }
             )
             return zip(named, steps).map { entry, step in
