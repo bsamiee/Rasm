@@ -361,9 +361,9 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             );
             yield* Deferred.await(locked);
             const patient = yield* Catalog.reconcile(declared([lookups])).pipe(Effect.result, Effect.forkScoped);
-            yield* polled('a reconcile waiting on the lookups lock', sql`EXISTS (SELECT 1 FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND l.relation = 'lookups'::regclass AND NOT l.granted)`);
+            yield* polled('reconcile waiting on lookups lock', sql`EXISTS (SELECT 1 FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND l.relation = 'lookups'::regclass AND NOT l.granted)`);
             const brief = yield* Catalog.reconcile(Catalog.make({ tables: [lookups], timeouts: { lock: '100 millis', transaction: '1 minute' } })).pipe(Effect.result, Effect.provide(Pg.layer({ url: connected(container.getUsername(), container.getPassword()), applicationName: 'brief' })), Effect.forkScoped);
-            yield* Effect.raceFirst(brief.pipe(Fiber.join, Effect.asVoid), polled('the brief reconcile idling past its lock limit', sql`EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = 'brief' AND a.state = 'idle' AND a.query <> '')`));
+            yield* Effect.raceFirst(brief.pipe(Fiber.join, Effect.asVoid), polled('brief reconcile idling past its lock limit', sql`EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = 'brief' AND a.state = 'idle' AND a.query <> '')`));
             yield* Deferred.succeed(released, undefined);
             const settled = yield* Effect.all([Fiber.join(patient), Fiber.join(brief)]);
             assert.deepStrictEqual<unknown>({ raised: Array.map(Array.getFailures(settled), store.fault), pending: yield* pending(declared([lookups])) }, { raised: [], pending: { statements: [], concurrent: [] } });
@@ -387,10 +387,10 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             yield* sql`CREATE EVENT TRIGGER gated ON ddl_command_start WHEN TAG IN ('CREATE INDEX') EXECUTE FUNCTION gated()`;
             const opened = yield* holding('gates.gate');
             const building = yield* Catalog.reconcile(Catalog.make({ tables: [sought], timeouts: { lock: '100 millis', transaction: '1 minute' } })).pipe(Effect.result, Effect.forkScoped);
-            yield* polled('the index build waiting on gates.gate', waited('gates.gate'));
+            yield* polled('index build waiting on gates.gate', waited('gates.gate'));
             const freed = yield* holding('other');
             const queued = yield* Catalog.reconcile(declared([sought])).pipe(Effect.result, Effect.provide(client('peer')), Effect.forkScoped);
-            yield* polled('the peer reconcile waiting behind the build', sql`${waited('other')} OR EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = 'peer' AND a.state = 'idle' AND a.query <> '')`);
+            yield* polled('peer reconcile waiting behind index build', sql`${waited('other')} OR EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = 'peer' AND a.state = 'idle' AND a.query <> '')`);
             yield* Deferred.succeed(opened, undefined);
             const built = yield* Fiber.join(building);
             yield* Deferred.succeed(freed, undefined);
