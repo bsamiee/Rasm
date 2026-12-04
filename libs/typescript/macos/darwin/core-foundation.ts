@@ -74,9 +74,9 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
             [native.CFStringGetTypeID(), readString],
             [native.CFNumberGetTypeID(), readNumber],
             [native.CFBooleanGetTypeID(), (boolean) => native.CFBooleanGetValue(boolean) === 1],
-            [native.CFDateGetTypeID(), (date) => Duration.seconds(native.CFDateGetAbsoluteTime(date) + epoch).pipe(Duration.toMillis, DateTime.makeUnsafe)],
+            [native.CFDateGetTypeID(), (date) => Duration.seconds(native.CFDateGetAbsoluteTime(date) + epoch).pipe(Duration.toMillis, DateTime.make, Option.getOrUndefined)],
             [native.CFDataGetTypeID(), readData],
-            [native.CFURLGetTypeID(), (url) => readCopied(native.CFURLCopyAbsoluteURL(url), (absolute) => new URL(readString(native.CFURLGetString(absolute))))],
+            [native.CFURLGetTypeID(), (url) => readCopied(native.CFURLCopyAbsoluteURL(url), (absolute) => URL.parse(readString(native.CFURLGetString(absolute))) ?? undefined)],
             [native.SecCertificateGetTypeID(), (certificate) => readCopied(native.SecCertificateCopyData(certificate), (data) => new X509Certificate(readData(data)))],
             [
                 native.SecRequirementGetTypeID(),
