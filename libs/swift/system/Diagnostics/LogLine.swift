@@ -17,6 +17,10 @@ package struct LogFolder: Codable, Hashable, Sendable {
         let folded = try FileFailure.ifPresent(url) { try url.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames } == false
         return files.filter { file in unsafe fnmatch(glob, file.lastPathComponent, folded ? FNM_CASEFOLD : 0) == 0 }
     }
+
+    func files() throws(FileFailure) -> [URL] {
+        try match(FileFailure.ifPresent(url) { try FileManager.default.subpathsOfDirectory(atPath: url.path(percentEncoded: false)).map { (path: String) -> URL in url.appending(path: path) } } ?? [])
+    }
 }
 
 package struct LogLine: Encodable, Sendable {
@@ -44,15 +48,7 @@ extension LogLine {
     package static func newest(in folders: [LogFolder], since earliest: Date?, limit: Int, where matching: (Self) -> Bool) -> (lines: [Self], failures: [FileFailure]) {
         let floor = earliest ?? .distantPast
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
-        let listed = folders.map { folder in
-            Result { () throws(FileFailure) in
-                try folder.match(
-                    FileFailure.ifPresent(folder.url) {
-                        try FileManager.default.subpathsOfDirectory(atPath: folder.url.path(percentEncoded: false)).map { (path: String) -> URL in folder.url.appending(path: path) }
-                    } ?? []
-                )
-            }
-        }
+        let listed = folders.map { folder in Result { () throws(FileFailure) in try folder.files() } }
         var (ranked, failures): ([(line: Self, at: Date)], [FileFailure]) = ([], listed.compactMap { listing in listing[case: \.failure] })
         for file in listed.flatMap({ listing in listing[case: \.success] ?? [] }) {
             do {
@@ -87,8 +83,7 @@ extension LogLine {
     static func follow(in folder: LogFolder) -> some AsyncSequence<(lines: [Self], failures: [FileFailure]), Never> & Sendable {
         let keys: Set<URLResourceKey> = [.fileIdentifierKey, .fileSizeKey]
         let baseline = Result { () throws(FileFailure) in
-            let files = try folder.match(FileFailure.ifPresent(folder.url) { try FileManager.default.contentsOfDirectory(at: folder.url, includingPropertiesForKeys: Array(keys)) } ?? [])
-            return try files.map { file throws(FileFailure) in try FileFailure.ifPresent(file) { try file.resourceValues(forKeys: keys) } }
+            try folder.files().map { file throws(FileFailure) in try FileFailure.ifPresent(file) { try file.resourceValues(forKeys: keys) } }
         }
         let sizes = Dictionary(
             (baseline[case: \.success] ?? []).compactMap { values -> (Inode, Int64)? in
@@ -101,17 +96,16 @@ extension LogLine {
         let initial: (followed: Set<Inode>, found: [(file: URL, handle: FileHandle, from: Int64)]) = ([], [])
         let found = FileEvent.events(of: [folder.url]).reductions(into: initial) { held, batch in
             let listed = Result { () throws(FileFailure) -> [URL] in
-                guard case .events(let events, _) = try batch.get(), !events.contains(where: \.mustScanSubDirs) else {
-                    return try folder.match(FileFailure.ifPresent(folder.url) { try FileManager.default.contentsOfDirectory(at: folder.url, includingPropertiesForKeys: nil) } ?? [])
-                }
-                let root = try FileFailure.ifPresent(folder.url) { try FilePath(folder.url.canonical().path(percentEncoded: false)) }
-                let names = Set(
-                    events.compactMap { (event: FileEvent) -> FilePath.Component? in
+                guard case .events(let events, _) = try batch.get(), !events.contains(where: \.mustScanSubDirs) else { return try folder.files() }
+                guard let root = try FileFailure.ifPresent(folder.url, { try FilePath(folder.url.canonical().path(percentEncoded: false)) }) else { return [] }
+                let paths = Set(
+                    events.compactMap { (event: FileEvent) -> FilePath? in
                         let path = FilePath(event.url.path(percentEncoded: false))
-                        return path.removingLastComponent() == root && event.inode.map { inode in held.followed.contains(inode) } != true ? path.lastComponent : nil
+                        return path.starts(with: root) && event.inode.map { inode in held.followed.contains(inode) } != true
+                            ? FilePath(root: nil, path.components.dropFirst(root.components.count)) : nil
                     }
                 )
-                return try folder.match(names.map { name in folder.url.appending(component: name.string) })
+                return try folder.match(paths.map { path in folder.url.appending(path: path.string) })
             }
             var failures = [listed[case: \.failure]].compactMap(\.self)
             held.found = []

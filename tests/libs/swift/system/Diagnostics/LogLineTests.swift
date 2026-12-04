@@ -74,7 +74,7 @@ final class LogLineTests {
     }
 
     @Test
-    func followKeepsLinesWholeAndReadsTheFolderAlone() async throws {
+    func followKeepsLinesWholeAndReadsNestedFolders() async throws {
         let (current, nested) = (folder.appending(component: "server.log"), folder.appending(components: "nested", "server.log"))
         try FileManager.default.createDirectory(at: nested.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data().write(to: current)
@@ -85,11 +85,11 @@ final class LogLineTests {
         written.append(try #require("café\nlast\n".data(using: .isoLatin1)))
         try written.write(to: current)
         var read: [LogLine] = []
-        while !read.contains(where: { line in line.text == "last" }), let batch = await batches.next(isolation: #isolation) {
+        while !["last", "in a nested folder"].allSatisfy({ text in read.contains { line in line.text == text } }), let batch = await batches.next(isolation: #isolation) {
             read += batch.lines
         }
-        expectNoDifference(read.map(\.text), ["separated\u{2028}within", "caf\u{FFFD}", "last"])
-        expectNoDifference(Set(read.map { line in line.file.resolvingSymlinksInPath() }), [current])
+        let files: [URL: [String]] = Dictionary(grouping: read) { line in line.file.resolvingSymlinksInPath() }.mapValues { lines in lines.map(\.text) }
+        expectNoDifference(files, [current: ["separated\u{2028}within", "caf\u{FFFD}", "last"], nested: ["in a nested folder"]])
     }
 
     @Test
