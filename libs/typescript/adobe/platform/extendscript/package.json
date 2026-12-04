@@ -2,7 +2,7 @@
     "name": "@rasm/extendscript",
     "version": "0.1.0",
     "private": true,
-    "description": "ExtendScript host script, reply protocol, ES3 lowering, and Vite builds for scripts Adobe hosts run",
+    "description": "ExtendScript host runtime, completion protocol, ES3 lowering, OMV declarations, debug adapter, and Vite bundling",
     "license": "MIT",
     "repository": {
         "type": "git",

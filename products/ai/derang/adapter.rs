@@ -486,7 +486,7 @@ impl Environment {
                 let extension = self.install(spec).await?;
                 self.variables.extend([("EXTENDSCRIPT_DEBUG".into(), extension.into()), ("ELECTRON_RUN_AS_NODE".into(), "1".into())]);
                 self.folder = env!("CARGO_MANIFEST_DIR").into();
-                Invocation::new(&helper, ["-e", "import('@rasm/extendscript/debug-adapter')"])
+                Invocation::new(&helper, ["-e", "import('@rasm/extendscript/debug-adapter').then(({ ExtendScriptDebugSession }) => ExtendScriptDebugSession.start())"])
             }
         };
         Ok((Transport::Stdio(invocation), None))
