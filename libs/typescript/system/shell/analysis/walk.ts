@@ -1,7 +1,7 @@
 import { Array, type Cause, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, Option, Predicate, Record, Ref, Stream } from 'effect';
-import { BinCmdOperator, type CallExpr, type Command, type Node, type Stmt, walk as visit, type Word } from 'sh-syntax';
+import { BinCmdOperator, type CallExpr, type Command, type Node, RedirOperator, type Stmt, walk as visit, type Word } from 'sh-syntax';
 import { Arguments } from '#/analysis/arguments';
-import { Invocation, Loop, Place, Program, Redirection, Stdin, Within } from '#/analysis/invocation';
+import { Invocation } from '#/analysis/invocation';
 import { Callee, Flow, State } from '#/analysis/state';
 import type { ShellError } from '#/error';
 import { Binding } from '#/evaluation/binding';
@@ -16,6 +16,11 @@ import type { Script } from '#/syntax/script';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type CommandWord = Arguments['subcommands'][number];
+type Place = Invocation['place'];
+type Program = Invocation['program'];
+type Within = Invocation['within'][number];
+type Stdin = Invocation['stdin'];
+type Redirection = Invocation['redirections'][number];
 type Form = (stmt: Stmt, state: State, context: Context) => Effect.Effect<Flow, ShellError>;
 type Transfer = (simple: SimpleCommand, invocation: Invocation) => Effect.Effect<Flow, ShellError>;
 interface Visit {
@@ -41,6 +46,22 @@ interface Body {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const modes: Partial<Record<RedirOperator, Redirection['modes']>> = {
+    [RedirOperator.RdrIn]: ['read'],
+    [RedirOperator.RdrInOut]: ['read', 'write'],
+    [RedirOperator.DplIn]: ['duplicate'],
+    [RedirOperator.Hdoc]: ['feed'],
+    [RedirOperator.DashHdoc]: ['feed'],
+    [RedirOperator.WordHdoc]: ['feed'],
+    [RedirOperator.RdrOut]: ['write', 'print'],
+    [RedirOperator.ClbOut]: ['write', 'print'],
+    [RedirOperator.AppOut]: ['write', 'print', 'append'],
+    [RedirOperator.AppClob]: ['write', 'print', 'append'],
+    [RedirOperator.RdrAll]: ['write'],
+    [RedirOperator.RdrAllClob]: ['write'],
+    [RedirOperator.AppAll]: ['write'],
+    [RedirOperator.AppAllClob]: ['write'],
+};
 const specials = ['PWD', 'OLDPWD', 'HOME', 'IFS'] as const;
 const arithmetic: ReadonlySet<string | undefined> = new Set(['ArithmCmd', 'ArithmExp', 'BinaryArithm', 'CallArithm', 'CStyleLoop', 'FlagsArithm', 'LetClause', 'ParenArithm', 'UnaryArithm'] satisfies readonly Node['type'][]);
 const subscripts: ReadonlySet<string | null> = new Set(['index', 'offset', 'length', 'subscripts']);
@@ -50,6 +71,11 @@ const pipes: ReadonlySet<number> = new Set([BinCmdOperator.Pipe, BinCmdOperator.
 const escapes: Readonly<Record<string, string>> = { '%%': '%', '\\\\': '\\', '\\n': '\n', '\\t': '\t' };
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+const Place = Data.taggedEnum<Place>();
+const Program = Data.taggedEnum<Program>();
+const Within = Data.taggedEnum<Within>();
+const Stdin = Data.taggedEnum<Stdin>();
 
 class Context extends Data.Class<{
     readonly walk: Hosts & { readonly origin: Script; readonly files: Ref.Ref<HashMap.HashMap<string, Option.Option<string>>> };
@@ -72,7 +98,7 @@ class Context extends Data.Class<{
 
     loop(clause: Node, condition: boolean): Context {
         const { source, tree } = this.script;
-        return this.set({ repeated: Option.some(new Loop({ source, start: tree.located(clause.start), end: tree.located(clause.end), condition })) });
+        return this.set({ repeated: Option.some({ source, start: tree.located(clause.start), end: tree.located(clause.end), condition }) });
     }
 
     // --- [SOURCE]
@@ -179,23 +205,34 @@ const pass = (words: readonly CommandWord[]): State['positional'] =>
         Option.liftPredicate(words, (all) => all.every(({ exact }) => exact)),
         Array.map(({ binding }) => binding),
     );
+const opens = (redirection: Redirection, descriptor: string, ...some: Redirection['modes']): boolean => Option.getOrElse(redirection.descriptor, () => descriptor) === descriptor && some.some((mode) => redirection.modes.includes(mode));
+const stdinOf = (redirection: Redirection): Stdin => {
+    const [copied, unknown] = [redirection.modes.includes('duplicate'), Field.unknown(Origin.Unsupported())];
+    const path = Option.getOrElse(redirection.target, () => unknown);
+    return Match.value({ fed: redirection.modes.includes('feed'), closed: Option.contains(path.text, copied ? '-' : '/dev/null') }).pipe(
+        Match.when({ fed: true }, () => Stdin.Text({ text: redirection.text })),
+        Match.when({ closed: true }, () => Stdin.Closed()),
+        Match.orElse(() => Stdin.File({ path: copied ? unknown : path })),
+    );
+};
 const redirect = (stmt: Stmt, scope: Scope, context: Context): readonly Redirection[] =>
     stmt.redirs.map(({ op, n, word, hdoc }) => {
         const expanded = Option.map(Option.fromNullOr(hdoc ?? word), (held) => context.script.expand(held, scope).expansion);
-        const target = Option.flatMap(expanded, (expansion) => (expansion._tag === 'Expanded' ? Array.head(expansion.fields) : Option.some(Field.unknown(Origin.Unsupported()))));
-        const body = Option.map(Option.flatMap(expanded, Expansion.text), (written) => (hdoc === null ? `${written}\n` : written));
-        return Redirection.of(
-            op,
-            Option.map(Option.fromNullOr(n), ({ value }) => value),
-            target,
-            context.cwd(scope),
-            body,
-        );
+        const written = Option.flatMap(expanded, (expansion) => (expansion._tag === 'Expanded' ? Array.head(expansion.fields) : Option.some(Field.unknown(Origin.Unsupported()))));
+        const text = Option.map(Option.flatMap(expanded, Expansion.text), (body) => (hdoc === null ? `${body}\n` : body));
+        const held = modes[op] ?? [];
+        const cwd = context.cwd(scope);
+        return {
+            modes: held,
+            descriptor: Option.map(Option.fromNullOr(n), ({ value }) => value),
+            target: held.includes('duplicate') ? written : Option.map(written, (field) => field.resolve(cwd)),
+            text,
+        };
     });
 const supply = (redirections: readonly Redirection[], inherited: Stdin): Stdin =>
     Option.match(
-        Array.findLast(redirections, (redirection) => redirection.opens('0', 'read', 'feed', 'duplicate')),
-        { onNone: () => inherited, onSome: ({ stdin }) => stdin },
+        Array.findLast(redirections, (redirection) => opens(redirection, '0', 'read', 'feed', 'duplicate')),
+        { onNone: () => inherited, onSome: stdinOf },
     );
 const echo = (words: readonly string[]): Option.Option<string> => {
     const bare = words[0] === '-n';
@@ -214,7 +251,7 @@ const record = (invocation: Invocation, context: Context, printed: Option.Option
     const copies = args.flags.length === 0 && Option.exists(args.input, ({ roles }) => roles.includes('copy'));
     const copied = Option.filter(stdin._tag === 'Text' ? stdin.text : Option.none<string>(), () => copies);
     const output = Option.orElse(printed, () => copied);
-    const redirected = redirections.flatMap((redirection) => (redirection.modes.includes('write') ? [{ target: redirection.target, written: Option.filter(output, () => redirection.opens('1', 'print')), append: redirection.modes.includes('append') }] : []));
+    const redirected = redirections.flatMap((redirection) => (redirection.modes.includes('write') ? [{ target: redirection.target, written: Option.filter(output, () => opens(redirection, '1', 'print')), append: redirection.modes.includes('append') }] : []));
     const targets = [...args.effects.writes.map((field) => ({ target: Option.some(field), written: copied, append: false })), ...redirected];
     const files = targets.flatMap(({ target, written, append }) =>
         Option.toArray(

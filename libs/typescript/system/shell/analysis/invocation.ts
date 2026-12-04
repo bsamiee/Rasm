@@ -1,64 +1,21 @@
 import { Array, Data, Equal, Match, Option } from 'effect';
-import { RedirOperator, type Stmt, type Word } from 'sh-syntax';
+import type { Stmt, Word } from 'sh-syntax';
 import type { Arguments } from '#/analysis/arguments';
-import { Field } from '#/evaluation/field';
-import { Origin } from '#/evaluation/origin';
+import type { Field } from '#/evaluation/field';
+import type { Origin } from '#/evaluation/origin';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type CommandWord = Arguments['subcommands'][number];
+type RedirectionMode = 'read' | 'write' | 'append' | 'print' | 'feed' | 'duplicate';
 type Place = Data.TaggedEnum<{ Local: { readonly cwd: Field }; Remote: { readonly host: Field } }>;
 type Program = Data.TaggedEnum<{ Builtin: { readonly name: string }; Function: { readonly name: string }; External: { readonly name: string }; Unknown: { readonly origin: Origin } }>;
 type Within = Data.TaggedEnum<{ Function: { readonly name: string }; Substitution: object; Subshell: object; Eval: object; Wrapper: { readonly name: string }; File: { readonly path: string } }>;
 type Stdin = Data.TaggedEnum<{ Inherited: object; Piped: { readonly pipeline: number; readonly index: number }; File: { readonly path: Field }; Text: { readonly text: Option.Option<string> }; Closed: object }>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const Place = Data.taggedEnum<Place>();
-const Program = Data.taggedEnum<Program>();
-const Within = Data.taggedEnum<Within>();
-const Stdin = Data.taggedEnum<Stdin>();
-const modes: Partial<Record<RedirOperator, readonly ('read' | 'write' | 'append' | 'print' | 'feed' | 'duplicate')[]>> = {
-    [RedirOperator.RdrIn]: ['read'],
-    [RedirOperator.RdrInOut]: ['read', 'write'],
-    [RedirOperator.DplIn]: ['duplicate'],
-    [RedirOperator.Hdoc]: ['feed'],
-    [RedirOperator.DashHdoc]: ['feed'],
-    [RedirOperator.WordHdoc]: ['feed'],
-    [RedirOperator.RdrOut]: ['write', 'print'],
-    [RedirOperator.ClbOut]: ['write', 'print'],
-    [RedirOperator.AppOut]: ['write', 'print', 'append'],
-    [RedirOperator.AppClob]: ['write', 'print', 'append'],
-    [RedirOperator.RdrAll]: ['write'],
-    [RedirOperator.RdrAllClob]: ['write'],
-    [RedirOperator.AppAll]: ['write'],
-    [RedirOperator.AppAllClob]: ['write'],
-};
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Redirection extends Data.Class<{ readonly modes: NonNullable<(typeof modes)[RedirOperator]>; readonly descriptor: Option.Option<string>; readonly target: Option.Option<Field>; readonly text: Option.Option<string> }> {
-    get stdin(): Stdin {
-        const [copied, unknown] = [this.modes.includes('duplicate'), Field.unknown(Origin.Unsupported())];
-        const path = Option.getOrElse(this.target, () => unknown);
-        return Match.value({ fed: this.modes.includes('feed'), closed: Option.contains(path.text, copied ? '-' : '/dev/null') }).pipe(
-            Match.when({ fed: true }, () => Stdin.Text({ text: this.text })),
-            Match.when({ closed: true }, () => Stdin.Closed()),
-            Match.orElse(() => Stdin.File({ path: copied ? unknown : path })),
-        );
-    }
-
-    opens(descriptor: string, ...some: Redirection['modes']): boolean {
-        return Option.getOrElse(this.descriptor, () => descriptor) === descriptor && some.some((mode) => this.modes.includes(mode));
-    }
-
-    static of(operator: RedirOperator, descriptor: Redirection['descriptor'], written: Redirection['target'], cwd: Field, text: Redirection['text']): Redirection {
-        const held = modes[operator] ?? [];
-        return new Redirection({ modes: held, descriptor, target: held.includes('duplicate') ? written : Option.map(written, (field) => field.resolve(cwd)), text });
-    }
-}
-
-class Loop extends Data.Class<{ readonly source: string; readonly start: number; readonly end: number; readonly condition: boolean }> {}
+const Stdin = Data.taggedEnum<Stdin>();
 
 class Invocation extends Data.Class<{
     readonly program: Program;
@@ -69,7 +26,12 @@ class Invocation extends Data.Class<{
     readonly node: Option.Option<Stmt>;
     readonly assigns: readonly { readonly name: string; readonly value: CommandWord }[];
     readonly arguments: Arguments;
-    readonly redirections: readonly Redirection[];
+    readonly redirections: readonly {
+        readonly modes: readonly RedirectionMode[];
+        readonly descriptor: Option.Option<string>;
+        readonly target: Option.Option<Field>;
+        readonly text: Option.Option<string>;
+    }[];
     readonly opaque: boolean;
     readonly inner: readonly Invocation[];
     readonly place: Place;
@@ -77,7 +39,7 @@ class Invocation extends Data.Class<{
     readonly stage: Option.Option<{ readonly pipeline: number; readonly index: number; readonly count: number }>;
     readonly stdin: Stdin;
     readonly background: boolean;
-    readonly repeated: Option.Option<Loop>;
+    readonly repeated: Option.Option<{ readonly source: string; readonly start: number; readonly end: number; readonly condition: boolean }>;
 }> {
     // --- [IDENTITY]
 
@@ -180,4 +142,4 @@ class Invocation extends Data.Class<{
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Invocation, Loop, Place, Program, Redirection, Stdin, Within };
+export { Invocation };
