@@ -1,3 +1,4 @@
+package import CasePaths
 package import CoreServices
 package import Dispatch
 package import Foundation
@@ -40,13 +41,34 @@ package struct FileEvent: Sendable {
 
     package struct History: Codable, Hashable, Sendable {
         package let id: FSEventStreamEventId
-        package let devices: Set<UUID>
+        package let databases: Set<UUID>
+    }
+
+    @CasePathable
+    package enum Delivery: Sendable {
+        case fresh(History?)
+        case resumed
+        case events([FileEvent], History?)
+    }
+
+    package struct Watcher: AsyncSequence, Sendable {
+        fileprivate let deliveries: AsyncStream<Result<Delivery, FileFailure>>
+        fileprivate let stream: Stream
+
+        package func makeAsyncIterator() -> AsyncStream<Result<Delivery, FileFailure>>.Iterator {
+            deliveries.makeAsyncIterator()
+        }
+
+        package func flush() async {
+            await stream.flush()
+        }
     }
 
     package let url: URL
     package let flags: Flags
     package let id: FSEventStreamEventId
     package let inode: Inode?
+    package let documentIdentifier: Int?
 
     package var mustScanSubDirs: Bool { !flags.isDisjoint(with: [.mustScanSubDirs, .rootChanged]) }
 
@@ -55,18 +77,19 @@ package struct FileEvent: Sendable {
         since history: History? = nil,
         excluding exclusions: [URL] = [],
         ignoringSelf: Bool = false,
-    ) -> AsyncStream<Result<[Self], FileFailure>> {
-        let (events, continuation) = AsyncStream<Result<[Self], FileFailure>>.makeStream()
-        let watcher = Watcher(continuation: continuation)
-        watcher.enqueue { watcher in watcher.start(files, since: history, excluding: exclusions, ignoringSelf: ignoringSelf) }
-        continuation.onTermination = { _ in watcher.enqueue { watcher in watcher.stream = nil } }
-        return events
+        latency: Duration = .zero,
+    ) -> Watcher {
+        let (deliveries, continuation) = AsyncStream<Result<Delivery, FileFailure>>.makeStream()
+        let stream = Stream(continuation: continuation, watching: files, since: history)
+        stream.enqueue { stream in stream.start(files, excluding: exclusions, ignoringSelf: ignoringSelf, latency: latency) }
+        continuation.onTermination = { _ in stream.enqueue { stream in stream.handle = nil } }
+        return Watcher(deliveries: deliveries, stream: stream)
     }
 
-    package static func events(of handle: FileHandle, eventMask: DispatchSource.FileSystemEvent) -> AsyncStream<DispatchSource.FileSystemEvent> {
-        let (events, continuation) = AsyncStream<DispatchSource.FileSystemEvent>.makeStream()
+    package static func events(of handle: FileHandle, eventMask: DispatchSource.FileSystemEvent) -> AsyncStream<DispatchSource.FileSystemEvent?> {
+        let (events, continuation) = AsyncStream<DispatchSource.FileSystemEvent?>.makeStream()
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: handle.fileDescriptor, eventMask: eventMask)
-        source.setRegistrationHandler { continuation.yield([]) }
+        source.setRegistrationHandler { continuation.yield(nil) }
         source.setEventHandler { continuation.yield(source.data) }
         source.setCancelHandler { withExtendedLifetime(handle) {} }
         continuation.onTermination = { _ in source.cancel() }
@@ -75,8 +98,8 @@ package struct FileEvent: Sendable {
     }
 
     package static func presence(of file: URL) -> some AsyncSequence<Result<Bool, FileFailure>, Never> & Sendable {
-        events(of: [file]).map { batch in
-            batch.flatMap { _ in Result { () throws(FileFailure) in try FileFailure.ifPresent(file) { try FilePath(file.path(percentEncoded: false)).stat(followTargetSymlink: false) } != nil } }
+        events(of: [file]).map { delivery in
+            delivery.flatMap { _ in Result { () throws(FileFailure) in try FileFailure.ifPresent(file) { try FilePath(file.path(percentEncoded: false)).stat(followTargetSymlink: false) } != nil } }
         }
     }
 
@@ -118,108 +141,120 @@ package struct FileEvent: Sendable {
         } ?? [:]
     }
 
-    @safe private actor Watcher {
+    @safe fileprivate actor Stream {
         // --- [STATE]
 
-        private let continuation: AsyncStream<Result<[FileEvent], FileFailure>>.Continuation
-        private let queue = DispatchSerialQueue(label: String(reflecting: FileEvent.self))
-        var stream: Stream?
+        let continuation: AsyncStream<Result<Delivery, FileFailure>>.Continuation
+        let resumed: History?
+        let origin: History?
+        let queue = DispatchSerialQueue(label: String(reflecting: FileEvent.self))
+        var handle: Handle?
 
-        init(continuation: AsyncStream<Result<[FileEvent], FileFailure>>.Continuation) {
+        init(continuation: AsyncStream<Result<Delivery, FileFailure>>.Continuation, watching files: [URL], since history: History?) {
+            let read = Result { () throws(FileFailure) -> [UUID?] in
+                try files.map { (file: URL) throws(FileFailure) -> UUID? in
+                    let device: dev_t? = try FileFailure.ifPresent(file) { try FilePath(file.path(percentEncoded: false)).stat().deviceID.rawValue }
+                    return device.flatMap(FSEventsCopyUUIDForDevice).map { (database: CFUUID) -> UUID in unsafe UUID(uuid: unsafeBitCast(CFUUIDGetUUIDBytes(database), to: uuid_t.self)) }
+                }
+            }
+            if case .failure(let failure) = read { continuation.yield(.failure(failure)) }
+            let databases: Set<UUID>? = read[case: \.success].flatMap { (databases: [UUID?]) -> Set<UUID>? in databases.contains(nil) ? nil : Set(databases.compactMap(\.self)) }
             self.continuation = continuation
+            resumed = history.flatMap { (history: History) -> History? in history.databases == databases ? history : nil }
+            origin = resumed ?? databases.map { (databases: Set<UUID>) -> History in History(id: FSEventsGetCurrentEventId(), databases: databases) }
         }
 
         nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
         // --- [LIFECYCLE]
 
-        nonisolated func enqueue(_ work: @escaping @Sendable (isolated Watcher) -> Void) {
+        nonisolated func enqueue(_ work: @escaping @Sendable (isolated Stream) -> Void) {
             queue.async { [self] in assumeIsolated(work) }
         }
 
-        func start(_ files: [URL], since history: History?, excluding exclusions: [URL], ignoringSelf: Bool) {
-            guard !files.isEmpty else {
-                continuation.finish()
-                return
+        func start(_ files: [URL], excluding exclusions: [URL], ignoringSelf: Bool, latency: Duration) {
+            if !files.isEmpty {
+                handle = Handle(watching: files, excluding: exclusions, ignoringSelf: ignoringSelf, latency: latency, for: self)
             }
-            let resumed: History?
-            do throws(FileFailure) {
-                resumed = try history.flatMap { (history: History) throws(FileFailure) -> History? in
-                    try History(of: files, after: [])?.devices == history.devices ? history : nil
-                }
-            } catch {
-                continuation.yield(.failure(error))
-                resumed = nil
+            switch handle {
+                case .some: continuation.yield(.success(resumed == nil ? .fresh(origin) : .resumed))
+                case .none: continuation.finish()
             }
-            stream = Stream(watching: files, since: resumed, excluding: exclusions, ignoringSelf: ignoringSelf, for: self)
-            guard stream == nil else {
-                if resumed == nil { continuation.yield(.success([])) }
-                return
-            }
-            for file in files { continuation.yield(.failure(FileFailure(file: file, reason: .unwatched))) }
-            continuation.finish()
         }
 
-        @safe struct Stream: ~Copyable {
-            let handle: FSEventStreamRef
+        func flush() {
+            switch handle {
+                case .some(let handle): unsafe FSEventStreamFlushSync(handle.stream)
+                case .none: break
+            }
+        }
 
-            init?(watching files: [URL], since history: History?, excluding exclusions: [URL], ignoringSelf: Bool, for watcher: Watcher) {
-                let flags: Int = kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagUseExtendedData | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot
-                let own: Int = kFSEventStreamCreateFlagMarkSelf | (ignoringSelf ? kFSEventStreamCreateFlagIgnoreSelf : 0)
-                let replay: Int = history == nil ? 0 : kFSEventStreamCreateFlagFullHistory
-                var context = unsafe FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(watcher).toOpaque(), retain: nil, release: nil, copyDescription: nil)
-                guard
-                    let created = unsafe FSEventStreamCreate(
-                        nil,
-                        { _, info, count, eventPaths, eventFlags, eventIds in
-                            let entries = unsafe Unmanaged<AnyObject>.fromOpaque(eventPaths).takeUnretainedValue() as? [[String: Any]] ?? []
-                            let flags = unsafe UnsafeBufferPointer(start: eventFlags, count: count)
-                            let ids = unsafe UnsafeBufferPointer(start: eventIds, count: count)
-                            let events = entries.indices.compactMap { (index: Int) -> FileEvent? in
-                                let inode = (entries[index][kFSEventStreamEventExtendedFileIDKey] as? NSNumber).map { (number: NSNumber) -> Inode in Inode(number.uint64Value) }
-                                return (entries[index][kFSEventStreamEventExtendedDataPathKey] as? String).map { (path: String) -> FileEvent in
-                                    unsafe FileEvent(url: URL(filePath: path), flags: Flags(rawValue: flags[index]), id: ids[index], inode: inode)
-                                }
+        @safe struct Handle: ~Copyable {
+            let stream: FSEventStreamRef
+
+            init?(watching files: [URL], excluding exclusions: [URL], ignoringSelf: Bool, latency: Duration, for owner: Stream) {
+                let extended: Int = kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagUseExtendedData | kFSEventStreamCreateWithDocID
+                let watched: Int = kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagMarkSelf
+                let own: Int = ignoringSelf ? kFSEventStreamCreateFlagIgnoreSelf : 0
+                let replay: Int = owner.resumed == nil ? 0 : kFSEventStreamCreateFlagFullHistory
+                var context = unsafe FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(owner).toOpaque(), retain: nil, release: nil, copyDescription: nil)
+                let created: FSEventStreamRef? = unsafe FSEventStreamCreate(
+                    nil,
+                    { stream, info, count, eventPaths, eventFlags, eventIds in
+                        let owner: Stream = unsafe Unmanaged<Stream>.fromOpaque(info.unsafelyUnwrapped).takeUnretainedValue()
+                        let entries: [[String: Any]] = unsafe Unmanaged<AnyObject>.fromOpaque(eventPaths).takeUnretainedValue() as? [[String: Any]] ?? []
+                        let flags = unsafe UnsafeBufferPointer(start: eventFlags, count: count)
+                        let ids = unsafe UnsafeBufferPointer(start: eventIds, count: count)
+                        let events: [FileEvent] = zip(entries, flags.indices).compactMap { (fields: [String: Any], index: Int) -> FileEvent? in
+                            (fields[kFSEventStreamEventExtendedDataPathKey] as? String).map { (path: String) -> FileEvent in
+                                unsafe FileEvent(
+                                    url: URL(filePath: path),
+                                    flags: Flags(rawValue: flags[index]),
+                                    id: ids[index],
+                                    inode: (fields[kFSEventStreamEventExtendedFileIDKey] as? NSNumber).map { (number: NSNumber) -> Inode in Inode(number.uint64Value) },
+                                    documentIdentifier: (fields[kFSEventStreamEventExtendedDocIDKey] as? NSNumber)?.intValue,
+                                )
                             }
-                            unsafe info.map { (info: UnsafeMutableRawPointer) -> Watcher in unsafe Unmanaged<Watcher>.fromOpaque(info).takeUnretainedValue() }?.continuation.yield(.success(events))
-                        },
-                        &context,
-                        files.map { (file: URL) -> String in file.path(percentEncoded: false) } as CFArray,
-                        history?.id ?? FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-                        0,
-                        FSEventStreamCreateFlags(flags | own | replay),
-                    )
-                else { return nil }
-                unsafe FSEventStreamSetDispatchQueue(created, watcher.queue)
-                guard
-                    unsafe exclusions.isEmpty
-                        || FSEventStreamSetExclusionPaths(created, exclusions.map { (file: URL) -> String in file.path(percentEncoded: false) } as CFArray),
-                    unsafe FSEventStreamStart(created)
-                else {
-                    unsafe FSEventStreamInvalidate(created)
-                    unsafe FSEventStreamRelease(created)
+                        }
+                        let latest: FSEventStreamEventId = unsafe FSEventStreamGetLatestEventId(stream)
+                        let history: History? = owner.origin.map { (origin: History) -> History in
+                            History(id: latest == FSEventStreamEventId(kFSEventStreamEventIdSinceNow) ? origin.id : latest, databases: origin.databases)
+                        }
+                        owner.continuation.yield(.success(.events(events, history)))
+                    },
+                    &context,
+                    files.map { (file: URL) -> String in file.path(percentEncoded: false) } as CFArray,
+                    owner.resumed?.id ?? FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+                    latency / .seconds(1),
+                    FSEventStreamCreateFlags(extended | watched | own | replay),
+                )
+                unsafe created.map { (created: FSEventStreamRef) -> Void in unsafe FSEventStreamSetDispatchQueue(created, owner.queue) }
+                let refusals: [FileFailure] =
+                    if let created = unsafe created,
+                        unsafe !exclusions.isEmpty && !FSEventStreamSetExclusionPaths(created, exclusions.map { (file: URL) -> String in file.path(percentEncoded: false) } as CFArray)
+                    {
+                        exclusions.map { (file: URL) -> FileFailure in FileFailure(file: file, reason: .unexcluded) }
+                    } else if let created = unsafe created, unsafe FSEventStreamStart(created) {
+                        []
+                    } else {
+                        files.map { (file: URL) -> FileFailure in FileFailure(file: file, reason: .unwatched) }
+                    }
+                guard let created = unsafe created, refusals.isEmpty else {
+                    for refusal in refusals { owner.continuation.yield(.failure(refusal)) }
+                    if let created = unsafe created {
+                        unsafe FSEventStreamInvalidate(created)
+                        unsafe FSEventStreamRelease(created)
+                    }
                     return nil
                 }
-                unsafe handle = created
+                unsafe stream = created
             }
 
             deinit {
-                unsafe FSEventStreamStop(handle)
-                unsafe FSEventStreamInvalidate(handle)
-                unsafe FSEventStreamRelease(handle)
+                unsafe FSEventStreamStop(stream)
+                unsafe FSEventStreamInvalidate(stream)
+                unsafe FSEventStreamRelease(stream)
             }
         }
-    }
-}
-
-extension FileEvent.History {
-    package init?(of files: [URL], after events: [FileEvent]) throws(FileFailure) {
-        let devices: [UUID?] = try files.map { (file: URL) throws(FileFailure) -> UUID? in
-            let device: dev_t? = try FileFailure.ifPresent(file) { try FilePath(file.path(percentEncoded: false)).stat().deviceID.rawValue }
-            return device.flatMap(FSEventsCopyUUIDForDevice).map { (uuid: CFUUID) -> UUID in unsafe UUID(uuid: unsafeBitCast(CFUUIDGetUUIDBytes(uuid), to: uuid_t.self)) }
-        }
-        guard !devices.contains(nil) else { return nil }
-        let delivered: FSEventStreamEventId? = events.map(\.id).filter { (id: FSEventStreamEventId) -> Bool in id != 0 }.max()
-        self.init(id: delivered ?? FSEventsGetCurrentEventId(), devices: Set(devices.compactMap(\.self)))
     }
 }

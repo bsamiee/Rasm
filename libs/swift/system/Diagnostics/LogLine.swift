@@ -101,8 +101,7 @@ extension LogLine {
         let initial: (followed: Set<Inode>, found: [(file: URL, handle: FileHandle, from: Int64)]) = ([], [])
         let found = FileEvent.events(of: [folder.url]).reductions(into: initial) { held, batch in
             let listed = Result { () throws(FileFailure) -> [URL] in
-                let events = try batch.get()
-                guard !events.isEmpty, !events.contains(where: \.mustScanSubDirs) else {
+                guard case .events(let events, _) = try batch.get(), !events.contains(where: \.mustScanSubDirs) else {
                     return try folder.match(FileFailure.ifPresent(folder.url) { try FileManager.default.contentsOfDirectory(at: folder.url, includingPropertiesForKeys: nil) } ?? [])
                 }
                 let root = try FileFailure.ifPresent(folder.url) { try FilePath(folder.url.canonical().path(percentEncoded: false)) }
@@ -145,13 +144,16 @@ extension LogLine {
     }
 
     static func follow(_ file: URL, through handle: FileHandle, from offset: Int64) -> some AsyncSequence<(lines: [Self], failures: [FileFailure]), Never> {
-        let events = FileEvent.events(of: handle, eventMask: [.write, .extend, .rename, .delete]).prefix { event in !event.contains(.delete) }
+        let events: AsyncPrefixWhileSequence<AsyncStream<DispatchSource.FileSystemEvent?>> = FileEvent.events(of: handle, eventMask: [.write, .extend, .rename, .delete]).prefix {
+            (event: DispatchSource.FileSystemEvent?) -> Bool in event?.contains(.delete) != true
+        }
+        let deleted: [DispatchSource.FileSystemEvent?] = [.delete]
         let initial: (file: URL, offset: Int64, lines: [Self], failures: [FileFailure]) = (file, offset, [], [])
-        return chain(events, [DispatchSource.FileSystemEvent.delete].async)
+        return chain(events, deleted.async)
             .reductions(into: initial) { held, event in
                 let descriptor = FileDescriptor(rawValue: handle.fileDescriptor)
                 do {
-                    if event.contains(.rename) {
+                    if event?.contains(.rename) == true {
                         var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
                         guard unsafe fcntl(descriptor.rawValue, F_GETPATH, &path) != -1 else { throw Errno(rawValue: errno) }
                         held.file = URL(filePath: String(decoding: path.prefix { byte in byte != 0 }, as: UTF8.self))

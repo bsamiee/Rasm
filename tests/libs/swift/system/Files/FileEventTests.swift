@@ -25,8 +25,8 @@ struct FileEventTests {
         let sentinel = watched.appending(component: "sentinel")
         try Data().write(to: sentinel)
         var events: [FileEvent] = []
-        while !events.contains(where: { event in event.url.lastPathComponent == sentinel.lastPathComponent }), let batch = await batches.next(isolation: #isolation) {
-            events += try batch.get()
+        while !events.contains(where: { event in event.url.lastPathComponent == sentinel.lastPathComponent }), let delivery = await batches.next(isolation: #isolation) {
+            if case .events(let batch, _) = try delivery.get() { events += batch }
         }
         let rescans = events.filter(\.mustScanSubDirs)
         #expect(!rescans.isEmpty)
@@ -42,10 +42,10 @@ struct FileEventTests {
         try Data().write(to: file)
         var events = FileEvent.events(of: try FileHandle(forReadingFrom: file), eventMask: [.write, .extend, .delete, .rename]).makeAsyncIterator()
         let registered = await events.next(isolation: #isolation)
-        expectNoDifference(registered, [])
+        expectNoDifference(registered, .some(nil))
         let held = try FileHandle(forWritingTo: file)
         try held.write(contentsOf: Data("written while held\n".utf8))
-        let written = try #require(await events.next(isolation: #isolation))
+        let written = try #require(await events.next(isolation: #isolation).flatMap(\.self))
         try held.close()
         let touched: DispatchSource.FileSystemEvent = [.write, .extend]
         let reported: Bool = !written.isDisjoint(with: touched)

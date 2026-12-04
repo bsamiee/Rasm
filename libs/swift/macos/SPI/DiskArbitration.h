@@ -1,0 +1,18 @@
+#pragma once
+
+#include <DiskArbitration/DiskArbitration.h>
+
+CF_EXTERN_C_BEGIN
+CF_ASSUME_NONNULL_BEGIN
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef void (*DADiskListCompleteCallback)(void* _Nullable context);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pid_t DADissenterGetProcessID(DADissenterRef dissenter);
+void DARegisterDiskListCompleteCallback(DASessionRef session, DADiskListCompleteCallback callback, void* _Nullable context);
+
+CF_ASSUME_NONNULL_END
+CF_EXTERN_C_END

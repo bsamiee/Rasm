@@ -7,6 +7,10 @@ module SPI [system] {
         header "CoreGraphics.h"
         export *
     }
+    module DiskArbitration {
+        header "DiskArbitration.h"
+        export *
+    }
     module HIServices {
         header "HIServices.h"
         export *

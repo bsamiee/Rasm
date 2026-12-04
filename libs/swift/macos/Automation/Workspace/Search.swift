@@ -73,11 +73,17 @@ extension Installation {
         let (listings, continuation) = AsyncStream<Listing>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (changes, changed) = AsyncStream<ApplicationFailure?>.makeStream()
         let edits = Task {
-            let notices = FileEvent.events(of: directories).filter { (batch: Result<[FileEvent], FileFailure>) -> Bool in
-                batch[case: \.success]?.contains { (event: FileEvent) -> Bool in
-                    let moved: Bool = event.flags.contains(.itemIsDir) && !event.flags.isDisjoint(with: [.itemCreated, .itemRemoved, .itemRenamed])
-                    return event.mustScanSubDirs || event.url.pathComponents.suffix(2).elementsEqual(["Contents", "Info.plist"]) || moved && directories.contains(event.url.deletingLastPathComponent())
-                } != false
+            let notices = FileEvent.events(of: directories).filter { (delivery: Result<FileEvent.Delivery, FileFailure>) -> Bool in
+                switch delivery {
+                    case .success(.events(let batch, _)):
+                        batch.contains { (event: FileEvent) -> Bool in
+                            let moved: Bool = event.flags.contains(.itemIsDir) && !event.flags.isDisjoint(with: [.itemCreated, .itemRemoved, .itemRenamed])
+                            let plist: Bool = event.url.pathComponents.suffix(2).elementsEqual(["Contents", "Info.plist"])
+                            return event.mustScanSubDirs || plist || moved && directories.contains(event.url.deletingLastPathComponent())
+                        }
+                    case .success(.fresh), .success(.resumed): false
+                    case .failure: true
+                }
             }
             for await batch in notices { changed.yield(batch[case: \.failure].map { failure in ApplicationFailure(subject: failure.subject, reason: .foundation(failure as NSError)) }) }
         }

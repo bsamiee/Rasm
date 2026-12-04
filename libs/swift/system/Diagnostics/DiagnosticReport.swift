@@ -261,8 +261,10 @@ extension DiagnosticReport {
         return FileEvent.events(of: [directory]).reductions(into: initial) { held, change in
             let listed: (files: [URL], failures: [ProcessFailure]) =
                 switch change {
-                    case .success(let batch) where batch.isEmpty || batch.contains(where: \.mustScanSubDirs): list(directory, since: earliest)
-                    case .success(let batch): modified(Set(batch.filter(direct).map(\.url)), since: earliest)
+                    case .success(.resumed): ([], [])
+                    case .success(.fresh): list(directory, since: earliest)
+                    case .success(.events(let batch, _)) where batch.contains(where: \.mustScanSubDirs): list(directory, since: earliest)
+                    case .success(.events(let batch, _)): modified(Set(batch.filter(direct).map(\.url)), since: earliest)
                     case .failure(let failure): ([], [ProcessFailure(subject: failure.subject, failure)])
                 }
             let reads: [(url: URL, report: Result<Self, ProcessFailure>?)] = listed.files.filter { file in !held.read.contains(file) }.map { file in (file, read(file, since: earliest)) }
