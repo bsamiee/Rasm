@@ -48,7 +48,7 @@ const writeManifests = (actions: VersionActions, tree: Tree, write: (source: Sou
             Effect.map((written) =>
                 written.flatMap(Record.toEntries).map(([file, text]) => {
                     tree.write(file, text);
-                    return `Wrote ${file}`;
+                    return `wrote: ${file}`;
                 }),
             ),
         ),

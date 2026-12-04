@@ -5,7 +5,7 @@
     "properties": {
         "targets": {
             "type": "array",
-            "description": "Targets of the project, each declared output of every configuration is removed",
+            "description": "Targets of the project with outputs to remove, those of every configuration included",
             "default": [],
             "items": {
                 "type": "string"
@@ -13,7 +13,7 @@
         },
         "commands": {
             "type": "array",
-            "description": "The tool's own clean commands, each an argument list",
+            "description": "Argument lists run before any removal",
             "default": [],
             "items": {
                 "type": "array",
@@ -35,18 +35,16 @@
         },
         "folders": {
             "type": "array",
-            "description": "Folders whose entries are removed, the entry holding Nx's workspace data emptied by nx reset once the run's tasks end",
+            "description": "Folders emptied but for the entry holding Nx workspace data, each named by a variable, or by home under the home folder while the variable is unset",
             "default": [],
             "items": {
                 "type": "object",
                 "properties": {
                     "variable": {
-                        "type": "string",
-                        "description": "Environment variable naming the folder"
+                        "type": "string"
                     },
                     "home": {
-                        "type": "string",
-                        "description": "Path under the user's home folder the tool reads where the variable is unset, an unset variable without it naming no folder"
+                        "type": "string"
                     }
                 },
                 "required": ["variable"],
@@ -55,7 +53,7 @@
         },
         "patterns": {
             "type": "array",
-            "description": "Glob patterns relative to the workspace root, each match is removed as a declared output is",
+            "description": "Globs removed beside the outputs, relative to the workspace root",
             "default": [],
             "items": {
                 "type": "string"
@@ -63,7 +61,6 @@
         },
         "__unparsed__": {
             "type": "array",
-            "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
@@ -76,5 +73,5 @@
     },
     "required": ["targets", "commands", "cwd", "folders"],
     "additionalProperties": true,
-    "description": "Runs the tool's own clean commands when given, stopping at the first that fails, then removes the outputs the named targets of the project declare and the matches of the named patterns, keeping each file the workspace tracks as source, and empties the named folders, attempting every removal and failing with each one that failed"
+    "description": "Runs clean commands up to the first failure, then removes outputs and glob matches but for tracked files, and empties folders, attempting every removal"
 }

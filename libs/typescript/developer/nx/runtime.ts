@@ -85,12 +85,12 @@ const executor = <S extends Parameters<typeof decodeOptions>[0]>(
                 const tag = Effect.gen(function* () {
                     const [{ createNxReleaseConfig }, { getLatestGitTagForPattern, sanitizeProjectNameForGitTag }] = yield* Effect.promise(() => Promise.all([import('nx/src/command-line/release/config/config'), import('nx/src/command-line/release/utils/git')]));
                     const { error, nxReleaseConfig } = yield* Effect.promise(() => createNxReleaseConfig(projectGraph, {}, nxJsonConfiguration.release));
-                    const groups = error === null ? Record.toEntries(nxReleaseConfig?.groups ?? {}) : yield* new Cause.UnknownError(error, `nx.json release does not read: ${error.code}`);
+                    const groups = error === null ? Record.toEntries(nxReleaseConfig?.groups ?? {}) : yield* new Cause.UnknownError(error, `nx.json release: ${error.code}`);
                     const tags = yield* spawn(['git', '-c', 'versionsort.suffix=-', 'tag', '--sort=-v:refname', '--points-at', 'HEAD'], { cwd: root });
                     const owners = groups.filter(([, { projects }]) => projects.includes(project.name));
                     const reads = owners.map(([releaseGroupName, { releaseTag }]) => getLatestGitTagForPattern(releaseTag.pattern, { projectName: sanitizeProjectNameForGitTag(project.name), releaseGroupName }, Function.constant(Promise.resolve(tags.split('\n'))), releaseTag));
                     const held = Array.findFirst(yield* Effect.promise(() => Promise.all(reads)), Predicate.isNotNull);
-                    return decoded.dryRun || Option.isSome(held) ? held : yield* Cause.done(`Skipped ${project.name}: HEAD holds no tag of it`);
+                    return decoded.dryRun || Option.isSome(held) ? held : yield* Cause.done(`skipped ${project.name}: no tag at HEAD`);
                 });
                 return { success: (yield* Pull.catchDone(operate(decoded, { ...context, project, files, tag }), (reason: string) => Console.log(reason))) !== false };
             }),

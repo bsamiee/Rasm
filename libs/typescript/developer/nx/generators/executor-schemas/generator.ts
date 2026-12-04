@@ -6,7 +6,7 @@ import { run } from '#/runtime';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const WORDS = Schema.Array(Schema.String).pipe(Schema.optionalKey).annotate({ description: 'Words after -- of the run, appended after the configured arguments', $default: { $source: 'unparsed' }, hidden: true, 'x-priority': 'internal' });
+const WORDS = Schema.optionalKey(Schema.Array(Schema.String)).annotate({ $default: { $source: 'unparsed' }, hidden: true, 'x-priority': 'internal' });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ const generate = Effect.fnUntraced(function* (tree: Tree) {
     derived.filter(({ at, document }) => !(tree.exists(at) && Equal.equals(readJson(tree, at), document))).forEach(({ at, document }) => writeJson(tree, at, document));
     derived.filter(({ row, stated }) => !Equal.equals(row, stated)).forEach(({ collection, executor, stated }) => updateJson(tree, collection, (held: ExecutorsJson) => ({ ...held, executors: { ...held.executors, [executor]: stated } })));
     yield* Effect.promise(() => formatFiles(tree));
-    return { outOfSyncMessage: 'Executor schema.json files and executors.json rows differ from the options schemas the rows name', outOfSyncDetails: tree.listChanges().map((change) => change.path) } satisfies SyncGeneratorResult;
+    return { outOfSyncMessage: 'schema.json files and executors.json rows differ from the options schemas of their executors', outOfSyncDetails: tree.listChanges().map((change) => change.path) } satisfies SyncGeneratorResult;
 }, run);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

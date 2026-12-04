@@ -5,11 +5,10 @@
     "properties": {
         "dryRun": {
             "type": "boolean",
-            "description": "Prints what the run uploads and uploads nothing, as NX_DRY_RUN=true does"
+            "description": "Previews a project without a tag too, default from NX_DRY_RUN"
         },
         "__unparsed__": {
             "type": "array",
-            "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
@@ -21,5 +20,5 @@
         }
     },
     "additionalProperties": true,
-    "description": "Uploads the files a project's packaging targets wrote to the GitHub release of the project's tag at the checked-out commit through gh release upload --clobber, or where GitHub holds no release of that tag, which gh api graphql reads, creates it with those files through gh release create --verify-tag, the tag nx release made from release.releaseTag.pattern or one made by hand, fails where that read fails, and uploads nothing where HEAD holds no tag of the project, a dry run previewing every project"
+    "description": "Uploads packed files to the GitHub release of a tag of the project at HEAD, replacing files of the same name and creating a missing release, and skips a project without that tag"
 }

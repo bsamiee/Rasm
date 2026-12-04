@@ -48,7 +48,7 @@ describe('nx-release-publish to the Blender extensions platform', () => {
 
         await publish();
 
-        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^Skipped marker_tools: /u));
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped marker_tools: /u));
         expect(store.asked()).toStrictEqual([]);
     });
 

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx",
     "version": "0.1.0",
-    "description": "Nx plugin authoring over Effect: inferred target aggregation and caching, executor and batch runners, release delivery, and the clean, attach, publish, and upgrade executors every plugin names",
+    "description": "Nx plugin inference, executors, and release versioning over Effect",
     "license": "MIT",
     "repository": {
         "type": "git",

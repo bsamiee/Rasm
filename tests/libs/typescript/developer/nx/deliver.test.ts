@@ -106,7 +106,7 @@ describe('attach executor', () => {
 
         await attach({ dryRun: true, __unparsed__: ['--dry-run=true', '--repo', 'owner/marker'] }, workspace.context(graph, 'marker', 'attach'));
 
-        expect(log).toHaveBeenCalledWith(expect.stringMatching(/ gh release upload .+ --clobber rhino\/marker-1\.2\.4-rh8-any\.yak --repo owner\/marker, .+ gh release create .+ --verify-tag rhino\/marker-1\.2\.4-rh8-any\.yak --repo owner\/marker /u));
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^would run: gh release upload .+ --clobber rhino\/marker-1\.2\.4-rh8-any\.yak --repo owner\/marker\n.+: gh release create .+ --verify-tag rhino\/marker-1\.2\.4-rh8-any\.yak --repo owner\/marker$/u));
         expect(recorded('gh.txt')).toStrictEqual([]);
     });
 

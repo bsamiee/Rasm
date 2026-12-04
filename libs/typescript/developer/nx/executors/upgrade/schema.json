@@ -5,12 +5,12 @@
     "properties": {
         "dryRun": {
             "type": "boolean",
-            "description": "Prints each move and writes nothing, as NX_DRY_RUN=true does"
+            "description": "Default from NX_DRY_RUN"
         },
         "commands": {
             "type": "array",
             "minItems": 1,
-            "description": "Commands run in order, stopping at the first failure",
+            "description": "Argument lists run in order up to the first failure, a dry run running preview in place of apply or printing apply where no preview is given",
             "items": [
                 {
                     "type": "object",
@@ -18,7 +18,6 @@
                         "apply": {
                             "type": "array",
                             "minItems": 1,
-                            "description": "The tool's argument list moving requirements and locks",
                             "items": [
                                 {
                                     "type": "string"
@@ -31,7 +30,6 @@
                         "preview": {
                             "type": "array",
                             "minItems": 1,
-                            "description": "The tool's own dry run argument list, run under a dry run in place of apply; absent prints apply and runs nothing",
                             "items": [
                                 {
                                     "type": "string"
@@ -45,8 +43,7 @@
                             "type": "object",
                             "additionalProperties": {
                                 "type": "string"
-                            },
-                            "description": "Variables this command alone runs with over the inherited environment"
+                            }
                         }
                     },
                     "required": ["apply"],
@@ -59,7 +56,6 @@
                     "apply": {
                         "type": "array",
                         "minItems": 1,
-                        "description": "The tool's argument list moving requirements and locks",
                         "items": [
                             {
                                 "type": "string"
@@ -72,7 +68,6 @@
                     "preview": {
                         "type": "array",
                         "minItems": 1,
-                        "description": "The tool's own dry run argument list, run under a dry run in place of apply; absent prints apply and runs nothing",
                         "items": [
                             {
                                 "type": "string"
@@ -86,8 +81,7 @@
                         "type": "object",
                         "additionalProperties": {
                             "type": "string"
-                        },
-                        "description": "Variables this command alone runs with over the inherited environment"
+                        }
                     }
                 },
                 "required": ["apply"],
@@ -101,7 +95,6 @@
         },
         "__unparsed__": {
             "type": "array",
-            "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
@@ -114,5 +107,5 @@
     },
     "required": ["commands", "cwd"],
     "additionalProperties": true,
-    "description": "Runs a tool's upgrade commands in order, and under a dry run each command's own dry run in its place, printing a command without one"
+    "description": "Runs the upgrade commands of a tool"
 }

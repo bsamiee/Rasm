@@ -13,19 +13,18 @@ import { executor, spawn } from '#/runtime';
 
 const execute = executor(
     Schema.Struct({
-        targets: Schema.Array(Schema.String).annotate({ description: 'Targets of the project, each declared output of every configuration is removed', default: [] }),
-        commands: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: "The tool's own clean commands, each an argument list", default: [] }),
+        targets: Schema.Array(Schema.String).annotate({ description: 'Targets of the project with outputs to remove, those of every configuration included', default: [] }),
+        commands: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Argument lists run before any removal', default: [] }),
         cwd: Schema.String.annotate({ description: 'Folder the commands run in, relative to the workspace root', default: '.' }),
         folders: Schema.Struct({
-            variable: Schema.String.annotate({ description: 'Environment variable naming the folder' }),
-            home: Schema.optionalKey(Schema.String).annotate({ description: "Path under the user's home folder the tool reads where the variable is unset, an unset variable without it naming no folder" }),
+            variable: Schema.String,
+            home: Schema.optionalKey(Schema.String),
         })
             .pipe(Schema.Array)
-            .annotate({ description: "Folders whose entries are removed, the entry holding Nx's workspace data emptied by nx reset once the run's tasks end", default: [] }),
-        patterns: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Glob patterns relative to the workspace root, each match is removed as a declared output is', default: [] }),
+            .annotate({ description: 'Folders emptied but for the entry holding Nx workspace data, each named by a variable, or by home under the home folder while the variable is unset', default: [] }),
+        patterns: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Globs removed beside the outputs, relative to the workspace root', default: [] }),
     }).annotate({
-        description:
-            "Runs the tool's own clean commands when given, stopping at the first that fails, then removes the outputs the named targets of the project declare and the matches of the named patterns, keeping each file the workspace tracks as source, and empties the named folders, attempting every removal and failing with each one that failed",
+        description: 'Runs clean commands up to the first failure, then removes outputs and glob matches but for tracked files, and empties folders, attempting every removal',
     }),
     function* ({ targets, commands, cwd, folders, patterns = [], __unparsed__: words }, { project, root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
@@ -34,7 +33,7 @@ const execute = executor(
         const outputs = declared.filter((output) => !output.startsWith('!'));
         const globs = [...outputs, ...patterns].flatMap((glob) => [glob, posix.join(glob, '**')]);
         const tracked = globs.length === 0 ? [] : yield* Effect.promise(() => globWithWorkspaceContext(root, globs));
-        yield* Effect.forEach(tracked, (at) => Console.log(`Kept ${at}, which the workspace tracks`), { discard: true });
+        yield* Effect.forEach(tracked, (at) => Console.log(`kept: ${at}, tracked`), { discard: true });
         const held = new Set(tracked.flatMap((at) => [at, ...ancestorDirectories(at)]));
         const matched = [...outputs.flatMap((output) => expandOutputs(root, [output, ...Array.difference(declared, outputs)])), ...patterns.flatMap((pattern) => expandOutputs(root, [pattern]))];
         const removed = matched.flatMap((at) => (held.has(at) ? expandOutputs(root, [posix.join(escapeGlob(at), '**')]) : [at])).filter((at) => !held.has(at));
@@ -44,11 +43,11 @@ const execute = executor(
         });
         const [emptied, unread] = yield* Effect.partition(Array.getSomes(named), (folder) => fs.glob(PathFilter.select('*', { dot: true }), { root: folder }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry)))));
         const cached = emptied.flat().filter((entry) => !isContainedRelativePath(path.relative(entry, workspaceDataDirectoryForWorkspace(root))));
-        const [, unremoved] = yield* Effect.partition([...removed, ...cached], (at) => Effect.andThen(fs.remove(path.resolve(root, at), { recursive: true, force: true }), Console.log(`Removed ${at}`)));
+        const [, unremoved] = yield* Effect.partition([...removed, ...cached], (at) => Effect.andThen(fs.remove(path.resolve(root, at), { recursive: true, force: true }), Console.log(`removed: ${at}`)));
         const parents = Array.dedupe(removed.flatMap(ancestorDirectories)).filter((at) => ancestorDirectories(at).includes(project.data.root));
         const [, unpruned] = yield* Effect.partition(Array.sort(parents, Order.flip(Order.String)), (parent) =>
             fs.readDirectory(path.join(root, parent)).pipe(
-                Effect.flatMap((entries) => (entries.length > 0 ? Effect.void : Effect.andThen(fs.remove(path.join(root, parent), { recursive: true }), Console.log(`Removed ${parent}, left empty`)))),
+                Effect.flatMap((entries) => (entries.length > 0 ? Effect.void : Effect.andThen(fs.remove(path.join(root, parent), { recursive: true }), Console.log(`removed: ${parent}, empty`)))),
                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.void),
             ),
         );
