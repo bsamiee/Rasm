@@ -2,7 +2,7 @@ import { Cache, Cause, Context, Effect, Equal, FileSystem, Match, Option, Record
 import { ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { createSourceIndex, type DblQuoted, ErrorCode, type Node, ParseError, ShSyntaxError, type Word, type WordPart } from 'sh-syntax';
 import type { Processor } from 'sh-syntax/sync';
-import { interpret } from '#/analysis/walk';
+import { analyze } from '#/analysis/analyze';
 import { ShellError } from '#/error';
 import { Scope } from '#/evaluation/scope';
 import { catalog } from '#/programs/catalog';
@@ -73,7 +73,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                 },
                 catch: ShellError.of({ _tag: 'Host' }, dialect.binary),
             });
-            const invocations = yield* Effect.cached(Effect.suspend(() => interpret(script, { parse: parseNested, programs, probe: (shell, environment) => Cache.get(dialects, { shell, environment }), read, directory })));
+            const invocations = yield* Effect.cached(Effect.suspend(() => analyze(script, { parse: parseNested, programs, probe: (shell, environment) => Cache.get(dialects, { shell, environment }), read, directory })));
             const script: Script = new Script({ source: text.source, redacted: text.redacted, dialect, scope, tree, braces, invocations });
             return script;
         });
