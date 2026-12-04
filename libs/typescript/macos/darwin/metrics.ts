@@ -1,8 +1,8 @@
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
-import { SystemSamples } from '@rasm/telemetry/system';
+import { SystemSamples } from '@rasm/telemetry/system-samples';
 import { Array, ByteSize, Effect, flow, Layer, PlatformError, Record, Result } from 'effect';
-import { DarwinFfi, decoder, text } from '#/ffi';
+import { DarwinFfi, decoder, scopedStack, text } from '#/ffi';
 import { Processes } from '#/processes';
 import { sdk } from '#/sdk';
 
@@ -29,7 +29,11 @@ const KernelStatistics = Layer.effect(
         const { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT, IFMIB_IFDATA, IFDATA_GENERAL, IFF_UP, IFF_RUNNING, HOST_VM_INFO64, HOST_VM_INFO64_COUNT, PROC_PIDLISTFDS, PROC_PIDTASKINFO } = sdk.constants;
         const self = yield* processes.instance(process.pid);
         const page = ByteSize.bytes(ffi.getUint64(lib.getSymbol('vm_kernel_page_size')));
-        const host = yield* Effect.acquireRelease(Effect.sync(native.mach_host_self), (port) => Effect.sync(() => native.mach_port_deallocate(ffi.getUint32(lib.getSymbol('mach_task_self_')), port)));
+        const owned = yield* scopedStack;
+        const machTask = ffi.getUint32(lib.getSymbol('mach_task_self_'));
+        const host = owned.adopt(native.mach_host_self(), (port) => {
+            native.mach_port_deallocate(machTask, port);
+        });
         const running = IFF_UP | IFF_RUNNING;
         const sysctl = <Into extends Int32Array | Buffer>(mib: Int32Array, into: Into) =>
             Effect.suspend(() => (native.sysctl(mib, mib.length, into, BigUint64Array.of(BigInt(into.byteLength)), null, 0n) === 0 ? Effect.succeed(into) : refused({ module: SystemSamples.key, method: 'interfaces', syscall: 'sysctl', pathOrDescriptor: mib.join('.') })));
@@ -38,8 +42,16 @@ const KernelStatistics = Layer.effect(
             if ((values.ifmd_flags & running) !== running) {
                 return Result.failVoid;
             }
-            const sizes = Record.map(decodeTraffic(record), ByteSize.bytes);
-            return Result.succeed({ name: text(record, ifmibdata.text.ifmd_name), traffic: Record.map(TRAFFIC, ({ bytes, ...counts }) => ({ bytes: sizes[bytes], ...Record.map(counts, (name) => Number(values[name])) })) });
+            const sizes = decodeTraffic(record);
+            return Result.succeed({
+                name: text(record, ifmibdata.text.ifmd_name),
+                traffic: Record.map(TRAFFIC, ({ bytes, packets, errors, dropped }) => ({
+                    bytes: ByteSize.bytes(sizes[bytes]),
+                    packets: Number(values[packets]),
+                    errors: Number(values[errors]),
+                    dropped: Number(values[dropped]),
+                })),
+            });
         };
         const interfaces = Effect.gen(function* () {
             const [rows = 0] = yield* sysctl(Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT), new Int32Array(1));
@@ -59,7 +71,7 @@ const KernelStatistics = Layer.effect(
             if (code !== 0) {
                 return yield* machRefused(call, code);
             }
-            const { wire_count: wired, purgeable_count: purgeable, compressor_page_count: compressor, internal_page_count: internal } = Record.map(decodePages(statistics), Number);
+            const { wire_count: wired, purgeable_count: purgeable, compressor_page_count: compressor, internal_page_count: internal } = decodePages(statistics);
             const pages = internal - purgeable + wired + compressor;
             const used = yield* Effect.fromOption(ByteSize.times(page, pages), () => PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `${pages} pages in use` }));
             return { used, ...Record.map(decodeStatistics(statistics), Number) };

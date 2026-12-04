@@ -20,8 +20,8 @@
     "exports": {
         "./otlp": "./otlp.ts",
         "./node": "./node.ts",
-        "./system": "./system.ts",
         "./system-log": "./system-log.ts",
+        "./system-samples": "./system-samples.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -31,8 +31,8 @@
         "exports": {
             "./otlp": "./dist/otlp.js",
             "./node": "./dist/node.js",
-            "./system": "./dist/system.js",
             "./system-log": "./dist/system-log.js",
+            "./system-samples": "./dist/system-samples.js",
             "./package.json": "./package.json"
         },
         "access": "public"

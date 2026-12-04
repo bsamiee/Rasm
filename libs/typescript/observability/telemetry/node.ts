@@ -88,8 +88,8 @@ import {
 import { Array, ByteSize, Cause, Config, Duration, Effect, ErrorReporter, Exit, FileSystem, Formatter, Function, flow, Layer, Logger, LogLevel, Match, Metric, MutableRef, Option, Order, Predicate, Queue, Record, Ref, References, Result, Runtime, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
 import envPaths from 'env-paths';
 import { errorReporter, exporters, layerMinimumLogLevels, layerWithoutDefaultLogger, logRecord } from '#/otlp';
-import { SystemSamples } from '#/system';
 import { SystemLog } from '#/system-log';
+import { SystemSamples } from '#/system-samples';
 
 // --- [TABLES] --------------------------------------------------------------------------
 
