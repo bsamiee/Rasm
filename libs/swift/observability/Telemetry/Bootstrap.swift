@@ -247,16 +247,14 @@ extension ProgramIdentity {
     private func reloadSettings(_ filter: LogFilter, reporting logger: Logging.Logger) -> ClosureService {
         let file = URL.libraryDirectory.appending(components: "Preferences", "\(identifier).plist", directoryHint: .notDirectory)
         return ClosureService {
-            await cancelWhenGracefulShutdown {
-                var known = Set(preferences.keys)
-                for await change in FileEvent.events(of: [file]) {
-                    if case .failure(let failure) = change { logger.warning("Settings watch failed", error: failure) }
-                    let next = preferences
-                    stored.setValues(known.subtracting(next.keys).reduce(into: next.mapValues(Optional.some)) { values, removed in values[removed] = .some(nil) })
-                    known = Set(next.keys)
-                    filter.rules = rules()
-                    unrecognized.log(to: logger)
-                }
+            var known = Set(preferences.keys)
+            for await change in FileEvent.events(of: [file]).cancelOnGracefulShutdown() {
+                if case .failure(let failure) = change { logger.warning("Settings watch failed", error: failure) }
+                let next = preferences
+                stored.setValues(known.subtracting(next.keys).reduce(into: next.mapValues(Optional.some)) { values, removed in values[removed] = .some(nil) })
+                known = Set(next.keys)
+                filter.rules = rules()
+                unrecognized.log(to: logger)
             }
             try await gracefulShutdown()
         }
