@@ -1,6 +1,6 @@
-import { Array, DateTime, Duration, Effect, Option, type Redacted, type Schedule, Schema } from 'effect';
-import { Digest } from 'effect/crypto';
-import { type Headers, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { Array, type Cause, DateTime, Duration, Effect, Option, type Redacted, type Schedule, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import { type CryptoError, Digest } from 'effect/crypto';
+import { type Headers, HttpClient, type HttpClientError, HttpClientRequest, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { PersistedQueue } from 'effect/persistence';
 import { WebhookError } from '#/error';
 import type { Scheme } from '#/scheme';
@@ -11,64 +11,130 @@ interface Delivery<A> {
     readonly id: string;
     readonly event: A;
 }
-type Webhook<S extends Schema.Top> = Effect.Success<ReturnType<typeof Webhook<S>>>;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-const [encoder, decoder] = [new TextEncoder(), new TextDecoder()];
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8', { fatal: true });
 
-const Webhook = Effect.fn('Webhook')(function* <S extends Schema.Top>({ scheme, payload, ...contract }: { readonly scheme: Scheme; readonly payload: S; readonly tolerance: Duration.Input; readonly secrets: Array.NonEmptyReadonlyArray<Redacted.Redacted> }) {
-    const [keys, digest] = yield* Effect.all([Effect.forEach(contract.secrets, (secret) => scheme.loadKey(secret)), Digest.Digest]);
-    const [tolerance, text] = [Duration.fromInputUnsafe(contract.tolerance), payload.pipe(Schema.toCodecJson, Schema.fromJsonString)];
-    const refused = (reason: WebhookError['reason']) => WebhookError.of(reason, scheme.signatureHeader)();
-    const verify = Effect.fn('verify')(function* (headers: Headers.Headers, body: Uint8Array) {
-        const [{ id, timestamp, content, signatures }, now] = yield* Effect.all([Effect.fromResult(scheme.parse(headers, body)), DateTime.now]);
-        yield* Effect.forEach(Array.cartesian(keys, signatures), ([key, { label, bytes }]) => (key.label === label ? key.verify(bytes, content) : Effect.succeed(false))).pipe(Effect.filterOrFail(Array.contains(true), () => refused({ _tag: 'Mismatch' })));
-        yield* timestamp.pipe(
-            Option.map((signed) => Duration.abs(DateTime.distance(now, signed))),
-            Option.filter(Duration.isGreaterThan(tolerance)),
-            Option.map((skew) => Effect.fail(refused({ _tag: 'Stale', skew }))),
-            Effect.transposeOption,
-        );
-        return yield* Effect.all({ id: Option.match(id, { onSome: Effect.succeed, onNone: () => digest.digestHex(Digest.sha256, body) }), event: Schema.decodeEffect(text)(decoder.decode(body)) });
-    });
-    const sign = Effect.fnUntraced(function* (id: string, body: Uint8Array) {
-        const timestamp = yield* DateTime.now;
-        const content = scheme.signingInput(id, timestamp, body);
-        const raw = yield* Effect.forEach(keys, (key) => key.sign(content));
-        return scheme.formatHeaders(
-            id,
-            timestamp,
-            Array.zipWith(keys, raw, ({ label }, bytes) => ({ label, bytes })),
-        );
-    });
-    const request = Effect.fnUntraced(function* (url: string | URL, { id, event }: Delivery<S['Type']>) {
-        const body = encoder.encode(yield* Schema.encodeEffect(text)(event));
-        return HttpClientRequest.post(url, { headers: yield* sign(id, body) }).pipe(HttpClientRequest.bodyUint8Array(body, 'application/json'));
-    });
-    return {
+// --- [MODELS] --------------------------------------------------------------------------
+
+const utf8 = Schema.Uint8Array.pipe(
+    Schema.decodeTo(Schema.String, {
+        decode: SchemaGetter.transformEffect((bytes, options) => Effect.try({ try: () => decoder.decode(bytes), catch: () => new SchemaIssue.InvalidValue({ expected: 'a valid UTF-8 byte sequence' }, bytes, options) })),
+        encode: SchemaGetter.transform((text) => encoder.encode(text)),
+    }),
+);
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Webhook<S extends Schema.Top, ESign = CryptoError.CryptoError | Cause.IllegalArgumentError> {
+    // --- [CONSTRUCTION]
+
+    static readonly make = Effect.fn('Webhook.make')(function* <Payload extends Schema.Top, ESecret, EKey, R>({
         scheme,
         payload,
-        verify,
-        receive: Effect.fnUntraced(function* <E, R>(accept: (delivery: Delivery<S['Type']>) => Effect.Effect<unknown, E, R>) {
+        secrets,
+        tolerance = '5 minutes',
+    }: {
+        readonly scheme: Scheme<ESecret, EKey, R>;
+        readonly payload: Payload;
+        readonly secrets: Array.NonEmptyReadonlyArray<Redacted.Redacted>;
+        readonly tolerance?: Duration.Input | undefined;
+    }) {
+        const [keys, digest] = yield* Effect.all([Effect.forEach(secrets, (secret) => scheme.loadKey(secret)), Digest.Digest]);
+        return new Webhook(scheme, payload, Duration.fromInputUnsafe(tolerance), keys, digest);
+    });
+
+    readonly #scheme: Scheme<unknown, ESign, unknown>;
+    readonly #payload: S;
+    readonly #tolerance: Duration.Duration;
+    readonly #keys: readonly Effect.Success<ReturnType<Scheme<unknown, ESign, unknown>['loadKey']>>[];
+    readonly #digest: Effect.Success<typeof Digest.Digest>;
+    readonly #codec: Schema.Codec<S['Type'], Uint8Array, S['DecodingServices'], S['EncodingServices']>;
+
+    private constructor(scheme: Scheme<unknown, ESign, unknown>, payload: S, tolerance: Duration.Duration, keys: readonly Effect.Success<ReturnType<Scheme<unknown, ESign, unknown>['loadKey']>>[], digest: Effect.Success<typeof Digest.Digest>) {
+        this.#scheme = scheme;
+        this.#payload = payload;
+        this.#tolerance = tolerance;
+        this.#keys = keys;
+        this.#digest = digest;
+        this.#codec = utf8.pipe(Schema.decodeTo(payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
+    }
+
+    // --- [INBOUND]
+
+    readonly verify = Effect.fn('Webhook.verify')({ self: this }, function* (this: Webhook<S, ESign>, headers: Headers.Headers, body: Uint8Array): Effect.fn.Return<Delivery<S['Type']>, CryptoError.CryptoError | Schema.SchemaError | WebhookError, S['DecodingServices']> {
+        const [parsed, now] = yield* Effect.all([Effect.fromResult(this.#scheme.parse(headers, body)), DateTime.now]);
+        const candidates = Array.filter(Array.cartesian(this.#keys, parsed.signatures), ([key, { label }]) => key.label === label);
+        const matched = yield* Effect.findFirst(candidates, ([key, { bytes }]) => key.verify(bytes, parsed.content));
+        yield* Effect.fromOption(matched, WebhookError.of({ _tag: 'Mismatch' }, this.#scheme.signatureHeader));
+        yield* parsed.timestamp.pipe(
+            Option.map((signed) => Duration.abs(DateTime.distance(now, signed))),
+            Option.filter(Duration.isGreaterThan(this.#tolerance)),
+            Option.map((skew) => WebhookError.of({ _tag: 'Stale', skew }, this.#scheme.signatureHeader)()),
+            Effect.transposeOption,
+        );
+        const event = yield* Schema.decodeEffect(this.#codec)(body);
+        const id = yield* Option.match(parsed.id, { onSome: Effect.succeed, onNone: () => this.#digest.digestHex(Digest.sha256, body) });
+        return { id, event };
+    });
+
+    receive<E, R>(accept: (delivery: Delivery<S['Type']>) => Effect.Effect<unknown, E, R>) {
+        return Effect.gen({ self: this }, function* () {
             const incoming = yield* HttpServerRequest.HttpServerRequest;
-            yield* accept(yield* verify(incoming.headers, new Uint8Array(yield* incoming.arrayBuffer)));
+            yield* accept(yield* this.verify(incoming.headers, new Uint8Array(yield* incoming.arrayBuffer)));
             return HttpServerResponse.empty();
-        }),
-        sign,
-        request,
-        deliver: Effect.fnUntraced(function* <B, ES, R>(url: string | URL, delivery: Delivery<S['Type']>, schedule: Schedule.Schedule<B, HttpClientResponse.HttpClientResponse | HttpClientError.HttpClientError, ES, R>) {
-            const client = yield* HttpClient.HttpClient;
-            return yield* client.pipe(HttpClient.filterStatusOk, HttpClient.retryTransient(schedule)).execute(yield* request(url, delivery));
-        }),
-        queued: Effect.fnUntraced(function* <E, R>(options: Omit<Parameters<typeof PersistedQueue.make>[0], 'schema'>, work: (delivery: Delivery<S['Type']>, attempts: number) => Effect.Effect<unknown, E, R>) {
-            const queue = yield* PersistedQueue.make({ ...options, schema: payload });
-            yield* queue.take((event, { id, attempts }) => work({ id, event }, attempts)).pipe(Effect.ignoreCause({ log: 'Warn', message: `${options.name}: webhook queue work failed` }), Effect.forever, Effect.forkScoped);
-            return ({ id, event }: Delivery<S['Type']>) => queue.offer(event, { id });
-        }),
-    };
-});
+        });
+    }
+
+    // --- [OUTBOUND]
+
+    sign(id: string, body: Uint8Array) {
+        return Effect.gen({ self: this }, function* () {
+            const timestamp = yield* DateTime.now;
+            const content = this.#scheme.signingInput(id, timestamp, body);
+            const raw = yield* Effect.forEach(this.#keys, (key) => key.sign(content));
+            return this.#scheme.formatHeaders(
+                id,
+                timestamp,
+                Array.zipWith(this.#keys, raw, ({ label }, bytes) => ({ label, bytes })),
+            );
+        });
+    }
+
+    request(url: string | URL, { id, event }: Delivery<S['Type']>) {
+        return Effect.gen({ self: this }, function* () {
+            const body = yield* Schema.encodeEffect(this.#codec)(event);
+            return yield* this.#signRequest(HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(body, 'application/json')), id, body);
+        });
+    }
+
+    deliver<B = never, ES = never, R = never>(url: string | URL, { id, event }: Delivery<S['Type']>, schedule?: Schedule.Schedule<B, HttpClientError.HttpClientError, ES, R>) {
+        return Effect.gen({ self: this }, function* () {
+            const [client, body] = yield* Effect.all([HttpClient.HttpClient, Schema.encodeEffect(this.#codec)(event)]);
+            const outgoing = HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(body, 'application/json'));
+            const sign = HttpClient.mapRequestEffect((request) => this.#signRequest(request, id, body));
+            const filtered = HttpClient.filterStatusOk(client);
+            return yield* schedule === undefined ? sign(filtered).execute(outgoing) : sign(HttpClient.retryTransient(filtered, { retryOn: 'errors-only', schedule })).execute(outgoing);
+        });
+    }
+
+    #signRequest(outgoing: HttpClientRequest.HttpClientRequest, id: string, body: Uint8Array) {
+        return Effect.map(this.sign(id, body), (headers) => HttpClientRequest.setHeaders(outgoing, headers));
+    }
+
+    // --- [QUEUE]
+
+    queue<E, R>(options: Omit<Parameters<typeof PersistedQueue.make>[0], 'schema'>, handle: (delivery: Delivery<S['Type']>, attempts: number) => Effect.Effect<unknown, E, R>) {
+        return Effect.gen({ self: this }, function* () {
+            const queue = yield* PersistedQueue.make({ ...options, schema: this.#payload });
+            yield* queue.take((event, { id, attempts }) => handle({ id, event }, attempts)).pipe(Effect.ignoreCause({ log: 'Warn', message: `${options.name}: webhook queue work failed` }), Effect.forever, Effect.forkScoped);
+            return ({ id, event }: Delivery<S['Type']>, offer?: Omit<NonNullable<Parameters<PersistedQueue.PersistedQueue<never>['offer']>[1]>, 'id'>) => queue.offer(event, { ...offer, id });
+        });
+    }
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Delivery, Webhook };
+export { Webhook };

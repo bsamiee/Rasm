@@ -17,7 +17,7 @@ const senders = {
             const labels = Record.mapKeys<string, unknown, string>({ ...fields, ...data }, (field) => `${name}.${field}`);
             yield* Effect.annotateLogs(logged(occurred)('Webhook event'), { 'webhook.sender': name, 'webhook.id': id, ...labels });
         });
-        const accept = yield* webhook.queued({ name }, ({ id, event }) => Effect.forEach(event, (occurred) => record(id, occurred), { discard: true }).pipe(Effect.withSpan(`${name} delivery`)));
+        const accept = yield* webhook.queue({ name }, ({ id, event }) => Effect.forEach(event, (occurred) => record(id, occurred), { discard: true }).pipe(Effect.withSpan(`${name} delivery`)));
         return HttpRouter.route('POST', `/${name}`, webhook.receive(accept));
     }),
 } as const;

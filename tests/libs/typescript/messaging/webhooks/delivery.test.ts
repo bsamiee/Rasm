@@ -80,7 +80,7 @@ it.effect(
         const deliveries = yield* Queue.unbounded<Effect.Success<ReturnType<typeof webhook.verify>>>();
         const text = encoder.encode('not JSON');
         const client = yield* webhook.receive((incoming) => Queue.offer(deliveries, incoming)).pipe(transport, Layer.build);
-        yield* Effect.provide(webhook.deliver(url, { id: 'derived', event: batch }, Schedule.recurs(0)), client);
+        yield* Effect.provide(webhook.deliver(url, { id: 'derived', event: batch }), client);
         const [signed, unparsed] = yield* Effect.all([webhook.sign('derived', vectors.tailscale.bytes), webhook.sign('derived', text)]);
         const unbounded = Headers.fromInput({ [Scheme.tailscale.signatureHeader]: 't=99999999999999999999,v1=00' });
         const statuses = yield* Effect.provide(Effect.all({ accepted: posted(signed, vectors.tailscale.bytes), forged: posted(signed, text), unsigned: posted(Headers.empty, text), unbounded: posted(unbounded, text), unparsed: posted(unparsed, text) }), client);
@@ -102,19 +102,19 @@ it.effect(
 it.effect(
     'works a repeated delivery once, and retries a refused delivery under its id with a new timestamp until the attempt limit',
     Effect.fnUntraced(function* () {
-        const webhook = yield* Webhook({ scheme: Scheme.standard, tolerance, payload: Counted, secrets: [Redacted.make(standard.secret)] });
+        const webhook = yield* Webhook.make({ scheme: Scheme.standard, tolerance, payload: Counted, secrets: [Redacted.make(standard.secret)] });
         const [worked, stamps] = yield* Effect.all([Ref.make(Array.empty<string>()), Ref.make(Array.empty<Option.Option<readonly [string, string]>>())]);
-        const accept = yield* webhook.queued({ name: 'inbox' }, ({ id, event }, attempts) => Ref.update(worked, Array.append(`${id}:${event.count}:${attempts}`)));
+        const accept = yield* webhook.queue({ name: 'inbox' }, ({ id, event }, attempts) => Ref.update(worked, Array.append(`${id}:${event.count}:${attempts}`)));
         const endpoint = Effect.gen(function* () {
             const { headers } = yield* HttpServerRequest.HttpServerRequest;
             const seen = yield* Ref.updateAndGet(stamps, Array.append(Option.all([Headers.get(headers, 'webhook-id'), Headers.get(headers, 'webhook-timestamp')])));
             return seen.length === 1 || Option.contains(Headers.get(headers, 'webhook-id'), 'msg_refused') ? HttpServerResponse.empty({ status: 503 }) : yield* webhook.receive(accept);
         });
         const client = yield* endpoint.pipe(transport, Layer.build);
-        const offer = yield* webhook.queued({ name: 'outbox', maxAttempts: 3, retrySchedule: Schedule.spaced('1 minute') }, (queued) => webhook.deliver(url, queued, Schedule.recurs(0))).pipe(Effect.provide(client));
+        const offer = yield* webhook.queue({ name: 'outbox', maxAttempts: 3, retrySchedule: Schedule.spaced('1 minute') }, (queued) => webhook.deliver(url, queued)).pipe(Effect.provide(client));
         yield* Effect.all([offer({ id: 'msg_repeated', event: { count: 1 } }), offer({ id: 'msg_repeated', event: { count: 2 } })]);
         yield* TestClock.adjust('1 minute');
-        yield* Effect.provide(webhook.deliver(url, { id: 'msg_repeated', event: { count: 1 } }, Schedule.recurs(0)), client);
+        yield* Effect.provide(webhook.deliver(url, { id: 'msg_repeated', event: { count: 1 } }), client);
         yield* offer({ id: 'msg_refused', event: { count: 3 } });
         yield* Effect.repeat(TestClock.adjust('1 minute'), { times: 4 });
         assert.deepStrictEqual(
@@ -139,9 +139,9 @@ it.effect(
 it.effect(
     'keeps working deliveries after work dies',
     Effect.fnUntraced(function* () {
-        const webhook = yield* Webhook({ scheme: Scheme.standard, tolerance, payload: Counted, secrets: [Redacted.make(standard.secret)] });
+        const webhook = yield* Webhook.make({ scheme: Scheme.standard, tolerance, payload: Counted, secrets: [Redacted.make(standard.secret)] });
         const worked = yield* Ref.make(Array.empty<string>());
-        const accept = yield* webhook.queued({ name: 'defects', maxAttempts: 2, retrySchedule: Schedule.spaced('1 minute') }, ({ id, event }, attempts) => (event.count === 0 ? Effect.die(id) : Ref.update(worked, Array.append(`${id}:${attempts}`))));
+        const accept = yield* webhook.queue({ name: 'defects', maxAttempts: 2, retrySchedule: Schedule.spaced('1 minute') }, ({ id, event }, attempts) => (event.count === 0 ? Effect.die(id) : Ref.update(worked, Array.append(`${id}:${attempts}`))));
         yield* Effect.all([accept({ id: 'dies', event: { count: 0 } }), accept({ id: 'works', event: { count: 1 } })]);
         yield* Effect.repeat(TestClock.adjust('1 minute'), { times: 2 });
         assert.deepStrictEqual(yield* Ref.get(worked), ['works:1']);

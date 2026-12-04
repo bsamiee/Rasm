@@ -47,7 +47,7 @@ const vectors = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const made = (scheme: Scheme, ...secrets: Array.NonEmptyReadonlyArray<string>) => Webhook({ scheme, tolerance, payload: Schema.Json, secrets: Array.map(secrets, (secret) => Redacted.make(secret)) });
+const made = (scheme: Scheme, ...secrets: Array.NonEmptyReadonlyArray<string>) => Webhook.make({ scheme, tolerance, payload: Schema.Json, secrets: Array.map(secrets, (secret) => Redacted.make(secret)) });
 const outcome = <A, R>(effect: Effect.Effect<A, Effect.Error<ReturnType<Webhook<typeof Schema.Json>['verify']>>, R>) => effect.pipe(Effect.unwrapReason('WebhookError'), Effect.match({ onSuccess: Function.constant('verified'), onFailure: ({ _tag }) => _tag }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

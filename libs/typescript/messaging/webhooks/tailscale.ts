@@ -26,7 +26,7 @@ const Batch = Schema.Array(Event);
 const TailscaleEvent = Object.assign(Event, {
     Batch,
     Kind: Schema.Literals(documented.flatMap((member) => member.fields.type.literals)),
-    webhook: (secrets: Array.NonEmptyReadonlyArray<Redacted.Redacted>, tolerance: Duration.Input = '5 minutes') => Webhook({ scheme: Scheme.tailscale, payload: Batch, secrets, tolerance }),
+    webhook: (secrets: Array.NonEmptyReadonlyArray<Redacted.Redacted>, tolerance: Duration.Input = '5 minutes') => Webhook.make({ scheme: Scheme.tailscale, payload: Batch, secrets, tolerance }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
