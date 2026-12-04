@@ -134,7 +134,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
                 'nx-release-publish': {
                     dependsOn: [packer],
                     options: { credential: storeCredentials[technology] ?? credential },
-                    metadata: { description: `Publishes ${archive} packages to ${store} with ${command}`, help: { command: `${exec} nx run --help`, example: { options: { dryRun: true } } } },
+                    metadata: { description: `Publishes the ${archive} packages of the project to ${store} with ${command}, under the credential its credential option names`, help: { command: `${exec} nx run --help`, example: { options: { dryRun: true } } } },
                 },
             })),
         };
