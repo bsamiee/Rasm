@@ -3,7 +3,7 @@ import type { Schema } from 'effect';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Encoder {
-    readonly reference: (value: object) => { readonly type: string; readonly specifier: string; readonly valid: boolean; readonly name?: string } | undefined;
+    readonly reference?: (value: object) => { readonly type: string; readonly specifier: string; readonly valid: boolean; readonly name?: string } | undefined;
     readonly enumerator?: (value: object) => string | undefined;
     readonly collection?: (value: object) => Schema.Json | undefined;
     readonly replace?: (value: unknown) => unknown;
@@ -33,7 +33,7 @@ const encode = (value: unknown, host: Encoder): unknown => {
         }
         return encoded;
     }
-    const described = host.enumerator?.(value) ?? host.collection?.(value) ?? host.reference(value);
+    const described = host.enumerator?.(value) ?? host.collection?.(value) ?? host.reference?.(value);
     if (described !== undefined) {
         return described;
     }

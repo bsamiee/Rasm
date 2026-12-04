@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Completion } from '@rasm/extendscript/completion';
-import { assign, preserve, reply, stringify } from '@rasm/extendscript/host';
+import { preserve, reply } from '@rasm/extendscript/host';
 import { HostError } from '@rasm/object-model/host-object';
 import { Unmatched } from '@rasm/search/unmatched';
 import { Arbitrary, Cause, Effect, flow, Option, Schema, Struct } from 'effect';
@@ -30,24 +30,29 @@ const raising = (error: unknown) => (): never => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(stringify, () => {
-    it.prop('writes every JSON value as printable ASCII that JSON.parse reads back as JSON.stringify writes it', { value: Arbitrary.map(Arbitrary.schema(Schema.Json), structuredClone) }, ({ value }) => {
-        const [text, reference] = [stringify(value), JSON.stringify(value)];
-        assert.match(text, /^[ -~]*$/u);
-        assert.deepStrictEqual(JSON.parse(text), JSON.parse(reference));
-    });
-
-    it('writes a record holding a constructor key as that record', () => {
-        assert.strictEqual(stringify({ constructor: 'Swatch', tint: 40 }), '{"constructor":"Swatch","tint":40}');
-    });
-
-    it('writes a non-finite number and an undefined item as the null JSON.stringify writes', () => {
-        const value = [Number.NaN, Number.POSITIVE_INFINITY, undefined, { at: Number.NEGATIVE_INFINITY }];
-        assert.strictEqual(stringify(value), JSON.stringify(value));
-    });
-});
-
 describe(reply, () => {
+    it.prop('answers every JSON value as printable ASCII that JSON.parse reads back as JSON.stringify writes it', { value: Arbitrary.map(Arbitrary.schema(Schema.Json), structuredClone) }, ({ value }) => {
+        const text = reply(() => value);
+        const written = JSON.stringify({ _tag: 'Value', value });
+        assert.match(text, /^[ -~]*$/u);
+        assert.deepStrictEqual(JSON.parse(text), JSON.parse(written));
+    });
+
+    it('answers a record holding a constructor key as that record', () => {
+        assert.strictEqual(
+            reply(() => ({ constructor: 'Swatch', tint: 40 })),
+            '{"_tag":"Value","value":{"constructor":"Swatch","tint":40}}',
+        );
+    });
+
+    it('answers a non-finite number and an undefined item as the null JSON.stringify writes', () => {
+        const value = [Number.NaN, Number.POSITIVE_INFINITY, undefined, { at: Number.NEGATIVE_INFINITY }];
+        assert.strictEqual(
+            reply(() => value),
+            JSON.stringify({ _tag: 'Value', value }),
+        );
+    });
+
     it.effect.each([
         {
             named: 'a line it threw on as Thrown at that line, its error number typed',
@@ -82,21 +87,19 @@ describe(reply, () => {
     );
 });
 
-describe(assign, () => {
+describe(preserve, () => {
     it.effect(
-        'refuses once naming every key the host refused, into nested records too, and leaves every value as it held',
+        'refuses once naming every key the host refused, into nested records too, runs no body, and leaves every value as it held',
         Effect.fnUntraced(function* () {
             const held: Record<string, unknown> = Object.defineProperties({ kept: 0, nested: { depth: 1, width: 2 } }, { locked: READ_ONLY, frozen: READ_ONLY });
-            const { cause } = yield* Effect.flip(Effect.try({ try: () => assign(held, { kept: 4, locked: 1, nested: { width: 3 }, frozen: 2 }), catch: (error) => new Cause.UnknownError(error) }));
+            const { cause } = yield* Effect.flip(Effect.try({ try: () => preserve(held, { kept: 4, locked: 1, nested: { width: 3 }, frozen: 2 }, raising(new Error('Body ran'))), catch: (error) => new Cause.UnknownError(error) }));
             const { message } = yield* Schema.decodeUnknownEffect(Refusal)(cause);
             assert.include(message, 'locked');
             assert.include(message, 'frozen');
             assert.deepStrictEqual([held['kept'], held['nested']], [0, { depth: 1, width: 2 }]);
         }),
     );
-});
 
-describe(preserve, () => {
     it.prop(
         'holds any subset of preferences, the empty one included, while the body runs, then restores each to the value it held, after a throwing body too',
         { held: Schema.Struct(Struct.Record(PREFERENCES, Scalar)), values: Schema.Struct(Struct.Record(PREFERENCES, Schema.optionalKey(Scalar))) },
