@@ -43,7 +43,7 @@ class Bindings extends Context.Service<
             const show = (handle: string, rows: Record.ReadonlyRecord<string, string>) => Effect.catchCause(engine.deliver(Delivery.Band({ group: handle, rows })), Effect.logWarning);
             const forget = (follower: Follower) => SynchronizedRef.update(held, (known) => (Option.exists(HashMap.get(known, follower.binding), (kept) => kept === follower) ? HashMap.remove(known, follower.binding) : known));
             const [origins, bound, held, polls] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, string>>({}), Ref.make<Record.ReadonlyRecord<string, boolean>>({}), SynchronizedRef.make(HashMap.empty<Binding, Follower>()), FiberMap.make<string>()]);
-            const deliver = Effect.fnUntraced(function* (follower: Follower, revision: number, polled: typeof HandlesApi.Polled.Type) {
+            const deliver = Effect.fnUntraced(function* (follower: Follower, revision: number, polled: typeof HandlesApi.PollResult.Type) {
                 const rows = Record.fromIterableWith(polled.rows.items, ({ key, text }) => [follower.urls.press({ params: { handle: follower.handle, key } }), text]);
                 yield* Effect.when(show(follower.handle, rows), Effect.succeed(polled.rows.revision !== revision));
                 const idle = !(yield* engine.isRunning(follower.binding.agent));
@@ -62,7 +62,7 @@ class Bindings extends Context.Service<
                 const turned = engine.turns.pipe(
                     Stream.filter((running) => HashSet.has(running, agent) === idle),
                     Stream.runHead,
-                    Effect.as(Option.none<typeof HandlesApi.Polled.Type>()),
+                    Effect.as(Option.none<typeof HandlesApi.PollResult.Type>()),
                 );
                 const query = { after: yield* Ref.get(follower.after), rows: revision, idle, wait: Duration.toSeconds(HTTP_FETCH_LIMIT) / 2 };
                 const polled = yield* follower.api.poll({ params: { handle: follower.handle }, query }).pipe(

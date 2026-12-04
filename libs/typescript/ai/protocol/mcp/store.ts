@@ -7,7 +7,7 @@ import { Array, Cause, Context, Effect, Exit, type Fiber, type FiberSet, Functio
 import { McpSchema } from 'effect/ai';
 import { Jwk } from 'effect/jose';
 import { SqlClient } from 'effect/sql';
-import { HandlesApi, Notice } from '#/handles';
+import { HandlesApi } from '#/handles';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,8 +16,8 @@ interface HandleState {
     readonly pending: Record.ReadonlyRecord<string, Schema.Json>;
     readonly dropped: number;
     readonly held: readonly ((slot: HandleState) => HandleState)[];
-    readonly notices: readonly Notice[];
-    readonly handed: readonly Notice[];
+    readonly notices: readonly (typeof HandlesApi.Notice.Type)[];
+    readonly handed: readonly (typeof HandlesApi.Notice.Type)[];
     readonly rows: typeof HandlesApi.Rows.Type;
     readonly blocks: readonly McpSchema.ContentBlock[];
     readonly calls: number;
@@ -31,8 +31,8 @@ interface HandleState {
 const HandleRecord = Schema.Struct({
     state: Schema.Record(Schema.String, Schema.Json),
     dropped: Schema.Int,
-    notices: Schema.Array(Notice),
-    handed: Schema.Array(Notice),
+    notices: Schema.Array(HandlesApi.Notice),
+    handed: Schema.Array(HandlesApi.Notice),
     rows: HandlesApi.Rows,
     calls: Schema.Int,
     running: Schema.Array(Schema.Struct({ call: Schema.Int, tool: Schema.String })),

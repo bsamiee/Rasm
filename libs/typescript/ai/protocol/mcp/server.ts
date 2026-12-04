@@ -9,7 +9,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { HttpApiBuilder, HttpApiError } from 'effect/http-api';
 import { Jwk, Jwt } from 'effect/jose';
 import { Host, NetAddress } from 'effect/net';
-import { HandlesApi, Notice } from '#/handles';
+import { HandlesApi } from '#/handles';
 import { callResult, type HandleState, openStore } from '#/store';
 import { registerToolkit, ToolCall } from '#/toolkit';
 
@@ -19,7 +19,7 @@ interface CallEnd {
     readonly exit: Option.Option<Parameters<typeof callResult>[0]>;
     readonly detached: Option.Option<HandleState['running'][number]>;
 }
-type RowChange = Data.TaggedEnum<{ Shown: { readonly row: (typeof HandlesApi.Rows.Type)['items'][number] }; Cleared: { readonly key: string } }>;
+type RowChange = Data.TaggedEnum<{ Shown: { readonly row: typeof HandlesApi.Row.Type }; Cleared: { readonly key: string } }>;
 type Routed = Option.Option<{ readonly notice?: { readonly text: string; readonly push: boolean; readonly key?: string }; readonly row?: RowChange; readonly state?: Context.Context<never> }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -67,7 +67,7 @@ class Handles extends Context.Service<
         readonly drain: Effect.Effect<void>;
         readonly notifyListChanged: Effect.Effect<void, Error>;
         readonly bind: Effect.Effect<typeof HandlesApi.Binding.Type>;
-        readonly poll: (handle: string, query: { readonly after: number; readonly rows: number; readonly idle: boolean; readonly wait: number }) => Effect.Effect<typeof HandlesApi.Polled.Type, Cause.NoSuchElementError>;
+        readonly poll: (handle: string, query: { readonly after: number; readonly rows: number; readonly idle: boolean; readonly wait: number }) => Effect.Effect<typeof HandlesApi.PollResult.Type, Cause.NoSuchElementError>;
         readonly press: (handle: string, key: string) => Effect.Effect<void, Cause.NoSuchElementError | Cause.UnknownError>;
         readonly release: (handle: string) => Effect.Effect<void, Cause.NoSuchElementError>;
     }
@@ -436,7 +436,7 @@ const place =
                     onUndefined: () => slot.notices,
                     onDefined: ({ text, push, key }) => {
                         const unread = Array.filter(slot.notices, (each) => !Option.exists(each.key, (held) => held === key));
-                        const raised = Notice.make({ sequence, text, push, wake: push && (woken || Array.isReadonlyArrayNonEmpty(slot.running)), key: Option.fromUndefinedOr(key) });
+                        const raised = HandlesApi.Notice.make({ sequence, text, push, wake: push && (woken || Array.isReadonlyArrayNonEmpty(slot.running)), key: Option.fromUndefinedOr(key) });
                         return Array.sortWith([...unread, raised], Struct.get('sequence'), Number.Order);
                     },
                 });
@@ -453,7 +453,7 @@ const claim =
         });
 const hand =
     (turn: number, { rows, idle }: Pick<Parameters<Handles['Service']['poll']>[1], 'rows' | 'idle'>) =>
-    (slot: HandleState): Option.Option<readonly [typeof HandlesApi.Polled.Type, HandleState]> => {
+    (slot: HandleState): Option.Option<readonly [typeof HandlesApi.PollResult.Type, HandleState]> => {
         const notices = slot.inProgress > 0 || slot.polls !== turn ? [] : Array.filter(slot.notices, (each) => (idle ? each.wake : each.push));
         const next: HandleState = Array.isReadonlyArrayEmpty(notices) ? slot : { ...slot, handed: notices, notices: Array.difference(slot.notices, notices) };
         return next === slot && slot.polls === turn && slot.rows.revision <= rows ? Option.none() : Option.some([{ notices, rows: slot.rows }, next]);
