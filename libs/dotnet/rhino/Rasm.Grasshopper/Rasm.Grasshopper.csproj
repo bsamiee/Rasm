@@ -36,12 +36,12 @@
         <PackageReference Include="SuperLinq" />
     </ItemGroup>
 
-    <ItemGroup Label="Color">
-        <PackageReference Include="Wacton.Unicolour" />
-    </ItemGroup>
-
     <ItemGroup Label="Solvers">
         <PackageReference Include="Kiwi" />
+    </ItemGroup>
+
+    <ItemGroup Label="Color">
+        <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">

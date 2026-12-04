@@ -46,12 +46,12 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
     </ItemGroup>
 
-    <ItemGroup Label="Algorithms and Data Structures">
-        <PackageReference Include="BitFaster.Caching" />
-    </ItemGroup>
-
     <ItemGroup Label="Quantities">
         <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
+    <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="BitFaster.Caching" />
     </ItemGroup>
 
     <ItemGroup Label="Color">

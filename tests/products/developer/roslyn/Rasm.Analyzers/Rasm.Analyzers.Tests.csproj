@@ -24,6 +24,12 @@
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp.CodeFix.Testing" />
     </ItemGroup>
 
+    <ItemGroup Label="Workspace Projects">
+        <GlobalPackageReference Remove="Rasm.Analyzers" />
+        <ProjectReference Include="../../../../../products/developer/roslyn/Rasm.Analyzers/CodeFixes/Rasm.Analyzers.CodeFixes.csproj" />
+        <ProjectReference Include="../../../../../products/developer/roslyn/Rasm.Analyzers/Rasm.Analyzers.csproj" />
+    </ItemGroup>
+
     <ItemGroup Label="Compiler Fixtures">
         <PackageReference Include="LanguageExt.Core" AdditionalReference="true" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" AdditionalReference="true" />
@@ -33,12 +39,6 @@
         <PackageReference Include="Thinktecture.Runtime.Extensions" AdditionalReference="true" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.SourceGenerator" PrivateAssets="all" ExcludeAssets="analyzers" GeneratePathProperty="true" />
         <Reference Include="$(PkgThinktecture_Runtime_Extensions_SourceGenerator)/analyzers/dotnet/cs/Thinktecture.Runtime.Extensions.SourceGenerator.dll" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects">
-        <GlobalPackageReference Remove="Rasm.Analyzers" />
-        <ProjectReference Include="../../../../../products/developer/roslyn/Rasm.Analyzers/Rasm.Analyzers.csproj" />
-        <ProjectReference Include="../../../../../products/developer/roslyn/Rasm.Analyzers/CodeFixes/Rasm.Analyzers.CodeFixes.csproj" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
