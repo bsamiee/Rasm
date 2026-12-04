@@ -70,9 +70,9 @@ package struct DarwinNotification: ~Copyable, Sendable {
             guard let token else {
                 let reading: Int32 = try Self.register(name)
                 defer { _ = notify_cancel(reading) }
-                return try Self.read(reading, of: name).get()
+                return try Self.read(reading, of: name)
             }
-            return try Self.read(token, of: name).get()
+            return try Self.read(token, of: name)
         }
     }
 
@@ -84,7 +84,7 @@ package struct DarwinNotification: ~Copyable, Sendable {
             }
         token = holding
         if let refused = DarwinNotificationFailure(name: name, status: notify_set_state(holding, state)) { throw refused }
-        let current: UInt64 = try Self.read(holding, of: name).get()
+        let current: UInt64 = try Self.read(holding, of: name)
         guard current == state else { throw DarwinNotificationFailure(subject: name, reason: .readBack(current)) }
     }
 
@@ -95,13 +95,10 @@ package struct DarwinNotification: ~Copyable, Sendable {
         return token
     }
 
-    private static func read(_ token: Int32, of name: String) -> Result<UInt64, DarwinNotificationFailure> {
+    private static func read(_ token: Int32, of name: String) throws(DarwinNotificationFailure) -> UInt64 {
         var state: UInt64 = 0
-        let status: UInt32 = unsafe notify_get_state(token, &state)
-        return switch DarwinNotificationFailure(name: name, status: status) {
-            case let refused?: .failure(refused)
-            case nil: .success(state)
-        }
+        if let refused = DarwinNotificationFailure(name: name, status: unsafe notify_get_state(token, &state)) { throw refused }
+        return state
     }
 
     // --- [DELIVERY]

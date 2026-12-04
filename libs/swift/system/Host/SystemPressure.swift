@@ -20,17 +20,18 @@ package struct SystemPressure: Encodable, Equatable, Sendable {
     let advisory: Result<[String: Int], HostFailure>
     let lowPowerMode: Bool
 
+    private static let thermals: [OSThermalPressureLevel: String] = [
+        kOSThermalPressureLevelNominal: "nominal", kOSThermalPressureLevelModerate: "moderate", kOSThermalPressureLevelHeavy: "heavy",
+        kOSThermalPressureLevelTrapping: "trapping", kOSThermalPressureLevelSleeping: "sleeping",
+    ]
+    private static let advisories: [Int: String] = [kIOSystemLoadAdvisoryLevelBad: "bad", kIOSystemLoadAdvisoryLevelOK: "ok", kIOSystemLoadAdvisoryLevelGreat: "great"]
+
     package func encode(to encoder: any Encoder) throws {
-        let thermals: [OSThermalPressureLevel: String] = [
-            kOSThermalPressureLevelNominal: "nominal", kOSThermalPressureLevelModerate: "moderate", kOSThermalPressureLevelHeavy: "heavy",
-            kOSThermalPressureLevelTrapping: "trapping", kOSThermalPressureLevelSleeping: "sleeping",
-        ]
-        let advisories: [Int: String] = [kIOSystemLoadAdvisoryLevelBad: "bad", kIOSystemLoadAdvisoryLevelOK: "ok", kIOSystemLoadAdvisoryLevelGreat: "great"]
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(memory.description, forKey: .memory)
-        try fields.encode(thermals[thermal] ?? String(thermal.rawValue), forKey: .thermal)
+        try fields.encode(Self.thermals[thermal] ?? String(thermal.rawValue), forKey: .thermal)
         try fields.encode(
-            EncodedResult(advisory.map { (levels: [String: Int]) -> [String: String] in levels.mapValues { (level: Int) -> String in advisories[level] ?? String(level) } }),
+            EncodedResult(advisory.map { (levels: [String: Int]) -> [String: String] in levels.mapValues { (level: Int) -> String in Self.advisories[level] ?? String(level) } }),
             forKey: .advisory,
         )
         try fields.encode(lowPowerMode, forKey: .lowPowerMode)
