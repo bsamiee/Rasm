@@ -137,7 +137,7 @@ package final class ForegroundGrant: Sendable {
     private init() {}
 
     private static func entries() throws(ApplicationFailure) -> Int {
-        switch _LSCopyMetaApplicationInformationItem(kLSDefaultSessionID, _kLSPermittedFrontASNsArrayKey) {
+        switch _LSCopyMetaApplicationInformationItem(.default, _kLSPermittedFrontASNsArrayKey) {
             case nil: return 0
             case let listed as [AnyObject]: return listed.count
             case let other?:
