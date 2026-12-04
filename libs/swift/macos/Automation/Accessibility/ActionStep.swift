@@ -21,8 +21,6 @@ import System
 
 private let once = Input.Schedule(count: 1, every: nil, jitter: .zero)
 private let everyEdge: Set<Input.Edge> = Set(Input.Edge.allCases)
-private let downs: Set<CGEventType> = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-private let selecting: [NSAccessibility.Attribute] = [.selectedRows, .selectedChildren, .selectedCells]
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -265,8 +263,7 @@ package struct ActionStep: TaggedDecoding, Hashable, Sendable, CustomStringConve
 extension ActionStep {
     package init(tag: Tag, from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let deadline: Double = NSAppleEventDescriptor.replyDeadline / .milliseconds(1)
-        let longest = Int(deadline)
+        let longest = Int(NSAppleEventDescriptor.replyDeadline / .milliseconds(1))
         let pacing = { () throws -> (hold: Duration, schedule: Input.Schedule, edges: Set<Input.Edge>, rules: [Rule]) in
             let hold: Duration = try fields.decodeIfPresent(Milliseconds.self, forKey: .hold)?.duration ?? .zero
             let schedule = try Input.Schedule(
@@ -604,9 +601,9 @@ extension ActionStep {
             owner = listed.isEmpty ? nil : (ancestor, listed)
             if owner != nil { break }
         }
-        let chosen: (element: AXUIElement, attribute: NSAccessibility.Attribute)? = try owner.flatMap { owner throws(ApplicationFailure) in
-            try owner.listed.filter { attribute throws(ApplicationFailure) in try owner.element.settable(attribute) }.first.map { attribute in (owner.element, attribute) }
-        }
+        let settable: [NSAccessibility.Attribute] =
+            try owner.map { owner throws(ApplicationFailure) in try owner.listed.filter { attribute throws(ApplicationFailure) in try owner.element.settable(attribute) } } ?? []
+        let chosen: (element: AXUIElement, attribute: NSAccessibility.Attribute)? = owner.flatMap { owner in settable.first.map { attribute in (element: owner.element, attribute: attribute) } }
         let answer: AXError? = chosen.map { chosen in AXUIElementSetAttributeValue(chosen.element, chosen.attribute.rawValue as CFString, [row] as CFArray) }
         let selected: Bool = try chosen.map { chosen throws(ApplicationFailure) in try chosen.element.elements(chosen.attribute).contains { held in CFEqual(held, row) } } ?? false
         guard !(answer == .success && selected) else { return (read.element.window, .proven(.value), []) }
@@ -615,7 +612,7 @@ extension ActionStep {
             switch (owner, answer) {
                 case (.none, _): ApplicationFailure(subject: subject, reason: .unmatched(Unmatched(subject: "list", query: nil, candidates: selecting.map(\.rawValue))))
                 case (.some, .none): ApplicationFailure(subject: subject, reason: .refused)
-                case (.some, .success?): ApplicationFailure(subject: subject, reason: .readBack(nil))
+                case (.some, .success): ApplicationFailure(subject: subject, reason: .readBack(nil))
                 case (.some(let owner), .some(let answer)): ApplicationFailure(answer, subject: subject, process: owner.element.process, call: .action)
             }
         return try (read.element.window, click.get(), [StepOutcome.Attempt(route: .accessibility, failure: refusal)])
@@ -1311,7 +1308,7 @@ extension ActionStep {
                     let shift: Duration = timeline.last?.offset ?? .zero
                     timeline += next.map { offset, event in (shift + offset, event) }
                 }
-                let clickState: Int64 = timeline.last { _, event in downs.contains(event.type) }?.event.getIntegerValueField(.mouseEventClickState) ?? 1
+                let clickState: Int64 = timeline.last { _, event in [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) }?.event.getIntegerValueField(.mouseEventClickState) ?? 1
                 let listed: Set<CGWindowID> = hosted()
                 let fronted: pid_t? = try WindowServerConnection.focusedProcesses().front.get()
                 let ahead: Bool = summoning && fronted == process
@@ -1496,21 +1493,15 @@ extension AXUIElement {
 }
 
 extension ApplicationSession {
-    struct ActionBatchOutcome: Sendable {
-        struct Diagnosis: Sendable {
-            let usage: Result<ResourceUsage.Interval, Errno>
-            let load: Result<SystemLoad.Interval, ProcessFailure>
-            let faults: Result<[LogEntry], ProcessFailure>
-        }
-
-        let outcomes: [Result<ActionStep.StepOutcome, ApplicationFailure>]
+    private struct ActionBatchOutcome: Sendable {
+        let outcomes: [EncodedResult<ActionStep.StepOutcome>]
         let state: InstanceState
-        let diagnosis: Diagnosis?
+        let diagnosis: PerformedAction.Diagnosis?
         let released: [ApplicationFailure]
     }
 
     @concurrent
-    nonisolated func act(
+    private nonisolated func act(
         _ steps: [ActionStep],
         stepping: @escaping @Sendable (_ index: Int) -> Void = { _ in },
         clock: some Clock<Duration> & Sendable = ContinuousClock(),
@@ -1653,10 +1644,17 @@ extension ApplicationSession {
             let last: InstanceState = await update()
             let stalled: Bool = last[case: \.running].map { activity in activity.status != .responding } == true
             let missed: Bool = outcomes.contains { outcome in outcome[case: \.success].map { delivery in delivery.proof == .unanswered } ?? true }
-            guard stalled || missed else { return ActionBatchOutcome(outcomes: outcomes, state: last, diagnosis: nil, released: released) }
-            let usage = Result { () throws(Errno) in try ResourceUsage(of: process) }.flatMap { after in began.usage.map(after.since) }
-            let load = began.load.flatMap { start in Result { () throws(ProcessFailure) in try SystemLoad.Interval(since: start) } }
-            return ActionBatchOutcome(outcomes: outcomes, state: last, diagnosis: ActionBatchOutcome.Diagnosis(usage: usage, load: load, faults: await faults(since: started)), released: released)
+            let diagnosis: PerformedAction.Diagnosis? =
+                if stalled || missed {
+                    PerformedAction.Diagnosis(
+                        usage: EncodedResult(began.usage.flatMap { start in Result { () throws(Errno) in try ResourceUsage.Interval(since: start) } }),
+                        load: EncodedResult(began.load.flatMap { start in Result { () throws(ProcessFailure) in try SystemLoad.Interval(since: start) } }),
+                        faults: EncodedResult(await faults(since: started)),
+                    )
+                } else {
+                    nil
+                }
+            return ActionBatchOutcome(outcomes: outcomes.map(EncodedResult.init), state: last, diagnosis: diagnosis, released: released)
         }
     }
 
@@ -1706,11 +1704,9 @@ extension ApplicationSession {
             copied = .failure(error)
         }
         return PerformedAction(
-            outcomes: acted.outcomes.map(EncodedResult.init),
+            outcomes: acted.outcomes,
             state: acted.state,
-            diagnosis: acted.diagnosis.map { diagnosis in
-                PerformedAction.Diagnosis(usage: EncodedResult(diagnosis.usage), load: EncodedResult(diagnosis.load), faults: EncodedResult(diagnosis.faults))
-            },
+            diagnosis: acted.diagnosis,
             written: EncodedResult(written),
             pasteboard: copied.map(EncodedResult.init),
             frames: frames.map(EncodedResult.init),
