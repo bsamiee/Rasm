@@ -92,7 +92,7 @@ const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnTy
             const { program, engine, offset } = Match.value(found).pipe(
                 Match.tag('Uxp', ({ script }) => ({ program: Evaluation.expression(code, false), engine: { targets: UxpManifest.engine }, offset: script.offset })),
                 Match.tag('Acrobat', () => ({ program: AcrobatEnvelope.program(Evaluation.expression(code, false)), engine: { targets: AcrobatEnvelope.engine }, offset: AcrobatEnvelope.offset })),
-                Match.tag('Script', ({ around }) => ({ program: ExtendScriptEnvelope.program(Evaluation.expression(code, false), around), engine: lower.extendscript, offset: ExtendScriptEnvelope.offset })),
+                Match.tag('Script', ({ around }) => ({ program: ExtendScriptEnvelope.program(Evaluation.expression(code, false), around), engine: ExtendScriptEnvelope.engine, offset: ExtendScriptEnvelope.offset })),
                 Match.orElse(() => ({ program: Evaluation.expression(code, true), engine: { targets: UxpManifest.engine }, offset: 0 })),
             );
             yield* declarations.check(row, program, bodyLine);
