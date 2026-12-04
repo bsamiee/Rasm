@@ -156,7 +156,7 @@ Workflow `Release` credentials and jobs:
 - Job `version` assigns each other tagged project with an `attach` target by the tasks its `attach` reaches in the task graph
 - Tasks of a `host:browser` project send it to job `browser`, as its renders take the Linux runner image of CI row `Browser`, and the rest go to job `deliver`
 - Job `deliver` packs C++ projects too, as package preset `xcode` alone packs any
-- Jobs run only where job `version` lists a project for them or, for `deliver`, where the run publishes, and a preview or a release with no tag delivers nothing
+- Jobs run only where job `version` lists a project for them, `deliver` for every tag, and a preview or a release with no tag delivers nothing
 - Jobs `deliver` and `unreal` read environment `release` with `deployment: false`, for its secrets and the OIDC `environment` claim registries match, and record no deployment
 - Jobs `deliver`, `browser`, and `unreal` check out the release commit, and a failure after pushed tags re-runs that job alone
 - `import-codesign-certs` imports one p12 per call, and the Developer ID import reuses the Apple Development import's keychain where both run
@@ -165,9 +165,11 @@ Workflow `Release` credentials and jobs:
 - `Release` sets `cache-mode: none` and reads no Nx remote cache, as a file restored from a cache or a pack another machine cached reaches what it publishes
 - Job `version` holds `contents: write` for tags and releases, and job `deliver` for release files
 - Job `deliver` holds `id-token: write` for the OIDC tokens of trusted publishing on npm, PyPI, NuGet, and crates.io, and of Google Cloud
-- Job `version` lists the publish technologies of tagged projects, and job `deliver` signs in to NuGet and crates.io only where one publishes there
+- Job `version` lists the publish technologies of tagged projects, and job `deliver` signs in to NuGet, crates.io, and Google only where one publishes there
 - `NuGet/login` and `rust-lang/crates-io-auth-action` trade the OIDC token for the `NUGET_API_KEY` and `CARGO_REGISTRY_TOKEN` publish targets read
-- Job `deliver` runs `nx release publish` without `--projects`, which drops publish task dependencies, and each publish target skips an untagged project
+- Job `deliver` runs `nx-release-publish` of tagged projects through `nx run-many`, as `nx release publish --projects` drops publish task dependencies
+- Publish tasks take `--configuration=release` to reuse files `attach` wrote in the same job
+- Job `deliver` starts after job `browser`, and a failed `browser` publishes nothing
 
 ## [08]-[MAINTENANCE]
 

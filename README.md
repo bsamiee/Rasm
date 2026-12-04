@@ -200,7 +200,7 @@ Rhino suites boot Rhino once per test process, one run per machine, as concurren
 Products deliver through the same targets in every ecosystem, development builds to a local host and releases to GitHub and each product's channel:
 - Targets write every deliverable from the built product, store screenshots and promo tiles included, with no hand-made file
 - `doppler run --config release --command 'nx pack <app>'` packs a Mac app with release signing, notarized as a `.dmg` holding the stapled ticket where `ASC_API_*` rows are set
-- Mac apps whose Info.plist states `SUFeedURL` take a Sparkle feed of their `.dmg` from `nx release publish`, and other Mac apps release through `attach` alone
+- Mac apps whose Info.plist states `SUFeedURL` take a Sparkle feed of their `.dmg` from `nx-release-publish`, and other Mac apps release through `attach` alone
 - Commit scopes name one project as `nx show projects` prints it, or none, as `nx release` refuses a scope matching more than one `release` project
 - `nx release --skip-publish` versions each `release` project alone from commits since its `<project>@<version>` tag, tags it, and patches dependents
 - Unscoped breaking commits touching a file every project hashes (`nx.json`, `pnpm-lock.yaml`) bump every `release` project
@@ -209,8 +209,9 @@ Products deliver through the same targets in every ecosystem, development builds
 - `nx release <version> --projects=<projects> --skip-publish` moves projects to an exact version alone, as a prerelease line takes its stable release
 - `nx run-many -t attach -c release` uploads released files to each tag's GitHub release, and stores with no upload API take files by hand
 - `attach` creates a tag's GitHub release where none exists, as `nx release` makes none for hand-made tags or dependents outside `--projects`
-- `nx release publish` sends the same files to each registry or store its ecosystem's publish setting allows, skipping until a credential is set
-- `Release` publishes to npm, PyPI, NuGet, and crates.io by trusted publishing alone, elsewhere by a `rasm/release` row named as the variable a target reads
+- `nx run-many -t nx-release-publish -c release` sends the same files to each registry or store its ecosystem's publish setting allows, skipping until a credential is set
+- `NX_DRY_RUN=true nx run-many -t nx-release-publish -p <projects>` sends nothing and prints what each store holds, Chrome Web Store review state included
+- `Release` publishes each project it tags, to npm, PyPI, NuGet, and crates.io by trusted publishing alone, elsewhere by a `rasm/release` row named as the variable a target reads
 - Rows `NUGET_API_KEY` and `CARGO_REGISTRY_TOKEN` serve first publishes by hand alone, as crates.io takes a trusted publisher on a published crate
 - Store items take their first upload by hand at the store dashboard, as store APIs publish only to listed items
 

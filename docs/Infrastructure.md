@@ -179,7 +179,7 @@ Google Cloud project `rasm-release`, its identities, and GitHub variables naming
 - Stack `rasm` writes `GOOGLE_WORKLOAD_IDENTITY_PROVIDER` and `GOOGLE_SERVICE_ACCOUNT` per environment, `CHROME_WEB_STORE_PUBLISHER` to `release`
 - Role changes of service account `deploy` apply from the owner's Mac
 - Local deploys read application default credentials `gcloud auth login --update-adc` writes beside its own sign-in
-- Owners with token creator role on `chrome-web-store` add `--impersonate-service-account` and `--scopes` to `gcloud auth print-access-token`
+- Owners with token creator role on `chrome-web-store` set `CHROME_WEB_STORE_TOKEN` of a local run from `gcloud auth print-access-token` with `--impersonate-service-account` and `--scopes`
 - Chrome Web Store dashboard Settings list `chrome-web-store` under Service account, with access to every publisher item
 - Service accounts hold no key, and Chrome Web Store API answers 403 alike for an item its publisher lacks and a refused identity
 

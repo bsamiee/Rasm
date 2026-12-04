@@ -83,7 +83,7 @@ Release versions:
 ## [06]-[PUBLISH]
 
 Registry upload routes and their credentials:
-- `nx release publish` runs `pnpm publish` on the tarball each project's `pack--pnpm` wrote and `attach--gh` uploads
+- `nx-release-publish` runs `pnpm publish` on the tarball each project's `pack--pnpm` wrote and `attach--gh` uploads
 - `pnpm publish` trades the job's OIDC token for a publish token of each package with a trusted publisher, and a package with none fails its publish
 - Trusted publishers attach to a package npm holds, and each package's first version publishes by hand with the `NODE_AUTH_TOKEN` row
 - `npm trust github <package> --file release.yml --repository <owner>/<repository> --environment release --allow-publish` adds a trusted publisher

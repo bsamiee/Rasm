@@ -47,13 +47,13 @@ describe('nx release', () => {
         ).toStrictEqual(['Marker', 'clipper', 'com.example.panel', 'marker', 'marker_tools']);
     });
 
-    it('reads each store credential from a variable the release workflow sets on its nx release publish step', async ({ workspace }) => {
+    it('reads each store credential from a variable the release workflow sets on its publish step', async ({ workspace }) => {
         const workflow = Effect.fromResult(Yaml.parse(readFileSync(new URL('../../../../../.github/workflows/release.yml', import.meta.url), 'utf-8')));
         const { jobs } = await Effect.runPromise(Effect.flatMap(workflow, Schema.decodeUnknownEffect(Workflow)));
         const variables = new Set(
             Object.values(jobs)
                 .flatMap(({ steps }) => steps)
-                .filter(({ run }) => run?.startsWith('nx release publish'))
+                .filter(({ run }) => run?.startsWith('nx run-many --targets=nx-release-publish'))
                 .flatMap(({ env = {} }) => Object.keys(env)),
         );
         const graph = await workspace.write(hosts).graph({ createNodes });

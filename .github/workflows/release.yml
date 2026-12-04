@@ -13,10 +13,6 @@ on:
                 description: Previews each project's version, tag, and GitHub release, changes nothing and skips attach and publish
                 type: boolean
                 default: true
-            publish:
-                description: Publishes every package to its registry or store after the release
-                type: boolean
-                default: false
 
 concurrency:
     group: ${{ github.workflow }}
@@ -91,8 +87,8 @@ jobs:
 
     deliver:
         name: Deliver
-        needs: version
-        if: ${{ needs.version.outputs.deliver != '' || inputs.publish && needs.version.outputs.projects != '' }}
+        needs: [version, browser]
+        if: ${{ !failure() && !cancelled() && needs.version.outputs.projects != '' }}
         runs-on: xcode-27
         timeout-minutes: 120
         environment:
@@ -137,7 +133,7 @@ jobs:
               env:
                   PROJECTS: ${{ needs.version.outputs[github.job] }}
             - id: google
-              if: &publishing ${{ inputs.publish }}
+              if: ${{ contains(fromJSON(needs.version.outputs.publishers), 'chrome') }}
               uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
               with:
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
@@ -147,16 +143,16 @@ jobs:
                   create_credentials_file: false
                   export_environment_variables: false
             - id: nuget
-              if: ${{ inputs.publish && contains(fromJSON(needs.version.outputs.publishers), 'dotnet') }}
+              if: ${{ contains(fromJSON(needs.version.outputs.publishers), 'dotnet') }}
               uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
               with:
                   user: ${{ github.repository_owner }}
             - id: crates
-              if: ${{ inputs.publish && contains(fromJSON(needs.version.outputs.publishers), 'rust') }}
+              if: ${{ contains(fromJSON(needs.version.outputs.publishers), 'rust') }}
               uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-            - if: *publishing
-              run: nx release publish
+            - run: nx run-many --targets=nx-release-publish --configuration=release --projects="${PROJECTS}"
               env:
+                  PROJECTS: ${{ needs.version.outputs.projects }}
                   NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
                   CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token }}
                   YAK_TOKEN: ${{ secrets.YAK_TOKEN }}
