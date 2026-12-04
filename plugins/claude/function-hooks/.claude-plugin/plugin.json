@@ -1,7 +1,7 @@
 {
     "name": "function-hooks",
     "version": "0.3.2",
-    "description": "Hooks that correct agent commands",
+    "description": "Claude Code hooks that rewrite or refuse shell commands",
     "author": {
         "name": "Bardia Samiee"
     }

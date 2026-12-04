@@ -1,7 +1,7 @@
 {
     "name": "@rasm/function-hooks",
     "private": true,
-    "description": "Claude Code hooks that rewrite or refuse agent tool calls",
+    "description": "Claude Code hooks that rewrite or refuse shell commands",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

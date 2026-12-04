@@ -35,7 +35,7 @@ const walkers = {
                 Option.flatMap(terminator, ({ node }) => node),
                 (word) => ({ edit: (editor) => [editor.replace(word, ['+'])] }),
             ),
-        instead: 'end -exec with {} + where the command takes many paths, else narrow the search',
+        instead: 'end it with {} + where the command takes many paths, else narrow the search',
     },
 } as const;
 
@@ -81,7 +81,7 @@ const search: Table = {
                     return Array.zip(clauses, batched).flatMap(([{ bound, program: spawned }, batch]) =>
                         Option.match(batch, {
                             onSome: (verdict) => [verdict],
-                            onNone: (): readonly (Verdict<'Shell'> | FlagEdit)[] => (flood ? [{ subject: `${program} ${bound.spelling} ${spawned}`, deny: `starts one process per result, past ${perResult} results, a spawn rate that exhausts the kernel task table`, values: { instead: walker.instead } }] : []),
+                            onNone: (): readonly (Verdict<'Shell'> | FlagEdit)[] => (flood ? [{ subject: `${program} ${bound.spelling} ${spawned}`, deny: `starts a process for each of over ${perResult} results, which exhausts the kernel task table`, values: { instead: walker.instead } }] : []),
                         }),
                     );
                 }),
@@ -94,11 +94,13 @@ const search: Table = {
             const home = dialect.environment['HOME'] ?? '/';
             const walks = invocations.flatMap((invocation) => {
                 const depths = invocation.values('--max-depth', '-maxdepth').map(({ text }) => Option.match(text, { onNone: () => Number.NaN, onSome: Number }));
-                const shallow = !invocation.runs('du') && Array.isReadonlyArrayNonEmpty(depths) && depths.every((depth) => depth <= 2);
+                const sized = invocation.runs('du');
+                const shallow = !sized && Array.isReadonlyArrayNonEmpty(depths) && depths.every((depth) => depth <= 2);
                 const trees = invocation.reads.filter(({ pieces }) => Option.exists(Array.last(pieces), (piece) => piece._tag === 'Wild' && piece.text === '/**')).map(({ prefix }) => prefix.replace(/\/+$/u, '') || '/');
-                return shallow ? [] : trees.filter((folder) => covers(path, folder, home)).map((folder) => `${invocation.label} ${folder}`);
+                const instead = `pass a project folder${sized ? '' : ', or a depth of 2 at most'}`;
+                return shallow ? [] : trees.filter((folder) => covers(path, folder, home)).map((folder) => ({ subject: `${invocation.label} ${folder}`, deny: 'walks the whole home folder', values: { instead } }));
             });
-            return Array.dedupe(walks).map((subject) => ({ subject, deny: 'walks a folder holding the whole home folder', values: { instead: 'pass a project folder, or a depth of 2 at most' } }));
+            return Array.dedupe(walks);
         },
     },
 };

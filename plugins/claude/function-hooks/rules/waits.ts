@@ -51,7 +51,7 @@ const waits: Table = {
                     ({ tested, inside, until }) =>
                         Array.isReadonlyArrayNonEmpty(tested) && tested.every((invocation) => invocation.runs(...FIXED) && invocation.runs('false') === until && !Option.exists(invocation.stage, ({ index, count }) => index < count - 1)) && !inside.some((invocation) => invocation.runs('break', 'exit', 'return')),
                 )
-                .map(({ subject }) => ({ subject, deny: 'never ends: nothing changes its condition, no break or exit leaves it', values: { instead: 'wait on a real condition with Monitor `until <check>; do sleep <seconds>; done`' } })),
+                .map(({ subject }) => ({ subject, deny: 'never ends: fixed condition, no break, exit, or return', values: { instead: 'wait on a real condition with Monitor `until <check>; do sleep <seconds>; done`' } })),
     },
     'loop.busy': {
         action: 'Shell',
@@ -65,16 +65,16 @@ const waits: Table = {
                         body.every((invocation) => invocation.runs('echo', 'printf', ':', 'true')) &&
                         !inside.some((invocation) => (invocation.runs('sleep') && !invocation.operands.every(({ word }) => word.test(zeroDuration))) || invocation.runs('wait') || (invocation.runs('read') && invocation.has('-t'))),
                 )
-                .map(({ subject }) => ({ subject, deny: 'checks again at once and spins a core', values: { instead: 'put sleep <seconds> in its body, or wait with Monitor `until <check>; do sleep <seconds>; done`' } })),
+                .map(({ subject }) => ({ subject, deny: 'checks again at once and spins a core', values: { instead: 'add sleep <seconds> to its body, or wait with Monitor `until <check>; do sleep <seconds>; done`' } })),
     },
     'tail.follow': {
         program: 'tail',
         decide: Effect.fnUntraced(function* (tail, { script }) {
             const follows = tail.has('-f', '-F', '--follow') && !tail.has('--pid') && !(tail.background && isReaped(tail, yield* script.invocations));
-            return follows ? [{ run: 'monitored', subject: 'tail -f', note: 'follows its file until killed, so it ran as a Monitor: each line arrives as a notice and its timeout ends it' }] : [];
+            return follows ? [{ run: 'monitored', subject: 'tail -f', note: 'ran as a Monitor, which sends each line as a notice and ends at its timeout' }] : [];
         }),
     },
-    'launchctl.submit': { program: 'launchctl', path: ['submit'], deny: 'starts a detached job that outlives the session', values: { instead: 'use run_in_background and TaskStop' } },
+    'launchctl.submit': { program: 'launchctl', path: ['submit'], deny: 'starts a detached job that outlives the session', values: { instead: 'set run_in_background on the call, TaskStop ends it' } },
     'pgrep.self': { program: 'pgrep', decide: (pgrep) => (pgrep.has('-f', '--full') ? Array.take(pgrep.operands, 1).flatMap(({ word }) => bracket(word)) : []) },
     'ps.self': {
         program: 'grep',

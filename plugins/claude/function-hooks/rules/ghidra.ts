@@ -23,7 +23,7 @@ const ghidra: Table = {
             const sources = Array.dedupe(Array.getSomes(copy.reads.map(({ text }) => text)));
             const inside = yield* Effect.forEach(sources, listProjects);
             const copied = Array.zipWith(sources, inside, (source, projects) => [...(PROJECT_FILE.test(source) ? [source] : []), ...projects.map((project) => `${project}.gpr`)]);
-            return Array.dedupe(copied.flat()).map((file) => ({ subject: copy.label, deny: `copies the Ghidra project ${path.basename(file)}, which a running Ghidra rewrites under its lock`, values: { instead: "read it through the project's Serve.java" } }));
+            return Array.dedupe(copied.flat()).map((file) => ({ subject: copy.label, deny: `copies Ghidra project ${path.basename(file)}, which a run can be writing`, values: { instead: 'read it through its Serve process' } }));
         }),
     },
     'ghidra.lock': {
@@ -37,7 +37,7 @@ const ghidra: Table = {
             const projects = (yield* Effect.forEach(folders, listProjects)).flat();
             const locks = projects.flatMap((project) => [`${project}.lock`, `${project}.lock~`].map((lock) => ({ project, lock })));
             const deleted = Array.cartesian(locks, removals).filter(([{ lock }, { field, names }]) => Option.contains(field.matches(lock), true) && names.every((name) => Glob.match(name, path.basename(lock))));
-            return Array.dedupeWith(deleted, ([left], [right]) => left.lock === right.lock).map(([{ project, lock }]) => ({ subject: `deleting ${lock}`, deny: `drops the lock of the Ghidra project ${project}.gpr while a run may hold it`, values: { instead: `run lsof -t ${lock} to find the run that holds it` } }));
+            return Array.dedupeWith(deleted, ([left], [right]) => left.lock === right.lock).map(([{ project, lock }]) => ({ subject: `deleting ${lock}`, deny: 'a run can hold it', values: { instead: `read its holder's pid from lsof -t ${project}.lock~, a lock nothing holds blocks nothing` } }));
         }),
     },
 };

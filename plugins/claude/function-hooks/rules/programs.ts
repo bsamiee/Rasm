@@ -44,8 +44,8 @@ const programs: Table = {
             },
         ]),
     ),
-    'git.worktree.second': { program: 'git', path: ['worktree', 'add'], when: ['-f', '--force'], deny: 'gives a branch a second worktree', values: { instead: 'work in the worktree `git worktree list` shows for that branch' } },
-    'git.reflog.delete': { program: 'git', path: ['reflog', ['delete', 'drop', 'expire']], deny: 'erases the record that recovers lost commits', values: { instead: 'leave the reflog intact' } },
+    'git.worktree.second': { program: 'git', path: ['worktree', 'add'], when: ['-f', '--force'], deny: 'overrides the refusal of a branch or path another worktree holds', values: { instead: 'drop it, or work in the worktree `git worktree list` shows' } },
+    'git.reflog.delete': { program: 'git', path: ['reflog', ['delete', 'drop', 'expire']], deny: 'erases the record that recovers lost commits', values: { instead: 'run git gc, which expires entries past gc.reflogExpire' } },
     'sed.suffix': {
         program: 'sed',
         decide: (sed) =>
@@ -59,7 +59,7 @@ const programs: Table = {
                     }));
                 }),
     },
-    'pnpm.patch': { program: 'pnpm', path: [['patch', 'patch-commit']], deny: 'patches a dependency in the tree', values: { instead: 'set the package option, a newer release, or the consumer tsconfig' } },
+    'pnpm.patch': { program: 'pnpm', path: [['patch', 'patch-commit']], deny: "changes a dependency's source", values: { instead: 'set its option or the tsconfig reading it, or take a newer release' } },
     'brew.install': {
         program: 'brew',
         path: [['install', 'instal', 'reinstall', 'tap', 'exec', 'x']],
@@ -80,7 +80,7 @@ const programs: Table = {
                 .map(([bundle]) => ({
                     subject: `sdef ${bundle}`,
                     deny: 'launches the application, its Info.plist names no static OSAScriptingDefinition',
-                    values: { instead: 'the .scriptSuite and .scriptTerminology pair or the aete .rsrc file under Contents/Resources, or the command list execute_script returns for a running instance' },
+                    values: { instead: 'read the .scriptSuite and .scriptTerminology pair or the aete .rsrc file under Contents/Resources' },
                 }));
         }),
     },
