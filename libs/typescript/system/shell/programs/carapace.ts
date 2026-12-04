@@ -1,17 +1,7 @@
 import { run } from '@rasm/process/run';
-import { Array, Effect, Order, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import { Array, Effect, flow, Option, Order, pipe, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
 import { ShellError } from '#/error';
 import { Usage } from '#/programs/usage';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Export {
-    readonly Name: string;
-    readonly Aliases?: readonly string[];
-    readonly LocalFlags?: readonly (typeof Pflag.Encoded)[];
-    readonly PersistentFlags?: readonly (typeof Pflag.Encoded)[];
-    readonly Commands?: readonly Export[];
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,49 +9,58 @@ const switches: ReadonlySet<string> = new Set(['bool', 'boolfunc', 'boolSlice', 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Pflag = Schema.Struct({ Longhand: Schema.optionalKey(Schema.String), Shorthand: Schema.optionalKey(Schema.String), Type: Schema.String, NoOptDefVal: Schema.optionalKey(Schema.String) }).pipe(
+const Pflag = Schema.Struct({
+    ...Struct.Record(['Longhand', 'Shorthand', 'NoOptDefVal'], Schema.optionalKey(Schema.String)),
+    Type: Schema.String,
+}).pipe(
     Schema.decodeTo(Usage.fields.flags.schema.to.value.to, {
-        decode: SchemaGetter.transformEffect((declared) => {
+        decode: SchemaGetter.transformEffect((declared, options) => {
             const valued = declared.NoOptDefVal === undefined ? ('one' as const) : ('optional' as const);
-            return Array.match([...Array.fromNullishOr(declared.Longhand).map((name) => `--${name}`), ...Array.fromNullishOr(declared.Shorthand).map((name) => `-${name}`)], {
-                onEmpty: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'expected long or short spelling' }, declared)),
-                onNonEmpty: (spellings) => Effect.succeed({ spellings, arity: switches.has(declared.Type) ? 'none' : valued }),
-            });
+            const spellings = [...Array.fromNullishOr(declared.Longhand).map((name) => `--${name}`), ...Array.fromNullishOr(declared.Shorthand).map((name) => `-${name}`)];
+            return Array.isReadonlyArrayNonEmpty(spellings) ? Effect.succeed({ spellings, arity: switches.has(declared.Type) ? 'none' : valued }) : Effect.fail(new SchemaIssue.InvalidValue({ expected: 'long or short spelling' }, declared, options));
         }),
-        encode: SchemaGetter.forbidden(() => 'carapace exports are read, never written'),
+        encode: SchemaGetter.forbiddenEncoding,
     }),
 );
-const Command: Schema.Codec<Usage, Export> = Schema.Struct({
+const Command: Schema.Codec<Usage, unknown> = Schema.Struct({
     Name: Schema.String,
     Aliases: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    LocalFlags: Pflag.pipe(Schema.Array, Schema.optionalKey),
-    PersistentFlags: Pflag.pipe(Schema.Array, Schema.optionalKey),
+    ...Struct.Record(['LocalFlags', 'PersistentFlags'], Pflag.pipe(Schema.Array, Schema.optionalKey)),
     Commands: Schema.suspend(() => Command).pipe(Schema.Array, Schema.optionalKey),
 }).pipe(
     Schema.decodeTo(Schema.toType(Usage), {
-        decode: SchemaGetter.transform((command) => Usage.from({ name: command.Name, aliases: command.Aliases, flags: command.LocalFlags, inherited: command.PersistentFlags, commands: command.Commands })),
-        encode: SchemaGetter.forbidden(() => 'carapace exports are read, never written'),
+        decode: SchemaGetter.transform(flow(Struct.renameKeys({ Name: 'name', Aliases: 'aliases', LocalFlags: 'flags', PersistentFlags: 'inherited', Commands: 'commands' }), Usage.from)),
+        encode: SchemaGetter.forbiddenEncoding,
     }),
 );
 const Listing = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Array(Schema.Struct({ group: Schema.String }))));
 const Export = Schema.fromJsonString(Command);
-const Chunk = Schema.Struct({ carapace: Schema.String, groups: Schema.Array(Schema.String), programs: Schema.Record(Schema.String, Usage) });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+class Carapace extends Schema.Opaque<Carapace>()(
+    Schema.Struct({
+        version: Schema.String,
+        groups: Schema.Array(Schema.String),
+        programs: Schema.Record(Schema.String, Usage),
+    }),
+) {
+    static readonly #run = (...args: readonly string[]) => Effect.map(run(['carapace', ...args]), Struct.get('stdout'));
 
-const carapace = (...args: readonly string[]) => Effect.map(run(['carapace', ...args]), ({ stdout }) => stdout);
-const release = Effect.all([carapace('--version'), Effect.flatMap(carapace('--list'), Schema.decodeEffect(Listing))]).pipe(
-    Effect.map(([version, completers]) => ({ carapace: version.trim(), groups: Array.sort(Array.dedupe(Record.values(completers).flatMap(Array.map(({ group }) => group))), Order.String), completers })),
-    Effect.asSome,
-    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-    Effect.mapError(ShellError.of({ _tag: 'Host' }, 'carapace --version --list')),
-);
-const describe = (program: string) =>
-    carapace(program, 'export').pipe(
-        Effect.flatMap((printed) => (printed.trim() === '' ? Effect.succeedNone : Effect.asSome(Schema.decodeEffect(Export)(printed)))),
-        Effect.mapError(ShellError.of({ _tag: 'Host' }, `carapace ${program} export`)),
+    static readonly release = Effect.gen(function* () {
+        const [version, completers] = yield* Effect.all([Carapace.#run('--version'), Effect.flatMap(Carapace.#run('--list'), Schema.decodeEffect(Listing))]);
+        return {
+            version: version.trim(),
+            groups: pipe(Record.values(completers).flatMap(Array.map(Struct.get('group'))), Array.dedupe, Array.sort(Order.String)),
+            completers,
+        };
+    }).pipe(
+        Effect.asSome,
+        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+        Effect.mapError(ShellError.of({ _tag: 'Host' }, 'carapace --version --list')),
     );
+
+    static readonly describe = (program: string) => Carapace.#run(program, 'export').pipe(Effect.flatMap(flow(String.trim, Option.liftPredicate(String.isNonEmpty), Option.map(Schema.decodeEffect(Export)), Effect.transposeOption)), Effect.mapError(ShellError.of({ _tag: 'Host' }, `carapace ${program} export`)));
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Chunk, describe, release };
+export { Carapace };
