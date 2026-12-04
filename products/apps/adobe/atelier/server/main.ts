@@ -46,12 +46,12 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
     return Layer.merge(
         ApplicationTools.layer({
             descriptions: {
-                applications: 'each Adobe product lists its Beta first, the form a product code or name opens',
-                view: 'object renders a document, page, spread, artboard, layer, composition, or sequence from its object specifier through the linked plugin of the target, no window needed',
+                applications: 'a product code or name opens the Beta of an Adobe product, and a year release opens by its listed name',
+                view: 'object renders a document, page, spread, page item, artboard, layer, composition, or sequence through the linked plugin of the target, without a window',
                 diagnostics: 'an Adobe application adds its UXP log lines',
             },
             script: {
-                description: `code is a TypeScript function body, return giving its result, run through the newest script engine of the target (a linked plugin, do script uxpscript, Acrobat JavaScript, or ExtendScript), a failure naming the body line. Acrobat bodies reach app, this, event, security, spell, util, Report, and every object read from them through stand-ins that answer each dialog as dismissed without showing it, or refuse it naming the member and the parameter that avoids it (a dirty closeDoc, execMenuItem SaveAs or Open, a picker with no stated cancel value); code a body hands Acrobat as a string (Function, indirect eval, setTimeOut, action scripts) runs against the real app and shows its dialogs. UXP bodies take their host module from require('<host>') (${Declarations.checked.join(', ')}), checked first against its declarations, a wrong member, type, read-only write, or enumeration value refused with a link to atelier://object-model/{host}/{name}`,
+                description: `code is a TypeScript function body that returns its result. It runs in the linked plugin of the target, else through its script command as InDesign UXP, Acrobat JavaScript, or ExtendScript, and a failure names the body line. Linked plugin bodies alone take await and resolve(specifier). UXP bodies load their module with require('<host>'). ${Declarations.checked.join(', ')} bodies are checked before they run, and a refusal links each declaration they broke. Acrobat bodies reach host objects through stand-ins that dismiss each dialog or refuse it by member and parameter, and code given to Acrobat as a string (Function, indirect eval, setTimeOut, action scripts) shows its dialogs`,
                 run: (yield* scripts(links, identifier)).run,
             },
             render: Effect.fnUntraced(function* (row, id) {
@@ -90,11 +90,11 @@ Effect.gen(function* () {
         { description: manifest.description, version, identifier },
         {
             instructions: [
-                'Atelier drives the Adobe applications installed on this Mac (InDesign, Photoshop, Illustrator, After Effects, Premiere Pro, Media Encoder, Acrobat): their documents, windows, dialogs, scripts, and typography. Search for its tools for any task in one of those applications, and work in the Beta of each, which a product code or name opens, opening a year release by its listed name only for a file that needs it.',
-                "Change document content through scripts in the application's own object model, and drive the interface through its Accessibility tree only where scripts cannot reach, such as dialogs and panels.",
+                'Atelier drives Adobe InDesign, Photoshop, Illustrator, After Effects, Premiere Pro, Media Encoder, and Acrobat on this Mac. Search for its tools for any task in one of them, and open a year release only for a file its Beta cannot serve.',
                 Declarations.instruction,
-                "Opening an application launches it in the background or targets its running instance; closing it reports each unsaved document's save dialog as an event, and an application comes forward by itself to show one, so save or close its documents through a script first.",
-                'An Adobe plugin linked from a running application adds tools of its own, reports host events among the events, and renders its documents for view of object while that application runs.',
+                'Change document content through scripts, and drive the interface only where scripts cannot reach.',
+                'An application comes forward to show a save dialog: save or close its documents through a script before closing it.',
+                'InDesign adds document and typography tools while its plugin is linked.',
                 Native.instruction,
             ],
             settings: [...ApplicationTools.settings, Applications.Registry],

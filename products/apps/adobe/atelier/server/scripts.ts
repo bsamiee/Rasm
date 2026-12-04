@@ -109,7 +109,7 @@ const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnTy
             const exited = SubscriptionRef.changes(server.running).pipe(
                 Stream.filter((rows) => !Record.has(Instance.running(rows), live.instance)),
                 Stream.runHead,
-                Effect.andThen(HostError.of({ _tag: 'Unavailable' }, `linked Atelier plugin running UXP scripts in ${row.name}`)()),
+                Effect.andThen(HostError.of({ _tag: 'Unavailable' }, `linked plugin of ${row.name}`)()),
             );
             const sent: Effect.Effect<Effect.Success<typeof linked | ReturnType<typeof execute>>, HostError | Error> = Route.$match(found, {
                 Linked: () => linked,

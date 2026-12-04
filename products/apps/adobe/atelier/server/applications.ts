@@ -48,7 +48,7 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
         };
     }),
 }) {
-    static readonly Registry = setting('registry', Schema.String, Flag.withDefault('/Library/Application Support/Adobe/caps/hdpim.db'), 'Adobe registry database listing the Adobe applications it installed');
+    static readonly Registry = setting('registry', Schema.String, Flag.withDefault('/Library/Application Support/Adobe/caps/hdpim.db'), 'Adobe registry database of installed applications');
     static readonly layer = Layer.effect(Applications, Applications.make).pipe(Layer.provideMerge(ApplicationCatalog.layer(ProductRegistry.fromInstallations)), Layer.provideMerge([Layer.effect(ProductRegistry, Applications.Registry), Layer.succeed(PreferencesFolder, join(homedir(), 'Library', 'Preferences'))]));
 }
 

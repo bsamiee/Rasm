@@ -38,7 +38,7 @@ const PRODUCTS = Record.fromIterableWith(Record.toEntries(CHECKED), ([host, { pr
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffects', 'mediaencoder']).annotate({ description: 'Host module a UXP script requires' });
+const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffects', 'mediaencoder']);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -72,11 +72,11 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
         const refuse = Effect.fnUntraced(function* (row: ApplicationEntry, line: (at: number) => Option.Option<number>, host: keyof typeof CHECKED, listed: Array.NonEmptyReadonlyArray<Finding>) {
             const { index } = yield* resolved[host];
             const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(listed, Struct.get('declared')))), [...index.classes, ...index.enumerations]);
-            const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}`, description: `Declaration of ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model`, description: 'Every class and enumeration the declarations state' }];
+            const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
             const { add } = yield* ToolCall;
             yield* Effect.forEach(linked, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true });
             return yield* new Cause.IllegalArgumentError(
-                [`${row.name} declarations refuse the body before it runs:`, ...Array.map(listed, (each) => Option.match(Option.flatMap(each.line, line), { onNone: () => each.text, onSome: (at) => `line ${at}: ${each.text}` })), `Read ${Array.map(linked, Struct.get('uri')).join(', ')}`].join('\n'),
+                [`${row.name} declarations refused the body before it ran:`, ...Array.map(listed, (each) => Option.match(Option.flatMap(each.line, line), { onNone: () => each.text, onSome: (at) => `line ${at}: ${each.text}` })), `read: ${Array.map(linked, Struct.get('uri')).join(', ')}`].join('\n'),
             );
         });
         const check = (row: ApplicationEntry, program: string, line: (at: number) => Option.Option<number>) =>
@@ -92,7 +92,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
     }),
 }) {
     static readonly layer = Layer.effect(Declarations, Declarations.make);
-    static readonly instruction = `Read a host object model before scripting it: atelier://object-model/{host} lists its classes and enumerations, atelier://object-model/{host}/{name} holds one with its members, for host ${Host.literals.join(', ')}. A refused script links the declaration it broke.`;
+    static readonly instruction = `Read a host object model before scripting it: atelier://object-model/{host} lists its classes and enumerations, atelier://object-model/{host}/{name} holds one with its members, for host ${Host.literals.join(', ')}.`;
     static readonly checked = Record.keys(CHECKED);
 }
 
@@ -102,7 +102,7 @@ const declarations = Effect.gen(function* () {
     const { index, definition } = yield* Declarations;
     yield* registerResourceTemplate`object-model/${McpSchema.param('host', Host)}`({
         name: 'object-model',
-        description: 'Class and enumeration names one host declares, read from its vendor declarations, installed omv.xml with the core classes of the ExtendScript Toolkit, scripting API manifest (Media Encoder lists internal classes too, as only its binary names the public set), or UXP reference pages',
+        description: 'Class and enumeration names of one host. illustrator states its ExtendScript model, mediaencoder internal classes too',
         schema: Declaration,
         changes: Stream.empty,
         completion: { host: () => Effect.succeed([...Host.literals]) },
@@ -110,7 +110,7 @@ const declarations = Effect.gen(function* () {
     });
     yield* registerResourceTemplate`object-model/${McpSchema.param('host', Host)}/${McpSchema.param('name', Schema.String)}`({
         name: 'object-model-declaration',
-        description: 'One class with its fields and methods or one enumeration with its members, as its declared source states them, name in any case',
+        description: 'Class with fields and methods, or enumeration with members, name in any case',
         schema: Declaration,
         changes: Stream.empty,
         completion: { host: () => Effect.succeed([...Host.literals]), name: (_, { host }) => Effect.map(Effect.forEach(Array.fromNullishOr(host), index), (indexes) => indexes.flatMap(({ classes, enumerations }) => [...classes, ...enumerations])) },

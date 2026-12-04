@@ -62,7 +62,7 @@ const Native = {
                     presence: SubscriptionRef.changes(server.running).pipe(
                         Stream.map(ports),
                         Stream.changesWith(Result.makeEquivalence(Option.makeEquivalence(Array.makeEquivalence(Equivalence.Number)), Function.constTrue)),
-                        Stream.tap((read) => Result.match(read, { onSuccess: () => Effect.void, onFailure: (failure) => Effect.logWarning(`${row.name} listening ports are unread, its MCP server stands as last seen`, failure) })),
+                        Stream.tap((read) => Result.match(read, { onSuccess: () => Effect.void, onFailure: (failure) => Effect.logWarning(`${row.name} listening ports unread, its MCP server kept as last seen`, failure) })),
                         Stream.filterMap(Function.identity),
                         Stream.map((open) => open.pipe(port, Option.isSome)),
                     ),
