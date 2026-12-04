@@ -30,7 +30,7 @@ Use after free reads stale memory through the engine's binned allocator and runs
 Engines handle their own crashes, exit with code 1, and leave no `.ips` in `~/Library/Logs/DiagnosticReports`. CrashReportClient gets a folder when it starts:
 - Mac -> `CrashReport-UE-<app>-pid-<pid>-<run>`, or `EnsureReport-UE-...`, under `Saved/Crashes` of `~/Library/Application Support/Epic/UnrealEngine/<major.minor>` for a Launcher engine
 - Linux -> `crashinfo-<project>-pid-<pid>-<guid>`, `ensureinfo-...`, or `stallinfo-...` under the project's `Saved/Crashes`
-- Unattended runs (`-unattended`, or an ensure with no prompt) start it only while `bSendUnattendedBugReports` of `[/Script/UnrealEd.CrashReportsPrivacySettings]` holds `True`, its default, which also sends the report
+- Unattended runs (`-unattended`, an automation test, or an ensure with no prompt) start it only while `bSendUnattendedBugReports` of `[/Script/UnrealEd.CrashReportsPrivacySettings]` holds `True`, its default, which also sends the report
 - `"-ini:EditorSettings:[/Script/UnrealEd.CrashReportsPrivacySettings]:bSendUnattendedBugReports=False"` keeps a reproduction from sending one, leaving the log alone
 - Runs without `-unattended`, commandlets included, open CrashReportClient's window on a crash
 
