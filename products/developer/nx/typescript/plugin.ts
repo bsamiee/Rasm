@@ -9,7 +9,6 @@ import { infer, type Workspace } from '@rasm/nx/inference';
 import { spawn } from '@rasm/nx/runtime';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, Option, Predicate, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
-import { CommandLine } from 'effect/process';
 import npa from 'npm-package-arg';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import { isContainedRelativePath } from 'nx/src/utils/path';
@@ -212,7 +211,7 @@ const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: str
         const held = governing.filter(({ config }) => ancestorDirectories(posix.join(root, TSCONFIG)).includes(posix.dirname(config)) || ancestorDirectories(config).includes(root));
         const nested = root === '.' ? [] : members.flatMap((at) => (ancestorDirectories(at).includes(root) ? ['--ignore-pattern', posix.join(posix.relative(root, at), '**')] : []));
         const command = ['oxlint', ...nested, ...(root === '.' ? unowned : ['.'])];
-        const scope = root === '.' ? 'the files no other project folder holding a TypeScript program contains' : 'the files of the project folder';
+        const scope = root === '.' ? 'files outside every other TypeScript project' : 'files of the project folder';
         const help = { command: `${exec} oxlint --help`, example: { args: ['--type-check'] } };
         const row = {
             executor: 'nx:run-commands',
@@ -229,9 +228,9 @@ const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: str
             'check--oxlint': {
                 ...row,
                 cache: true,
-                metadata: { technologies: ['oxlint'], description: `Lints ${scope} with oxlint under the rules and options its configuration states, typeAware reading the programs of each file's tsconfig.json and denyWarnings failing on a warning`, help },
+                metadata: { technologies: ['oxlint'], description: `Lints ${scope}`, help },
             },
-            'fix--oxlint': { ...row, options: { ...row.options, command: [...command, '--fix'] }, metadata: { technologies: ['oxlint'], description: `Applies the oxlint fixes to ${scope} with oxlint --fix`, help } },
+            'fix--oxlint': { ...row, options: { ...row.options, command: [...command, '--fix'] }, metadata: { technologies: ['oxlint'], description: `Applies oxlint fixes to ${scope}`, help } },
         };
     };
 });
@@ -307,16 +306,16 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
             ...synced,
         } satisfies TargetConfiguration;
         const targets: Readonly<Record<string, TargetConfiguration>> = Array.isReadonlyArrayEmpty(outputs)
-            ? { 'check--tsc': { ...tsc, metadata: { description: 'Type-checks every program of the project with tsc', help: help('--extendedDiagnostics') } } }
+            ? { 'check--tsc': { ...tsc, metadata: { description: 'Type-checks every program of the project', help: help('--extendedDiagnostics') } } }
             : {
                   'build--tsc': {
                       ...tsc,
                       metadata: {
-                          description: Array.isReadonlyArrayEmpty(cleared) ? 'Emits JavaScript and declarations with tsc, type-checking every program it builds' : "Empties its programs' output folders of earlier tsc outputs, then emits JavaScript and declarations with tsc, type-checking every program it builds",
+                          description: `${Array.isReadonlyArrayEmpty(cleared) ? 'Emits' : 'Removes earlier outputs, then emits'} JavaScript and declarations, type-checking every program it builds`,
                           help: help('--listEmittedFiles'),
                       },
                   },
-                  'check--tsc': { executor: 'nx:noop', dependsOn: ['build--tsc'], inputs: tsc.inputs, metadata: { description: 'Type-checks through the build--tsc compile with tsc', help: help('--extendedDiagnostics') } },
+                  'check--tsc': { executor: 'nx:noop', dependsOn: ['build--tsc'], inputs: tsc.inputs, metadata: { description: 'Type-checks through build--tsc', help: help('--extendedDiagnostics') } },
               };
         const project = { metadata: { technologies: ['typescript'] }, targets: { ...targets, ...Option.getOrUndefined(Option.map(oxlint, (lint) => lint(root, typed))) } };
         return [config, { projects: { [root]: project } }] as const;
@@ -354,7 +353,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                     },
                     ...packing,
                     outputs: [posix.join('{workspaceRoot}', workspace.options.outputPath ?? root, '*.tgz')],
-                    metadata: { description: `Packs the package into one tarball named for it with ${argv.join(' ')}`, help: { command: `${argv.join(' ')} --help`, example: { args: ['--json'] } } },
+                    metadata: { help: { command: `${argv.join(' ')} --help`, example: { args: ['--json'] } } },
                 },
                 ...(manifest.private !== true &&
                     findManifest('publint', join(workspaceRoot, file)) !== undefined && {
@@ -363,7 +362,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                             options: { cwd: root },
                             ...packing,
                             inputs: [...packing.inputs, { externalDependencies: ['publint'] }],
-                            metadata: { description: 'Lints the tarball the package manager packs for npm publish against its package.json with publint, warnings failing through --strict', help: { command: `${exec} publint run --help`, example: { args: ['--level', 'warning'] } } },
+                            metadata: { description: 'Lints the tarball npm publish packs against its package.json, failing on a warning', help: { command: `${exec} publint run --help`, example: { args: ['--level', 'warning'] } } },
                         },
                     }),
             };
@@ -382,12 +381,12 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
             const targets = Record.getSomes<string, TargetConfiguration>({
                 [`upgrade--${manager}`]: Option.some({
                     options: { supported, lock: lock.map((step) => [manager, step]) },
-                    metadata: { description: `Moves every exact version of the catalogs and package manifests to the newest dist-tag head published since, then installs and deduplicates the lockfile with ${manager}`, help: { command: `${exec} nx run --help`, example: { options: { dryRun: true } } } },
+                    metadata: { help: { command: `${exec} nx run --help`, example: { options: { dryRun: true } } } },
                 }),
                 [`clean--${manager}`]: Option.some({
                     configurations: { cache: { commands: [[manager, ...prune]] } },
                     metadata: {
-                        description: `Under configuration cache, removes the packages of the store or cache of ${manager} that no file of a project links with ${manager} ${prune.join(' ')}, every package where installs clone files in place of linking them`,
+                        description: `Under configuration cache, removes ${manager} store packages no project hard-links, every package where installs clone files`,
                         help: { command: `${manager} ${prune.join(' ')} --help`, example: { args: [] } },
                     },
                 }),
@@ -395,14 +394,14 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                     command: 'jscpd .',
                     cache: true,
                     inputs: [...inputs, { runtime: 'jscpd --version' }],
-                    metadata: { technologies: ['jscpd'], description: `Reports code duplicated across the workspace files ${at} selects with jscpd`, help: { command: 'jscpd --help', example: { args: ['--changed'] } } },
+                    metadata: { technologies: ['jscpd'], description: `Reports code duplicated across files ${at} selects`, help: { command: 'jscpd --help', example: { args: ['--changed'] } } },
                 })),
                 'check--knip': Option.map(knip, ({ inputs }) => ({
                     executor: 'nx:run-commands',
                     options: { command },
                     cache: true,
                     inputs: [posix.join('{workspaceRoot}', '**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}'), ...inputs, posix.join('{workspaceRoot}', getLockFileName(manager)), { externalDependencies: ['knip'] }],
-                    metadata: { technologies: ['knip'], description: `Reports unused files, exports, and dependencies of every workspace package with ${CommandLine.display(command)}`, help: { command: `${exec} knip --help`, example: { args: ['--production'] } } },
+                    metadata: { technologies: ['knip'], description: 'Reports unused files, exports, and dependencies of every workspace package', help: { command: `${exec} knip --help`, example: { args: ['--production'] } } },
                 })),
             });
             return { projects: { '.': { metadata: { technologies: [manager] }, targets } } };
@@ -421,7 +420,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                 inputs: [...inputs, { externalDependencies: ['cf'] }],
                 outputs: ['{projectRoot}/.cloudflare/types'],
                 metadata: {
-                    description: typed ? `Generates the Worker binding types from ${basename(file)} with cf workers types, runtime types coming from @cloudflare/workers-types` : `Generates the Worker binding and runtime types from ${basename(file)} with cf workers types`,
+                    description: typed ? 'Generates Worker binding types, runtime types coming from @cloudflare/workers-types' : 'Generates Worker binding and runtime types',
                     help: { command: `${exec} cf workers types --help`, example: { args: ['--mode', 'production'] } },
                 },
             };

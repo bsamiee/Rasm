@@ -5,11 +5,11 @@
     "properties": {
         "dryRun": {
             "type": "boolean",
-            "description": "Prints each move and writes nothing, as NX_DRY_RUN=true does"
+            "description": "Default from NX_DRY_RUN"
         },
         "lock": {
             "type": "array",
-            "description": "Commands moving the lockfile after a pin moves, run in order from the workspace root",
+            "description": "Commands run in order from the workspace root once a pin moves",
             "items": {
                 "type": "array",
                 "minItems": 1,
@@ -29,16 +29,13 @@
                 "type": "object",
                 "properties": {
                     "package": {
-                        "type": "string",
-                        "description": "Installed package listing the versions it supports, resolved from the workspace root"
+                        "type": "string"
                     },
                     "file": {
-                        "type": "string",
-                        "description": "JSON file inside that package, or inside its optional dependency installed for this platform"
+                        "type": "string"
                     },
                     "path": {
                         "type": "array",
-                        "description": "Keys from the file root to the object holding one key per supported version",
                         "items": {
                             "type": "string"
                         }
@@ -47,11 +44,10 @@
                 "required": ["package", "file", "path"],
                 "additionalProperties": true
             },
-            "description": "Pinned names, as a catalog or manifest spells them, whose moves stay among the versions an installed package lists in place of the dist-tag heads"
+            "description": "Pinned names limited to versions that a JSON file of an installed package, or of its optional dependency, holds as keys at path"
         },
         "__unparsed__": {
             "type": "array",
-            "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
@@ -64,5 +60,5 @@
     },
     "required": ["lock", "supported"],
     "additionalProperties": true,
-    "description": "Moves every exact version a catalog or a package manifest of the workspace pins, npm: aliases included, to the newest of the package's undeprecated dist-tag heads, or of the versions an installed package lists for a supported name, among those published at or after the pinned version, ranked by release, then stable before prerelease, then publish time, ranges staying as floors, then moves the lockfile with the lock commands"
+    "description": "Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since, stable before prerelease, then runs the lock commands"
 }

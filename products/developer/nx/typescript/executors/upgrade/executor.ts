@@ -37,19 +37,11 @@ const select = (token: CST.Token | undefined): ReturnType<typeof read> =>
 
 const execute = executor(
     Schema.Struct({
-        dryRun: Schema.Boolean.annotate({ description: 'Prints each move and writes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey),
-        lock: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Commands moving the lockfile after a pin moves, run in order from the workspace root' }),
-        supported: Schema.Record(
-            Schema.String,
-            Schema.Struct({
-                package: Schema.String.annotate({ description: 'Installed package listing the versions it supports, resolved from the workspace root' }),
-                file: Schema.String.annotate({ description: 'JSON file inside that package, or inside its optional dependency installed for this platform' }),
-                path: Schema.Array(Schema.String).annotate({ description: 'Keys from the file root to the object holding one key per supported version' }),
-            }),
-        ).annotate({ description: 'Pinned names, as a catalog or manifest spells them, whose moves stay among the versions an installed package lists in place of the dist-tag heads' }),
+        dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
+        lock: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Commands run in order from the workspace root once a pin moves' }),
+        supported: Schema.Record(Schema.String, Schema.Struct({ package: Schema.String, file: Schema.String, path: Schema.Array(Schema.String) })).annotate({ description: 'Pinned names limited to versions that a JSON file of an installed package, or of its optional dependency, holds as keys at path' }),
     }).annotate({
-        description:
-            "Moves every exact version a catalog or a package manifest of the workspace pins, npm: aliases included, to the newest of the package's undeprecated dist-tag heads, or of the versions an installed package lists for a supported name, among those published at or after the pinned version, ranked by release, then stable before prerelease, then publish time, ranges staying as floors, then moves the lockfile with the lock commands",
+        description: 'Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since, stable before prerelease, then runs the lock commands',
     }),
     function* ({ dryRun, lock, supported }, { root, projectsConfigurations }) {
         const fs = yield* FileSystem.FileSystem;
@@ -94,7 +86,7 @@ const execute = executor(
             Object.values(Array.groupBy(pinned, ({ name, spelled, version }) => `${name}@${spelled}${SemVer.format(version)}`)),
             Effect.fnUntraced(function* (pins) {
                 const { name, registry, version } = Array.headNonEmpty(pins);
-                const unanswered = (cause: unknown) => new Cause.UnknownError(cause, `The registry answers no releases of ${registry}`);
+                const unanswered = (cause: unknown) => new Cause.UnknownError(cause, `${registry}: no releases read from its registry`);
                 const { distTags, time } = yield* Effect.tryPromise({ try: () => fetchRegistryMetadata(registry), catch: unanswered }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Releases)));
                 const pin = { version, published: time[SemVer.format(version)] ?? DateTime.makeUnsafe(0) };
                 const heads = (bounds[name] ?? Record.toEntries(distTags)).flatMap(([tag, text]) => Option.toArray(Option.all({ tag: Option.some(tag), version: Result.getSuccess(SemVer.parse(text)), published: Record.get(time, text) })));
