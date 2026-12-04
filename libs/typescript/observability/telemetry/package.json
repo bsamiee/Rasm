@@ -18,6 +18,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./logging": "./logging.ts",
         "./otlp": "./otlp.ts",
         "./node": "./node.ts",
         "./system-log": "./system-log.ts",
@@ -29,6 +30,7 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./logging": "./dist/logging.js",
             "./otlp": "./dist/otlp.js",
             "./node": "./dist/node.js",
             "./system-log": "./dist/system-log.js",
