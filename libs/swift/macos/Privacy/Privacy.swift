@@ -89,7 +89,7 @@ package enum Permission: CaseIterable, Sendable {
         let services: [OpaquePointer] = unsafe allCases.compactMap { (permission: Self) -> OpaquePointer? in unsafe tcc_service_singleton_for_CF_name(permission.host.service) }
         let names: [String] = unsafe services.map { (service: OpaquePointer) -> String in
             let length = Int(unsafe tcc_authorization_changed_for_service_notification_name(service, nil, 0))
-            return unsafe String(unsafeUninitializedCapacity: length + 1) { (buffer: UnsafeMutableBufferPointer<UInt8>) -> Int in
+            return String(unsafeUninitializedCapacity: length + 1) { (buffer: UnsafeMutableBufferPointer<UInt8>) -> Int in
                 unsafe buffer.withMemoryRebound(to: CChar.self) { (characters: UnsafeMutableBufferPointer<CChar>) -> Int in
                     Int(unsafe tcc_authorization_changed_for_service_notification_name(service, characters.baseAddress, characters.count))
                 }
