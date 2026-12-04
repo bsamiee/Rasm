@@ -48,6 +48,7 @@ inline id<MTLComputePipelineState> pipeline(
 }
 ```
 
+- Functions with no constants skip `MTL4SpecializedFunctionDescriptor`, and a nil `archive` compiles each time
 - Labels stay out of an archive's key, and specialized constants are part of it
 - `MTL4Archive` answers a miss with nil and an `NSError`, and `MTL4CompilerTaskOptions.lookupArchives` compiles on a miss with a nil error
 

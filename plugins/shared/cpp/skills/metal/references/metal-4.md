@@ -1,6 +1,21 @@
 # [METAL_4]
 
-## [01]-[RESIDENCY]
+## [01]-[CREATION]
+
+Devices create each Metal 4 object:
+
+| [INDEX] | [OBJECT]               | [METHOD]                                |
+| :-----: | :--------------------- | :-------------------------------------- |
+|  [01]   | `MTL4CommandQueue`     | `newMTL4CommandQueue`                   |
+|  [02]   | `MTL4CommandAllocator` | `newCommandAllocator`                   |
+|  [03]   | `MTL4CommandBuffer`    | `newCommandBuffer`                      |
+|  [04]   | `MTL4Compiler`         | `newCompilerWithDescriptor:error:`      |
+|  [05]   | `MTL4ArgumentTable`    | `newArgumentTableWithDescriptor:error:` |
+|  [06]   | `MTLResidencySet`      | `newResidencySetWithDescriptor:error:`  |
+
+- `MTL4ArgumentTableDescriptor` binding counts default to 0, and `maxBufferBindCount` takes the highest buffer index a kernel reads plus 1, at most 31
+
+## [02]-[RESIDENCY]
 
 Metal 4 queues make nothing resident themselves, and `addAllocation:` takes effect after `commit` alone:
 
@@ -27,7 +42,7 @@ inline id<MTLResidencySet> resident(id<MTL4CommandQueue> queue, NSArray<id<MTLAl
 - `beginCommandBufferWithAllocator:` drops each set a command buffer took through `useResidencySet:`, and a host adds each again after it
 - Metal 3 queues take a residency set through `addResidencySet:` in place of `useResource:` and `useHeap:` per encoder
 
-## [02]-[ENCODING]
+## [03]-[ENCODING]
 
 Dispatches of one encoder, encoders of one command buffer, and command buffers of one queue overlap until a barrier orders them:
 

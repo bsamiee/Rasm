@@ -8,12 +8,12 @@ description: "Use when writing, reviewing, or debugging Metal Shading Language k
 Metal finishes work with a nil error after a kernel reads past its buffer, runs no thread, or reaches memory that is not resident. Output compared with expected values under both validation layers proves a kernel, and a status or error proves nothing.
 
 [REFERENCES]:
-- [01]-[METAL_4](references/metal-4.md): Metal 4 residency, barriers, and submission
+- [01]-[METAL_4](references/metal-4.md): Metal 4 object creation, residency, barriers, and submission
 - [02]-[PIPELINES](references/pipelines.md): Function constants, pipeline states, archives, and reflection
 - [03]-[TENSORS](references/tensors.md): Tensor operations and machine learning passes
 - [04]-[FRAMEWORKS](references/frameworks.md): MPS, MPSGraph, MetalFX, and Core Image
 
-Use `cpp:build` for host compiler warnings, `cpp:interoperability` for C interfaces and language bindings, and `cpp:debugging` for a defect in host code.
+Use `cpp:build` for host compiler warnings, `cpp:interoperability` for Objective-C++ sources, C interfaces, and language bindings, and `cpp:debugging` for a defect in host code.
 
 ## [01]-[STRUCTURES]
 
@@ -206,7 +206,7 @@ using namespace metal;
 }
 ```
 
-- Hosts set threadgroup memory 0 to `ceil(threadsPerThreadgroup / threadExecutionWidth)` floats, rounded up to a multiple of 16 bytes
+- `setThreadgroupMemoryLength:atIndex:` takes `ceil(threadsPerThreadgroup / threadExecutionWidth)` floats, rounded up to a multiple of 16 bytes
 - `threads_per_simdgroup` stays full in a partial SIMD-group, where `simd_sum(1u)` before any branch counts launched threads
 
 ## [03]-[COMPILATION]
@@ -274,22 +274,22 @@ API Validation and Shader Validation each report defects the other misses:
 
 Defects give this output without validation:
 
-| [INDEX] | [DEFECT]                                                   | [WITHOUT_VALIDATION]                | [REPORTED_BY]             |
-| :-----: | :--------------------------------------------------------- | :---------------------------------- | :------------------------ |
-|  [01]   | Buffer access past its end, inside mapped memory           | Neighbor read or overwritten        | Shader Validation         |
-|  [02]   | Buffer access past mapped memory or through a null address | Read 0, lost write                  | Shader Validation         |
-|  [03]   | Buffer, texture, or tensor that is not resident            | Right value, 0, or GPU fault        | Shader Validation         |
-|  [04]   | Buffer binding or threadgroup memory length unset          | Null or zero-length memory          | API and Shader Validation |
-|  [05]   | `threadsPerThreadgroup` above a pipeline state's maximum   | No thread runs                      | API Validation            |
-|  [06]   | Grid past 65535 read through a `ushort` position           | Positions wrap                      | API Validation            |
-|  [07]   | Required function constant unset                           | Pipeline state built, constant 0    | API Validation            |
-|  [08]   | Same buffer bound at more than one index of a kernel       | Stale reads                         | None                      |
-|  [09]   | Texture read after write without `fence()`                 | Old texel                           | None                      |
-|  [10]   | Barrier missing between dependent dispatches               | From no element to nearly all stale | None                      |
-|  [11]   | Relaxed atomic flag publishing other memory                | Stale reads                         | None                      |
-|  [12]   | SIMD-group function called inside a branch                 | Reduces active threads alone        | None                      |
-|  [13]   | Tile loaded by thread position in a partial threadgroup    | Unloaded threadgroup memory         | None                      |
-|  [14]   | `execution_simdgroups<N>` run by another SIMD-group count  | Wrong products                      | None                      |
+| [INDEX] | [DEFECT]                                                      | [WITHOUT_VALIDATION]                | [REPORTED_BY]             |
+| :-----: | :------------------------------------------------------------ | :---------------------------------- | :------------------------ |
+|  [01]   | Buffer access past its end, inside mapped memory              | Neighbor read or overwritten        | Shader Validation         |
+|  [02]   | Buffer access past mapped memory or through a null address    | Read 0, lost write                  | Shader Validation         |
+|  [03]   | Buffer, texture, or tensor that is not resident               | Right value, 0, or GPU fault        | Shader Validation         |
+|  [04]   | Buffer binding or threadgroup memory length unset             | Null or zero-length memory          | API and Shader Validation |
+|  [05]   | `threadsPerThreadgroup` above `maxTotalThreadsPerThreadgroup` | No thread runs                      | API Validation            |
+|  [06]   | Grid past 65535 read through a `ushort` position              | Positions wrap                      | API Validation            |
+|  [07]   | Required function constant unset                              | Pipeline state built, constant 0    | API Validation            |
+|  [08]   | Same buffer bound at more than one index of a kernel          | Stale reads                         | None                      |
+|  [09]   | Texture read after write without `fence()`                    | Old texel                           | None                      |
+|  [10]   | Barrier missing between dependent dispatches                  | From no element to nearly all stale | None                      |
+|  [11]   | Relaxed atomic flag publishing other memory                   | Stale reads                         | None                      |
+|  [12]   | SIMD-group function called inside a branch                    | Reduces active threads alone        | None                      |
+|  [13]   | Tile loaded by thread position in a partial threadgroup       | Unloaded threadgroup memory         | None                      |
+|  [14]   | `execution_simdgroups<N>` run by another SIMD-group count     | Wrong products                      | None                      |
 
 ## [06]-[CAPTURES]
 
