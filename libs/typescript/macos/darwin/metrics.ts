@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
 import { SystemSamples } from '@rasm/telemetry/system';
-import { Array, Effect, flow, Layer, Record, Result } from 'effect';
+import { Array, ByteSize, Effect, flow, Layer, PlatformError, Record, Result } from 'effect';
 import { DarwinFfi, decoder, text } from '#/ffi';
 import sdk from '#/sdk.json' with { type: 'json' };
 
@@ -19,16 +19,20 @@ const KernelStatistics = Layer.effect(
     Effect.gen(function* () {
         const { ffi, lib, native, refused, machRefused } = yield* DarwinFfi;
         const { ifmibdata, vm_statistics64: vm, proc_taskinfo: taskinfo, proc_fdinfo: fdinfo } = sdk.structs;
-        const [decodeInterface, decodeStatistics, decodeTask] = yield* Effect.all([decoder(ifmibdata.fields), decoder(vm.fields), decoder(taskinfo.fields)]);
+        const [decodeInterface, decodeTraffic, decodeStatistics, decodePages, decodeTask, decodeSizes] = yield* Effect.all([decoder(ifmibdata.fields), decoder(ifmibdata.units.bytes), decoder(vm.fields), decoder(vm.units.vm_kernel_page_size), decoder(taskinfo.fields), decoder(taskinfo.units.bytes)]);
         const { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT, IFMIB_IFDATA, IFDATA_GENERAL, IFF_UP, IFF_RUNNING, HOST_VM_INFO64, HOST_VM_INFO64_COUNT, PROC_PIDLISTFDS, PROC_PIDTASKINFO } = sdk.constants;
-        const page = Number(ffi.getUint64(lib.getSymbol('vm_kernel_page_size')));
+        const page = ByteSize.bytes(ffi.getUint64(lib.getSymbol('vm_kernel_page_size')));
         const host = yield* Effect.acquireRelease(Effect.sync(native.mach_host_self), (port) => Effect.sync(() => native.mach_port_deallocate(ffi.getUint32(lib.getSymbol('mach_task_self_')), port)));
         const running = IFF_UP | IFF_RUNNING;
         const sysctl = <Into extends Int32Array | Buffer>(mib: Int32Array, into: Into) =>
             Effect.suspend(() => (native.sysctl(mib, mib.length, into, BigUint64Array.of(BigInt(into.byteLength)), null, 0n) === 0 ? Effect.succeed(into) : refused({ module: SystemSamples.key, method: 'interfaces', syscall: 'sysctl', pathOrDescriptor: mib.join('.') })));
         const readInterface = (record: Buffer) => {
             const values = decodeInterface(record);
-            return (Number(values.ifmd_flags) & running) === running ? Result.succeed({ name: text(record, ifmibdata.text.ifmd_name), traffic: Record.map(TRAFFIC, (role) => Record.map(role, (name) => Number(values[name]))) }) : Result.failVoid;
+            if ((Number(values.ifmd_flags) & running) !== running) {
+                return Result.failVoid;
+            }
+            const sizes = Record.map(decodeTraffic(record), ByteSize.bytes);
+            return Result.succeed({ name: text(record, ifmibdata.text.ifmd_name), traffic: Record.map(TRAFFIC, ({ bytes, ...counts }) => ({ bytes: sizes[bytes], ...Record.map(counts, (name) => Number(values[name])) })) });
         };
         const interfaces = Effect.gen(function* () {
             const [rows = 0] = yield* sysctl(Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT), new Int32Array(1));
@@ -41,26 +45,34 @@ const KernelStatistics = Layer.effect(
                 ),
             );
         });
-        const memory = Effect.suspend(() => {
+        const memory = Effect.gen(function* () {
+            const call = { module: SystemSamples.key, method: 'memory', syscall: 'host_statistics64' };
             const statistics = Buffer.alloc(vm.size);
             const code = native.host_statistics64(host, HOST_VM_INFO64, statistics, Uint32Array.of(HOST_VM_INFO64_COUNT));
-            const { wire_count: wired, purgeable_count: purgeable, compressor_page_count: compressor, internal_page_count: internal, faults, pageins, pageouts, swapins, swapouts } = Record.map(decodeStatistics(statistics), Number);
-            return code === 0 ? Effect.succeed({ used: (internal - purgeable + wired + compressor) * page, faults, pageins, pageouts, swapins, swapouts }) : machRefused({ module: SystemSamples.key, method: 'memory', syscall: 'host_statistics64' }, code);
+            if (code !== 0) {
+                return yield* machRefused(call, code);
+            }
+            const { wire_count: wired, purgeable_count: purgeable, compressor_page_count: compressor, internal_page_count: internal } = Record.map(decodePages(statistics), Number);
+            const pages = internal - purgeable + wired + compressor;
+            const used = yield* Effect.fromOption(ByteSize.times(page, pages), () => PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `${pages} pages in use` }));
+            return { used, ...Record.map(decodeStatistics(statistics), Number) };
         });
-        const task = Effect.suspend(() => {
+        const task = Effect.gen(function* () {
             const call = { module: SystemSamples.key, method: 'task', syscall: 'proc_pidinfo', pathOrDescriptor: process.pid };
             const info = Buffer.alloc(taskinfo.size);
             if (native.proc_pidinfo(process.pid, PROC_PIDTASKINFO, 0n, info, info.length) !== info.length) {
-                return refused(call);
+                return yield* refused(call);
             }
             const needed = native.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, null, 0);
             if (needed <= 0) {
-                return refused(call);
+                return yield* refused(call);
             }
             const descriptors = Buffer.alloc(needed);
             const held = native.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, descriptors, descriptors.length);
-            const { pti_virtual_size: virtual, pti_threadnum: threads } = Record.map(decodeTask(info), Number);
-            return held > 0 ? Effect.succeed({ virtual, threads, descriptors: held / fdinfo.size }) : refused(call);
+            if (held <= 0) {
+                return yield* refused(call);
+            }
+            return { threads: Number(decodeTask(info).pti_threadnum), virtual: ByteSize.bytes(decodeSizes(info).pti_virtual_size), descriptors: held / fdinfo.size };
         });
         return { interfaces, memory, task };
     }),

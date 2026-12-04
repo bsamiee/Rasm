@@ -81,7 +81,7 @@ import {
     V8JS_GC_TYPE_VALUE_MINOR,
     V8JS_GC_TYPE_VALUE_WEAKCB,
 } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, Cause, Config, Duration, Effect, ErrorReporter, Exit, FileSystem, Formatter, Function, flow, Layer, Logger, LogLevel, Match, Metric, MutableRef, Option, Order, Predicate, Queue, Record, Ref, References, Result, Runtime, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, ByteSize, Cause, Config, Duration, Effect, ErrorReporter, Exit, FileSystem, Formatter, Function, flow, Layer, Logger, LogLevel, Match, Metric, MutableRef, Option, Order, Predicate, Queue, Record, Ref, References, Result, Runtime, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
 import envPaths from 'env-paths';
 import { errorReporter, exporters, layerMinimumLogLevels, layerWithoutDefaultLogger, logRecord } from '#/otlp';
 import { SystemLog, SystemSamples, TelemetryError } from '#/system';
@@ -267,8 +267,18 @@ const works = Stream.callback<readonly [name: string | symbol, message: unknown]
 const devices = (table: string): Effect.Success<SystemSamples['Service']['interfaces']> =>
     table.split('\n').flatMap((line) => {
         const [name = '', counters = ''] = line.split(':');
-        const columns = counters.trim().split(/\s+/u).map(Number);
-        return Predicate.isTupleOf(columns, 16) ? [{ name: name.trim(), traffic: { receive: { bytes: columns[0], packets: columns[1], errors: columns[2], dropped: columns[3] }, transmit: { bytes: columns[8], packets: columns[9], errors: columns[10], dropped: columns[11] } } }] : [];
+        const columns = counters.trim().split(/\s+/u);
+        return Predicate.isTupleOf(columns, 16)
+            ? [
+                  {
+                      name: name.trim(),
+                      traffic: {
+                          receive: { bytes: ByteSize.bytes(BigInt(columns[0])), packets: Number(columns[1]), errors: Number(columns[2]), dropped: Number(columns[3]) },
+                          transmit: { bytes: ByteSize.bytes(BigInt(columns[8])), packets: Number(columns[9]), errors: Number(columns[10]), dropped: Number(columns[11]) },
+                      },
+                  },
+              ]
+            : [];
     });
 const sampling = (samples: Option.Option<SystemSamples['Service']>, files: FileSystem.FileSystem) => {
     const interfaces = Option.match(samples, {
@@ -302,7 +312,7 @@ const counter =
         return { attributes, spent, update: Metric.counter(name, { attributes, incremental: true }).pipe(Metric.update(spent)) };
     };
 const hostMetrics = (counted: ReturnType<typeof counter>, wall: number, { interfaces, memory, task, runtime: { processors, cpu, thread, usage, limit, free, parallelism } }: Effect.Success<ReturnType<typeof sampling>>) => {
-    const used = Option.match(memory, { onNone: () => limit - free, onSome: (statistics) => statistics.used });
+    const used = Option.match(memory, { onNone: () => limit - free, onSome: (statistics) => ByteSize.toUnit(statistics.used, 'B') });
     return [
         ...processors.flatMap(({ times }, index) => {
             const modes = Record.collect(CPU_MODES, (field, mode) => counted(METRIC_SYSTEM_CPU_TIME, { [ATTR_CPU_MODE]: mode, [ATTR_CPU_LOGICAL_NUMBER]: `${index}` }, Duration.millis(times[field]).pipe(Duration.toSeconds)));
@@ -319,10 +329,16 @@ const hostMetrics = (counted: ReturnType<typeof counter>, wall: number, { interf
             Metric.gauge(METRIC_SYSTEM_MEMORY_UTILIZATION, { attributes: { [ATTR_SYSTEM_MEMORY_STATE]: state } }).pipe(Metric.update(bytes / limit)),
         ]).flat(),
         ...Option.toArray(memory).flatMap((statistics) => [counted(METRIC_SYSTEM_PAGING_FAULTS, {}, statistics.faults).update, ...Record.collect(PAGING, (field, attributes) => counted(METRIC_SYSTEM_PAGING_OPERATIONS, attributes, statistics[field]).update)]),
-        ...interfaces.flatMap(({ name, traffic }) => Record.collect(traffic, (direction, counters) => Record.collect(counters, (field, total) => counted(TRAFFIC[field], { [ATTR_NETWORK_INTERFACE_NAME]: name, [ATTR_NETWORK_IO_DIRECTION]: DIRECTIONS[direction] }, total).update)).flat()),
+        ...interfaces.flatMap(({ name, traffic }) =>
+            Record.collect(traffic, (direction, counters) => Record.collect({ ...counters, bytes: ByteSize.toUnit(counters.bytes, 'B') }, (field, total) => counted(TRAFFIC[field], { [ATTR_NETWORK_INTERFACE_NAME]: name, [ATTR_NETWORK_IO_DIRECTION]: DIRECTIONS[direction] }, total).update)).flat(),
+        ),
         ...Record.collect(FAULTS, (field, type) => counted(METRIC_PROCESS_PAGING_FAULTS, { [ATTR_SYSTEM_PAGING_FAULT_TYPE]: type }, usage[field]).update),
         ...Record.collect(SWITCHES, (field, type) => counted(METRIC_PROCESS_CONTEXT_SWITCHES, { [ATTR_PROCESS_CONTEXT_SWITCH_TYPE]: type }, usage[field]).update),
-        ...Option.toArray(task).flatMap(({ threads, virtual, descriptors }) => [Metric.gauge(METRIC_PROCESS_THREAD_COUNT).pipe(Metric.update(threads)), Metric.gauge(METRIC_PROCESS_MEMORY_VIRTUAL).pipe(Metric.update(virtual)), Metric.gauge(METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT).pipe(Metric.update(descriptors))]),
+        ...Option.toArray(task).flatMap(({ threads, virtual, descriptors }) => [
+            Metric.gauge(METRIC_PROCESS_THREAD_COUNT).pipe(Metric.update(threads)),
+            Metric.gauge(METRIC_PROCESS_MEMORY_VIRTUAL).pipe(Metric.update(ByteSize.toUnit(virtual, 'B'))),
+            Metric.gauge(METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT).pipe(Metric.update(descriptors)),
+        ]),
     ];
 };
 const metricReader = Effect.gen(function* () {
