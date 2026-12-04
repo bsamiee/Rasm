@@ -1,53 +1,46 @@
 """Captures the Metal work of one call in a Blender launched with MTL_CAPTURE_ENABLED=1 into a .gputrace file."""
 
 import ctypes
-from pathlib import Path
+import os
 
 import bpy
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [MODELS] ---------------------------------------------------------------------------
 
-TRACE = Path("<absolute file>.gputrace")
-GPU_TRACE_DOCUMENT = 2
+
+class Id(ctypes.c_void_p):
+    """Objective-C reference, returned unconverted as a subclass of its ctypes type."""
+
+
+# --- [SERVICES] -------------------------------------------------------------------------
+
 OBJC = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
 METAL = ctypes.CDLL("/System/Library/Frameworks/Metal.framework/Metal")
-SELECTOR = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_char_p)(("sel_registerName", OBJC))
-CLASS = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_char_p)(("objc_getClass", OBJC))
-DEVICE = ctypes.CFUNCTYPE(ctypes.c_void_p)(("MTLCreateSystemDefaultDevice", METAL))
+OBJC.objc_getClass.restype = OBJC.sel_registerName.restype = METAL.MTLCreateSystemDefaultDevice.restype = Id
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def send(receiver: object, selector: str, /, *arguments: object, returns: type | None = ctypes.c_void_p, takes: tuple[type, ...] = ()) -> object:
-    """Sends one Objective-C message through `objc_msgSend` typed as the method's own signature."""
-    message = ctypes.CFUNCTYPE(returns, ctypes.c_void_p, ctypes.c_void_p, *takes)(("objc_msgSend", OBJC))
-    return message(receiver, SELECTOR(selector.encode()), *arguments)
-
-
-def described(error: ctypes.c_void_p, /) -> str:
-    """Returns the localized description of an `NSError`."""
-    return ctypes.string_at(send(send(error, "localizedDescription"), "UTF8String")).decode()
-
-
-def work() -> None:
-    """Runs the GPU work the capture holds."""
-    bpy.ops.render.render(write_still=False)
+def send(receiver: Id, selector: str, /, *arguments: Id | ctypes.c_long | ctypes.c_char_p) -> Id:
+    """Returns the answer of one Objective-C message typed by its arguments."""
+    message = ctypes.CFUNCTYPE(Id, Id, Id, *(type(argument) for argument in arguments))(("objc_msgSend", OBJC))
+    return message(receiver, OBJC.sel_registerName(selector.encode()), *arguments)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-manager = send(CLASS(b"MTLCaptureManager"), "sharedCaptureManager")
-if not send(manager, "supportsDestination:", GPU_TRACE_DOCUMENT, returns=ctypes.c_bool, takes=(ctypes.c_long,)):
-    raise RuntimeError("Metal offers no trace file destination: launch Blender with MTL_CAPTURE_ENABLED=1")
-descriptor = send(send(CLASS(b"MTLCaptureDescriptor"), "alloc"), "init")
-send(descriptor, "setCaptureObject:", DEVICE(), returns=None, takes=(ctypes.c_void_p,))
-send(descriptor, "setDestination:", GPU_TRACE_DOCUMENT, returns=None, takes=(ctypes.c_long,))
-path = send(CLASS(b"NSString"), "stringWithUTF8String:", str(TRACE).encode(), takes=(ctypes.c_char_p,))
-send(descriptor, "setOutputURL:", send(CLASS(b"NSURL"), "fileURLWithPath:", path, takes=(ctypes.c_void_p,)), returns=None, takes=(ctypes.c_void_p,))
-error = ctypes.c_void_p()
-if not send(manager, "startCaptureWithDescriptor:error:", descriptor, ctypes.byref(error), returns=ctypes.c_bool, takes=(ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))):
-    raise RuntimeError(described(error))
+if os.environ.get("MTL_CAPTURE_ENABLED") != "1":
+    raise RuntimeError("launch lacks MTL_CAPTURE_ENABLED=1")
+manager = send(OBJC.objc_getClass(b"MTLCaptureManager"), "sharedCaptureManager")
+descriptor = send(OBJC.objc_getClass(b"MTLCaptureDescriptor"), "new")
+send(descriptor, "setCaptureObject:", METAL.MTLCreateSystemDefaultDevice())
+send(descriptor, "setDestination:", ctypes.c_long(2))
+send(descriptor, "setOutputURL:", send(OBJC.objc_getClass(b"NSURL"), "fileURLWithPath:", send(OBJC.objc_getClass(b"NSString"), "stringWithUTF8String:", ctypes.c_char_p(b"<absolute file>.gputrace"))))
+error = Id()
+send(manager, "startCaptureWithDescriptor:error:", descriptor, ctypes.cast(ctypes.pointer(error), Id))
+if error:
+    raise RuntimeError(ctypes.string_at(send(send(error, "localizedDescription"), "UTF8String")).decode())
 try:
-    work()
+    bpy.ops.render.render()
 finally:
-    send(manager, "stopCapture", returns=None)
+    send(manager, "stopCapture")

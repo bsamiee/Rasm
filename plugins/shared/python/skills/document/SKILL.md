@@ -7,12 +7,10 @@ description: "Use when writing or reviewing Python docstrings or fixing ruff D o
 
 Covers Google-style docstrings on Python modules, classes, functions, and methods.
 
-`<repo>` is the repository root.
-
 Ruff settings in `pyproject.toml` fire every `D` rule the convention keeps and, under `preview`, `D420`, `D421`, and every `DOC` rule:
 
 ```!
-yq -p toml -o toml '{"tool": {"ruff": (.tool.ruff | {"preview": .preview, "format": (.format | pick(["docstring-code-format"])), "lint": (.lint | pick(["select", "pycodestyle", "pydocstyle", "pydoclint"]))})}}' "<repo>/pyproject.toml"
+yq -p toml -o toml '{"tool": {"ruff": (.tool.ruff | {"preview": .preview, "format": (.format | pick(["docstring-code-format"])), "lint": (.lint | pick(["select", "pycodestyle", "pydocstyle", "pydoclint"]))})}}' "$(git rev-parse --show-toplevel)/pyproject.toml" 2>/dev/null || true
 ```
 
 ## [01]-[SCOPE]

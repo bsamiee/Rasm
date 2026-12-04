@@ -17,11 +17,25 @@ Parameters per built-in task that decide correctness and incremental behavior. E
 - `ConvertToAbsolutePath` (`Paths`, output `AbsolutePaths`) resolves against the project directory
 - `ZipDirectory` (`SourceDirectory`, `DestinationFile`, `Overwrite`) fails on an existing file unless `Overwrite="true"`
 - `Unzip` (`SourceFiles`, `DestinationFolder`, `SkipUnchangedFiles`, `OverwriteReadOnlyFiles`), `SkipUnchangedFiles` defaults to `true`
-- `DownloadFile` (`SourceUrl`, `DestinationFolder`, `DestinationFileName`, `SkipUnchangedFiles`, `Retries`, `RetryDelayMilliseconds`, `Timeout`, `FailIfNotIncremental`, output `DownloadedFile`) fetches anonymously with no header or credential parameter
+- `DownloadFile` fetches anonymously with no header or credential parameter
 - `DownloadFile` `SkipUnchangedFiles` defaults to `true` and needs a last-modified header from the server
 - `GetReferenceAssemblyPaths` (`TargetFrameworkMoniker`, `RootPath`, output `ReferenceAssemblyPaths`) resolves .NET Framework reference assemblies
 - `PrepareForBuild` runs `GetReferenceAssemblyPaths` in every build, a second call in a project changes nothing
 - `Delete` and `Touch` take items in `Files`, a wildcard there is a literal path, an item `Include` expands it
+
+`DownloadFile` parameters:
+
+| [INDEX] | [PARAMETER]              | [DIRECTION] |
+| :-----: | :----------------------- | :---------- |
+|  [01]   | `SourceUrl`              | Input       |
+|  [02]   | `DestinationFolder`      | Input       |
+|  [03]   | `DestinationFileName`    | Input       |
+|  [04]   | `SkipUnchangedFiles`     | Input       |
+|  [05]   | `Retries`                | Input       |
+|  [06]   | `RetryDelayMilliseconds` | Input       |
+|  [07]   | `Timeout`                | Input       |
+|  [08]   | `FailIfNotIncremental`   | Input       |
+|  [09]   | `DownloadedFile`         | Output      |
 
 ## [02]-[CONTROL_TASKS]
 

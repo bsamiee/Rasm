@@ -150,7 +150,7 @@ pub enum Delivery {
 
 Rules the domain owns become types whose constructor enforces them, and the inner value is reachable only through that constructor:
 - `nutype` declares a validated newtype with its `<Name>Error` enum, or returns the crate error through `validate(with = <fn>, error = <Error>)`
-- Floats whose only rule is a sign and finiteness class take their `typed_floats` type (`tf64::StrictlyPositiveFinite`), and `nutype` holds a rule beyond it
+- Floats ruled by sign and finiteness alone take their `typed_floats` type (`tf64::StrictlyPositiveFinite`), and `nutype` holds a rule beyond it
 - Values whose consumers read a derived quantity are a struct holding it, its constructor computing and testing it once
 - Invariants consumers rely on (a sorted list) are a type each operation takes and returns, never a check repeated per use
 - Guarded records expose fields read-only through `derive_more` `#[as_ref]`, and public fields hold values no rule across fields constrains
@@ -258,7 +258,7 @@ pub enum LedgerError {
 - `rename_all = "lowercase"` joins a name's words (`NonFinite` as `nonfinite`), and a reason of more than one word takes kebab or snake case
 - Field names a caller passes print through a fieldless enum under `rename_all = "snake_case"` (`Input::InitialStep` as `initial_step`)
 - Context one scope's failures share is one variant holding its `#[source]` fault, never a prefix each variant restates
-- Quantities, sizes, and durations print through their type: `uom` `into_format_args(<unit>, Abbreviation)`, `bytesize::ByteSize`, jiff `SignedDuration` under `{:#}`
+- Quantities, sizes, and durations print with `uom` `into_format_args(<unit>, Abbreviation)`, `bytesize::ByteSize`, and `SignedDuration` under `{:#}`
 - Crates serving tools or commands add the retry or next call as data of their protocol error
 - Foreign errors describing the whole failure stay direct, or reach one variant through `#[error(transparent)]` and `#[from]`
 - Boundaries `map_err` a foreign error into its variant beside an operation field and the path or key it omits, alike at every call
@@ -301,7 +301,7 @@ Traits state a capability a consumer needs, and dispatch follows what varies and
 - Bounds name the traits whose members a generic body calls, and bounds repeated across signatures are one trait alias (`trait_alias`)
 - Members restated across traits are one supertrait, and a trait with one implementor no caller fills is an inherent `impl` on a crate type
 - Operations on a foreign type are functions generic over the bound they read, a trait existing for many implementations or a contract a caller fills
-- Extension traits are a public `<Trait>Ext: <Trait>` with one blanket impl over `T: <Trait> + ?Sized` and provided methods continuing a caller's chain
+- Extension traits are a public `<Trait>Ext: <Trait>` with one blanket impl over `T: <Trait> + ?Sized` and provided methods continuing call chains
 - Text one site renders is a `fmt::from_fn` closure, never a struct holding only a `Display` impl
 
 ### [05.1]-[DERIVES]

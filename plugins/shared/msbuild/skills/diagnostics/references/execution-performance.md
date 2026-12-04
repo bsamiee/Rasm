@@ -39,7 +39,7 @@ Critical path is the duration-weighted chain of project dependencies setting min
 
 - `dotnet build` passes `-maxcpucount`, the `MSBuildNodeCount` property in the binlog records the node count
 - Each node builds one project at a time, targets inside a project run one after another
-- `ResolveProjectReferences` and `_GetProjectReferenceTargetFrameworkProperties` include referenced builds in their inclusive duration, their exclusive duration is the project's own cost
+- `ResolveProjectReferences` and `_GetProjectReferenceTargetFrameworkProperties` span referenced builds, exclusive duration is the project's own cost
 - `-clp:PerformanceSummary` prints target and task totals on the console, `-ds` prints project scheduling per node
 
 ## [04]-[PROJECT_GRAPH]

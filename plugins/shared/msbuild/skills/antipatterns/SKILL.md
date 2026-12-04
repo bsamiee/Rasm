@@ -162,7 +162,7 @@ OK in `Directory.Packages.props`:
 
 ### [02.4]-[AP-07]-[ERROR]-[ARTIFACTSPATH_IN_A_PROJECT_FILE]
 
-- SMELL: `ArtifactsPath`, `UseArtifactsOutput`, `ArtifactsProjectName`, `BaseIntermediateOutputPath`, or `MSBuildProjectExtensionsPath` in a project file
+- SMELL: `ArtifactsPath`, `UseArtifactsOutput`, `ArtifactsProjectName`, `BaseIntermediateOutputPath`, or `MSBuildProjectExtensionsPath` in a project
 - WHY:
     - SDK reads them before the project body, `ArtifactsPath` and `UseArtifactsOutput` fail `NETSDK1199`
     - `BaseIntermediateOutputPath` warns `MSB3539` after restore used the default
@@ -430,7 +430,7 @@ GOOD:
 
 ### [04.2]-[AP-19]-[ERROR]-[CALLTARGET_FOR_A_DEPENDENCY]
 
-- SMELL: `<CallTarget Targets="Compute" />`, or an `MSBuild` call on `$(MSBuildProjectFullPath)` without `Properties`, followed by a task reading a value the called target sets
+- SMELL: `CallTarget` or an `MSBuild` call on `$(MSBuildProjectFullPath)` without `Properties`, before a task reading a value the called target sets
 - RULE: Name the dependency in `DependsOnTargets`
 
 BAD:
@@ -452,9 +452,17 @@ GOOD:
 
 ### [04.3]-[AP-20]-[ERROR]-[COPY_TASK_FOR_AN_OUTPUT_ITEM]
 
-- SMELL: `Copy` or `Move` into `$(OutDir)`, `$(OutputPath)`, `$(TargetDir)`, `$(BaseOutputPath)`, or `$(PublishDir)`, or a target taking an SDK `Before` or `After` target name in a `.csproj` or `.props` file
+- SMELL: `Copy` or `Move` into an output property's folder, or a target taking an SDK `Before` or `After` target name in a `.csproj` or `.props` file
 - WHY: `Copy` in a custom target reaches the project's own output, a referencing project and `dotnet publish` receive nothing
-- RULE: Output files are `None` or `Content` items with `CopyToOutputDirectory` or `CopyToPublishDirectory`, a custom step attaches with `AfterTargets`
+- RULE: Output files are `None` or `Content` items with `CopyToOutputDirectory` or `CopyToPublishDirectory`, custom steps attach with `AfterTargets`
+
+| [INDEX] | [OUTPUT_PROPERTY]   |
+| :-----: | :------------------ |
+|  [01]   | `$(OutDir)`         |
+|  [02]   | `$(OutputPath)`     |
+|  [03]   | `$(TargetDir)`      |
+|  [04]   | `$(BaseOutputPath)` |
+|  [05]   | `$(PublishDir)`     |
 
 BAD:
 
@@ -643,13 +651,13 @@ Repeated evaluations of one project outside restore share the output paths.
 
 ### [06.1]-[AP-28]-[ERROR]-[DUPLICATE_PROJECT_INSTANCE_WITH_SHARED_OUTPUT_PATH]
 
-- SMELL: `<MSBuild>` call's `Properties` or an item's `AdditionalProperties` with a value the target project's output path lacks (`_IsPublishing=true`)
+- SMELL: `<MSBuild>` call's `Properties` or item `AdditionalProperties` with a value the target project's output path lacks (`_IsPublishing=true`)
 - WHY:
     - One instance exists per project path and global property set, the call creates `(project, {_IsPublishing=true})` beside `(project, {})`
     - Both run every target against one `bin/` and `obj/`, `CoreCompile` runs twice
     - `-check` reports `BC0102` for the copies and `BC0202` for the `_IsPublishing` read, a parallel build can report `MSB3026`
 - RULE:
-    - Pass `ArtifactsPivots` beside a property the build needs, `Configuration`, `TargetFramework`, and `RuntimeIdentifier` already pivot the output path
+    - Pass `ArtifactsPivots` beside a property the build needs, `Configuration`, `TargetFramework`, and `RuntimeIdentifier` pivot the output path
     - Run `Publish` in the same instance through `DependsOnTargets`
     - Condition the target on `'$(_IsPublishing)' == ''`, no condition fails `dotnet publish` with `MSB4006`, a `!= 'true'` read reports `BC0201`
     - Leave `_IsPublishing` to the SDK, a build under `_IsPublishing=true` with `PublishRuntimeIdentifier` set moves to that runtime's output path

@@ -54,8 +54,8 @@ Functions honor their signature when each declared input produces a declared out
 - `Unit` does not make an effectful function pure
 - Statements stay statements in a block body in place of `Unit` arithmetic or a discard ternary spelling them as a value
 - Nullable reference types stay enabled, `?` appears only where an external representation requires it, `Optional` converts it to `Option<A>` there
-- Absence stays absence: no empty string, zero, or other sentinel stands for a missing value, a host reading `""` gets it from one `Option<string>` conversion
-- `!`, a cast of an `object?` result, and `ValueUnsafe` on a value element are unchecked escapes, `Optional` lifts the nullable result into the outcome that names its failure
+- No empty string, zero, or other sentinel stands for a missing value, and a host reading `""` gets it from one `Option<string>` conversion
+- `!`, `object?` result casts, and `ValueUnsafe` on a value element skip checks, `Optional` lifts nullable results into an outcome naming the failure
 
 ### [01.2]-[PURITY]
 

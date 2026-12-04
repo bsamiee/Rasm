@@ -13,7 +13,7 @@ Covers C# and every CoreCLR program, test assembly, and component a test loads, 
 ## [01]-[GATE]
 
 Facts read before a session, in order:
-1. `dotnet build <project> -c Debug` writes `<dll>`, the program or test assembly that runs the code, with the locals and sequence points optimization removes
+1. `dotnet build <project> -c Debug` writes `<dll>` (program or test assembly running the code) with locals and sequence points optimization removes
 2. `<dll>` or the apphost beside it is `program`
 
 ## [02]-[ROUTES]

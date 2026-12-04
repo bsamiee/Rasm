@@ -124,6 +124,7 @@ Extension suites load the built extension into a persistent Chromium context thr
 |  [03]   | `context`   | Test    | `Extensions.loadUnpacked` at acquisition, `Extensions.uninstall`, unrouting, and page closing at release |
 |  [04]   | `extension` | Test    | `worker`, `act`, `toolbar`, `stop`, and `evaluate` once the service worker is `activated`                |
 
+- Extensions take full Chromium, which adds a Dock tile at each launch on macOS, and scripts loading none take no `channel`, as the headless shell adds no tile
 - `launched` drops Playwright's `--disable-extensions` through `ignoreDefaultArgs` and adds `--enable-unsafe-extension-debugging` to `launchOptions.args`
 - `extension` waits for an `activated` service worker, as Chrome drops an action pressed before the worker registers listeners, and fails a test whose worker turns `redundant`
 - `launched` passes `viewport`, `deviceScaleFactor`, `colorScheme`, `locale`, `timezoneId`, and `contextOptions` of project `use` to the launch, as the extension `context` replaces the built-in one

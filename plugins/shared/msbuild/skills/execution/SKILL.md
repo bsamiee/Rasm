@@ -151,7 +151,7 @@ Tasks inside a target, `ItemGroup` and `PropertyGroup` children included, run at
 - `Copy` with `SkipUnchangedFiles="true"` compares size and timestamp, `UseHardlinksIfPossible` links in place of copying, `Retries` hides a file race
 - Boolean parameters read `true`, `on`, `yes`, `!false`, `!off`, and `!no` as true
 - Task parameters are attributes, a child element (`<Delete><Files>stage/*.tmp</Files></Delete>`) fails `MSB4067`
-- `SourceFiles` and `Files` on `Copy`, `Move`, `Unzip`, `Delete`, and `Touch` take `@(Item)`, a wildcard there reaches the task as one literal file name
+- `SourceFiles` and `Files` on `Copy`, `Move`, `Unzip`, `Delete`, and `Touch` take `@(Item)`, a wildcard reaches the task as one literal file name
 - `Warning` and `Error` take `Code` and `File`, `Message` takes `Importance`
 - Custom diagnostics take a `Code` that `MSBuildWarningsAsMessages`, `NoWarn`, and `-warnaserror` can name
 - `CallTarget` runs the named target in a new scope, `TargetOutputs` alone comes back and a property or item it sets stays invisible to the caller

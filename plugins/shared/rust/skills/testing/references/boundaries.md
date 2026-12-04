@@ -5,12 +5,26 @@ Code meeting an engine, a peer, a clock, or a log takes the crate form of each `
 ## [01]-[REAL_SERVICES]
 
 Behavior that is an engine's answer (a query, a migration, a protocol exchange) runs against that engine:
-- `testcontainers` starts an image through `AsyncRunner::start`, maps a port through `get_host_port_ipv4`, and removes the container when `ContainerAsync` drops, unless `TESTCONTAINERS_COMMAND=keep`
 - Feature `watchdog` removes every started container on SIGINT, SIGTERM, and SIGQUIT, where a killed test otherwise leaves its container running
 - `testcontainers-modules` images default to old pinned tags or `latest`, and `ImageExt::with_tag` pins the release production runs
-- Docker hosts resolve from `tc.host` in `~/.testcontainers.properties` (feature `properties-config`), then `DOCKER_HOST`, then fixed socket paths, never from a Docker context
 - Code driving an engine itself (a Docker client, a supervisor) runs its own driver against that engine, as a second client checks itself alone
 - Each test owns a database named from its `<row>` or `NEXTEST_TEST_NAME`, drops a leftover of that name, creates it, and drops it on a pass
+
+`testcontainers` runs each container step through one member:
+
+| [INDEX] | [STEP]           | [MEMBER]                                                    |
+| :-----: | :--------------- | :---------------------------------------------------------- |
+|  [01]   | Start image      | `AsyncRunner::start`                                        |
+|  [02]   | Map port         | `get_host_port_ipv4`                                        |
+|  [03]   | Remove container | `ContainerAsync` drop, unless `TESTCONTAINERS_COMMAND=keep` |
+
+Docker hosts resolve from the first source set in row order, never from a Docker context:
+
+| [INDEX] | [SOURCE]                                    | [FEATURE]           |
+| :-----: | :------------------------------------------ | :------------------ |
+|  [01]   | `tc.host` in `~/.testcontainers.properties` | `properties-config` |
+|  [02]   | `DOCKER_HOST`                               | None                |
+|  [03]   | Fixed socket paths                          | None                |
 
 Suites against real services form a package of their own, which the suites reference places and gates:
 - Every object a case creates holds one prefix and its `<row>`, and a row of one table shares no container, bucket, or unit with another
@@ -53,7 +67,7 @@ async fn advertised_quota_in_a_decimal_unit_is_refused_by_its_unit() -> Result<(
 - Clients with a deadline of their own take a delay one step past that deadline on the real clock, asserting the typed timeout variant
 
 `tokio_test::io::Builder` scripts a byte peer for a protocol with no server crate:
-- `read`, `write`, `read_error`, `write_error`, and `wait` run in order, an unexpected write panics naming the mock, and bytes left unread or unwritten panic at drop
+- `read`, `write`, `read_error`, `write_error`, and `wait` run in order, an unexpected write panics naming the mock, and leftover bytes panic at drop
 - `wait` sleeps on tokio's clock, and a paused test moves past it at once
 - Peers answering by rule from what they read take a double over `tokio::io::duplex`, as a `Builder` script runs one fixed sequence
 
@@ -118,9 +132,9 @@ async fn line_inside_the_deadline_is_read_and_silence_ends_at_it() -> Result<(),
 - `start_paused = true` needs tokio's `test-util` feature and the current-thread flavor, and `multi_thread` with it fails to compile
 - Paused time jumps to the next timer once every task idles, and `timeout` and `sleep` finish at once with `elapsed()` equal to the deadline
 - Absence holds exactly: a `timeout` on a channel that never answers ends once every task idles, and the test asserts nothing arrived
-- Peers under a paused clock are in memory (`duplex`, `Builder`), as an answer still on a real socket or from a child process loses to a timer the clock jumps to
+- Peers under a paused clock are in memory (`duplex`, `Builder`), as answers from a real socket or child process lose to a timer the clock jumps to
 - `std::time::Instant` and `SystemTime` keep real time, and a running `spawn_blocking` task holds the clock still
-- Doubles holding a call open signal entry and wait for release through `tokio::sync::Notify`, `Semaphore`, or `oneshot`, and the test orders tasks with no sleep
+- Doubles holding a call open signal entry and await release on `tokio::sync::Notify`, `Semaphore`, or `oneshot`, and tests order tasks with no sleep
 - `futures::FutureExt::now_or_never` polls a future once, for a test that a step completes with no wait
 
 ## [05]-[EVENTS]

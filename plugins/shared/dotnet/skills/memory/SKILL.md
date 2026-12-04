@@ -88,7 +88,7 @@ internal static class Planes {
 - Pitch is the element gap after each row (`stride - width`), and a view with a nonzero pitch reads row by row through `GetRowSpan`
 - Nonempty array-backed `Memory<T>.Cast` allocates a manager, retain stored casts and use `MemoryMarshal.Cast` for synchronous views
 - Column views (`GetColumn(c)`) take `Fill`, `CopyTo`, and `span.CopyTo(column)`, a channel plane needs no hand index
-- Planes of one pinned array start at `Marshal.UnsafeAddrOfPinnedArrayElement(array, offset)`, and `new Span2D<T>(array, offset, height, width, 0)` views each
+- Pinned array planes start at `Marshal.UnsafeAddrOfPinnedArrayElement(array, offset)`, `new Span2D<T>(array, offset, height, width, 0)` views each
 - `MemoryMarshal.Cast` reinterprets native layout and truncates incomplete target elements, external formats establish size and byte order first
 
 ## [04]-[KERNELS]

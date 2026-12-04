@@ -185,7 +185,7 @@ Nullable analysis and the property-null options do not apply inside a projection
 
 Attributes on a `[Mapper] partial class` or `[Mapper] static partial class` and its partial methods hold the configuration:
 - Non-partial methods with the matching types implement a member mapping by hand
-- Under `AutoUserMappings = false`, a hand-written mapping needs `[UserMapping]` for its type pair, and Mapperly uses it in place of an automatic conversion
+- Under `AutoUserMappings = false`, a hand-written mapping needs `[UserMapping]`, then replaces the automatic conversion of its type pair
 - `Default` marks the pair's one default non-generic mapping, `Ignore` excludes a discovered method
 - Generic user mappings ignore `Default`, a lookup outside `Use` that finds no mapping registers their first matching instantiation as default
 - External generic mappings join that lookup once a `Use` names them
@@ -421,7 +421,7 @@ internal enum ExternalState { Active, Completed, Cancelled, Draft }
 - Array sources replace those names with `CreateFrom<TElement>Array` and `From<TElement>Array`
 - Keyword element types (`int[]`) add `CreateFrom<kw>Array`, `From<kw>Array`, `FromArray`, `CreateFromArray`, `CreateFrom`, and `Create`
 - Nullable targets skip the static-method step
-- Static-method list matches the generated `Create(TKey)` of a value object, the `Validated` extension member sits on no target type and matches no listed name
+- Static-method list matches a value object's generated `Create(TKey)`, extension member `Validated` sits on no target type and matches no listed name
 - `Tuple` emits a tuple expression outside a queryable projection and `ValueTuple` inside one
 - `Enumerable` and `Dictionary` bits cover arrays and every constructible collection target
 - `EnumUnderlyingType` casts inside the `EnumToEnum` step

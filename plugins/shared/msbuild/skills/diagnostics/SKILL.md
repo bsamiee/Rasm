@@ -183,7 +183,7 @@ Failed restores stop every project, failed references block their dependents. St
 |  [12]   | `BC0301` | Project under the Downloads folder or another untrusted directory    | Error, project      |
 |  [13]   | `BC0302` | `Exec` that runs `dotnet`, `msbuild`, or `nuget` to build a project  | Warning             |
 
-- `BC0201` and `BC0202` accept a self-reference and an emptiness check, and report a read inside a `Condition` under every `AllowUninitializedPropertiesInConditions` value
+- `BC0201` and `BC0202` skip self-references and emptiness checks, report `Condition` reads at every `AllowUninitializedPropertiesInConditions` value
 - `BC0201`, `BC0202`, and `BC0203` report project-file reads alone under every `scope` value
 - `-check` on a replay, `dotnet msbuild <log>.binlog -check`, reruns checks over stored events and writes no file
 - Replays print the original `BinaryLogger wrote to:` line and double every count
@@ -215,7 +215,7 @@ MSBuild creates one project instance per project path and global-property set. I
 4. Run `binlog_search_targets` on `CoreCompile`, `skipped: false` rows repeating one project file are separate instances
 5. Run `binlog_evaluations` with the `project` filter, then `binlog_evaluation_global_properties` per evaluation
 6. Compare the build-pass evaluations by the table, the global property differing between them names the extra instance
-7. Run `dotnet restore <project>.csproj --artifacts-path <dir>/artifacts`, then the same `dotnet build` with `--no-restore -graph -isolate`, an instance the graph did not declare fails `MSB4252`
+7. Run `dotnet restore` into the build's `--artifacts-path`, rerun it with `--no-restore -graph -isolate`, undeclared instances fail `MSB4252`
 
 - `BC0101` naming `Library.csproj and Library.csproj` reports a second instance of one project
 - Relative SDK defaults group every project in `binlog_compare_property` and mean nothing, one project's second instance shows no group

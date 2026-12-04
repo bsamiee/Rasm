@@ -1,4 +1,4 @@
-"""Startup module that opens a debugpy endpoint on SIGUSR2 or at a BLENDER_DEBUGPY_PORT launch, and dumps every thread's stack on SIGUSR1 and fatal signals."""
+"""Startup module with a debugpy endpoint on SIGUSR2 or a BLENDER_DEBUGPY_PORT launch, and stack dumps on SIGUSR1 and fatal signals."""
 
 import atexit
 import faulthandler
@@ -15,46 +15,45 @@ import debugpy
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-FOLDER = Path(tempfile.gettempdir()) / "blender-debug"
-PORT = FOLDER / f"{os.getpid()}.port"
-STACKS = FOLDER / f"{os.getpid()}.stacks"
+RECORD = Path(tempfile.gettempdir(), "blender-debug", str(os.getpid()))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def listen(port: int, /) -> None:
-    """Opens the endpoint, its adapter writing no bytecode into Blender's bundle, and records the port."""
+    """Opens the endpoint with no bytecode written into Blender's bundle, and records its port."""
     sys.dont_write_bytecode = True
     debugpy.configure(subProcess=False, pythonEnv=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"})
-    PORT.write_text(str(debugpy.listen(("127.0.0.1", port))[1]))
+    RECORD.with_suffix(".port").write_text(str(debugpy.listen(port)[1]))
 
 
 def watch(reader: int, /) -> None:
-    """Opens the endpoint once a SIGUSR2 dump wakes the thread, as a main thread idle in Blender's event loop runs no Python signal handler."""
+    """Opens the endpoint once a SIGUSR2 dump arrives, as a main thread idle in Blender's event loop runs no Python signal handler."""
     if os.read(reader, 1):
         listen(0)
 
 
 def release() -> None:
-    """Removes the port and dump files of a process that exits normally."""
-    for path in (PORT, STACKS):
-        path.unlink(missing_ok=True)
+    """Removes the files of a process that exits normally."""
+    for path in RECORD.parent.glob(f"{RECORD.name}.*"):
+        path.unlink()
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 def register() -> None:
-    """Arms the dumps and the SIGUSR2 watch, then holds startup for a client when the port variable is set."""
-    FOLDER.mkdir(parents=True, exist_ok=True)
-    stacks = STACKS.open("w")
-    faulthandler.enable(file=stacks, all_threads=True)
-    faulthandler.register(signal.SIGUSR1, file=stacks, all_threads=True, chain=False)
-    reader, writer = os.pipe()
-    os.set_blocking(writer, False)
-    faulthandler.register(signal.SIGUSR2, file=writer, all_threads=False, chain=False)
-    threading.Thread(target=watch, args=(reader,), name="debug-endpoint", daemon=True).start()
+    """Enables the dumps and the SIGUSR2 watch, then waits for a client at a BLENDER_DEBUGPY_PORT launch."""
+    RECORD.parent.mkdir(parents=True, exist_ok=True)
+    stacks = RECORD.with_suffix(".stacks").open("w")
     atexit.register(release)
-    if port := os.environ.pop("BLENDER_DEBUGPY_PORT", None):
+    faulthandler.enable(stacks)
+    if hasattr(faulthandler, "register") and hasattr(signal, "SIGUSR1") and hasattr(signal, "SIGUSR2"):
+        faulthandler.register(signal.SIGUSR1, stacks)
+        reader, writer = os.pipe()
+        os.set_blocking(writer, False)
+        faulthandler.register(signal.SIGUSR2, writer, all_threads=False)
+        threading.Thread(target=watch, args=(reader,), daemon=True).start()
+    if port := os.environ.pop("BLENDER_DEBUGPY_PORT", ""):
         listen(int(port))
         debugpy.wait_for_client()

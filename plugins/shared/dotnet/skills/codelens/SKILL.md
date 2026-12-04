@@ -269,7 +269,7 @@ Tools see explicit `throw` only, implicit run-time exceptions (null dereference,
     - `forbid` (`Api.*` must not depend on `Infrastructure.*`) catches the expected violation
     - `allowOnly` (`Api.*` can depend only on `Application.*`) catches the rest
     - Edges come from resolved symbols
-    - `allowOnly` evaluates solution-internal, non-generated targets alone, edges to framework namespaces and generator output stay unchecked unless `forbid` names them
+    - `allowOnly` checks edges into solution code alone, framework namespaces and generator output stay unchecked unless `forbid` names them
     - Self-references are never a violation
     - Results group per violated edge with a full `referenceCount` and the first `maxSitesPerViolation` sites
 

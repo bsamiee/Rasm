@@ -15,7 +15,7 @@ internal static class Kernels {
 }
 ```
 
-- Numeric conversions use `CreateChecked` for overflow rejection, `CreateSaturating` for saturation, and `CreateTruncating` for type-defined truncation
+- Numeric conversions use `CreateChecked` to reject overflow, `CreateSaturating` to saturate, and `CreateTruncating` for type-defined truncation
 - Integer arithmetic meant to wrap (hash mixing, generator steps) sits inside `unchecked(…)` and keeps its meaning under a build that checks overflow
 - `where TState : allows ref struct` accepts a span as state a generic member passes to its `Func<TState, R>` callback
 
@@ -183,7 +183,7 @@ internal static class Viewports {
 - `ref` returns write a field in place
 - Static member externs take their owner as an ignored first argument
 - `[UnsafeAccessorType]` names an owner, parameter, or return type no reference reaches by assembly-qualified name, typed `object?` at the call
-- Generic instantiations over an inaccessible type name it inside the generic's assembly-qualified name and read through a non-generic interface (`IDictionary`)
+- Generics instantiated over an inaccessible type name it in their assembly-qualified name and read through a non-generic interface (`IDictionary`)
 - Renamed or removed members throw `MissingFieldException` or `MissingMethodException` at first call
 
 ## [07]-[CALLER_INFORMATION]

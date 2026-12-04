@@ -79,7 +79,7 @@ internal static class Conversions {
 - `Bind` on `Option` skips the function after `None`, on `Seq` concatenates every produced sequence into one
 - `Filter` on `Option` turns a failed predicate into `None`, LINQ `where` works the same
 - `Iter` has its own name, overload resolution cannot distinguish `Action<A>` from `Func<A, B>` by return type
-- `Fin<A>` supplies `IfSucc` in place of `Do`, a side effect inside `IO` is a bound `IO.lift` step, `Map` and `let` hold bodies with no call or side effect
+- `Fin<A>` has `IfSucc` in place of `Do`, side effects inside `IO` are bound `IO.lift` steps, `Map` and `let` hold bodies with no call or side effect
 - After `None` or a failure no later action runs
 - `ToSeq` converts an option to a zero-or-one-element sequence, `Flatten` on the `ToSeq` of an `Option<Seq<A>>` yields the `Seq<A>`
 
@@ -143,7 +143,7 @@ internal static class Recovery {
 - Code and error-value overloads of `Catch` are extensions that return `K<F, A>`, `.As()` restores the concrete type
 - `Catch(<handler>)`, `CatchIO`, and `@catch(<handler>)` recover from every error, and a predicate that accepts every error restates them
 - `IO<A>` declares the predicate overload as an instance method that returns `IO<A>`
-- `IO` values that failed at construction run the predicate overload's handler for every error, `io | @catch(<predicate>, <handler>)` tests the predicate
+- `IO` values failed at construction run the predicate overload's handler on every error, `io | @catch(<predicate>, <handler>)` tests the predicate
 - `Catch` receives the failure of every step in its receiver, a `Catch` on the throwing call recovers that call alone
 - `|` uses the right alternative when the left fails
 - `BindFail` lets the recovery return either case, `MapFail` changes only the error, `BiMap` maps both sides, `IfFail` returns a plain value
@@ -177,7 +177,7 @@ internal static class Guards {
 - `Fin<A>` has no `ToIO`
 - Bound `Fin` values lift through `.Bind(IO.lift)` or `from x in IO.lift(fin)`, each typed `IO<A>`
 - CS9236 counts binds of an untyped lambda nested in overloaded calls
-- Typed lambda parameters report IDE0350 and explicit type arguments report IDE0001, both suggestions by default, `dotnet format` reports IDE0001 where `dotnet build` does not
+- Typed lambda parameters report IDE0350, explicit type arguments report IDE0001 in `dotnet format` and not `dotnet build`, both default suggestions
 - Lambda return types over untyped parameters (`Fin<T> (x) =>`), single-overload members, method groups, and query clauses bind once
 - Overloads taking a value and a factory of one type multiply binds at calls passing a lambda in that position
 - Branches lift once, one `IO.lift` over the conditional or `Switch` with arms returning a `Fin` or value
@@ -421,13 +421,20 @@ internal static class Folds {
 
 Forms the compiler rejects:
 - Comparing a `Zip` result with a `Seq` of unnamed tuples is ambiguous (CS9342), the expected value declares `First` and `Second`
-- `Contains`, `Sum`, `Average`, and argument-free `Max` and `Min` on a `Seq` are ambiguous with the LINQ extensions (CS0121), membership is `Exists`, a sum is `Fold`, and an extreme is `Max(seed)` or `Max<Seq, A>()` returning `Option<A>`
 - `Scan` over an `IEnumerable<A>` or `Lst<A>` is ambiguous with `SuperEnumerable.Scan` under `using SuperLinq` (CS0121), a `Seq<A>` receiver resolves
 - `Seq<A>.Empty` in expression context fails (CS0119), the simple name `Seq` binds to the `Prelude` function, the empty value is `Seq<A>()`
 - `Seq<A>` has no `Sort` instance, sorting is LINQ `Order()` followed by `toSeq`
 - `SeqExtensions.Choose<A, B>` takes both type arguments and `Seq<A>` has no instance form, `Choose<int>(Parse)` is CS1061
 - `Choose` takes the indexed `Func<int, A, Option<B>>` with the index first
 - `Choose(x => x > 0 ? x : None)` is CS1660 with no target type for the conditional, `Map<Option<int>>` over the same lambda then `Somes()` compiles
+
+`Contains`, `Sum`, `Average`, and argument-free `Max` and `Min` on a `Seq` are ambiguous with LINQ extensions (CS0121), and each read takes a form that compiles:
+
+| [INDEX] | [READ]     | [FORM]                                                |
+| :-----: | :--------- | :---------------------------------------------------- |
+|  [01]   | Membership | `Exists`                                              |
+|  [02]   | Sum        | `Fold`                                                |
+|  [03]   | Extreme    | `Max(seed)`, or `Max<Seq, A>()` returning `Option<A>` |
 
 ## [07]-[LENSES_AND_SHARED_STATE]
 

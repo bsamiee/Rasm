@@ -6,7 +6,7 @@ Pages under js-debug's Chrome configuration, which reads a page URL as a file un
 
 `session` launch with `url` `http://<host>:<port>/<path>`, `cwd` the folder served at the URL root, `breakpoints` in its sources, and `settings` `{"runtimeArgs": ["--headless=new"]}` starts Chrome on a scratch profile and opens the page:
 - `cwd` is `webRoot`, so `http://<host>:<port>/out/page.js` reads `<cwd>/out/page.js` and its map
-- `--headless=new` keeps the browser off screen, and its absence opens a window
+- `--headless=new` opens no window but adds a Dock tile at each launch on macOS, and its absence opens a window
 - `file://` pages load no module script, so the folder takes a local server
 
 ## [02]-[ATTACH]

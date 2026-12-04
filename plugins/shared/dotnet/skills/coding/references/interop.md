@@ -34,7 +34,7 @@ Covers the C# half of a C interface, from generated bindings to statuses, handle
 - ClangSharp passes clang `-Wno-pragma-once-outside-header`, as each header is its parse's main file
 - Headers holding a clang error are skipped, and each binding warning adds one to the generator's exit code
 - Clang warnings print with exit code 0 unless `-Werror` makes them errors
-- Variadic functions are left out under `disable-runtime-marshalling` with exit code 0, and `--log exclusions` alone prints `by config option` for each
+- `disable-runtime-marshalling` excludes variadic functions with exit code 0, and `--log exclusions` alone prints `by config option` for each
 - Remap rows no declaration matches print nothing, so a build compares each row's name with its headers
 - Spellings the generator deprecates (`-c generate-*`, `latest-codegen`, `--libraryPath`, `--methodClassName`) warn at each run
 - On macOS its `libclang.dylib` names Homebrew's `libzstd.1.dylib` by path, and `DYLD_FALLBACK_LIBRARY_PATH` names a folder holding another copy
@@ -74,7 +74,7 @@ Blocks of this file restate the generated declarations they read. A caller reads
 - CS8524 reports the same switch for integers outside every enumerator, which a discard arm alone answers, so it is off
 - Integers no arm names throw `SwitchExpressionException`, so an entry returns enumerators alone
 - Each call of an entry passes its status to `ToFin`, as ClangSharp reports a header's `warn_unused_result` and writes none
-- `SetLastError = true` throws `MarshalDirectiveException` under `DisableRuntimeMarshalling` (CA1420), and elsewhere stores `errno` or the Win32 error alone
+- `SetLastError = true` throws `MarshalDirectiveException` under `DisableRuntimeMarshalling` (CA1420), elsewhere stores `errno` or Win32 error alone
 - Failures a library keeps per thread reach C# through an entry of their own, called next on the same thread
 
 ## [03]-[HANDLES_AND_CALLBACKS]
