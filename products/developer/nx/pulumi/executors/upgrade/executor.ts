@@ -9,9 +9,8 @@ import { applyEdits, modify } from 'jsonc-parser';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Upgrade = Schema.Struct({ dryRun: Schema.Boolean.annotate({ description: 'Prints each move and writes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey) }).annotate({
-    description:
-        "Moves what nx.metadata.pulumi of the project's package.json names to its newest release in place: the version of each package to a release of GitHub repository pulumi/pulumi-<source>, the Terraform provider version beside an address, [<host>/]<namespace>/<type>, in its parameters to one the provider registry of that host lists, registry.opentofu.org where the address names none, and the URL and digest of each asset to the asset of that name, its version swapped, of a release of its GitHub repository; a prerelease counts where it names no commit build and was published at or after the pinned release where the source dates both; under a dry run prints each move and writes nothing",
+const Upgrade = Schema.Struct({ dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey) }).annotate({
+    description: 'Moves nx.metadata.pulumi package versions and asset URLs with digests to the newest GitHub release, and Terraform provider versions to the newest their registry lists, prereleases counting unless they name a commit build or predate the pinned release',
 });
 const Pulumi = Schema.Struct({
     packages: Schema.Record(Schema.String, Schema.Struct({ source: Schema.String, version: Schema.String, parameters: Schema.optionalKey(Schema.Unknown) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),

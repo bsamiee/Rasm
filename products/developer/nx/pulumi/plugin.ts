@@ -43,12 +43,11 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
             const { root, commands, packages, assets } = program;
             const entry = posix.join(root, ...commands);
             const dependencies = graph.pipe(Graph.dfs({ start: [manifests.indexOf(program)] }), Graph.values, Array.fromIterable).filter((dependency) => dependency !== program);
-            const removal = ['pulumi', 'plugin', 'rm', '--all', '--yes'];
             const table = { json: '{projectRoot}/package.json', fields: ['nx.metadata.pulumi.packages'] };
             const targets: Readonly<Record<string, TargetConfiguration>> = {
                 'clean--pulumi': {
-                    configurations: { cache: { commands: [removal] } },
-                    metadata: { description: `Under configuration cache, removes every plugin the Pulumi CLI downloaded into its home with ${removal.join(' ')}, keeping the stacks, backups, and history of its local backend, which are state`, help: { command: 'pulumi plugin rm --help', example: { args: [] } } },
+                    configurations: { cache: { commands: [['pulumi', 'plugin', 'rm', '--all', '--yes']] } },
+                    metadata: { description: 'Under configuration cache, removes every plugin the Pulumi CLI downloaded, keeping local stacks, backups, and history', help: { command: 'pulumi plugin rm --help', example: { args: [] } } },
                 },
                 ...(!Record.isEmptyRecord(packages) && {
                     'codegen--pulumi': {
@@ -64,7 +63,7 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
                         cache: true,
                         inputs: [table, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compilers] }],
                         outputs: ['{projectRoot}/sdks'],
-                        metadata: { description: 'Generates the Node SDK of each package nx.metadata.pulumi.packages names into sdks/<name>/nodejs with pulumi package gen-sdk --local, then compiles it with the scripts/postinstall.js it holds' },
+                        metadata: { description: 'Generates and compiles a Node SDK per nx.metadata.pulumi.packages row into sdks/<name>/nodejs' },
                     },
                 }),
                 ...(!Record.isEmptyRecord({ ...packages, ...assets }) && { 'upgrade--pulumi': { inputs: [{ ...table, fields: [...table.fields, 'nx.metadata.pulumi.assets'] }], metadata: { help: { command: `${exec} nx run --help`, example: { options: { dryRun: true } } } } } }),
@@ -86,14 +85,13 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
             const builds = hosted ? [hosts?.buildTargetName ?? 'build--*'] : [...(tracked.has(entry) ? [] : ['build--*']), ...(untracked.isDisjointFrom(globs) ? [] : ['^build--*'])];
             const order = (verb: string) => [...builds, `^${verb}--*`, ...(hosted ? [{ projects, target: `${verb}--*` }] : [])];
             const run = (args: readonly string[], dependsOn: ReturnType<typeof order> = []): TargetConfiguration => {
-                const command = ['node', posix.relative(root, entry), ...args];
                 return {
                     executor: 'nx:run-commands',
-                    options: { command, cwd: root },
+                    options: { command: ['node', posix.relative(root, entry), ...args], cwd: root },
                     dependsOn: [hosted ? { projects, target: 'codegen--*' } : 'codegen--*', ...dependsOn],
                     parallelism: false,
                     inputs: [...inputs, ...(hosted && dependsOn.length > 0 ? [{ dependentTasksOutputFiles: '**/*' }] : [])],
-                    metadata: { description: `Runs the Pulumi Automation API program ${hosted ? `${name} for the project` : 'of the project'} with ${command.join(' ')}` },
+                    metadata: { description: `Runs Pulumi program ${name}` },
                 };
             };
             const runs = { 'install--pulumi': run(['install'], order('install')), 'deploy--pulumi': { ...run(['deploy'], order('deploy')), configurations }, 'dry-run--pulumi': { ...run(['deploy', '--operation=preview']), configurations } };
