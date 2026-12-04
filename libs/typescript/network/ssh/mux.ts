@@ -214,11 +214,10 @@ const openChannel = Effect.fnUntraced(function* (control: string, subject: strin
         ExitSignal: ({ signal }) => Deferred.fail(status, SshError.of({ _tag: 'Signal', signal }, subject)()),
         Request: ({ reply: wantReply }) =>
             wantReply
-                ? Effect.gen(function* () {
-                      const confirmed = yield* Deferred.poll(confirmOpen);
-                      const { remote } = yield* Option.isSome(confirmed) ? confirmed.value : SshError.of({ _tag: 'Protocol', detail: 'request before open' }, subject)();
-                      yield* send(ssh.message.failure, remote);
-                  })
+                ? Deferred.poll(confirmOpen).pipe(
+                      Effect.flatMap(Option.match({ onNone: () => Effect.fail(SshError.of({ _tag: 'Protocol', detail: 'request before open' }, subject)()), onSome: Function.identity })),
+                      Effect.flatMap(({ remote }) => send(ssh.message.failure, remote)),
+                  )
                 : Effect.void,
         Reply: ({ ok }) => Queue.offer(replies, ok),
     });

@@ -76,20 +76,13 @@ class Host extends Schema.Class<Host, { readonly brand: unique symbol }>('Host')
     configFiles(path: Path.Path, folder: string) {
         const config = this.configPath(path, folder);
         const control = this.controlPath(path, folder);
-        const limit = sunPath[process.platform];
         const hops = Host.fields.route.match(this.route, { Direct: () => [], Jump: ({ hops: routeHops }) => routeHops });
         return Result.gen(this, function* () {
-            if (limit === undefined) {
-                return yield* Result.fail(new Cause.IllegalArgumentError(`platform: ${process.platform} unsupported, expected ${Struct.keys(sunPath).join(', ')}`));
-            }
+            const limit = yield* Option.fromUndefinedOr(sunPath[process.platform]).pipe(Result.fromOption(() => new Cause.IllegalArgumentError(`platform: ${process.platform} unsupported, expected ${Struct.keys(sunPath).join(', ')}`)));
             const bytes = Buffer.byteLength(control);
             const maxBytes = limit - 18;
-            if (bytes > maxBytes) {
-                return yield* Result.fail(new Cause.IllegalArgumentError(`control path: ${bytes} bytes exceeds ${maxBytes}-byte limit`));
-            }
-            if (Array.isReadonlyArrayNonEmpty(hops) && Result.getOrUndefined(CommandLine.quote(config)) !== config) {
-                return yield* Result.fail(new Cause.IllegalArgumentError(`config path: ${config} requires quoting for ProxyJump`));
-            }
+            yield* bytes <= maxBytes ? Result.void : Result.fail(new Cause.IllegalArgumentError(`control path: ${bytes} bytes exceeds ${maxBytes}-byte limit`));
+            yield* Array.isReadonlyArrayNonEmpty(hops) && Result.getOrUndefined(CommandLine.quote(config)) !== config ? Result.fail(new Cause.IllegalArgumentError(`config path: ${config} requires quoting for ProxyJump`)) : Result.void;
             const known = path.join(folder, this.name, 'known_hosts');
             const endpoints = Array.map(Array.prepend(hops, this), (entry) => ({ entry, agent: path.join(folder, entry.name, 'agent.pub') }));
             const blocks = Array.map(endpoints, ({ entry: { name, user, identity, host, port }, agent }) => ({
