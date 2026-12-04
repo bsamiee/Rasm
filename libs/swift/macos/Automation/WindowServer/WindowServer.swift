@@ -1,5 +1,6 @@
 package import AppKit
 import CAutomation
+import CDarwin
 package import Darwin
 import Files
 import Foundation
@@ -103,7 +104,7 @@ package final class PermittedFrontList: Sendable {
             let holders: [ProcessSerialNumber] = [try focused.front.get(), try focused.keyFocus.get()].compactMap(\.self)
             let running: [ProcessSerialNumber] = NSWorkspace.shared.runningApplications.filter { application in application.activationPolicy != .prohibited && permits(application) }
                 .compactMap { application in
-                    let found = wsFindPSN(pid: application.processIdentifier)
+                    let found = wsTarget(pid: application.processIdentifier, resolveVersion: false)
                     return found.found != 0 ? found.serial : nil
                 }
             let wanted: OrderedDictionary<UInt64, ProcessSerialNumber> = OrderedDictionary((holders + running).map { serial in (serial.number, serial) }) { first, _ in first }
@@ -247,7 +248,7 @@ package final class PermittedFrontList: Sendable {
         } catch {
             throw ApplicationFailure(subject: path, reason: .foundation(error as NSError))
         }
-        let front = wsFrontPSN()
+        let focused = wsFocusedProcesses()
         let stride: Int = MemoryLayout<ProcessSerialNumber>.stride
         let word: Int = MemoryLayout<UInt32>.size
         let recorded: [ProcessSerialNumber] = (0..<journaled.count / stride).map { index in
@@ -257,7 +258,7 @@ package final class PermittedFrontList: Sendable {
             )
         }
         let serials: OrderedDictionary<UInt64, ProcessSerialNumber> = OrderedDictionary(recorded.reversed().map { serial in (serial.number, serial) }) { first, _ in first }
-        let last: UInt64? = front.error == .success ? front.serial.number : nil
+        let last: UInt64? = focused.flags.contains(.hasFrontSerial) ? focused.frontSerial.number : nil
         let ordered: [ProcessSerialNumber] = serials.filter { number, _ in number != last }.values.elements + serials.filter { number, _ in number == last }.values.elements
         let removal: (kept: [ProcessSerialNumber], removed: Result<Void, ApplicationFailure>) = remove(ordered)
         do { try journal.truncate(atOffset: 0) } catch { throw ApplicationFailure(subject: path, reason: .foundation(error as NSError)) }
@@ -306,11 +307,11 @@ final class WindowServerConnection: Sendable {
     init() throws(ApplicationFailure) {
         let state = self.state
         let types: [NSNumber] = WindowNotification.byWire.keys.map { wire in NSNumber(value: wire.rawValue) }
-        let created = WindowObserver(notifications: types) { type, windowID, ownerPID, spaceID, hasWindow, hasOwner, hasSpace in
-            guard let notification = WindowNotification.byWire[type] else { return }
-            let window: CGWindowID? = hasWindow != 0 ? windowID : nil
-            let addressed: pid_t? = hasOwner != 0 ? ownerPID : nil
-            let space: UInt64? = hasSpace != 0 ? spaceID : nil
+        let created = WindowObserver(notifications: types) { event in
+            guard let notification = WindowNotification.byWire[event.type] else { return }
+            let window: CGWindowID? = event.fields.contains(.hasWindow) ? event.window : nil
+            let addressed: pid_t? = event.fields.contains(.hasOwner) ? event.owner : nil
+            let space: UInt64? = event.fields.contains(.hasSpace) ? event.space : nil
             state.held.withLock { held in
                 if notification == .created, let window, held.owners[window] == nil, let observer = state.observer.withLock({ box in box.value }) { held.request(on: observer) }
                 let owner: pid_t? = addressed ?? window.flatMap { window in held.owners[window] }
@@ -334,8 +335,11 @@ final class WindowServerConnection: Sendable {
     }
 
     static func focusedProcesses() -> (front: Result<pid_t?, ApplicationFailure>, keyFocus: Result<pid_t?, ApplicationFailure>) {
-        let focused = focusedSerials()
-        return (focused.front.map { serial in serial.flatMap(processOfSerial) }, focused.keyFocus.map { serial in serial.flatMap(processOfSerial) })
+        let focused = wsFocusedProcesses()
+        return (
+            classifyFocus(focused.frontError, value: focused.flags.contains(.hasFrontPID) ? focused.frontPID : nil, subject: "front process"),
+            classifyFocus(focused.keyError, value: focused.flags.contains(.hasKeyPID) ? focused.keyPID : nil, subject: "key-focus process"),
+        )
     }
 
     func notices(of notifications: Set<WindowNotification>, from owner: pid_t? = nil) -> AsyncStream<Result<Notice, ApplicationFailure>> {
@@ -360,17 +364,20 @@ func pendingEventAge(of serial: ProcessSerialNumber) throws(ApplicationFailure) 
     return status.flags == 0 ? nil : .seconds(status.seconds)
 }
 
-private func focusedSerials() -> (front: Result<ProcessSerialNumber?, ApplicationFailure>, keyFocus: Result<ProcessSerialNumber?, ApplicationFailure>) {
-    func focus(error: CGError, serial: ProcessSerialNumber, subject: String) -> Result<ProcessSerialNumber?, ApplicationFailure> {
-        switch (error, error.rawValue) {
-            case (.success, _): .success(serial)
-            case (_, Int32(procNotFound)): .success(nil)
-            case (_, _): .failure(ApplicationFailure(error, subject: subject))
-        }
+private func classifyFocus<Value>(_ error: CGError, value: Value?, subject: String) -> Result<Value?, ApplicationFailure> {
+    switch (error, error.rawValue) {
+        case (.success, _): .success(value)
+        case (_, Int32(procNotFound)): .success(nil)
+        case (_, _): .failure(ApplicationFailure(error, subject: subject))
     }
-    let front = wsFrontPSN()
-    let keyFocus = wsKeyFocusPSN()
-    return (focus(error: front.error, serial: front.serial, subject: "front process"), focus(error: keyFocus.error, serial: keyFocus.serial, subject: "key-focus process"))
+}
+
+private func focusedSerials() -> (front: Result<ProcessSerialNumber?, ApplicationFailure>, keyFocus: Result<ProcessSerialNumber?, ApplicationFailure>) {
+    let focused = wsFocusedProcesses()
+    return (
+        classifyFocus(focused.frontError, value: focused.flags.contains(.hasFrontSerial) ? focused.frontSerial : nil, subject: "front process"),
+        classifyFocus(focused.keyError, value: focused.flags.contains(.hasKeySerial) ? focused.keySerial : nil, subject: "key-focus process"),
+    )
 }
 
 private func processOfSerial(_ serial: ProcessSerialNumber) -> pid_t? {

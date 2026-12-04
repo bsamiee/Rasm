@@ -4,8 +4,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <flat_map>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -13,7 +16,7 @@
 #include <ranges>
 #include <span>
 #include <string>
-#include <unordered_map>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -21,6 +24,10 @@
 #include "cf.hpp"
 
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+using KeyTable = std::flat_map<std::u16string, CAKeystroke, std::less<>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -31,47 +38,131 @@ constexpr std::uint32_t shift_carbon_state = static_cast<std::uint32_t>(shiftKey
 constexpr std::uint32_t option_carbon_state = static_cast<std::uint32_t>(optionKey) >> 8U;
 constexpr std::size_t max_unicode_output = 255U;
 constexpr std::size_t max_cg_unicode_length = 20U;
+constexpr std::size_t stack_lookup_units = 32U;
+
+constexpr CAKeystroke empty_keystroke{.eventFlags = 0U, .leadEventFlags = 0U, .keyCode = 0U, .leadKeyCode = 0U, .hasLead = 0U, .found = 0U};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct ModifierCombo {
     std::uint64_t event_flags;
     std::uint32_t carbon_state;
+    std::uint32_t reserved;
 };
 
 struct KeyPress {
     std::uint64_t event_flags;
     std::uint32_t carbon_state;
     std::uint16_t key_code;
+    std::uint16_t reserved;
 };
 
 struct TranslationOutput {
     std::u16string text;
     std::uint32_t dead_state;
+    std::uint32_t reserved;
 };
 
 struct DeadKeyLead {
     std::uint64_t event_flags;
     std::uint32_t dead_state;
     std::uint16_t key_code;
+    std::uint16_t reserved;
+};
+
+struct KeyEntry {
+    std::u16string text;
+    CAKeystroke stroke;
 };
 
 struct LayoutTables {
     std::string source_id;
-    std::unordered_map<std::u16string, CAKeystroke> plain;
-    std::unordered_map<std::u16string, CAKeystroke> command;
+    KeyTable plain;
+    KeyTable command;
     std::uint32_t keyboard_type = 0U;
-    bool loaded = false;
 };
 
-constexpr auto typing_combos = std::to_array<ModifierCombo>({
-    ModifierCombo{.event_flags = 0U, .carbon_state = 0U},
-    ModifierCombo{.event_flags = shift_event_flag, .carbon_state = shift_carbon_state},
-    ModifierCombo{.event_flags = option_event_flag, .carbon_state = option_carbon_state},
-    ModifierCombo{.event_flags = shift_event_flag | option_event_flag, .carbon_state = shift_carbon_state | option_carbon_state},
-});
+struct LayoutSnapshot {
+    std::shared_ptr<const LayoutTables> tables;
+    std::uint64_t epoch;
+    bool fresh;
+};
+
+struct RawLayout {
+    std::string source_id;
+    ca::CfRef<CFDataRef> data;
+};
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class LayoutStore {
+public:
+    LayoutStore() noexcept = default;
+    LayoutStore(const LayoutStore&) = delete("layout store owns its mutex");
+    LayoutStore(LayoutStore&&) = delete("layout store owns its mutex");
+    auto operator=(const LayoutStore&) -> LayoutStore& = delete("layout store owns its mutex");
+    auto operator=(LayoutStore&&) -> LayoutStore& = delete("layout store owns its mutex");
+    ~LayoutStore() = default;
+
+    auto mark_dirty() noexcept -> void { epoch_.fetch_add(1U, std::memory_order_release); }
+
+    __attribute__((locks_excluded(mutex_))) auto snapshot(std::uint32_t keyboard_type) const noexcept -> LayoutSnapshot {
+        const std::uint64_t current_epoch = epoch_.load(std::memory_order_acquire);
+        const std::scoped_lock lock{mutex_};
+        const bool fresh = loaded_epoch_ == current_epoch && tables_ != nullptr && tables_->keyboard_type == keyboard_type;
+        return LayoutSnapshot{.tables = tables_, .epoch = current_epoch, .fresh = fresh};
+    }
+
+    __attribute__((locks_excluded(mutex_))) auto confirm_epoch(std::uint64_t seen_epoch) noexcept -> void {
+        const std::scoped_lock lock{mutex_};
+        if (seen_epoch > loaded_epoch_) {
+            loaded_epoch_ = seen_epoch;
+        }
+    }
+
+    __attribute__((locks_excluded(mutex_))) auto publish(std::uint64_t seen_epoch, std::shared_ptr<const LayoutTables> next) noexcept -> void {
+        const std::scoped_lock lock{mutex_};
+        if (seen_epoch >= loaded_epoch_) {
+            tables_ = std::move(next);
+            loaded_epoch_ = seen_epoch;
+        }
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::shared_ptr<const LayoutTables> tables_ __attribute__((guarded_by(mutex_)));
+    std::uint64_t loaded_epoch_ __attribute__((guarded_by(mutex_))) = 0U;
+    std::atomic<std::uint64_t> epoch_{1U};
+};
+
+constinit dispatch_once_t store_once = 0;
+constinit LayoutStore* _Nullable shared_store = nullptr;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto typing_combos = std::to_array<ModifierCombo>({
+    ModifierCombo{.event_flags = 0U, .carbon_state = 0U, .reserved = 0U},
+    ModifierCombo{.event_flags = shift_event_flag, .carbon_state = shift_carbon_state, .reserved = 0U},
+    ModifierCombo{.event_flags = option_event_flag, .carbon_state = option_carbon_state, .reserved = 0U},
+    ModifierCombo{.event_flags = shift_event_flag | option_event_flag, .carbon_state = shift_carbon_state | option_carbon_state, .reserved = 0U},
+});
+
+auto on_input_source_changed(CFNotificationCenterRef, void* _Nullable observer, CFNotificationName, const void* _Nullable, CFDictionaryRef _Nullable) noexcept -> void {
+    if (observer != nullptr) {
+        static_cast<LayoutStore*>(observer)->mark_dirty();
+    }
+}
+
+auto layout_store() noexcept -> LayoutStore& {
+    dispatch_once(&store_once, ^{
+        auto created = std::make_unique<LayoutStore>();
+        LayoutStore* const raw = created.release();
+        shared_store = raw;
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDistributedCenter(), raw, on_input_source_changed, kTISNotifySelectedKeyboardInputSourceChanged, nullptr, CFNotificationSuspensionBehaviorDeliverImmediately);
+    });
+    return *shared_store;
+}
 
 auto key_table_size(std::span<const std::byte> bytes, std::uint32_t keyboard_type) noexcept -> std::uint16_t {
     const auto header_count = ca::read_pod<UInt32>(bytes, offsetof(UCKeyboardLayout, keyboardTypeCount));
@@ -105,7 +196,7 @@ auto key_table_size(std::span<const std::byte> bytes, std::uint32_t keyboard_typ
     return table_index ? static_cast<std::uint16_t>(table_index->keyToCharTableSize) : std::uint16_t{0U};
 }
 
-auto translate_key(const UCKeyboardLayout& layout, std::uint32_t keyboard_type, std::uint16_t key_code, std::uint32_t modifier_state, std::uint32_t dead_key_state)
+auto translate_key(const UCKeyboardLayout& layout, std::uint32_t keyboard_type, std::uint16_t key_code, std::uint32_t modifier_state, std::uint32_t dead_key_state) noexcept
     -> std::optional<TranslationOutput> {
     std::array<UniChar, max_unicode_output> buffer{};
     UniCharCount length = 0U;
@@ -120,18 +211,19 @@ auto translate_key(const UCKeyboardLayout& layout, std::uint32_t keyboard_type, 
     for (const std::size_t index : std::views::iota(std::size_t{0U}, count)) {
         text.push_back(static_cast<char16_t>(buffer[index]));
     }
-    return TranslationOutput{.text = std::move(text), .dead_state = next_dead};
+    return TranslationOutput{.text = std::move(text), .dead_state = next_dead, .reserved = 0U};
 }
 
-auto build_table(const UCKeyboardLayout& layout, std::uint32_t keyboard_type, std::uint16_t table_size, std::uint32_t held_carbon) -> std::unordered_map<std::u16string, CAKeystroke> {
+auto build_table(const UCKeyboardLayout& layout, std::uint32_t keyboard_type, std::uint16_t table_size, std::uint32_t held_carbon) noexcept -> KeyTable {
     std::vector<KeyPress> presses;
     presses.reserve(typing_combos.size() * table_size);
     for (const ModifierCombo combo : typing_combos) {
         for (const std::uint16_t key_code : std::views::iota(std::uint16_t{0U}, table_size)) {
-            presses.push_back(KeyPress{.event_flags = combo.event_flags, .carbon_state = held_carbon | combo.carbon_state, .key_code = key_code});
+            presses.push_back(KeyPress{.event_flags = combo.event_flags, .carbon_state = held_carbon | combo.carbon_state, .key_code = key_code, .reserved = 0U});
         }
     }
-    std::unordered_map<std::u16string, CAKeystroke> table;
+    std::vector<KeyEntry> entries;
+    entries.reserve(presses.size());
     std::vector<DeadKeyLead> dead_leads;
     for (const KeyPress press : presses) {
         const auto output = translate_key(layout, keyboard_type, press.key_code, press.carbon_state, 0U);
@@ -140,19 +232,22 @@ auto build_table(const UCKeyboardLayout& layout, std::uint32_t keyboard_type, st
         }
         if (output->text.empty()) {
             if (output->dead_state != 0U) {
-                dead_leads.push_back(DeadKeyLead{.event_flags = press.event_flags, .dead_state = output->dead_state, .key_code = press.key_code});
+                dead_leads.push_back(DeadKeyLead{.event_flags = press.event_flags, .dead_state = output->dead_state, .key_code = press.key_code, .reserved = 0U});
             }
             continue;
         }
-        table.try_emplace(output->text,
-                          CAKeystroke{
-                              .eventFlags = press.event_flags,
-                              .leadEventFlags = 0U,
-                              .keyCode = press.key_code,
-                              .leadKeyCode = 0U,
-                              .hasLead = 0U,
-                              .found = 1U,
-                          });
+        entries.push_back(KeyEntry{
+            .text = output->text,
+            .stroke =
+                CAKeystroke{
+                    .eventFlags = press.event_flags,
+                    .leadEventFlags = 0U,
+                    .keyCode = press.key_code,
+                    .leadKeyCode = 0U,
+                    .hasLead = 0U,
+                    .found = 1U,
+                },
+        });
     }
     for (const DeadKeyLead lead : dead_leads) {
         for (const KeyPress press : presses) {
@@ -160,119 +255,126 @@ auto build_table(const UCKeyboardLayout& layout, std::uint32_t keyboard_type, st
             if (!output || output->text.empty()) {
                 continue;
             }
-            table.try_emplace(output->text,
-                              CAKeystroke{
-                                  .eventFlags = press.event_flags,
-                                  .leadEventFlags = lead.event_flags,
-                                  .keyCode = press.key_code,
-                                  .leadKeyCode = lead.key_code,
-                                  .hasLead = 1U,
-                                  .found = 1U,
-                              });
+            entries.push_back(KeyEntry{
+                .text = output->text,
+                .stroke =
+                    CAKeystroke{
+                        .eventFlags = press.event_flags,
+                        .leadEventFlags = lead.event_flags,
+                        .keyCode = press.key_code,
+                        .leadKeyCode = lead.key_code,
+                        .hasLead = 1U,
+                        .found = 1U,
+                    },
+            });
         }
     }
-    return table;
+    std::ranges::stable_sort(entries, {}, &KeyEntry::text);
+    const auto duplicate = std::ranges::unique(entries, {}, &KeyEntry::text);
+    entries.erase(duplicate.begin(), duplicate.end());
+    std::vector<std::u16string> keys;
+    std::vector<CAKeystroke> values;
+    keys.reserve(entries.size());
+    values.reserve(entries.size());
+    for (KeyEntry& entry : entries) {
+        keys.push_back(std::move(entry.text));
+        values.push_back(entry.stroke);
+    }
+    return KeyTable{std::sorted_unique, std::move(keys), std::move(values)};
 }
 
-auto read_current_layout(std::uint32_t keyboard_type, LayoutTables& cache) -> void {
-    const ca::CfRef<TISInputSourceRef> source{TISCopyCurrentKeyboardLayoutInputSource()};
-    if (!source) {
-        cache = LayoutTables{.source_id = {}, .plain = {}, .command = {}, .keyboard_type = keyboard_type, .loaded = true};
-        return;
-    }
-    const auto raw_id = static_cast<CFStringRef>(TISGetInputSourceProperty(source.get(), kTISPropertyInputSourceID));
-    const char* const _Nullable utf8_id = raw_id != nullptr ? ((__bridge NSString*)raw_id).UTF8String : nullptr;
-    std::string source_id;
-    if (utf8_id != nullptr) {
-        const char* const nonnull_id = utf8_id;
-        source_id = nonnull_id;
-    }
-    if (cache.loaded && cache.keyboard_type == keyboard_type && cache.source_id == source_id) {
-        return;
-    }
-    cache = LayoutTables{.source_id = source_id, .plain = {}, .command = {}, .keyboard_type = keyboard_type, .loaded = true};
-    const auto raw_data = static_cast<CFDataRef>(TISGetInputSourceProperty(source.get(), kTISPropertyUnicodeKeyLayoutData));
+auto fetch_current_layout_on_main() noexcept -> RawLayout {
+    RawLayout raw{.source_id = {}, .data = {}};
+    RawLayout* const out = &raw;
+    ca::run_on_main_sync(^{
+        @autoreleasepool {
+            const ca::CfRef<TISInputSourceRef> source{TISCopyCurrentKeyboardLayoutInputSource()};
+            if (!source) {
+                return;
+            }
+            const auto raw_id = static_cast<CFStringRef>(TISGetInputSourceProperty(source.get(), kTISPropertyInputSourceID));
+            const char* const _Nullable utf8_id = raw_id != nullptr ? ((__bridge NSString*)raw_id).UTF8String : nullptr;
+            if (utf8_id != nullptr) {
+                const char* const nonnull_id = utf8_id;
+                out->source_id = nonnull_id;
+            }
+            const auto raw_data = static_cast<CFDataRef>(TISGetInputSourceProperty(source.get(), kTISPropertyUnicodeKeyLayoutData));
+            if (raw_data != nullptr) {
+                out->data.reset(static_cast<CFDataRef>(CFRetain(raw_data)));
+            }
+        }
+    });
+    return raw;
+}
+
+auto build_layout_tables(std::uint32_t keyboard_type, std::string source_id, CFDataRef _Nullable raw_data) noexcept -> std::shared_ptr<const LayoutTables> {
+    auto built = std::make_shared<LayoutTables>(LayoutTables{.source_id = std::move(source_id), .plain = {}, .command = {}, .keyboard_type = keyboard_type});
     if (raw_data == nullptr) {
-        return;
+        return built;
     }
     const auto bytes = ca::bytes_of(CFDataGetBytePtr(raw_data), static_cast<std::size_t>(std::max<CFIndex>(CFDataGetLength(raw_data), 0)));
     if (bytes.size() < sizeof(UCKeyboardLayout)) {
-        return;
+        return built;
     }
     const std::uint16_t table_size = key_table_size(bytes, keyboard_type);
     if (table_size == 0U) {
-        return;
+        return built;
     }
     const auto& layout = *reinterpret_cast<const UCKeyboardLayout*>(bytes.data());
-    cache.plain = build_table(layout, keyboard_type, table_size, 0U);
-    cache.command = build_table(layout, keyboard_type, table_size, command_carbon_state);
+    built->plain = build_table(layout, keyboard_type, table_size, 0U);
+    built->command = build_table(layout, keyboard_type, table_size, command_carbon_state);
+    return built;
 }
 
-auto to_u16string(NSString* text) -> std::u16string {
-    const NSUInteger length = text.length;
-    std::u16string result(length, u'\0');
-    if (length > 0U) {
-        [text getCharacters:reinterpret_cast<unichar*>(result.data()) range:NSMakeRange(0U, length)];
+auto resolve_tables(LayoutStore& store, std::uint32_t keyboard_type) noexcept -> std::shared_ptr<const LayoutTables> {
+    const LayoutSnapshot current = store.snapshot(keyboard_type);
+    if (current.fresh) {
+        return current.tables;
     }
-    return result;
+    const RawLayout raw = fetch_current_layout_on_main();
+    if (current.tables != nullptr && current.tables->keyboard_type == keyboard_type && current.tables->source_id == raw.source_id) {
+        store.confirm_epoch(current.epoch);
+        return current.tables;
+    }
+    auto next = build_layout_tables(keyboard_type, raw.source_id, raw.data.get());
+    store.publish(current.epoch, next);
+    return next;
+}
+
+auto find_stroke(const LayoutTables& tables, std::u16string_view query, bool command_held) noexcept -> CAKeystroke {
+    if (command_held) {
+        if (const auto hit = tables.command.find(query); hit != tables.command.end()) {
+            return hit->second;
+        }
+    }
+    if (const auto hit = tables.plain.find(query); hit != tables.plain.end()) {
+        return hit->second;
+    }
+    return empty_keystroke;
 }
 
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-namespace {
-
-struct LayoutStore {
-    std::mutex mutex;
-    LayoutTables tables;
-};
-
-auto layout_store() noexcept -> LayoutStore& {
-    static LayoutStore& store = *new LayoutStore();
-    return store;
-}
-
-}
-
-extern "C" void ca_keyboard_refresh(uint32_t keyboard_type) noexcept {
-    try {
-        auto& store = layout_store();
-        const std::scoped_lock lock{store.mutex};
-        read_current_layout(keyboard_type, store.tables);
-    } catch (...) {
-    }
-}
-
 extern "C" CAKeystroke ca_keyboard_lookup(uint32_t keyboard_type, NSString* text, bool command_held) noexcept {
-    if (text.length == 0U) {
-        return CAKeystroke{.eventFlags = 0U, .leadEventFlags = 0U, .keyCode = 0U, .leadKeyCode = 0U, .hasLead = 0U, .found = 0U};
+    const NSUInteger length = text.length;
+    if (length == 0U) {
+        return empty_keystroke;
     }
-    try {
-        const std::u16string query = to_u16string(text);
-        auto& store = layout_store();
-        const std::scoped_lock lock{store.mutex};
-        if (!store.tables.loaded || store.tables.keyboard_type != keyboard_type) {
-            if (NSThread.isMainThread) {
-                read_current_layout(keyboard_type, store.tables);
-            } else {
-                dispatch_sync(dispatch_get_main_queue(), ^{
-                    read_current_layout(keyboard_type, store.tables);
-                });
-            }
-        }
-        if (command_held) {
-            if (const auto hit = store.tables.command.find(query); hit != store.tables.command.end()) {
-                return hit->second;
-            }
-        }
-        if (const auto hit = store.tables.plain.find(query); hit != store.tables.plain.end()) {
-            return hit->second;
-        }
-        return CAKeystroke{.eventFlags = 0U, .leadEventFlags = 0U, .keyCode = 0U, .leadKeyCode = 0U, .hasLead = 0U, .found = 0U};
-    } catch (...) {
-        return CAKeystroke{.eventFlags = 0U, .leadEventFlags = 0U, .keyCode = 0U, .leadKeyCode = 0U, .hasLead = 0U, .found = 0U};
+    std::array<char16_t, stack_lookup_units> stack_units{};
+    std::u16string heap_units;
+    std::u16string_view query;
+    if (length <= stack_lookup_units) {
+        [text getCharacters:reinterpret_cast<unichar*>(stack_units.data()) range:NSMakeRange(0U, length)];
+        query = std::u16string_view{stack_units.data(), length};
+    } else {
+        heap_units.resize(length);
+        [text getCharacters:reinterpret_cast<unichar*>(heap_units.data()) range:NSMakeRange(0U, length)];
+        query = heap_units;
     }
+    const std::shared_ptr<const LayoutTables> tables = resolve_tables(layout_store(), keyboard_type);
+    return tables != nullptr ? find_stroke(*tables, query, command_held) : empty_keystroke;
 }
 
 extern "C" void ca_keyboard_set_unicode(CGEventRef event, NSString* text) noexcept {

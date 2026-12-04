@@ -2,6 +2,7 @@ import AppKit
 import AppleEvents
 @unsafe @preconcurrency import ApplicationServices
 import CAutomation
+import CDarwin
 import CasePaths
 import CasePathsCore
 import Concurrency

@@ -2,6 +2,7 @@ import AppKit
 @unsafe @preconcurrency import ApplicationServices
 import AsyncAlgorithms
 import CAutomation
+import CDarwin
 package import CasePaths
 import CasePathsCore
 import Diagnostics

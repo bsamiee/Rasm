@@ -1,6 +1,6 @@
 import AppKit
 package import Automation
-import CAutomation
+import CDarwin
 import CasePathsCore
 import Encoding
 package import Foundation

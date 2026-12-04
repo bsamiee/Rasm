@@ -5,7 +5,6 @@
 #include <AppKit/NSCursor.h>
 #include <ApplicationServices/ApplicationServices.h>
 #include <Foundation/Foundation.h>
-#include <spawn.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -58,6 +57,8 @@ typedef struct SLSEventRecord SLSEventRecord;
 #define kCGSessionScreenIsLockedKey CFSTR("CGSSessionScreenIsLocked")
 #define kScreenIsLockedNotification CFSTR("com.apple.screenIsLocked")
 #define kScreenIsUnlockedNotification CFSTR("com.apple.screenIsUnlocked")
+#define kAXManualAccessibilityAttribute CFSTR("AXManualAccessibility")
+#define kAXSelectTextWithCriteriaParameterizedAttribute CFSTR("AXSelectTextWithCriteria")
 #define kAXSelectTextActivity CFSTR("AXSelectTextActivity")
 #define kAXSelectTextActivityFindAndReplace CFSTR("AXSelectTextActivityFindAndReplace")
 #define kAXSelectTextReplacementString CFSTR("AXSelectTextReplacementString")
@@ -88,71 +89,6 @@ static const CGEventField kCGSEventCompoundSubtype CF_SWIFT_NAME(compoundSubtype
 #endif
 static const int kLSDefaultSessionID = -2;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-pid_t responsibility_get_pid_responsible_for_pid(pid_t process);
-int responsibility_spawnattrs_setdisclaim(posix_spawnattr_t _Nullable* _Nonnull attributes, bool disclaim);
-
-bool CPSFindProcessByPID(pid_t process, ProcessSerialNumber* serial);
-CGError CPSGetFrontProcess(ProcessSerialNumber* serial);
-CGError CPSGetKeyFocusProcess(ProcessSerialNumber* serial, uint8_t* flag);
-CGError SLPSAddToPermittedFrontPSNList(const ProcessSerialNumber* serial);
-CGError SLPSRemoveFromPermittedFrontPSNList(const ProcessSerialNumber* serial);
-CFTypeRef _Nullable _LSCopyMetaApplicationInformationItem(int session, CFStringRef key) CF_RETURNS_RETAINED;
-AXError _AXUIElementGetActualPid(AXUIElementRef element, pid_t* process);
-AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID* window);
-
-int CGSMainConnectionID(void);
-CGError CGSGetConnectionIDForPSN(int connection, const ProcessSerialNumber* serial, int* owner);
-CGError CGSConnectionGetPID(int connection, pid_t* process);
-CGError SLSConnectionGetPIDAndVersion(int connection, pid_t* process, uint32_t* version);
-CGError SLSNewConnection(int zero, int* connection);
-CGError SLSReleaseConnection(int connection);
-
-CGError SLSGetEventPort(int connection, mach_port_t* port);
-CGEventRef _Nullable SLEventCreateNextEvent(int connection) CF_RETURNS_RETAINED;
-CGError
-SLSRegisterConnectionNotifyProc(int connection, void (*callback)(uint32_t notification, void* _Nullable data, size_t length, void* _Nullable context), uint32_t notification, void* _Nullable context);
-CGError SLPSPostEventRecordTo(const ProcessSerialNumber* serial, const SLSEventRecord* record);
-const SLSEventRecord* SLEventRecordPointer(CGEventRef event);
-CGError SLSEventAppUnresponsiveStatus(int connection, const ProcessSerialNumber* serial, double* _Nullable seconds, uint32_t* _Nullable flags);
-void CGEventSetWindowLocation(CGEventRef event, CGPoint location);
-
-CGError SLSRequestNotificationsForWindows(int connection, const CGWindowID* windows, int count);
-SLSWindowQueryRef _Nullable SLSWindowQueryWindows(int connection, CFArrayRef windows, SLSWindowQueryOptions options) CF_RETURNS_RETAINED;
-SLSWindowIteratorRef _Nullable SLSWindowQueryResultCopyWindows(SLSWindowQueryRef query) CF_RETURNS_RETAINED;
-bool SLSWindowIteratorAdvance(SLSWindowIteratorRef iterator);
-CGWindowID SLSWindowIteratorGetWindowID(SLSWindowIteratorRef iterator);
-CGWindowID SLSWindowIteratorGetParentID(SLSWindowIteratorRef iterator);
-SLSSpaceAttributes SLSWindowIteratorGetSpaceAttributes(SLSWindowIteratorRef iterator);
-SLSSpaceIteratorRef _Nullable SLSWindowIteratorCopySpaces(SLSWindowIteratorRef iterator) CF_RETURNS_RETAINED;
-bool SLSSpaceIteratorAdvance(SLSSpaceIteratorRef iterator);
-uint64_t SLSSpaceIteratorGetSpaceID(SLSSpaceIteratorRef iterator);
-CGError SLSFindWindowAndOwner(int connection, int zero, int one, int other, CGPoint* screen, CGPoint* local, CGWindowID* window, int* owner);
-CFArrayRef _Nullable SLSHWCaptureWindowList(int connection, const CGWindowID* windows, int count, SLSWindowCaptureOptions options) CF_RETURNS_RETAINED;
-
-int CGSCurrentCursorSeed(void);
-CGError CGSGetCursorScale(int connection, float* scale);
-const char* _Nullable CGSCursorNameForSystemCursor(int cursor);
-CGError CGSGetGlobalCursorDataSize(int connection, size_t* length);
-CGError CGSGetGlobalCursorData(int connection, void* _Nullable data, size_t* length, size_t* rowBytes, CGRect* bounds, CGPoint* hotSpot, size_t* depth, size_t* components, size_t* bits);
-CGError CGSGetSystemDefinedCursorDataSize(int connection, int cursor, size_t* length);
-CGError
-CGSGetSystemDefinedCursorData(int connection, int cursor, void* _Nullable data, size_t* length, size_t* rowBytes, CGRect* bounds, CGPoint* hotSpot, size_t* depth, size_t* components, size_t* bits);
-CGError CoreCursorGetDataSize(int connection, int cursor, size_t* length);
-CGError CoreCursorGetData(int connection,
-                          int cursor,
-                          void* _Nullable data,
-                          size_t* length,
-                          size_t* rowBytes,
-                          CGSize* size,
-                          CGPoint* hotSpot,
-                          size_t* depth,
-                          size_t* components,
-                          size_t* bits,
-                          size_t* frames,
-                          size_t* duration);
-
 CF_ASSUME_NONNULL_END
 
 #ifdef __cplusplus
@@ -172,12 +108,79 @@ __attribute__((objc_runtime_visible))
 - (NSInteger)_coreCursorType;
 @end
 
+NS_ASSUME_NONNULL_END
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+CF_ASSUME_NONNULL_BEGIN
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+bool SLPSFindProcessByPID(pid_t process, ProcessSerialNumber* serial);
+CGError SLPSGetFrontProcess(ProcessSerialNumber* serial);
+CGError SLPSGetKeyFocusProcess(ProcessSerialNumber* serial, uint8_t* flag);
+CGError SLPSAddToPermittedFrontPSNList(const ProcessSerialNumber* serial);
+CGError SLPSRemoveFromPermittedFrontPSNList(const ProcessSerialNumber* serial);
+CFTypeRef _Nullable _LSCopyMetaApplicationInformationItem(int session, CFStringRef key) CF_RETURNS_RETAINED;
+AXError _AXUIElementGetActualPid(AXUIElementRef element, pid_t* process);
+AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID* window);
+
+int SLSMainConnectionID(void);
+CGError SLSGetConnectionIDForPSN(int connection, const ProcessSerialNumber* serial, int* owner);
+CGError SLSConnectionGetPID(int connection, pid_t* process);
+CGError SLSConnectionGetPIDAndVersion(int connection, pid_t* process, uint32_t* version);
+CGError SLSNewConnection(int zero, int* connection);
+CGError SLSReleaseConnection(int connection);
+
+CGError SLSGetEventPort(int connection, mach_port_t* port);
+CGEventRef _Nullable SLEventCreateNextEvent(int connection) CF_RETURNS_RETAINED;
+CGError
+SLSRegisterConnectionNotifyProc(int connection, void (*callback)(uint32_t notification, void* _Nullable data, size_t length, void* _Nullable context), uint32_t notification, void* _Nullable context);
+CGError SLPSPostEventRecordTo(const ProcessSerialNumber* serial, const SLSEventRecord* record);
+const SLSEventRecord* SLEventRecordPointer(CGEventRef event);
+CGError SLSEventAppUnresponsiveStatus(int connection, const ProcessSerialNumber* serial, double* _Nullable seconds, uint32_t* _Nullable flags);
+void SLEventSetWindowLocation(CGEventRef event, CGPoint location);
 void SLEventSetAuthenticationMessage(CGEventRef event, SLSEventAuthenticationMessage* message);
+
+CGError SLSRequestNotificationsForWindows(int connection, const CGWindowID* windows, int count);
+SLSWindowQueryRef _Nullable SLSWindowQueryWindows(int connection, CFArrayRef windows, SLSWindowQueryOptions options) CF_RETURNS_RETAINED;
+SLSWindowIteratorRef _Nullable SLSWindowQueryResultCopyWindows(SLSWindowQueryRef query) CF_RETURNS_RETAINED;
+bool SLSWindowIteratorAdvance(SLSWindowIteratorRef iterator);
+CGWindowID SLSWindowIteratorGetWindowID(SLSWindowIteratorRef iterator);
+CGWindowID SLSWindowIteratorGetParentID(SLSWindowIteratorRef iterator);
+SLSSpaceAttributes SLSWindowIteratorGetSpaceAttributes(SLSWindowIteratorRef iterator);
+SLSSpaceIteratorRef _Nullable SLSWindowIteratorCopySpaces(SLSWindowIteratorRef iterator) CF_RETURNS_RETAINED;
+bool SLSSpaceIteratorAdvance(SLSSpaceIteratorRef iterator);
+uint64_t SLSSpaceIteratorGetSpaceID(SLSSpaceIteratorRef iterator);
+CGError SLSFindWindowAndOwner(int connection, int zero, int one, int other, CGPoint* screen, CGPoint* local, CGWindowID* window, int* owner);
+CFArrayRef _Nullable SLSHWCaptureWindowList(int connection, const CGWindowID* windows, int count, SLSWindowCaptureOptions options) CF_RETURNS_RETAINED;
+
+int SLSCurrentCursorSeed(void);
+CGError SLSGetCursorScale(int connection, float* scale);
+const char* _Nullable SLSCursorNameForSystemCursor(int cursor);
+CGError SLSGetGlobalCursorDataSize(int connection, size_t* length);
+CGError SLSGetGlobalCursorData(int connection, void* _Nullable data, size_t* length, size_t* rowBytes, CGRect* bounds, CGPoint* hotSpot, size_t* depth, size_t* components, size_t* bits);
+CGError SLSGetSystemDefinedCursorDataSize(int connection, int cursor, size_t* length);
+CGError
+SLSGetSystemDefinedCursorData(int connection, int cursor, void* _Nullable data, size_t* length, size_t* rowBytes, CGRect* bounds, CGPoint* hotSpot, size_t* depth, size_t* components, size_t* bits);
+CGError CoreCursorGetDataSize(int connection, int cursor, size_t* length);
+CGError CoreCursorGetData(int connection,
+                          int cursor,
+                          void* _Nullable data,
+                          size_t* length,
+                          size_t* rowBytes,
+                          CGSize* size,
+                          CGPoint* hotSpot,
+                          size_t* depth,
+                          size_t* components,
+                          size_t* bits,
+                          size_t* frames,
+                          size_t* duration);
+
+CF_ASSUME_NONNULL_END
+
 #ifdef __cplusplus
 }
 #endif
-
-NS_ASSUME_NONNULL_END

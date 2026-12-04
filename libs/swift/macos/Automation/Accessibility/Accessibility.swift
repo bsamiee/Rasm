@@ -1,6 +1,7 @@
 import AppKit
 @unsafe @preconcurrency package import ApplicationServices
 import CAutomation
+import CDarwin
 package import CasePaths
 package import Encoding
 package import Foundation
@@ -10,6 +11,51 @@ package import Foundation
 let messagingTimeout: Duration = .seconds(1)
 let numberFormat: FloatingPointFormatStyle<Double> = FloatingPointFormatStyle(locale: Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.significantDigits(1...17))
 private let nameAttributes: [NSAccessibility.Attribute] = [.roleDescription, .role, .title, .description]
+
+extension NSAccessibility.Attribute {
+    static let valueIncrement = Self(rawValue: kAXValueIncrementAttribute)
+    static let selectedTextMarkerRange = Self(rawValue: kAXSelectedTextMarkerRangeAttribute)
+    static let ariaCurrent = Self(rawValue: kAXARIACurrentAttribute)
+    static let ariaRowCount = Self(rawValue: kAXARIARowCountAttribute)
+    static let domIdentifier = Self(rawValue: kAXDOMIdentifierAttribute)
+    static let invalid = Self(rawValue: kAXInvalidAttribute)
+    static let loaded = Self(rawValue: kAXLoadedAttribute)
+    static let loadingProgress = Self(rawValue: kAXLoadingProgressAttribute)
+    static let menuItemCmdChar = Self(rawValue: kAXMenuItemCmdCharAttribute)
+    static let menuItemCmdGlyph = Self(rawValue: kAXMenuItemCmdGlyphAttribute)
+    static let menuItemCmdModifiers = Self(rawValue: kAXMenuItemCmdModifiersAttribute)
+    static let menuItemCmdVirtualKey = Self(rawValue: kAXMenuItemCmdVirtualKeyAttribute)
+    static let menuItemMarkChar = Self(rawValue: kAXMenuItemMarkCharAttribute)
+    static let menuItemPrimaryUIElement = Self(rawValue: kAXMenuItemPrimaryUIElementAttribute)
+    static let valueWraps = Self(rawValue: kAXValueWrapsAttribute)
+    static let manualAccessibility: Self = manualAccessibilityAttribute
+}
+
+extension NSAccessibility.Role {
+    static let dateField = Self(rawValue: kAXDateFieldRole)
+    static let timeField = Self(rawValue: kAXTimeFieldRole)
+}
+
+extension NSAccessibility.Subrole {
+    static let applicationAlertDialog = Self(rawValue: kAXApplicationAlertDialogSubrole)
+    static let applicationDialog = Self(rawValue: kAXApplicationDialogSubrole)
+}
+
+extension NSAccessibility.Notification {
+    static let menuOpened = Self(rawValue: kAXMenuOpenedNotification)
+    static let menuClosed = Self(rawValue: kAXMenuClosedNotification)
+    static let menuItemSelected = Self(rawValue: kAXMenuItemSelectedNotification)
+    static let elementBusyChanged = Self(rawValue: kAXElementBusyChangedNotification)
+    static let layoutComplete = Self(rawValue: kAXLayoutCompleteNotification)
+    static let loadComplete = Self(rawValue: kAXLoadCompleteNotification)
+}
+
+extension NSAccessibility.ParameterizedAttribute {
+    static let textMarkerRangeForUIElement = Self(rawValue: kAXTextMarkerRangeForUIElementParameterizedAttribute)
+    static let indexForTextMarker = Self(rawValue: kAXIndexForTextMarkerParameterizedAttribute)
+    static let textMarkerForIndex = Self(rawValue: kAXTextMarkerForIndexParameterizedAttribute)
+    static let selectTextWithCriteria: Self = selectTextWithCriteriaParameterizedAttribute
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -238,8 +284,8 @@ extension AXUIElement {
     var role: NSAccessibility.Role? { (rawAttribute(.role).value as? String).map(NSAccessibility.Role.init(rawValue:)) }
 
     var frame: CGRect? {
-        let values = attributes([.position, .size]).values
-        return values[.position]?.point.flatMap { origin in values[.size]?.size.map { size in CGRect(origin: origin, size: size) } }
+        let read = axReadFrame(of: self)
+        return read.hasFrame != 0 ? read.frame : nil
     }
 
     var parent: AXUIElement? { rawAttribute(.parent).value.flatMap(castAXUIElement) }
@@ -247,7 +293,6 @@ extension AXUIElement {
     var ancestors: UnfoldFirstSequence<AXUIElement> { sequence(first: self) { current in current.parent } }
 
     func element(_ id: Int, interning intern: (AXUIElement) -> Int) -> (answer: AXError, element: Element) {
-        let answered: [AXError] = [.success, .failure, .attributeUnsupported, .actionUnsupported]
         var values: [NSAccessibility.Attribute: AttributeValue] = [:]
         var actions: [NSAccessibility.Action] = []
         var descriptions: [NSAccessibility.Action: String] = [:]
@@ -264,13 +309,11 @@ extension AXUIElement {
             },
             needsDescription: { action in action.description == nil },
         )
-        let reading: Bool = meta.error == .success && answered.contains(meta.actionError)
-        var read = Element(id: id, values: values, actions: actions, window: meta.hasWindow != 0 ? resolveWindow(drawing: meta.window) : nil)
+        var read = Element(id: id, values: values, actions: actions, window: meta.flags.contains(.hasWindow) ? resolveWindow(drawing: meta.window) : nil)
         read.descriptions = descriptions
         if meta.settable >= 0 { read.settable = meta.settable != 0 }
-        if meta.hasRowCount != 0 { read.rows = Int(meta.rowCount) }
-        let finalError: AXError = (meta.error == .success ? nil : meta.error) ?? (reading ? nil : meta.actionError) ?? (meta.metaError == .success ? nil : meta.metaError) ?? .success
-        return (finalError, read)
+        if meta.flags.contains(.hasRowCount) { read.rows = Int(meta.rowCount) }
+        return (meta.error, read)
     }
 
     func element() throws(ApplicationFailure) -> (element: Element, handles: [AXUIElement]) {

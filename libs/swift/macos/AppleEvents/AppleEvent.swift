@@ -1,4 +1,4 @@
-import CAutomation
+import CDarwin
 import Carbon.OpenScripting
 import CoreServices
 import Encoding

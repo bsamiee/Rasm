@@ -1,6 +1,7 @@
 import AppKit
 import AsyncAlgorithms
 import CAutomation
+import CDarwin
 import Carbon.HIToolbox
 package import CoreGraphics
 package import Encoding
@@ -127,19 +128,15 @@ extension InputRoute {
         let buttons: Set<CGMouseButton> = Set(
             timeline.compactMap { _, event in releases.contains(event.type) ? CGMouseButton(rawValue: UInt32(event.getIntegerValueField(.mouseEventButtonNumber))) : nil }
         )
-        let serialRead = wsFindPSN(pid: receiver)
-        guard (focused == nil && !authenticated) || serialRead.found != 0 else {
+        let targetProcess = wsTarget(pid: receiver, resolveVersion: authenticated)
+        guard (focused == nil && !authenticated) || targetProcess.found != 0 else {
             throw ApplicationFailure(subject: "pid \(receiver)", reason: .system(.noSuchProcess))
         }
-        let serial = serialRead.serial
-        let version: UInt32
-        if authenticated {
-            let versioned = wsPIDAndVersion(of: serial)
-            guard versioned.error == .success else { throw ApplicationFailure(subject: "pid \(receiver)", reason: .windowServer(versioned.error)) }
-            version = versioned.version
-        } else {
-            version = 0
+        guard !authenticated || targetProcess.error == .success else {
+            throw ApplicationFailure(subject: "pid \(receiver)", reason: .windowServer(targetProcess.error))
         }
+        let serial = targetProcess.serial
+        let version = targetProcess.version
         let receivingIsActive = { () throws(ApplicationFailure) -> Bool in
             try WindowServerConnection.focusedProcesses().front.get().map { front in front == receiver } ?? (NSRunningApplication(processIdentifier: receiver)?.isActive == true)
         }
@@ -178,14 +175,13 @@ extension InputRoute {
             }
             guard walked == nil || releasing || (edge.map { edge in !edge.down && held.contains(edge.contact) } ?? false) else { continue }
             event.setSource(source)
-            if authenticated, keys.contains(event.type) { _ = wsAuthenticateEvent(event, pid: receiver, version: version) }
-            if let origin, !keys.contains(event.type) {
+            let isKey = keys.contains(event.type)
+            let local: CGPoint = origin.map { origin in CGPoint(x: event.location.x - origin.x, y: event.location.y - origin.y) } ?? event.location
+            if origin != nil, !isKey {
                 for (field, value) in stamps { event.setIntegerValueField(field, value: value) }
-                wsSetWindowLocation(event, CGPoint(x: event.location.x - origin.x, y: event.location.y - origin.y))
             }
-            if tapped { event.post(tap: .cghidEventTap) } else { event.postToPid(receiver) }
-            if !keys.contains(event.type) {
-                let local: CGPoint = origin.map { origin in CGPoint(x: event.location.x - origin.x, y: event.location.y - origin.y) } ?? event.location
+            wsDeliverEvent(event, receiver: receiver, version: version, windowLocation: local, authenticate: authenticated && isKey, setWindowLocation: origin != nil && !isKey, toSystemTap: tapped)
+            if !isKey {
                 postings.debug(
                     "posted",
                     metadata: [

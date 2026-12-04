@@ -165,10 +165,8 @@ struct KeyboardLayout: Sendable {
         backing = .native(keyboardType)
     }
 
-    @MainActor
     static func current(keyboardType: CGEventSourceKeyboardType) -> Self {
-        keyboardRefresh(type: keyboardType)
-        return Self(keyboardType: keyboardType)
+        Self(keyboardType: keyboardType)
     }
 
     func lookup(_ character: Character, holding modifiers: Set<Modifier>) -> [Stroke]? {

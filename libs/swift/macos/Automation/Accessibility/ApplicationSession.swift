@@ -3,6 +3,7 @@ package import AppleEvents
 @unsafe @preconcurrency import ApplicationServices
 import AsyncAlgorithms
 import CAutomation
+import CDarwin
 import CasePaths
 import CasePathsCore
 import Concurrency
@@ -122,7 +123,7 @@ package actor ApplicationSession {
         applicationElement = AXUIElementCreateApplication(instance.process.pid)
         activation = (instance.application.isActive, instance.application.isHidden)
         state = .running(InstanceState.Activity(status: .launching, active: instance.application.isActive, windows: [], usage: nil, statusItems: nil))
-        let serialRead = wsFindPSN(pid: instance.process.pid)
+        let serialRead = wsTarget(pid: instance.process.pid, resolveVersion: false)
         serial = serialRead.found != 0 ? serialRead.serial : nil
         queue = DispatchSerialQueue(label: "\(String(reflecting: ApplicationSession.self)) \(instance.process)")
         let file: URL = ApplicationSession.tables.appending(component: instance.process.rawValue)

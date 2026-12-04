@@ -2,6 +2,7 @@
 
 #import <CoreFoundation/CoreFoundation.h>
 #import <Foundation/Foundation.h>
+#import <dispatch/dispatch.h>
 
 #include <algorithm>
 #include <array>
@@ -27,15 +28,20 @@ using CfRef = std::unique_ptr<std::remove_pointer_t<Ref>, CfDeleter>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Pointee>
-auto bridge_release(std::unique_ptr<Pointee, CfDeleter> ref) noexcept -> id _Nullable {
-    return CFBridgingRelease(ref.release());
+inline auto run_on_main_async(dispatch_block_t block) noexcept -> void {
+    if ([NSThread isMainThread]) {
+        block();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), block);
+    }
 }
 
-template <typename Ref, CFTypeID (*TypeID)()>
-auto cast_cf(id value) noexcept -> Ref _Nullable {
-    const auto ref = (__bridge CFTypeRef)value;
-    return CFGetTypeID(ref) == TypeID() ? (__bridge_retained Ref)value : nullptr;
+inline auto run_on_main_sync(dispatch_block_t block) noexcept -> void {
+    if ([NSThread isMainThread]) {
+        block();
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), block);
+    }
 }
 
 inline auto bytes_of(const void* _Nullable first, std::size_t count) noexcept -> std::span<const std::byte> {

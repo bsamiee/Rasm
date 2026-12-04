@@ -17,6 +17,24 @@ let swiftSettings: [SwiftSetting] = [
     .treatWarning("StrictLanguageFeatures", as: .error),
 ]
 let softDeprecations: SwiftSetting = .unsafeFlags(["-warn-soft-deprecated"])
+let cxxSettings: [CXXSetting] = [
+    .define("_LIBCPP_ENABLE_THREAD_SAFETY_ANNOTATIONS"),
+    .define("_LIBCPP_HARDENING_MODE", to: "_LIBCPP_HARDENING_MODE_DEBUG", .when(configuration: .debug)),
+    .define("_LIBCPP_HARDENING_MODE", to: "_LIBCPP_HARDENING_MODE_EXTENSIVE", .when(configuration: .release)),
+    .unsafeFlags([
+        "-std=c++26",
+        "-fobjc-arc",
+        "-Weverything",
+        "-Wno-c++98-compat-pedantic",
+        "-Wno-missing-include-dirs",
+        "-Wno-nullability-extension",
+        "-Wno-objc-missing-property-synthesis",
+        "-Wno-padded",
+        "-Wno-switch-default",
+        "-Wno-thread-safety-negative",
+        "-Werror",
+    ]),
+]
 let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -91,6 +109,15 @@ let modules: [Target] = [
 
     .systemLibrary(name: "SPI", path: "libs/swift/macos/SPI"),
     .target(
+        name: "CDarwin",
+        path: "libs/swift/macos/CDarwin",
+        publicHeadersPath: "include",
+        cxxSettings: cxxSettings,
+        linkerSettings: [
+            .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("Carbon"), .linkedFramework("Foundation"), .linkedFramework("Security"),
+        ],
+    ),
+    .target(
         name: "CAutomation",
         dependencies: ["SPI"],
         path: "libs/swift/macos/CAutomation",
@@ -98,42 +125,24 @@ let modules: [Target] = [
         cSettings: [
             .headerSearchPath("../SPI")
         ],
-        cxxSettings: [
-            .headerSearchPath("../SPI"),
-            .define("_LIBCPP_ENABLE_THREAD_SAFETY_ANNOTATIONS"),
-            .define("_LIBCPP_HARDENING_MODE", to: "_LIBCPP_HARDENING_MODE_DEBUG", .when(configuration: .debug)),
-            .define("_LIBCPP_HARDENING_MODE", to: "_LIBCPP_HARDENING_MODE_EXTENSIVE", .when(configuration: .release)),
-            .unsafeFlags([
-                "-std=c++26",
-                "-fobjc-arc",
-                "-Weverything",
-                "-Wno-c++98-compat-pedantic",
-                "-Wno-missing-include-dirs",
-                "-Wno-nullability-extension",
-                "-Wno-objc-missing-property-synthesis",
-                "-Wno-padded",
-                "-Wno-switch-default",
-                "-Wno-thread-safety-negative",
-                "-Werror",
-            ]),
-        ],
+        cxxSettings: [.headerSearchPath("../SPI")] + cxxSettings,
         linkerSettings: [
             .linkedFramework("Accelerate"), .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("Carbon"), .linkedFramework("CoreGraphics"),
-            .linkedFramework("CoreText"), .linkedFramework("Foundation"), .linkedFramework("Security"), .linkedFramework("SkyLight"),
+            .linkedFramework("CoreServices"), .linkedFramework("CoreText"), .linkedFramework("Foundation"), .linkedFramework("SkyLight"),
             .unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"]),
         ],
     ),
     .target(
         name: "Privacy",
         dependencies: [
-            "CAutomation", "Encoding", "Telemetry", .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "Configuration", package: "swift-configuration"),
+            "CDarwin", "Encoding", "Telemetry", .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "Configuration", package: "swift-configuration"),
         ],
         path: "libs/swift/macos/Privacy",
     ),
     .target(
         name: "Launchd",
         dependencies: [
-            "CAutomation", "Encoding", "Files", "Processes", "Telemetry", .product(name: "CasePaths", package: "swift-case-paths"),
+            "CDarwin", "Encoding", "Files", "Processes", "Telemetry", .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "Configuration", package: "swift-configuration"), .product(name: "Logging", package: "swift-log"),
         ],
         path: "libs/swift/macos/Launchd",
@@ -141,7 +150,7 @@ let modules: [Target] = [
     .target(
         name: "AppleEvents",
         dependencies: [
-            "CAutomation", "Encoding", "Privacy", .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
+            "CDarwin", "Encoding", "Privacy", .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "OrderedCollections", package: "swift-collections"),
         ],
         path: "libs/swift/macos/AppleEvents",
@@ -149,7 +158,7 @@ let modules: [Target] = [
     .target(
         name: "Automation",
         dependencies: [
-            "AppleEvents", "CAutomation", "Concurrency", "Diagnostics", "Encoding", "Files", "Host", "Privacy", "Processes", "Telemetry",
+            "AppleEvents", "CAutomation", "CDarwin", "Concurrency", "Diagnostics", "Encoding", "Files", "Host", "Privacy", "Processes", "Telemetry",
             .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "DequeModule", package: "swift-collections"), .product(name: "Logging", package: "swift-log"),
@@ -161,7 +170,7 @@ let modules: [Target] = [
     .target(
         name: "AutomationServer",
         dependencies: [
-            "AppleEvents", "Automation", "CAutomation", "Diagnostics", "Encoding", "Host", "Launchd", "Privacy", "Processes", "RPC", "Telemetry", "Updater",
+            "AppleEvents", "Automation", "CDarwin", "Diagnostics", "Encoding", "Host", "Launchd", "Privacy", "Processes", "RPC", "Telemetry", "Updater",
             .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
             .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"), .product(name: "Tracing", package: "swift-distributed-tracing"),
             .product(name: "UnixSignals", package: "swift-service-lifecycle"),

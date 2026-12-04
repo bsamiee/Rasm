@@ -1,5 +1,5 @@
 import AppKit
-import CAutomation
+import CDarwin
 import Carbon.OpenScripting
 import CasePathsCore
 package import CoreServices
