@@ -1,6 +1,7 @@
 #include "rhino/gumball/gumball.h"
 
 #include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_bitwise.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -40,8 +41,13 @@ using Ended = std::expected<RasmRhinoGumballDrag, Refusal>;
 
 constexpr std::size_t compass = gb_mode_uvn_extraordinary - gb_mode_uvn_east;
 
-constexpr RasmRhinoGumballControlFlags uvn_controls = flags_of(
-    RasmRhinoGumballControlFlagsRelocate, RasmRhinoGumballControlFlagsMenu, RasmRhinoGumballControlFlagsTranslateXY, RasmRhinoGumballControlFlagsTranslateYZ, RasmRhinoGumballControlFlagsTranslateZX);
+constexpr std::array uvn_controls{
+    RasmRhinoGumballControlFlagsRelocate,
+    RasmRhinoGumballControlFlagsMenu,
+    RasmRhinoGumballControlFlagsTranslateXY,
+    RasmRhinoGumballControlFlagsTranslateYZ,
+    RasmRhinoGumballControlFlagsTranslateZX,
+};
 
 // --- [TABLES] --------------------------------------------------------------------------
 
@@ -136,9 +142,11 @@ public:
             return;
         }
         const ON_3dPoint& center = BaseGumball().m_frame.Center();
+        using magic_enum::bitwise_operators::operator|;
         const bool snaps = CRhinoGumballAppearance::default_bSnappy || m_pick_result.m_gumball_mode == gb_mode_translatefree;
-        input::apply(input::Settings{.base = center, .construction_points = {center}, .previews = previews_, .flags = flags_of(flag_of(snaps, RasmRhinoDragFlagsObjectSnap), RasmRhinoDragFlagsOrtho)},
-                     getter);
+        input::apply(
+            input::Settings{.base = center, .construction_points = {center}, .previews = previews_, .flags = (snaps ? RasmRhinoDragFlagsObjectSnap : RasmRhinoDragFlagsNone) | RasmRhinoDragFlagsOrtho},
+            getter);
     }
 
     auto on_move(CRhinoViewport& viewport, const input::Pointer& pointer) -> std::optional<ON_Xform> override {
@@ -297,7 +305,7 @@ auto appearance_of(const RasmRhinoGumballAppearance& requested, Directions direc
         const bool uvn = !directions.empty();
         CRhinoGumballAppearance appearance;
         for (const auto [flag, control] : std::views::zip(control_flags, controls)) {
-            appearance.*control = magic_enum::enum_flags_test(stated, flag) && (!uvn || magic_enum::enum_flags_test(uvn_controls, flag));
+            appearance.*control = magic_enum::enum_flags_test(stated, flag) && (!uvn || std::ranges::contains(uvn_controls, flag));
         }
         appearance.m_iCutAxis = static_cast<std::int8_t>(uvn ? 0U : requested.cut_axes);
         appearance.m_iExtendAxis = static_cast<std::int8_t>(uvn || requested.extend_axes == 0U ? -1 : std::countr_zero(requested.extend_axes));

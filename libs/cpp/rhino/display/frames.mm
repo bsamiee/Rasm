@@ -1,6 +1,7 @@
 #import <Metal/MTLDevice.h>
 #import <Metal/MTLPixelFormat.h>
 #include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum_bitwise.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -59,6 +60,7 @@ constexpr Correspondence color_formats{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> RasmRhinoFrame {
+    using magic_enum::bitwise_operators::operator|;
     double thickness = 0.0;
     const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
     const bool thick = viewport != nullptr && viewport->IsThickDisplayActive(&thickness);
@@ -76,7 +78,8 @@ auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> RasmRhinoFra
         .color_pixel_formats = {},
         .depth_stencil_pixel_format = 0U,
         .raster_sample_count = 0U,
-        .flags = flags_of(flag_of(thick, RasmRhinoFrameFlagsThickDisplayActive), flag_of(pipeline.IsDisplayPrecisionErrorGreaterThan(tolerance), RasmRhinoFrameFlagsDisplayPrecisionErrorGreater)),
+        .flags = (thick ? RasmRhinoFrameFlagsThickDisplayActive : RasmRhinoFrameFlagsNone)
+                 | (pipeline.IsDisplayPrecisionErrorGreaterThan(tolerance) ? RasmRhinoFrameFlagsDisplayPrecisionErrorGreater : RasmRhinoFrameFlagsNone),
     };
     return encoder == nullptr || device == nil || engine == nullptr || attributes == nullptr || channel == channels.end()
                ? frame

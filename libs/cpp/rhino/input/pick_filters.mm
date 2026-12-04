@@ -1,3 +1,5 @@
+#include <magic_enum/magic_enum_bitwise.hpp>
+
 #include <concepts>
 #include <cstdint>
 #include <memory>
@@ -43,6 +45,7 @@ public:
     // --- [PICKING]
 
     auto IsAcceptableCandidate(const CRhinoPickContext& context, const CRhinoObject* object, bool ignore_selection_state, bool ignore_layer_locking, bool ignore_layer_visibility) -> bool override {
+        using magic_enum::bitwise_operators::operator|;
         std::uint32_t accepted{};
         const bool answered = registration_ && object != nullptr
                               && registration_
@@ -53,7 +56,8 @@ public:
                                          .view = CRhinoView::RuntimeSerialNumber(context.m_view),
                                          .style = std::to_underlying(context.m_pick_style),
                                          .mode = std::to_underlying(context.m_pick_mode),
-                                         .flags = flags_of(flag_of(context.m_bSubSelect, RasmRhinoPickFlagsSubObjectSelection), flag_of(context.m_bPickGroups, RasmRhinoPickFlagsPickGroups)),
+                                         .flags = (context.m_bSubSelect ? RasmRhinoPickFlagsSubObjectSelection : RasmRhinoPickFlagsNone)
+                                                  | (context.m_bPickGroups ? RasmRhinoPickFlagsPickGroups : RasmRhinoPickFlagsNone),
                                      })
                                      .has_value();
         return answered && registration_ ? accepted != 0U : CRhinoPickFilter::IsAcceptableCandidate(context, object, ignore_selection_state, ignore_layer_locking, ignore_layer_visibility);

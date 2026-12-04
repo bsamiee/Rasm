@@ -1,7 +1,6 @@
 #pragma once
 
 #include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_bitwise.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -133,19 +132,6 @@ template <typename Flags>
     requires std::is_enum_v<Flags>
 constexpr auto flag_set_of(Flags mask) noexcept -> std::expected<Flags, Refusal> {
     return magic_enum::enum_flags_contains(mask) ? std::expected<Flags, Refusal>{mask} : std::unexpected{Refusal::Invalid};
-}
-
-template <typename Flags>
-    requires std::is_enum_v<Flags>
-constexpr auto flag_of(bool set, Flags flag) noexcept -> Flags {
-    return set ? flag : Flags{};
-}
-
-template <typename Flags, std::same_as<Flags>... Rest>
-    requires std::is_enum_v<Flags>
-constexpr auto flags_of(Flags first, Rest... rest) noexcept -> Flags {
-    using magic_enum::bitwise_operators::operator|;
-    return (first | ... | rest);
 }
 
 }
