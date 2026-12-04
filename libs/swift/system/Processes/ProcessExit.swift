@@ -68,7 +68,10 @@ extension ProcessInstance {
                     queue.readabilityHandler = deliver
                 }
             case .failure(let error) where error == .noSuchProcess:
-                exit.yield(.success(.unobserved(peekStatus())))
+                var info = unsafe siginfo_t()
+                let waited: Int32 = unsafe waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT)
+                let ended: TerminationStatus = unsafe info.si_code == CLD_EXITED ? .exited(info.si_status) : .signaled(info.si_status)
+                exit.yield(.success(.unobserved(unsafe waited == 0 && info.si_pid == pid ? ended : nil)))
                 exit.finish()
             case .failure(let error):
                 exit.yield(.failure(error))
@@ -83,7 +86,7 @@ extension ProcessInstance {
             case .success(let queue):
                 let watched: UInt = mask.rawValue
                 let deliver: @Sendable (FileHandle) -> Void = { (queue: FileHandle) -> Void in
-                    let happened: Result<UInt, Errno> = Result { () throws(Errno) -> UInt in try Self.event(from: queue)?.notes.rawValue ?? 0 }
+                    let happened: Result<UInt, Errno> = Result { () throws(Errno) -> UInt in try Self.event(from: queue)?.notes ?? 0 }
                     let reported: Result<DispatchSource.ProcessEvent, Errno> = happened.map { (notes: UInt) in DispatchSource.ProcessEvent(rawValue: notes & watched) }
                     if reported != .success([]) { event.yield(reported) }
                     if happened.map({ (notes: UInt) in DispatchSource.ProcessEvent(rawValue: notes).contains(.exit) }) != .success(false) { event.finish() }
@@ -111,19 +114,13 @@ extension ProcessInstance {
         return queue
     }
 
-    private static func event(from queue: FileHandle) throws(Errno) -> (notes: DispatchSource.ProcessEvent, data: Int32)? {
+    private static func event(from queue: FileHandle) throws(Errno) -> (notes: UInt, data: Int32)? {
         var event = unsafe kevent()
         var now = timespec()
         return switch unsafe kevent(queue.fileDescriptor, nil, 0, &event, 1, &now) {
-            case 1: unsafe (DispatchSource.ProcessEvent(rawValue: UInt(event.fflags)), Int32(truncatingIfNeeded: event.data))
+            case 1: unsafe (UInt(event.fflags), Int32(truncatingIfNeeded: event.data))
             case 0: nil
             default: throw Errno(rawValue: errno)
         }
-    }
-
-    private func peekStatus() -> TerminationStatus? {
-        var info = unsafe siginfo_t()
-        guard unsafe waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT) == 0, unsafe info.si_pid == pid else { return nil }
-        return unsafe info.si_code == CLD_EXITED ? .exited(info.si_status) : .signaled(info.si_status)
     }
 }
