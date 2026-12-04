@@ -17,9 +17,8 @@ Code uses each module's types wherever they state a value, and a module below pe
 |  [06]   | Settings          | `Configuration`                                                                            |
 |  [07]   | Service lifecycle | `ServiceLifecycle`, `UnixSignals`                                                          |
 |  [08]   | Observability     | `Logging`, `Tracing`, `Instrumentation`, `OTel`, `OTelSemanticConventions`                 |
-|  [09]   | Process metrics   | `SystemMetrics`                                                                            |
-|  [10]   | App updates       | `Sparkle`                                                                                  |
-|  [11]   | Command lines     | `ArgumentParser`                                                                           |
+|  [09]   | App updates       | `Sparkle`                                                                                  |
+|  [10]   | Command lines     | `ArgumentParser`                                                                           |
 
 [REFERENCES]:
 - [01]-[FUNCTIONS](references/functions.md): Closure effects, function references, predicates and comparators as values, and dependencies

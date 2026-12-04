@@ -5,15 +5,41 @@ import { ApplicationFailure } from '#/failure';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const spent = {
-    ...Struct.Record(['cpu', 'runnable', 'pageWait'], Schema.DurationFromMillis),
+    ...Struct.Record(['user', 'system', 'runnable', 'pageWait', 'performanceUser', 'performanceSystem', 'secureSystem', 'performanceSecureSystem', 'billedSystem', 'servicedSystem', 'childUser', 'childSystem', 'childElapsed'], Schema.DurationFromMillis),
     cpuByQoS: Schema.Record(Schema.String, Schema.DurationFromMillis),
     ...Struct.Record(['diskBytesRead', 'diskBytesWritten', 'logicalBytesWritten'], Schema.ByteSizeFromNumber),
-    ...Struct.Record(['pageins', 'idleWakeups', 'interruptWakeups', 'instructions', 'cycles', 'performanceInstructions', 'performanceCycles', 'energyNanojoules'], Schema.Finite),
+    ...Struct.Record(
+        [
+            'pageins',
+            'pageCacheHits',
+            'faults',
+            'copyOnWriteFaults',
+            'idleWakeups',
+            'interruptWakeups',
+            'contextSwitches',
+            'machSystemCalls',
+            'unixSystemCalls',
+            'messagesSent',
+            'messagesReceived',
+            'instructions',
+            'cycles',
+            'performanceInstructions',
+            'performanceCycles',
+            'energy',
+            'performanceEnergy',
+            'billedEnergy',
+            'servicedEnergy',
+            'childPageins',
+            'childIdleWakeups',
+            'childInterruptWakeups',
+        ],
+        Schema.Finite,
+    ),
 };
 const Usage = Schema.Struct({
     ...spent,
     ...Struct.Record(['footprint', 'peakFootprint', 'neuralFootprint'], Schema.ByteSizeFromNumber),
-    ...Struct.Record(['threads', 'runningThreads'], Schema.Int),
+    ...Struct.Record(['threads', 'runningThreads', 'descriptors'], Schema.Int),
     powerAssertions: Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(ApplicationFailure.read),
 });
 const Report = Schema.Struct({

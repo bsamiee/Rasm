@@ -1,7 +1,6 @@
 import CustomDump
 import Darwin
 import Foundation
-import IOKit.pwr_mgt
 import System
 import Testing
 
@@ -31,9 +30,9 @@ struct ResourceUsageTests {
         try await Task.sleep(for: .milliseconds(200))
         let earlier = try ResourceUsage(of: process)
         try await Task.sleep(for: .seconds(1))
-        let interval = try ResourceUsage(of: process).since(earlier)
+        let interval = try ResourceUsage.Interval(since: earlier)
         let named: Bool = causes.contains(interval.cause)
-        let threads: Int = interval.end.runningThreads
+        let threads = Int(interval.end.task.pti_numrunning)
         let running: Bool = (threads > 0) == !causes.contains(.idle)
         #expect(named, "\(command) grew as \(interval.cause)")
         #expect(interval.cpu <= interval.duration + .milliseconds(50))
@@ -64,21 +63,6 @@ struct ResourceUsageTests {
         let usages = ResourceUsage.all(of: [current, reused])
         expectNoDifference(Set(usages.keys), [current, reused])
         #expect(throws: Errno.noSuchProcess) { try usages[reused]?.get() }
-        #expect(try (usages[current]?.get().threads ?? 0) > 0)
-    }
-
-    @Test
-    func listsThePowerAssertionItsProcessHoldsByTypeAndNameUntilReleased() throws {
-        let current = try ProcessInstance(of: getpid())
-        let name = "\(Self.self) \(UUID())"
-        var assertion: IOPMAssertionID = 0
-        try #require(
-            unsafe IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), name as CFString, &assertion) == kIOReturnSuccess
-        )
-        let listed = "\(kIOPMAssertionTypePreventUserIdleSystemSleep) named \(name)"
-        let held: Bool = try ResourceUsage(of: current).powerAssertions.get().contains(listed)
-        IOPMAssertionRelease(assertion)
-        let released: Bool = try ResourceUsage(of: current).powerAssertions.get().contains(listed)
-        expectNoDifference([held, released], [true, false])
+        #expect(try (usages[current]?.get().task.pti_threadnum ?? 0) > 0)
     }
 }

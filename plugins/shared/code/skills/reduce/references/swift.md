@@ -33,7 +33,7 @@ Swift targets read the standard library, each module `swift:coding` lists, SDK, 
 6. Enum cases: `CasePaths` and `CasePathsCore`
 7. Files and processes: SDK `System` and `Subprocess`
 8. Settings and lifecycle: `Configuration`, `ServiceLifecycle`, and `UnixSignals`
-9. Observability: `Logging`, `Tracing`, `Instrumentation`, `OTel`, `OTelSemanticConventions`, and `SystemMetrics`
+9. Observability: `Logging`, `Tracing`, `Instrumentation`, `OTel`, and `OTelSemanticConventions`
 10. Updates: `Sparkle`, binary framework the extractor reads from `$B`
 11. Command lines: `ArgumentParser` for command-line targets, from the build holding it
 12. SDK: `Foundation`, `AppKit`, `Darwin`, and each further framework the target imports
@@ -51,7 +51,7 @@ sg AsyncAlgorithms public
 for m in CasePaths CasePathsCore; do sg $m public; done
 for m in System Subprocess; do sg $m public; done
 for m in Configuration ServiceLifecycle UnixSignals; do sg $m public; done
-for m in Logging Tracing Instrumentation OTel OTelSemanticConventions SystemMetrics; do sg $m public; done
+for m in Logging Tracing Instrumentation OTel OTelSemanticConventions; do sg $m public; done
 sg Sparkle public
 B=$(swift build --package-path <root> --show-bin-path) MM= sg ArgumentParser public
 for m in Foundation AppKit Darwin; do sg $m public; done

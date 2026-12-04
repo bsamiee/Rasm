@@ -105,11 +105,11 @@ const describe = Effect.fnUntraced(function* (given: string) {
                 const usage = Array.fromNullishOr(each.usage).flatMap(
                     Result.match({
                         onFailure: (failure) => [unread('usage', failure)],
-                        onSuccess: ({ footprint, peakFootprint, neuralFootprint, cpu }) => [
+                        onSuccess: ({ footprint, peakFootprint, neuralFootprint, user, system }) => [
                             `memory ${Report.format.bytes(footprint)}`,
                             `peak memory ${Report.format.bytes(peakFootprint)}`,
                             ...(ByteSize.isZero(neuralFootprint) ? [] : [`neural engine memory ${Report.format.bytes(neuralFootprint)}`]),
-                            `processor time ${Report.format.duration(cpu)}`,
+                            `processor time ${Report.format.duration(Duration.sum(user, system))}`,
                         ],
                     }),
                 );

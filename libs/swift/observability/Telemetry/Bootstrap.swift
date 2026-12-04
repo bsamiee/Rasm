@@ -15,7 +15,6 @@ import Processes
 package import ServiceLifecycle
 import Synchronization
 import System
-import SystemMetrics
 import Tracing
 
 import class os.OSSignpostIntervalState
@@ -287,33 +286,48 @@ extension ProgramIdentity {
 
     private func processUsage(every interval: Duration, reporting logger: Logging.Logger) -> ClosureService {
         ClosureService {
-            let cpuTime: [(counter: FloatingPointCounter, ticks: KeyPath<rusage_info_current, UInt64>)] = [
-                (FloatingPointCounter(label: "process.cpu.time", dimensions: [(OTelAttribute.cpu.mode, "user"), ("unit", "s")]), \.ri_user_time),
-                (FloatingPointCounter(label: "process.cpu.time", dimensions: [(OTelAttribute.cpu.mode, "system"), ("unit", "s")]), \.ri_system_time),
-            ]
-            let diskIO: [(counter: Counter, bytes: KeyPath<rusage_info_current, UInt64>)] = [
-                (Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, "read"), ("unit", "By")]), \.ri_diskio_bytesread),
-                (Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, "write"), ("unit", "By")]), \.ri_diskio_byteswritten),
-            ]
-            let contextSwitches: [(counter: Counter, count: KeyPath<rusage, Int>)] = [
-                (Counter(label: "process.context_switches", dimensions: [(OTelAttribute.process.contextSwitch.type, "voluntary"), ("unit", "{context_switch}")]), \.ru_nvcsw),
-                (Counter(label: "process.context_switches", dimensions: [(OTelAttribute.process.contextSwitch.type, "involuntary"), ("unit", "{context_switch}")]), \.ru_nivcsw),
-            ]
-            let instance = Result { () throws(ProcessFailure) in try ProcessInstance.current() }
-            var last: (usage: ResourceUsage?, switches: rusage) = (nil, rusage())
-            for await _ in AsyncTimerSequence(interval: interval, clock: .continuous).cancelOnGracefulShutdown() {
-                var switches = rusage()
-                do {
-                    let now = try ResourceUsage(of: instance.get())
-                    guard unsafe getrusage(RUSAGE_SELF, &switches) == 0 else { throw Errno(rawValue: errno) }
-                    let delta: ResourceUsage.Interval? = last.usage.map(now.since)
-                    for (counter, ticks) in cpuTime { counter.increment(by: ResourceUsage.elapsed(delta?.grown(ticks) ?? now.usage[keyPath: ticks]) / .seconds(1)) }
-                    for (counter, bytes) in diskIO { counter.increment(by: delta?.grown(bytes) ?? now.usage[keyPath: bytes]) }
-                    for (counter, count) in contextSwitches { counter.increment(by: switches[keyPath: count] - last.switches[keyPath: count]) }
-                    last = (now, switches)
-                } catch {
-                    logger.warning("Process resource usage read failed", error: error)
+            let processors = Double(ProcessInfo.processInfo.activeProcessorCount)
+            let modes = [("user", \ResourceUsage.usage.ri_user_time), ("system", \ResourceUsage.usage.ri_system_time)].map { mode, ticks in
+                (
+                    time: FloatingPointCounter(label: "process.cpu.time", dimensions: [(OTelAttribute.cpu.mode, mode), ("unit", "s")]),
+                    utilization: Gauge(label: "process.cpu.utilization", dimensions: [(OTelAttribute.cpu.mode, mode), ("unit", "1")]), ticks: ticks,
+                )
+            }
+            let directions = [("read", \ResourceUsage.usage.ri_diskio_bytesread), ("write", \ResourceUsage.usage.ri_diskio_byteswritten)].map { direction, bytes in
+                (counter: Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, direction), ("unit", "By")]), bytes: bytes)
+            }
+            let events = [("process.paging.faults", "{fault}", \ResourceUsage.task.pti_faults), ("process.context_switches", "{context_switch}", \ResourceUsage.task.pti_csw)].map {
+                label,
+                unit,
+                count in (counter: Counter(label: label, dimensions: [("unit", unit)]), count: count)
+            }
+            let sizes = [("process.memory.usage", \ResourceUsage.usage.ri_resident_size), ("process.memory.virtual", \ResourceUsage.task.pti_virtual_size)].map { label, bytes in
+                (gauge: Gauge(label: label, dimensions: [("unit", "By")]), bytes: bytes)
+            }
+            let threads = Gauge(label: "process.thread.count", dimensions: [("unit", "{thread}")])
+            let descriptors = Gauge(label: "process.unix.file_descriptor.count", dimensions: [("unit", "{file_descriptor}")])
+            let record = { (spent: ResourceUsage.Interval) in
+                for (time, utilization, ticks) in modes {
+                    time.increment(by: spent.measure(ticks) / .seconds(1))
+                    utilization.record(spent.measure(ticks) / spent.duration / processors)
                 }
+                for (counter, bytes) in directions { counter.increment(by: spent.count(bytes)) }
+                for (counter, count) in events { counter.increment(by: spent.count(count)) }
+                for (gauge, bytes) in sizes { gauge.record(spent.end[keyPath: bytes]) }
+                threads.record(spent.end.task.pti_threadnum)
+                descriptors.record(spent.end.descriptors)
+            }
+            do {
+                var last = try ResourceUsage(of: ProcessInstance.current())
+                record(last.lifetime)
+                for await _ in AsyncTimerSequence(interval: interval, clock: .continuous).cancelOnGracefulShutdown() {
+                    let spent = try ResourceUsage.Interval(since: last)
+                    record(spent)
+                    last = spent.end
+                }
+                record(try ResourceUsage.Interval(since: last))
+            } catch {
+                logger.warning("Process resource usage read failed", error: error)
             }
         }
     }
@@ -412,20 +426,12 @@ extension ProgramIdentity {
         for case .failure(let error)? in [logs?.map { _ in }, metrics?.map { _ in }, traces?.map { _ in }] { logger.warning("OpenTelemetry signal start failed", error: error) }
         if case .failure(let failure)? = host { logger.warning("Host information read failed", error: failure) }
         unrecognized.log(to: logger)
-        let monitors: [any Service] =
-            measured == nil
-            ? []
-            : [
-                SystemMetricsMonitor(
-                    configuration: SystemMetricsMonitor.Configuration(pollInterval: configuration.metrics.exportInterval),
-                    logger: Logging.Logger(label: String(reflecting: SystemMetricsMonitor.self)),
-                ),
-                processUsage(every: configuration.metrics.exportInterval, reporting: logger),
-            ]
-        let exports: [any Service] = [exported?.service, measured?.service, traced?.service].compactMap(\.self) + monitors + [reloadSettings(filter, reporting: logger)]
+        let exports: [any Service] = [exported?.service, measured?.service, traced?.service].compactMap(\.self) + [reloadSettings(filter, reporting: logger)]
+        let independent: [any Service] = [measured.map { _ in processUsage(every: configuration.metrics.exportInterval, reporting: logger) }, crashReports(to: logger)].compactMap(\.self)
         return ServiceGroup(
             configuration: ServiceGroupConfiguration(
-                services: exports.map { service in .init(service: service) } + [.init(service: crashReports(to: logger), successTerminationBehavior: .ignore, failureTerminationBehavior: .ignore)],
+                services: exports.map { service in .init(service: service) }
+                    + independent.map { service in .init(service: service, successTerminationBehavior: .ignore, failureTerminationBehavior: .ignore) },
                 logger: Logging.Logger(label: String(reflecting: ServiceGroup.self)),
             )
         )

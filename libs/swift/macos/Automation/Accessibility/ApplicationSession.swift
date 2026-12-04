@@ -922,8 +922,8 @@ package actor ApplicationSession {
             let usage: Result<ResourceUsage.Interval, Errno>? =
                 stalled
                 ? Result { () throws(Errno) -> ResourceUsage.Interval in
-                    let now = try ResourceUsage(of: instance.process)
-                    return now.since(began ?? now)
+                    let start: ResourceUsage = if let began { began } else { try ResourceUsage(of: instance.process) }
+                    return try ResourceUsage.Interval(since: start)
                 } : nil
             return InstanceState.Activity(status: status, active: activation.active, windows: windows(blocking: stalled), usage: usage, statusItems: nil)
         }

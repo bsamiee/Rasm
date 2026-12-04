@@ -200,8 +200,8 @@ const executeBatch = (target: Current, record: boolean) =>
 const reportUsage = ({ usage, load }: NonNullable<(typeof Action.Outcome.Type)['diagnosis']>) => [
     Result.match(usage, {
         onFailure: unread('usage'),
-        onSuccess: ({ cause, duration, end, cpuByQoS, instructions, cycles, performanceInstructions, performanceCycles, energyNanojoules, ...spent }) => {
-            const counted = { ...spent, ...Record.mapKeys(cpuByQoS, (qos) => `${qos}Cpu`), ...Struct.pick(end, ['footprint', 'peakFootprint', 'neuralFootprint', 'threads', 'runningThreads']) };
+        onSuccess: ({ cause, duration, end, cpuByQoS, instructions, cycles, performanceInstructions, performanceCycles, energy, performanceEnergy, billedEnergy, servicedEnergy, ...spent }) => {
+            const counted = { ...spent, ...Record.mapKeys(cpuByQoS, (qos) => `${qos}Cpu`), ...Struct.pick(end, ['footprint', 'peakFootprint', 'neuralFootprint', 'threads', 'runningThreads', 'descriptors']) };
             const shown = Record.getSomes(
                 Record.map(counted, (held) =>
                     Match.value(held).pipe(
@@ -219,7 +219,8 @@ const reportUsage = ({ usage, load }: NonNullable<(typeof Action.Outcome.Type)['
                     Report.format.duration(duration),
                     ...Record.collect(shown, (key, text) => `${String.noCase()(key)}: ${text}`),
                     ...(cycles > 0 && instructions > 0 ? [`instructions per cycle: ${Report.format.count(instructions / cycles)}`, `performance core instructions: ${Report.format.percent(performanceInstructions / instructions)}`, `performance core cycles: ${Report.format.percent(performanceCycles / cycles)}`] : []),
-                    ...(energyNanojoules > 0 ? [`energy: ${Report.format.count(energyNanojoules / 1e9)} J`] : []),
+                    ...(energy > 0 ? [`energy: ${Report.format.count(energy / 1e9)} J`, `performance core energy: ${Report.format.percent(performanceEnergy / energy)}`] : []),
+                    ...Record.collect(Record.filter({ billedEnergy, servicedEnergy }, Number.isGreaterThan(0)), (key, nanojoules) => `${String.noCase()(key)}: ${Report.format.count(nanojoules / 1e9)} J`),
                     ...(Array.isReadonlyArrayEmpty(asserted) ? [] : [`power assertions: ${Report.format.list(asserted)}`]),
                 ],
             });
