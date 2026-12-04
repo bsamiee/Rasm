@@ -2,7 +2,7 @@
     "name": "@rasm/mediaencoder",
     "version": "0.1.0",
     "private": true,
-    "description": "Media Encoder object model for UXP plugins, with its render queue, job groups, jobs, progress, and presets as containment, script evaluation, render queue and watch folder events, and on Node the declarations its scripting API manifest states",
+    "description": "Media Encoder object model for UXP plugins: render queue and presets, script evaluation, queue and watch folder events, and declarations",
     "license": "MIT",
     "repository": {
         "type": "git",
