@@ -5,7 +5,7 @@
     "properties": {
         "dryRun": {
             "type": "boolean",
-            "description": "Prints what the run publishes and publishes nothing, as NX_DRY_RUN=true does"
+            "description": "Previews a project without a tag too, default from NX_DRY_RUN"
         },
         "exports": {
             "type": "array",
@@ -23,7 +23,6 @@
         },
         "__unparsed__": {
             "type": "array",
-            "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
@@ -36,6 +35,6 @@
     },
     "required": ["exports"],
     "additionalProperties": true,
-    "description": "Signs a Sparkle feed of each archive's disk images with generate_appcast under SPARKLE_ED_PRIVATE_KEY, downloading from the GitHub release of the project's tag at HEAD, and uploads it to R2 bucket SPARKLE_FEED_BUCKET at the path of SUFeedURL; prints why and publishes nothing where an archive has no disk image, a variable is unset, or HEAD holds no tag, and fails where the release lacks the image",
+    "description": "Signs a Sparkle feed of each archive's disk images with generate_appcast under SPARKLE_ED_PRIVATE_KEY, downloading from the GitHub release of the project's tag at HEAD, uploads it to R2 bucket SPARKLE_FEED_BUCKET at the path of SUFeedURL, and skips an archive without a disk image, either variable, or that tag",
     "hidden": true
 }

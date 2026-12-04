@@ -5,7 +5,7 @@
     "properties": {
         "dryRun": {
             "type": "boolean",
-            "description": "Prints each move and writes nothing, as NX_DRY_RUN=true does"
+            "description": "Default from NX_DRY_RUN"
         },
         "packages": {
             "type": "array",
@@ -36,7 +36,6 @@
         },
         "__unparsed__": {
             "type": "array",
-            "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },

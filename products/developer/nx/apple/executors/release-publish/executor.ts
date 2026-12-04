@@ -12,12 +12,12 @@ const Assets = Schema.fromJsonString(Schema.Struct({ assets: Schema.Array(Schema
 
 const execute = executor(
     Schema.Struct({
-        dryRun: Schema.Boolean.annotate({ description: 'Prints what the run publishes and publishes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey),
+        dryRun: Schema.Boolean.annotate({ description: 'Previews a project without a tag too, default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
         exports: Schema.Array(Schema.Struct({ archive: Schema.String })).annotate({ description: 'Archives of apps stating SUFeedURL, their disk images beside them' }),
     }).annotate({
         hidden: true,
         description:
-            "Signs a Sparkle feed of each archive's disk images with generate_appcast under SPARKLE_ED_PRIVATE_KEY, downloading from the GitHub release of the project's tag at HEAD, and uploads it to R2 bucket SPARKLE_FEED_BUCKET at the path of SUFeedURL; prints why and publishes nothing where an archive has no disk image, a variable is unset, or HEAD holds no tag, and fails where the release lacks the image",
+            "Signs a Sparkle feed of each archive's disk images with generate_appcast under SPARKLE_ED_PRIVATE_KEY, downloading from the GitHub release of the project's tag at HEAD, uploads it to R2 bucket SPARKLE_FEED_BUCKET at the path of SUFeedURL, and skips an archive without a disk image, either variable, or that tag",
     }),
     function* ({ exports, dryRun, __unparsed__: words }, { files, project, root: cwd, tag: released }) {
         const [latest, fs, packed, [held, missing]] = yield* Effect.all([released, FileSystem.FileSystem, files, Effect.partition(['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_FEED_BUCKET'], (variable) => Effect.mapError(Config.String(variable), Function.constant(variable)))]);

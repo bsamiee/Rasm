@@ -12,7 +12,7 @@ const Tag = Schema.Struct({ tag: Schema.String, version: Schema.SemVerFromString
 
 const execute = executor(
     Schema.Struct({
-        dryRun: Schema.Boolean.annotate({ description: 'Prints each move and writes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey),
+        dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
         packages: Schema.Array(Schema.String).annotate({ description: 'Package folders, each passed as --package-path' }),
         requirements: Schema.Array(Schema.Struct({ package: Schema.String, url: Schema.String, from: Schema.SemVerFromString })).annotate({ description: 'Remote requirements with a range up to the next major' }),
     }).annotate({
