@@ -18,6 +18,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./log-record": "./log-record.ts",
         "./logging": "./logging.ts",
         "./otlp": "./otlp.ts",
         "./rotating-file": "./rotating-file.ts",
@@ -32,6 +33,7 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./log-record": "./dist/log-record.js",
             "./logging": "./dist/logging.js",
             "./otlp": "./dist/otlp.js",
             "./rotating-file": "./dist/rotating-file.js",
