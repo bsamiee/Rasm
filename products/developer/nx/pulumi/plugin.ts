@@ -84,16 +84,14 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
             const inputs = [named, `^${named}`, ...(hosted ? [program, { ...program, dependencies: true as const }] : [])];
             const builds = hosted ? [hosts?.buildTargetName ?? 'build--*'] : [...(tracked.has(entry) ? [] : ['build--*']), ...(untracked.isDisjointFrom(globs) ? [] : ['^build--*'])];
             const order = (verb: string) => [...builds, `^${verb}--*`, ...(hosted ? [{ projects, target: `${verb}--*` }] : [])];
-            const run = (args: readonly string[], dependsOn: ReturnType<typeof order> = []): TargetConfiguration => {
-                return {
-                    executor: 'nx:run-commands',
-                    options: { command: ['node', posix.relative(root, entry), ...args], cwd: root },
-                    dependsOn: [hosted ? { projects, target: 'codegen--*' } : 'codegen--*', ...dependsOn],
-                    parallelism: false,
-                    inputs: [...inputs, ...(hosted && dependsOn.length > 0 ? [{ dependentTasksOutputFiles: '**/*' }] : [])],
-                    metadata: { description: `Runs Pulumi program ${name}` },
-                };
-            };
+            const run = (args: readonly string[], dependsOn: ReturnType<typeof order> = []): TargetConfiguration => ({
+                executor: 'nx:run-commands',
+                options: { command: ['node', posix.relative(root, entry), ...args], cwd: root },
+                dependsOn: [hosted ? { projects, target: 'codegen--*' } : 'codegen--*', ...dependsOn],
+                parallelism: false,
+                inputs: [...inputs, ...(hosted && dependsOn.length > 0 ? [{ dependentTasksOutputFiles: '**/*' }] : [])],
+                metadata: { description: `Runs Pulumi program ${name}` },
+            });
             const runs = { 'install--pulumi': run(['install'], order('install')), 'deploy--pulumi': { ...run(['deploy'], order('deploy')), configurations }, 'dry-run--pulumi': { ...run(['deploy', '--operation=preview']), configurations } };
             return [file, { projects: { [root]: { metadata: { technologies: ['pulumi'] }, targets: { ...(hosted ? {} : targets), ...runs } } } }];
         }),
