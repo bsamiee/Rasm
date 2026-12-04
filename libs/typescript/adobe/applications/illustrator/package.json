@@ -2,7 +2,7 @@
     "name": "@rasm/illustrator",
     "version": "0.1.0",
     "private": true,
-    "description": "Illustrator object model inside the application, with dialog suppression, script evaluation, PNG captures, and the current tool, in ExtendScript the alert suppression around do javascript bodies, and on Node the preferences each build writes and the tool shortcuts its active shortcut set declares",
+    "description": "Illustrator object model for UXP plugins and ExtendScript: dialog suppression, script evaluation, PNG captures, declarations, preferences, and tools",
     "license": "MIT",
     "repository": {
         "type": "git",
