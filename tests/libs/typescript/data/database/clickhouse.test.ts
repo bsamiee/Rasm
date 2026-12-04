@@ -6,7 +6,7 @@ import { Column } from '@rasm/database/column';
 import { Table } from '@rasm/database/table';
 import { containers } from '@rasm/testing/containers';
 import { ClickHouseContainer, type StartedClickHouseContainer } from '@testcontainers/clickhouse';
-import { Array, BigDecimal, Context, Effect, Layer, Number, Option, Predicate, Ref, Schema, Struct } from 'effect';
+import { Array, BigDecimal, Context, DateTime, Duration, Effect, Layer, Number, Option, Predicate, Ref, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
 import { declared, pending, reconciling, sampled, type Store, stored } from '#/reconciling';
 
@@ -306,6 +306,126 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
             const left = yield* stored('people');
             yield* Catalog.reconcile(declared([people]));
             assert.deepStrictEqual({ failed: store.fault(failed), left, settled: yield* Effect.all({ tables: store.tables, stored: stored('people') }) }, { failed: '6', left: [row], settled: { tables: ['people'], stored: [row] } });
+        }),
+    );
+    it.effect(
+        'inserts, selects with ranges and exclusions, counts, checks existence, streams typed rows, and refuses non-positive MergeTree expiries',
+        Effect.fnUntraced(function* () {
+            const metrics = Table.make('metricEvents', {
+                id: Column.Uuid,
+                groupName: Schema.String,
+                count: Schema.Int,
+                bigCount: Schema.NullOr(Schema.BigIntFromString),
+                ratio: Schema.Finite,
+                active: Schema.NullOr(Schema.BooleanFromBit),
+                createdAt: Schema.DateTimeUtcFromString,
+                updatedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+                rawBytes: Column.Bytes,
+                maybeBytes: Schema.NullOr(Column.Bytes),
+                tags: Schema.String.pipe(Schema.Array, Schema.fromJsonString),
+                weights: Schema.fromJsonString(Schema.Record(Schema.String, Schema.Finite)),
+                points: Schema.Struct({ name: Schema.String, score: Schema.Finite }).pipe(Schema.Array, Schema.fromJsonString),
+                note: Schema.NullOr(Schema.String),
+            });
+            const infinite = Table.make('bad_infinite', { id: Schema.String, at: Schema.DateTimeUtcFromString }, { mergeTree: { expires: { column: 'at', after: Duration.infinity } } });
+            const zeroed = Table.make('bad_zero', { id: Schema.String, at: Schema.DateTimeUtcFromString }, { mergeTree: { expires: { column: 'at', after: Duration.zero } } });
+            const start = DateTime.makeUnsafe('2026-01-01T00:00:00.123Z');
+            const binary = Uint8Array.of(0, 0xff, 0);
+            const second = {
+                id: '01900000-0000-7000-8000-000000000002',
+                groupName: 'a',
+                count: 2,
+                bigCount: 9_223_372_036_854_775_807n,
+                ratio: 1.5,
+                active: false,
+                createdAt: DateTime.add(start, { seconds: 10 }),
+                updatedAt: DateTime.add(start, { seconds: 15 }),
+                rawBytes: new Uint8Array(),
+                maybeBytes: Uint8Array.of(1, 0xfe),
+                tags: [],
+                weights: {},
+                points: [],
+                note: 'keep',
+            };
+            const batch = Array.make(
+                {
+                    id: '01900000-0000-7000-8000-000000000001',
+                    groupName: 'a',
+                    count: 1,
+                    bigCount: null,
+                    ratio: 0.5,
+                    active: true,
+                    createdAt: start,
+                    updatedAt: null,
+                    rawBytes: binary,
+                    maybeBytes: null,
+                    tags: ['x', 'y'],
+                    weights: { k: 1.5 },
+                    points: [{ name: 'p', score: 2 }],
+                    note: null,
+                },
+                second,
+                {
+                    id: '01900000-0000-7000-8000-000000000003',
+                    groupName: 'b',
+                    count: 3,
+                    bigCount: -9_223_372_036_854_775_808n,
+                    ratio: 2.5,
+                    active: null,
+                    createdAt: DateTime.add(start, { seconds: 20 }),
+                    updatedAt: null,
+                    rawBytes: Uint8Array.of(0xab),
+                    maybeBytes: null,
+                    tags: ['z'],
+                    weights: { m: 2.5 },
+                    points: [{ name: 'q', score: 3 }],
+                    note: 'other',
+                },
+            );
+            yield* Catalog.reconcile(declared([metrics]));
+            const inserted = yield* Table.insert(metrics, batch);
+            const infiniteError = yield* Effect.flip(Catalog.reconcile(declared([infinite])));
+            const zeroError = yield* Effect.flip(Catalog.reconcile(declared([zeroed])));
+            assert.deepStrictEqual(
+                {
+                    inserted,
+                    fetched: yield* Table.get(metrics, { id: second.id }),
+                    byBytes: (yield* Table.select(metrics, { rawBytes: [binary] })).map(Struct.get('count')),
+                    byTags: (yield* Table.select(metrics, { tags: [['x', 'y']] })).map(Struct.get('count')),
+                    nullNotes: (yield* Table.select(metrics, { note: [null] }, { order: ['count'] })).map(Struct.get('count')),
+                    nullOrKeep: (yield* Table.select(metrics, { note: [null, 'keep'] }, { order: ['count'] })).map(Struct.get('count')),
+                    excluded: (yield* Table.select(metrics, { groupName: { not: ['b'] }, note: { not: [null] } }, { order: ['count'] })).map(Struct.get('count')),
+                    ranged: (yield* Table.select(metrics, { createdAt: { between: [DateTime.add(start, { seconds: 5 }), DateTime.add(start, { seconds: 25 })] }, active: [null, false] }, { order: ['count'] })).map(Struct.get('count')),
+                    paged: (yield* Table.select(metrics, {}, { order: [{ descending: 'count' }], limit: 1, offset: 1 })).map(Struct.get('count')),
+                    skipped: (yield* Table.select(metrics, {}, { order: ['count'], offset: 1 })).map(Struct.get('count')),
+                    perGroup: (yield* Table.select(metrics, {}, { order: [{ descending: 'count' }], limit: 1, per: 'groupName' })).map(Struct.get('count')),
+                    total: yield* Table.count(metrics),
+                    exists: yield* Table.exists(metrics, { count: { gt: 2 } }),
+                    absent: yield* Table.exists(metrics, { count: { gt: 10 } }),
+                    streamed: yield* Stream.runCollect(Table.stream(metrics, {}, { order: ['count'] })),
+                    infiniteRefusal: infiniteError._tag === 'ReconcileError' ? infiniteError.findings : infiniteError,
+                    zeroRefusal: zeroError._tag === 'ReconcileError' ? zeroError.findings : zeroError,
+                },
+                {
+                    inserted: batch,
+                    fetched: Option.some(second),
+                    byBytes: [1],
+                    byTags: [1],
+                    nullNotes: [1],
+                    nullOrKeep: [1, 2],
+                    excluded: [2],
+                    ranged: [2, 3],
+                    paged: [2],
+                    skipped: [2, 3],
+                    perGroup: [2, 3],
+                    total: 3,
+                    exists: true,
+                    absent: false,
+                    streamed: batch,
+                    infiniteRefusal: [{ table: 'bad_infinite', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTreeExpires' } }],
+                    zeroRefusal: [{ table: 'bad_zero', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTreeExpires' } }],
+                },
+            );
         }),
     );
 };

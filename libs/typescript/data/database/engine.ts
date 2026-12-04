@@ -54,6 +54,7 @@ interface RowParts {
     readonly name: string;
     readonly owner: Statement.Fragment;
     readonly prefix: Statement.Fragment;
+    readonly written: readonly Column[];
     readonly ignore: Statement.Fragment;
     readonly value: (entry: Column, scalar: WireScalar) => Statement.Fragment;
     readonly keys: (scope?: Statement.Fragment) => Statement.Fragment;
@@ -76,7 +77,7 @@ interface RowDialect {
     readonly offset?: (sql: SqlClient.SqlClient, offset: number) => Statement.Fragment;
     readonly member?: (sql: SqlClient.SqlClient, field: string) => Statement.Fragment;
     readonly insertion?: (sql: SqlClient.SqlClient, body: string, order: Statement.Fragment) => Statement.Fragment;
-    readonly insert?: (parts: RowParts, rows: readonly Readonly<Record<string, unknown>>[]) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError, SqlClient.SqlClient>;
+    readonly insert?: (parts: RowParts, body: string, rows: readonly Readonly<Record<string, unknown>>[]) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError, SqlClient.SqlClient>;
     readonly upsert?: (parts: BatchRowParts, body: string, set: readonly Column[]) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError, SqlClient.SqlClient>;
     readonly ensure?: (parts: BatchRowParts, body: string) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError, SqlClient.SqlClient>;
     readonly update?: (parts: RowParts, where: Statement.Fragment, assignments: Array.NonEmptyReadonlyArray<Assignment>) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError, SqlClient.SqlClient>;
@@ -202,11 +203,11 @@ const compileMembership = (sql: SqlClient.SqlClient, rows: RowDialect, entry: Co
     }
     return rows.negate === undefined ? sql`(${matched}) IS NOT TRUE` : rows.negate(sql, matched);
 };
-const compileWhereRule = (sql: SqlClient.SqlClient, rows: RowDialect, entry: Column, rule: WhereRule | undefined): Result.Result<Statement.Fragment, void> => {
+const compileWhereRule = (sql: SqlClient.SqlClient, prefix: Statement.Fragment, rows: RowDialect, entry: Column, rule: WhereRule | undefined): Result.Result<Statement.Fragment, void> => {
     if (rule === undefined) {
         return Result.failVoid;
     }
-    const column = Statement.fragment([sql(entry.name)]);
+    const column = sql`${prefix}${sql(entry.name)}`;
     if (Predicate.isString(rule)) {
         return Result.succeed(compileMembership(sql, rows, entry, column, rule, false));
     }
@@ -222,7 +223,7 @@ const compileWhereRule = (sql: SqlClient.SqlClient, rows: RowDialect, entry: Col
     ];
     return Array.isReadonlyArrayNonEmpty(clauses) ? Result.succeed(sql.and(clauses)) : Result.failVoid;
 };
-const compileWhere = (sql: SqlClient.SqlClient, rows: RowDialect, all: readonly Column[], rules: WhereRules) => sql.and(Array.filterMap(all, (entry) => compileWhereRule(sql, rows, entry, rules[entry.name])));
+const compileWhere = (sql: SqlClient.SqlClient, prefix: Statement.Fragment, rows: RowDialect, all: readonly Column[], rules: WhereRules) => sql.and(Array.filterMap(all, (entry) => compileWhereRule(sql, prefix, rows, entry, rules[entry.name])));
 const compileOrderBy = (sql: SqlClient.SqlClient, keys: RowParts['keys'], ordering: readonly OrderTerm[], scope: Statement.Fragment) => sql.csv([...ordering.map(({ name, descending }) => (descending ? sql`${scope}${sql(name)} DESC` : sql`${scope}${sql(name)}`)), keys(scope)]);
 const applyPagination = (sql: SqlClient.SqlClient, rows: RowDialect, base: Statement.Statement<SqlConnection.Row>, limit: Option.Option<number>, offset: Option.Option<number>): Statement.Statement<SqlConnection.Row> => {
     if (Option.isSome(limit) && Option.isSome(offset)) {
@@ -235,13 +236,14 @@ const applyPagination = (sql: SqlClient.SqlClient, rows: RowDialect, base: State
 };
 const compileSelect = (parts: RowParts, rows: RowDialect, all: readonly Column[], { where: rules, order: ordering, limit, offset, per }: SelectOptions): Statement.Statement<SqlConnection.Row> => {
     const { sql, owner, prefix, keys, reads } = parts;
-    const filter = compileWhere(sql, rows, all, rules);
+    const filter = compileWhere(sql, prefix, rows, all, rules);
     const innerOrder = compileOrderBy(sql, keys, ordering, prefix);
     if (Option.isSome(limit) && Option.isSome(per)) {
         const outer = sql.literal('t.');
         const position = sql('#position');
         const bounds = Option.isSome(offset) ? sql`t.${position} > ${offset.value} AND t.${position} <= ${offset.value + limit.value}` : sql`t.${position} <= ${limit.value}`;
-        return sql`SELECT ${reads(outer)} FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY ${sql(per.value)} ORDER BY ${innerOrder}) AS ${position} FROM ${owner} WHERE ${filter}) t WHERE ${bounds} ORDER BY ${sql.csv([sql`${outer}${sql(per.value)}`, compileOrderBy(sql, keys, ordering, outer)])}`;
+        const selected = sql.csv(all.map(({ name }) => sql`${prefix}${sql(name)}`));
+        return sql`SELECT ${reads(outer)} FROM (SELECT ${selected}, ROW_NUMBER() OVER (PARTITION BY ${prefix}${sql(per.value)} ORDER BY ${innerOrder}) AS ${position} FROM ${owner} WHERE ${filter}) t WHERE ${bounds} ORDER BY ${sql.csv([sql`${outer}${sql(per.value)}`, compileOrderBy(sql, keys, ordering, outer)])}`;
     }
     const base = sql`SELECT ${reads()} FROM ${owner} WHERE ${filter} ORDER BY ${innerOrder}`;
     return applyPagination(sql, rows, base, limit, offset);
@@ -253,7 +255,7 @@ const compileAssignments = (written: readonly Column[], patch: Readonly<Record<s
     });
 const compileInsert = (parts: RowParts, rows: RowDialect, batch: Option.Option<BatchRowParts>, body: string, rawRows: readonly Readonly<Record<string, unknown>>[]) => {
     if (rows.insert !== undefined) {
-        return rows.insert(parts, rawRows);
+        return rows.insert(parts, body, rawRows);
     }
     return Option.isSome(batch) ? batch.value.insertInto(body, parts.reads()) : unsupported(parts.sql.driver, 'insert');
 };
@@ -262,7 +264,7 @@ const compileUpdate = (parts: RowParts, rows: RowDialect, all: readonly Column[]
         return unsupported(parts.sql.driver, 'update');
     }
     const assignments = compileAssignments(written, patch);
-    return Array.isReadonlyArrayNonEmpty(assignments) ? rows.update(parts, compileWhere(parts.sql, rows, all, rules), assignments) : Effect.succeed<readonly SqlConnection.Row[]>([]);
+    return Array.isReadonlyArrayNonEmpty(assignments) ? rows.update(parts, compileWhere(parts.sql, parts.prefix, rows, all, rules), assignments) : Effect.succeed<readonly SqlConnection.Row[]>([]);
 };
 const buildBatchParts = (parts: RowParts, rows: RowDialect, written: readonly Column[], identifying: readonly Column[]): Option.Option<BatchRowParts> => {
     if (rows.member === undefined || rows.insertion === undefined) {
@@ -292,9 +294,9 @@ const buildFragments = (sql: SqlClient.SqlClient, rows: RowDialect, { name, colu
     const identity = scopedReads(sql, rows, identifying, unqualified);
     const ignore = sql`ON CONFLICT (${keys()}) DO NOTHING`;
     const atomic = rows.atomic ?? Engine.transaction;
-    const parts: RowParts = { sql, atomic, name, owner, prefix, ignore, value, keys, reads, identity, aliases };
+    const parts: RowParts = { sql, atomic, name, owner, prefix, written, ignore, value, keys, reads, identity, aliases };
     const batch = buildBatchParts(parts, rows, written, identifying);
-    const where: Fragments['where'] = (rules) => compileWhere(sql, rows, all, rules);
+    const where: Fragments['where'] = (rules) => compileWhere(sql, prefix, rows, all, rules);
     return {
         sql,
         owner,
