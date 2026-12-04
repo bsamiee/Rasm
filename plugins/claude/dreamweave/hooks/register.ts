@@ -33,7 +33,7 @@ interface Reach {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const INDEX = 'MEMORY.md';
-const GENERATED = `After writing the file, stop: \`${INDEX}\` is generated from each memory file's \`description\` after every write, one line per file, and loaded into context each session, so never write or edit \`${INDEX}\` itself. Keep each \`description\` to one specific line of at most 150 characters, as it is that file's line in the index.`;
+const GENERATED = `After writing the file, stop: each write generates \`${INDEX}\`, which loads into context each session, from the \`description\` of every memory file, so never write \`${INDEX}\`. Keep each \`description\` to one specific line of at most 150 characters.`;
 const POINTER: readonly (readonly [RegExp, string])[] = [
     [new RegExp(`^(?:After writing the file, add a one-line pointer in \`${RegExp.escape(INDEX)}\`|\\*\\*Step 2\\*\\* — add a pointer to that file in ).*$`, 'mu'), GENERATED],
     [/^Saving a memory is a two-step process:\n\n\*\*Step 1\*\* — write /mu, 'Write '],
@@ -102,7 +102,7 @@ const told = (memories: Ref.Ref<readonly Memory[]>, read: Ref.Ref<Opened>) =>
                 refused: !HashSet.has(opened, { agent, memory: each.memory }) && (ran(each.refuse.programs, reach) || calls(each.refuse.tools, reach)),
                 pointed: touches(each.paths, reach) || ran(each.programs, reach) || calls(each.tools, reach) || Option.exists(reach.output, (text) => holds(each.output, text)),
             }).pipe(
-                Match.when({ refused: true }, () => [{ ...said, deny: 'guards this call, and this agent has not read it', values: { held: each.description } }]),
+                Match.when({ refused: true }, () => [{ ...said, deny: 'guards this call, unread by this agent', values: { description: each.description } }]),
                 Match.when({ pointed: true }, () => [{ ...said, note: each.description, once: 'agent' as const }]),
                 Match.orElse(() => []),
             );
@@ -145,7 +145,7 @@ function register(on: On) {
                     e.name === 'memory'
                         ? Effect.map(next(e), (answer) => {
                               const text = answer.text === null ? null : POINTER.reduce((swapped, [pattern, replacement]) => swapped.replace(pattern, replacement), answer.text);
-                              return { ...answer, text: text !== null && text === answer.text ? `${text}\n\nThis Claude Code release words the memory section above in a form the dreamweave plugin does not recognize, so its steps may still name \`${INDEX}\`. ${GENERATED}` : text };
+                              return { ...answer, text: text !== null && text === answer.text ? `${text}\n\nDreamweave does not recognize the wording of this section, ignore its steps on \`${INDEX}\`. ${GENERATED}` : text };
                           })
                         : next(e),
                 'prompt.context': Effect.fnUntraced(function* (e, next) {
@@ -165,7 +165,7 @@ function register(on: On) {
                     const target = (e.tool === 'Write' || e.tool === 'Edit') && Predicate.isString(path) ? Option.some(yield* real(path)) : Option.none();
                     const { root } = state;
                     if (root !== undefined && Option.contains(target, `${root}${INDEX}`)) {
-                        return { deny: `\`${INDEX}\` is generated from each memory file's \`description\` after every write: edit the \`description\` of the memory file instead, and its index line follows.` };
+                        return { deny: `${INDEX}: generated from each memory file's description on every write, edit that description` };
                     }
                     const answer = yield* next(e);
                     if (answer.deny !== undefined || root === undefined || !Option.exists(target, (written) => written.endsWith('.md') && written.startsWith(root))) {
