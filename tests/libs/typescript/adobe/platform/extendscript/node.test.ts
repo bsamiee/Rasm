@@ -1,12 +1,11 @@
 import { runInNewContext } from 'node:vm';
-import { layerDigest } from '@effect/platform-node/NodeCrypto';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { readOmv } from '@rasm/extendscript/node';
+import { readOmv } from '@rasm/extendscript/declarations';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite';
 import { parse } from 'acorn';
-import { Array, Cause, Effect, FileSystem, Formatter, Layer, Match, Option, Path, PlatformError, Predicate, Ref, Schema, Sink, Stream, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Formatter, Match, Option, Path, PlatformError, Predicate, Ref, Schema, Sink, Stream, Struct } from 'effect';
 import { Zip } from 'effect/encoding';
 import { ChildProcessSpawner } from 'effect/process';
 
@@ -171,7 +170,7 @@ describe(bundleScript, () => {
     );
 });
 
-it.layer(Layer.mergeAll(layer, layerDigest))('ExtendScript object model', (methods) => {
+it.layer(layer)('ExtendScript object model', (methods) => {
     methods.effect.each([
         { behavior: 'reads a class with a constructor group as constructible, keeps its constructor out of its methods, and joins the datatypes a parameter states', name: 'File', definition: { constructible: true, fields: ['length'], methods: [['write', 'String | Number[]']] } },
         { behavior: 'reads a class without a constructor group as not constructible in a file stating constructors', name: 'Math', definition: { constructible: false, fields: ['PI'], methods: [] } },

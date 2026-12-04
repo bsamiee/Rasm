@@ -1,6 +1,5 @@
 import { parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { layerDigest } from '@effect/platform-node/NodeCrypto';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
@@ -108,7 +107,7 @@ Effect.gen(function* () {
         descriptors,
         gracefulShutdownTimeout: exitWindow,
         provider: preferences,
-        app: tools(identifier).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Applications.layer)), Layer.provide([layerNodeHttpOptions({ keepAlive: true }), layerDigest]), Layer.provideMerge(application)),
+        app: tools(identifier).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Applications.layer)), Layer.provide(layerNodeHttpOptions({ keepAlive: true })), Layer.provideMerge(application)),
         ending: ended,
     });
 }).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Job.layer, UnifiedLog, KernelStatistics), layer)), runMain({ teardown: NodeTelemetry.teardown }));

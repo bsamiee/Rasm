@@ -21,8 +21,8 @@
     "exports": {
         "./completion": "./completion.ts",
         "./debug-adapter": "./debug-adapter.node.ts",
+        "./declarations": "./declarations.node.ts",
         "./host": "./host.es5.ts",
-        "./node": "./declarations.node.ts",
         "./script": "./script.node.ts",
         "./vite": "./vite.node.ts",
         "./package.json": "./package.json"
@@ -34,8 +34,8 @@
         "exports": {
             "./completion": "./dist/completion.js",
             "./debug-adapter": "./dist/debug-adapter.node.js",
+            "./declarations": "./dist/declarations.node.js",
             "./host": "./dist/host.es5.js",
-            "./node": "./dist/declarations.node.js",
             "./script": "./dist/script.node.js",
             "./vite": "./dist/vite.node.js",
             "./package.json": "./package.json"

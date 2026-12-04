@@ -3,7 +3,7 @@ import process from 'node:process';
 import { isSea } from 'node:sea';
 import { readDocuments } from '@rasm/aftereffects/scripting/declarations.node';
 import { readReference } from '@rasm/aftereffects/scripting/reference.node' with { type: 'macro' };
-import { readOmv } from '@rasm/extendscript/node';
+import { readOmv } from '@rasm/extendscript/declarations';
 import { readInstalledOmv } from '@rasm/illustrator/scripting/declarations.node';
 import { source as indesign } from '@rasm/indesign/scripting/declarations.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
