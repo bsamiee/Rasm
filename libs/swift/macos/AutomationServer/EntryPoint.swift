@@ -87,34 +87,30 @@ package enum AutomationServer {
         cachedDefinition: @escaping @Sendable (Installation) -> URL?,
     ) -> ClosureService {
         ClosureService { @MainActor in
-            do {
-                try disclaimed.get()
-                let claim = try Installation(at: Bundle.main.bundleURL).claim
-                do { try ForegroundGrant.recover() } catch { logger.error("front list recovery failed", error: error) }
-                let updater = Updater()
-                let dictionaries = ScriptingDictionaries(cachedDefinition: cachedDefinition)
-                let sessions = SessionRegistry()
-                defer { extendLifetime(updater) }
-                let calls = DispatchQueue(label: "\(AutomationRequest.self).calls", attributes: .concurrent)
-                let output = DispatchSerialQueue(label: "\(AutomationRequest.self).output")
-                let matching: @Sendable () -> NSPredicate = { claim?.predicate ?? NSPredicate(value: true) }
-                let served = await Result {
-                    try await RPCServer.serve(
-                        reading: FileHandle.standardInput.bytes.jsonLines.cancelOnGracefulShutdown(),
-                        writing: { line in _ = try await withTaskExecutorPreference(output) { try FileDescriptor.standardOutput.writeAll(line) } },
-                        onDrop: { failure in logger.debug("dropped", error: failure) },
-                        { (request: AutomationRequest) in
-                            try await withTaskExecutorPreference(calls) {
-                                try await request.perform(matching: matching, dictionaries: dictionaries, sessions: sessions)
-                            }
-                        },
-                    )
-                }
-                await withTaskCancellationShield { await sessions.finish() }
-                try served.get()
-            } catch let failure as RPCFailure where failure.reason.is(\.cancelled) {
-                logger.info("canceled")
+            try disclaimed.get()
+            let claim = try Installation(at: Bundle.main.bundleURL).claim
+            do { try ForegroundGrant.recover() } catch { logger.error("front list recovery failed", error: error) }
+            let updater = Updater()
+            let dictionaries = ScriptingDictionaries(cachedDefinition: cachedDefinition)
+            let sessions = SessionRegistry()
+            defer { extendLifetime(updater) }
+            let calls = DispatchQueue(label: "\(AutomationRequest.self).calls", attributes: .concurrent)
+            let output = DispatchSerialQueue(label: "\(AutomationRequest.self).output")
+            let matching: @Sendable () -> NSPredicate = { claim?.predicate ?? NSPredicate(value: true) }
+            let served = await Result { () async throws(RPCFailure) in
+                try await RPCServer.serve(
+                    reading: FileHandle.standardInput.bytes.jsonLines.cancelOnGracefulShutdown(),
+                    writing: { line in _ = try await withTaskExecutorPreference(output) { try FileDescriptor.standardOutput.writeAll(line) } },
+                    onDrop: { failure in logger.debug("dropped", error: failure) },
+                    { (request: AutomationRequest) in
+                        try await withTaskExecutorPreference(calls) {
+                            try await request.perform(matching: matching, dictionaries: dictionaries, sessions: sessions)
+                        }
+                    },
+                )
             }
+            await withTaskCancellationShield { await sessions.finish() }
+            do throws(RPCFailure) { try served.get() } catch  where error.reason.is(\.cancelled) { logger.info("canceled") }
         }
     }
 
