@@ -1,8 +1,9 @@
 import { Array, Data, HashSet, Match, Option, String } from 'effect';
 import { Integer } from '#/evaluation/arithmetic';
+import { Binding } from '#/evaluation/binding';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
-import { Binding, type Scope } from '#/evaluation/value';
+import type { Scope } from '#/evaluation/scope';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

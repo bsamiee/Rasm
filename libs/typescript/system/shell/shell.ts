@@ -7,7 +7,7 @@ import { builtins, interpret } from '#/analysis/walk';
 import { ShellError } from '#/error';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
-import { Scope } from '#/evaluation/value';
+import { Scope } from '#/evaluation/scope';
 import { catalog } from '#/programs/catalog';
 import type { Usage } from '#/programs/usage';
 import { interpolate } from '#/syntax/construction';

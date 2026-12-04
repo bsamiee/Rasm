@@ -4,7 +4,7 @@ import { BinTestOperator, createSourceIndex, type DblQuoted, type File, type Nod
 import type { Invocation, Place } from '#/analysis/invocation';
 import type { ShellError } from '#/error';
 import { expand } from '#/evaluation/expansion';
-import { type Expansion, Role, type Scope } from '#/evaluation/value';
+import type { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -77,18 +77,18 @@ class Tree extends Data.Class<{
         return Option.map(redirect, (held) => ({ redirect: held, expands: held.word?.parts.every((part) => part.type === 'Lit' && !part.value.includes('\\')) ?? false, strips: held.op === RedirOperator.DashHdoc }));
     }
 
-    role(word: Word): Role {
+    role(word: Word) {
         const link = this.links.get(word);
         const placed = Match.value({ parent: link?.parent ?? null, prop: link?.prop ?? null }).pipe(
-            Match.when({ parent: { type: 'Redirect', op: Match.is(RedirOperator.Hdoc, RedirOperator.DashHdoc, RedirOperator.WordHdoc) } }, () => Role.Operand()),
-            Match.when({ parent: { type: 'Redirect' } }, () => Role.Redirect()),
-            Match.when({ parent: { type: 'Assign' }, prop: 'value' }, () => Role.Assignment()),
-            Match.when({ parent: { type: 'CaseItem' } }, () => Role.Pattern()),
-            Match.when({ parent: { type: 'BinaryTest', op: Match.is(BinTestOperator.TsMatch, BinTestOperator.TsMatchShort, BinTestOperator.TsNoMatch) }, prop: 'y' }, () => Role.Pattern()),
-            Match.when({ parent: { type: Match.is('CaseClause', 'BinaryTest', 'UnaryTest', 'TestClause', 'ParenTest') } }, () => Role.Operand()),
-            Match.orElse(() => Role.Argument()),
+            Match.when({ parent: { type: 'Redirect', op: Match.is(RedirOperator.Hdoc, RedirOperator.DashHdoc, RedirOperator.WordHdoc) } }, () => 'Operand' as const),
+            Match.when({ parent: { type: 'Redirect' } }, () => 'Redirect' as const),
+            Match.when({ parent: { type: 'Assign' }, prop: 'value' }, () => 'Assignment' as const),
+            Match.when({ parent: { type: 'CaseItem' } }, () => 'Pattern' as const),
+            Match.when({ parent: { type: 'BinaryTest', op: Match.is(BinTestOperator.TsMatch, BinTestOperator.TsMatchShort, BinTestOperator.TsNoMatch) }, prop: 'y' }, () => 'Pattern' as const),
+            Match.when({ parent: { type: Match.is('CaseClause', 'BinaryTest', 'UnaryTest', 'TestClause', 'ParenTest') } }, () => 'Operand' as const),
+            Match.orElse(() => 'Argument' as const),
         );
-        return Option.match(this.heredoc(word), { onNone: () => placed, onSome: ({ expands }) => Role.Heredoc({ expands }) });
+        return Option.match(this.heredoc(word), { onNone: () => placed, onSome: ({ expands }) => (expands ? 'Heredoc' : 'VerbatimHeredoc') });
     }
 
     // --- [POSITIONS]
@@ -143,7 +143,7 @@ class Script extends Data.Class<{
 
     // --- [EXPANSION]
 
-    expand(word: Word, scope: Scope = this.scope): readonly [Expansion, Scope] {
+    expand(word: Word, scope: Scope = this.scope): readonly [ReturnType<typeof expand>['expansion'], Scope] {
         const { expansion, scope: next } = expand(word, scope, this.dialect, {
             braces: (node) => Option.fromUndefinedOr(this.braces.get(node)),
             role: this.tree.role(word),

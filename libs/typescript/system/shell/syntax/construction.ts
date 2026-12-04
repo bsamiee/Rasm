@@ -196,7 +196,7 @@ const carry = (node: Word | WordPart, origin: Option.Option<Script>): Result.Res
             const held = yield* Array.get(path, path.length - (node.type === 'Word' ? 1 : 2));
             const word = yield* Option.liftPredicate(held.node, (found): found is Word => found.type === 'Word');
             const quoted = path.slice(0, -1).some(({ node: outer }) => outer.type === 'CmdSubst' && outer.backquotes);
-            yield* Option.liftPredicate(word, (found) => tree.role(found)._tag === 'Argument' && !quoted);
+            yield* Option.liftPredicate(word, (found) => tree.role(found) === 'Argument' && !quoted);
             return Content.Source({ fragment: text.slice(tree.start(node), tree.located(node.end)), command: false });
         }),
         refusal('Value'),

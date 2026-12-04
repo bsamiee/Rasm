@@ -1,8 +1,9 @@
 import { Array, Combiner, Data, Effect, Equal, HashMap, HashSet, Option, Record, Struct } from 'effect';
 import type { Stmt } from 'sh-syntax';
 import type { Invocation } from '#/analysis/invocation';
+import { Binding } from '#/evaluation/binding';
 import type { Origin } from '#/evaluation/origin';
-import { Binding, Scope, trace } from '#/evaluation/value';
+import { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
 import type { Script } from '#/syntax/script';
 
@@ -20,7 +21,7 @@ const status = '?';
 
 class Variable extends Data.Class<{ readonly values: HashSet.HashSet<Binding>; readonly exported: boolean }> {
     get origins(): HashSet.HashSet<Origin> {
-        return HashSet.reduce(this.values, HashSet.empty<Origin>(), (origins, binding) => HashSet.union(origins, trace(binding)));
+        return HashSet.reduce(this.values, HashSet.empty<Origin>(), (origins, binding) => HashSet.union(origins, Binding.origins(binding)));
     }
 
     get binding(): Binding {

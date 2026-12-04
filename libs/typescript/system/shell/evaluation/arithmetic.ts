@@ -1,7 +1,8 @@
 import { Array, Data, Equal, HashMap, HashSet, Match, Option, Predicate, String } from 'effect';
 import { type ArithmExpr, BinAritOperator, type BinaryArithm, LangVariant, UnAritOperator, type UnaryArithm, type Word } from 'sh-syntax';
+import { Binding } from '#/evaluation/binding';
 import { Origin } from '#/evaluation/origin';
-import { Binding, binding, type Scope } from '#/evaluation/value';
+import type { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -106,10 +107,11 @@ const read = (text: string, scope: Scope, dialect: Dialect, visited: HashSet.Has
     );
 };
 const name = (expression: ArithmExpr | null): Option.Option<string> => Option.flatMap(Option.liftPredicate(expression?.type === 'Word' ? expression.parts : [], Predicate.isTupleOf(1)), ([part]) => (part.type === 'Lit' && identifier.test(part.value) ? Option.some(part.value) : Option.none()));
-const join = (start: Scope, ends: readonly Scope[]): Scope => ends.reduce((scope, end) => HashMap.reduce(end.variables, scope, (merged, value, held) => (Equal.equals(Option.some(value), HashMap.get(start.variables, held)) ? merged : merged.set(held, binding(Option.none(), [Origin.Arithmetic()])))), start);
+const join = (start: Scope, ends: readonly Scope[]): Scope =>
+    ends.reduce((scope, end) => HashMap.reduce(end.variables, scope, (merged, value, held) => (Equal.equals(Option.some(value), HashMap.get(start.variables, held)) ? merged : merged.set(held, Binding.Unknown({ origins: HashSet.make(Origin.Arithmetic()) })))), start);
 const store = (target: Option.Option<string>, [scope, value]: Evaluated): Evaluated => {
     const text = Option.map(Option.liftPredicate(value, Integer.$is('Known')), (known) => `${known.value}`);
-    return [Option.match(target, { onNone: () => scope, onSome: (held) => scope.set(held, binding(text, [Origin.Arithmetic()])) }), value];
+    return [Option.match(target, { onNone: () => scope, onSome: (held) => scope.set(held, Binding.from(text, [Origin.Arithmetic()])) }), value];
 };
 const evaluate = (expression: ArithmExpr | null, scope: Scope, at: Operands): Evaluated =>
     Option.match(Option.fromNullOr(expression), {

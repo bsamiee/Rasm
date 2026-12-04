@@ -1,18 +1,21 @@
-import { Array, type Cause, Data, Effect, Equal, Function, HashMap, HashSet, Match, Option, Predicate, Record, Ref, Stream } from 'effect';
+import { Array, type Cause, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, Option, Predicate, Record, Ref, Stream } from 'effect';
 import { BinCmdOperator, type CallExpr, type Command, type Node, type Stmt, walk as visit, type Word } from 'sh-syntax';
 import { bind } from '#/analysis/binding';
 import { Invocation, Loop, Place, Program, Redirection, Stdin, Within, Written } from '#/analysis/invocation';
 import { Callee, Flow, State } from '#/analysis/state';
 import type { ShellError } from '#/error';
+import { Binding } from '#/evaluation/binding';
 import { unquote } from '#/evaluation/expansion';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
-import { Binding, Expanded, type Expansion, type Scope, trace } from '#/evaluation/value';
+import type { Scope } from '#/evaluation/scope';
 import type { Usage } from '#/programs/usage';
 import { posix } from '#/syntax/dialect';
 import type { Script } from '#/syntax/script';
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+type Expansion = ReturnType<Script['expand']>[0];
 
 type Form = (stmt: Stmt, state: State, context: Context) => Effect.Effect<Flow, ShellError>;
 type Transfer = (simple: SimpleCommand, invocation: Invocation) => Effect.Effect<Flow, ShellError>;
@@ -46,7 +49,6 @@ const declarators: ReadonlySet<string | undefined> = new Set(['local', 'declare'
 const chains: Partial<Record<BinCmdOperator, 'zero' | 'nonzero'>> = { [BinCmdOperator.AndStmt]: 'zero', [BinCmdOperator.OrStmt]: 'nonzero' };
 const pipes: ReadonlySet<number> = new Set([BinCmdOperator.Pipe, BinCmdOperator.PipeAll]);
 const escapes: Readonly<Record<string, string>> = { '%%': '%', '\\\\': '\\', '\\n': '\n', '\\t': '\t' };
-const blank = new Expanded({ fields: [Field.known('')], exact: true, refusals: [] });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -94,9 +96,9 @@ class Context extends Data.Class<{
         return held._tag === 'Known' && local ? Field.known(held.value) : Field.unknown(Origin.Variable({ name: 'PWD', origins: held._tag === 'Unknown' && local ? held.origins : HashSet.empty() }));
     }
 
-    expand(words: readonly (Word | null)[], scope: Scope): readonly [Scope, readonly Expansion[]] {
+    expand(words: readonly Word[], scope: Scope): readonly [Scope, readonly Expansion[]] {
         return Array.mapAccum(words, scope, (from, word) => {
-            const [expansion, to] = word === null ? [blank, from] : this.script.expand(word, from);
+            const [expansion, to] = this.script.expand(word, from);
             return [to, expansion];
         });
     }
@@ -180,9 +182,12 @@ const pass = (words: readonly Written[]): State['positional'] =>
     );
 const redirect = (stmt: Stmt, scope: Scope, context: Context): readonly Redirection[] =>
     stmt.redirs.map(({ op, n, word, hdoc }) => {
-        const [, [expansion = blank]] = context.expand(Array.fromNullishOr(hdoc ?? word), scope);
-        const target = expansion._tag === 'Expanded' ? Array.head(expansion.fields) : Option.some(Field.unknown(Origin.Unsupported()));
-        const body = Option.map(expansion._tag === 'Expanded' ? expansion.text : Option.none(), (written) => (hdoc === null ? `${written}\n` : written));
+        const expanded = Option.map(Option.fromNullOr(hdoc ?? word), (held) => context.script.expand(held, scope)[0]);
+        const target = Option.flatMap(expanded, (expansion) => (expansion._tag === 'Expanded' ? Array.head(expansion.fields) : Option.some(Field.unknown(Origin.Unsupported()))));
+        const body = Option.map(
+            Option.flatMap(expanded, (expansion) => (expansion._tag === 'Expanded' ? expansion.text : Option.none())),
+            (written) => (hdoc === null ? `${written}\n` : written),
+        );
         return Redirection.of(
             op,
             Option.map(Option.fromNullOr(n), ({ value }) => value),
@@ -305,7 +310,7 @@ const nest = Effect.fnUntraced(function* (simple: SimpleCommand, invocation: Inv
     const { context } = simple;
     const name = Option.getOrElse(invocation.name, () => '');
     const entered = Option.map(Array.last(args.collect('directory').flatMap(({ words }) => words)), ({ field }) => field.resolve(context.cwd(simple.scope)).text);
-    const pwd = Option.map(entered, Option.match({ onNone: () => Binding.Unknown({ origins: HashSet.empty() }), onSome: (value) => Binding.Known({ value }) }));
+    const pwd = Option.map(entered, Binding.from);
     const [scope, state] = Option.match(pwd, { onNone: () => [simple.scope, simple.state] as const, onSome: (binding) => [simple.scope.set('PWD', binding), simple.state.bind('PWD', binding)] as const });
     const environment = simple.assigns.reduce((held, { name: assigned, value }) => held.assign(assigned, HashSet.make(value.binding), true), state);
     const inside = context.enter(Within.Wrapper({ name })).set({ stage: Option.none(), background: false });
@@ -378,7 +383,7 @@ const chdir: Transfer = (simple, invocation) => {
     const target = Option.flatMap(named, (given) => Option.orElse(Array.head(given), () => scope.text('HOME')));
     const path = Option.flatMap(target, (directory) => (directory.startsWith('/') ? Option.some(directory) : Option.map(scope.text('PWD'), (base) => `${base}/${directory}`)));
     const moved = Option.map(path, (written) => Option.getOrElse(Field.known(written).resolve(Field.known('/')).text, () => written));
-    const pwd = Option.match(moved, { onNone: () => Binding.Unknown({ origins: HashSet.empty() }), onSome: (value) => Binding.Known({ value }) });
+    const pwd = Binding.from(moved);
     const present = Option.match(
         Option.filter(moved, () => Option.isNone(context.remote)),
         { onNone: () => Effect.succeed(false), onSome: context.walk.directory },
@@ -483,23 +488,40 @@ const resolve = Effect.fnUntraced(function* (simple: SimpleCommand, name: string
     return Flow.join(flows);
 });
 const execute = (expr: CallExpr, stmt: Stmt, state: State, scope: Scope, context: Context): Effect.Effect<Flow, ShellError> => {
-    const sources = [...expr.args, ...expr.assigns.map(({ value }) => value)];
-    const [after, expansions] = context.expand(sources, scope);
-    const fields = Array.zipWith(sources, expansions, (word, expansion) => {
-        const node = Option.filter(Option.fromNullOr(word), () => expansion._tag === 'Expanded' && expansion.fields.length === 1 && context.script === context.walk.origin);
+    const [afterArgs, argExpansions] = context.expand(expr.args, scope);
+    const [after, assignExpansions] = Array.mapAccum(expr.assigns, afterArgs, (from, { value }): readonly [Scope, Option.Option<Expansion>] =>
+        Option.match(Option.fromNullOr(value), {
+            onNone: () => [from, Option.none()],
+            onSome: (word) => {
+                const [expansion, to] = context.script.expand(word, from);
+                return [to, Option.some(expansion)];
+            },
+        }),
+    );
+    const words = Array.zipWith(expr.args, argExpansions, (word, expansion) => {
+        const node = Option.filter(Option.some(word), () => expansion._tag === 'Expanded' && expansion.fields.length === 1 && context.script === context.walk.origin);
         return expansion._tag === 'Expanded' ? expansion.fields.map((field) => new Written({ field, exact: expansion.exact, node })) : [];
-    });
-    const [words, values] = Array.splitAt(fields, expr.args.length);
-    const assigns = Array.zipWith(expr.assigns, values, ({ name }, held) => Array.take(held, 1).map((value) => ({ name: name?.value ?? '', value }))).flat();
+    }).flat();
+    const assigns = Array.zipWith(expr.assigns, assignExpansions, ({ name, value }, held) =>
+        Option.match(held, {
+            onNone: () => [{ name: name?.value ?? '', value: Written.of('') }],
+            onSome: (expansion) => {
+                const node = Option.filter(Option.fromNullOr(value), () => expansion._tag === 'Expanded' && expansion.fields.length === 1 && context.script === context.walk.origin);
+                return expansion._tag === 'Expanded' ? Array.take(expansion.fields, 1).map((field) => ({ name: name?.value ?? '', value: new Written({ field, exact: expansion.exact, node }) })) : [];
+            },
+        }),
+    ).flat();
     const redirections = redirect(stmt, scope, context);
-    const simple = new SimpleCommand({ stmt, words: words.flat(), assigns, redirections, scope, state: state.absorb(scope, after), context: context.set({ stdin: supply(redirections, context.at.stdin) }) });
-    const assigned = Array.zip(expr.assigns, expansions.slice(expr.args.length)).reduce((held, [assigning, expansion]) => {
+    const simple = new SimpleCommand({ stmt, words, assigns, redirections, scope, state: state.absorb(scope, after), context: context.set({ stdin: supply(redirections, context.at.stdin) }) });
+    const assigned = Array.zip(expr.assigns, assignExpansions).reduce((held, [assigning, expansion]) => {
         const [name, listed] = [assigning.name?.value ?? '', assigning.array !== null || assigning.index !== null || assigning.append];
         const exported = context.script.dialect.options.allexport || held.variables.get(name).exported;
-        return held.assign(name, HashSet.make(listed ? Binding.Unknown({ origins: HashSet.empty() }) : expansion.binding), exported);
+        const bound = listed ? Binding.Unknown({ origins: HashSet.empty() }) : Option.match(expansion, { onNone: () => Binding.Known({ value: '' }), onSome: (found) => found.binding });
+        return held.assign(name, HashSet.make(bound), exported);
     }, simple.state);
     const name = Option.flatMap(Array.head(simple.words), ({ text: written }) => written);
-    return Match.value({ refused: expansions.some((expansion) => expansion._tag === 'Refused'), bare: Array.isReadonlyArrayEmpty(simple.words), name: Option.getOrUndefined(name) }).pipe(
+    const refused = [...argExpansions, ...Array.getSomes(assignExpansions)].some((expansion) => expansion._tag === 'Refused');
+    return Match.value({ refused, bare: Array.isReadonlyArrayEmpty(simple.words), name: Option.getOrUndefined(name) }).pipe(
         Match.when({ refused: true }, () => Effect.succeed(Flow.of('exits', simple.state))),
         Match.when({ bare: true }, () => Effect.succeed(Flow.status(Option.some(assigned), Option.none()))),
         Match.when({ name: Match.string }, ({ name: program }) => resolve(simple, program)),
@@ -529,7 +551,7 @@ const declare = (clause: Extract<Command, { readonly type: 'DeclClause' }>, simp
 const enumerate = (clause: Extract<Command, { readonly type: 'ForClause' }>, items: readonly Word[], name: string, state: State, scope: Scope, context: Context): Effect.Effect<Flow, ShellError> => {
     const [, expansions] = context.expand(items, scope);
     const fields = expansions.flatMap((expansion) => (expansion._tag === 'Expanded' && expansion.exact ? expansion.fields.map((field) => field.text) : [Option.none<string>()]));
-    const origins = expansions.flatMap((expansion) => [...trace(expansion.binding)]);
+    const origins = HashSet.fromIterable(Iterable.flatMap(expansions, ({ binding }) => Binding.origins(binding)));
     const unroll = (given: readonly string[]) =>
         Effect.reduce(
             given,
@@ -539,7 +561,7 @@ const enumerate = (clause: Extract<Command, { readonly type: 'ForClause' }>, ite
     return Option.match(
         Option.filter(Option.all(fields), () => Array.isReadonlyArrayNonEmpty(items)),
         {
-            onNone: () => repeat(clause, state, context, (head) => head.bind(name, Binding.Unknown({ origins: HashSet.fromIterable(origins) }))),
+            onNone: () => repeat(clause, state, context, (head) => head.bind(name, Binding.Unknown({ origins }))),
             onSome: (given) => Effect.map(unroll(given), (flow) => flow.route({ zero: ['zero', 'breaks'], breaks: [] })),
         },
     );

@@ -1,13 +1,17 @@
 import { Array, Data, Filter, HashMap, HashSet, Match, Option, pipe, Predicate, Record, Struct } from 'effect';
 import { type ArithmExpr, type BraceExp, type DblQuoted, LangVariant, type Lit, type ParamExp, ParExpOperator, ParNamesOperator, type Replace, type SglQuoted, type Slice, type Word, type WordPart } from 'sh-syntax';
 import { evaluate } from '#/evaluation/arithmetic';
+import { Binding } from '#/evaluation/binding';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
 import { Content, Value } from '#/evaluation/parameter';
-import { Binding, binding, Expanded, type Expansion, Refused, Role, Scope } from '#/evaluation/value';
+import { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+type Role = 'Argument' | 'Assignment' | 'Heredoc' | 'VerbatimHeredoc' | 'Pattern' | 'Operand' | 'Redirect';
+type Expansion = Expanded | Refused;
 
 type Chunk = Data.TaggedEnum<{
     Text: { readonly text: string; readonly quoted: boolean; readonly split: boolean; readonly glob: boolean; readonly secret: boolean };
@@ -92,6 +96,35 @@ const ansi: Readonly<Record<string, (held: string, zsh: boolean, dialect: Dialec
     other: (held, zsh) => Option.some(encodeURIComponent(escapes[held] ?? (zsh ? held : `\\${held}`))),
 };
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+class Expanded extends Data.TaggedClass('Expanded')<{ readonly fields: readonly Field[]; readonly exact: boolean; readonly refusals: readonly Origin[] }> {
+    get text(): Option.Option<string> {
+        return Option.flatMap(
+            Option.filter(this.#only, () => this.exact),
+            (field) => field.text,
+        );
+    }
+
+    get binding(): Binding {
+        return Binding.from(this.text, [...this.fields.flatMap((field) => [...field.origins]), ...this.refusals]);
+    }
+
+    matches(candidate: string): Option.Option<boolean> {
+        return Option.flatMap(this.#only, (field) => field.matches(candidate));
+    }
+
+    get #only(): Option.Option<Field> {
+        return Option.map(Option.liftPredicate(this.fields, Predicate.isTupleOf(1)), Array.headNonEmpty);
+    }
+}
+
+class Refused extends Data.TaggedClass('Refused')<{ readonly origin: Origin }> {
+    get binding(): Binding {
+        return Binding.Unknown({ origins: HashSet.make(this.origin) });
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const globbing = ({ options, variant }: Dialect, paths: boolean) => {
@@ -117,14 +150,16 @@ const globbing = ({ options, variant }: Dialect, paths: boolean) => {
 const place = (role: Role, dialect: Dialect): Site => {
     const { options, variant } = dialect;
     const single: Site = { braces: false, split: false, single: true, sole: false, tilde: true, colons: false, named: false, heredoc: Option.none(), glob: Option.none() };
-    return Role.$match(role, {
-        Argument: (): Site => ({ ...single, braces: options.braceexpand, split: true, single: false, named: variant === LangVariant.LangBash && !options.posix, glob: Option.some(globbing(dialect, true)) }),
-        Redirect: (): Site => ({ ...single, braces: options.braceexpand, split: !options.posix, single: false, sole: !(variant === LangVariant.LangZsh && options.multios), glob: options.posix ? Option.none() : Option.some(globbing(dialect, true)) }),
-        Assignment: () => ({ ...single, colons: true }),
-        Pattern: (): Site => ({ ...single, glob: Option.some(globbing(dialect, false)) }),
-        Operand: () => single,
-        Heredoc: ({ expands }) => ({ ...single, tilde: false, heredoc: Option.some(expands) }),
-    });
+    return Match.value(role).pipe(
+        Match.when('Argument', (): Site => ({ ...single, braces: options.braceexpand, split: true, single: false, named: variant === LangVariant.LangBash && !options.posix, glob: Option.some(globbing(dialect, true)) })),
+        Match.when('Redirect', (): Site => ({ ...single, braces: options.braceexpand, split: !options.posix, single: false, sole: !(variant === LangVariant.LangZsh && options.multios), glob: options.posix ? Option.none() : Option.some(globbing(dialect, true)) })),
+        Match.when('Assignment', () => ({ ...single, colons: true })),
+        Match.when('Pattern', (): Site => ({ ...single, glob: Option.some(globbing(dialect, false)) })),
+        Match.when('Operand', () => single),
+        Match.when('Heredoc', () => ({ ...single, tilde: false, heredoc: Option.some(true) })),
+        Match.when('VerbatimHeredoc', () => ({ ...single, tilde: false, heredoc: Option.some(false) })),
+        Match.exhaustive,
+    );
 };
 const unescape = (escapable: RegExp) => (text: string) => text.replaceAll(escapable, (_, held: string) => (held === '\n' ? '' : held));
 const quote = (text: string, secret = false) => Chunk.Text({ text, quoted: true, split: false, glob: false, secret });
@@ -277,7 +312,7 @@ const assign: Operator = (exp, { value, scope, spliced }, frame) => {
     const [next, chunks] = Option.match(Option.fromNullishOr(exp.exp?.word), { onNone: (): Evaluated => [scope, []], onSome: (word) => expandWord(word, scope, frame) });
     const assignable = value.named && exp.index === null && exp.nestedParam === null;
     const stored = value.refuse(...chunks.filter(Chunk.$is('Refusal'))).hold(Content.Scalar({ text: '' }));
-    return { value: stored.map(() => Option.filter(spell(chunks), () => assignable)), scope: assignable ? next.set(exp.param?.value ?? '', binding(spell(chunks), [value.origin])) : next, spliced };
+    return { value: stored.map(() => Option.filter(spell(chunks), () => assignable)), scope: assignable ? next.set(exp.param?.value ?? '', Binding.from(spell(chunks), [value.origin])) : next, spliced };
 };
 const test =
     (colon: boolean, empty: Operator, full: Operator, unknown = forget): Operator =>
@@ -630,7 +665,7 @@ const positional = (part: WordPart): boolean => (part.type === 'ParamExp' ? part
 const expand = (word: Word, scope: Scope, dialect: Dialect, at: { readonly braces: Braces['split']; readonly role: Role; readonly secret: (part: WordPart) => boolean }): { readonly expansion: Expansion; readonly scope: Scope } => {
     const zsh = dialect.variant === LangVariant.LangZsh;
     const site = place(at.role, dialect);
-    const frame: Frame = { dialect, zsh, site, patterns: place(Role.Pattern(), dialect), quoted: Option.isSome(site.heredoc), result: false, secret: at.secret };
+    const frame: Frame = { dialect, zsh, site, patterns: place('Pattern', dialect), quoted: Option.isSome(site.heredoc), result: false, secret: at.secret };
     const kept = zsh && Option.exists(at.braces(word), ({ parts }) => parts.some((part) => part.type === 'BraceExp'));
     const opaque = { fields: [Field.unknown(Origin.Braces())], exact: false };
     return Option.match(site.braces ? alternate(Option.getOrElse(at.braces(word), () => word).parts, { dialect, split: at.braces }, choose) : Option.some([word.parts]), {
@@ -666,8 +701,7 @@ const expand = (word: Word, scope: Scope, dialect: Dialect, at: { readonly brace
     });
 };
 const unquote = (word: Word, dialect: Dialect): Option.Option<string> => {
-    const empty = new Scope({ variables: HashMap.empty(), unlisted: Binding.Unset(), positional: Option.some([]), name: dialect.binary, substitutions: HashMap.empty() });
-    const { expansion } = expand(word, empty, dialect, { braces: () => Option.none(), role: Role.Argument(), secret: () => false });
+    const { expansion } = expand(word, Scope.empty(dialect), dialect, { braces: () => Option.none(), role: 'Argument', secret: () => false });
     return expansion._tag === 'Expanded' ? expansion.text : Option.none();
 };
 

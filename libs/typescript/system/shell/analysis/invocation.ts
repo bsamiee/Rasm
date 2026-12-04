@@ -1,9 +1,9 @@
 import { Array, Data, Equal, Match, Option } from 'effect';
 import { RedirOperator, type Stmt, type Word } from 'sh-syntax';
 import type { Arguments } from '#/analysis/binding';
+import { Binding } from '#/evaluation/binding';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
-import { Binding } from '#/evaluation/value';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,7 +43,7 @@ class Written extends Data.Class<{ readonly field: Field; readonly exact: boolea
     }
 
     get binding(): Binding {
-        return Option.match(this.text, { onNone: () => Binding.Unknown({ origins: this.field.origins }), onSome: (value) => Binding.Known({ value }) });
+        return Binding.from(this.text, this.field.origins);
     }
 
     test(pattern: RegExp): boolean {
