@@ -4,14 +4,13 @@ Covers Epic's experimental `ModelContextProtocol` plug-in, which serves the edit
 
 ## [01]-[SERVER]
 
-Engines serve once the `ModelContextProtocol` and `AllToolsets` plug-ins are enabled and the server starts:
-- `-EnablePlugins=ModelContextProtocol,AllToolsets -ModelContextProtocolStartServer -ModelContextProtocolPort=<port>` serves `http://127.0.0.1:<port>/mcp`
+Engines serve once plug-ins `ModelContextProtocol` and `AllToolsets` are enabled and the server starts:
+- Command lines start it with `-EnablePlugins=ModelContextProtocol,AllToolsets -ModelContextProtocolStartServer -ModelContextProtocolPort=<port>`
+- Servers answer at `http://127.0.0.1:<port>/mcp`, port 8000 when none is given
 - Console `ModelContextProtocol.StartServer [<port>]` starts it in a running editor, and `ModelContextProtocol.StopServer` stops it
-- `[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]` of `EditorPerProjectUserSettings` holds `bAutoStartServer`, false by default
-- Port 8000 serves when no port is given, so a client configured for port 8000 reaches an engine started with none
+- `bAutoStartServer` of `[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]` in `EditorPerProjectUserSettings` is false by default
 - Commandlets skip `bAutoStartServer` and serve under `-ModelContextProtocolStartServer` alone
 - `initialize` answers with an `Mcp-Session-Id` header, which each later request sends
-- Servers tick on the core ticker of the game thread, so a debugger stop or a blocking script holds every answer
 
 ## [02]-[TOOLS]
 

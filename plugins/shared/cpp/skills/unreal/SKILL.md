@@ -1,64 +1,91 @@
 ---
 name: unreal
-description: "Use when writing code an Unreal Engine module or a package it links compiles, or debugging, rebuilding, or reloading C++, Python, or Blueprint running inside Unreal Engine on macOS, or reading its logs, crash reports, and traces, covering module build rules, editor attaches, native stops, automation tests, Hot Reload, embedded Python, Blueprint stops, and Unreal Insights"
+description: "Use when writing code an Unreal Engine module or a library it links compiles, or debugging, rebuilding, or reloading C++, Python, or Blueprint running inside Unreal Engine on macOS, or reading its logs, crash reports, and traces, covering module compiler flags, headless engine runs, native attaches, automation tests, Hot Reload, embedded Python, Blueprint stops, and Unreal Insights"
 ---
 
 # [CPP_UNREAL]
 
-Covers code an Unreal Editor, commandlet, or automation run executes on a Mac, and the C++ its modules compile. Use `tool:debugging` for method and sessions, `cpp:debugging` for C++ values and stops, and `python:debugging` for debugpy sessions.
+Covers code an Unreal Editor, commandlet, or automation run executes on a Mac. Use `tool:debugging` for method and sessions, `cpp:debugging` for C++ values and stops, and `python:debugging` for debugpy sessions.
 
 [REFERENCES]:
-- [01]-[BLUEPRINT](references/blueprint.md): Script stops, the Blueprint debugger, and headless compile checks
-- [02]-[CRASH_REPORTING](references/crash-reporting.md): Logs, assertions, crash folders, and module symbols
+- [01]-[BLUEPRINT](references/blueprint.md): Blueprint script stops and headless compile checks
+- [02]-[CRASH_REPORTING](references/crash-reporting.md): Assertion log lines, crash folders, and module symbols
 - [03]-[UNREAL_INSIGHTS](references/unreal-insights.md): Trace recording and export
-- [04]-[MODEL_CONTEXT_PROTOCOL](references/model-context-protocol.md): Epic's editor server, its start, and toolsets
+- [04]-[MODEL_CONTEXT_PROTOCOL](references/model-context-protocol.md): Epic's editor server and its toolsets
+- [05]-[THIRD_PARTY_LIBRARIES](references/third-party-libraries.md): Compiler flags a library linked into a module matches
 
-## [01]-[ENGINE]
-
-Facts read before any session, in order:
-1. Engine: `<engine>` is the `Engine` folder of the install the project's `EngineAssociation` names, `/Users/Shared/Epic Games/UE_<major.minor>/Engine` by default
-2. Release: `jq '{MajorVersion, MinorVersion, PatchVersion, Changelist}' "<engine>/Build/Build.version"`, as engine behavior changes by release
-3. Configuration: Development compiles project modules `-O3`, DebugGame `-O0`, so a value read takes DebugGame:
-
-    ```bash
-    "<engine>/Build/BatchFiles/RunUBT.sh" -TargetType=Editor Mac DebugGame -Project=<uproject> -WaitMutex -architecture=arm64
-    ```
-
-    - One module unoptimized -> `<ModuleConfiguration><DisableOptimizeCode><Item><module></Item>` in `BuildConfiguration.xml`
-    - One function unoptimized -> `UE_DISABLE_OPTIMIZATION` before it and `UE_ENABLE_OPTIMIZATION` after it
-    - Packaged plug-in -> AutomationTool `BuildPlugin` builds its editor modules in Development alone
-
-4. Symbols: engine frames name functions and read no locals until the Launcher option Editor symbols for debugging installs them
-
-Engine frames without those symbols answer `debug map object file "/Users/build/..." containing debug info does not exist`. Launcher engines sign `UnrealEditor.app` and `UnrealEditor-Mac-DebugGame.app` ad hoc with `com.apple.security.get-task-allow`, and their `-Cmd` binaries ad hoc without a hardened runtime, so each takes an attach. Project modules record absolute source paths, as UnrealBuildTool passes no prefix map on a Mac, and line breakpoints bind by them.
-
-## [02]-[ROUTES]
+## [01]-[ROUTES]
 
 | [INDEX] | [QUESTION]                                   | [ROUTE]                                      |
 | :-----: | :------------------------------------------- | :------------------------------------------- |
-|  [01]   | Wrong value or path in a C++ module          | `[03]` on a DebugGame build                  |
-|  [02]   | `check`, `ensure`, fatal log, or crash       | `references/crash-reporting.md`, then `[03]` |
-|  [03]   | Failing automation test                      | `[03]` over a test run                       |
-|  [04]   | Python running in the editor                 | `[04]`, native code under it by `[03]`       |
+|  [01]   | Wrong value or path in a C++ module          | `[02]`, then `[04]`                          |
+|  [02]   | `check`, `ensure`, fatal log, or crash       | `references/crash-reporting.md`, then `[04]` |
+|  [03]   | Failing automation test                      | `[03]` row [02], then `[04]`                 |
+|  [04]   | Python running in the editor                 | `[05]`                                       |
 |  [05]   | Blueprint runtime error or wrong script path | `references/blueprint.md`                    |
 |  [06]   | Hitch, slow frame, memory growth             | `references/unreal-insights.md`              |
-|  [07]   | Rebuilt module behaves as before             | `[05]`                                       |
+|  [07]   | Edited C++ in a running editor               | `[06]`                                       |
+|  [08]   | Library a module links                       | `references/third-party-libraries.md`        |
 
-## [03]-[NATIVE]
+## [02]-[BUILDS]
 
-Engine processes take an attach, as one launched by LLDB stops at an `ensure` inside `FPythonScriptPlugin::InitializePython`:
-1. Start the process in a background task whose shell prints its PID and becomes the engine:
+`<engine>` is the `Engine` folder of an install a project's `EngineAssociation` names, `/Users/Shared/Epic Games/UE_<major.minor>/Engine` for a Launcher install. Development compiles project modules at `-O3` and DebugGame at `-O0`, so locals read in a DebugGame build:
 
-    ```bash
-    echo $$; exec "<engine>/Binaries/Mac/UnrealEditor-Mac-DebugGame-Cmd" "<uproject>" <arguments> -unattended -nullrhi -nosplash -stdout -abslog=<file.log> -WaitForDebuggerNoBreak
-    ```
+```bash
+"<engine>/Build/BatchFiles/RunUBT.sh" -TargetType=Editor Mac DebugGame -Project=<uproject> -WaitMutex
+```
 
-    - Commandlet -> `<arguments>` is `-run=<commandlet>`
-    - Automation test -> `<arguments>` is `-ExecCmds="Automation RunTests <test>;Quit"`, and `Test Completed. Result={<result>}` lines report each test
-    - Editor with a window -> `<engine>/Binaries/Mac/UnrealEditor-Mac-DebugGame.app/Contents/MacOS/UnrealEditor-Mac-DebugGame`
-    - `-WaitForDebugger` in place of `-WaitForDebuggerNoBreak` -> an `EXC_BREAKPOINT` stop in `GuardedMain` once attached, which `continue` passes
+Development editors read listed modules at `-O0` through `<project>/Saved/UnrealBuildTool/BuildConfiguration.xml`:
 
-2. `session` attaches with its breakpoints, which bind before the engine leaves its wait or as their module loads:
+```xml
+<Configuration xmlns="https://www.unrealengine.com/BuildConfiguration">
+    <ModuleConfiguration>
+        <DisableOptimizeCode>
+            <Item>Inventory</Item>
+        </DisableOptimizeCode>
+    </ModuleConfiguration>
+</Configuration>
+```
+
+One function compiles at `-O0` in any configuration through macros:
+- `UE_DISABLE_OPTIMIZATION` before it and `UE_ENABLE_OPTIMIZATION` after it, which builds under `UE_CHECK_DISABLE_OPTIMIZATION` refuse
+- `UE_DISABLE_OPTIMIZATION_SHIP` and `UE_ENABLE_OPTIMIZATION_SHIP` are the forms committed code keeps
+- `PRAGMA_DISABLE_OPTIMIZATION` is deprecated
+
+Engine frames read no locals and answer `debug map object file "/Users/build/..." containing debug info does not exist` until the Launcher option Editor symbols for debugging installs engine symbols.
+
+Launcher installs sign `.app` editors ad hoc with `com.apple.security.get-task-allow` and `-Cmd` binaries ad hoc with no hardened runtime, so each takes an attach as installed.
+
+## [03]-[RUNS]
+
+Headless runs take the `-Cmd` binary of a build's configuration, `UnrealEditor-Cmd` for Development, and open no window:
+
+```bash
+"<engine>/Binaries/Mac/UnrealEditor-Mac-DebugGame-Cmd" "<uproject>" <arguments> -unattended -nullrhi -nosplash -stdout -abslog=<file.log> \
+    "-ini:EditorSettings:[/Script/UnrealEd.CrashReportsPrivacySettings]:bSendUnattendedBugReports=False"
+```
+
+- `bSendUnattendedBugReports=False` keeps every ensure, and each crash of an unattended run or automation test, from sending a report to Epic
+- Runs without `-unattended`, commandlets included, open CrashReportClient's window on a crash
+- `-abslog` takes a name ending `.log` or `.txt` alone, and editors log to `~/Library/Logs/Unreal Engine/<project>Editor/<project>.log` without it
+
+`<arguments>` decides the run:
+
+| [INDEX] | [ARGUMENTS]                                   | [RUN]                         | [EXIT_STATUS]                                |
+| :-----: | :-------------------------------------------- | :---------------------------- | :------------------------------------------- |
+|  [01]   | `-run=<commandlet>`                           | Commandlet                    | `Main`'s value, 1 once an error is logged    |
+|  [02]   | `-ExecCmds="Automation RunTests <test>;Quit"` | Automation test               | 3 once a test fails, else 0                  |
+|  [03]   | None                                          | Editor serving `[05]` and MCP | 0 after `unreal.SystemLibrary.quit_editor()` |
+
+- `Failure - <n> error(s), <n> warning(s)` closes a commandlet's log, and an error logged by any code (`LogPython: Error`) exits 1
+- `Test Completed. Result={<result>} Name={<name>} Path={<test>}` lines name each test, followed by its `Expected ...` errors
+- Remote execution, MCP, and console commands run on the game thread, so a debugger stop or a running Python call holds every other answer
+
+## [04]-[NATIVE]
+
+Engine processes take an attach, as a launch under LLDB stops at an `ensure` inside `FPythonScriptPlugin::InitializePython`:
+1. Start a run of `[03]` with `-WaitForDebuggerNoBreak` as background task `echo $$; exec <run>`, which prints a PID the engine keeps
+2. `session` attaches with breakpoints, which bind before the engine leaves its wait or as their module loads:
 
     ```json
     {
@@ -77,29 +104,42 @@ Engine processes take an attach, as one launched by LLDB stops at an `ensure` in
 
 3. `resume` `{"action": "wait", "wait_seconds": 300}`, as an engine start outlasts the default wait
 
-`UEDataFormatters_2ByteChars.py` formats `FString`, `TArray`, `TMap`, and `TSet`, as `TCHAR` is `char16_t` on a Mac. Its `FName` summary recurses to Python's limit on every name without engine symbols, so the session deletes it.
+- PIDs found by process name can belong to another editor, which step 1's shell rules out
+- `-WaitForDebugger` -> `EXC_BREAKPOINT` stop in `GuardedMain` once attached, which `continue` passes
+- Editor with a window -> `<engine>/Binaries/Mac/UnrealEditor-Mac-DebugGame.app/Contents/MacOS/UnrealEditor-Mac-DebugGame`
 
-Failed checks and ensures stop an attached session with no breakpoint, and a check's values are read before any resume. Readings at a stop:
-- `EXC_BREAKPOINT` on a `check` or `checkf` line -> failed check, and `continue` runs on as if it held, with no log line and a normal exit
+`UEDataFormatters_2ByteChars.py` formats `FString`, `TArray`, `TMap`, and `TSet`, as `TCHAR` is `char16_t` on a Mac. Its `FName` summary recurses to Python's limit on every name without engine symbols, so step 2 deletes it.
+
+Failed checks and ensures stop an attached session with no breakpoint, and a check's values are read before any resume:
+- `EXC_BREAKPOINT` on a `check` or `checkf` line -> failed check, and `continue` runs on as if it held, with no log line and exit status 0
 - `EXC_BREAKPOINT` in a lambda frame on an `ensure` line -> failed ensure, and `continue` logs `Ensure condition failed` and runs on
-- `FName` value -> repl `expression -- <name>.ToString()` prints its text, number included (`Invoice_6`)
-- `UObject` identity -> repl `expression -- <object>->GetPathName(nullptr)`
+- `FName` -> repl `expression -- <name>.ToString()` prints its text and number (`Invoice_6`), and `*<name>.ToString()` stops on `EXC_BREAKPOINT`
+- `UObject` -> repl `expression -- <object>->GetPathName(nullptr)`, as LLDB passes no default argument and refuses `GetFullName()`
 - `frame variable <array>[<i>].<member>` refused -> `frame variable ((<Element>*)<array>.AllocatorInstance.Data)[<i>].<member>`
 
-Stopped game threads hold the Model Context Protocol server, Python remote execution, and Hot Reload until `resume`, as each ticks on the game thread. Evaluations run engine code on the stopped thread, so they call reads (`ToString`, `GetPathName`) and no function that changes objects.
+## [05]-[PYTHON]
 
-## [04]-[PYTHON]
+Editors embed CPython in an isolated interpreter (`sys.flags.isolated` is 1), which ignores `PYTHONPATH`, reads `UE_PYTHONPATH` and `AdditionalPaths` of `[/Script/PythonScriptPlugin.PythonScriptPluginSettings]`, and bundles no `debugpy`.
 
-Editors embed CPython in an isolated interpreter (`sys.flags.isolated` is 1), `<section>` standing for `/Script/PythonScriptPlugin.PythonScriptPluginSettings`: `PYTHONPATH` is ignored, `UE_PYTHONPATH` and `AdditionalPaths` of `[<section>]` are read, and `debugpy` is not bundled.
+Remote execution runs Python in a running editor, headless or with a window, and in no commandlet. Editors answer under these settings of `Config/DefaultEngine.ini`:
 
-Remote execution runs Python and console commands in a running editor:
-- Clients find editors by UDP multicast on `239.0.0.1:6766`, and the chosen editor connects back to the client's TCP `127.0.0.1:6776`
-- Editors answer under `bRemoteExecution=True` and `RemoteExecutionMulticastBindAddress=0.0.0.0` of `[<section>]`, in `Config/DefaultEngine.ini` or on the command line: `"-ini:Engine:[<section>]:bRemoteExecution=True,[<section>]:RemoteExecutionMulticastBindAddress=0.0.0.0"`
-- Clients bind `0.0.0.0` too, as a Mac delivers no multicast datagram to a socket bound to `127.0.0.1`, the default
-- Commandlets answer only while their code ticks `FTSTicker::GetCoreTicker()`, as the engine loop never runs
-- Code `unreal.SystemLibrary.execute_console_command(None, "<command>")` runs a console command
+```ini
+[/Script/PythonScriptPlugin.PythonScriptPluginSettings]
+bRemoteExecution=True
+RemoteExecutionMulticastBindAddress=0.0.0.0
+```
 
-Clients take the engine's module, choose the editor by its project folder with a trailing slash, and run code or a script path:
+Command lines set the same values:
+
+```text
+"-ini:Engine:[/Script/PythonScriptPlugin.PythonScriptPluginSettings]:bRemoteExecution=True,[/Script/PythonScriptPlugin.PythonScriptPluginSettings]:RemoteExecutionMulticastBindAddress=0.0.0.0"
+```
+
+- Clients find editors by UDP multicast on `239.0.0.1:6766`, and a chosen editor connects back to the client's TCP `127.0.0.1:6776`
+- Mac sockets bound to `127.0.0.1`, the default of editor and client, receive no multicast datagram, so each binds `0.0.0.0`
+- `unreal.SystemLibrary.execute_console_command(None, "<command>")` runs a console command, and its output goes to the log alone
+
+Clients import the engine's `remote_execution` module, choose an editor by its project folder with a trailing slash, and run code or a script path:
 
 ```python
 import sys
@@ -120,10 +160,15 @@ print(client.run_command("<code or script path>"))
 client.stop()
 ```
 
-`run_command` answers `{'success': ..., 'command': ..., 'result': ..., 'output': [{'type': ..., 'output': ...}]}`, printed output as `Info` rows and standard error as `Error` rows.
+`run_command` waits for the code to end and returns `{'success': ..., 'command': ..., 'result': ..., 'output': [{'type': ..., 'output': ...}]}`, with printed output in `Info` rows and standard error in `Error` rows.
 
 Python stops take a debugpy listener inside the editor:
-1. `uv pip install --target <dir> --python "<engine>/Binaries/ThirdParty/Python3/Mac/bin/python3" debugpy` writes `debugpy` for the editor's interpreter
+1. Install `debugpy` for the editor's interpreter:
+
+    ```bash
+    uv pip install --target <dir> --python "<engine>/Binaries/ThirdParty/Python3/Mac/bin/python3" debugpy
+    ```
+
 2. Remote execution starts the listener, which returns at once:
 
     ```python
@@ -138,41 +183,21 @@ Python stops take a debugpy listener inside the editor:
     ```
 
 3. `session` `{"action": "attach", "language": "python", "address": "127.0.0.1:<port>", "settings": {"redirectOutput": true}, "breakpoints": [...]}`
-4. Remote execution from a background task runs the script by path, as a stop holds the call until `resume`
+4. Remote execution from a background task runs a script by path, as a stop holds the call until `resume`
 
-- `debugpy_unreal.start()` calls `wait_for_client()` on the calling thread and blocks the editor, and `install_debugpy()` runs `pip` into the engine
-- `LogPython: Error` rows of debugpy's frozen-modules notice change no breakpoint, and count as logged errors, so a commandlet exits 1
+- `debugpy_unreal.start()` blocks the editor in `wait_for_client()` on its calling thread
+- `debugpy_unreal.install_debugpy()` runs `pip` into engine folders
+- Frozen-modules notices of debugpy log as `LogPython: Error` rows, which change no breakpoint and exit a commandlet 1
 
-## [05]-[HOT_RELOAD]
+## [06]-[HOT_RELOAD]
 
-C++ rebuilds reach a running editor through Hot Reload, as Live Coding builds for Windows alone. Edits decide the path:
-- Function body of a loaded project or project plug-in module -> console `Module Recompile <module>` through remote execution builds and reloads it
-- Reflected header, `UCLASS`, `USTRUCT`, layout, or native dependency -> quit, rebuild, start, attach, as `Module Recompile` refuses changed generated code
+Edited C++ reaches a running editor through Hot Reload, as Live Coding builds for Windows alone:
+1. Remote execution runs console `Module Recompile <module>`, which links a dylib numbered `-<NNNN>` after the module name and loads it
+2. Log lines `Reloading module <module> after successful compile` and, for a reflected change, `Reload/Re-instancing Complete` confirm the load
+3. Remote execution calls the changed function, and its new result proves new code runs
 
-UnrealBuildTool finds a running editor through `<engine>/Intermediate/EditorRuns/<pid>`:
-- Processes match by executable path: `UnrealEditor.app` for Development, `UnrealEditor-Mac-<configuration>.app` for others, so a `-Cmd` process takes no reload
-- Matched builds write numbered files, `-<NNNN>` after the module name (`libUnrealEditor-<module>-0001-Mac-DebugGame.dylib`), and leave loaded ones in place
-- Shell builds of a project whose editor runs write numbered files for that editor unless they pass `-NoHotReload`
-- Hot Reload stays off under `-unattended` and in commandlets, and a reload a build starts during Play In Editor waits until it ends
-- `read` `{"of": "modules"}` naming the numbered file, and a stop in the changed line, prove new code runs
-
-## [06]-[MODULES]
-
-UnrealBuildTool compiles each Mac module source with flags a package it links matches:
-
-| [INDEX] | [FLAG]                                               | [SETTING]                                      |
-| :-----: | :--------------------------------------------------- | :--------------------------------------------- |
-|  [01]   | `-std=c++20`                                         | `CppStandardVersion`, `Cpp23` experimental     |
-|  [02]   | `-fno-rtti`                                          | `bUseRTTI` false                               |
-|  [03]   | `-fexceptions`                                       | Every Mac module, whatever `bEnableExceptions` |
-|  [04]   | `-fvisibility-ms-compat -fvisibility-inlines-hidden` | `bHideSymbolsByDefault` true                   |
-|  [05]   | `-x objective-c++`, no `-fobjc-arc`                  | `bEnableObjCAutomaticReferenceCounting` false  |
-|  [06]   | `-ffp-contract=off`                                  | `FPSemantics` `Default` or `Precise`           |
-
-- Objective-C headers a package shares compile under manual reference counting in a module, so their declarations hold under both
-- Floating results of a package compiled with contraction on differ from the module's, so its build takes `-ffp-contract=off`
-- `<project>/Intermediate/Build/Mac/arm64/UnrealEditor/<configuration>/<module>/<source>.o.rsp` holds a source's whole command
-- Mac modules use Xcode's libc++, and Linux modules the toolchain's static libc++ under `-nostdinc++`, which a package passing standard types matches
-- Editors build for the host's architecture, and `BuildPlugin` builds Mac plug-ins `arm64+x64`, so a package a packaged plug-in links holds both
-- `Config/Mac/Mac_SDK.json` states `EditorDeploymentTarget` and `DeploymentTarget`, and a package linking into both takes the lower
-- Plug-in code takes engine containers, type prefixes, and reflection macros, and converts engine types at its calls into a package
+- Function bodies, new `UFUNCTION`s, and new `UPROPERTY` members reload, and a new member re-instances each object of its class
+- `Module Recompile` builds and loads on the game thread, so its remote execution call returns once a new module runs
+- Reloaded modules keep their automation tests' first build, logging `Failed to register test ... already registered`, so test edits take a restart
+- Shell builds while an `.app` editor runs write numbered files that editor reloads, unless they pass `-NoHotReload`
+- Shell builds while a `-Cmd` or `-unattended` editor runs delete its numbered files and relink its module file, and the editor keeps its old code

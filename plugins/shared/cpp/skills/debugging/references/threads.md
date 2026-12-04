@@ -4,7 +4,7 @@ Covers hangs, deadlocks, dispatch queues, and attaches of native programs on mac
 
 ## [01]-[DEADLOCKS]
 
-`sudo spindump <pid> 1 20 -onlyTarget -stdout` names the owner each blocked thread waits on, for some primitives alone:
+Spindump reports of a blocked thread name its lock's owner for some primitives alone:
 
 | [INDEX] | [PRIMITIVE]                                        | [OWNER]                               |
 | :-----: | :------------------------------------------------- | :------------------------------------ |
@@ -15,7 +15,7 @@ Covers hangs, deadlocks, dispatch queues, and attaches of native programs on mac
 |  [05]   | `dispatch_semaphore_t`, `std::atomic::wait`        | None, read the frames of every thread |
 
 - `Dispatch Thread Soft Limit Reached` in its output -> every worker thread blocks, so work queued behind them never starts
-- `dispatch_sync` onto the queue running the caller stops in `__DISPATCH_WAIT_FOR_QUEUE__`, and `process status -v` prints `BUG IN CLIENT OF LIBDISPATCH: dispatch_sync called on queue already owned by current thread`
+- `dispatch_sync` onto the queue running its caller traps in `__DISPATCH_WAIT_FOR_QUEUE__` with a `BUG IN CLIENT OF LIBDISPATCH` message
 
 Owner of a `std::mutex` at a stop, read from libc++'s `pthread_mutex_t` on macOS:
 1. `p/x *(unsigned long(*)[8])&<mutex>` prints the mutex as eight words

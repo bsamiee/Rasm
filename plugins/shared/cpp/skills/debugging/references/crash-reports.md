@@ -19,7 +19,8 @@ Covers reading a macOS crash report (`.ips`) of native code, and resolving addre
 |  [09]   | `.lastExceptionBacktrace`           | Throw stack of an uncaught Objective-C exception                    |
 |  [10]   | `.exceptionReason.composed_message` | Reason of an uncaught Objective-C exception                         |
 
-Reports hold no message of `assert`, `abort`, an uncaught C++ exception's `what()`, or libc++'s debug mode, which go to standard error alone, so a reproduction keeps its standard error.
+- `__builtin_verbose_trap` traps, libc++ hardening's `FAST` and `EXTENSIVE` included, name their message in frame 0's `symbol` of row [06]
+- `assert`, uncaught C++ exceptions, and libc++ `DEBUG` mode leave no message in the report, so a reproduction keeps its standard error
 
 ## [02]-[READING]
 
@@ -30,7 +31,6 @@ printf 'frame variable\nregister read x0 x1\nimage lookup -a $pc\n' | xcrun cras
 ```
 
 - Frame 0 reads its locals from the saved registers, optimized code included
-- `error: error reading data from section __TEXT` and frames without source -> `-t` names another build than the report's UUID
 - LLVM's LLDB loads the command through `command script import lldb.macosx.crashlog`, as `xcrun crashlog` runs Xcode's
 
 ## [03]-[ADDRESSES]
@@ -44,4 +44,4 @@ atos -i -arch arm64 -o <program>.dSYM/Contents/Resources/DWARF/<program> -l 0x<l
 
 - `atos` reads every number as hex, so `printf '0x%x' <imageOffset>` converts a report's decimal offset, and a decimal one prints back unresolved
 - `-i` prints each inlined frame on its own line
-- `dwarfdump --uuid` of the dSYM matches the report's `uuid`, as a dSYM of another build prints nothing
+- `atos` prints nothing from a dSYM whose UUID differs from the report's `uuid`

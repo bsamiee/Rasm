@@ -20,7 +20,7 @@ Guard Malloc places each allocation against a protected page and faults at the a
 |  [02]   | Write past the end                     | Same, caught past the size rounded up to 16 bytes |
 |  [03]   | Write before the start                 | Same and `MALLOC_PROTECT_BEFORE=1`                |
 
-- Each allocation takes a page, so a large program slows by orders of magnitude and a reproduction narrows first
+- Each allocation takes a page, so narrow a reproduction before running a large program
 
 Stacks of a freed address, at a stop where the program reads it:
 1. Launch with `MallocStackLoggingNoCompact=1`, as `MallocStackLogging=1` keeps no stack of a freed block
@@ -30,20 +30,18 @@ Stacks of a freed address, at a stop where the program reads it:
 ## [03]-[OBJECTIVE_C]
 
 Over-released objects fault in `objc_msgSend`, `objc_release`, or `objc_autoreleasePoolPop`, far from the extra release:
-1. `NSZombieEnabled=YES` replaces each freed object with a zombie, and the next message stops in `___forwarding___` printing `*** -[<Class> <selector>]: message sent to deallocated instance <address>`
-2. Stop where the object is created, then set conditional breakpoints on its address:
+1. `NSZombieEnabled=YES` turns freed objects into zombies, and the next message stops in `___forwarding___` naming the class and selector
+2. Stop at a line after the object's assignment, as its variable reads garbage before, then set conditional breakpoints on its address:
 
     ```text
     script [lldb.target.BreakpointCreateByName(n).SetCondition("(unsigned long)$x0 == %s" % lldb.frame.FindVariable("<object>").GetValue()) for n in ("objc_retain", "objc_release", "objc_autorelease")]
     ```
 
-3. `bt 3` at each stop lists retains and releases in order, and the release past the count names the defect, frame 1 `objc_autoreleasePoolPop` for an extra `autorelease`
+3. `bt 3` at each stop lists retains and releases in order, and the release freeing the object before its owner's last use is the extra one
 
-- Toll-free bridged Core Foundation objects take zombies too (`-[CFString length]`)
-- AddressSanitizer reports an over-release as a `SEGV` on an unknown address, so zombies replace it
+- Zombies cover toll-free bridged Core Foundation objects (`-[CFString length]`)
 - Zombies keep the freed memory, so `malloc_history` prints the `ALLOC` stack alone
 
 ## [04]-[LEAKS]
 
 - `leaks` names leaked objects of a class with a virtual function by class (`<Node>`), and others by allocating function (`<malloc in main>`)
-- LLVM's AddressSanitizer under `ASAN_OPTIONS=detect_leaks=1` splits `Direct leak` roots from `Indirect leak` objects they hold, with allocation stacks

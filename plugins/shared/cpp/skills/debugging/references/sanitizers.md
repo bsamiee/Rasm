@@ -1,10 +1,10 @@
 # [SANITIZERS]
 
-Covers checks a build adds: compiler sanitizers on arm64 macOS and Linux, and Clang's lifetime and effect warnings.
+Covers compiler sanitizers on arm64 macOS and Linux, and Clang's lifetime and effect warnings.
 
 ## [01]-[SELECTION]
 
-One build takes one group, with `-g -O1 -fno-omit-frame-pointer`:
+One build takes one group with `-g -O0 -fno-omit-frame-pointer`, as `-O1` answers `<variable not available>` for locals at a report's stop:
 
 | [INDEX] | [DEFECT]                                              | [FLAG]                                          | [COMPILERS]   |
 | :-----: | :---------------------------------------------------- | :---------------------------------------------- | :------------ |
@@ -23,7 +23,6 @@ One build takes one group, with `-g -O1 -fno-omit-frame-pointer`:
 - `undefined` prints and continues to exit status 0, and `-fno-sanitize-recover=all` fails the run
 - `-fsanitize-trap=undefined` needs no runtime, and its stop and `.ips` name the check
 - `type` and `undefined` combine, `address` and `thread` do not
-- `-O0` in place of `-O1` keeps locals readable at a report's stop, where `-O1` answers `<variable not available>`
 - Apple clang accepts `type` and `fuzzer` at compile and fails at link
 
 ## [02]-[OPTIONS]
@@ -36,27 +35,26 @@ One build takes one group, with `-g -O1 -fno-omit-frame-pointer`:
 |  [02]   | `ASAN_OPTIONS=alloc_dealloc_mismatch=1`                         | `new[]` freed by `delete`, macOS               |
 |  [03]   | `ASAN_OPTIONS=check_initialization_order=1:strict_init_order=1` | Global read before its initializer ran         |
 |  [04]   | `ASAN_OPTIONS=detect_leaks=1`                                   | Leak under LLVM's runtime, refused by Apple's  |
-|  [05]   | `TSAN_OPTIONS=ignore_noninstrumented_modules=0`                 | Lock-order inversion of `std::mutex`, macOS    |
-|  [06]   | `TSAN_OPTIONS=detect_deadlocks=1`                               | Lock-order inversion under Apple's runtime     |
-|  [07]   | `TYSAN_OPTIONS=halt_on_error=1`                                 | Stop at a report, which otherwise prints alone |
-|  [08]   | `RTSAN_OPTIONS=halt_on_error=0`                                 | Every report after the first, which aborts     |
+|  [05]   | `TSAN_OPTIONS=ignore_noninstrumented_modules=0`                 | Lock-order inversion on macOS                  |
+|  [06]   | `TYSAN_OPTIONS=halt_on_error=1`                                 | Stop at a report, which otherwise prints alone |
+|  [07]   | `RTSAN_OPTIONS=halt_on_error=0`                                 | Every report after the first, which aborts     |
 
-- `second_deadlock_stack=1` joins row [05] to print where each lock was taken
-- `TSAN_OPTIONS=enable_adaptive_delay=1` of LLVM 23 delays threads at synchronization to reach rarer interleavings
+- Apple's runtime takes `detect_deadlocks=1` beside row [05], which LLVM's runtime sets by default
+- `second_deadlock_stack=1` joins row [05] to print where each held lock was taken
+- `TSAN_OPTIONS=enable_adaptive_delay=1` of LLVM's runtime delays threads at synchronization to reach rarer interleavings
 
 ## [03]-[STOPS]
 
 LLDB stops at an `address`, `undefined`, and `thread` report and selects the program's frame, frame 0 sitting in the runtime:
 1. Stop reason names the kind (`Use of deallocated memory`, `Signed integer overflow`, `Data race detected`)
-2. Repl `thread info -s` prints the report as JSON: `summary`, `filename`, and `line` for `undefined`, and `description` and a decimal `address` for `address`
+2. Repl `thread info -s` prints the report as JSON, which names an `address` stop's pointer in decimal under `address`
 3. Repl `memory history <address>` of that JSON prints freeing and allocating stacks, where an address of another run prints an unrelated stack
 4. Frames of those stacks name the owner, and the fix goes where it let the pointer outlive the object
 
 - `realtime` stops as `SIGABRT`, its call the frame under `OnViolation`, and `type` stops alone under `halt_on_error=1`
 - `address` reports an Objective-C over-release as a `SEGV` on an unknown address, so `NSZombieEnabled=YES` replaces it
-- Batch LLDB counts a report's stop as a crash, so its commands take `-k`
 - Session `evaluate` calls name the program frame's index in `frame`, as they read frame 0 otherwise
-- Frames printed as `(<program>:arm64+0x...)` -> `ASAN_SYMBOLIZER_PATH` names `llvm-symbolizer`, which reads a dSYM alone, so run `dsymutil` or unset it
+- `(<program>:arm64+0x...)` frames -> `ASAN_SYMBOLIZER_PATH` names `llvm-symbolizer`, which reads dSYMs alone, so run `dsymutil` or unset it
 
 ## [04]-[STATIC_CHECKS]
 
@@ -68,9 +66,9 @@ Compile-time checks that run with `-fsyntax-only`:
 |  [02]   | Nonblocking function calling one that can block   | `-Wfunction-effects` | LLVM, Apple |
 |  [03]   | Uninitialized read, null dereference on a path    | `clang++ --analyze`  | LLVM, Apple |
 
-- `-Wlifetime-safety` is outside `-Wall`, and finds a container invalidated under a live reference or range-`for` in one function, which `-Wdangling` misses
+- `-Wlifetime-safety` is outside `-Wall` and finds a container invalidated under a live reference or range-`for`, which `-Wdangling` misses
 - References a member function returns into its object's container stay unreported when a later call invalidates them, so `address` runs decide
-- Calls that return a view of their argument hide it until the parameter takes `[[clang::lifetimebound]]`, which `-Wlifetime-safety-all` suggests per parameter
+- Views a call returns of its argument stay unreported until the parameter takes `[[clang::lifetimebound]]`, which `-Wlifetime-safety-all` suggests
 - Views of a moved-from string stay unreported, so `address` runs decide
 - `-Wfunction-effects` reports every call to a function without `nonblocking`, so the annotation spreads to callees until the rest are real
 - Apple clang accepts `-Wlifetime-safety` and reports nothing

@@ -13,7 +13,7 @@ Rebuild at `-O2` with one test at a time, and the first test that changes the re
 |  [03]   | `-ftrivial-auto-var-init=zero` and `=pattern` differ in output | Uninitialized local              | `clang++ --analyze`    |
 |  [04]   | No test changes output                                         | Other undefined behavior         | Pass bisection below   |
 
-- Floating results `-ffp-contract=off` changes come from fused multiply-add contraction, which Clang applies on arm64 at `-O0` too
+- Floating results that `-ffp-contract=off` changes come from fused multiply-add contraction, which Clang applies on arm64 at `-O0` as at `-O2`
 - Uninitialized heap reads at `-O2` can fold to a constant, so `MallocScribble=1` decides them at `-O0` alone
 
 Pass bisection finds the transform and function where undefined behavior turns into a failure:
@@ -24,10 +24,13 @@ Pass bisection finds the transform and function where undefined behavior turns i
 
 ## [02]-[VALUES]
 
-Optimized frames read `[opt]`, and inlined ones `[inlined]`:
-- `<variable not available>` and `<no location, value may have been optimized out>` mark a local after its last use
-- `-Og`, or `-O2 -fextend-variable-liveness`, keeps locals and parameters readable to the end of their scope at near `-O2` code
+Optimized frames read `[opt]`, inlined ones `[inlined]`, and `<variable not available>` or `<no location, value may have been optimized out>` mark a local after its last use. Builds keeping values readable to the end of their scope:
+
+| [INDEX] | [FLAGS]                          | [LLVM_CLANG]       | [APPLE_CLANG]      |
+| :-----: | :------------------------------- | :----------------- | :----------------- |
+|  [01]   | `-Og`                            | Locals, parameters | Locals, parameters |
+|  [02]   | `-O2 -fextend-variable-liveness` | Locals, parameters | Parameters         |
+
 - Stops at function entry read no better, as locals of an inlined callee have no location there
 - Function breakpoints bind each inlined copy, and `up` reads the caller's values
 - Registers of unused parameters of a `static` function hold no argument, as the optimizer drops them from its calls
-- `-gline-tables-only` keeps lines and drops variables, answering `no variable information is available`

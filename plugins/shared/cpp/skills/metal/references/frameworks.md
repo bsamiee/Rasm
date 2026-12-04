@@ -2,16 +2,16 @@
 
 ## [01]-[MPS]
 
-`MPSImage` overrides `isEqual:`, so wrappers of one texture compare equal, and keeps `NSObject`'s `hash`, so equal wrappers hash apart:
+`MPSImage` wrappers of one texture compare equal through its `isEqual:` override and hash apart through `NSObject`'s `hash`:
 - Hash containers keyed by `MPSImage` (`NSSet`, Swift `Set`) keep some wrappers of one texture and drop others
 - `removeObject:` of an array removes every wrapper of that texture
 - Containers tracking wrappers key by identity: `NSPointerFunctionsObjectPointerPersonality`, `removeObjectIdenticalTo:`, Swift `ObjectIdentifier`
 
-`MPSCommandBuffer` methods can commit the command buffer it wraps and continue on another, so `rootCommandBuffer` read after encoding names the one to wait on, and a reference held from before names an earlier one.
+`MPSCommandBuffer` methods can commit the wrapped command buffer and continue on another. `rootCommandBuffer` read after encoding names the one to wait on, and a reference held from before names an earlier one.
 
 ## [02]-[MPSGRAPH]
 
-Padding modes refuse by process abort where `MPSGraph` documents no limit:
+Padding modes end the process past these widths, which `MPSGraph` documents nowhere:
 
 | [INDEX] | [MODE]                            | [ACCEPTED_WIDTH]     |
 | :-----: | :-------------------------------- | :------------------- |
@@ -25,7 +25,7 @@ Padding modes refuse by process abort where `MPSGraph` documents no limit:
 
 ## [03]-[METALFX]
 
-Temporal scaler properties start at conventions a renderer rarely has:
+Temporal scaler properties default to these values:
 
 | [INDEX] | [PROPERTY]                                 | [DEFAULT]                               | [CONVENTION]                                   |
 | :-----: | :----------------------------------------- | :-------------------------------------- | :--------------------------------------------- |
