@@ -128,7 +128,7 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 - `DB` is a `sqlite` store and `BUCKET` a `bucket` with its lifecycle rules and the CORS rule direct uploads need
 - `allowed` holds the addresses a sign-in accepts, `limits` the CPU count and memory of a container
 - `targets` holds `Cloudflare` alone
-- `cloudflare({ config: worker(hosting, config) })` in `vite.config.ts` projects the `WebApp`, adding the assets binding and `MODE`
+- `cloudflare({ config: cloudflareConfig(hosting, config) })` in `vite.config.ts` projects the `WebApp`, adding the assets binding and `MODE`
 - `AWS_*` text bindings sign against miniflare route `CorePaths.R2_S3`, and deploy replaces them with an issued R2 token
 - Worker and Node load the same `server/main.ts`, which imports `hosting.config.ts` directly
 - `tsconfig.json` references one program per runtime: `tsconfig.app.json` browser code, `tsconfig.node.json` tool configs
@@ -147,16 +147,16 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 - Node servers pass the app name to `NodeTelemetry.layerFromConfig`, which reads `<NAME>_LOG_{LEVEL,FILTER,TARGET,SIZE,AGE,BACKUPS}`
 - Each server exports each signal its `OTEL_<SIGNAL>_EXPORTER` variable names
 - `.storybook/main.ts` sets `viteConfigPath: null` and takes the React plugin from `@rasm/testing/storybook`, so no `vite.config.ts` plugin runs
-- `siteHead` takes `icons/mark.svg` and `site/theme.css` tokens, emitting the ICO, Apple touch icon, painted SVG, `theme-color`, and `color-scheme`
+- `head` of `@rasm/web-hosting/vite/head` takes `icons/mark.svg` and `site/theme.css` tokens, emitting the ICO, Apple touch icon, painted SVG, `theme-color`, and `color-scheme`
 - `site/page.tsx` states the content security policy of a production build, and the page adds the storage origin to `connect-src`
 - `Template.render` adds one nonce per response to `script-src` for scripts React streams, and sets no header for a page with no policy
 
-[IDENTITY]: Views and handlers read the signed-in user of each request through `Identity` of `@rasm/web-hosting/identity`, which owns the sign-in and sign-out paths:
-- `ACCESS` holds one `Access` as JSON, source `Forwarded` reading headers a proxy sets
-- `Access` source `Cloudflare` verifies a Cloudflare Access token from its header or `CF_Authorization` cookie
+[IDENTITY]: Handlers read the signed-in user of each request through `Identity` of `@rasm/web-hosting/identity`, and browser views read `Session` of `@rasm/web-hosting/session`, which holds the session schema and sign-in and sign-out paths:
+- `ACCESS` holds one access source as JSON, source `Forwarded` reading headers a proxy sets
+- Source `Cloudflare` verifies a Cloudflare Access token from its header or `CF_Authorization` cookie
 - `vite dev` with no `ACCESS` serves a development sign-in page, and a production build with no `ACCESS` signs every request out
-- Pages are public, the access source guards `Identity.paths.signin`, and owner endpoints refuse every other session
-- `Enrollment.session` answers `signedOut`, `signedIn`, or `allowed`, `allowed` when the verified email of the signed-in user is an `allowed` address, whatever user id the access source states
+- Pages are public, the access source guards `Session.paths.signin`, and owner endpoints refuse every other session
+- `Identity.session` answers `signedOut`, `signedIn`, or `allowed`, `allowed` when the verified email of the signed-in user is an `allowed` address, whatever user id the access source states
 - `ALLOWED` replaces `allowed` with a JSON list, and `nx install` sets it to the owner address of the local sign-in service
 - `hosting.config.ts` states the owner address, the commit author address and no secret
 

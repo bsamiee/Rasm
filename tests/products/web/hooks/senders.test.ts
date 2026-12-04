@@ -31,7 +31,7 @@ const settled = SqlSchema.findAll({
     execute: () => SqlClient.SqlClient.use((sql) => sql`SELECT id, state, attempts, updated_at AS updated FROM effect_queue WHERE queue_name = ${sender.queue} ORDER BY id`),
 })(undefined).pipe(
     Effect.repeat({ until: (rows) => rows.every(({ state }) => state === 'completed'), schedule: Schedule.spaced('100 millis') }),
-    Effect.timeoutOrElse({ duration: '10 seconds', orElse: () => Effect.fail(new Cause.UnknownError(sender.queue, `${sender.queue} queue holds an incomplete row after 10 seconds`)) }),
+    Effect.timeoutOrElse({ duration: '10 seconds', orElse: () => new Cause.TimeoutError(`${sender.queue} queue holds an incomplete row after 10 seconds`) }),
 );
 const added = Effect.fnUntraced(function* <A, E, R>(post: Effect.Effect<A, E, R>) {
     const known = new Set((yield* settled).map(({ id }) => id));
@@ -46,11 +46,10 @@ const receiver = Layer.unwrap(
         const bundle = yield* Effect.fromOption(routed('@rasm/nx-vite', '@rasm/hooks'), () => new Cause.UnknownError('@rasm/hooks', 'nx.json states no Vite outputPath to run @rasm/hooks from'));
         const [database, port] = yield* Effect.all([
             Effect.acquireDisposable(Effect.promise(() => new PostgreSqlContainer(containers.postgres).start())),
-            Effect.acquireUseRelease(
-                Effect.sync(() => new BoundSocket({ host: '127.0.0.1' })),
-                (socket) => Effect.sync(() => socket.address().port),
-                (socket) => Effect.sync(() => socket.close()),
-            ),
+            Effect.sync(() => {
+                using socket = new BoundSocket({ host: '127.0.0.1' });
+                return socket.address().port;
+            }),
         ]);
         const server = yield* ChildProcess.make(process.execPath, [join(bundle, WebApp.bundle.environment, `${WebApp.bundle.entry}.js`)], {
             env: { PORT: `${port}`, POSTGRES_URL: database.getConnectionUri(), TAILSCALE_WEBHOOK_SECRET: sender.secret },
@@ -62,7 +61,7 @@ const receiver = Layer.unwrap(
         const exited = Effect.flatMap(server.exitCode, (code) => new Cause.UnknownError(code, `@rasm/hooks exits ${code} before it answers ${WebApp.bundle.readiness}`));
         yield* Effect.timeout(HttpClient.filterStatusOk(client).get(WebApp.bundle.readiness), '1 second').pipe(
             Effect.retry({ schedule: Schedule.spaced('100 millis') }),
-            Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => Effect.fail(new Cause.UnknownError(port, `@rasm/hooks answers no ${WebApp.bundle.readiness} on port ${port} within 30 seconds`)) }),
+            Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => new Cause.TimeoutError(`@rasm/hooks answers no ${WebApp.bundle.readiness} on port ${port} within 30 seconds`) }),
             Effect.raceFirst(exited),
         );
         return Layer.merge(Layer.succeed(HttpClient.HttpClient, client), PgClient.layer({ url: Redacted.make(database.getConnectionUri()) }));

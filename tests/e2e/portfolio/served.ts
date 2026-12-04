@@ -81,11 +81,10 @@ const served = Effect.gen(function* () {
     );
     const [stored, port, identityEnv] = yield* Effect.all([
         Effect.promise(() => storage.ready),
-        Effect.acquireUseRelease(
-            Effect.sync(() => new BoundSocket({ host: '127.0.0.1' })),
-            (socket) => Effect.sync(() => socket.address().port),
-            (socket) => Effect.sync(() => socket.close()),
-        ),
+        Effect.sync(() => {
+            using socket = new BoundSocket({ host: '127.0.0.1' });
+            return socket.address().port;
+        }),
         Identity.env({ _tag: 'Forwarded', ...FORWARDED, logout: '/' }, [OWNER[FORWARDED.email]]),
     ]);
     const origin = `http://127.0.0.1:${port}`;
