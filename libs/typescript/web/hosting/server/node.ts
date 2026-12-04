@@ -7,11 +7,11 @@ import { NodeTelemetry } from '@rasm/telemetry/node';
 import { Config, ConfigProvider, Effect, Layer, type Record } from 'effect';
 import { HttpEffect, HttpMiddleware, HttpRouter, HttpServerResponse, HttpStaticServer } from 'effect/http';
 import { WebApp } from '#/app';
-import { hosted, type Routes, type Runtime, type Served } from '#/server/hosted';
+import { mount } from '#/server/mount';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const runtime: Runtime = {
+const runtime: Parameters<typeof mount>[1] = {
     sqlite: (variable) => Effect.map(Effect.all([Config.String(variable), Effect.promise(() => import('@rasm/database/sqlite-node'))]), ([filename, { sqliteNodeEngine }]) => Layer.provide(sqliteNodeEngine({ filename }), fileSystem)),
     bucket: (variable) => Effect.map(Effect.all([Config.String(variable), Effect.promise(() => import('@rasm/object-storage/s3'))]), ([bucket, { s3Storage }]) => s3Storage(bucket)),
     postgres: Config.Redacted,
@@ -19,11 +19,11 @@ const runtime: Runtime = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err, R extends Served>(app: WebApp<E>, routes: Routes<E, A, Err, R>) =>
+const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err>(app: WebApp<E>, routes: Parameters<typeof mount<E, A, Err>>[2]) =>
     HttpRouter.serve(
         Effect.fromNullishOr(process.argv[1]).pipe(
             Effect.flatMap((script) => HttpStaticServer.make({ root: join(dirname(script), 'assets') })),
-            Effect.map((files) => Layer.mergeAll(hosted(app, runtime, routes, { fetch: HttpEffect.toWebHandler(files) }), HttpRouter.add('GET', WebApp.bundle.readiness, HttpServerResponse.empty().pipe(Effect.succeed, HttpMiddleware.withLoggerDisabled)), HttpRouter.add('GET', '/*', files))),
+            Effect.map((files) => Layer.mergeAll(mount(app, runtime, routes, { fetch: HttpEffect.toWebHandler(files) }), HttpRouter.add('GET', WebApp.bundle.readiness, HttpServerResponse.empty().pipe(Effect.succeed, HttpMiddleware.withLoggerDisabled)), HttpRouter.add('GET', '/*', files))),
             Layer.unwrap,
         ),
     ).pipe(
