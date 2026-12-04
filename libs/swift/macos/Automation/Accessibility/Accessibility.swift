@@ -258,6 +258,18 @@ final class AXNotificationObserver: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension AXValue {
+    static func encode<Content: AXValueContent & BitwiseCopyable>(_ content: Content) -> AXValue? {
+        var structure = content
+        return unsafe AXValueCreate(Content.valueType, &structure)
+    }
+
+    func decode<Content: AXValueContent & BitwiseCopyable>(_ zero: Content) -> Content? {
+        var content = zero
+        return unsafe AXValueGetValue(self, Content.valueType, &content) ? content : nil
+    }
+}
+
 extension [NSAccessibility.Attribute: AttributeValue] {
     var frame: CGRect? { self[.position]?.point.flatMap { origin in self[.size]?.size.map { size in CGRect(origin: origin, size: size) } } }
 }
@@ -346,18 +358,6 @@ extension AttributeValue.Scalar: CustomStringConvertible {
     }
 }
 
-extension AXValue {
-    static func encode<Content: AXValueContent & BitwiseCopyable>(_ content: Content) -> AXValue? {
-        var structure = content
-        return unsafe AXValueCreate(Content.valueType, &structure)
-    }
-
-    func decode<Content: AXValueContent & BitwiseCopyable>(_ zero: Content) -> Content? {
-        var content = zero
-        return unsafe AXValueGetValue(self, Content.valueType, &content) ? content : nil
-    }
-}
-
 extension AXUIElement {
     // --- [IDENTITY]
 
@@ -386,17 +386,17 @@ extension AXUIElement {
 
     private func resolveWindow(drawing number: CGWindowID) -> CGWindowID {
         guard let process, let answering = actualProcess else { return number }
-        let responsible: pid_t? = Result(catching: { () throws(Errno) -> pid_t in try ProcessInstance.responsible(for: process) })[case: \.success]
-        guard let served: pid_t = answering == process ? responsible : process, served != answering else { return number }
+        let served: pid_t? = answering == process ? Result(catching: { () throws(Errno) -> pid_t in try ProcessInstance.responsible(for: process) })[case: \.success] : process
+        guard let served, served != answering else { return number }
         return InstanceState.Window.all(.optionAll, of: served, options: [.remote]).first { row in row.remote == number }?.number ?? number
     }
 
     // --- [READS]
 
-    func rawAttribute(_ attribute: NSAccessibility.Attribute) -> (error: AXError, value: CFTypeRef?) {
+    func rawAttribute(_ attribute: NSAccessibility.Attribute) -> (answer: AXError, value: CFTypeRef?) {
         var value: CFTypeRef?
-        let error = unsafe AXUIElementCopyAttributeValue(self, attribute.rawValue as CFString, &value)
-        return (error, value)
+        let answer: AXError = unsafe AXUIElementCopyAttributeValue(self, attribute.rawValue as CFString, &value)
+        return (answer, value)
     }
 
     func attributes(
@@ -489,7 +489,7 @@ extension AXUIElement {
 
     func value(_ attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> AttributeValue? {
         let result = rawAttribute(attribute)
-        return switch result.error {
+        return switch result.answer {
             case .success, .noValue, .attributeUnsupported: result.value.flatMap { value in AttributeValue(value) { _ in nil } }
             case let error: throw failure(error, reading: attribute.rawValue)
         }
@@ -497,7 +497,7 @@ extension AXUIElement {
 
     func elements(_ attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> [AXUIElement] {
         let result = rawAttribute(attribute)
-        return switch result.error {
+        return switch result.answer {
             case .success, .noValue, .attributeUnsupported: ((result.value as? [AnyObject]) ?? result.value.map { slot in [slot] } ?? []).compactMap(Self.decode)
             case let error: throw failure(error, reading: attribute.rawValue)
         }
