@@ -40,6 +40,8 @@ package enum ProcessExit: Equatable, Sendable {
 }
 
 extension ProcessInstance {
+    // --- [EVENTS]
+
     package func exits() -> AsyncStream<Result<ProcessExit, Errno>> {
         let (exits, exit) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let notes: UInt32 = NOTE_EXIT | UInt32(NOTE_EXIT_DETAIL)
