@@ -83,10 +83,13 @@ extension ApplicationSession {
                     case .failure(let error) where error.reason == .undelivered(AppleEventFailure.Status(OSStatus(procNotFound))): .success(SIGTERM)
                     case .failure(let error): .failure(ApplicationFailure(subject: subject, reason: .event(error)))
                 }
-            return Result { () throws(ApplicationFailure) in
-                guard let chosen = try signal.get() else { return }
-                do throws(Errno) { try instance.process.signal(chosen) } catch Errno.noSuchProcess {} catch { throw ApplicationFailure(subject: subject, reason: .system(error)) }
-            }[case: \.failure]
+            switch signal {
+                case .failure(let error): return error
+                case .success(nil): return nil
+                case .success(let chosen?):
+                    do throws(Errno) { try instance.process.signal(chosen) } catch Errno.noSuchProcess {} catch { return ApplicationFailure(subject: subject, reason: .system(error)) }
+                    return nil
+            }
         }
         let outcome: Result<InstanceState, ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> InstanceState in
             var sent: Bool = false

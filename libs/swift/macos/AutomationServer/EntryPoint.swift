@@ -66,7 +66,12 @@ package enum AutomationServer {
             guard installed else { return logger.notice("job registration skipped") }
             let declared: [Job] = try jobs.get()
             let failures: [LaunchdFailure] = await withTaskGroup(of: LaunchdFailure?.self) { group in
-                for job in declared { group.addTask { await Result { () async throws(LaunchdFailure) in try await job.register() }[case: \.failure] } }
+                for job in declared {
+                    group.addTask { () async -> LaunchdFailure? in
+                        do throws(LaunchdFailure) { try await job.register() } catch { return error }
+                        return nil
+                    }
+                }
                 return await group.compactMap(\.self).reduce(into: []) { (failures: inout [LaunchdFailure], failure: LaunchdFailure) in failures.append(failure) }
             }
             switch AggregateError(failures) {

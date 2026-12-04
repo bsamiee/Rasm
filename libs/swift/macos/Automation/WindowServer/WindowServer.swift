@@ -448,11 +448,13 @@ package final class ForegroundGrant: Sendable {
                 state.held?.holds[id] = (target, [])
                 try state.held?.sync(journal)
             } catch {
-                throw state.release(id)[case: \.failure].map { unreleased in ApplicationFailure(subject: "permitted front list", reason: .attempts([error, unreleased])) } ?? error
+                throw if case .failure(let unreleased) = state.release(id) { ApplicationFailure(subject: "permitted front list", reason: .attempts([error, unreleased])) } else { error }
             }
         }
         let value: Result<Value, Failure> = await Result { () async throws(Failure) -> Value in try await body() }
-        let released: ApplicationFailure? = state.withLock { (state: inout State) -> Result<Void, ApplicationFailure> in state.release(id) }[case: \.failure]
+        let released: ApplicationFailure? = state.withLock { (state: inout State) -> ApplicationFailure? in
+            if case .failure(let unreleased) = state.release(id) { unreleased } else { nil }
+        }
         return (value, released)
     }
 
