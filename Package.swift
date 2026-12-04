@@ -104,6 +104,7 @@ let modules: [Target] = [
         dependencies: [
             "Encoding", "Files", "Processes", "Telemetry", .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "Configuration", package: "swift-configuration"), .product(name: "Logging", package: "swift-log"),
+            .product(name: "Subprocess", package: "swift-subprocess"),
         ],
         path: "libs/swift/macos/Launchd",
     ),

@@ -60,7 +60,6 @@ package enum AutomationServer {
 
     private static func registrationService(
         agents: Result<[Job], LaunchdFailure>,
-        identity: ProgramIdentity,
         logger: Logger,
     ) -> ClosureService {
         let installed: Bool = FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask).map(\.standardizedFileURL).contains(
@@ -71,7 +70,7 @@ package enum AutomationServer {
             do {
                 let declared = try agents.get()
                 let registered: [Result<Void, LaunchdFailure>] = await withTaskGroup(of: Result<Void, LaunchdFailure>.self) { group in
-                    for agent in declared { group.addTask { await Result { () async throws(LaunchdFailure) in try await agent.register(for: identity) } } }
+                    for agent in declared { group.addTask { await Result { () async throws(LaunchdFailure) in try await agent.register() } } }
                     var outcomes: [Result<Void, LaunchdFailure>] = []
                     for await outcome in group { outcomes.append(outcome) }
                     return outcomes
@@ -93,7 +92,6 @@ package enum AutomationServer {
             do {
                 try disclaimed.get()
                 let claim = try Installation(at: Bundle.main.bundleURL).claim
-                do { try await Permission.request([.accessibility, .screenCapture]) } catch { logger.notice("missing permissions", error: error) }
                 do { try ForegroundGrant.recover() } catch { logger.error("front list recovery failed", error: error) }
                 let updater = Updater()
                 let dictionaries = ScriptingDictionaries(cachedDefinition: cachedDefinition)
@@ -132,17 +130,22 @@ package enum AutomationServer {
         let primary =
             serving
             ? requestService(disclaimed: disclaimed, logger: logger, cachedDefinition: cachedDefinition)
-            : registrationService(agents: agents, identity: identity, logger: logger)
+            : registrationService(agents: agents, logger: logger)
+        let permissions = ClosureService {
+            do { try await Permission.request([.accessibility, .screenCapture]) } catch { logger.notice("missing permissions", error: error) }
+        }
         let quitting = ClosureService { _ = await quits.cancelOnGracefulShutdown().first { _ in true } }
         let services: [ServiceGroupConfiguration.ServiceConfiguration] =
             [ServiceGroupConfiguration.ServiceConfiguration(service: telemetry)]
-            + (serving ? [.init(service: MetricKitReports(to: logger))] : [])
+            + (serving ? [.init(service: MetricKitReports(to: logger)), .init(service: permissions, successTerminationBehavior: .ignore)] : [])
             + [primary, quitting].map { service in
                 ServiceGroupConfiguration.ServiceConfiguration(service: service, successTerminationBehavior: .gracefullyShutdownGroup, failureTerminationBehavior: .gracefullyShutdownGroup)
             }
         do {
             var configuration = ServiceGroupConfiguration(services: services, gracefulShutdownSignals: [.sigterm, .sigint], logger: logger)
-            configuration.maximumGracefulShutdownDuration = try agents.get().compactMap(\.exitTimeOut).min().map { (bound: Duration) -> Duration in bound / 2 }
+            configuration.maximumGracefulShutdownDuration = try agents.get().compactMap { (job: Job) -> Duration? in job.exitTimeOut[case: \.bounded] }.min().map { (bound: Duration) -> Duration in
+                bound / 2
+            }
             try await InstrumentationContext.withValue(context) { try await ServiceGroup(configuration: configuration).run() }
             return EXIT_SUCCESS
         } catch {

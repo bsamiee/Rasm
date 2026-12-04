@@ -35,7 +35,7 @@ enum AutomationRequest: Decodable, Sendable {
     case execute(instance: ProcessInstance, arguments: [String: AppleEventValue])
     case capture(instance: ProcessInstance, source: CaptureSource, longestSide: LongestSide?, mode: CaptureMode)
     case scale(image: Data, longestSide: LongestSide)
-    case diagnostics(application: Application?, folders: [LogFolder], since: Double?, limit: Int, find: String?)
+    case diagnostics(application: Application?, folders: [LogFolder], since: Double?, limit: UInt, find: String?)
 }
 
 private enum Pushed: CaseTagged, Sendable {
@@ -193,7 +193,7 @@ extension AutomationRequest {
                         application: application.map { application in (application.url, application.instance) },
                         folders: folders,
                         since: since,
-                        limit: limit,
+                        limit: Int(clamping: limit),
                         find: find,
                         matching: matching,
                     )
