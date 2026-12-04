@@ -1,7 +1,7 @@
 {
     "name": "risman",
     "version": "0.2.0",
-    "description": "Hooks that deliver the events of an application to each agent attached to it through a local MCP server built on @rasm/mcp",
+    "description": "Claude Code hooks that bind each agent to its handle on local @rasm/mcp servers and deliver the events of the applications it attached",
     "author": {
         "name": "Bardia Samiee"
     }
