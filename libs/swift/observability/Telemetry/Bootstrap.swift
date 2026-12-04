@@ -433,12 +433,10 @@ extension ProgramIdentity {
         unrecognized.log(to: logger)
         let exports: [any Service] = [exported?.service, measured?.service, traced?.service].compactMap(\.self) + [reloadSettings(filter, reporting: logger)]
         let independent: [any Service] = [measured.map { _ in processUsage(every: configuration.metrics.exportInterval, reporting: logger) }, crashReports(to: logger)].compactMap(\.self)
-        return ServiceGroup(
-            configuration: ServiceGroupConfiguration(
-                services: exports.map { service in .init(service: service) }
-                    + independent.map { service in .init(service: service, successTerminationBehavior: .ignore, failureTerminationBehavior: .ignore) },
-                logger: Logging.Logger(label: String(reflecting: ServiceGroup.self)),
-            )
-        )
+        let held: [ServiceGroupConfiguration.ServiceConfiguration] = exports.map { (service: any Service) -> ServiceGroupConfiguration.ServiceConfiguration in .init(service: service) }
+        let ignored: [ServiceGroupConfiguration.ServiceConfiguration] = independent.map { (service: any Service) -> ServiceGroupConfiguration.ServiceConfiguration in
+            .init(service: service, successTerminationBehavior: .ignore, failureTerminationBehavior: .ignore)
+        }
+        return ServiceGroup(configuration: ServiceGroupConfiguration(services: held + ignored, logger: Logging.Logger(label: String(reflecting: ServiceGroup.self))))
     }
 }
