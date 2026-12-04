@@ -7,7 +7,7 @@ import { KernelStatistics } from '@rasm/darwin/metrics';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Cli } from '@rasm/mcp/cli';
-import { teardown } from '@rasm/telemetry/node';
+import { NodeTelemetry } from '@rasm/telemetry/node';
 import { Duration, Effect, Layer, Option } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
 
@@ -28,4 +28,4 @@ Effect.gen(function* () {
         app: ApplicationTools.layer().pipe(Layer.provideMerge(ApplicationCatalog.layer(ApplicationCatalog.fromInstallations)), Layer.provideMerge(application)),
         ending: ended,
     });
-}).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Job.layer, UnifiedLog, KernelStatistics), layer)), runMain({ teardown }));
+}).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Job.layer, UnifiedLog, KernelStatistics), layer)), runMain({ teardown: NodeTelemetry.teardown }));

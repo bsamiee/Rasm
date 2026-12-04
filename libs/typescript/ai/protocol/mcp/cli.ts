@@ -8,7 +8,7 @@ import { layer as dns } from '@effect/platform-node/NodeDns';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerHttpServices, make as makeServer } from '@effect/platform-node/NodeHttpServer';
 import { Unmatched } from '@rasm/search/unmatched';
-import { layerNodeFromConfig } from '@rasm/telemetry/node';
+import { NodeTelemetry } from '@rasm/telemetry/node';
 import { Array, Cause, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, Record, Schema, Stream, String } from 'effect';
 import { McpClient, type McpProtocol, McpSchema, type McpServer } from 'effect/ai';
 import { Argument, CliError, CliOutput, Command, Flag, GlobalFlag, type HelpDoc } from 'effect/cli';
@@ -88,7 +88,7 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
                 state: Option.getOrElse(state, () => paths.data),
             };
         });
-        const telemetry = Effect.map(Effect.all([folders, GlobalFlag.LogLevel]), ([{ logs }, level]) => layerNodeFromConfig({ resource: { serviceName: identifier, serviceVersion: manifest.version }, target: 'file', file: join(logs, `${parse(process.execPath).name}.log`), ...Record.getSomes({ level }) }));
+        const telemetry = Effect.map(Effect.all([folders, GlobalFlag.LogLevel]), ([{ logs }, level]) => NodeTelemetry.layerFromConfig({ resource: { serviceName: identifier, serviceVersion: manifest.version }, target: 'file', file: join(logs, `${parse(process.execPath).name}.log`), ...Record.getSomes({ level }) }));
         const connect = (bound: Host.HostPort) => McpClient.make({ name, version: manifest.version }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ url: `http://${Host.formatHostPort(bound)}/`, protocol: callProtocol })));
         const call = Command.make(
             'call',
