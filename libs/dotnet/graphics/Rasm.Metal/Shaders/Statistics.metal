@@ -1,4 +1,5 @@
 #include <Blend.h>
+#include <Hash.h>
 #include <ShaderTypes.h>
 #include <Statistics.h>
 
@@ -70,6 +71,32 @@ auto count(const metal::texture2d<float, metal::access::read> bins, const uint b
                                 constant StatisticTexel& parameters [[buffer(0)]],
                                 const uint2 position [[thread_position_in_grid]]) {
     output.write(reduced(parameters.Reduced, values), position);
+}
+
+[[kernel]] void texture_digest(const metal::texture2d<float, metal::access::read> source [[texture(0)]],
+                               device metal::atomic_uint* digest [[buffer(0)]],
+                               const uint2 position [[thread_position_in_grid]],
+                               const uint index [[thread_index_in_threadgroup]]) {
+    threadgroup metal::atomic_uint sums[4];
+    if (index == 0U) {
+        for (uint lane = 0; lane < 4U; ++lane) {
+            metal::atomic_store_explicit(&sums[lane], 0U, metal::memory_order_relaxed);
+        }
+    }
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const uint4 place = pcg4d(uint4(position, source.get_width(), source.get_height()));
+    const uint4 sum = metal::simd_sum(pcg4d(as_type<uint4>(source.read(position)) ^ place));
+    if (metal::simd_is_first()) {
+        for (uint lane = 0; lane < 4U; ++lane) {
+            metal::atomic_fetch_add_explicit(&sums[lane], sum[lane], metal::memory_order_relaxed);
+        }
+    }
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    if (index == 0U) {
+        for (uint lane = 0; lane < 4U; ++lane) {
+            metal::atomic_fetch_add_explicit(&digest[lane], metal::atomic_load_explicit(&sums[lane], metal::memory_order_relaxed), metal::memory_order_relaxed);
+        }
+    }
 }
 
 [[kernel]] void metering_samples(metal::texture2d<float, metal::access::write> output [[texture(0)]],

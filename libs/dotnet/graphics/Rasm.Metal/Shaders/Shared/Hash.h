@@ -26,6 +26,18 @@ inline auto pcg3d(const uint3 words) -> uint3 {
     return pcg_rounds(mixed ^ (mixed >> 16U));
 }
 
+inline auto pcg_rounds(const uint4 words) -> uint4 {
+    const uint x = words.x + words.y * words.w;
+    const uint y = words.y + words.z * x;
+    const uint z = words.z + x * y;
+    return uint4(x, y, z, words.w + y * z);
+}
+
+inline auto pcg4d(const uint4 words) -> uint4 {
+    const uint4 mixed = pcg_rounds(words * 1664525U + 1013904223U);
+    return pcg_rounds(mixed ^ (mixed >> 16U));
+}
+
 inline auto seeded(const SeedParameters seed) -> uint { return pcg3d(uint3(as_type<uint>(seed.Seed), seed.Period, seed.Stream)).x; }
 
 inline auto branch(const uint field, const uint index) -> uint { return pcg3d(uint3(field, index, 0U)).x; }

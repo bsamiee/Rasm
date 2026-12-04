@@ -38,7 +38,11 @@ internal abstract partial record Work {
     public sealed record Upscaled(PixelPass.Upscaled Pass) : Work;
 }
 
-internal sealed record Node(UInt128 Digest, Work Work, Seq<UInt128> Inputs, int Readers, bool Constant);
+internal sealed record Node(UInt128 Digest, Work Work, Seq<UInt128> Inputs, int Readers, Option<Seq<UInt128>> Bound, Option<TextureKey> Key) {
+    internal bool Constant => Bound.Exists(static bound => bound.IsEmpty);
+
+    internal bool Retained => Work is Work.Denoised { Pass.Filter: DenoiseFilter.Beauty or DenoiseFilter.Lightmap };
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -63,7 +67,7 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
         XxHash128 digest = new();
         Seq<UInt128> edges = HashWork(digest, pass, work).Distinct().Strict();
         UInt128 key = digest.GetCurrentHashAsUInt128();
-        lowered.TryAdd(key, new Node(key, work, edges, Readers: 0, Constant(work, edges.Map(edge => lowered[edge].Constant))));
+        lowered.TryAdd(key, new Node(key, work, edges, Readers: 0, Bound(key, work, edges), Key: None));
         return key;
     }
 
@@ -118,19 +122,36 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
 
     private static Seq<UInt128> Wrote(XxHash128 _, Seq<UInt128> edges) => edges;
 
+    // --- [CONTENT]
+
+    internal Seq<Node> Identified(PixelPass root) {
+        _ = Digest(root);
+        return toSeq(lowered.Values).Filter(static node => node.Retained).Bind(static node => node.Bound.ToSeq().Flatten()).Distinct().Map(digest => lowered[digest]).Strict();
+    }
+
+    private Option<Seq<UInt128>> Bound(UInt128 digest, Work work, Seq<UInt128> inputs) =>
+        work is Work.Frame or Work.Guide ? Some(Seq(digest))
+        : work is Work.Upscaled { Pass.Method: not UpscaleMethod.Spatial } ? None
+        : inputs.Traverse(input => lowered[input].Bound).As().Map(static bound => bound.Flatten().Distinct().Strict());
+
+    private static Option<TextureKey> Key(Node node, HashMap<UInt128, UInt128> contents) =>
+        node.Bound.Filter(bound => bound.IsEmpty || node.Retained)
+            .Bind(bound => bound.Traverse(digest => contents.Find(digest)).As())
+            .Map(held => TextureKey.Pass(node.Digest) with { Content = held.IsEmpty ? default : held.Fold(new XxHash128(), static (digest, content) => digest.Integer(content)).GetCurrentHashAsUInt128() });
+
     // --- [SCHEDULE]
 
     private sealed record Schedule(HashMap<UInt128, Seq<UInt128>> Readers, HashMap<UInt128, Node> Kept, Seq<UInt128> Order);
 
-    internal Seq<Node> Compiled(PixelPass root, Func<UInt128, Option<IMTLTexture>> cached) {
+    internal Seq<Node> Compiled(PixelPass root, HashMap<UInt128, UInt128> contents, Func<TextureKey, Option<IMTLTexture>> cached) {
         UInt128 top = Digest(root);
-        Schedule schedule = toSeq(lowered.Values).FoldBack(new Schedule(HashMap((top, Seq<UInt128>())), [], []), (held, node) => Visited(held, node, cached));
+        Schedule schedule = toSeq(lowered.Values).FoldBack(new Schedule(HashMap((top, Seq<UInt128>())), [], []), (held, node) => Visited(held, node with { Key = Key(node, contents) }, cached));
         return schedule.Order.Map(digest => schedule.Kept[digest]).Strict();
     }
 
-    private Schedule Visited(Schedule held, Node node, Func<UInt128, Option<IMTLTexture>> cached) =>
+    private Schedule Visited(Schedule held, Node node, Func<TextureKey, Option<IMTLTexture>> cached) =>
         held.Readers.Find(node.Digest).Map(readers =>
-                (cached(node.Digest).Map(texture => Kept(held, new Node(node.Digest, new Work.Cached(texture), [], readers.Count, Constant: true)))
+                (node.Key.Bind(cached).Map(texture => Kept(held, node with { Work = new Work.Cached(texture), Inputs = [], Readers = readers.Count }))
                  || Fuse(held, node, readers).Map(outer => Read(held with { Kept = held.Kept.SetItem(outer.Digest, outer) }, node.Inputs, outer.Digest)))
                 .IfNone(() => Kept(held, node with { Readers = readers.Count })))
             .IfNone(held);
@@ -158,9 +179,6 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
         inner.Last == ShaderCalls.Premultiply && outer.Head == ShaderCalls.Unpremultiply ? inner.Take(inner.Count - 1) + outer.Tail : inner + outer;
 
     // --- [LOWERING]
-
-    private static bool Constant(Work work, Seq<bool> inputs) =>
-        work is not (Work.Frame or Work.Guide or Work.Upscaled { Pass.Method: not UpscaleMethod.Spatial }) && inputs.ForAll(identity);
 
     private static bool IsIdentity(ColorTransform transform) =>
         transform is ColorTransform.Transfer { Function: Transfer.Linear }
