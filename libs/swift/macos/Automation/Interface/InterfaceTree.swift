@@ -702,7 +702,10 @@ extension InterfaceTree {
             scopes.map { scope in (scope.element.id, intern(scope.locator)) } + addressed.map { entry in (entry.element.id, intern(entry.locator)) }
         ) { first, _ in first }
         let separators: Set<Int> = Set(
-            operable.filter { (member: Element) -> Bool in member.role == .menuItem && member.label == nil && member.children.isEmpty && member.flag(.enabled) == false }.map(\.id)
+            operable.filter { (member: Element) -> Bool in
+                guard case .menuItem? = member.role, case false? = member.flag(.enabled) else { return false }
+                return member.label == nil && member.children.isEmpty
+            }.map(\.id)
         )
         let separatorParents: Set<Int> = Set(separators.compactMap { separator in parents[separator] })
         let separated: Set<Int> = Set(
