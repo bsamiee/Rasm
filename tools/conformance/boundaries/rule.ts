@@ -44,8 +44,7 @@ const layerGraph = ({ nodes, dependencies }: ProjectGraph, { layers }: Options) 
 export default createConformanceRule<Options>({
     name: 'boundaries',
     category: 'consistency',
-    description:
-        'Holds every dependency between projects to the folder layers its options name through enforce-project-boundaries: the deepest named folder holding a project sets its layer, a project in a layer with a dependsOn row depends only on projects in the layers that row lists, and a scoped layer lets it also depend on the projects of its outermost project in that folder; the edges of projects in no layer with a dependsOn row pass',
+    description: '',
     implementation: (context) => {
         const { projectGraph, depConstraints } = layerGraph(context.projectGraph, context.ruleOptions);
         return boundaries.default.implementation({ ...context, projectGraph, ruleOptions: { depConstraints } });

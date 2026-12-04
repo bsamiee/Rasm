@@ -16,8 +16,7 @@ const ALIGNED = new Set([nx.name, ...(readNxMigrateConfig({ 'nx-migrations': nx[
 export default createConformanceRule({
     name: 'workspace',
     category: 'reliability',
-    description:
-        "Holds nx.json under Nx's settings schema, installs nx and every package of its migration group at one version, keeps release configuration off each project outside the release groups nx release resolves, as nx release reads it for the projects of those groups alone, and reports each error nx release raises over nx.json release",
+    description: '',
     implementation: ({ tree, projectGraph, fileMapCache }) =>
         Effect.gen(function* () {
             const validator = new Ajv({ strict: false, allErrors: true });
@@ -33,12 +32,12 @@ export default createConformanceRule({
             );
             const violations = [
                 ...(valid(nxJson) ? [] : [{ file: 'nx.json', message: `nx.json ${validator.errorsText(valid.errors)}` }]),
-                ...(installed.length > 1 ? [{ workspaceViolation: true, message: `Installs nx and its migration group at ${installed.join('; ')}, move each to one version in the catalog and lock` }] : []),
+                ...(installed.length > 1 ? [{ workspaceViolation: true, message: `Installs nx and its migration group at ${installed.join('; ')}, move each to one version` }] : []),
                 ...(error === null
                     ? Object.values(projectGraph.nodes)
                           .filter(({ name, data: { release = {} } }) => !selected.has(name) && Object.values(release).some(Predicate.isNotUndefined))
-                          .map(({ name }) => ({ sourceProject: name, message: `${name} holds release configuration outside nx.json release projects, which nx release never reads, select the project or drop that configuration` }))
-                    : [{ file: 'nx.json', message: `nx.json release ${error.code} ${Formatter.format(error.data)}, which stops every nx release command, fix that release configuration` }]),
+                          .map(({ name }) => ({ sourceProject: name, message: `${name} holds release configuration outside nx.json release projects, select the project or drop it` }))
+                    : [{ file: 'nx.json', message: `nx.json release ${error.code} ${Formatter.format(error.data)}` }]),
             ];
             return { severity: 'high' as const, details: { violations } };
         }).pipe(Effect.runPromise),

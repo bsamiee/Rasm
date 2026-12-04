@@ -1,7 +1,6 @@
 {
     "$schema": "http://json-schema.org/schema",
     "$id": "workspace",
-    "title": "workspace rule configuration",
     "type": "object",
     "properties": {},
     "additionalProperties": false

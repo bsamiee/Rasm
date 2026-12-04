@@ -12,8 +12,7 @@ import { combineOptionsForExecutor } from 'nx/src/utils/params';
 export default createConformanceRule({
     name: 'targets',
     category: 'consistency',
-    description:
-        "Holds every project under Nx's project schema and the options of every target and configuration under its executor's schema, resolves every dependsOn entry to a target, and a glob naming projects to a target of those projects, as an entry reaching none plans nothing, an exact ^ entry excepted, which Nx plans over the graph edges of each platform without a warning, and keeps every target from depending on a target that forwards the parameters of the run to a glob of tool targets matching no such glob itself, as Nx passes the parameters of the run through that target to its tool targets",
+    description: '',
     implementation: ({ tree, projectGraph }) => {
         const validator = new Ajv({ strict: false, allErrors: true });
         const configured = validator.compile(project);
@@ -47,9 +46,9 @@ export default createConformanceRule({
             ),
             ...entries
                 .filter(({ stated, expanded }) => !expanded.some((selected) => selected.dependencies === true || (stated.projects === undefined && isGlobPattern(stated.target)) || selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {}))))
-                .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${JSON.stringify(entry)} names no target, name an existing target or drop the entry` })),
+                .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${JSON.stringify(entry)} names no target, name an existing one or drop it` })),
             ...entries.flatMap(({ name, target, expanded }) =>
-                expanded.flatMap(({ target: depended }) => (patterns[depended] ?? []).map(({ pattern }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} depends on ${depended}, which forwards the parameters of the run to its tool targets, depend on ${pattern} in its place` }))),
+                expanded.flatMap(({ target: depended }) => (patterns[depended] ?? []).map(({ pattern }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} depends on ${depended}, which forwards run parameters to its tool targets, depend on ${pattern}` }))),
             ),
         ];
         return Promise.resolve({ severity: 'high' as const, details: { violations } });
