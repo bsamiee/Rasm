@@ -35,7 +35,7 @@ Covers code an Unreal Editor, commandlet, or automation run executes on a Mac. U
 "<engine>/Build/BatchFiles/RunUBT.sh" -TargetType=Editor Mac DebugGame -Project=<uproject> -WaitMutex
 ```
 
-Development editors read listed modules at `-O0` through `<project>/Saved/UnrealBuildTool/BuildConfiguration.xml`:
+Development editors compile each module an `Item` names at `-O0`, read from `<project>/Saved/UnrealBuildTool/BuildConfiguration.xml`:
 
 ```xml
 <Configuration xmlns="https://www.unrealengine.com/BuildConfiguration">
@@ -66,6 +66,7 @@ Headless runs take the `-Cmd` binary of a build's configuration, `UnrealEditor-C
 ```
 
 - `bSendUnattendedBugReports=False` keeps every ensure, and each crash of an unattended run or automation test, from sending a report to Epic
+- Same setting starts `zenserver`, the engine's cache server, with `--no-sentry`, which turns off its own crash reporter
 - Runs without `-unattended`, commandlets included, open CrashReportClient's window on a crash
 - `-abslog` takes a name ending `.log` or `.txt` alone, and editors log to `~/Library/Logs/Unreal Engine/<project>Editor/<project>.log` without it
 
@@ -79,13 +80,14 @@ Headless runs take the `-Cmd` binary of a build's configuration, `UnrealEditor-C
 
 - `Failure - <n> error(s), <n> warning(s)` closes a commandlet's log, and an error logged by any code (`LogPython: Error`) exits 1
 - `Test Completed. Result={<result>} Name={<name>} Path={<test>}` lines name each test, followed by its `Expected ...` errors
-- Remote execution, MCP, and console commands run on the game thread, so a debugger stop or a running Python call holds every other answer
+- Remote execution, MCP, and console commands run on the game thread, so a running Python call or a debugger stop holds every other answer
+- Calls that reach a debugger stop run from a background task, as the stop holds them until `resume`
 
 ## [04]-[NATIVE]
 
 Engine processes take an attach, as a launch under LLDB stops at an `ensure` inside `FPythonScriptPlugin::InitializePython`:
-1. Start a run of `[03]` with `-WaitForDebuggerNoBreak` as background task `echo $$; exec <run>`, which prints a PID the engine keeps
-2. `session` attaches with breakpoints, which bind before the engine leaves its wait or as their module loads:
+1. Start a run of `[03]` as background task `echo $$; exec <run>`, which prints the engine's PID, with `-WaitForDebuggerNoBreak` for startup code
+2. `session` attaches with breakpoints, which bind at once in loaded modules and in others as they load:
 
     ```json
     {
@@ -102,7 +104,8 @@ Engine processes take an attach, as a launch under LLDB stops at an `ensure` ins
     }
     ```
 
-3. `resume` `{"action": "wait", "wait_seconds": 300}`, as an engine start outlasts the default wait
+3. Remote execution calls the code under test, and startup code runs once the attach ends the engine's wait
+4. `resume` `{"action": "wait", "wait_seconds": 300}`, as an engine start outlasts the default wait
 
 - PIDs found by process name can belong to another editor, which step 1's shell rules out
 - `-WaitForDebugger` -> `EXC_BREAKPOINT` stop in `GuardedMain` once attached, which `continue` passes
@@ -113,8 +116,12 @@ Engine processes take an attach, as a launch under LLDB stops at an `ensure` ins
 Failed checks and ensures stop an attached session with no breakpoint, and a check's values are read before any resume:
 - `EXC_BREAKPOINT` on a `check` or `checkf` line -> failed check, and `continue` runs on as if it held, with no log line and exit status 0
 - `EXC_BREAKPOINT` in a lambda frame on an `ensure` line -> failed ensure, and `continue` logs `Ensure condition failed` and runs on
-- `FName` -> repl `expression -- <name>.ToString()` prints its text and number (`Invoice_6`), and `*<name>.ToString()` stops on `EXC_BREAKPOINT`
-- `UObject` -> repl `expression -- <object>->GetPathName(nullptr)`, as LLDB passes no default argument and refuses `GetFullName()`
+
+Engine types read through repl commands:
+- `FName` -> `expression -- <name>.ToString()` prints its text and number (`Invoice_6`), and `*<name>.ToString()` stops on `EXC_BREAKPOINT`
+- `FName` `Number` fields hold one above the printed suffix, so code names `Slot_<n>` as `FName(TEXT("Slot"), NAME_EXTERNAL_TO_INTERNAL(<n>))`
+- Container element -> `frame variable -L <container>[<i>].<member>` prints an address, read by `expression -- ((<Type>*)<address>)-><call>`
+- `UObject` -> `expression -- <object>->GetPathName(nullptr)`, as LLDB passes no default argument and refuses `GetFullName()`
 - `frame variable <array>[<i>].<member>` refused -> `frame variable ((<Element>*)<array>.AllocatorInstance.Data)[<i>].<member>`
 
 ## [05]-[PYTHON]
@@ -137,6 +144,7 @@ Command lines set the same values:
 
 - Clients find editors by UDP multicast on `239.0.0.1:6766`, and a chosen editor connects back to the client's TCP `127.0.0.1:6776`
 - Mac sockets bound to `127.0.0.1`, the default of editor and client, receive no multicast datagram, so each binds `0.0.0.0`
+- Editors answer once their log prints `LogInit: Display: Engine is initialized`, as the core ticker serves remote execution
 - `unreal.SystemLibrary.execute_console_command(None, "<command>")` runs a console command, and its output goes to the log alone
 
 Clients import the engine's `remote_execution` module, choose an editor by its project folder with a trailing slash, and run code or a script path:
@@ -183,7 +191,7 @@ Python stops take a debugpy listener inside the editor:
     ```
 
 3. `session` `{"action": "attach", "language": "python", "address": "127.0.0.1:<port>", "settings": {"redirectOutput": true}, "breakpoints": [...]}`
-4. Remote execution from a background task runs a script by path, as a stop holds the call until `resume`
+4. Remote execution runs the script by path
 
 - `debugpy_unreal.start()` blocks the editor in `wait_for_client()` on its calling thread
 - `debugpy_unreal.install_debugpy()` runs `pip` into engine folders
@@ -193,7 +201,7 @@ Python stops take a debugpy listener inside the editor:
 
 Edited C++ reaches a running editor through Hot Reload, as Live Coding builds for Windows alone:
 1. Remote execution runs console `Module Recompile <module>`, which links a dylib numbered `-<NNNN>` after the module name and loads it
-2. Log lines `Reloading module <module> after successful compile` and, for a reflected change, `Reload/Re-instancing Complete` confirm the load
+2. Log lines `Reloading module <module> after successful compile` and `Reload/Re-instancing Complete` confirm the load
 3. Remote execution calls the changed function, and its new result proves new code runs
 
 - Function bodies, new `UFUNCTION`s, and new `UPROPERTY` members reload, and a new member re-instances each object of its class
@@ -201,3 +209,15 @@ Edited C++ reaches a running editor through Hot Reload, as Live Coding builds fo
 - Reloaded modules keep their automation tests' first build, logging `Failed to register test ... already registered`, so test edits take a restart
 - Shell builds while an `.app` editor runs write numbered files that editor reloads, unless they pass `-NoHotReload`
 - Shell builds while a `-Cmd` or `-unattended` editor runs delete its numbered files and relink its module file, and the editor keeps its old code
+
+## [07]-[CLEANUP]
+
+Engine runs write under `~/Library/Application Support/Epic/`, and a finished task removes what its runs added:
+
+| [INDEX] | [PATH]                                                                 | [ADDED]                          |
+| :-----: | :--------------------------------------------------------------------- | :------------------------------- |
+|  [01]   | `UnrealEngine/Editor/ProjectEditorRecords.json`                        | Entry per project                |
+|  [02]   | `UnrealEngine/<major.minor>/Saved/Config/MacEditor/EditorSettings.ini` | `RecentlyOpenedProjectFiles` row |
+|  [03]   | `UnrealBuildTool/`                                                     | Build logs and traces            |
+
+`UnrealEngine/Common/Zen/Data` caches derived data every project shares, and stays.
