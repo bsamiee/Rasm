@@ -59,8 +59,8 @@ const scripts = Effect.fnUntraced(function* (links: { readonly peers: Effect.Eff
     const [server, declarations, platform] = yield* Effect.all([AutomationClient, Declarations, Effect.map(Effect.context<FileSystem.FileSystem | Path.Path>(), Context.pick(FileSystem.FileSystem, Path.Path))]);
     const dictionaries = yield* Cache.makeWith(({ url }: Listed) => server.dictionary({ url }), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
     const route = Effect.fnUntraced(function* (row: Listed) {
-        const app = Array.findFirst(Struct.keys(UxpManifest.hosts), (key) => UxpManifest.hosts[key].pluginsInfo && UxpManifest.hosts[key].product === row.product);
-        const listed = yield* Effect.updateContext(Effect.transposeOption(Option.map(app, UxpPackage.installed)), (current: Context.Context<never>) => Context.merge(platform, current));
+        const app = Array.findFirst(Struct.keys(UxpManifest.hosts), (key) => UxpManifest.hosts[key].product === row.product);
+        const listed = yield* Effect.updateContext(Effect.transposeOption(Option.map(app, UxpPackage.listInstalled)), (current: Context.Context<never>) => Context.merge(platform, current));
         const plugged = Option.getOrElse(listed, Array.empty)
             .filter(({ pluginId, status }) => pluginId.startsWith(`${identifier}.`) && status === 'enabled')
             .some(({ hostMinVersion }) => hostMinVersion !== undefined && Option.exists(row.version, Order.isGreaterThanOrEqualTo(ProductRegistry.VersionOrder)(hostMinVersion)));

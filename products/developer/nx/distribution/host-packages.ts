@@ -484,7 +484,7 @@ const HOSTS: readonly Host[] = [
             run: Effect.fnUntraced(function* (found) {
                 const fs = yield* FileSystem.FileSystem;
                 const manifest = yield* Schema.decodeEffect(UxpManifest.Package)(found.text);
-                const [{ target, registry, earlier }, plugin, row] = yield* Effect.all([UxpPackage.placement(manifest), fs.makeTempDirectoryScoped(), fs.makeTempFileScoped()]);
+                const [{ target, registry, earlier }, plugin, row] = yield* Effect.all([UxpPackage.planInstall(manifest), fs.makeTempDirectoryScoped(), fs.makeTempFileScoped()]);
                 const registries = Option.toArray(registry);
                 yield* copy(found, plugin);
                 yield* Effect.forEach(registries, ({ text }) => fs.writeFileString(row, text), { discard: true });
