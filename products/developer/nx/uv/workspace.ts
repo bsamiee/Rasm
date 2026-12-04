@@ -91,7 +91,7 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, lock: 
         index: Option.getOrElse(Schema.decodeUnknownOption(Indexes)(read(posix.join(root, MANIFEST), ['tool', 'uv', 'index'])), Array.empty<(typeof Indexes.Type)[number]>).find((row) => row['publish-url'] !== undefined)?.name,
         leaves: members.map((member) => member.root).filter((at) => !projects.some((other) => other.root !== at && ancestorDirectories(other.root).includes(at))),
         manifests: [...tables.keys()].filter((at) => posix.basename(at) === MANIFEST),
-        warnings: Result.isFailure(reply) ? [`${lock} gives uv no workspace metadata, so its members hold no checker, test, or build target until \`uv lock\` rewrites it: ${reply.failure.message}`] : [],
+        warnings: Result.isFailure(reply) ? [`no checker, test, or build target from ${lock}, uv lock rewrites it: ${reply.failure.message}`] : [],
         projects: projects.map((member) => {
             const { dependency_groups: own = [], source, version = '*' } = { ...resolution[member.id] };
             const owner = member.root === root;

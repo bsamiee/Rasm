@@ -51,19 +51,16 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
             paths: owner ? workspace.leaves : [],
             configs: ['ty.toml', MANIFEST],
             variables: ['TY_UV', 'TY_CONFIG_FILE'],
-            description: 'Type-checks every member of the uv workspace in one ty check run',
         },
         {
             target: 'check--mypy',
             command: Array.make('mypy'),
             list: (paths: readonly string[]) => [...paths, ...python, ...option('--cache-dir', cache('mypy'))],
-            description: 'Type-checks the member with mypy and the plugins its configuration loads',
         },
         {
             target: 'check--refurb',
             command: Array.make('refurb'),
             list: (paths: readonly string[]) => [...option('--config-file', configuration('refurb')), ...python, ...paths, ...(environmentPath === undefined ? [] : ['--']), ...option('--cache-dir', cache('refurb'))],
-            description: 'Reports the findings of the member with refurb over a mypy build',
         },
         {
             target: 'check--vulture',
@@ -73,7 +70,6 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
             configs: [MANIFEST],
             variables: [],
             resolves: false,
-            description: 'Reports the code of the member nothing reads with vulture, under the nearest [tool.vulture] table',
         },
         {
             target: 'test--pytest',
@@ -84,10 +80,9 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
             sources: ['*'],
             configs: [...Record.keys(PYTEST), 'conftest.py'],
             variables: ['PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'],
-            description: 'Runs the member tests with pytest',
         },
     ];
-    const checks = Array.filterMap(checkers, ({ target, command, cwd = base, paths = leaves, list = identity<readonly string[]>, matches = ['*.py', '*.pyi'], sources = matches, configs = ['mypy.ini', '.mypy.ini', MANIFEST, 'setup.cfg'], variables = ['MYPYPATH'], resolves = true, description }) =>
+    const checks = Array.filterMap(checkers, ({ target, command, cwd = base, paths = leaves, list = identity<readonly string[]>, matches = ['*.py', '*.pyi'], sources = matches, configs = ['mypy.ini', '.mypy.ini', MANIFEST, 'setup.cfg'], variables = ['MYPYPATH'], resolves = true }) =>
         Result.map(paths.length > 0 ? member.environment(Array.headNonEmpty(command)) : Result.failVoid, ({ group, selection, projects }) => {
             const environment = UndefinedOr.map(environmentPath, (at) => posix.join(at, group ?? '.venv'));
             const outside = isContainedRelativePath(posix.relative(workspace.root, cwd)) ? [] : ['--project', posix.relative(cwd, workspace.root)];
@@ -105,7 +100,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
                     ...resolution,
                     ...(resolves ? ['platform', '^default', { input: 'default', projects }, { input: 'default', projects, dependencies: true }] : []),
                 ],
-                metadata: { description, help: { command: `uv run ${command.join(' ')} --help`, example: {} } },
+                metadata: { help: { command: `uv run ${command.join(' ')} --help`, example: {} } },
             };
             return { target, row, patterns: Array.cartesianWith(paths, matches, (at, file) => posix.join(escapeGlob(at), '**', file)) };
         }),
@@ -117,12 +112,12 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
                 options: { cwd: root },
                 cache: true,
                 inputs: [...locking, version, { env: 'UV_PREVIEW_FEATURES' }],
-                metadata: { description: 'Checks that uv.lock holds every change the manifests state with uv lock --check, writing nothing', help: { command: 'uv lock --help', example: { args: ['--offline'] } } },
+                metadata: { help: { command: 'uv lock --help', example: { args: ['--offline'] } } },
             },
             'upgrade--uv': {
                 options: { cwd: root, commands: [{ apply: ['uv', 'lock', '--upgrade'], preview: ['uv', 'lock', '--upgrade', '--dry-run'] }] },
                 inputs: locking,
-                metadata: { description: 'Moves every locked package to its newest allowed release with uv lock --upgrade', help: { command: 'uv lock --help', example: { options: { dryRun: true } } } },
+                metadata: { help: { command: 'uv lock --help', example: { options: { dryRun: true } } } },
             },
         }),
         ...(packaged && {
@@ -132,7 +127,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
                 options: { command: ['uv', 'build', '--package', name, '--no-sources', ...(outputPath === undefined ? [] : ['--out-dir', posix.relative(workspace.root, outputPath), '--clear', '--no-create-gitignore'])], cwd: workspace.root },
                 inputs: [...files, input(workspace.root, MANIFEST), ...settings, version],
                 outputs: outputPath === undefined ? [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => input(folder, file)) : [posix.join('{workspaceRoot}', outputPath)],
-                metadata: { description: 'Builds the member sdist and wheel with uv build', help: { command: 'uv build --help', example: { args: ['--wheel'] } } },
+                metadata: { help: { command: 'uv build --help', example: { args: ['--wheel'] } } },
             },
             'attach--gh': { dependsOn: ['build--uv'] },
         }),
@@ -149,10 +144,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
                     ].join(' '),
                     options: { cwd: root },
                     inputs: [...files, ...resolution],
-                    metadata: {
-                        description: "Installs the member scripts from the checkout into uv's tool folder at the versions uv.lock pins, on an interpreter its requires-python accepts, with uv export piped to uv tool install --constraints",
-                        help: { command: 'uv tool install --help', example: { args: ['--editable'] } },
-                    },
+                    metadata: { description: 'Installs the member scripts at the versions uv.lock pins', help: { command: 'uv tool install --help', example: { args: ['--editable'] } } },
                 },
             }),
         ...(packaged &&
@@ -160,7 +152,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
                 'nx-release-publish': {
                     options: { publish: ['uv', 'publish', ...option('--index', workspace.index)], preview: ['--dry-run'], credential: 'ACTIONS_ID_TOKEN_REQUEST_URL' },
                     dependsOn: ['build--uv'],
-                    metadata: { description: 'Publishes the distributions build--uv wrote with uv publish through trusted publishing, where GitHub Actions grants an OIDC token', help: { command: 'uv publish --help', example: { options: { dryRun: true } } } },
+                    metadata: { help: { command: 'uv publish --help', example: { options: { dryRun: true } } } },
                 },
             }),
     };
@@ -190,7 +182,6 @@ const { createNodes } = infer(import.meta.url, '**/uv.lock', function* (locks, w
         const applicable = checks.filter((check) => !populated.isDisjointFrom(new Set(check.patterns)));
         const folders = Array.cartesianWith(Array.take(applicable, 1), Array.fromNullishOr(environmentPath), (_, at) => ({ variable: 'NX_WORKSPACE_ROOT', segments: at.split('/') }));
         const commands = root === posix.dirname(shallowest) ? [['uv', 'cache', 'prune']] : [];
-        const prunes = commands.length > 0 ? 'Removes the unused entries and cached environments of the uv cache every uv root of the workspace shares with uv cache prune, on the uv root nearest the workspace root alone, and ' : '';
         return [
             lock,
             {
@@ -207,7 +198,6 @@ const { createNodes } = infer(import.meta.url, '**/uv.lock', function* (locks, w
                                 'clean--uv': {
                                     options: { commands, cwd: root },
                                     configurations: { cache: { folders, patterns } },
-                                    metadata: { description: `${prunes}under configuration cache empties the folder environmentPath names for the project (its environments and the caches of its checkers and tests) and removes each __pycache__ folder under a project holding no other and the .venv a uv root syncs` },
                                 },
                             }),
                         },

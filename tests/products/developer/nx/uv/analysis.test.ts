@@ -93,7 +93,7 @@ describe('uv workspace metadata', () => {
 
         expect(Object.keys(graph.nodes).toSorted()).toStrictEqual(['added', 'library', 'root']);
         expect([checked.success, 'build--uv' in (graph.nodes['library']?.data.targets ?? {}), 'build--uv' in (relocked.nodes['library']?.data.targets ?? {})]).toStrictEqual([false, false, true]);
-        expect(warned.mock.calls).toStrictEqual([[expect.stringMatching(/^uv\.lock .*`uv lock`/u)]]);
+        expect(warned.mock.calls).toStrictEqual([[expect.stringMatching(/^no checker, test, or build target from uv\.lock, uv lock rewrites it: /u)]]);
     });
 
     it('keeps the projects of every other lock while one lock fails', async ({ workspace }) => {

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-uv",
     "version": "0.1.0",
-    "description": "Nx plugin inferring uv workspace members, their checkers, tests, builds, and releases from uv's own workspace metadata",
+    "description": "Nx plugin inferring uv workspace members, their checkers, tests, builds, and releases from uv workspace metadata",
     "license": "MIT",
     "repository": {
         "type": "git",

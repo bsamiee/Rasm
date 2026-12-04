@@ -44,13 +44,13 @@ const semver = (version: string) =>
         Option.flatMap(({ release: [major = 0, minor = 0, micro = 0], pre }) => Option.getSuccess(SemVer.fromInput({ major, minor, patch: micro, prerelease: Array.fromNullishOr(pre).flatMap(([id = '', number = 0]) => [PRERELEASES[id] ?? id, number]) }))),
         Option.map(SemVer.format),
         Option.filter((form) => eq(form, version)),
-        Effect.fromOption(() => new Cause.UnknownError(version, `${version}: has an epoch, post, dev, or local part, or more than three release numbers, which SemVer cannot state`)),
+        Effect.fromOption(() => new Cause.UnknownError(version, `${version}: no SemVer form, use at most three release numbers and a prerelease`)),
     );
 
 const pep440 = (version: string) =>
     Effect.fromOption(
         Option.filter(Option.fromNullishOr(clean(version)), (form) => explain(form)?.is_postrelease === false),
-        () => new Cause.UnknownError(version, `${version}: has no PEP 440 form; use a prerelease id of alpha, beta, or rc`),
+        () => new Cause.UnknownError(version, `${version}: no PEP 440 form, use prerelease id alpha, beta, or rc`),
     );
 
 const parseRequirement = (row: string) => {
