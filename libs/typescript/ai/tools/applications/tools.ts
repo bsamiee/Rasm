@@ -113,7 +113,7 @@ const applications = Tool.make('applications', {
         installed: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Names every installed application' })),
         documents: Schema.optionalKey(Schema.Array(ApplicationCatalog.Location).annotate({ description: 'Absolute paths or URLs to open, in their default application where none is named; list shows openers' })),
         arguments: Schema.optionalKey(Schema.Array(Schema.String).annotate({ description: 'Process arguments of a new instance' })),
-        environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.String).annotate({ description: 'Of a new instance' })),
+        environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.String).annotate({ description: 'Environment variables of a new instance' })),
         new: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Opens an instance beside running ones' })),
         activate: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Brings the application in front' })),
         opening: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Finite, Schema.String])).annotate({ description: 'Open command parameters a described application lists' })),
