@@ -167,6 +167,14 @@ struct Control: Encodable, Equatable, Sendable {
         let modifiers: [Modifier]
     }
 
+    enum Popup: String, Encodable, Sendable {
+        case menu
+        case listbox
+        case tree
+        case grid
+        case dialog
+    }
+
     enum Invalid: String, Encodable, Sendable {
         case `true`
         case grammar
@@ -245,6 +253,7 @@ struct Control: Encodable, Equatable, Sendable {
     let shortcut: Shortcut?
     let opens: Int?
     let opensPopup: Bool?
+    let popup: Popup?
     let separated: Bool?
     let alternate: Int?
     let placeholder: String?
@@ -268,7 +277,7 @@ struct Control: Encodable, Equatable, Sendable {
     let current: Current?
 
     private enum CodingKeys: CodingKey {
-        case ref, locator, kind, group, label, labels, section, value, enabled, focused, selected, help, frame, positional, range, mark, shortcut, opens, opensPopup, separated,
+        case ref, locator, kind, group, label, labels, section, value, enabled, focused, selected, help, frame, positional, range, mark, shortcut, opens, opensPopup, popup, separated,
             alternate, placeholder, level, index, expanded, actions, alternateUIVisible, disclosedBy, total, sort, column, scroll, selectedTextRanges, numberOfCharacters,
             insertionPointLineNumber, runs, invalid, required, current
     }
@@ -333,6 +342,7 @@ struct Container: Encodable, Equatable, Sendable {
     let document: URL?
     let edited: Bool?
     let fullScreen: Bool?
+    let minimized: Bool?
     let loaded: Bool?
     let loadingProgress: Double?
     let window: CGWindowID?
@@ -354,8 +364,8 @@ struct Container: Encodable, Equatable, Sendable {
     var controls: [Control]
 
     private enum CodingKeys: CodingKey {
-        case ref, locator, kind, title, help, document, edited, fullScreen, loaded, loadingProgress, window, frame, layer, closed, modal, prompting, focused, `default`, cancel, close, windowButtons,
-            text, runs, truncated, opaque
+        case ref, locator, kind, title, help, document, edited, fullScreen, minimized, loaded, loadingProgress, window, frame, layer, closed, modal, prompting, focused, `default`, cancel, close,
+            windowButtons, text, runs, truncated, opaque
     }
 }
 
@@ -807,6 +817,7 @@ extension InterfaceTree {
                 shortcut: kind == .item ? key.map { key in Control.Shortcut(key: key, modifiers: modifiers) } : nil,
                 opens: opens,
                 opensPopup: element.opensPopup ? true : nil,
+                popup: element.text(NSAccessibility.Attribute(rawValue: kAXPopupValueAttribute)).flatMap(Control.Popup.init(rawValue:)),
                 separated: separated.contains(element.id) ? true : nil,
                 alternate: primary,
                 placeholder: element.text(.placeholderValue),
@@ -870,6 +881,7 @@ extension InterfaceTree {
                 document: element.text(.document).flatMap(URL.init(string:)),
                 edited: edited,
                 fullScreen: element.flag(.fullScreen),
+                minimized: element.flag(.minimized),
                 loaded: element.flag(.loaded),
                 loadingProgress: element.values[.loadingProgress]?.number,
                 window: window,

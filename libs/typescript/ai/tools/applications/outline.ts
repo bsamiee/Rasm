@@ -117,7 +117,7 @@ const container = (marks: Marks, held: Container): Row => {
         head: caption(held.kind, held.ref, held.title),
         facts: [
             ...label({
-                ...Struct.pick(held, ['focused', 'modal', 'prompting', 'edited', 'fullScreen', 'closed']),
+                ...Struct.pick(held, ['focused', 'modal', 'prompting', 'edited', 'fullScreen', 'minimized', 'closed']),
                 loading: held.loaded === false,
                 loaded: UndefinedOr.map(held.loadingProgress, (done) => (done < 1 ? Report.format.percent(done) : undefined)),
                 close: link(read, held.close),
@@ -175,7 +175,7 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
                 selected: held.selected === 'marked' ? held.selected : held.kind === 'row' && held.selected !== undefined,
                 mark: UndefinedOr.map(held.mark, Format.quoted),
                 opens: link(read, held.opens),
-                'opens popup': held.opensPopup,
+                'opens popup': held.popup ?? held.opensPopup,
                 'alternate of': link(read, held.alternate),
                 separated: held.separated,
                 ...(whole ? held.range : UndefinedOr.map(held.range, (range) => Struct.pick(range, ['minimum', 'maximum']))),
@@ -416,7 +416,13 @@ const subject = Effect.fnUntraced(function* (name: string, { instance, state }: 
             Option.filter(strain, () => troubled || Array.isReadonlyArrayNonEmpty(stalled)),
             {
                 onNone: Array.empty<string>,
-                onSome: ({ memory, thermal, advisory = {} }) => label({ 'memory pressure': memory === 'normal' ? undefined : memory, 'thermal state': thermal === 'serious' || thermal === 'critical' ? thermal : undefined, 'system load advisory': Record.some(advisory, (level) => level === 'bad') && 'bad' }),
+                onSome: ({ memory, thermal, advisory, lowPowerMode }) =>
+                    label({
+                        'memory pressure': memory === 'normal' ? undefined : memory,
+                        'thermal pressure': thermal === 'nominal' || thermal === 'moderate' ? undefined : thermal,
+                        'system load advisory': Result.match(advisory, { onFailure: () => false, onSuccess: (levels) => Record.some(levels, (level) => level === 'bad') }) && 'bad',
+                        'low power mode': lowPowerMode,
+                    }),
             },
         ),
         ...facts,
