@@ -352,8 +352,10 @@ const tasks: Table = {
     'nx.publish': {
         program: 'nx',
         decide: (nx) =>
-            Option.exists(Array.head([...nx.subcommands, ...nx.operands.map(({ word }) => word)]), (command) => command.spells('run', 'run-many', 'affected', 'nx-release-publish')) && nx.words.some((word) => word.test(/(?:^|[:,=])nx-release-publish(?:,|$)/u))
-                ? [{ subject: 'nx-release-publish', deny: 'publishes dependencies for real under --dry-run', next: new Call({ tool: 'Bash', given: { command: 'nx release publish' } }) }]
+            !nx.assigns.some(({ name, value }) => name === 'NX_DRY_RUN' && value.spells('true')) &&
+            Option.exists(Array.head([...nx.subcommands, ...nx.operands.map(({ word }) => word)]), (command) => command.spells('run', 'run-many', 'affected', 'nx-release-publish')) &&
+            nx.words.some((word) => word.test(/(?:^|[:,=])nx-release-publish(?:,|$)/u))
+                ? [{ subject: 'nx-release-publish', deny: 'publishes dependencies for real under --dry-run', next: new Call({ tool: 'Bash', given: { command: 'NX_DRY_RUN=true nx run-many --targets=nx-release-publish --projects=<projects>' } }) }]
                 : [],
     },
     'nx.skip-sync': {
