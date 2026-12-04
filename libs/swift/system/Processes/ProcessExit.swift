@@ -83,10 +83,10 @@ extension ProcessInstance {
             case .success(let queue):
                 let watched: UInt = mask.rawValue
                 let deliver: @Sendable (FileHandle) -> Void = { (queue: FileHandle) -> Void in
-                    let happened: Result<DispatchSource.ProcessEvent, Errno> = Result { () throws(Errno) in try Self.event(from: queue)?.notes ?? [] }
-                    let reported: Result<DispatchSource.ProcessEvent, Errno> = happened.map { (notes: DispatchSource.ProcessEvent) in notes.intersection(.init(rawValue: watched)) }
+                    let happened: Result<UInt, Errno> = Result { () throws(Errno) -> UInt in try Self.event(from: queue)?.notes.rawValue ?? 0 }
+                    let reported: Result<DispatchSource.ProcessEvent, Errno> = happened.map { (notes: UInt) in DispatchSource.ProcessEvent(rawValue: notes & watched) }
                     if reported != .success([]) { event.yield(reported) }
-                    if happened.map({ (notes: DispatchSource.ProcessEvent) in notes.contains(.exit) }) != .success(false) { event.finish() }
+                    if happened.map({ (notes: UInt) in DispatchSource.ProcessEvent(rawValue: notes).contains(.exit) }) != .success(false) { event.finish() }
                 }
                 if hasExited {
                     deliver(queue)
