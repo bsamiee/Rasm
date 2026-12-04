@@ -64,7 +64,7 @@ class ApplicationEntry extends Schema.Class<ApplicationEntry, { readonly brand: 
             : yield* Unmatched.of({
                   query: Option.some(query),
                   ...Option.match(matched, {
-                      onNone: () => ({ subject: 'application in the application folders, the Spotlight index, or the running applications', candidates: Array.dedupe(all.map(Struct.get('name'))) }),
+                      onNone: () => ({ subject: 'application installed or running', candidates: Array.dedupe(all.map(Struct.get('name'))) }),
                       onSome: () => ({ subject: 'single application', candidates: forms.map(Struct.get('name')) }),
                   }),
               });
@@ -104,7 +104,7 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
         Stream.runForEach(() =>
             Effect.catch(
                 Effect.flatMap(Effect.all([list, Ref.get(resolved)]), ([rows, kept]) => SubscriptionRef.set(entries, Array.unionWith(rows, kept, sameBundle))),
-                (failure) => Effect.logError('Application listing failed, the last listing stands', failure),
+                (failure) => Effect.logError('application listing failed, last listing stands', failure),
             ),
         ),
         Effect.forkScoped,
@@ -112,7 +112,7 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
     yield* Effect.forkScoped(
         Stream.runForEach(
             Stream.mapAccum(SubscriptionRef.changes(server.installed), HashSet.empty<string>, (logged, { unreadable }) => [HashSet.union(logged, HashSet.fromIterable(unreadable.map(Struct.get('subject')))), unreadable.filter(({ subject }) => !HashSet.has(logged, subject))]),
-            (failure) => Effect.logWarning('Application bundle left out of the listing', Cause.fail(failure)),
+            (failure) => Effect.logWarning('application bundle left out of listing', Cause.fail(failure)),
         ),
     );
     const find = Effect.fnUntraced(function* (given: string) {

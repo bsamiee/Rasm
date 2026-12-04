@@ -74,7 +74,7 @@ class Instance extends Schema.Class<Instance, { readonly brand: unique symbol }>
     static readonly ActivationState = Schema.TaggedUnion({ background: {}, foreground: {}, restored: { back: Schema.Boolean } });
     static readonly QuitMode = Schema.Literals(['asking', 'saving', 'discarding', 'forcing']);
     static readonly ObservationMode = Schema.Literals(['passive', 'active']);
-    static readonly Watched = Instance.pipe(Schema.refine((instance): instance is Instance & { readonly language: string } => instance.language !== undefined, { expected: 'an instance stating its interface language' }));
+    static readonly Watched = Instance.pipe(Schema.refine((instance): instance is Instance & { readonly language: string } => instance.language !== undefined, { expected: 'instance with language' }));
     static readonly byInstance = Function.memoize((rows: readonly Instance[]) => Record.fromIterableBy(rows, Struct.get('instance')));
     static readonly running = Function.memoize((rows: readonly Instance[]) => Record.filter(Instance.byInstance(rows), ({ state }) => !State.isAnyOf(['exited'])(state)));
     static readonly runs =

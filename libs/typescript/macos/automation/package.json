@@ -1,7 +1,7 @@
 {
     "name": "@rasm/macos-automation",
     "version": "0.1.0",
-    "description": "Wire contract and Node client of the macOS automation server watching installed and running apps, with the application catalog, interface map, and plug-in interface description contract",
+    "description": "Node client and wire contract of a macOS automation server, with its application catalog, interface map, and plug-in interface descriptions",
     "license": "MIT",
     "repository": {
         "type": "git",

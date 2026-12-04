@@ -66,7 +66,7 @@ class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly
                 const held = locators(containers);
                 return Array.dedupe(held).length === held.length;
             },
-            { expected: 'a locator of its own for each container, control, and option' },
+            { expected: 'one locator per container, control, and option' },
         ),
         Schema.makeFilter(({ containers }) => containers.every(({ parent }, at) => parent === undefined || !containers.slice(at).some(({ locator }) => same(locator, parent))), { expected: 'each container after the container its parent names' }),
     ),
@@ -124,10 +124,8 @@ class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly
                 Option.filter(Option.fromUndefinedOr(canvas), () => same(locator, CANVAS)),
                 () => Unmatched.of({ subject: 'canvas of the host source', query: Option.some(Formatter.format(locator)), candidates: canvas === undefined ? [] : [Formatter.format(CANVAS)] }),
             );
-            yield* (input.button ?? 'left') === 'left' && input.by === undefined && input.edge === undefined && (input.count ?? 1) === 1
-                ? Effect.void
-                : new Cause.IllegalArgumentError(`host source draws left-button press or drag alone; received ${Formatter.format(Struct.pick(input, ['button', 'by', 'edge', 'count']))}`);
-            const held = yield* Effect.fromOption(yield* view, () => new Cause.NoSuchElementError('canvas of the host source, which shows no document'));
+            yield* (input.button ?? 'left') === 'left' && input.by === undefined && input.edge === undefined && (input.count ?? 1) === 1 ? Effect.void : new Cause.IllegalArgumentError(`host source draws a left press or drag alone, received ${Formatter.format(Struct.pick(input, ['button', 'by', 'edge', 'count']))}`);
+            const held = yield* Effect.fromOption(yield* view, () => new Cause.NoSuchElementError('host source shows no document'));
             const [origin] = held.frame;
             const [left, top] = origin;
             const [a, b, c, d, tx, ty] = held.transform;
@@ -145,7 +143,7 @@ class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly
                 Match.when({ role: 'choice', path: Match.undefined, to: Match.string }, ({ to: named }) => Effect.flatMap(resolve(named), take)),
                 Match.when({ role: 'tool', path: Match.undefined, to: Match.undefined }, () => take(key)),
                 Match.when({ role: 'tool', path: Match.defined }, ({ path }) => configure(key, path, to)),
-                Match.orElse(() => new Cause.IllegalArgumentError(`expected tool name for choice, no value for tool, or option value; received ${typeof to} at ${role} ${key}`)),
+                Match.orElse(() => new Cause.IllegalArgumentError(`expected tool name for choice, no value for tool, or option value, received ${typeof to} at ${role} ${key}`)),
             );
         });
         const reading = Effect.result(Effect.map(state, ({ pointer: held }) => held));
@@ -162,7 +160,7 @@ class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly
                                   Stream.mapEffect(() => reading),
                                   Stream.prepend([seed]),
                                   Stream.changesWith((last, next) => Result.isFailure(last) && Result.isFailure(next)),
-                                  Stream.tap((read) => Result.match(read, { onSuccess: () => Effect.void, onFailure: (error) => Effect.logWarning('Pointer unread', Cause.fail(error)) })),
+                                  Stream.tap((read) => Result.match(read, { onSuccess: () => Effect.void, onFailure: (error) => Effect.logWarning('pointer unread', Cause.fail(error)) })),
                                   Stream.filterMap(Function.identity),
                                   Stream.changesWith(samePointer),
                                   Stream.drop(Result.isSuccess(seed) ? 1 : 0),

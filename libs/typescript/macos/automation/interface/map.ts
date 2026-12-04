@@ -326,7 +326,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
                 yield* Array.match(changes, {
                     onEmpty: () => Effect.void,
                     onNonEmpty: (each) =>
-                        Effect.annotateLogs(Effect.logDebug('Interface map changed'), {
+                        Effect.annotateLogs(Effect.logDebug('interface map changed'), {
                             bundle,
                             language,
                             container: read.container,
@@ -371,11 +371,11 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
                     Stream.mapEffect(({ watched, observation }) =>
                         Effect.catch(
                             using(watched, ({ observe }) => observe(observation)),
-                            (error) => Effect.annotateLogs(Effect.logWarning('Interface map fold failed', error), watched),
+                            (error) => Effect.annotateLogs(Effect.logWarning('interface map fold failed', error), watched),
                         ),
                     ),
                     Stream.runDrain,
-                    Effect.tapCause((cause) => Effect.logError('Interface map observations ended', cause)),
+                    Effect.tapCause((cause) => Effect.logError('interface map observations ended', cause)),
                     Effect.forkScoped,
                 );
                 return {

@@ -60,7 +60,7 @@ const Interned = Schema.Struct({ conditions: Schema.Array(Element.Condition), ..
                         ),
                     ),
                 ),
-            }).pipe(Effect.mapError(() => new SchemaIssue.InvalidValue({ message: `Expected condition positions below ${conditions.length}` }, interned, options)));
+            }).pipe(Effect.mapError(() => new SchemaIssue.InvalidValue({ message: `expected condition positions below ${conditions.length}` }, interned, options)));
         }),
         encode: SchemaGetter.transform(({ container, controls }) => {
             const conditions = Array.dedupe([...container.scopes.flatMap(Struct.get('atoms')), ...Record.values(controls).flatMap(({ presence }) => Option.match(presence, { onNone: Array.empty, onSome: ({ with: seen, against }) => [...seen, ...against] }))]);

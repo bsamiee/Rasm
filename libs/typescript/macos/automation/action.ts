@@ -22,14 +22,14 @@ const pointed = Schema.makeFilter(
         const reach = by === undefined ? 1 : Math.round(Math.max(Math.abs(by[0]), Math.abs(by[1])));
         return planar && reach >= 1 && reach < PLANE && (path.length === 0 || (by === undefined && count === 1)) && (!pens.has(true) || (points.length === path.length + 1 && !pens.has(false) && by === undefined && (button ?? 'left') === 'left'));
     },
-    { expected: 'valid pointer coordinates, scroll delta >= 1, path only on single press without scroll, and uniform pen data on left button' },
+    { expected: 'coordinates within 32 bits, by of 1 or more, path without by or count, pen data on every point of a left press without by' },
 );
 const keyed = Schema.makeFilter(
     ({ key, text, modifiers, hold, edge }: { readonly key?: unknown; readonly text?: string; readonly modifiers?: readonly string[]; readonly hold?: number; readonly edge?: string }) =>
         (key !== undefined) !== (text !== undefined) && (text === undefined || ((hold ?? 0) === 0 && edge === undefined && !(modifiers ?? []).some((modifier) => modifier === 'command' || modifier === 'control'))),
-    { expected: 'either key or text (text cannot use command/control modifiers, hold, or edge)' },
+    { expected: 'key or text, text without hold, edge, command, or control' },
 );
-const ranged = Schema.makeFilter(({ to, range }: { readonly to?: unknown; readonly range?: unknown }) => range === undefined || to === undefined || Predicate.isString(to), { expected: 'range replacement requires text' });
+const ranged = Schema.makeFilter(({ to, range }: { readonly to?: unknown; readonly range?: unknown }) => range === undefined || to === undefined || Predicate.isString(to), { expected: 'to as text beside range' });
 const timing = {
     hold: Schema.optionalKey(Milliseconds),
     count: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),

@@ -130,7 +130,7 @@ const firstRef = Effect.fnUntraced(function* <A>() {
 const onResult = <A, E>(subject: string, read: Result.Result<A, E>, onSuccess: (value: A) => Effect.Effect<void>): Effect.Effect<void> =>
     Result.match(read, {
         onSuccess,
-        onFailure: (failure) => Effect.logWarning(`${subject} failed`, failure),
+        onFailure: (failure) => Effect.logWarning(`${subject} read failed`, failure),
     });
 
 const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof AutomationRpcs, RpcClientError.RpcClientError>, connections: SubscriptionRef.SubscriptionRef<number>) {
@@ -156,7 +156,7 @@ const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Aut
             client.subscribe().pipe(
                 Stream.catchIf(
                     ({ reason }) => !Schema.is(Socket.SocketOpenError)(reason),
-                    (error) => Stream.fromEffectDrain(Effect.logWarning('server connection ended; resubscribing', error)),
+                    (error) => Stream.fromEffectDrain(Effect.logWarning('server connection ended, resubscribing', error)),
                 ),
             ),
         ),
