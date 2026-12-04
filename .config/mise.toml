@@ -87,7 +87,7 @@ VCPKG_ROOT         = { tools = true, value = '{{ tools["github:microsoft/vcpkg-t
 # --- [CMAKE]
 
 CMAKE_SYSTEM_ENVIRONMENT_ACTION = "REFRESH"
-CMAKE_SYSTEM_ENVIRONMENT_ID     = { tools = true, value = '{% set xcode = env.SDKROOT | default(value="") | regex_replace(pattern="/Developer/.*", rep="/version.plist") %}{% set held = "" %}{% if xcode is file %}{% set_global held = xcode | hash_file %}{% endif %}{% for tool in ["cmake", "ninja", "conda:clangxx", "github:llvm/llvm-project", "github:microsoft/vcpkg-tool", "http:rhino-sdk-cpp"] %}{% set_global held = held ~ ";" ~ (tools[tool]?.version or "") %}{% endfor %}{{ held | hash }}' }
+CMAKE_SYSTEM_ENVIRONMENT_ID     = { tools = true, value = '{% set xcode = env.SDKROOT | default(value="") | regex_replace(pattern="/Developer/.*", rep="/version.plist") %}{% set held = "" %}{% if xcode is file %}{% set_global held = xcode | hash_file %}{% endif %}{% for tool in ["cmake", "ninja", "conda:clangxx", "github:llvm/llvm-project", "github:microsoft/vcpkg-tool", "http:rhino-sdk-cpp", "llvm"] %}{% set_global held = held ~ ";" ~ (tools[tool]?.version or "") %}{% endfor %}{{ held | hash }}' }
 
 # --- [SERVICES]
 
