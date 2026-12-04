@@ -85,13 +85,15 @@ import {
     V8JS_GC_TYPE_VALUE_MINOR,
     V8JS_GC_TYPE_VALUE_WEAKCB,
 } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, ByteSize, Cause, Config, Duration, Effect, ErrorReporter, Exit, FileSystem, Formatter, Function, flow, Layer, Logger, LogLevel, Match, Metric, MutableRef, Option, Order, Predicate, Queue, Record, Ref, References, Result, Runtime, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, ByteSize, Cause, Config, Duration, Effect, Exit, FileSystem, Formatter, Function, flow, Layer, Logger, LogLevel, Match, Metric, MutableRef, Option, Predicate, Queue, Record, Ref, References, Result, Runtime, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
 import envPaths from 'env-paths';
-import { errorReporter, exporters, layerMinimumLogLevels, layerWithoutDefaultLogger, logRecord } from '#/otlp';
+import { Logging } from '#/logging';
 import { SystemLog } from '#/system-log';
 import { SystemSamples } from '#/system-samples';
 
 // --- [TABLES] --------------------------------------------------------------------------
+
+const SIGNALS = { traces: 'OTEL_TRACES_EXPORTER', metrics: 'OTEL_METRICS_EXPORTER', logs: 'OTEL_LOGS_EXPORTER' } as const;
 
 const DIAGNOSTICS = { error: 'Error', warn: 'Warn', info: 'Info', debug: 'Debug', verbose: 'Trace' } as const satisfies Record<keyof DiagLogger, LogLevel.LogLevel>;
 const DELAYS = {
@@ -140,6 +142,11 @@ const metricExporters = {
 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+const exporters = Config.all({
+    disabled: Config.Boolean('OTEL_SDK_DISABLED').pipe(Config.withDefault(false)),
+    names: Config.all(Record.map(SIGNALS, (variable) => Config.Array(Schema.Trim, variable).pipe(Config.withDefault([])))),
+}).pipe(Config.map(({ disabled, names }) => Record.map(names, (named) => (disabled || Array.contains(named, 'none') ? [] : named))));
 
 const metricReading = Config.all({
     protocol: Config.Literals(Struct.keys(metricExporters), 'OTEL_EXPORTER_OTLP_METRICS_PROTOCOL').pipe(
@@ -223,23 +230,14 @@ const toRotatingFile = Effect.fnUntraced(function* <Message>(self: Logger.Logger
         );
     });
 });
-const toSystemLog = Effect.fnUntraced(function* (self: ReturnType<typeof logRecord>, subsystem: string, log: SystemLog['Service']) {
+const toSystemLog = Effect.fnUntraced(function* (self: ReturnType<typeof Logging.record>, subsystem: string, log: SystemLog['Service']) {
     const write = yield* log.open(subsystem);
-    const text = ({ body, attributes }: ReturnType<typeof self.log>) =>
-        [
-            body,
-            ...Array.sortWith(
-                Object.entries(attributes).filter(([, value]) => value !== undefined),
-                ([key]) => key,
-                Order.String,
-            ).map(([key, value]) => `${key}=${Predicate.isString(value) ? value : Formatter.format(value)}`),
-        ].join(' ');
     return Logger.make((entry: Logger.Options<unknown>) => {
         if (entry.logLevel === 'All' || entry.logLevel === 'None') {
             return;
         }
         const record = self.log(entry);
-        write(record.scope ?? subsystem, entry.logLevel, () => text(record));
+        write(record.scope ?? subsystem, entry.logLevel, () => Logging.formatText(record));
     });
 });
 const stderrWarnings = Logger.make((entry: Logger.Options<unknown>) => (LogLevel.isGreaterThanOrEqualTo(entry.logLevel, 'Warn') ? Logger.defaultLogger.log(entry) : undefined));
@@ -472,8 +470,8 @@ const layerRuntimeMetrics = Effect.gen(function* () {
         Effect.forkScoped,
     );
 }).pipe(Layer.effectDiscard);
-const layerNode = ({ resource, level, filter, file }: { readonly resource: Parameters<typeof layerNodeSdk>[0]; readonly level: LogLevel.LogLevel; readonly filter: Parameters<typeof layerMinimumLogLevels>[1]; readonly file?: readonly [path: string, rotation: typeof Rotation.Type] }) => {
-    const record = logRecord({ ...resource, attributes: { [ATTR_PROCESS_PID]: process.pid } });
+const layerNode = ({ resource, level, filter, file }: { readonly resource: Parameters<typeof layerNodeSdk>[0]; readonly level: LogLevel.LogLevel; readonly filter: Parameters<typeof Logging.filter>[1]; readonly file?: readonly [path: string, rotation: typeof Rotation.Type] }) => {
+    const record = Logging.record({ ...resource, attributes: { [ATTR_PROCESS_PID]: process.pid } });
     const json = Logger.map(record, Formatter.formatJson);
     const report = {
         compact: true,
@@ -505,14 +503,9 @@ const layerNode = ({ resource, level, filter, file }: { readonly resource: Param
     );
     return Layer.mergeAll(layerUncaughtExceptionMonitor, layerErrorReported, layerRuntimeMetrics, Layer.effectDiscard(reporting)).pipe(
         Layer.provideMerge(system),
-        Layer.provideMerge(layerMinimumLogLevels(level, filter)),
+        Layer.provideMerge(Logging.filter(level, filter, { enforceFloor: true })),
         Layer.provideMerge(layerNodeSdk(resource)),
-        Layer.provideMerge([
-            Logger.layer(file === undefined ? [Logger.withConsoleError(json)] : [toRotatingFile(json, ...file), ...(process.stderr.isTTY ? [stderrWarnings] : [])], { mergeWithExisting: true }).pipe(Layer.provide(layerWithoutDefaultLogger)),
-            ErrorReporter.layer([errorReporter], { mergeWithExisting: true }),
-            Layer.succeed(Logger.LogToStderr, true),
-            layerFromEnvironment,
-        ]),
+        Layer.provideMerge([Logging.layer(file === undefined ? [Logger.withConsoleError(json)] : [toRotatingFile(json, ...file), ...(process.stderr.isTTY ? [stderrWarnings] : [])]), Layer.succeed(Logger.LogToStderr, true), layerFromEnvironment]),
     );
 };
 const layerNodeFromConfig = Effect.fnUntraced(function* ({ resource, target, level, file }: { readonly resource: Parameters<typeof layerNode>[0]['resource']; readonly target: typeof Target.Type; readonly level?: LogLevel.LogLevel; readonly file?: string }) {

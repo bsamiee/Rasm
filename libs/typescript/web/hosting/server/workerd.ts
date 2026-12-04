@@ -47,7 +47,7 @@ class WorkersSpan extends Tracer.NativeSpan {
 class Execution extends Context.Service<Execution, ExecutionContext>()('@rasm/web-hosting/server/workerd/Execution') {
     static readonly Invocation = Context.Reference<Layer.Layer<never>>('@rasm/web-hosting/server/workerd/Execution/Invocation', { defaultValue: () => Layer.empty });
     static readonly isolate = Layer.merge(Layer.succeed(Scheduler.Scheduler, new Scheduler.MixedScheduler('sync')), ConfigProvider.layer(ConfigProvider.fromUnknown(Record.filter({ ...env }, (variable) => !Predicate.isObject(variable) || Object.getPrototypeOf(variable) === Object.prototype))));
-    static readonly telemetry = (resource?: Parameters<typeof layer>[0]) => Layer.merge(Layer.succeed(Tracer.Tracer, Tracer.make({ span: (options) => new WorkersSpan(options) })), Layer.succeed(Execution.Invocation, layer(resource).pipe(Layer.provide(FetchHttpClient.layer), Layer.orDie)));
+    static readonly telemetry = (options?: Parameters<typeof layer>[0]) => Layer.merge(Layer.succeed(Tracer.Tracer, Tracer.make({ span: (spanOptions) => new WorkersSpan(spanOptions) })), Layer.succeed(Execution.Invocation, layer(options).pipe(Layer.provide(FetchHttpClient.layer))));
     static readonly run =
         <R>(isolate: Context.Context<R>, execution: ExecutionContext) =>
         <A, E>(effect: Effect.Effect<A, E, R | Execution | Scope.Scope>) =>
@@ -141,7 +141,7 @@ const serve = <const E extends Record.ReadonlyRecord<string, Binding>, A, Err, R
         Layer.unwrap,
         Layer.provide(HttpServer.layerServices),
     );
-    return Worker(Execution.telemetry({ serviceName: app.name }), Worker.fetch(routed));
+    return Worker(Execution.telemetry({ resource: { serviceName: app.name } }), Worker.fetch(routed));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
