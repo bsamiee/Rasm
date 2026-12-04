@@ -29,7 +29,7 @@ const waits: Table = {
         decide: Effect.fnUntraced(function* (script, { shell }) {
             const listed = yield* script.invocations;
             const detached = script.tree.nodes('Stmt').filter(({ background }) => background);
-            const trailing = Array.dropWhile(script.syntax.stmts, ({ background }) => !background);
+            const trailing = Array.dropWhile(script.tree.syntax.stmts, ({ background }) => !background);
             const last = Option.filter(Array.last(trailing), () => trailing.length === detached.length && trailing.every(({ background }) => background));
             const wait = yield* Effect.transposeOption(Option.map(last, () => shell.script(script.dialect)`wait`));
             return Option.toArray(Array.findFirst(listed, (job) => job.background && !isReaped(job, listed))).flatMap((job): readonly Verdict<'Shell'>[] =>

@@ -101,7 +101,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('syntax', (suite) => {
             const entry = yield* path.fromFileUrl(new URL('sandbox.ts', import.meta.url));
             const printed = yield* spawner.string(ChildProcess.make(process.execPath, [entry, named.bash.binary, source], { env: {}, extendEnv: false, stderr: 'inherit' }));
             const [{ reached, left, syntax }, read] = yield* Effect.all([Schema.decodeEffect(Hosted)(printed), shell.read(source, { dialect: named.bash })]);
-            assert.deepStrictEqual([reached.filter((url) => url.startsWith('node:')), reached.some((url) => url.endsWith('/sh-syntax/lib/browser.js')), left, syntax], [[], true, [], read.syntax]);
+            assert.deepStrictEqual([reached.filter((url) => url.startsWith('node:')), reached.some((url) => url.endsWith('/sh-syntax/lib/browser.js')), left, syntax], [[], true, [], read.tree.syntax]);
         }),
     );
 });

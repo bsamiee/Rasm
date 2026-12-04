@@ -64,7 +64,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-code/session/bash', {
                 yield* Effect.when(PlatformError.badArgument({ module: 'Bash', method: 'exec', description: 'unsupported list, pipeline, or background command' }), Effect.succeed(!Predicate.isTupleOf(top, 1) || top.some(({ background }) => background)));
                 const { source } = yield* probed;
                 const text = ['echo $$ >&2', yield* Effect.fromResult(CommandLine.join(['.', source])), `exec ${script.source}`].join('\n');
-                const child = yield* processes.spawn(ChildProcess.make(binary, ['-c', Array.isReadonlyArrayNonEmpty(script.text.redacted) ? Redacted.make(text) : text], { cwd, env: variables, extendEnv: false }));
+                const child = yield* processes.spawn(ChildProcess.make(binary, ['-c', script.isRedacted ? Redacted.make(text) : text], { cwd, env: variables, extendEnv: false }));
                 const [first, rest] = yield* Stream.peel(Stream.decodeText(child.stderr), Sink.head());
                 const { pid, tail } = yield* Effect.fromOption(
                     first.pipe(

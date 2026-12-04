@@ -65,7 +65,7 @@ class Editor {
     }
 
     replace(target: Word | WordPart | readonly [Word, Word], content: Replacement): Edit {
-        const { tree, text, dialect } = this.script;
+        const { tree, source, redacted, dialect } = this.script;
         const [first, last] = isSpan(target) ? target : [target, target];
         const [start, end] = [tree.start(first), tree.end(last)];
         const stmt = Option.toArray(Array.findLast(tree.path(first), ({ node }) => (node.type === 'Stmt' ? Option.some(node) : Option.none())));
@@ -74,7 +74,14 @@ class Editor {
             Result.gen(this, function* () {
                 const held = yield* adjacent ? contentOf(content) : Result.fail(refusal('Position')());
                 const fragment = yield* quote(this.#quoting(first), held, dialect);
-                const crossed = stmt.flatMap(({ redirs }) => redirs.filter((redirect) => tree.start(redirect) > start && tree.start(redirect) < end)).map((redirect) => text.slice(tree.start(redirect), tree.visible(redirect)).wrap(' ', ''));
+                const redirects = stmt.flatMap(({ redirs }) => redirs.filter((redirect) => tree.start(redirect) > start && tree.start(redirect) < end));
+                const crossed = Option.match(Option.liftPredicate(redirects, Array.isReadonlyArrayNonEmpty), {
+                    onNone: Array.empty<Fragment>,
+                    onSome: (found) => {
+                        const text = new Fragment({ source, redacted });
+                        return found.map((redirect) => text.slice(tree.start(redirect), tree.visible(redirect)).wrap(' ', ''));
+                    },
+                });
                 return yield* this.#kept(tree.path(first), Array.of({ start, end, fragment: Fragment.ReducerConcat.combineAll([fragment, ...crossed]) }));
             }),
         );
@@ -321,7 +328,7 @@ class Editor {
     // --- [APPLICATION]
 
     apply(...edits: readonly Edit[]): Result.Result<Fragment, ShellError> {
-        const { text } = this.script;
+        const { source, redacted } = this.script;
         return Result.gen(function* () {
             const settled = yield* Result.all(
                 edits.map((edit, order) =>
@@ -337,8 +344,9 @@ class Editor {
                 onNone: () => Result.succeed(changes),
                 onSome: ([left, right]) => Result.fail(ShellError.of({ _tag: 'Edit', offset: right.start, kind: 'Overlap' }, `edit ${right.order} over edit ${left.order}`)()),
             });
+            const text = new Fragment({ source, redacted });
             const [rest, pieces] = Array.mapAccum(disjoint, 0, (at, { start, end, fragment }) => [end, [text.slice(at, start), text.slice(start, end).replace(fragment)]]);
-            return Fragment.ReducerConcat.combineAll([...pieces.flat(), text.slice(rest, text.source.length)]);
+            return Fragment.ReducerConcat.combineAll([...pieces.flat(), text.slice(rest, source.length)]);
         });
     }
 }
@@ -352,11 +360,12 @@ const refuse =
         Result.mapError(outcome, (refused): Rejected => ({ ...refused, offset }));
 const insert = (at: number, fragment: Fragment): Change => ({ start: at, end: at, fragment });
 const wordsOf = (script: Script): Option.Option<Fragment> => {
-    const plain = Option.filter(Array.head(script.syntax.stmts), (stmt) => script.syntax.stmts.length === 1 && stmt.redirs.length === 0 && stmt.comments.length === 0 && !stmt.background && !stmt.negated && !stmt.coprocess);
+    const { tree, source, redacted } = script;
+    const plain = Option.filter(Array.head(tree.syntax.stmts), (stmt) => tree.syntax.stmts.length === 1 && stmt.redirs.length === 0 && stmt.comments.length === 0 && !stmt.background && !stmt.negated && !stmt.coprocess);
     const args = Option.flatMap(plain, ({ cmd }) => (cmd?.type === 'CallExpr' && cmd.assigns.length === 0 ? Option.some(cmd.args) : Option.none()));
     return Option.map(
         Option.flatMap(args, (words) => Option.all([Array.head(words), Array.last(words)])),
-        ([first, last]) => script.text.slice(script.located(first.start), script.located(last.end)),
+        ([first, last]) => new Fragment({ source, redacted }).slice(tree.located(first.start), tree.located(last.end)),
     );
 };
 const contentOf = (content: Replacement): Result.Result<Content, Refused> =>
@@ -367,7 +376,8 @@ const contentOf = (content: Replacement): Result.Result<Content, Refused> =>
           )
         : Result.succeed(Content.Words({ words: content, listed: content.length !== 1 }));
 const group = (script: Script, list: boolean): Fragment => {
-    const { tree, text } = script;
+    const { tree, source, redacted } = script;
+    const text = new Fragment({ source, redacted });
     const lined = tree.heredocs.length > 0 || tree.has('Comment');
     const single = Option.filter(Array.head(tree.syntax.stmts), (stmt) => tree.syntax.stmts.length === 1 && !lined && !stmt.background && !stmt.coprocess && (list || (!stmt.negated && stmt.cmd?.type !== 'BinaryCmd')));
     const closed = Option.exists(Array.last(tree.syntax.stmts), (last) => last.background || last.semicolon.line > 0);

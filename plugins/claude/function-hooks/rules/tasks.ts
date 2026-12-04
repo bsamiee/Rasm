@@ -110,7 +110,7 @@ const readWords = Effect.runSync(
     Cache.makeWith(
         Effect.fnUntraced(function* (line: string) {
             const script = yield* Shell.use((shell) => shell.read(line, { dialect: RUN_COMMANDS_SHELL }));
-            return script.tree.nodes('CallExpr').map(({ args }) => args.map((word) => script.expanded(word)));
+            return script.tree.nodes('CallExpr').map(({ args }) => args.map((word) => script.text(word)));
         }),
         { capacity: Number.POSITIVE_INFINITY, requireServicesAt: 'lookup' },
     ),

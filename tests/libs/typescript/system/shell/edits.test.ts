@@ -17,7 +17,7 @@ type Found = <T extends Node['type']>(type: T, written: string) => Extract<Node,
 const finder =
     (script: Script): Found =>
     (type, written) =>
-        Option.getOrThrow(Array.findFirst(script.tree.nodes(type), (node) => script.source.slice(script.located(node.start), script.located(node.end)) === written));
+        Option.getOrThrow(Array.findFirst(script.tree.nodes(type), (node) => script.source.slice(script.tree.located(node.start), script.tree.located(node.end)) === written));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

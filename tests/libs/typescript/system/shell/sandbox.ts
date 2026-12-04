@@ -23,4 +23,4 @@ globals.forEach((name) => {
     Reflect.deleteProperty(globalThis, name);
 });
 const script = Effect.runSync(shell.read(source, { dialect }).pipe(Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({}))));
-stdout.write(JSON.stringify({ reached, left: globals.filter((name) => name in globalThis), syntax: script.syntax }));
+stdout.write(JSON.stringify({ reached, left: globals.filter((name) => name in globalThis), syntax: script.tree.syntax }));

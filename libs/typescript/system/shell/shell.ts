@@ -1,19 +1,16 @@
-import { Cache, Cause, Context, Effect, Equal, FileSystem, HashSet, Match, Option, Record } from 'effect';
+import { Cache, Cause, Context, Effect, Equal, FileSystem, Match, Option, Record } from 'effect';
 import { ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { createSourceIndex, type DblQuoted, ErrorCode, type Node, ParseError, ShSyntaxError, type Word, type WordPart } from 'sh-syntax';
 import type { Processor } from 'sh-syntax/sync';
-import { Place } from '#/analysis/invocation';
 import { interpret } from '#/analysis/walk';
 import { ShellError } from '#/error';
-import { Field } from '#/evaluation/field';
-import { Origin } from '#/evaluation/origin';
 import { Scope } from '#/evaluation/scope';
 import { catalog } from '#/programs/catalog';
 import type { Usage } from '#/programs/usage';
 import { interpolate } from '#/syntax/construction';
 import { Dialect } from '#/syntax/dialect';
 import { type Edit, Editor } from '#/syntax/edit';
-import { Fragment, Script } from '#/syntax/script';
+import { Script } from '#/syntax/script';
 import { Tree } from '#/syntax/tree';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -65,9 +62,9 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                 Option.filter(logical, () => Option.isSome(physical) && Equal.equals(physical, resolved)),
                 () => physical,
             );
-            return { place: Place.Local({ cwd: Option.match(pwd, { onNone: () => Field.unknown(Origin.Variable({ name: 'PWD', origins: HashSet.empty() })), onSome: Field.known }) }), scope: Scope.start({ dialect, operands: at.operands ?? [], pwd }) };
+            return Scope.start({ dialect, operands: at.operands ?? [], pwd });
         });
-        const assemble = Effect.fnUntraced(function* (text: Fragment, dialect: Dialect, start: Pick<Script, 'place' | 'scope'>): Effect.fn.Return<Script, ShellError> {
+        const assemble = Effect.fnUntraced(function* (text: Pick<Script, 'source' | 'redacted'>, dialect: Dialect, scope: Scope): Effect.fn.Return<Script, ShellError> {
             const tree = Tree.index(text.source, yield* parse(text.source, dialect));
             const words = dialect.options.braceexpand ? tree.nodes('Word') : [];
             const braces = yield* Effect.try({
@@ -77,19 +74,19 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                 },
                 catch: ShellError.of({ _tag: 'Host' }, dialect.binary),
             });
-            const nested = (source: string, held: Dialect) => assemble(Fragment.of(source), held, { place: script.place, scope: Scope.start({ dialect: held, operands: [], pwd: Option.none() }) });
-            const invocations = yield* Effect.cached(Effect.suspend(() => interpret(script, { parse: nested, programs, probe: (shell, environment) => Cache.get(dialects, { shell, environment }), read, directory })));
-            const script: Script = new Script({ text, dialect, place: start.place, scope: start.scope, tree, braces, invocations });
+            const invocations = yield* Effect.cached(Effect.suspend(() => interpret(script, { parse: parseNested, programs, probe: (shell, environment) => Cache.get(dialects, { shell, environment }), read, directory })));
+            const script: Script = new Script({ source: text.source, redacted: text.redacted, dialect, scope, tree, braces, invocations });
             return script;
         });
+        const parseNested = (source: string, held: Dialect) => assemble({ source, redacted: [] }, held, Scope.start({ dialect: held, operands: [], pwd: Option.none() }));
         return {
             dialect: Effect.fn('Shell.dialect')(detect),
             read: Effect.fn('Shell.read')(function* (source: string, at: { readonly dialect: Dialect; readonly cwd?: string; readonly operands?: readonly string[] }) {
-                return yield* assemble(Fragment.of(source), at.dialect, yield* locate(at.dialect, at));
+                return yield* assemble({ source, redacted: [] }, at.dialect, yield* locate(at.dialect, at));
             }),
             edit: Effect.fn('Shell.edit')(function* (script: Script, edits: (editor: Editor, within: (nested: Script) => Editor) => readonly Edit[]) {
                 const editor = new Editor(script);
-                return yield* assemble(yield* Effect.fromResult(editor.apply(...edits(editor, (nested) => new Editor(nested)))), script.dialect, { place: script.place, scope: script.scope });
+                return yield* assemble(yield* Effect.fromResult(editor.apply(...edits(editor, (nested) => new Editor(nested)))), script.dialect, script.scope);
             }),
             script:
                 (at: Dialect | Script) =>

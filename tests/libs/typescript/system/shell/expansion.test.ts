@@ -6,7 +6,7 @@ import { charsets, Dialects, Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Expansion = ReturnType<Script['expand']>[0];
+type Expansion = ReturnType<Script['expand']>['expansion'];
 type Field = Extract<Expansion, { readonly _tag: 'Expanded' }>['fields'][number];
 type Recorded = Effect.Success<ReturnType<Oracle['Service']['run']>>['records'][number];
 type Feature = Parameters<Script['dialect']['supports']>[0];
@@ -108,7 +108,7 @@ const read = Effect.fnUntraced(function* (kind: Kind, source: string, at: { read
     const { records } = yield* oracle.run(kind === 'zsh -f' ? [script.dialect.binary, '-f', '-c', script.source, script.dialect.binary, ...(at.operands ?? [])] : script.argv(...(at.operands ?? [])), environment, at.cwd);
     return { script, records };
 }, Effect.scoped);
-const located = (script: Script, start: number) => script.expand(Option.getOrThrow(Array.findLast(script.tree.nodes('Word'), (node) => node.start === start)))[0];
+const located = (script: Script, start: number) => script.expand(Option.getOrThrow(Array.findLast(script.tree.nodes('Word'), (node) => node.start === start))).expansion;
 const observed = Effect.fnUntraced(function* ({ shell, word, ...at }: Omit<Row, 'fields' | 'lacking' | 'exact'>) {
     const { script, records } = yield* read(shell, `rec ${word}`, { ...at, cwd: (yield* Oracle).fixture });
     return { expansion: located(script, 4), dialect: script.dialect, records };
@@ -286,8 +286,8 @@ it.layer(Dialects.layer, { excludeTestServices: true })('expansion', (suite) => 
         Effect.fnUntraced(function* () {
             const [shell, oracle, { named }] = yield* Effect.all([Shell, Oracle, Dialects]);
             const script = yield* shell.script(named.bash)`rec ${Redacted.make('hunter2')} "a${Redacted.make('b c')}"`;
-            const operands = script.syntax.stmts[0]?.cmd?.type === 'CallExpr' ? script.syntax.stmts[0].cmd.args.slice(1) : [];
-            const fields = operands.flatMap((word) => Match.valueTags(script.expand(word)[0], { Expanded: (expansion) => expansion.fields, Refused: () => [] }));
+            const operands = script.tree.syntax.stmts[0]?.cmd?.type === 'CallExpr' ? script.tree.syntax.stmts[0].cmd.args.slice(1) : [];
+            const fields = operands.flatMap((word) => Match.valueTags(script.expand(word).expansion, { Expanded: (expansion) => expansion.fields, Refused: () => [] }));
             const { records } = yield* oracle.run(script.argv());
             assert.deepStrictEqual(
                 [fields.map((field) => [Option.isNone(field.text), field.pieces.map(Struct.get('_tag'))]), fields.some((field) => /hunter2|b c/u.test(Formatter.format(field))), records.map(({ args }) => args)],
