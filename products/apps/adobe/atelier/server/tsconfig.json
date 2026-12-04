@@ -1,6 +1,7 @@
 {
     "extends": "../../../../../tsconfig.base.json",
     "compilerOptions": {
+        "composite": false,
         "noEmit": true,
         "types": ["node"]
     },
@@ -52,9 +53,6 @@
             "path": "../../../../../libs/typescript/macos/darwin"
         },
         {
-            "path": "../../../../../libs/typescript/adobe/platform/installation"
-        },
-        {
             "path": "../../../../../libs/typescript/ai/tools/applications"
         },
         {
@@ -62,6 +60,9 @@
         },
         {
             "path": "../../../../../libs/typescript/adobe/applications/aftereffects"
+        },
+        {
+            "path": "../../../../../libs/typescript/adobe/platform/installation"
         },
         {
             "path": "../../../../../libs/typescript/adobe/applications/acrobat"

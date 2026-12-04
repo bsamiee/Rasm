@@ -54,7 +54,7 @@ const Classdef = Schema.Struct({
     elements: Schema.ArrayEnsure(Schema.Struct({ type: Schema.Literals(['instance', 'class', 'constructor', 'event']), ...Struct.Record(['property', 'method'], Schema.ArrayEnsure(Member).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])))) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 }).pipe(Schema.encodeKeys({ description: 'shortdesc' }));
 const Definitions = Schema.Record(Schema.String, Schema.toType(Declaration.Definition));
-const Dictionary = Schema.Union([Schema.String, Schema.Uint8Array]).pipe(
+const Dictionary = Schema.String.pipe(
     Schema.decodeTo(Schema.Unknown, { decode: SchemaGetter.transformEffect((xml, options) => Effect.try({ try: (): unknown => PARSER.parse(xml), catch: () => new SchemaIssue.InvalidValue({ expected: 'an XML document' }, undefined, options) })), encode: SchemaGetter.forbiddenEncoding }),
     Schema.decodeTo(Schema.Struct({ dictionary: Schema.Struct({ package: Schema.Struct({ classdef: Schema.ArrayEnsure(Classdef) }) }) })),
     Schema.decodeTo(Definitions, {
@@ -79,37 +79,32 @@ const Omv = Schema.NonEmptyArray(Dictionary).pipe(Schema.decodeTo(Definitions, {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readOmv = (texts: Array.NonEmptyReadonlyArray<string>) => ({
-    catalog: Effect.map(Schema.decodeEffect(Omv)(texts), Declaration.catalogOf),
-    readCore: Effect.fn('readOmv')(function* (folder: string) {
-        const [fs, path, digest] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Digest.Digest]);
-        const name = path.basename(CORE.image, path.extname(CORE.image));
-        const cached = Record.map(CORE.members, (_, member) => path.join(folder, path.basename(member)));
-        const read = Effect.forEach(
+const readOmv = Effect.fn('readOmv')(function* (installed: string, folder: string) {
+    const [fs, path, digest] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Digest.Digest]);
+    const name = path.basename(CORE.image, path.extname(CORE.image));
+    const cached = Record.map(CORE.members, (_, member) => path.join(folder, path.basename(member)));
+    const read = Effect.forEach(Record.values(cached), (file) => fs.readFileString(file));
+    const fetched = Effect.gen(function* () {
+        const mount = path.join(yield* fs.makeTempDirectoryScoped(), name);
+        yield* Effect.acquireRelease(run(['diskutil', 'image', 'attach', '--nobrowse', '--mountPoint', mount, CORE.image]), () => Effect.orDie(run(['diskutil', 'eject', mount])));
+        const archive = path.join(mount, 'payloads', name, path.format({ name, ext: '.zip' }));
+        const payload = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => ZipFile.open(archive), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'ZipFile', method: 'open', pathOrDescriptor: archive, cause }) }));
+        yield* fs.makeDirectory(folder, { recursive: true });
+        const staged = yield* fs.makeTempDirectoryScoped({ directory: folder });
+        yield* Effect.forEach(
             Record.toEntries(CORE.members),
             Effect.fnUntraced(function* ([member, sha256]) {
-                const bytes = yield* fs.readFile(cached[member]);
+                const bytes = yield* Effect.tryPromise({ try: () => payload.getSync(member).content(), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'ZipFile', method: 'content', pathOrDescriptor: path.join(archive, member), cause }) });
                 const received = yield* digest.digestHex(Digest.sha256, bytes);
-                return received === sha256 ? bytes : yield* new Cause.UnknownError(received, `${member} hashes to sha256 ${received} in place of ${sha256}`);
+                const file = path.join(staged, path.basename(member));
+                yield* received === sha256 ? fs.writeFile(file, bytes) : new Cause.UnknownError(received, `${member} hashes to sha256 ${received} in place of ${sha256}`);
+                yield* fs.rename(file, cached[member]);
             }),
+            { discard: true },
         );
-        const fetched = Effect.gen(function* () {
-            const mount = path.join(yield* fs.makeTempDirectoryScoped(), name);
-            yield* Effect.acquireRelease(run(['diskutil', 'image', 'attach', '--nobrowse', '--mountPoint', mount, CORE.image]), () => Effect.orDie(run(['diskutil', 'eject', mount])));
-            const archive = path.join(mount, 'payloads', name, path.format({ name, ext: '.zip' }));
-            const payload = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => ZipFile.open(archive), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'ZipFile', method: 'open', pathOrDescriptor: archive, cause }) }));
-            yield* fs.makeDirectory(folder, { recursive: true });
-            yield* Effect.forEach(
-                Record.toEntries(cached),
-                Effect.fnUntraced(function* ([member, file]) {
-                    yield* fs.writeFile(file, yield* Effect.tryPromise({ try: () => payload.getSync(member).content(), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'ZipFile', method: 'content', pathOrDescriptor: path.join(archive, member), cause }) }));
-                }),
-                { discard: true },
-            );
-        }).pipe(Effect.scoped);
-        const cores = yield* read.pipe(Effect.catch(() => Effect.andThen(fetched, read)));
-        return Declaration.catalogOf(yield* Schema.decodeEffect(Omv)(Array.appendAll(cores, texts)));
-    }),
+    }).pipe(Effect.scoped);
+    const cores = yield* read.pipe(Effect.catch(() => Effect.andThen(fetched, read)));
+    return Declaration.catalogOf(yield* Schema.decodeEffect(Omv)(Array.append(cores, installed)));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

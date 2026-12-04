@@ -7,7 +7,7 @@ import { readOmv } from '@rasm/extendscript/node';
 import { readInstalledOmv } from '@rasm/illustrator/scripting/declarations.node';
 import { source as indesign } from '@rasm/indesign/scripting/declarations.node';
 import { ApplicationCatalog, type ApplicationEntry } from '@rasm/macos-automation/application/catalog';
-import { Folders } from '@rasm/mcp/cli';
+import { Cli } from '@rasm/mcp/cli';
 import { registerResourceTemplate } from '@rasm/mcp/resource';
 import { Handles } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
@@ -26,7 +26,6 @@ type Finding = Effect.Success<ReturnType<Effect.Success<ReturnType<Effect.Succes
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DECLARATIONS = { name: 'declarations', platform: ['cache', 'declarations'] } as const;
 const UXP_TYPES = ['@adobe/cc-ext-uxp-types/uxp'] as const;
 const CHECKED = {
     photoshop: { product: UXP_HOSTS.PS.product, ...photoshop, types: [...UXP_TYPES, ...photoshop.types], preamble: "declare function require(id: 'photoshop'): typeof import('photoshop');\ndeclare function resolve(specifier: string): unknown;" },
@@ -44,20 +43,12 @@ const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffe
 
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
-        const [{ entries: rows }, server, { folder: stored }, scope] = yield* Effect.all([ApplicationCatalog, Handles, Folders, Effect.scope]);
+        const [{ entries: rows }, server, { cache }, scope] = yield* Effect.all([ApplicationCatalog, Handles, Cli, Effect.scope]);
         const opened = yield* Effect.cached(Scope.provide(readTypeScript(Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea), join(import.meta.dirname, 'node_modules')), scope));
         const compiled = yield* Effect.all(Record.map(CHECKED, (row) => Effect.cached(Effect.flatMap(opened, (open) => open(Struct.omit(row, ['product']))))));
-        const installed = Effect.map(readInstalledOmv, (text) => readOmv([text]));
-        const [whole, partial] = yield* Effect.all([
-            Effect.cachedWithTTL(
-                Effect.flatMap(installed, (read) => read.readCore(stored('ExtendScript', DECLARATIONS))),
-                (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-            ),
-            Effect.cached(Effect.flatMap(installed, Struct.get('catalog'))),
-        ]);
-        const illustrator = whole.pipe(
-            Effect.tapCause((cause) => Effect.logWarning('Illustrator declarations lack the core ExtendScript classes', cause)),
-            Effect.catchCause(() => partial),
+        const illustrator = yield* Effect.cachedWithTTL(
+            Effect.flatMap(readInstalledOmv, (text) => readOmv(text, cache('ExtendScript', 'declarations'))),
+            (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
         );
         const mediaencoder = Effect.gen(function* () {
             const { url } = yield* Effect.fromOption(
