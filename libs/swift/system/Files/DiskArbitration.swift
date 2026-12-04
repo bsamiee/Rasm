@@ -72,8 +72,7 @@ extension DADisk.Description {
     private typealias Field = (key: String, path: any PartialKeyPath<Self> & Sendable, decode: @Sendable (inout Self, Any?) -> Void)
 
     private static let uuid: @Sendable (Any) -> UUID? = { (value: Any) -> UUID? in
-        unsafe CFGetTypeID(value as CFTypeRef) == CFUUIDGetTypeID()
-            ? UUID(uuid: unsafeBitCast(CFUUIDGetUUIDBytes(unsafeDowncast(value as CFTypeRef, to: CFUUID.self)), to: uuid_t.self)) : nil
+        unsafe CFGetTypeID(value as CFTypeRef) == CFUUIDGetTypeID() ? UUID(unsafeDowncast(value as CFTypeRef, to: CFUUID.self)) : nil
     }
 
     private static let fields: [Field] = [
@@ -307,6 +306,12 @@ extension DADisk.Approval {
             return holders.contains(getpid())
         }
         return held ? DADissenterCreate(nil, DAReturn(truncatingIfNeeded: kDAReturnBusy), nil) : nil
+    }
+}
+
+extension UUID {
+    init(_ identifier: CFUUID) {
+        self = unsafe UUID(uuid: unsafeBitCast(CFUUIDGetUUIDBytes(identifier), to: uuid_t.self))
     }
 }
 

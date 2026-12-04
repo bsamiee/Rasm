@@ -154,7 +154,7 @@ package struct FileEvent: Sendable {
             let read = Result { () throws(FileFailure) -> [UUID?] in
                 try files.map { (file: URL) throws(FileFailure) -> UUID? in
                     let device: dev_t? = try FileFailure.ifPresent(file) { try FilePath(file.path(percentEncoded: false)).stat().deviceID.rawValue }
-                    return device.flatMap(FSEventsCopyUUIDForDevice).map { (database: CFUUID) -> UUID in unsafe UUID(uuid: unsafeBitCast(CFUUIDGetUUIDBytes(database), to: uuid_t.self)) }
+                    return device.flatMap(FSEventsCopyUUIDForDevice).map { (database: CFUUID) -> UUID in UUID(database) }
                 }
             }
             if case .failure(let failure) = read { continuation.yield(.failure(failure)) }
