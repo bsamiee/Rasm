@@ -10,7 +10,7 @@ const CmakeVersionActions = versionActions(import.meta.url, {
     write: Effect.fnUntraced(function* ({ text, file }, version) {
         yield* Effect.fromResult(SemVer.parse(version)).pipe(
             Effect.filterOrFail((parsed) => !(SemVer.isPrerelease(parsed) || SemVer.hasBuild(parsed))),
-            Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} takes a major.minor.patch version alone in project(VERSION), which ${version} is not`)),
+            Effect.mapError((cause) => new Cause.UnknownError(cause, `${file}: project(VERSION) takes major.minor.patch alone, not ${version}`)),
         );
         const { start, end } = yield* findVersion(text, file);
         return { [file]: `${text.slice(0, start)}${version}${text.slice(end)}` };

@@ -5,12 +5,12 @@
     "properties": {
         "tree": {
             "type": "string",
-            "description": "Folder holding the presets file, relative to the workspace root, where cmake runs"
+            "description": "Folder of the presets file, relative to the workspace root"
         },
         "presets": {
             "type": "array",
             "minItems": 1,
-            "description": "Configure presets cmake --preset runs at once, each in its own build folder, a failed one stopping no other",
+            "description": "Configure presets run at once, a failed one stopping no other",
             "items": [
                 {
                     "type": "string"
@@ -23,11 +23,10 @@
         "graphed": {
             "type": "boolean",
             "enum": [true],
-            "description": "Fails where the project graph holds a project after the configures that the graph of the run lacks, as the run selected none of its tasks"
+            "description": "Fails where a configure adds a project to the graph, as the run selected none of its tasks"
         },
         "__unparsed__": {
             "type": "array",
-            "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
@@ -40,5 +39,5 @@
     },
     "required": ["tree", "presets"],
     "additionalProperties": true,
-    "description": "Configures a CMake tree under each configure preset at once with cmake --preset, which installs the packages the preset states, and records each tree with the File API queries whose reply the graph reads, words after -- reaching each cmake --preset"
+    "description": "Configures a CMake tree under each preset with cmake --preset, and records the File API replies the graph reads"
 }

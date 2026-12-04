@@ -52,7 +52,7 @@ const Cache = Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(Schema
 const decode =
     <S extends Schema.Decoder<unknown>>(schema: S, subject: string) =>
     (text: string) =>
-        Effect.mapError(Schema.decodeEffect(schema)(text), (cause) => new Cause.UnknownError(cause, `${subject} holds no JSON in the form @rasm/nx-cmake reads`));
+        Effect.mapError(Schema.decodeEffect(schema)(text), (cause) => new Cause.UnknownError(cause, `${subject} does not decode`));
 
 const locateRecord = (workspaceRoot: string, tree: string, preset: string) => join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'cmake', hashArray([tree, preset]));
 
@@ -106,7 +106,7 @@ const configure = Effect.fnUntraced(function* ({ root, project }: { readonly roo
     yield* spawn(['cmake', '--preset', preset, '-C', require.resolve('#/executors/configure/file-api.cmake'), ...words], { cwd: join(root, tree), env: { NX_CMAKE_RECORD: locateRecord(root, tree, preset) }, stdout: 'inherit', stderr: 'inherit' });
     const { folder, targets, tidy } = yield* readReply(root, tree, preset);
     const built = Array.dedupe(targets.filter((target) => target.root === project.data.root && target.abstract !== true).map(Struct.get('name')));
-    return { folder, tidy, targets: Effect.fromOption(Option.liftPredicate(built, Array.isArrayNonEmpty), () => new Cause.NoSuchElementError(`${folder} holds no target of ${project.data.root}, as its configure adds none`)) };
+    return { folder, tidy, targets: Effect.fromOption(Option.liftPredicate(built, Array.isArrayNonEmpty), () => new Cause.NoSuchElementError(`${folder}: configure adds no target of ${project.data.root}`)) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -93,7 +93,7 @@ const parseProject = (text: string) => {
 
 const findVersion = (text: string, at: string) => {
     const [, version] = Array.dropWhile(parseProject(text), ({ value }) => value !== 'VERSION');
-    return Effect.mapError(Effect.fromNullishOr(version), (cause) => new Cause.UnknownError(cause, `${at} states no VERSION in a project() call, which nx release reads and writes`));
+    return Effect.mapError(Effect.fromNullishOr(version), (cause) => new Cause.UnknownError(cause, `${at}: no VERSION in a project() call`));
 };
 
 const readTree = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, preset: string) {
@@ -197,8 +197,8 @@ const evaluate = Effect.fnUntraced(function* (workspaceRoot: string, file: strin
         configures,
         readings,
         warnings: [
-            ...(unread.length === 0 ? [] : [`${file} lists no projects of configure presets ${unread.join(', ')}, as no tree a configure recorded for them holds a File API reply; nx run-many -t configure--cmake configures them`]),
-            ...readings.flatMap(({ preset, failed }) => Array.fromNullishOr(failed).map((error) => `${file} preset ${preset} keeps the projects of its last successful configure, as the configure writing ${error} failed; nx run-many -t configure--cmake configures it again and prints the failure`)),
+            ...(unread.length === 0 ? [] : [`${file}: no File API reply of configure presets ${unread.join(', ')}, nx run-many -t configure--cmake writes it`]),
+            ...readings.flatMap(({ preset, failed }) => Array.fromNullishOr(failed).map((error) => `${file}: configure preset ${preset} failed at ${error} and keeps its earlier projects, nx run-many -t configure--cmake prints the failure`)),
         ],
         sources: Array.dedupe([...tracked, manifest, ...readings.flatMap(Struct.get('inputs'))]),
         installed: Array.difference(Array.dedupe([user, ...files]), tracked).map((at) => join(workspaceRoot, at)),

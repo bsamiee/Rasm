@@ -40,8 +40,8 @@ describe('project(VERSION) in CMakeLists.txt', () => {
     });
 
     it.for([
-        { case: 'a project() call stating no VERSION', text: 'project(my_lib LANGUAGES CXX)\n', version: '1.1.0', refusal: `${MANIFEST} states no VERSION in a project() call, which nx release reads and writes` },
-        { case: 'a prerelease version project(VERSION) cannot state', text: 'project(my_lib VERSION 1.0.0 LANGUAGES CXX)\n', version: '1.1.0-rc.1', refusal: `${MANIFEST} takes a major.minor.patch version alone in project(VERSION), which 1.1.0-rc.1 is not` },
+        { case: 'a project() call stating no VERSION', text: 'project(my_lib LANGUAGES CXX)\n', version: '1.1.0', refusal: `${MANIFEST}: no VERSION in a project() call` },
+        { case: 'a prerelease version project(VERSION) cannot state', text: 'project(my_lib VERSION 1.0.0 LANGUAGES CXX)\n', version: '1.1.0-rc.1', refusal: `${MANIFEST}: project(VERSION) takes major.minor.patch alone, not 1.1.0-rc.1` },
     ])('refuses $case, leaving the manifest as it was', async ({ text, version, refusal }) => {
         const { tree, actions } = await manifested(text);
 

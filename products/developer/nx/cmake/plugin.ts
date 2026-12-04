@@ -72,25 +72,21 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
             ...inferTarget('build--cmake', building, ({ built, member }) => ({ ...built, outputs: member.artifacts.map(workspacePath) }), {
                 cache: true,
                 metadata: building.some(({ member }) => member.targets.length > 0)
-                    ? { description: `Configures the tree of its configure preset with cmake --preset, then builds the targets of ${name} there with cmake --build`, help: { command: 'cmake --build', example: { args: ['--verbose'] } } }
-                    : { description: `Configures the tree of its configure preset with cmake --preset, whose vcpkg install builds port ${name} and installs the files vcpkg lists for it`, help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
+                    ? { help: { command: 'cmake --build', example: { args: ['--verbose'] } } }
+                    : { description: `Installs vcpkg port ${name} by configuring a CMake tree with cmake --preset`, help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
             }),
             ...(configuring && {
                 'check--cmake': {
                     ...configured,
                     options: { tree, presets: configures, graphed: true },
                     cache: true,
-                    metadata: { description: 'Configures the tree of each available configure preset at once with cmake --preset, and fails where one lists a project the graph of the run lacks, as the run selected none of its tasks', help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
+                    metadata: { help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
                 },
                 'configure--cmake': {
                     ...configured,
                     options: { tree, presets: configures },
                     configurations: Record.fromIterableWith(planned, (plan) => [plan.name, { presets: [plan.configure] }] as const),
-                    metadata: {
-                        description:
-                            'Configures the tree of each available configure preset at once with cmake --preset, or of the one a configuration names, which installs the packages the preset states, writes the compile_commands.json clangd and clang-tidy read, and records the tree whose File API reply the graph reads',
-                        help: { command: 'cmake --help', example: { args: ['--fresh'] } },
-                    },
+                    metadata: { help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
                 },
             }),
             ...(linted.length > 0 && {
@@ -99,25 +95,19 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                     options: linters,
                     cache: true,
                     inputs: [...SOURCES, ...Array.dedupe(configs).map(workspacePath), ...programs.map((program) => ({ runtime: `${quoteShellArg(program)} --version` }))],
-                    metadata: {
-                        description: `Configures the tree of each configure preset setting CMAKE_<LANG>_CLANG_TIDY in turn with cmake --preset, or of the one a configuration names, then builds the targets of ${name} there, whose compiles run clang-tidy and report its findings`,
-                        help: { command: 'cmake --build', example: { args: ['--verbose'] } },
-                    },
+                    metadata: { help: { command: 'cmake --build', example: { args: ['--verbose'] } } },
                 },
                 'fix--clang-tidy': {
                     ...linting,
                     options: { ...linters, fixes: true },
-                    metadata: {
-                        description: `Configures the tree of each configure preset setting CMAKE_<LANG>_CLANG_TIDY in turn with cmake --preset, or of the one a configuration names, then a tree of its own under its build folder, with clang-tidy findings as warnings and fixes exported through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, builds the targets of ${name} there, and applies the fixes with clang-apply-replacements --format`,
-                        help: { command: 'clang-apply-replacements --help', example: { args: ['--ignore-insert-conflict'] } },
-                    },
+                    metadata: { help: { command: 'clang-apply-replacements --help', example: { args: ['--ignore-insert-conflict'] } } },
                 },
             }),
             ...inferTarget('test--ctest', tested, ({ preset, member, configuration: { configure } }) => ({ tree, configure, commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] }), {
                 cache: true,
                 dependsOn: [...(building.length > 0 ? ['build--cmake'] : []), ...(covered.length > 0 ? [{ projects: covered, target: 'build--cmake' }] : [])],
                 inputs: [...SOURCES, ...(covered.length > 0 ? [{ input: 'default', projects: covered }] : [])],
-                metadata: { description: `Configures the tree of its configure preset with cmake --preset, then runs the tests of the build folder of ${name} with ctest under the test preset of its workflow`, help: { command: 'ctest --help', example: { args: ['--output-on-failure'] } } },
+                metadata: { help: { command: 'ctest --help', example: { args: ['--output-on-failure'] } } },
             }),
             ...inferTarget(
                 'install--cmake',
@@ -125,10 +115,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                 ({ member, configuration: { configure } }) => ({ tree, configure, commands: [['cmake', '--install', locate(tree, member.directory)]] }),
                 {
                     dependsOn: ['build--cmake'],
-                    metadata: {
-                        description: `Configures the tree of its configure preset with cmake --preset, then installs the build of ${name} under the install prefix that preset states, or the --prefix a run passes, with cmake --install`,
-                        help: { command: 'cmake --install', example: { args: ['--prefix', 'stage'] } },
-                    },
+                    metadata: { description: `Installs ${name} under the install prefix of its configure preset or a --prefix argument`, help: { command: 'cmake --install', example: { args: ['--prefix', 'stage'] } } },
                 },
             ),
             ...inferTarget(
@@ -141,17 +128,14 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                 },
                 {
                     cache: true,
-                    metadata: {
-                        description: `Configures the tree of its configure preset with cmake --preset, builds the targets of ${name}, and packs its install tree with cpack under the package preset, which names the archive, into an emptied folder`,
-                        help: { command: 'cpack --help', example: { args: ['--verbose'] } },
-                    },
+                    metadata: { help: { command: 'cpack --help', example: { args: ['--verbose'] } } },
                 },
             ),
             ...(manifests.length > 0 && {
                 'upgrade--vcpkg': {
                     options: { cwd: root, commands: manifests.map((manifest) => ['vcpkg', 'x-update-baseline', `--x-manifest-root=${locate(root, posix.dirname(manifest))}`]).map((apply) => ({ apply, preview: [...apply, '--dry-run', '--quiet'] })) },
                     inputs: manifests.map((manifest) => workspacePath(posix.join(posix.dirname(manifest), '{vcpkg,vcpkg-configuration}.json'))),
-                    metadata: { description: `Moves the baselines of ${manifests.join(', ')} to the newest commit of each registry with vcpkg x-update-baseline`, help: { command: 'vcpkg help x-update-baseline', example: { options: { dryRun: true } } } },
+                    metadata: { description: `Moves the baselines of ${manifests.join(', ')} to the newest commit of each registry`, help: { command: 'vcpkg help x-update-baseline', example: { options: { dryRun: true } } } },
                 },
             }),
         };
