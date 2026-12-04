@@ -10,7 +10,7 @@ Send an agent a task whose result this turn needs. Start a separate chat for a d
 ## [01]-[BEFORE_DISPATCH]
 
 - Investigate here first: the split comes from what the code shows, and a thread started from a guess repeats the investigation
-- Decide the shape out loud: one piece or many, and for many whether each stands alone or builds on the last
+- Decide the shape out loud: one piece, or pieces that each stand alone or build on the last
 - Write each piece's plan to a file, the thread reads the file and the chat keeps only its path
 - One coherent change stays in this chat however large, a thread is for a second deliverable
 
