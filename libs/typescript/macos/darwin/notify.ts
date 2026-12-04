@@ -17,9 +17,10 @@ class DarwinNotification extends Context.Service<DarwinNotification>()('@rasm/da
             Effect.try({ try: () => invoke(...args), catch: (cause) => PlatformError.badArgument({ module: DarwinNotification.key, method, cause }) }).pipe(Effect.flatMap((status) => (status === statuses.NOTIFY_STATUS_OK ? Effect.void : refusal(call(method, invoke.name, name), status))));
         const registered = <A extends ReadonlyArray<unknown>>(method: string, name: string, invoke: (...args: [...A, Int32Array]) => number, ...args: A) =>
             Effect.acquireRelease(
-                Effect.suspend(() => {
+                Effect.gen(function* () {
                     const token = new Int32Array(1);
-                    return answered(method, name, invoke, ...args, token).pipe(Effect.map(() => token[0] ?? -1));
+                    yield* answered(method, name, invoke, ...args, token);
+                    return token[0] ?? -1;
                 }),
                 (token) => Effect.orDie(answered(method, name, native.notify_cancel, token)),
             );
@@ -49,16 +50,16 @@ class DarwinNotification extends Context.Service<DarwinNotification>()('@rasm/da
             const unique = Array.dedupe(names);
             const descriptor = new Int32Array(1);
             const tokens = yield* Effect.forEach(unique, (name, index) => Effect.scoped(registered('notifications', name, native.notify_register_check, name)).pipe(Effect.andThen(registered('notifications', name, native.notify_register_file_descriptor, name, descriptor, index === 0 ? 0 : NOTIFY_REUSE))));
+            const named = Record.fromEntries(Array.zip(unique, tokens));
             const owned = yield* scopedStack;
             const [held = -1] = descriptor;
             const duplicate = native.dup(held);
-            if (duplicate === -1) {
-                return yield* refused(call('notifications', native.dup.name, held));
-            }
-            const socket = owned.adopt(new Socket({ fd: duplicate, readable: true, writable: false }), (open) => {
-                open.destroy();
-            });
-            const named = Record.fromEntries(Array.zip(unique, tokens));
+            const socket =
+                duplicate === -1
+                    ? yield* refused(call('notifications', native.dup.name, held))
+                    : owned.adopt(new Socket({ fd: duplicate, readable: true, writable: false }), (open) => {
+                          open.destroy();
+                      });
             const read = call('notifications', 'read', duplicate);
             return Stream.fromAsyncIterable<Buffer, PlatformError.PlatformError>(socket, (cause) => PlatformError.systemError({ _tag: 'Unknown', ...read, cause })).pipe(
                 Stream.flattenIterable,
