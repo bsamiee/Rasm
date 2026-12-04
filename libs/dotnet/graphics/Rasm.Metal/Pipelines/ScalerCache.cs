@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using CoreGraphics;
@@ -40,6 +41,8 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
         new ConcurrentLruBuilder<TemporalKey, LockedScaler<IMTLFXTemporalScaler>>().WithCapacity(8).AsScopedCache().WithAtomicGetOrAdd().Build();
     private readonly IScopedCache<TemporalDenoisedKey, LockedScaler<IMTLFXTemporalDenoisedScaler>> temporalDenoised =
         new ConcurrentLruBuilder<TemporalDenoisedKey, LockedScaler<IMTLFXTemporalDenoisedScaler>>().WithCapacity(8).AsScopedCache().WithAtomicGetOrAdd().Build();
+
+    static ScalerCache() => _ = NativeLibrary.TryLoad(Constants.MetalFXLibrary, out _);
 
     // --- [SCALERS]
 
