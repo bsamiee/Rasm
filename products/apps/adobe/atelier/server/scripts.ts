@@ -1,10 +1,9 @@
-import { Buffer } from 'node:buffer';
 import { AcrobatEnvelope } from '@rasm/acrobat/scripting/envelope.node';
 import { ProductRegistry } from '@rasm/adobe-installation/registry.node';
 import { Report, Row } from '@rasm/agent-report';
 import type { Target } from '@rasm/application-tools/target';
 import { Completion } from '@rasm/extendscript/completion';
-import { ExtendScriptEnvelope, lower, originalLine } from '@rasm/extendscript/lowering';
+import { ExtendScriptEnvelope, lower } from '@rasm/extendscript/lowering';
 import { bundle } from '@rasm/extendscript/vite' with { type: 'macro' };
 import { AlertSuppression } from '@rasm/illustrator/scripting/alerts.es5';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
@@ -19,6 +18,7 @@ import { UXP_HOSTS, UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
 import { Evaluation } from '@rasm/uxp/requests';
 import { Array, Cache, Data, Duration, Effect, Exit, type FileSystem, Match, Option, Order, type Path, Predicate, pipe, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Base64 } from 'effect/encoding';
 import type { RpcGroup } from 'effect/rpc';
 import { Declarations } from '#/declarations';
 
@@ -96,16 +96,14 @@ const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnTy
                 Match.orElse(() => ({ program: Evaluation.expression(code, true), engine: { targets: UxpManifest.engine }, offset: 0 })),
             );
             yield* declarations.check(row, program, bodyLine);
-            const { code: lowered, map } = yield* Effect.catchTag(lower(program, engine, 'typescript'), 'HostError', reline(bodyLine));
-            const original = yield* originalLine(map);
+            const { code: lowered, map, origin } = yield* Effect.mapError(lower(program, 'body.ts', engine), reline(bodyLine));
             const label = Evaluation.formatLabel(code);
             const execute = Effect.fnUntraced(function* (given: Record.ReadonlyRecord<string, Schema.Json>) {
                 const { reply, written, released } = yield* server.execute({ instance: live.instance, arguments: given });
                 const completion = yield* Effect.mapError(Schema.decodeUnknownEffect(Reply)(reply), HostError.refused(`${row.name} script reply`));
                 return { ...(yield* Completion.decode(ResultJson, label)(completion)), written, ...(released === undefined ? {} : { released }) };
             });
-            const mapped = Option.match(Option.fromUndefinedOr(map), { onNone: () => lowered, onSome: (held) => `${lowered}\n//# sourceMappingURL=data:application/json;base64,${Buffer.from(held).toString('base64')}` });
-            const linked = Effect.flatMap(links.call(serving, `linked plugin of ${row.name}`), (client) => client('evaluate', { code: mapped, label }));
+            const linked = Effect.flatMap(links.call(serving, `linked plugin of ${row.name}`), (client) => client('evaluate', { code: `${lowered}\n//# sourceMappingURL=data:application/json;base64,${Base64.encode(map)}`, label }));
             const exited = SubscriptionRef.changes(server.running).pipe(
                 Stream.filter((rows) => !Record.has(Instance.running(rows), live.instance)),
                 Stream.runHead,
@@ -122,7 +120,7 @@ const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnTy
             return yield* Effect.catchTag(
                 sent,
                 'HostError',
-                reline((line) => Option.flatMap(original(line - offset), bodyLine)),
+                reline((line) => Option.flatMap(origin(line - offset), bodyLine)),
             );
         }),
     };

@@ -25,7 +25,7 @@ const bundle: (entry: string, name: string) => Promise<string> = function (this:
                         input: entry,
                         platform: 'neutral',
                         preserveEntrySignatures: 'exports-only',
-                        output: { format: 'iife', name, generatedCode: { symbols: false }, minify: false, plugins: { name: 'extendscript', renderChunk: (code) => Effect.runPromise(lower(code, lower.extendscript)) } },
+                        output: { format: 'iife', name, generatedCode: { symbols: false }, minify: false, plugins: { name: 'extendscript', renderChunk: (code, { fileName }) => Effect.runPromise(lower(code, fileName, lower.extendscript)) } },
                     },
                 },
             }),

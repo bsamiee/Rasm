@@ -6,7 +6,7 @@ import type { DebugProtocol } from '@vscode/debugprotocol';
 import { parse } from 'acorn-loose';
 import { base, simple } from 'acorn-walk';
 import { Array, Cause, Config, Context, Data, Deferred, Effect, Exit, FileSystem, Function, Layer, Logger, ManagedRuntime, Option, Order, Path, Predicate, Queue, Record, Ref, Result, Schema, Scope, Stream, Struct } from 'effect';
-import { lower, originalLine } from '#/lowering.node';
+import { lower } from '#/lowering.node';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -199,30 +199,6 @@ const place = (held: State, file: string) => (each: typeof Requested.Type) =>
         () => undefined,
     );
 const placement = (held: State, engine: string): Placement => ({ '@engine': engine, '@flags': held.caught ? 0 : UNCAUGHT_ONLY, breakpoint: Record.collect(held.breakpoints, (file, requested) => Array.filterMap(requested, place(held, file))).flat() });
-const lines = (code: string, map: string | undefined) =>
-    Option.match(Option.fromUndefinedOr(map), {
-        onNone: () => Effect.succeed<Lines>({ host: Option.some, source: Function.identity }),
-        onSome: (held) =>
-            Effect.map(originalLine(held), (original): Lines => {
-                const pairs = Array.sort(
-                    Array.filterMap(Array.range(1, code.split('\n').length), (host) =>
-                        Result.fromOption(
-                            Option.map(original(host), (line) => ({ host, line })),
-                            () => undefined,
-                        ),
-                    ),
-                    Order.Struct({ line: Order.Number, host: Order.Number }),
-                );
-                return {
-                    host: (line) =>
-                        Option.map(
-                            Array.findFirst(pairs, (pair) => pair.line >= line),
-                            Struct.get('host'),
-                        ),
-                    source: (host) => Option.getOrElse(original(host), () => host),
-                };
-            }),
-    });
 const attached = Effect.gen(function* () {
     const { state } = yield* Engine;
     const { host } = yield* Ref.get(state);
@@ -358,8 +334,12 @@ const handlers: Record.ReadonlyRecord<string, (args: unknown) => Effect.Effect<u
         const [{ protocol, state, scope, messages }, fs, path] = yield* Effect.all([Engine, FileSystem.FileSystem, Path.Path]);
         const { program, specifier, engine, stopOnEntry = false } = yield* Schema.decodeUnknownEffect(Arguments.launch)(args);
         const source = yield* fs.readFileString(program);
-        const { code, map } = path.extname(program) === '.jsx' ? { code: source, map: undefined } : yield* lower(source, lower.extendscript, path.extname(program) === '.ts' ? 'typescript' : 'ecmascript');
-        const mapped = yield* lines(code, map);
+        const { code, origin } = path.extname(program) === '.jsx' ? { code: source, origin: Option.some<number> } : yield* lower(source, program, lower.extendscript);
+        const pairs = Array.sort(
+            Array.filterMap(Array.range(1, code.split('\n').length), (host) => Option.match(origin(host), { onNone: () => Result.failVoid, onSome: (line) => Result.succeed({ host, line }) })),
+            Order.Struct({ line: Order.Number, host: Order.Number }),
+        );
+        const mapped: Lines = { host: (line) => Array.findFirst(pairs, (pair) => pair.line >= line).pipe(Option.map(Struct.get('host'))), source: (host) => Option.getOrElse(origin(host), () => host) };
         yield* Ref.update(state, Struct.evolve({ maps: (maps) => Record.set(maps, program, mapped), stop: (): Stop => (stopOnEntry ? 'entry' : 'breakpoint') }));
         const host = yield* connect(specifier, engine);
         const held = yield* Ref.get(state);
