@@ -1,6 +1,6 @@
 # [SWIFT]
 
-Covers the types Swift's Clang importer gives a C module, set by API notes with its headers unchanged.
+Covers the types Swift's Clang importer gives a C module, set by API notes with its headers unchanged, and Swift functions C calls.
 
 ## [01]-[MODULE]
 
@@ -44,36 +44,31 @@ Functions:
   SwiftName: 'Image.unobserve(self:_:)'
 ```
 
-- SwiftPM targets keep a `module.modulemap` of their own beside the notes, as a generated map drops notes with no message
-- `swift-synthesize-interface` prints the result, and a name no header declares changes nothing and prints nothing
-- Cached modules track the notes file they were built with, and one added later changes nothing until a header changes
-- `-module-cache-path` naming an empty folder rebuilds a module with notes added after its first build
+- SwiftPM targets keep a `module.modulemap` of their own beside the notes, as a generated module map drops the notes with no message
+- Notes naming no declaration change nothing and print nothing, so the synthesized interface is the check
+- Notes files added after a module's first build change nothing in that module cache until its `<Module>-*.pcm` files are deleted
 
 ## [02]-[DECLARATIONS]
 
-| [INDEX] | [C_DECLARATION]                       | [WITHOUT_NOTES]                     | [NOTES]                                        |
-| :-----: | :------------------------------------ | :---------------------------------- | :--------------------------------------------- |
-|  [01]   | Enum of one version                   | Struct, its constants global        | `EnumKind: CFClosedEnum`, a `@frozen enum`     |
-|  [02]   | Enum a later version adds cases to    | Struct, its constants global        | `EnumKind: CFEnum`, an open enum               |
-|  [03]   | Bit set                               | Struct, its constants global        | `EnumKind: CFOptions`, an `OptionSet`          |
-|  [04]   | Incomplete struct with `_retain`      | `OpaquePointer`, as every other one | `SwiftImportAs: reference`, a counted class    |
-|  [05]   | Function returning that object        | Leak of a created object, warned    | `SwiftReturnOwnership: retained`, `unretained` |
-|  [06]   | Pointer and count read in its call    | `UnsafePointer` and `Int`           | `NoEscape`, `BoundsSafety`, a `Span` overload  |
-|  [07]   | Callback run on another thread        | Trap in a `@MainActor` closure      | `Type` with `swift_attr("@Sendable")`          |
-|  [08]   | Function over an object               | Global function                     | `SwiftName: 'Type.method(self:_:)'`            |
-|  [09]   | Incomplete struct with one `_destroy` | `OpaquePointer`                     | `SwiftCopyable: false`, `SwiftDestroyOp`       |
+| [INDEX] | [C_DECLARATION]                    | [WITHOUT_NOTES]                               | [NOTES]                                        |
+| :-----: | :--------------------------------- | :-------------------------------------------- | :--------------------------------------------- |
+|  [01]   | Enum of one version                | Struct, its constants global                  | `EnumKind: CFClosedEnum`, a `@frozen enum`     |
+|  [02]   | Enum a later version adds cases to | Struct, its constants global                  | `EnumKind: CFEnum`, an open enum               |
+|  [03]   | Bit set                            | Struct, its constants global                  | `EnumKind: CFOptions`, an `OptionSet`          |
+|  [04]   | Incomplete struct with `_retain`   | `OpaquePointer`, as every other one           | `SwiftImportAs: reference`, a counted class    |
+|  [05]   | Function returning that object     | Warning, retained for Create Rule names alone | `SwiftReturnOwnership: retained`, `unretained` |
+|  [06]   | Pointer and count read in its call | `UnsafePointer` and `Int`                     | `NoEscape`, `BoundsSafety`, a `Span` overload  |
+|  [07]   | Callback run on another thread     | Trap in a closure of `@MainActor` code        | `Type` with `swift_attr("@Sendable")`          |
+|  [08]   | Function over an object            | Global function                               | `SwiftName: 'Type.method(self:_:)'`            |
 
-- `CFClosedEnum` serves an enum whose reader compares digests with its library, as an unnamed value ends the Swift process
-- `@Sendable` stays in effect on a parameter or a struct field, and a function pointer `typedef` drops it
-- `BoundsSafety` without `NoEscape` gives an `UnsafeBufferPointer` overload, and a returned pointer keeps its pointer type
-- Objects created through an out parameter arrive with one reference ARC ends
-- Reference types imported from C take no `===`, as they conform to no `AnyObject`
-- Noncopyable types returned by value from a C function crash, and cross through an out parameter written once, as a second write leaks the first
-- Headers no binding generator reads can spell `SWIFT_SHARED_REFERENCE` and `SWIFT_RETURNS_RETAINED` of `<swift/bridging>` in place of notes
+- `CFClosedEnum` fits an enum whose clients compare digests with their library, as an unnamed value ends the Swift process
+- Out parameters hand Swift one reference that ARC ends, and a borrowed object written to one is freed early
+- `@Sendable` holds on a parameter or a struct field, and a function pointer `typedef` drops it
+- `BoundsSafety` without `NoEscape` gives an `UnsafeBufferPointer` overload
 
 ## [03]-[CALLER]
 
-Results of a C entry become one `Result` at the module's overlay, and imported enums print their type name alone in place of a case:
+Swift callers set an aggregate's `size` and pass a `Span` where notes bound a pointer:
 
 ```swift
 import Image

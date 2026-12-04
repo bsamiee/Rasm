@@ -1,10 +1,10 @@
 # [OBJECTIVE_CPP]
 
-Covers Objective-C++ under ARC behind a C interface.
+Covers Objective-C++ sources under ARC behind a C API.
 
-## [01]-[ENTRIES]
+## [01]-[FUNCTIONS]
 
-Sources refuse to compile without ARC, hold objects in strong fields of a C++ aggregate, and open each pool outside the entry's `try`, as a C++ exception leaving `@autoreleasepool` skips its drain:
+Sources refuse to compile without ARC, hold objects in strong fields of C++ aggregates, and open each pool outside the function's `try`, as a C++ exception leaving `@autoreleasepool` skips its drain:
 
 ```objcpp
 #import <Foundation/Foundation.h>
@@ -46,23 +46,16 @@ DocumentStatus document_open(const char* path, Document** document, CFErrorRef* 
 }
 ```
 
-- Sources compiled without `-fobjc-arc` build with no warning and leak each object, and `__has_feature(objc_arc)` alone tells
-- `*error` holds one reference the caller ends, and `__bridge_retained` gives it, where an `NSError**` written inside a pool is freed at its end
-- Threads .NET or `std::thread` starts have no pool, and each entry allocating objects encloses them in one
+- Sources compiled without `-fobjc-arc` build with no warning, and their strong fields retain nothing
+- `*error` takes one reference through `__bridge_retained`, which the caller releases, as an `NSError*` written to an out parameter inside a pool is freed at its end
+- `return (__bridge void*)[Item new]` frees the object before its caller reads it, with no report from `-Weverything` or `--analyze`
+- Threads .NET or `std::thread` starts hold no pool, so each function allocating objects encloses them in one
 - `OBJC_DEBUG_MISSING_POOLS=YES` prints each object autoreleased without a pool
-- Compiles report neither bridge nor pool defect under `-Weverything`:
-
-| [INDEX] | [FORM]                                               | [RESULT]                            | [REPORTED_BY]                 |
-| :-----: | :--------------------------------------------------- | :---------------------------------- | :---------------------------- |
-|  [01]   | `return (__bridge void*)[Item new]`                  | Deallocated before its caller reads | AddressSanitizer              |
-|  [02]   | `*error = [NSError ...]` inside `@autoreleasepool`   | Freed at the pool's end             | `--analyze`, AutoreleaseWrite |
-|  [03]   | `performSelector:` of a method returning a reference | Leak                                | `-Warc-performSelector-leaks` |
-|  [04]   | `objc_msgSend` cast to a variadic function type      | Wrong `float` argument              | Same warning as a right cast  |
-|  [05]   | `*error` write through a null pointer                | Crash                               | `--analyze`, CFError          |
+- `<AutoreleasePoolSupport>true</AutoreleasePoolSupport>` drains a pool per .NET thread pool work item, and none on the main thread
 
 ## [02]-[BLOCKS]
 
-Blocks capture a reference parameter as a reference and a member through a raw `this`, and a run after either ends reads freed memory with no warning. Work passes to a queue as one owner its run ends:
+Blocks capture a C++ reference parameter as a reference and a member through a raw `this`, and a block running after either ends reads freed memory with no warning. Work passes to a queue as one owner its run ends:
 
 ```cpp
 #include <dispatch/dispatch.h>
@@ -82,23 +75,15 @@ void run_on(dispatch_queue_t queue, Work work) {
 }
 ```
 
-- `run_on` compiles in `.cpp` and takes move-only work, where a block copies each capture and refuses a move-only one
-- `__block` and `std::shared_ptr` captures leave the posting thread an owner, and work it holds ends off its queue's thread when the queue runs first
+- `run_on` compiles in `.cpp` and takes move-only work, which a block refuses as it copies each capture
+- `__block` and `std::shared_ptr` captures leave the posting thread an owner, so captured work can end on the posting thread
 - Blocks an Objective-C method takes capture locals holding copies, each declared before the block
 
 ## [03]-[EXCEPTIONS]
 
-Objective-C and C++ exceptions unwind one stack, and each handler takes its own kinds:
-
-| [INDEX] | [HANDLER]                            | [CPP]  | [OBJECTIVE_C] |
-| :-----: | :----------------------------------- | :----- | :------------ |
-|  [01]   | `catch (...)`                        | Caught | Caught        |
-|  [02]   | `catch (NSException*)`, `catch (id)` | Passes | Caught        |
-|  [03]   | `catch (const std::exception&)`      | Caught | Passes        |
-|  [04]   | `@catch (id)`                        | Passes | Caught        |
-|  [05]   | `@catch (...)`                       | Caught | Caught        |
-
-- Destructors run for both kinds
+Objective-C and C++ exceptions unwind one stack, and destructors run for both:
+- `catch (...)` and `@catch (...)` take both kinds
+- `catch (const std::exception&)` passes Objective-C exceptions, and `catch (NSException*)`, `catch (id)`, and `@catch (id)` pass C++ ones
 
 ## [04]-[DYNAMIC_LOOKUP]
 
@@ -121,9 +106,6 @@ static float scale(float width) {
 }
 ```
 
-- `objc_runtime_visible` makes a class reference a lookup by name that answers `Nil`, where a plain `@interface` fails to link
-- Declared methods give each send its argument types, which neither `performSelector:` nor a variadic cast has
+- `objc_runtime_visible` makes each class reference a lookup by name answering `Nil`, where a plain `@interface` of an absent class fails to link
+- Declared methods give each send its argument types, as `objc_msgSend` cast to a variadic function type passes `float` arguments wrong with no warning
 - Selectors of an object whose class is unknown go in a `@protocol`, and `respondsToSelector:` precedes a cast to `NSObject<Name>*`
-- Functions of a later release sit inside `__builtin_available`, and the compiler makes each one its header annotates a weak import
-- `weak_import` on a declaration of a library's own makes an absent function's address null and an absent class `Nil`, where a strong reference stops the launch
-- `-Wunguarded-availability-new` is on by default and reports APIs annotated for a later release than the deployment target

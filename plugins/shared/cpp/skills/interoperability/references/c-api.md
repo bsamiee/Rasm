@@ -1,10 +1,10 @@
 # [C_API]
 
-Covers a C interface that a binding generator, Swift's Clang importer, and C++ read from one header, and its C++ entries.
+Covers a C API that C++, a binding generator, and Swift's Clang importer read from one header, and the C++ functions behind it.
 
 ## [01]-[HEADER]
 
-Headers state types, nullability, and ownership by name, and leave annotations of one reader to its API notes or binding:
+Headers state types, nullability, and ownership in C, and leave annotations one client alone reads to its API notes or binding:
 
 ```c
 #pragma once
@@ -57,35 +57,33 @@ IMAGE_API void image_unobserve(Image *image, uint64_t token);
 #endif
 ```
 
-Entries ending in `_create`, `_copy`, or `_retain` give their caller one reference, `_release` takes it back, and every other pointer is borrowed for its call. `image_observe` owns `context` from a success alone, and calls `released` once, after the last `changed`. `changed` runs on the thread that called `image_invert`.
+Functions ending in `_create`, `_copy`, or `_retain` give their caller one reference, as Core Foundation's Create Rule states, `_release` ends it, and every other pointer is borrowed for its call. `image_observe` owns `context` from a success alone, and calls `released` once, after the last `changed`. `changed` runs on the thread calling `image_invert`.
 
-Each form decides what a reader sees, read as generated declarations:
+- Completions of submitted work end their context instead of a `released` callback, each running once, with a cancelled status at shutdown
+- Failures with a message write an error object to a nullable out parameter, which the caller releases, as a thread-local error stays on its thread
 
-| [INDEX] | [DECLARATION]                                          | [RESULT]                                                            |
-| :-----: | :----------------------------------------------------- | :------------------------------------------------------------------ |
-|  [01]   | `enum X : uint32_t`                                    | C# enum of `uint`, Swift struct until its API notes                 |
-|  [02]   | `enum_extensibility`, `flag_enum`                      | Generator warning per enum, Swift form stated in API notes instead  |
-|  [03]   | `CF_ENUM`, `CF_OPTIONS`                                | Generator failure, as Core Foundation's header needs a hosted parse |
-|  [04]   | `swift_attr`, `swift_name`, `availability`, `nonnull`  | Generator warning per declaration                                   |
-|  [05]   | `visibility`, `warn_unused_result`, `[[nodiscard]]`    | Generator warning per declaration                                   |
-|  [06]   | `nothrow`, `_Nullable`, `assume_nonnull`, `deprecated` | Read by each                                                        |
-|  [07]   | `__counted_by` on a field                              | Generator failure, with a file written                              |
-|  [08]   | `long double`, `__int128`, vector, block               | Generated C# that does not compile                                  |
-|  [09]   | Aggregate aligned past its fields                      | .NET layout of smaller alignment                                    |
-|  [10]   | `#define X UINT32_C(4)`                                | Absent in Swift, `static const uint32_t` in both                    |
-|  [11]   | `constexpr`                                            | Swift importer failure under its default C standard                 |
-|  [12]   | `X *` of an incomplete `struct X`                      | Distinct C# pointer type, one `OpaquePointer` type in Swift         |
+Header forms decide what each client reads:
 
-- `visibility` stays inside a macro the library's build defines, as a reader's parse reports it
-- `noexcept` definitions need `nothrow` in their C declaration, an error without it, and `nothrow` alone reports `-Wmissing-exception-spec` at a definition
-- Exceptions leaving a function declared `nothrow` end the process at the throw, `noexcept` in its definition or not
-- Definitions include their header and sit outside every namespace, as a namespace gives an entry a mangled name with a warning alone
-- Aggregates cross by pointer and open with their own `size`, as one field added to an aggregate passed by value makes an older caller crash
-- Enumerators hold every status an entry returns, and Swift ends its process at a value outside an enum its notes close
+| [INDEX] | [FORM]                                                         | [RESULT]                                                            |
+| :-----: | :------------------------------------------------------------- | :------------------------------------------------------------------ |
+|  [01]   | `enum X : uint32_t`                                            | C# enum of `uint`, Swift struct of constants until API notes        |
+|  [02]   | `swift_name`, `swift_attr`, `enum_extensibility`, `flag_enum`  | ClangSharp warning each, so Swift forms go in API notes             |
+|  [03]   | `visibility`, `nonnull`, `warn_unused_result`, `[[nodiscard]]` | ClangSharp warning each                                             |
+|  [04]   | `CF_ENUM`, `CF_OPTIONS`                                        | ClangSharp failure, as Core Foundation headers need a hosted parse  |
+|  [05]   | `__counted_by` on a field                                      | ClangSharp failure, with a file written                             |
+|  [06]   | `long double`, `__int128`, vector, block                       | C# that fails to compile                                            |
+|  [07]   | Aggregate aligned past its fields                              | C# layout of smaller alignment                                      |
+|  [08]   | `#define X UINT32_C(4)`, `#define X 4`                         | Absent in Swift for the first, `Int32` for the second               |
+|  [09]   | `static const uint32_t X = 4`                                  | Constant of its type in both                                        |
+|  [10]   | Pointer to an incomplete `struct X`                            | Distinct C# type, one `OpaquePointer` type in Swift until API notes |
 
-## [02]-[ENTRIES]
+- `visibility` stays inside a macro the library's build defines, and `nothrow`, `_Nullable`, `assume_nonnull`, and `deprecated` read in each client
+- C declarations take `nothrow` and C++ definitions `noexcept`, as a `noexcept` definition fails to compile against a declaration without `nothrow`
+- Aggregates cross by pointer and open with their own `size`, as a field added to an aggregate passed by value makes an older caller crash
 
-Entries decode arguments, call C++, and encode a status, with each throwing statement before ownership moves:
+## [02]-[FUNCTIONS]
+
+Functions decode arguments, call C++, and encode a status, with each throwing statement before ownership moves:
 
 ```cpp
 #include "image.h"
@@ -218,27 +216,22 @@ void image_unobserve(Image* image, std::uint64_t token) noexcept {
 }
 ```
 
-- `IMAGE_ABI` is the digest a build passes
-- `catch (...)` in `status_of` takes Objective-C exceptions in a `.mm` source, where `catch (const std::exception&)` takes none
-- `observer->adopt` follows the last allocation, as a context released on failure ends twice in a caller keeping it on failure
-- Notifications copy owners under the lock and call without it
-- Callbacks that remove themselves deadlock under that lock, and free their own context mid-call where nothing else owns it
-- Copied owners keep delivering one notification after `image_unobserve` returns, and a caller keeps its context valid until `released`
-- `ended` is declared before `lock`, as destruction in reverse order runs `released` after the mutex opens
+- `IMAGE_ABI` is the digest a build passes, and `#pragma clang unsafe_buffer_usage` encloses each function turning a pointer and count into a span
+- `observer->adopt` follows the last allocation, as a context released on failure is released twice by a caller keeping it on failure
+- Notifications copy owners under the lock and call without it, as a callback removing itself deadlocks under that lock
+- Copied owners deliver one notification after `image_unobserve` returns, so a caller keeps its context valid until `released`
+- `ended` precedes `lock`, as destruction in reverse order runs `released` after the mutex opens
 - `image` is unread after the first `notify`, as a callback can release the last reference
-- Switches over a caller's enum return a status after their last case, as a fixed underlying type makes every integer a value and `-fsanitize=enum` reports none
-- `std::unreachable` after that switch returns another case's result for an unknown integer
-- Extents multiply through `ckd_mul`, as a product that wraps passes a size check
-- Null with count 0 is a valid empty span, and null with any other count returns invalid argument
-- Documentation of each entry names its callbacks' thread and each lock it holds across them
-- Callbacks blocking on the main queue stop both threads once main waits on the thread calling them
+- Worker threads a library owns detach where a completion makes the last release on them, as `join` there throws `resource_deadlock_would_occur`
+- Switches over a caller's enum return a status after their last case, as a fixed underlying type makes every integer a value
+- `std::unreachable` after that switch returns another case's result for an unknown integer, and `-fsanitize=enum` reports none
 
 ## [03]-[VERSIONS]
 
-Readers published with their library compare a digest of its headers before any other call:
-1. Hash each interface header's content, then the sorted list of its path and hash, as an order-free sum of hashes misses headers trading content
+Clients published with their library compare a digest of its headers before any other call:
+1. Hash each header's content, then the sorted list of each path and its hash
 2. Compile the digest into the library and into each binding from one script
 3. Compare at load, and refuse a library of another digest by name
 
 - `-compatibility_version` refuses nothing, as dyld loads a library of a lower version than its client was linked against
-- Readers published apart compare no digest, and take `size` fields, open enums, and another function name per changed signature
+- Clients published apart compare no digest, and take `size` fields, open enums, and a new function name per changed signature
