@@ -300,6 +300,7 @@ extension ProgramIdentity {
             }
             let threads = Gauge(label: "process.thread.count", dimensions: [("unit", "{thread}")])
             let descriptors = Gauge(label: "process.unix.file_descriptor.count", dimensions: [("unit", "{file_descriptor}")])
+            let uptime = Gauge(label: "process.uptime", dimensions: [("unit", "s")])
             var reached: (times: [Duration], counts: [Int64]) = (modes.map { _ in Duration.zero }, counts.map { _ in Int64.zero })
             func record(_ spent: ResourceUsage.Interval) {
                 for (index, mode) in modes.enumerated() {
@@ -316,6 +317,7 @@ extension ProgramIdentity {
                 for (gauge, bytes) in sizes { gauge.record(spent.end[keyPath: bytes]) }
                 threads.record(spent.end.task.pti_threadnum)
                 descriptors.record(spent.end.descriptors)
+                uptime.record(spent.end.lifetime.duration / .seconds(1))
             }
             do {
                 var last = try ResourceUsage(of: ProcessInstance.current())
