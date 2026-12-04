@@ -11,10 +11,6 @@ const LABEL = 'Run suite body';
 const PAGE = { constructorName: 'Page', isValid: true, name: '1', toSpecifier: () => '/document[@id=1]//page[@id=205]' };
 const CLOSED = { constructorName: 'Page', isValid: false, name: 'gone', toSpecifier: () => '/document[@id=1]//page[@id=206]' };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Answer = Schema.fromJsonString(Completion);
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class HostLibrary extends Context.Service<HostLibrary, string>()('@rasm/test-indesign/scripting/do-script.node.test/HostLibrary') {
@@ -33,9 +29,9 @@ const scripted = Effect.fnUntraced(function* (body: string, ran: (step: () => vo
         ran(step);
     };
     const indesign = { app: { scriptPreferences, doScript, page: PAGE, closed: CLOSED }, ScriptLanguage: { UXPSCRIPT: 'UXPSCRIPT' }, UndoModes: { ENTIRE_SCRIPT: 'ENTIRE_SCRIPT' }, UserInteractionLevels: { NEVER_INTERACT: 'NEVER_INTERACT' } };
-    const uxp = { script: { setResult: (reply: string) => replies.push(decodeURIComponent(reply)) } };
+    const uxp = { script: { setResult: (reply: string) => replies.push(reply) } };
     runInNewContext(DoScriptEnvelope.wrap(`(function body() {\n${body}\n})`, host, LABEL), { require: (id: string) => ({ uxp, indesign })[id] ?? raising(new Error(`Cannot find module '${id}'`)) });
-    const answers = yield* Effect.forEach(replies, (reply) => Schema.decodeEffect(Answer)(reply));
+    const answers = yield* Effect.forEach(replies, (reply) => Schema.decodeEffect(Completion.UriComponent)(reply));
     return { steps, answers, level: scriptPreferences.userInteractionLevel };
 });
 const raising = (error: Error): never => {

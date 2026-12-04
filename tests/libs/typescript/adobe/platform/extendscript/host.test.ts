@@ -19,11 +19,10 @@ const READ_ONLY: PropertyDescriptor = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Scalar = Schema.Union([Schema.Finite, Schema.String, Schema.Boolean, Schema.Null]);
-const Refusal = Schema.TaggedStruct('IllegalArgument', { message: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const answered = flow(Schema.decodeEffect(Schema.fromJsonString(Completion)), Effect.flatMap(Completion.decode(Schema.Json, SUBJECT)));
+const answered = flow(Schema.decodeEffect(Completion.Json), Effect.flatMap(Completion.decode(Schema.Json, SUBJECT)));
 const raising = (error: unknown) => (): never => {
     throw error;
 };
@@ -93,7 +92,7 @@ describe(preserve, () => {
         Effect.fnUntraced(function* () {
             const held: Record<string, unknown> = Object.defineProperties({ kept: 0, nested: { depth: 1, width: 2 } }, { locked: READ_ONLY, frozen: READ_ONLY });
             const { cause } = yield* Effect.flip(Effect.try({ try: () => preserve(held, { kept: 4, locked: 1, nested: { width: 3 }, frozen: 2 }, raising(new Error('Body ran'))), catch: (error) => new Cause.UnknownError(error) }));
-            const { message } = yield* Schema.decodeUnknownEffect(Refusal)(cause);
+            const { message } = yield* Schema.decodeUnknownEffect(Completion.cases.IllegalArgument)(cause);
             assert.include(message, 'locked');
             assert.include(message, 'frozen');
             assert.deepStrictEqual([held['kept'], held['nested']], [0, { depth: 1, width: 2 }]);
