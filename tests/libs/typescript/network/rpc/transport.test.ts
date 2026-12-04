@@ -2,10 +2,11 @@ import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import { layer as served } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, it } from '@effect/vitest';
+import { RpcError } from '@rasm/rpc/error';
 import { Peer } from '@rasm/rpc/peer';
 import { Subprocess } from '@rasm/rpc/subprocess';
-import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, flow, Layer, MutableRef, Number, Option, Predicate, Queue, Ref, Schedule, Schema, Scope, Sink, Stream, Struct } from 'effect';
-import { HttpRouter, HttpServer } from 'effect/http';
+import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, flow, Layer, MutableRef, Number, Option, Predicate, Queue, Ref, Schedule, Schema, Scope, Sink, Stdio, Stream, Struct } from 'effect';
+import { Headers, HttpRouter, HttpServer } from 'effect/http';
 import { ChildProcessSpawner } from 'effect/process';
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
@@ -222,6 +223,44 @@ describe('Peer', () => {
             assert.deepStrictEqual([session?.identity, typeof session?.key, yield* asked(links)], [undefined, 'string', 'anon']);
         }),
     );
+
+    it.live(
+        'rejects unauthorized WebSocket upgrades before handshake with RpcError status and runs onConnect RPC calls without deadlocking',
+        Effect.fnUntraced(function* () {
+            const greeted = yield* Deferred.make<string>();
+            const ready = yield* Deferred.make<Effect.Success<typeof linked>>();
+            const listener = Peer.listen(Asked, {
+                path: PATH,
+                origin: ORIGIN,
+                peer: Identity,
+                key: Struct.get('name'),
+                authorize: (req) => (Option.contains(Headers.get(req.headers, 'x-token'), 'valid') ? Effect.void : RpcError.of({ _tag: 'Unauthorized', detail: 'bad token' }, PATH)()),
+                onConnect: (peer) =>
+                    peer.client.instance().pipe(
+                        Effect.flatMap((value) => Deferred.succeed(greeted, value)),
+                        Effect.asVoid,
+                    ),
+            }).pipe(Effect.provide(RpcSerialization.layerJson));
+            const routes = Layer.effectDiscard(Effect.flatMap(listener, (links) => Deferred.succeed(ready, links)));
+            const services = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }), served(createServer, { port: 0 })));
+            const [{ port }, links] = yield* Effect.all([Schema.decodeUnknownEffect(Bound)(Context.get(services, HttpServer.HttpServer).address), Deferred.await(ready)]);
+
+            const denied = yield* upgraded(port, { origin: ORIGIN, 'x-token': 'wrong' });
+            assert.strictEqual(denied, 401);
+
+            const timedOut = yield* Effect.flip(links.waitFor((peer) => peer.key === 'extension', Duration.millis(20)));
+            assert.strictEqual(timedOut._tag, 'RpcError');
+            assert.strictEqual(timedOut.reason._tag, 'DeadlineExceeded');
+
+            const sockets = Layer.succeed(Socket.WebSocketConstructor)((url) => new globalThis.WebSocket(url, { headers: { origin: ORIGIN, 'x-token': 'valid' } }));
+            const handlers = Asked.toLayer({ instance: () => Effect.succeed('authed'), notices: () => Stream.empty, crash: () => Effect.void });
+            yield* Layer.build(Peer.dial(Asked, { url: new URL(PATH, `ws://127.0.0.1:${port}`), redial: Schedule.spaced(REDIAL), peer: Effect.succeed({ name: 'extension', instance: 'authed' }) }).pipe(Layer.provide([handlers, sockets, RpcSerialization.layerJson])));
+
+            const matched = yield* links.waitFor((peer) => peer.key === 'extension', Duration.seconds(5));
+            const hookResult = yield* Deferred.await(greeted);
+            assert.deepStrictEqual([matched.identity.instance, hookResult], ['authed', 'authed']);
+        }),
+    );
 });
 
 describe('Subprocess', () => {
@@ -257,6 +296,33 @@ describe('Subprocess', () => {
             yield* crashFirst;
             const second = yield* client.instance().pipe(Effect.retry({ times: 20, schedule: Schedule.spaced('20 millis') }));
             assert.deepStrictEqual([first, second, yield* spawns], ['spawn-1', 'spawn-2', 2]);
+        }, Effect.scoped),
+    );
+
+    it.live(
+        'captures bounded stderr crash tail, invokes onStderr, and closes Subprocess.stdio cleanly on stdin EOF',
+        Effect.fnUntraced(function* () {
+            const seenStderr = yield* Ref.make('');
+            const spawn = Effect.succeed({
+                stdin: Sink.drain,
+                stdout: Stream.empty,
+                stderr: Stream.make(ENCODER.encode('fatal: boom')),
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(2)),
+            });
+            const sock = yield* Subprocess.socket(spawn, {
+                stderrTailBytes: 1024,
+                onStderr: (chunk) => Ref.update(seenStderr, (prev) => prev + new TextDecoder().decode(chunk)),
+            });
+            const reader = yield* sock.reader;
+            const failed = yield* Effect.flip(reader.pull);
+            assert.strictEqual(failed.reason._tag, 'SocketCloseError');
+            assert.isTrue(failed.reason._tag === 'SocketCloseError' && (failed.reason.closeReason ?? '').includes('fatal: boom'));
+            assert.strictEqual(yield* Ref.get(seenStderr), 'fatal: boom');
+
+            const stdioSocket = yield* Subprocess.stdio.pipe(Effect.provide(Stdio.layerTest({ stdin: Stream.empty })));
+            const stdioReader = yield* stdioSocket.reader;
+            const eof = yield* Effect.flip(stdioReader.pull);
+            assert.strictEqual(eof.reason._tag, 'SocketCloseError');
         }, Effect.scoped),
     );
 });

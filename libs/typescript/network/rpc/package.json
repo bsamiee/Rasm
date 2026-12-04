@@ -1,7 +1,7 @@
 {
     "name": "@rasm/rpc",
     "version": "0.1.0",
-    "description": "Effect RPC over child process standard streams and reverse WebSocket peers",
+    "description": "Effect RPC SDK: typed wire errors, MessagePack and Content-Length framing, auth/telemetry/resilience middleware, full-duplex sockets, subprocesses, reverse WebSocket peers, and OpenRPC endpoints",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -18,7 +18,12 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./duplex": "./duplex.ts",
+        "./endpoint": "./endpoint.ts",
+        "./error": "./error.ts",
+        "./middleware": "./middleware.ts",
         "./peer": "./peer.ts",
+        "./serialization": "./serialization.ts",
         "./subprocess": "./subprocess.ts",
         "./package.json": "./package.json"
     },
@@ -27,11 +32,20 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./duplex": "./dist/duplex.js",
+            "./endpoint": "./dist/endpoint.js",
+            "./error": "./dist/error.js",
+            "./middleware": "./dist/middleware.js",
             "./peer": "./dist/peer.js",
+            "./serialization": "./dist/serialization.js",
             "./subprocess": "./dist/subprocess.js",
             "./package.json": "./package.json"
         },
         "access": "public"
+    },
+    "dependencies": {
+        "@msgpack/msgpack": "catalog:",
+        "@opentelemetry/semantic-conventions": "catalog:"
     },
     "devDependencies": {
         "effect": "catalog:"
