@@ -57,8 +57,8 @@ Launches with no breakpoint stop at a crash, and its stop reason names the cause
 |  [04]   | `<category>: <message>`, frame 0 `__clang_trap_msg$...`               | `__builtin_verbose_trap`                                     |
 |  [05]   | `EXC_BREAKPOINT` in `libsystem_malloc`, `libdispatch`, `libplatform`  | `process status -v` prints `BUG IN CLIENT OF <LIBRARY>: ...` |
 |  [06]   | `EXC_BREAKPOINT` in `___forwarding___`                                | Message to a zombie, class and selector on standard error    |
-|  [07]   | `signal SIGABRT`, `std::terminate` among frames                       | Uncaught exception, `[04]`                                   |
-|  [08]   | `signal SIGABRT`, no `std::terminate`                                 | `assert` or libc++ `DEBUG` mode, message on standard error   |
+|  [07]   | `signal SIGABRT`, `std::__terminate` among frames                     | Uncaught exception, `[04]`                                   |
+|  [08]   | `signal SIGABRT`, no `std::__terminate`                               | `assert` or libc++ `DEBUG` mode, message on standard error   |
 |  [09]   | `EXC_BAD_ACCESS` in `___chkstk_darwin`                                | Stack overflow, frame 1 the recursion                        |
 
 ## [04]-[EXCEPTIONS]
@@ -67,7 +67,7 @@ Frames of an uncaught exception's `SIGABRT` decide where its throw is found:
 
 | [INDEX] | [FRAMES]                                             | [CAUSE]                              | [THROW_LINE]              |
 | :-----: | :--------------------------------------------------- | :----------------------------------- | :------------------------ |
-|  [01]   | `__cxa_throw` under `std::terminate`                 | No handler on the thread             | First frame with source   |
+|  [01]   | `__cxa_throw` under `std::__terminate`               | No handler on the thread             | First frame with source   |
 |  [02]   | `__clang_call_terminate`, then a `noexcept` function | Exception left a `noexcept` function | Unwound, `cpp_throw` stop |
 |  [03]   | `__cxa_rethrow`                                      | `throw;` in a handler                | Unwound, `cpp_throw` stop |
 
@@ -76,17 +76,19 @@ Frames of an uncaught exception's `SIGABRT` decide where its throw is found:
 ```json
 {
     "filter": "cpp_throw",
-    "condition": "(int)strcmp(*(char**)($arg2+8),\"<mangled type>\")==0 && (int)strcmp(((std::exception*)$arg1)->what(),\"<what>\")==0"
+    "condition": "(int)strcmp(*(char**)($arg2+8),\"<mangled type>\")==0 && (int)strcmp(((const char*(*)(void*))(*(void***)$arg1)[2])((void*)$arg1),\"<what>\")==0"
 }
 ```
 
 - Frame 0 is `__cxa_throw`, `$arg1` the thrown object, `$arg2` its `std::type_info`, and frame 1 the `throw`
+- `what()` is called through slot 2 of the object's vtable, as casts to `std::exception` fail where no code of the program names it
+- Type tests run first, as an object of another type can lack a vtable
 - `*(char**)($arg2+8)` printed at one unconditioned stop gives the mangled type (`5FaultIiE`), and `c++filt -t` reads it back
 - `objc_throw` stops take `po $arg1`, which prints the `NSException` reason
 
 ## [05]-[HARDENING]
 
-libc++ hardening modes compile their checks in, so a mode with no check for a defect stops nothing:
+`-D_LIBCPP_HARDENING_MODE=<mode>` compiles a mode's checks in, so a mode with no check for a defect stops nothing:
 
 | [INDEX] | [DEFECT]                                                         | [FIRST_MODE]                                                          |
 | :-----: | :--------------------------------------------------------------- | :-------------------------------------------------------------------- |
@@ -105,22 +107,23 @@ libc++ hardening modes compile their checks in, so a mode with no check for a de
 
 ## [06]-[VALUES]
 
-Wrong values a program computes take an `address` and `undefined` build of `references/sanitizers.md` first, as memory errors and overflow write them with no stop. Repl readings of a value at a stop:
+Wrong values a program computes take an `address` and `undefined` build under the `ASAN_OPTIONS` rows of `references/sanitizers.md` first, as memory errors and overflow write them with no stop. Repl readings of a value at a stop:
 
-| [INDEX] | [READING]                                               | [MEANING]                        | [NEXT]                               |
-| :-----: | :------------------------------------------------------ | :------------------------------- | :----------------------------------- |
-|  [01]   | `std::vector` as `size=error:`, broken `std::flat_map`  | LLDB older than libc++           | LLDB of libc++'s release or newer    |
-|  [02]   | `Couldn't look up symbols`                              | Member never instantiated        | `frame variable` path                |
-|  [03]   | `Ran expression as 'C++14'`, parse error                | DWARF names no later standard    | `settings set target.language c++20` |
-|  [04]   | `std::expected` as a type name                          | No summary                       | Summary below                        |
-|  [05]   | `<variable not available>`, `<no location, ...>`        | Optimized code                   | `references/optimization.md`         |
-|  [06]   | `Can't evaluate ... without a running target`           | Core                             | `frame variable` path                |
-|  [07]   | Member differs between a frame and `up` for one address | Definitions differ between units | `[08]`                               |
+| [INDEX] | [READING]                                               | [MEANING]                        | [NEXT]                                  |
+| :-----: | :------------------------------------------------------ | :------------------------------- | :-------------------------------------- |
+|  [01]   | `std::vector` as `size=error:`, broken `std::flat_map`  | LLDB older than libc++           | LLDB of libc++'s major release or newer |
+|  [02]   | `Couldn't look up symbols`                              | Member never instantiated        | `frame variable` path                   |
+|  [03]   | `Ran expression as 'C++14'`, parse error                | DWARF names no later standard    | `settings set target.language c++20`    |
+|  [04]   | `std::expected` as a type name                          | No summary                       | Summary below                           |
+|  [05]   | `<variable not available>`, `<no location, ...>`        | Optimized code                   | `references/optimization.md`            |
+|  [06]   | `Can't evaluate ... without a running target`           | Core                             | `frame variable` path                   |
+|  [07]   | Member differs between a frame and `up` for one address | Definitions differ between units | `[08]`                                  |
 
 - `echo _LIBCPP_VERSION | <compiler> <flags> -include version -E -x c++ - | tail -1` prints a translation unit's libc++ release (`220106` is 22.1.6)
 - `lldb-dap --version` prints a session's LLDB release, as sessions run the `lldb-dap` on `PATH` before Xcode's
 - Newer LLDB reads an older libc++, and Xcode's LLDB reads Xcode's libc++ alone
 - `frame variable` paths index and dereference without running code (`orders[0].name`, `*unique`), in a core and for uninstantiated members
+- `undefined` builds stop at a lambda or member function's first line before `this` is stored, so read it after `thread until -a` passes its `stur x0`
 - `frame variable -R <container>` prints raw members (`__begin_`, `__cap_`), so a reference outside that range points into a freed buffer
 - Conditions on a `std::string` with `==`, `.size()`, `[]`, or `.find()` stop at every hit with an error, and `.compare("<text>") == 0` runs
 - Conditions on members of a trivial type run everywhere

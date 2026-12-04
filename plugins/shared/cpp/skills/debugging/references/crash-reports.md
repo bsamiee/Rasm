@@ -20,7 +20,7 @@ Covers reading a macOS crash report (`.ips`) of native code, and resolving addre
 |  [10]   | `.exceptionReason.composed_message` | Reason of an uncaught Objective-C exception                         |
 
 - `__builtin_verbose_trap` traps, libc++ hardening's `FAST` and `EXTENSIVE` included, name their message in frame 0's `symbol` of row [06]
-- `assert`, uncaught C++ exceptions, and libc++ `DEBUG` mode leave no message in the report, so a reproduction keeps its standard error
+- `assert`, uncaught C++ exceptions, and libc++ `DEBUG` mode leave `abort() called` in `.asi` at most, so a reproduction keeps their standard error
 
 ## [02]-[READING]
 
