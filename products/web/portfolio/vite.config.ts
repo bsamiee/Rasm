@@ -2,11 +2,16 @@ import { cloudflare } from '@cloudflare/vite-plugin';
 import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
 import { pdfjs } from '@rasm/media/vite';
 import { checks } from '@rasm/vite/checks';
-import { nodeBundle, worker } from '@rasm/web-hosting/bundle';
 import { siteHead } from '@rasm/web-hosting/head';
+import { cloudflareConfig } from '@rasm/web-hosting/vite/cloudflare';
+import { nodeBundle } from '@rasm/web-hosting/vite/node';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import hosting from '#/hosting.config';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const ENTRY = './server/main.ts';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -18,7 +23,7 @@ export default defineConfig({
         pdfjs(),
         nxReadySignal(),
         siteHead({ stylesheet: 'site/theme.css', fill: '--color-accent', background: '--color-background' }),
-        nodeBundle('./server/main.ts'),
-        cloudflare({ config: worker(hosting, { compatibilityDate: '2026-10-01', entrypoint: './server/main.ts', observability: { enabled: true, traces: { enabled: true } }, assets: { runWorkerFirst: ['/'] } }) }),
+        nodeBundle(ENTRY),
+        cloudflare({ config: cloudflareConfig(hosting, { compatibilityDate: '2026-10-01', entrypoint: ENTRY, observability: { enabled: true, traces: { enabled: true } }, assets: { runWorkerFirst: ['/'] } }) }),
     ],
 });

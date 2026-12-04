@@ -20,7 +20,6 @@
     },
     "exports": {
         "./app": "./app.ts",
-        "./bundle": "./vite/bundle.ts",
         "./deploy": "./deploy/deploy.ts",
         "./head": "./vite/site-head.ts",
         "./hydrate": "./rendering/hydrate.ts",
@@ -32,6 +31,8 @@
         },
         "./session": "./session.ts",
         "./template": "./rendering/template.ts",
+        "./vite/cloudflare": "./vite/cloudflare.ts",
+        "./vite/node": "./vite/node.ts",
         "./worker": "./server/worker.ts",
         "./package.json": "./package.json"
     },
@@ -41,7 +42,6 @@
         },
         "exports": {
             "./app": "./dist/app.js",
-            "./bundle": "./dist/vite/bundle.js",
             "./deploy": "./dist/deploy/deploy.js",
             "./head": "./dist/vite/site-head.js",
             "./hydrate": "./dist/rendering/hydrate.js",
@@ -53,6 +53,8 @@
             },
             "./session": "./dist/session.js",
             "./template": "./dist/rendering/template.js",
+            "./vite/cloudflare": "./dist/vite/cloudflare.js",
+            "./vite/node": "./dist/vite/node.js",
             "./worker": "./dist/server/worker.js",
             "./package.json": "./package.json"
         },
