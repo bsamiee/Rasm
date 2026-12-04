@@ -37,7 +37,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
         const [{ ffi, lib, native, errno, refused, machRefused, fields, read }, cf] = yield* Effect.all([DarwinFfi, CoreFoundation]);
         const { CTL_KERN, KERN_ARGMAX, KERN_PROC, KERN_PROC_PID, KERN_PROCARGS2, PROC_PIDVNODEPATHINFO, PROC_PIDARCHINFO, PROC_PIDPATHINFO_MAXSIZE, RUSAGE_INFO_V6, TASK_AUDIT_TOKEN, TASK_AUDIT_TOKEN_COUNT, errSecSuccess } = sdk.constants;
         const { kinfo_proc: kinfo, proc_vnodepathinfo: vnodepathinfo, proc_archinfo: archinfo, rusage_info_v6: rusage } = sdk.structs;
-        const { p_stat, SecCodeCopySigningInformation: informationFlags, SecCSFlags, SecStaticCodeCheckValidity, SecCodeSignatureFlags, SecCodeStatus, SecCSDigestAlgorithm } = sdk.enumerations;
+        const { p_stat, SecCodeCopySigningInformation: informationFlags, SecCSFlags, SecStaticCodeCheckValidity, SecCodeSignatureFlags, kSecCodeInfoStatus, SecCSDigestAlgorithm } = sdk.enumerations;
         const { mach_absolute_time: ticks, bytes } = rusage.units;
         const [kinfoFields, archFields, usageFields] = yield* Effect.all([fields(Struct.omit(kinfo.fields, ['kp_proc.p_comm'])), fields(archinfo.fields), fields(rusage.fields)]);
         const call = (method: string, syscall: string, pathOrDescriptor: number | string): Call => ({ module: Processes.key, method, syscall, pathOrDescriptor });
@@ -209,7 +209,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 return {
                     ...signed,
                     kSecCodeInfoFlags: UndefinedOr.map(numbers.kSecCodeInfoFlags, (bits) => flags(SecCodeSignatureFlags, bits)),
-                    kSecCodeInfoStatus: UndefinedOr.map(numbers.kSecCodeInfoStatus, (bits) => flags(SecCodeStatus, bits)),
+                    kSecCodeInfoStatus: UndefinedOr.map(numbers.kSecCodeInfoStatus, (bits) => flags(kSecCodeInfoStatus, bits)),
                     kSecCodeInfoDigestAlgorithm: numbers.kSecCodeInfoDigestAlgorithm === undefined ? undefined : yield* algorithm(numbers.kSecCodeInfoDigestAlgorithm),
                     kSecCodeInfoDigestAlgorithms: numbers.kSecCodeInfoDigestAlgorithms === undefined ? undefined : yield* Effect.forEach(numbers.kSecCodeInfoDigestAlgorithms, algorithm),
                 };
