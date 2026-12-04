@@ -3,7 +3,7 @@ import { assert, layer, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Clickhouse } from '@rasm/database/clickhouse';
 import { Column } from '@rasm/database/column';
-import { Relation, Tokenizer } from '@rasm/database/relation';
+import { Relation } from '@rasm/database/relation';
 import { containers } from '@rasm/testing/containers';
 import { ClickHouseContainer, type StartedClickHouseContainer } from '@testcontainers/clickhouse';
 import { Array, BigDecimal, Context, Effect, Layer, Number, Option, Predicate, Ref, Schema, Struct } from 'effect';
@@ -81,7 +81,7 @@ const linked = Relation.make('linked', { id: Schema.String, personId: Schema.Str
 const single = Relation.make('single', { id: Schema.String, email: Schema.String }, { indexes: [{ columns: ['email'], unique: true }] });
 const partial = Relation.make('partial', { id: Schema.String, email: Schema.NullOr(Schema.String) }, { indexes: [{ columns: ['id'], where: { email: null } }] });
 const nearby = Relation.make('nearby', { id: Schema.String, email: Schema.String }, { indexes: [{ columns: ['email'], method: 'gist' }] });
-const worded = Relation.make('worded', { id: Schema.String, title: Schema.String }, { search: { columns: ['title'], tokenizer: Tokenizer.Trigram() } });
+const worded = Relation.make('worded', { id: Schema.String, title: Schema.String }, { search: { columns: ['title'], tokenizer: 'trigram' } });
 const rented = Relation.make('rented', { id: Schema.String, tenant: Schema.String }, { tenant: { column: 'tenant', setting: 'app.tenant' } });
 const listed = Relation.make('listed', { id: Schema.String, tags: Schema.String.pipe(Schema.Array, Schema.fromJsonString, Schema.NullOr) });
 const aged = Relation.make('aged', { id: Schema.String, at: Schema.String }, { mergeTree: { expires: { column: 'at', after: '1 day' } } });

@@ -59,12 +59,8 @@ const refusals = ({ name: owner, key, references, columns, indexes }: Relation) 
     const [all, linked] = [Object.values(columns), [...key, ...references.flatMap((reference) => reference.columns)]];
     const conditions = [...indexes.flatMap(({ where }) => where), ...all.flatMap(({ projection }) => Option.toArray(Option.filter(projection, Column.Projection.$is('Where'))).flatMap(Struct.get('where')))];
     const constants = (entry: Column) => [...Option.toArray(entry.default), ...conditions.filter(({ column }) => column === entry.name).flatMap(({ values }) => Option.getOrElse(values, () => []))];
-    const refused = Map.groupBy(
-        Array.filterMap(all, ({ name, refusal }) => (Option.isSome(refusal) ? Result.succeed({ name, kind: refusal.value }) : Result.failVoid)),
-        Struct.get('kind'),
-    );
     return [
-        ...(['unbounded', 'mixed'] as const).flatMap((refusal) => findings(owner, (refused.get(refusal) ?? []).map(Struct.get('name')), { _tag: 'Unsupported', refusal })),
+        ...(['unbounded', 'mixed'] as const).flatMap((refusal) => unsupported(owner, refusal, all, (entry) => Option.contains(entry.refusal, refusal))),
         ...unsupported(owner, 'projected', all, ({ name, projection }) => Option.isSome(projection) && linked.includes(name)),
         ...unsupported(owner, 'invalid', all, (entry) => constants(entry).some((value) => Option.isNone(Schema.decodeOption(entry.schema)(value)))),
     ];
@@ -81,10 +77,8 @@ const tableDdl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: 
     const list = (columns: readonly string[]) => sql.csv(columns.map(quoted));
     const label = (parts: readonly string[]) => ({ name: identifier([owner, ...parts]), parts });
     const named = (name: string) => Array.findFirst(entries, (entry) => entry.name === name);
-    const formatProjected = engine.projected;
-    const formatConstraint = engine.constraint;
     const projection = (entry: Column): Option.Option<Statement.Fragment> => Option.map(entry.projection, Column.Projection.$match({ Path: (projected) => engine.projection(sql, entry, projected), Where: ({ where }) => conjunction(where.map(predicate)) }));
-    const operand = (name: string): Statement.Fragment => (formatProjected === undefined ? quoted(name) : Option.match(Option.flatMap(named(name), projection), { onNone: () => quoted(name), onSome: (expression) => formatProjected(sql, expression) }));
+    const operand = (name: string): Statement.Fragment => Option.match(Option.all([Option.fromUndefinedOr(engine.projected), Option.flatMap(named(name), projection)]), { onNone: () => quoted(name), onSome: ([format, expression]) => format(sql, expression) });
     const within = (subject: Statement.Fragment, entry: Column, values: readonly (string | number)[]) => sql`${subject} IN (${sql.literal(values.map((value) => engine.constant(entry, value)).join(', '))})`;
     const predicate = ({ column: name, negated, values }: Relation['indexes'][number]['where'][number]): Statement.Fragment =>
         Option.match(Option.all([values, named(name)]), {
@@ -133,7 +127,7 @@ const tableDdl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: 
             const identity = { origin: Option.getOrElse(entry.renamedFrom, () => entry.name), generation: entry.generation };
             const hashed = yield* digest(sql`${spaced([...parts, ...Option.toArray(rule(sql.literal('subject'))).map(Struct.get('text'))])}`.compile(true)[0]);
             const stamp = { ...identity, digest: hashed };
-            const constrained = formatConstraint === undefined ? [] : Option.toArray(check).map(({ text }) => formatConstraint(sql, checkName.name, text));
+            const constrained = Option.toArray(Option.all([Option.fromUndefinedOr(engine.constraint), check])).map(([format, { text }]) => format(sql, checkName.name, text));
             const written = (held: Identity) => {
                 const marked = engine.comment(sql, entry.name, { ...held, digest: hashed });
                 return spaced([sql`${name}${marked.inline ?? sql.literal('')}`, ...parts, ...constrained, ...(marked.trailing ?? [])]);
@@ -193,12 +187,13 @@ const tableDdl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: 
             const stamps = Record.fromIterableWith(claimed.fields, (field) => [field.definition.name, field.identity]);
             const columns = definitions.map((definition) => definition.written(Option.getOrElse(Record.get(stamps, definition.name), () => definition.identity)));
             const primary = spaced(['PRIMARY KEY', sql.join('', false)(['(', spaced([list(key), ...(autoincrement ? ['AUTOINCREMENT'] : [])]), ')'])]);
-            const constraints =
-                formatConstraint === undefined
-                    ? []
-                    : linked(target)
-                          .filter(inline)
-                          .map(({ name, text }) => formatConstraint(sql, name, text));
+            const constraints = Option.match(Option.fromUndefinedOr(engine.constraint), {
+                onNone: () => [],
+                onSome: (format) =>
+                    linked(target)
+                        .filter(inline)
+                        .map(({ name, text }) => format(sql, name, text)),
+            });
             const marked = engine.comment(sql, owner, claimed.identity);
             return sql`${spaced([sql`CREATE TABLE ${target(owner)}${marked.inline ?? sql.literal('')} (${sql.csv([...columns, ...elements, primary, ...constraints])})${engine.suffix?.(sql, declared) ?? sql.literal('')}`, ...(marked.trailing ?? [])])}`;
         },

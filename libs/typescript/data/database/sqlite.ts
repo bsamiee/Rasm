@@ -1,10 +1,9 @@
-import { Array, Effect, Equal, Filter, Formatter, Function, Graph, HashSet, Match, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Equal, Filter, Formatter, Function, Graph, HashSet, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { type SqlClient, SqlSchema, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
 import type { Column } from '#/column';
 import { Engine } from '#/engine';
 import { catalogDdl, constant, diff, literal, mergeTreeRefusals, referentialActions, replacement, Stamp, unsupported } from '#/reconcile';
-import { Tokenizer } from '#/relation';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -45,14 +44,15 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
         search: ({ sql, name: table, owner, prefix, keys, reads, aliases }, { columns: searched, tokenizer }, text, pattern, marks, count) => {
             const virtual = sql(`${table}_fts`);
             const gram = 3;
-            const terms = Tokenizer.$match(tokenizer, { Trigram: () => [text], Words: () => text.trim().split(/\s+/u) })
+            const terms = Match.valueTags(tokenizer, { Trigram: () => [text], Words: () => text.trim().split(/\s+/u) })
                 .map((term) => `"${term.replaceAll('"', '""')}"`)
                 .join(' ');
             const marked = Option.match(marks, {
                 onNone: () => sql.literal('NULL'),
                 onSome: ({ open, close }) => sql.join('', false)(['json_object(', sql.csv(searched.flatMap((entry, index) => [literal(entry.name), sql`highlight(${virtual}, ${sql.literal(index.toString())}, ${open}, ${close})`])), ')']),
             });
-            const [filter, rank] = Tokenizer.$is('Trigram')(tokenizer) && Array.fromIterable(text).length < gram ? [sql.or(searched.map(({ name }) => sql`${virtual}.${sql(name)} LIKE ${pattern} ESCAPE '\\'`)), sql.literal('0')] : [sql`${virtual} MATCH ${terms}`, sql`-${virtual}."rank"`];
+            const { filter, rank } =
+                Predicate.isTagged(tokenizer, 'Trigram') && Array.fromIterable(text).length < gram ? { filter: sql.or(searched.map(({ name }) => sql`${virtual}.${sql(name)} LIKE ${pattern} ESCAPE '\\'`)), rank: sql.literal('0') } : { filter: sql`${virtual} MATCH ${terms}`, rank: sql`-${virtual}."rank"` };
             return sql`SELECT ${reads(prefix)}, ${rank} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${virtual} JOIN ${owner} ON ${owner}."rowid" = ${virtual}."rowid" WHERE ${filter} ORDER BY ${virtual}."rank", ${keys(prefix)} LIMIT ${count}`;
         },
     };
@@ -90,7 +90,7 @@ class Sqlite extends Schema.Class<Sqlite, { readonly brand: unique symbol }>('Sq
             indexes: [],
             virtual: Option.some({
                 name,
-                create: sql`CREATE VIRTUAL TABLE ${virtual} USING fts5 (${values}, content = ${sql.literal(literal(owner))}, content_rowid = 'rowid', tokenize = ${sql.literal(literal(Tokenizer.$match(tokenizer, { Trigram: () => 'trigram', Words: ({ tokenize }) => tokenize })))})`,
+                create: sql`CREATE VIRTUAL TABLE ${virtual} USING fts5 (${values}, content = ${sql.literal(literal(owner))}, content_rowid = 'rowid', tokenize = ${sql.literal(literal(Match.valueTags(tokenizer, { Trigram: () => 'trigram', Words: ({ tokenize }) => tokenize })))})`,
                 triggers: [trigger('insert', 'INSERT', inserted), trigger('delete', 'DELETE', deleted), trigger('update', 'UPDATE', sql.join(' ', false)([deleted, inserted]))],
                 rebuild: sql`INSERT INTO ${virtual} (${virtual}) VALUES ('rebuild')`,
             }),

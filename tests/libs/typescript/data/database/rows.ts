@@ -2,7 +2,7 @@ import { assert, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Column } from '@rasm/database/column';
 import { Engine } from '@rasm/database/engine';
-import { Relation, Tokenizer } from '@rasm/database/relation';
+import { Relation } from '@rasm/database/relation';
 import { Array, BigDecimal, DateTime, Effect, Exit, Option, Order, Schema, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { declared, pending, sampled, type Store, stored } from '#/reconciling';
@@ -58,9 +58,8 @@ const accounts = Relation.make(
         ],
     },
 );
-const searched = (tokenizer: Tokenizer) => ({ search: { columns: ['title', 'body'], tokenizer } }) as const;
-const notes = Relation.make('notes', { id: Schema.Int, title: Schema.String, body: Schema.String }, searched(Tokenizer.Words({ configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61 remove_diacritics 2' })));
-const fragments = Relation.make('fragments', notes.schema.fields, searched(Tokenizer.Trigram()));
+const notes = Relation.make('notes', { id: Schema.Int, title: Schema.String, body: Schema.String }, { search: { columns: ['title', 'body'], tokenizer: { configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61 remove_diacritics 2' } } });
+const fragments = Relation.make('fragments', notes.schema.fields, { search: { columns: ['title', 'body'], tokenizer: 'trigram' } });
 const featured = Array.make(parents, children, accounts, events, notes, fragments, values);
 const written = Array.make({ id: 1, title: 'Concrete shell', body: 'Thin vaults' }, { id: 2, title: 'Timber frame', body: 'Glulam beams' }, { id: 3, title: 'Café crème', body: 'Voûte mince' });
 const searches: readonly { readonly relation: typeof notes; readonly text: string; readonly titles: readonly string[] }[] = [

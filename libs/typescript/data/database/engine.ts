@@ -85,18 +85,19 @@ interface Dialect {
     readonly rows?: RowDialect;
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const aliases = { inserted: Statement.identifier('#inserted'), rank: Statement.identifier('#rank'), highlight: Statement.identifier('#highlight') } as const;
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine') {
+    static readonly #aliases = { inserted: Statement.identifier('#inserted'), rank: Statement.identifier('#rank'), highlight: Statement.identifier('#highlight') } as const;
+    static readonly #rows = Effect.gen(function* () {
+        const [sql, { rows }] = yield* Effect.all([SqlClient.SqlClient, Engine]);
+        return rows === undefined ? yield* Effect.die(new Cause.IllegalArgumentError(`${sql.driver} has no row operations`)) : { sql, rows };
+    });
     static readonly names = { snake: { transformQueryNames: String.camelToSnake, transformResultNames: String.snakeToCamel }, verbatim: {} } as const satisfies Readonly<Record<string, Dialect['names']>>;
     static readonly transaction: RowDialect['atomic'] = (statements) => SqlClient.SqlClient.use((sql) => sql.withTransaction(Effect.all(statements)));
-    static readonly atomic = <A extends object>(statements: Array.NonEmptyReadonlyArray<Statement.Statement<A>>) => Effect.flatMap(requireRows, ({ rows }) => rows.atomic(statements));
+    static readonly atomic = <A extends object>(statements: Array.NonEmptyReadonlyArray<Statement.Statement<A>>) => Effect.flatMap(Engine.#rows, ({ rows }) => rows.atomic(statements));
     static readonly fragments = Effect.fnUntraced(function* ({ name, columns, key }: Pick<Relation, 'name' | 'columns' | 'key'>) {
-        const { sql, rows } = yield* requireRows;
+        const { sql, rows } = yield* Engine.#rows;
         const all = Object.values(columns);
         const written = all.filter(({ projection }) => Option.isNone(projection));
         const byName = Record.fromIterableBy(written, Struct.get('name'));
@@ -112,49 +113,30 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
         const ignore = sql`ON CONFLICT (${keys()}) DO NOTHING`;
         const insert = (body: string, returning: Statement.Fragment, conflict: Statement.Fragment = unqualified) =>
             sql`INSERT INTO ${owner} (${sql.csv(written.map((entry) => Statement.fragment([sql(entry.name)])))}) SELECT ${sql.csv(written.map(element))} FROM ${rows.insertion(sql, body, order)} ${conflict} RETURNING ${returning}`;
-        const parts: RowParts = { sql, atomic: rows.atomic, name, owner, prefix, order, ignore, element, keys, reads, identity, insert, aliases };
-        const matchColumn = (entry: Column, rule: string | { readonly not: string }) => {
-            const positive = Predicate.isString(rule);
-            const column = sql`${sql(entry.name)}`;
-            const body = positive ? rule : rule.not;
-            const matched = sql.or([sql`${column} IN (SELECT ${rows.element(sql, entry, sql.literal('e.value'))} FROM ${rows.texts(sql, body)})`, ...(entry.nullable ? [sql`(${column} IS NULL AND EXISTS (SELECT 1 FROM ${rows.texts(sql, body)} WHERE e.value IS NULL))`] : [])]);
-            return positive ? matched : sql`(${matched}) IS NOT TRUE`;
-        };
+        const parts: RowParts = { sql, atomic: rows.atomic, name, owner, prefix, order, ignore, element, keys, reads, identity, insert, aliases: Engine.#aliases };
         return {
-            sql,
-            owner,
-            prefix,
-            keys,
-            reads,
-            insert,
+            ...Struct.pick(parts, ['sql', 'owner', 'prefix', 'keys', 'reads', 'insert']),
             where: (rules: Readonly<Record<string, string | { readonly not: string } | undefined>>) =>
                 sql.and(
                     Array.filterMap(all, (entry) => {
                         const rule = rules[entry.name];
-                        return rule === undefined ? Result.failVoid : Result.succeed(matchColumn(entry, rule));
+                        if (rule === undefined) {
+                            return Result.failVoid;
+                        }
+                        const positive = Predicate.isString(rule);
+                        const column = sql`${sql(entry.name)}`;
+                        const body = positive ? rule : rule.not;
+                        const matched = sql.or([sql`${column} IN (SELECT ${rows.element(sql, entry, sql.literal('e.value'))} FROM ${rows.texts(sql, body)})`, ...(entry.nullable ? [sql`(${column} IS NULL AND EXISTS (SELECT 1 FROM ${rows.texts(sql, body)} WHERE e.value IS NULL))`] : [])]);
+                        return Result.succeed(positive ? matched : sql`(${matched}) IS NOT TRUE`);
                     }),
                 ),
-            upsert: (body: string, set: readonly Column[]) =>
-                Effect.map(
-                    rows.upsert(parts, body, set),
-                    Array.map(({ [aliases.inserted.value]: inserted, ...values }) => ({ key: values, inserted })),
-                ),
+            upsert: (body: string, set: readonly Column[]) => rows.upsert(parts, body, set).pipe(Effect.map(Array.map(({ [Engine.#aliases.inserted.value]: inserted, ...values }) => ({ key: values, inserted })))),
             ensure: (body: string) => rows.ensure(parts, body),
             search: (searchable: Option.Option.Value<Relation['search']>, text: string, pattern: string, marks: Option.Option<{ readonly open: string; readonly close: string }>, count: number) =>
-                Effect.map(
-                    rows.search(parts, searchable, text, pattern, marks, count),
-                    Array.map(({ [aliases.rank.value]: rank, [aliases.highlight.value]: highlight, ...row }) => ({ row, rank, highlight })),
-                ),
+                rows.search(parts, searchable, text, pattern, marks, count).pipe(Effect.map(Array.map(({ [Engine.#aliases.rank.value]: rank, [Engine.#aliases.highlight.value]: highlight, ...row }) => ({ row, rank, highlight })))),
         };
     });
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const requireRows = Effect.gen(function* () {
-    const [sql, { rows }] = yield* Effect.all([SqlClient.SqlClient, Engine]);
-    return rows === undefined ? yield* Effect.die(new Cause.IllegalArgumentError(`${sql.driver} has no row operations`)) : { sql, rows };
-});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

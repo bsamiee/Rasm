@@ -1,14 +1,14 @@
 import { PgClient, PgTypes } from '@effect/sql-pg';
 import { traverse } from '@pgsql/traverse';
 import type { Node } from '@pgsql/types';
-import { Array, Config, Duration, Effect, Equal, Equivalence, Exit, Filter, Formatter, Function, HashSet, Layer, Option, Record, Result, Schedule, Schema, Struct } from 'effect';
+import { Array, Config, Duration, Effect, Equal, Equivalence, Exit, Filter, Formatter, Function, HashSet, Layer, Match, Option, Record, Result, Schedule, Schema, Struct } from 'effect';
 import { SqlClient, type SqlConnection, SqlSchema, Statement } from 'effect/sql';
 import { deparseSync, loadModule, parseSync } from 'pgsql-parser';
 import type { Catalog } from '#/catalog';
 import type { Column } from '#/column';
 import { Engine } from '#/engine';
 import { catalogDdl, constant, diff, type Identity, identifier, literal, mergeTreeRefusals, methods, Stamp, unsupported } from '#/reconcile';
-import { type Relation, Tokenizer } from '#/relation';
+import type { Relation } from '#/relation';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -169,12 +169,12 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
     static readonly configuration = ({ configuration, filters }: Pick<Configuration, 'configuration' | 'filters'>) => identifier([configuration, ...filters]);
     static readonly document = (sql: SqlClient.SqlClient, { columns, tokenizer }: Option.Option.Value<Relation['search']>) => {
         const joined = sql.join(` || ' ' || `, false)(columns.map(({ name }) => sql`coalesce(${sql(name)}, '')`));
-        return Tokenizer.$match(tokenizer, { Trigram: () => joined, Words: (words) => sql`to_tsvector(${sql.literal(literal(Pg.configuration(words)))}, ${joined})` });
+        return Match.valueTags(tokenizer, { Trigram: () => joined, Words: (words) => sql`to_tsvector(${sql.literal(literal(Pg.configuration(words)))}, ${joined})` });
     };
     static readonly #search = (extension: Effect.Effect<string, Effect.Error<ReturnType<NonNullable<Engine['Service']['rows']>['search']>>, SqlClient.SqlClient>): NonNullable<Engine['Service']['rows']>['search'] =>
         Effect.fnUntraced(function* (...[{ sql, owner, prefix, keys, reads, aliases }, searchable, text, pattern, marks, count]: Parameters<NonNullable<Engine['Service']['rows']>['search']>) {
             const body = Pg.document(sql, searchable);
-            const { score, source, filter, mark } = yield* Tokenizer.$match(searchable.tokenizer, {
+            const { score, source, filter, mark } = yield* Match.valueTags(searchable.tokenizer, {
                 Trigram: () =>
                     Effect.map(Effect.provideService(extension, SqlClient.SqlClient, sql), (namespace) => ({
                         score: sql`${sql.literal(namespace)}.word_similarity(${text}, ${body})`,
@@ -214,7 +214,7 @@ class Pg extends Schema.Class<Pg, { readonly brand: unique symbol }>('Pg')({ tab
     static readonly rename: Engine['Service']['rename'] = (sql, from, to) => sql`ALTER TABLE ${sql(from)} RENAME TO ${to}`;
     static readonly fulltext: NonNullable<Engine['Service']['fulltext']> = (sql, owner, search) => {
         const [name, body] = [identifier([owner, 'search']), Pg.document(sql, search)];
-        const words = Option.map(Option.liftPredicate(search.tokenizer, Tokenizer.$is('Words')), ({ configuration, filters }) => ({ name: Pg.configuration({ configuration, filters }), configuration, filters }));
+        const words = Match.valueTags(search.tokenizer, { Trigram: () => Option.none(), Words: ({ configuration, filters }) => Option.some({ name: Pg.configuration({ configuration, filters }), configuration, filters }) });
         const key = Option.match(words, { onNone: () => sql`(${body}) ${sql.literal(trigram.classes.gin)}`, onSome: () => body });
         return {
             indexes: [

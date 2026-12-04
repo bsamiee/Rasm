@@ -19,7 +19,7 @@ class Catalog extends Data.Class<{
         digest(
             Formatter.formatJson({
                 tables: tables.map(({ columns, search, tenant, ...table }) => ({
-                    ...Struct.omit(table, ['schema', 'options', 'queries', 'paths']),
+                    ...Struct.omit(table, ['schema', 'options']),
                     columns: Object.values(columns).map(Struct.omit(['schema'])),
                     search: Option.map(search, ({ columns: searched, tokenizer }) => ({ columns: searched.map(Struct.get('name')), tokenizer })),
                     tenant: Option.map(tenant, ({ column, setting }) => ({ column: column.name, setting })),

@@ -2,7 +2,7 @@ import { PgClient } from '@effect/sql-pg';
 import { assert, layer, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Pg } from '@rasm/database/pg';
-import { Relation, Tokenizer } from '@rasm/database/relation';
+import { Relation } from '@rasm/database/relation';
 import { containers } from '@rasm/testing/containers';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { Array, Cause, Context, Deferred, Effect, Fiber, Function, Layer, Number, Option, Predicate, Redacted, Ref, Schedule, Schema, Struct } from 'effect';
@@ -68,7 +68,7 @@ const finals = Relation.make('drafts', { id: Schema.String, note: Schema.String 
 const lookups = Relation.make('lookups', { id: Schema.String, label: Schema.String });
 const sought = Relation.make('lookups', lookups.schema.fields, { indexes: [{ columns: ['label'] }] });
 const widened = Relation.make('lookups', { ...lookups.schema.fields, note: Schema.NullOr(Schema.String) });
-const articles = Relation.make('articles', { id: Schema.Int, title: Schema.String }, { search: { columns: ['title'], tokenizer: Tokenizer.Words({ configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61' }) } });
+const articles = Relation.make('articles', { id: Schema.Int, title: Schema.String }, { search: { columns: ['title'], tokenizer: { configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61' } } });
 const ledgers = Relation.make('ledgers', { id: Schema.String, tenant: Schema.String, amount: Schema.Int }, { tenant: { column: 'tenant', setting: 'app.tenant' } });
 const slugged = Relation.make('legacy', { id: Schema.String, slug: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'upper']) }, { renamed: { slug: 'lower' } });
 const restated = Relation.make('legacy', { id: Schema.String, lower: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'text']) });
