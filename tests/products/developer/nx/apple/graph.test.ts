@@ -211,7 +211,7 @@ describe('graph cache', () => {
 
 describe('Xcode containers the core cannot read', () => {
     it.for([
-        { case: 'an undecodable project.xcproj', files: { 'Viewer.xcodeproj/project.xcproj': 'not json at all' }, refusal: /^Viewer\.xcodeproj is undecodable: /u },
+        { case: 'an undecodable project.xcproj', files: { 'Viewer.xcodeproj/project.xcproj': 'not json at all' }, refusal: /^Viewer\.xcodeproj does not decode: /u },
         { case: 'a project.pbxproj with no project.xcproj beside it', files: { 'Legacy.xcodeproj/project.pbxproj': '// !$*UTF8*$!\n{}\n' }, refusal: /^Legacy\.xcodeproj\/project\.pbxproj: no project\.xcproj beside it$/u },
     ])('refuses $case, naming the container', async ({ files, refusal }, { workspace }) => {
         workspace.write(files);

@@ -97,7 +97,7 @@ describe(AppleVersionActions, () => {
         tree.write('packages/my-lib/Viewer.xcodeproj/project.xcproj', manifest);
         const actions = await createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj' });
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(/^Cannot update packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: .* differs from the form Xcode writes, so rewriting it would change more than MARKETING_VERSION/su);
+        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(/^Cannot update packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: .* differs from the form Xcode writes, save the project in Xcode/su);
         expect(tree.read('packages/my-lib/Viewer.xcodeproj/project.xcproj', 'utf-8')).toBe(manifest);
     });
 

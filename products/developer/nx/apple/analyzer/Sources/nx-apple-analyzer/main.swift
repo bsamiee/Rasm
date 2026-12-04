@@ -41,7 +41,7 @@ struct Analyzer: ParsableCommand {
 struct Analyze: ParsableCommand {
     static let configuration: CommandConfiguration = .init(abstract: "Reports the containers of the given project.xcproj and contents.xcworkspacedata files")
 
-    @Argument(help: "project.xcproj and contents.xcworkspacedata files", transform: { file in FilePath(file).removingLastComponent() })
+    @Argument(transform: { file in FilePath(file).removingLastComponent() })
     var containers: [FilePath]
 
     func run() throws {
@@ -50,11 +50,9 @@ struct Analyze: ParsableCommand {
 }
 
 struct Version: ParsableCommand {
-    static let configuration: CommandConfiguration = .init(
-        abstract: "Reports the MARKETING_VERSION of the project.xcproj on stdin, after writing the given one"
-    )
+    static let configuration: CommandConfiguration = .init(abstract: "Reports the project.xcproj on stdin and its MARKETING_VERSION, the given version set in both")
 
-    @Option(help: "Version to write as MARKETING_VERSION")
+    @Option
     var marketingVersion: String?
 
     func run() throws {

@@ -94,10 +94,10 @@ struct AnalyzerError: LocalizedError {
     var errorDescription: String? {
         switch reason {
             case .unreadable(let cause): "\(subject) is unreadable: \(cause.localizedDescription)"
-            case .undecodable(let cause): "\(subject) is undecodable: \(cause.localizedDescription)"
+            case .undecodable(let cause): "\(subject) does not decode: \(cause.localizedDescription)"
             case .missing(let references): (["\(subject) has missing references:"] + references).joined(separator: "\n  ")
             case .empty: "\(subject) is empty"
-            case .rewritten: "\(subject) differs from the form Xcode writes, so rewriting it would change more than MARKETING_VERSION"
+            case .rewritten: "\(subject) differs from the form Xcode writes, save the project in Xcode"
         }
     }
 }

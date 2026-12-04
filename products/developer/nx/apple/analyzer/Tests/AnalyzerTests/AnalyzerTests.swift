@@ -220,7 +220,7 @@ struct AnalyzerSmokeTests {
         let workspace = try Workspace(["Viewer.xcodeproj/project.xcproj": Workspace.project(settings: #""INFOPLIST_FILE": "$(SRCROOT)/Info.plist""#), "Info.plist": "not a property list"])
         let failure = try #require(report([workspace.root.appending("Viewer.xcodeproj")]).failures[workspace["Viewer.xcodeproj"]])
 
-        #expect(failure.hasPrefix("\(workspace["Info.plist"]) is undecodable: "))
+        #expect(failure.hasPrefix("\(workspace["Info.plist"]) does not decode: "))
     }
 
     @Test
@@ -247,7 +247,7 @@ struct AnalyzerSmokeTests {
         let workspace = try Workspace(["Viewer.xcodeproj/project.xcproj": "not json at all"])
         let failure = try #require(report([workspace.root.appending("Viewer.xcodeproj")]).failures[workspace["Viewer.xcodeproj"]])
 
-        #expect(failure.hasPrefix("\(workspace["Viewer.xcodeproj"]) is undecodable: "))
+        #expect(failure.hasPrefix("\(workspace["Viewer.xcodeproj"]) does not decode: "))
     }
 
     @Test
