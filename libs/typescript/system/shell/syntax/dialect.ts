@@ -1,8 +1,8 @@
 import { run } from '@rasm/process/run';
 import { Array, Data, type Duration, Effect, Function, Match, Option, Predicate, Record, Struct } from 'effect';
 import { type CallExpr, type CmdSubst, type DblQuoted, type File, LangVariant, type ParamExp, walk, type Word, type WordPart } from 'sh-syntax';
+import { ShellError } from '#/error';
 import { unquote } from '#/evaluation/expansion';
-import { ShellError } from '#/syntax/script';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,10 +1,11 @@
 import { Array, Equal, Match, Option, Redacted, Result } from 'effect';
 import type { CommandLine } from 'effect/process';
 import type { Assign, BinaryCmd, Lit, Node, Redirect, SglQuoted, Stmt, Word, WordPart } from 'sh-syntax';
+import { ShellError } from '#/error';
 import { unquote } from '#/evaluation/expansion';
 import { breaks, type Change, Content, grammarOf, hole, quote, Quoting, quotingAt, type Refused, refusal, shapeOf } from '#/syntax/construction';
 import { identifier } from '#/syntax/dialect';
-import { Fragment, type Link, Script, ShellError } from '#/syntax/script';
+import { Fragment, type Link, Script } from '#/syntax/script';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -3,13 +3,16 @@ import { CommandLine } from 'effect/process';
 import { BinTestOperator, type File, type Node, RedirOperator, UnTestOperator, type Word, type WordPart } from 'sh-syntax';
 import { bind } from '#/analysis/binding';
 import { Written } from '#/analysis/invocation';
+import { ShellError } from '#/error';
 import { unquote } from '#/evaluation/expansion';
 import { Field, Origin } from '#/evaluation/value';
 import type { Usage } from '#/programs/usage';
 import type { Dialect } from '#/syntax/dialect';
-import { Fragment, index, type Link, type Refusal, type Script, ShellError, type Tree } from '#/syntax/script';
+import { Fragment, index, type Link, type Script, type Tree } from '#/syntax/script';
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+type Refusal = typeof ShellError.fields.reason.cases.Construction.fields.kind.Type & typeof ShellError.fields.reason.cases.Edit.fields.kind.Type;
 
 type Quoting = Data.TaggedEnum<{
     Unquoted: { readonly whole: boolean; readonly command: boolean };

@@ -22,6 +22,7 @@
     },
     "exports": {
         ".": "./shell.ts",
+        "./error": "./error.ts",
         "./script": "./syntax/script.ts",
         "./invocation": "./analysis/invocation.ts",
         "./dialect": "./syntax/dialect.ts",
@@ -35,6 +36,7 @@
         },
         "exports": {
             ".": "./dist/shell.js",
+            "./error": "./dist/error.js",
             "./package.json": "./package.json"
         },
         "access": "public"

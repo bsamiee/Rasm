@@ -1,24 +1,20 @@
-import { Array, Data, type Effect, Equal, Formatter, Inspectable, Match, Option, Redactable, Redacted, Reducer, Schema } from 'effect';
+import { Array, Data, type Effect, Equal, Formatter, Inspectable, Match, Option, Redactable, Redacted, Reducer } from 'effect';
 import type { CommandLine } from 'effect/process';
 import { BinTestOperator, createSourceIndex, type DblQuoted, type File, type Node, type Redirect, RedirOperator, type Stmt, walk, type Word } from 'sh-syntax';
 import type { Invocation, Place } from '#/analysis/invocation';
+import type { ShellError } from '#/error';
 import { expand } from '#/evaluation/expansion';
 import { type Expansion, Role, type Scope } from '#/evaluation/value';
 import type { Dialect } from '#/syntax/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Refusal = (typeof refusals)[number];
 interface Link {
     readonly node: Node;
     readonly parent: Node | null;
     readonly prop: string | null;
     readonly index: number | null;
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const refusals = ['Value', 'Position', 'Delimiter', 'Braces'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -180,23 +176,6 @@ class Script extends Data.Class<{
     }
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-class ShellError extends Schema.TaggedError<ShellError, { readonly brand: unique symbol }>()('ShellError', {
-    reason: Schema.TaggedUnion({
-        Syntax: { offset: Schema.Option(Schema.Int), incomplete: Schema.Boolean },
-        Dialect: {},
-        Construction: { hole: Schema.Int, kind: Schema.Literals([...refusals, 'Escape']) },
-        Edit: { offset: Schema.Int, kind: Schema.Literals([...refusals, 'Overlap']) },
-        Host: {},
-    }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
-    static readonly of = (reason: ShellError['reason'], subject: string) => (cause?: unknown) => ShellError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [`${reason._tag}: ${subject}`, ...(cause === undefined ? [] : [Formatter.format(cause)])].join(': ') });
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const index = (source: string, syntax: File): Tree => {
@@ -217,4 +196,4 @@ const index = (source: string, syntax: File): Tree => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Fragment, index, type Link, type Refusal, Script, ShellError, Tree };
+export { Fragment, index, type Link, Script, Tree };

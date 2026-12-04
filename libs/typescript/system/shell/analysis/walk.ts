@@ -3,11 +3,12 @@ import { BinCmdOperator, type CallExpr, type Command, type Node, type Stmt, walk
 import { bind } from '#/analysis/binding';
 import { Invocation, Loop, Place, Program, Redirection, Stdin, Within, Written } from '#/analysis/invocation';
 import { Callee, Flow, State } from '#/analysis/state';
+import type { ShellError } from '#/error';
 import { unquote } from '#/evaluation/expansion';
 import { Binding, Expanded, type Expansion, Field, Origin, type Scope, trace } from '#/evaluation/value';
 import type { Usage } from '#/programs/usage';
 import { posix } from '#/syntax/dialect';
-import type { Script, ShellError } from '#/syntax/script';
+import type { Script } from '#/syntax/script';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

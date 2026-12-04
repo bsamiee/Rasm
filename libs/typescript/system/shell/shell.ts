@@ -4,13 +4,14 @@ import { createSourceIndex, type DblQuoted, ErrorCode, type Node, ParseError, Sh
 import type { Processor } from 'sh-syntax/sync';
 import { Place } from '#/analysis/invocation';
 import { builtins, interpret } from '#/analysis/walk';
+import { ShellError } from '#/error';
 import { Field, Origin, Scope } from '#/evaluation/value';
 import { catalog } from '#/programs/catalog';
 import type { Usage } from '#/programs/usage';
 import { interpolate } from '#/syntax/construction';
 import { type Dialect, probe } from '#/syntax/dialect';
 import { type Edit, Editor } from '#/syntax/edit';
-import { Fragment, index, Script, ShellError } from '#/syntax/script';
+import { Fragment, index, Script } from '#/syntax/script';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
