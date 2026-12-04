@@ -52,7 +52,7 @@
 /* --- [PAGE] ------------------------------------------------------------------------- */
 
 :root {
-    --ring: light-dark(oklch(from var(--accent) min(l, 0.6) c h), oklch(from var(--accent) max(l, 0.7) c h));
+    --ring: light-dark(oklch(from var(--accent) min(l, 0.4) c h), oklch(from var(--accent) max(l, 0.7) c h));
     --soft: oklch(from var(--ink) l c h / 0.88);
     --card-fill: light-dark(oklch(100% 0 0deg), oklch(from var(--seed) 23% 0.03 h));
     --flip: 1;
