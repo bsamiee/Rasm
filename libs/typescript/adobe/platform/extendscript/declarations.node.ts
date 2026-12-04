@@ -1,7 +1,7 @@
 import { ZipFile } from 'node:zlib';
 import { EntityDecoder } from '@nodable/entities';
 import { Declaration } from '@rasm/object-model/declaration';
-import { run } from '@rasm/process';
+import { run } from '@rasm/process/run';
 import { Array, Cause, Effect, FileSystem, Filter, Function, Option, Path, PlatformError, Record, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { XMLParser } from 'fast-xml-parser';

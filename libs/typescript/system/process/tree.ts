@@ -1,5 +1,5 @@
 import { Array, Data, DateTime, Duration, Effect, FileSystem, Graph, Option, Order, Result } from 'effect';
-import { run } from '#/child-process';
+import { run } from '#/run';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

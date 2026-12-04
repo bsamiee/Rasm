@@ -1,4 +1,4 @@
-import { run } from '@rasm/process';
+import { run } from '@rasm/process/run';
 import { Array, Effect, Order, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { Flag, overlay, Usage } from '#/programs/usage';
 import { ShellError } from '#/syntax/script';

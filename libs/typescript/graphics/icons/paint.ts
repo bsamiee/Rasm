@@ -1,4 +1,4 @@
-import { run } from '@rasm/process';
+import { run } from '@rasm/process/run';
 import { type Color, formatHex, formatRgb } from 'culori';
 import { Array, Effect, FileSystem, Match, Order, Path, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { imageSize } from 'image-size';

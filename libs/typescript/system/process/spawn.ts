@@ -9,8 +9,8 @@ const spawn = Effect.fnUntraced(function* (argv: readonly [program: string, ...a
     if (options?.extendEnv === false) {
         return yield* ChildProcess.make(program, args, options);
     }
-    const [enabled, disabled, span, baggage] = yield* Effect.all([References.TracerEnabled, Tracer.DisablePropagation, Effect.option(Effect.currentSpan), HttpTraceContext.CurrentBaggage]);
-    const propagated = enabled && !disabled ? Option.filter(span, (current) => !Context.get(current.annotations, Tracer.DisablePropagation)) : Option.none();
+    const [tracer, enabled, disabled, span, baggage] = yield* Effect.all([Tracer.Tracer, References.TracerEnabled, Tracer.DisablePropagation, Effect.option(Effect.currentSpan), HttpTraceContext.CurrentBaggage]);
+    const propagated = enabled && !disabled ? Option.filter(span, (current) => (tracer !== Tracer.nativeTracer || Option.isSome(current.parent)) && !Context.get(current.annotations, Tracer.DisablePropagation)) : Option.none();
     const headers = Option.match(propagated, { onNone: Record.empty<string, string>, onSome: (current) => Record.mapKeys(HttpTraceContext.toHeaders(current), String.toUpperCase) });
     const carried = HttpTraceContext.baggageToHeader(baggage);
     const traced = String.isNonEmpty(carried) ? Record.set(headers, 'BAGGAGE', carried) : headers;

@@ -1,6 +1,6 @@
 import { make as listen } from '@effect/platform-node/NodeSocketServer';
-import { run } from '@rasm/process';
 import { ExitError } from '@rasm/process/error';
+import { run } from '@rasm/process/run';
 import { spawn } from '@rasm/process/spawn';
 import { Array, Cache, Context, Duration, Effect, Exit, FileSystem, Layer, Match, Option, Path, Predicate, Record, Schema, Scope, Stream, String } from 'effect';
 import { Host as Address, NetAddress } from 'effect/net';

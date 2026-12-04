@@ -1861,6 +1861,9 @@ importers:
       '@rasm/claude-code':
         specifier: workspace:*
         version: link:../../../libs/typescript/ai/harness/claude-code
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/system/process
       '@rasm/shell':
         specifier: workspace:*
         version: link:../../../libs/typescript/system/shell

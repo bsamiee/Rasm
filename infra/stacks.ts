@@ -5,7 +5,7 @@ import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { readCachedProjectGraph, workspaceRoot } from '@nx/devkit';
 import { automation } from '@pulumi/pulumi';
-import { run } from '@rasm/process';
+import { run } from '@rasm/process/run';
 import { Array, Cause, Effect, Exit, FileSystem, flow, Option, type Path, Record, Schema, Struct } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import type { ChildProcessSpawner } from 'effect/process';

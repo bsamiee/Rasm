@@ -4,6 +4,9 @@
     "exclude": ["vite.config.ts"],
     "references": [
         {
+            "path": "../../../libs/typescript/system/process"
+        },
+        {
             "path": "../../../libs/typescript/system/shell"
         },
         {

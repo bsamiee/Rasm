@@ -5,7 +5,7 @@ import process from 'node:process';
 import { buffer } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
 import { createZipArchive, ZipEntry } from 'node:zlib';
-import { run } from '@rasm/process';
+import { run } from '@rasm/process/run';
 import { Cause, Effect, FileSystem, Record, Schema } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import { type Plugin, type Rolldown, searchForWorkspaceRoot } from 'vite';

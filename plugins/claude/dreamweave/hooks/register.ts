@@ -4,10 +4,10 @@ import { Call } from '@rasm/agent-report';
 import { enforce } from '@rasm/claude-code/enforcement';
 import { Engine, Delivery } from '@rasm/claude-code/engine';
 import { host } from '@rasm/claude-code/mod';
+import { run } from '@rasm/process/run';
 import type { Invocation } from '@rasm/shell/invocation';
 import type { On } from 'claude-code';
-import { Array, Config, Duration, Effect, Equal, FileSystem, Glob, HashSet, Layer, Match, Option, Path, Predicate, Record, Ref, Schema, Semaphore, Stream } from 'effect';
-import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { Array, Config, Duration, Effect, Equal, FileSystem, Glob, HashSet, Layer, Match, Option, Path, Predicate, Record, Ref, Schema, Semaphore } from 'effect';
 import { skills } from '#/hooks/skills';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -70,17 +70,17 @@ const Memories = Row.pipe(Schema.Array, Schema.fromJsonString);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const real = (path: string) => FileSystem.FileSystem.use((fs) => fs.realPath(path)).pipe(Effect.orElseSucceed(() => path));
-const spawned = (command: ChildProcess.Command) =>
-    ChildProcessSpawner.ChildProcessSpawner.use((processes) =>
-        Effect.scoped(Effect.flatMap(processes.spawn(command), (handle) => Effect.all({ stdout: handle.stdout.pipe(Stream.decodeText, Stream.mkString), stderr: handle.stderr.pipe(Stream.decodeText, Stream.mkString), exitCode: handle.exitCode }, { concurrency: 'unbounded' }))),
+const dirty = (root: string) =>
+    run(['git', '-C', root, 'status', '--porcelain']).pipe(
+        Effect.catchTag('ExitError', Effect.succeed),
+        Effect.map(({ code, stdout }) => code !== 0 || stdout.trim() !== ''),
     );
-const dirty = (root: string) => Effect.map(spawned(ChildProcess.make('git', ['-C', root, 'status', '--porcelain'])), ({ exitCode, stdout }) => exitCode !== 0 || stdout.trim() !== '');
 const regenerate = Effect.fnUntraced(function* (root: string, memories: Ref.Ref<readonly Memory[]>) {
     const [engine, path, plugin, session] = yield* Effect.all([Engine, Path.Path, Config.String('CLAUDE_PLUGIN_ROOT'), Config.String('CLAUDE_CODE_SESSION_ID')]);
     const project = yield* engine.root;
-    const { exitCode, stdout, stderr } = yield* spawned(ChildProcess.make('uv', ['run', '--locked', '--script', path.join(plugin, 'skills', 'memory', 'scripts', 'index.py'), root, project, '--table'], { env: { CLAUDE_CODE_SESSION_ID: session }, extendEnv: true })).pipe(Effect.timeout(Duration.minutes(2)));
+    const { code, stdout, stderr } = yield* run(['uv', 'run', '--locked', '--script', path.join(plugin, 'skills', 'memory', 'scripts', 'index.py'), root, project, '--table'], { env: { CLAUDE_CODE_SESSION_ID: session }, within: Duration.minutes(2) }).pipe(Effect.catchTag('ExitError', Effect.succeed));
     yield* Option.match(Schema.decodeOption(Memories)(stdout), { onNone: () => Effect.void, onSome: (rows) => Ref.set(memories, rows.map(compiled)) });
-    return { failed: exitCode !== 0, report: stderr.trim() };
+    return { failed: code !== 0, report: stderr.trim() };
 });
 
 const runs = (invocation: Invocation, { program, words, flags }: Form) => {

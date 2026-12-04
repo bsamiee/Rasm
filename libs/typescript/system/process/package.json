@@ -1,7 +1,7 @@
 {
     "name": "@rasm/process",
     "version": "0.1.0",
-    "description": "Child processes that join their caller's trace and fail with exit code and output or at a deadline, and process trees with CPU time and files held for write",
+    "description": "Child processes with trace propagation, exit errors, and deadlines; process trees with CPU time and files open for write; POSIX errno classification",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -18,11 +18,11 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        ".": "./child-process.ts",
+        "./errno": "./errno.ts",
         "./error": "./error.ts",
+        "./run": "./run.ts",
         "./spawn": "./spawn.ts",
         "./tree": "./tree.ts",
-        "./errno": "./errno.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -30,11 +30,11 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            ".": "./dist/child-process.js",
+            "./errno": "./dist/errno.js",
             "./error": "./dist/error.js",
+            "./run": "./dist/run.js",
             "./spawn": "./dist/spawn.js",
             "./tree": "./dist/tree.js",
-            "./errno": "./dist/errno.js",
             "./package.json": "./package.json"
         },
         "access": "public"

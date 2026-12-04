@@ -6,7 +6,7 @@ import { VpsPostInstallScript } from '@pulumi/hostinger';
 import { type Input, interpolate, type Output, jsonStringify, secret } from '@pulumi/pulumi';
 import { Acl, DnsPreferences, FederatedIdentity, TailnetSettings } from '@pulumi/tailscale';
 import { BranchConfig, Environment, Project, secretssync, Webhook } from '@pulumiverse/doppler';
-import { run } from '@rasm/process';
+import { run } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Option, Path, Predicate, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
 import { Toml, Yaml } from 'effect/encoding';
 import { hosts } from '#/platform-stack';
