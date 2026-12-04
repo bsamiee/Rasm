@@ -82,7 +82,7 @@ it.effect(
         const client = yield* webhook.receive((incoming) => Queue.offer(deliveries, incoming)).pipe(transport, Layer.build);
         yield* Effect.provide(webhook.deliver(url, { id: 'derived', event: batch }, Schedule.recurs(0)), client);
         const [signed, unparsed] = yield* Effect.all([webhook.sign('derived', vectors.tailscale.bytes), webhook.sign('derived', text)]);
-        const unbounded = Headers.fromInput({ [Scheme.tailscale.signature]: 't=99999999999999999999,v1=00' });
+        const unbounded = Headers.fromInput({ [Scheme.tailscale.signatureHeader]: 't=99999999999999999999,v1=00' });
         const statuses = yield* Effect.provide(Effect.all({ accepted: posted(signed, vectors.tailscale.bytes), forged: posted(signed, text), unsigned: posted(Headers.empty, text), unbounded: posted(unbounded, text), unparsed: posted(unparsed, text) }), client);
         const received = yield* Queue.takeAll(deliveries);
         assert.deepStrictEqual(

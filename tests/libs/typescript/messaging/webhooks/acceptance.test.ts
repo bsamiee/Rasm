@@ -24,7 +24,7 @@ it.effect.each(['standard', 'binary', 'tailscale', 'github'] as const)(
     }, Effect.provide(crypto)),
 );
 it.effect.each([Scheme.standard, Scheme.stripe])(
-    'accepts either secret of a sender signing with two in the $signature header syntax',
+    'accepts either secret of a sender signing with two in the $signatureHeader header syntax',
     Effect.fnUntraced(function* (scheme) {
         const { id, bytes, secret, foreign } = vectors.standard;
         const [both, former, latter, mixed, stranger] = yield* Effect.all([made(scheme, secret, foreign), made(scheme, secret), made(scheme, foreign), made(scheme, vectors.svix.secret, foreign), made(scheme, vectors.svix.secret)]);

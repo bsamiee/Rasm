@@ -39,18 +39,18 @@ const references = {
         scheme: Scheme.stripe,
         secret: vectors.stripe.secret,
         exchanged: Effect.fnUntraced(function* (ours: Headers.Headers, now: DateTime.Utc) {
-            const header = yield* Effect.fromOption(Headers.get(ours, Scheme.stripe.signature));
+            const header = yield* Effect.fromOption(Headers.get(ours, Scheme.stripe.signatureHeader));
             const accepted = yield* Effect.as(Effect.tryPromise({ try: () => Stripe.webhooks.constructEventAsync(standard.body, header, vectors.stripe.secret), catch: (cause) => new Cause.UnknownError(cause, 'stripe reference') }), true);
-            return { accepted, theirs: { [Scheme.stripe.signature]: yield* Effect.promise(() => Stripe.webhooks.generateTestHeaderStringAsync({ payload: standard.body, secret: vectors.stripe.secret, timestamp: DateTime.toEpochSeconds(now) })) } };
+            return { accepted, theirs: { [Scheme.stripe.signatureHeader]: yield* Effect.promise(() => Stripe.webhooks.generateTestHeaderStringAsync({ payload: standard.body, secret: vectors.stripe.secret, timestamp: DateTime.toEpochSeconds(now) })) } };
         }),
     },
     '@octokit/webhooks-methods': {
         scheme: Scheme.github,
         secret: vectors.octokit.secret,
         exchanged: Effect.fnUntraced(function* (ours: Headers.Headers) {
-            const header = yield* Effect.fromOption(Headers.get(ours, Scheme.github.signature));
+            const header = yield* Effect.fromOption(Headers.get(ours, Scheme.github.signatureHeader));
             const [accepted, signed] = yield* Effect.all([Effect.promise(() => octokit.verify(vectors.octokit.secret, standard.body, header)), Effect.promise(() => octokit.sign(vectors.octokit.secret, standard.body))]);
-            return { accepted, theirs: { [Scheme.github.signature]: signed } };
+            return { accepted, theirs: { [Scheme.github.signatureHeader]: signed } };
         }),
     },
 };
@@ -62,9 +62,9 @@ const signatures = (crypto: Crypto) => {
             const [webhook, stranger] = yield* Effect.all([made(scheme, secret), made(scheme, foreign)]);
             yield* Duration.seconds(at).pipe(Duration.toMillis, TestClock.setTime);
             const [headers, forged] = yield* Effect.all([webhook.sign(id, bytes), stranger.sign(id, bytes)]);
-            const rewritten = Record.map({ crowded: crowded(signed), cut: crowded(signed.replace(tail, '')), relabelled: signed.replace(label, 'v9') }, (text) => Headers.set(headers, scheme.signature, text));
-            const presented = yield* Effect.all(Record.map({ signed: headers, ...rewritten, forged, unsigned: Headers.remove(headers, scheme.signature) }, (changed) => outcome(webhook.verify(changed, bytes))));
-            const verified = { header: Headers.get(headers, scheme.signature), body: yield* outcome(webhook.verify(headers, bytes.subarray(1))), ...presented };
+            const rewritten = Record.map({ crowded: crowded(signed), cut: crowded(signed.replace(tail, '')), relabelled: signed.replace(label, 'v9') }, (text) => Headers.set(headers, scheme.signatureHeader, text));
+            const presented = yield* Effect.all(Record.map({ signed: headers, ...rewritten, forged, unsigned: Headers.remove(headers, scheme.signatureHeader) }, (changed) => outcome(webhook.verify(changed, bytes))));
+            const verified = { header: Headers.get(headers, scheme.signatureHeader), body: yield* outcome(webhook.verify(headers, bytes.subarray(1))), ...presented };
             assert.deepStrictEqual(verified, { header: Option.some(signed), body: 'Mismatch', signed: accepted, crowded: accepted, cut: 'Mismatch', relabelled: 'Mismatch', forged: 'Mismatch', unsigned: 'Unsigned' });
         }, Effect.provide(crypto)),
     );
@@ -92,7 +92,7 @@ const signatures = (crypto: Crypto) => {
             const margin = encoder.encode('--');
             const headers = yield* webhook.sign(id, Bytes.concat([margin, bytes, margin]).subarray(margin.length, margin.length + bytes.length));
             const unprefixed = yield* Effect.flatMap(made(scheme, secret.slice('whsec_'.length)), (reader) => outcome(reader.verify(headers, bytes))).pipe(Effect.orElseSucceed(Function.constant('refused at construction')));
-            assert.deepStrictEqual([empty, Headers.get(headers, scheme.signature), unprefixed], ['CryptoError', Option.some(vectors.binary.signed), vectors.binary.accepted]);
+            assert.deepStrictEqual([empty, Headers.get(headers, scheme.signatureHeader), unprefixed], ['CryptoError', Option.some(vectors.binary.signed), vectors.binary.accepted]);
         }, Effect.provide(crypto)),
     );
     it.effect(
