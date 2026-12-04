@@ -241,5 +241,9 @@ Engine runs write under `~/Library/Application Support/Epic/`, and a finished ta
 |  [01]   | `UnrealEngine/Editor/ProjectEditorRecords.json`                        | Entry per project                |
 |  [02]   | `UnrealEngine/<major.minor>/Saved/Config/MacEditor/EditorSettings.ini` | `RecentlyOpenedProjectFiles` row |
 |  [03]   | `UnrealBuildTool/`                                                     | Build logs and traces            |
+|  [04]   | `<path>_Intermediate_AssetRegistryCacheLock`                           | Lock file per project            |
 
-`UnrealEngine/Common/Zen/Data` caches derived data every project shares, and stays.
+- `<path>` spells the project folder from the engine's binaries folder, each `.` and `/` as `_`
+- Each UnrealBuildTool start, editor starts included, moves `Trace.uba` to a `-backup-<time>` copy and deletes all but the newest 10
+- Editor starts write `AutoSDKInfo` logs to `~/Library/Logs/Unreal Engine/<project>Editor/` under `-abslog` too, and `/private/tmp/Zen_<pid>_Startup`
+- `UnrealEngine/Common/Zen/Data` caches derived data every project shares, and stays
