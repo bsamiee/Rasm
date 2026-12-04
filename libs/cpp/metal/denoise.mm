@@ -61,8 +61,6 @@ constexpr auto role_of(RasmMetalDenoiseKind kind) noexcept -> std::expected<Role
 
 constexpr auto quality_of(RasmMetalDenoiseQuality quality) noexcept -> std::expected<oidn::Quality, RasmMetalStatus> {
     switch (quality) {
-    case RasmMetalDenoiseQualityDefault:
-        return oidn::Quality::Default;
     case RasmMetalDenoiseQualityFast:
         return oidn::Quality::Fast;
     case RasmMetalDenoiseQualityBalanced:

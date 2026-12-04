@@ -130,8 +130,8 @@ internal static class StoredStates {
 
     private static readonly FrozenDictionary<(Type State, string Field), Func<string, Option<string>>> Retyped = new Dictionary<(Type State, string Field), Func<string, Option<string>>> {
         [(typeof(SceneExposure), "Meter")] = static _ => None,
-        [(typeof(Denoise), nameof(Denoise.Quality))] = Renamed([
-            (0, nameof(DenoiseQuality.Default)), (4, nameof(DenoiseQuality.Fast)), (5, nameof(DenoiseQuality.Balanced)), (6, nameof(DenoiseQuality.High))]),
+        [(typeof(Denoise), nameof(Denoise.Quality))] = Renamed<object>([
+            (0, nameof(DenoiseQuality.High)), ("Default", nameof(DenoiseQuality.High)), (4, nameof(DenoiseQuality.Fast)), (5, nameof(DenoiseQuality.Balanced)), (6, nameof(DenoiseQuality.High))]),
         [(typeof(OutputDither), nameof(OutputDither.Method))] = Renamed([("bayer", Dither.Bayer8.Key)]),
         [(typeof(GlyphCells), nameof(GlyphCells.Font))] = Renamed([
             ("simplex", GlyphFont.Menlo.Key), ("plain", GlyphFont.Menlo.Key), ("duplex", GlyphFont.Menlo.Key),

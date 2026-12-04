@@ -19,7 +19,6 @@ typedef enum RasmMetalDenoiseKind : uint32_t {
 } RasmMetalDenoiseKind;
 
 typedef enum RasmMetalDenoiseQuality : uint32_t {
-    RasmMetalDenoiseQualityDefault,
     RasmMetalDenoiseQualityFast,
     RasmMetalDenoiseQualityBalanced,
     RasmMetalDenoiseQualityHigh,
