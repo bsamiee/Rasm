@@ -37,7 +37,7 @@ class Concrete final : public Notification {
 public:
     using Notification::Notification;
 
-    void Notify(const Notification::CParameters&) override {}
+    auto Notify(const Notification::CParameters&) -> void override {}
 };
 
 template <typename Notification>
@@ -388,7 +388,7 @@ public:
 
     // --- [EVENTS]
 
-    void OnUpdateObjectMesh(CRhinoDoc& doc, CRhinoObject& object, ON::mesh_type mesh_type) override { deliver(RasmRhinoEventKindUpdateObjectMesh, doc, object, mesh_type); }
+    auto OnUpdateObjectMesh(CRhinoDoc& doc, CRhinoObject& object, ON::mesh_type mesh_type) -> void override { deliver(RasmRhinoEventKindUpdateObjectMesh, doc, object, mesh_type); }
 
     auto DeleteLayerCheck(CRhinoDoc& doc, ON_SimpleArray<int>& layer_index_list, bool quiet) -> int override {
         std::vector<std::int32_t> staged = layer_index_list | std::ranges::to<std::vector>();
@@ -405,7 +405,7 @@ public:
         return 2;
     }
 
-    void AliasTableEvent(alias_event event, const CRhinoAppAliasList&, int alias_index, const CRhinoCommandAlias* old_settings) override {
+    auto AliasTableEvent(alias_event event, const CRhinoAppAliasList&, int alias_index, const CRhinoCommandAlias* old_settings) -> void override {
         const std::optional<RasmRhinoAliasEvent> encoded = alias_events.encode(event);
         if (encoded && old_settings != nullptr) {
             deliver(RasmRhinoEventKindAliasTable, *encoded, alias_index, *old_settings);
@@ -414,7 +414,7 @@ public:
         }
     }
 
-    void OnObjectReplaced(unsigned int rhino_doc_serial_number, unsigned int deleted_object_sn, unsigned int added_object_sn) override {
+    auto OnObjectReplaced(unsigned int rhino_doc_serial_number, unsigned int deleted_object_sn, unsigned int added_object_sn) -> void override {
         deliver(RasmRhinoEventKindObjectReplaced, rhino_doc_serial_number, deleted_object_sn, added_object_sn);
     }
 };
@@ -426,49 +426,49 @@ public:
 
     // --- [DOCUMENTS]
 
-    void OnLazyTimer() override { deliver(RasmRhinoEventKindLazyTimer); }
+    auto OnLazyTimer() -> void override { deliver(RasmRhinoEventKindLazyTimer); }
 
-    void OnRenderingSettingsChanged(const CRhRdkDocument& rdk_document, rendering_info info, const void*) override {
+    auto OnRenderingSettingsChanged(const CRhRdkDocument& rdk_document, rendering_info info, const void*) -> void override {
         if (const std::optional<RasmRhinoRenderingInfo> encoded = rendering_infos.encode(info)) {
             deliver(RasmRhinoEventKindRenderingSettingsChanged, rdk_document, *encoded);
         }
     }
 
-    void OnRhinoSettingsChanged(const CRhRdkDocument& rdk_document) override { deliver(RasmRhinoEventKindRhinoSettingsChanged, rdk_document); }
+    auto OnRhinoSettingsChanged(const CRhRdkDocument& rdk_document) -> void override { deliver(RasmRhinoEventKindRhinoSettingsChanged, rdk_document); }
 
-    void OnDisplayUpdateBegin() override { deliver(RasmRhinoEventKindDisplayUpdateBegin); }
+    auto OnDisplayUpdateBegin() -> void override { deliver(RasmRhinoEventKindDisplayUpdateBegin); }
 
-    void OnDisplayUpdateEnded() override { deliver(RasmRhinoEventKindDisplayUpdateEnded); }
+    auto OnDisplayUpdateEnded() -> void override { deliver(RasmRhinoEventKindDisplayUpdateEnded); }
 
     // --- [CONTENTS]
 
-    void OnContentRenaming(const CRhRdkContent& content) override { notify(RasmRhinoEventKindContentRenaming, content); }
+    auto OnContentRenaming(const CRhRdkContent& content) -> void override { notify(RasmRhinoEventKindContentRenaming, content); }
 
-    void OnContentNotesChanging(const CRhRdkContent& content) override { notify(RasmRhinoEventKindContentNotesChanging, content); }
+    auto OnContentNotesChanging(const CRhRdkContent& content) -> void override { notify(RasmRhinoEventKindContentNotesChanging, content); }
 
-    void OnContentNotesChanged(const CRhRdkContent& content) override { deliver(RasmRhinoEventKindContentNotesChanged, content); }
+    auto OnContentNotesChanged(const CRhRdkContent& content) -> void override { deliver(RasmRhinoEventKindContentNotesChanged, content); }
 
-    void OnContentTagsChanging(const CRhRdkContent& content) override { notify(RasmRhinoEventKindContentTagsChanging, content); }
+    auto OnContentTagsChanging(const CRhRdkContent& content) -> void override { notify(RasmRhinoEventKindContentTagsChanging, content); }
 
-    void OnContentTagsChanged(const CRhRdkContent& content) override { deliver(RasmRhinoEventKindContentTagsChanged, content); }
+    auto OnContentTagsChanged(const CRhRdkContent& content) -> void override { deliver(RasmRhinoEventKindContentTagsChanged, content); }
 
-    void OnContentSelection(const CRhRdkContentArray& selected, const CRhRdkContentArray& editable, const UUID& editor) override {
+    auto OnContentSelection(const CRhRdkContentArray& selected, const CRhRdkContentArray& editable, const UUID& editor) -> void override {
         deliver(RasmRhinoEventKindContentSelection, selected, editable, editor);
     }
 
-    void OnContentAutoDeletion(const CRhRdkDocument& rdk_document, const CRhRdkContent& content, AutoDeletionStateChange change) override {
+    auto OnContentAutoDeletion(const CRhRdkDocument& rdk_document, const CRhRdkContent& content, AutoDeletionStateChange change) -> void override {
         deliver(RasmRhinoEventKindContentAutoDeletion, rdk_document, content, change);
     }
 
-    void OnContentAddedByUser(const CRhRdkDocument& rdk_document, const CRhRdkContentArray& added, bool name_loaded) override {
+    auto OnContentAddedByUser(const CRhRdkDocument& rdk_document, const CRhRdkContentArray& added, bool name_loaded) -> void override {
         deliver(RasmRhinoEventKindContentAddedByUser, rdk_document, added, name_loaded);
     }
 
-    void OnContentFilterChanged(const CRhRdkDocument& rdk_document, const CRhRdkUuidCollection& excluded) override { deliver(RasmRhinoEventKindContentFilterChanged, rdk_document, excluded); }
+    auto OnContentFilterChanged(const CRhRdkDocument& rdk_document, const CRhRdkUuidCollection& excluded) -> void override { deliver(RasmRhinoEventKindContentFilterChanged, rdk_document, excluded); }
 
-    void OnContentBlossomBegin(const CRhRdkBasicMaterial& material) override { notify(RasmRhinoEventKindContentBlossomBegin, material); }
+    auto OnContentBlossomBegin(const CRhRdkBasicMaterial& material) -> void override { notify(RasmRhinoEventKindContentBlossomBegin, material); }
 
-    void OnContentBlossomEnd(const CRhRdkBasicMaterial* blossom) override {
+    auto OnContentBlossomEnd(const CRhRdkBasicMaterial* blossom) -> void override {
         if (blossom != nullptr) {
             deliver(RasmRhinoEventKindContentBlossomEnd, *blossom);
         } else {
@@ -476,17 +476,17 @@ public:
         }
     }
 
-    void OnContentGroupIdChanged(const CRhRdkContent& content, const UUID& group, const UUID& previous) override { deliver(RasmRhinoEventKindContentGroupIdChanged, content, group, previous); }
+    auto OnContentGroupIdChanged(const CRhRdkContent& content, const UUID& group, const UUID& previous) -> void override { deliver(RasmRhinoEventKindContentGroupIdChanged, content, group, previous); }
 
     // --- [FACTORIES]
 
-    void OnFactoryAdded(const CRhRdkContentFactory& factory) override { deliver(RasmRhinoEventKindFactoryAdded, factory); }
+    auto OnFactoryAdded(const CRhRdkContentFactory& factory) -> void override { deliver(RasmRhinoEventKindFactoryAdded, factory); }
 
-    void OnAllFactoriesAdded() override { deliver(RasmRhinoEventKindAllFactoriesAdded); }
+    auto OnAllFactoriesAdded() -> void override { deliver(RasmRhinoEventKindAllFactoriesAdded); }
 
-    void OnFactoryDeleting(const CRhRdkContentFactory& factory) override { notify(RasmRhinoEventKindFactoryDeleting, factory); }
+    auto OnFactoryDeleting(const CRhRdkContentFactory& factory) -> void override { notify(RasmRhinoEventKindFactoryDeleting, factory); }
 
-    void OnFactoryDeleted(CRhRdkContent::Kinds deleted) override {
+    auto OnFactoryDeleted(CRhRdkContent::Kinds deleted) -> void override {
         if (const std::optional<RasmRhinoContentKind> encoded = content_kinds.encode(deleted)) {
             deliver(RasmRhinoEventKindFactoryDeleted, *encoded);
         }
@@ -494,11 +494,11 @@ public:
 
     // --- [RENDERING]
 
-    void OnRenderingFinished(const IRhRdkRenderSession& session, bool success) override { deliver(RasmRhinoEventKindRenderingFinished, session, success); }
+    auto OnRenderingFinished(const IRhRdkRenderSession& session, bool success) -> void override { deliver(RasmRhinoEventKindRenderingFinished, session, success); }
 
-    void OnRenderEngineStateChanged(bool busy) override { deliver(RasmRhinoEventKindRenderEngineStateChanged, busy); }
+    auto OnRenderEngineStateChanged(bool busy) -> void override { deliver(RasmRhinoEventKindRenderEngineStateChanged, busy); }
 
-    void OnCustomEvent(const UUID& code, void*) override {
+    auto OnCustomEvent(const UUID& code, void*) -> void override {
         if (custom_ == code) {
             deliver(kind());
         }
@@ -506,9 +506,9 @@ public:
 
     // --- [OBJECTS]
 
-    void OnUserDataTransformed(const CRhinoObject& obj) override { deliver(RasmRhinoEventKindUserDataTransformed, obj); }
+    auto OnUserDataTransformed(const CRhinoObject& obj) -> void override { deliver(RasmRhinoEventKindUserDataTransformed, obj); }
 
-    void OnCustomRenderMeshesChanged(const CRhRdkDocument& rdk_document, const CRhinoObject* object, eCRMChanged crmc) override {
+    auto OnCustomRenderMeshesChanged(const CRhRdkDocument& rdk_document, const CRhinoObject* object, eCRMChanged crmc) -> void override {
         const std::optional<RasmRhinoRenderMeshChange> encoded = render_mesh_changes.encode(crmc);
         if (encoded && object != nullptr) {
             deliver(RasmRhinoEventKindCustomRenderMeshesChanged, rdk_document, *encoded, *object);
@@ -517,11 +517,11 @@ public:
         }
     }
 
-    void OnDecalAdded(const CRhinoObject& obj, const IRhRdkDecal& decal) override { deliver(RasmRhinoEventKindDecalChanged, obj, decal); }
+    auto OnDecalAdded(const CRhinoObject& obj, const IRhRdkDecal& decal) -> void override { deliver(RasmRhinoEventKindDecalChanged, obj, decal); }
 
-    void OnDecalDeleted(const CRhinoObject& obj, RDK_DECAL_CRC old_decal_crc) override { deliver(RasmRhinoEventKindDecalChanged, obj, old_decal_crc); }
+    auto OnDecalDeleted(const CRhinoObject& obj, RDK_DECAL_CRC old_decal_crc) -> void override { deliver(RasmRhinoEventKindDecalChanged, obj, old_decal_crc); }
 
-    void OnDecalModified(const CRhinoObject& obj, const IRhRdkDecal& decal, RDK_DECAL_CRC old_decal_crc) override { deliver(RasmRhinoEventKindDecalChanged, obj, decal, old_decal_crc); }
+    auto OnDecalModified(const CRhinoObject& obj, const IRhRdkDecal& decal, RDK_DECAL_CRC old_decal_crc) -> void override { deliver(RasmRhinoEventKindDecalChanged, obj, decal, old_decal_crc); }
 
 private:
     std::optional<ON_UUID> custom_;
@@ -532,16 +532,16 @@ class NotificationWatcher final : public SdkWatcher<Notification> {
 public:
     using SdkWatcher<Notification>::SdkWatcher;
 
-    void Notify(const Notification::CParameters& parameters) override { this->deliver(this->kind(), parameters); }
+    auto Notify(const Notification::CParameters& parameters) -> void override { this->deliver(this->kind(), parameters); }
 };
 
 template <>
-void NotificationWatcher<CRhinoOnBeforePostReadViewUpdate>::Notify(const CParameters& parameters) {
+auto NotificationWatcher<CRhinoOnBeforePostReadViewUpdate>::Notify(const CParameters& parameters) -> void {
     notify(kind(), parameters);
 }
 
 template <>
-void NotificationWatcher<CRhinoUiFileEvent>::Notify(const CParameters& parameters) {
+auto NotificationWatcher<CRhinoUiFileEvent>::Notify(const CParameters& parameters) -> void {
     if (parameters.EventId() == EventId()) {
         deliver(kind(), parameters);
     }
@@ -554,7 +554,7 @@ public:
 
     // --- [EVENTS]
 
-    void OnRenderWindowEvent(Hints hint) override {
+    auto OnRenderWindowEvent(Hints hint) -> void override {
         if (hint == hint_) {
             deliver(kind());
         }
