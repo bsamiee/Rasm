@@ -223,7 +223,7 @@ extension DiagnosticReport {
     }
 
     package func isWritten(by process: ProcessInstance) -> Bool {
-        pid == process.pid && (launched.map { launched in UInt64((launched.timeIntervalSince1970 * 1000).rounded()) == process.started / 1000 } ?? true)
+        pid == process.pid && (launched.map { launched in launched.timeIntervalSince1970.rounded(.down) == TimeInterval(process.started / USEC_PER_SEC) } ?? true)
     }
 
     package func isWritten(by bundle: Bundle) -> Bool {
