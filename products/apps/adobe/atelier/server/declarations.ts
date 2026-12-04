@@ -16,7 +16,7 @@ import { Declaration } from '@rasm/object-model/declaration';
 import { readTypeScript } from '@rasm/object-model/typescript-declarations.node';
 import { source as photoshop } from '@rasm/photoshop/scripting/declarations.node';
 import { source as premierepro } from '@rasm/premierepro/scripting/declarations.node';
-import { UXP_HOSTS } from '@rasm/uxp/manifest';
+import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, Cause, Context, Duration, Effect, Exit, Layer, Option, Record, Schema, Scope, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 
@@ -29,9 +29,9 @@ type Finding = Effect.Success<ReturnType<Effect.Success<ReturnType<Effect.Succes
 
 const UXP_TYPES = ['@adobe/cc-ext-uxp-types/uxp'] as const;
 const CHECKED = {
-    photoshop: { product: UXP_HOSTS.PS.product, ...photoshop, types: UXP_TYPES, preamble: "declare function require(id: 'photoshop'): typeof import('photoshop');\ndeclare function resolve(specifier: string): unknown;" },
-    premierepro: { product: UXP_HOSTS.premierepro.product, ...premierepro, types: UXP_TYPES, preamble: "declare function require(id: 'premierepro'): import('@adobe/premierepro').premierepro;\ndeclare function resolve(specifier: string): unknown;" },
-    indesign: { product: UXP_HOSTS.ID.product, ...indesign, types: [...UXP_TYPES, ...indesign.types], preamble: "declare function require(id: 'indesign'): typeof import('indesign');" },
+    photoshop: { product: UxpManifest.hosts.PS.product, ...photoshop, types: UXP_TYPES, preamble: "declare function require(id: 'photoshop'): typeof import('photoshop');\ndeclare function resolve(specifier: string): unknown;" },
+    premierepro: { product: UxpManifest.hosts.premierepro.product, ...premierepro, types: UXP_TYPES, preamble: "declare function require(id: 'premierepro'): import('@adobe/premierepro').premierepro;\ndeclare function resolve(specifier: string): unknown;" },
+    indesign: { product: UxpManifest.hosts.ID.product, ...indesign, types: [...UXP_TYPES, ...indesign.types], preamble: "declare function require(id: 'indesign'): typeof import('indesign');" },
 } as const;
 const AFTEREFFECTS = await readReference();
 const PRODUCTS = Record.fromIterableWith(Record.toEntries(CHECKED), ([host, { product }]) => [product, host] as const);
@@ -53,8 +53,8 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
         );
         const mediaencoder = Effect.gen(function* () {
             const { url } = yield* Effect.fromOption(
-                Array.findFirst(yield* rows, (row) => row.product === UXP_HOSTS.ame.product),
-                () => new Cause.NoSuchElementError(`No installed application with product code ${UXP_HOSTS.ame.product}`),
+                Array.findFirst(yield* rows, (row) => row.product === UxpManifest.hosts.ame.product),
+                () => new Cause.NoSuchElementError(`No installed application with product code ${UxpManifest.hosts.ame.product}`),
             );
             return yield* readInstalledManifest(url);
         });

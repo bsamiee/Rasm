@@ -470,7 +470,7 @@ const HOSTS: readonly Host[] = [
         },
     },
     {
-        manifest: 'manifest.json',
+        manifest: UxpManifest.file,
         technology: 'uxp',
         archive: UxpPackage.archive,
         read: (text) => Effect.succeed(Option.map(Schema.decodeOption(UxpManifest.Package)(text), ({ id, version }) => ({ name: id, version: SemVer.format(version) }))),

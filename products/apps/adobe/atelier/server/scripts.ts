@@ -13,7 +13,7 @@ import { ToolCall } from '@rasm/mcp/toolkit';
 import { HostError } from '@rasm/object-model/host-error';
 import type { Peer } from '@rasm/rpc/peer';
 import { Unmatched } from '@rasm/search/unmatched';
-import { UXP_HOSTS, UxpManifest } from '@rasm/uxp/manifest';
+import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
 import { Evaluation, UxpPeer } from '@rasm/uxp/requests';
 import { Array, Cache, Context, Data, Duration, Effect, Exit, FileSystem, Match, Option, Order, Path, pipe, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
@@ -35,8 +35,8 @@ type Route = Data.TaggedEnum<{
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const UXP: Record.ReadonlyRecord<string, typeof DoScriptEnvelope> = { [UXP_HOSTS.ID.product]: DoScriptEnvelope };
-const EXTENDSCRIPT: Record.ReadonlyRecord<string, typeof AlertSuppression> = { [UXP_HOSTS.AI.product]: AlertSuppression };
+const UXP: Record.ReadonlyRecord<string, typeof DoScriptEnvelope> = { [UxpManifest.hosts.ID.product]: DoScriptEnvelope };
+const EXTENDSCRIPT: Record.ReadonlyRecord<string, typeof AlertSuppression> = { [UxpManifest.hosts.AI.product]: AlertSuppression };
 const HOST = await bundle('@rasm/extendscript/host', 'host');
 const DIALOGS = await bundle('@rasm/acrobat/scripting/dialogs.es5', 'dialogs');
 const SHIM = await bundle('es5-shim', 'shim');
@@ -59,7 +59,7 @@ const scripts = Effect.fnUntraced(function* (links: { readonly peers: Effect.Eff
     const [server, declarations, platform] = yield* Effect.all([AutomationClient, Declarations, Effect.map(Effect.context<FileSystem.FileSystem | Path.Path>(), Context.pick(FileSystem.FileSystem, Path.Path))]);
     const dictionaries = yield* Cache.makeWith(({ url }: Listed) => server.dictionary({ url }), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
     const route = Effect.fnUntraced(function* (row: Listed) {
-        const app = Array.findFirst(Struct.keys(UXP_HOSTS), (key) => UXP_HOSTS[key].pluginsInfo && UXP_HOSTS[key].product === row.product);
+        const app = Array.findFirst(Struct.keys(UxpManifest.hosts), (key) => UxpManifest.hosts[key].pluginsInfo && UxpManifest.hosts[key].product === row.product);
         const listed = yield* Effect.updateContext(Effect.transposeOption(Option.map(app, UxpPackage.installed)), (current: Context.Context<never>) => Context.merge(platform, current));
         const plugged = Option.getOrElse(listed, Array.empty)
             .filter(({ pluginId, status }) => pluginId.startsWith(`${identifier}.`) && status === 'enabled')

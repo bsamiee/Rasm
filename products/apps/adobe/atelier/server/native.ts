@@ -7,7 +7,7 @@ import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { Upstream } from '@rasm/mcp/upstream';
 import { Unmatched } from '@rasm/search/unmatched';
-import { UXP_HOSTS } from '@rasm/uxp/manifest';
+import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, Duration, Effect, Equivalence, Function, Option, Record, Result, Stream, SubscriptionRef } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 
@@ -19,7 +19,7 @@ type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
 
 const NATIVE = Record.fromEntries([
     [
-        UXP_HOSTS.AI.product,
+        UxpManifest.hosts.AI.product,
         {
             prefix: 'illustrator_',
             server: NetAddress.ipv4Loopback,
@@ -37,9 +37,9 @@ const NATIVE = Record.fromEntries([
                 ),
         },
     ],
-    [UXP_HOSTS.aftereffects.product, { prefix: 'aftereffects_', server: NetAddress.ipv4Loopback, ports: [3100, 3000], path: 'aftereffects/mcp' }],
-    [UXP_HOSTS.premierepro.product, { prefix: 'premiere_', server: NetAddress.ipv4Loopback, ports: [3000], path: 'premiere/mcp' }],
-    [UXP_HOSTS.ame.product, { prefix: 'mediaencoder_', server: NetAddress.ipv6Loopback, ports: [3001], path: 'ame/mcp' }],
+    [UxpManifest.hosts.aftereffects.product, { prefix: 'aftereffects_', server: NetAddress.ipv4Loopback, ports: [3100, 3000], path: 'aftereffects/mcp' }],
+    [UxpManifest.hosts.premierepro.product, { prefix: 'premiere_', server: NetAddress.ipv4Loopback, ports: [3000], path: 'premiere/mcp' }],
+    [UxpManifest.hosts.ame.product, { prefix: 'mediaencoder_', server: NetAddress.ipv6Loopback, ports: [3001], path: 'ame/mcp' }],
 ]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

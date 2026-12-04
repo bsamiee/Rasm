@@ -12,7 +12,7 @@ import type { InterfaceDescription } from '@rasm/macos-automation/interface/desc
 import { Handle } from '@rasm/mcp/server';
 import { readShortcuts as photoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
 import { UxpLogs } from '@rasm/uxp/logs';
-import { UXP_HOSTS } from '@rasm/uxp/manifest';
+import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPeer } from '@rasm/uxp/requests';
 import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, HashMap, Layer, Option, Predicate, Record } from 'effect';
 import { McpSchema } from 'effect/ai';
@@ -35,9 +35,9 @@ const SHORTCUTS: Record.ReadonlyRecord<
         Effect.Services<ReturnType<typeof photoshopShortcuts | typeof illustratorShortcuts | typeof indesignShortcuts>>
     >
 > = {
-    [UXP_HOSTS.PS.product]: (row) => Effect.map(photoshopShortcuts(row), ({ rows, toolbar }) => ({ rows, toolbar: toolbar.flat() })),
-    [UXP_HOSTS.AI.product]: illustratorShortcuts,
-    [UXP_HOSTS.ID.product]: indesignShortcuts,
+    [UxpManifest.hosts.PS.product]: (row) => Effect.map(photoshopShortcuts(row), ({ rows, toolbar }) => ({ rows, toolbar: toolbar.flat() })),
+    [UxpManifest.hosts.AI.product]: illustratorShortcuts,
+    [UxpManifest.hosts.ID.product]: indesignShortcuts,
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------

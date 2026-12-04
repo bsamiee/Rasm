@@ -1,9 +1,9 @@
 import type { Rgb } from 'culori/fn';
-import { Array, Record, Result, Schema, SemVer, Struct } from 'effect';
+import { Array, Result, Schema, SemVer, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const UXP_HOSTS = {
+const HOSTS = {
     ID: { product: 'IDSN', pluginsInfo: true, opacity: 0.65 },
     PS: { product: 'PHSP', pluginsInfo: true, opacity: 0.8 },
     aftereffects: { product: 'AEFT', pluginsInfo: true, opacity: 0.65 },
@@ -20,7 +20,8 @@ const Version = Schema.SemVerFromString.check(Schema.makeFilter((version) => !(S
 const Flag = Schema.optionalKey(Schema.Boolean);
 const Size = Schema.optionalKey(Schema.Struct({ width: Schema.Finite, height: Schema.Finite }));
 const Side = Schema.Int.check(Schema.isGreaterThan(0));
-const Localized = Schema.Union([Schema.NonEmptyString, Schema.StructWithRest(Schema.Struct({ default: Schema.NonEmptyString }), [Schema.Record(Schema.String, Schema.NonEmptyString)])]);
+const Domains = Schema.Union([Schema.NonEmptyArray(Schema.String), Schema.Literal('all')]);
+const LocalizedString = Schema.Union([Schema.NonEmptyString, Schema.StructWithRest(Schema.Struct({ default: Schema.NonEmptyString }), [Schema.Record(Schema.String, Schema.NonEmptyString)])]);
 const Icon = Schema.Struct({
     width: Side,
     height: Side,
@@ -29,16 +30,17 @@ const Icon = Schema.Struct({
     theme: Schema.Literals([...Struct.keys(THEMES), 'all']).pipe(Schema.Array, Schema.optionalKey),
     species: Schema.Literals(['generic', ...Struct.keys(ICON_SIZES)]).pipe(Schema.Array, Schema.optionalKey),
 }).check(
-    Schema.makeFilter(({ width, height }) => width === height || `width ${String(width)} and height ${String(height)} differ`),
+    Schema.makeFilter(({ width, height }) => width === height || `width ${width} differs from height ${height}`),
     Schema.makeFilter(({ width, species = [] }) => {
-        const refused = Array.filterMap(species, (kind) => (kind === 'generic' || ICON_SIZES[kind] === width ? Result.failVoid : Result.succeed(`${kind} takes ${ICON_SIZES[kind]}`)));
-        return Array.isReadonlyArrayEmpty(refused) || `species ${refused.join(', ')} at 1x, received ${String(width)}`;
+        const mismatches = Array.filterMap(species, (kind) => (kind === 'generic' || ICON_SIZES[kind] === width ? Result.failVoid : Result.succeed(`${kind} takes ${ICON_SIZES[kind]}`)));
+        return Array.isReadonlyArrayEmpty(mismatches) || `species ${mismatches.join(', ')} at 1x, received ${width}`;
     }),
 );
+const Icons = Icon.pipe(Schema.Array, Schema.optionalKey);
 const Entrypoint = Schema.Struct({
     id: Schema.NonEmptyString,
-    label: Localized,
-    description: Schema.optionalKey(Localized),
+    label: LocalizedString,
+    description: Schema.optionalKey(LocalizedString),
     hostUIContext: Schema.optionalKey(Schema.Struct(Struct.Record(['hideFromMenu', 'hideFromPluginsPanel', 'shouldReanimateAsFloatingPanel', 'allowViewPersistence'], Flag))),
 });
 
@@ -50,30 +52,30 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
         version: Version,
         main: Schema.optionalKey(Schema.String),
         host: Schema.Struct({
-            app: Schema.Literals(Struct.keys(UXP_HOSTS)),
+            app: Schema.Literals(Struct.keys(HOSTS)),
             minVersion: Version,
             maxVersion: Schema.optionalKey(Version),
             data: Schema.optionalKey(Schema.Struct({ apiVersion: Schema.optionalKey(Schema.Literals([1, 2])), loadEvent: Schema.optionalKey(Schema.Literals(['use', 'startup'])), enableMenuRecording: Flag })),
         }),
-        icons: Icon.pipe(Schema.Array, Schema.optionalKey),
-        strings: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Localized)])),
+        icons: Icons,
+        strings: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, LocalizedString)])),
         addon: Schema.optionalKey(Schema.Struct({ name: Schema.NonEmptyString })),
         entrypoints: Schema.Array(
             Schema.Union([
                 Entrypoint.pipe(Schema.fieldsAssign({ type: Schema.Literal('command'), shortcut: Schema.optionalKey(Schema.Struct({ mac: Schema.optionalKey(Schema.String), win: Schema.optionalKey(Schema.String) })) })),
-                Entrypoint.pipe(Schema.fieldsAssign({ type: Schema.Literal('panel'), minimumSize: Size, maximumSize: Size, preferredDockedSize: Size, preferredFloatingSize: Size, allowViewPersistence: Flag, icons: Icon.pipe(Schema.Array, Schema.optionalKey) })),
+                Entrypoint.pipe(Schema.fieldsAssign({ type: Schema.Literal('panel'), minimumSize: Size, maximumSize: Size, preferredDockedSize: Size, preferredFloatingSize: Size, allowViewPersistence: Flag, icons: Icons })),
             ]),
         ),
         requiredPermissions: Schema.Struct({
             localFileSystem: Schema.optionalKey(Schema.Literals(['plugin', 'request', 'fullAccess'])),
-            network: Schema.optionalKey(Schema.Struct({ domains: Schema.Union([Schema.NonEmptyArray(Schema.String), Schema.Literal('all')]) })),
+            network: Schema.optionalKey(Schema.Struct({ domains: Domains })),
             clipboard: Schema.optionalKey(Schema.Literals(['read', 'readAndWrite'])),
-            launchProcess: Schema.optionalKey(Schema.Struct({ schemes: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey), extensions: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey) })),
+            launchProcess: Schema.optionalKey(Schema.Struct(Struct.Record(['schemes', 'extensions'], Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey)))),
             ipc: Schema.optionalKey(Schema.Struct({ enablePluginCommunication: Schema.Boolean, enableHostCommunication: Flag })),
             webview: Schema.optionalKey(
                 Schema.Struct({
                     allow: Schema.Literal('yes'),
-                    domains: Schema.Union([Schema.NonEmptyArray(Schema.String), Schema.Literal('all')]),
+                    domains: Domains,
                     enableMessageBridge: Schema.optionalKey(Schema.Literals(['localAndRemote', 'localOnly', 'no'])),
                     allowLocalRendering: Schema.optionalKey(Schema.Literal('yes')),
                     allowAutomation: Flag,
@@ -85,27 +87,32 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
             enableAddon: Flag,
         }),
         featureFlags: Schema.optionalKey(Schema.Struct(Struct.Record(['unhandledRejection', 'uncaughtException', 'enableFillAsCustomAttribute', 'enableSWCSupport', 'enableAlerts', 'allowFocusOnClickForPanels', 'enableResizeObserver', 'enableUpdatedResizeBehavior'], Flag))),
-    }).check(Schema.makeFilter(({ addon, manifestVersion, requiredPermissions: { enableAddon } }) => addon === undefined || (manifestVersion === 6 && enableAddon === true) || `addon needs manifestVersion 6 and requiredPermissions.enableAddon, received ${String(manifestVersion)} and ${String(enableAddon)}`)),
+    }).check(Schema.makeFilter(({ addon, manifestVersion, requiredPermissions: { enableAddon } }) => addon === undefined || (manifestVersion === 6 && enableAddon === true) || `addon requires manifestVersion 6 and requiredPermissions.enableAddon, received ${manifestVersion} and ${enableAddon ?? 'unset'}`)),
 ) {
-    static readonly Theme = Schema.Literals(Struct.keys(THEMES));
-    static readonly fills = Record.map(UXP_HOSTS, ({ opacity }) => Record.map(THEMES, (tone): Rgb => ({ mode: 'rgb', ...Struct.Record(['r', 'g', 'b'], tone === 'light' ? 0 : 1), alpha: opacity })));
-    static readonly json = Schema.fromJsonString(UxpManifest);
-    static readonly Identity = Schema.fromJsonString(Schema.Struct({ id: UxpManifest.fields.id, host: UxpManifest.fields.host.mapFields(Struct.pick(['app'])), requiredPermissions: UxpManifest.fields.requiredPermissions.mapFields(Struct.pick(['network'])) }));
-    static readonly Package = Schema.fromJsonString(Schema.Struct(Struct.pick(UxpManifest.fields, ['manifestVersion', 'id', 'name', 'version', 'host'])));
+    // --- [CONSTANTS]
+
+    static readonly hosts = HOSTS;
+    static readonly themes = THEMES;
+    static readonly iconSizes = ICON_SIZES;
     static readonly file = 'manifest.json';
     static readonly engine = { chrome: '118' } as const;
     static readonly origin = 'file://';
-}
 
-const PluginsInfo = Object.assign(
-    Schema.fromJsonString(
-        Schema.Struct({
-            plugins: Schema.Array(Schema.StructWithRest(Schema.Struct({ pluginId: UxpManifest.fields.id, path: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Literals(['enabled', 'disabled'])), hostMinVersion: Schema.optionalKey(Schema.String) }), [Schema.Record(Schema.String, Schema.Unknown)])),
-        }),
-    ),
-    { file: (app: UxpManifest['host']['app']) => ['UXP', 'PluginsInfo', 'v1', `${app}.json`] as const },
-);
+    // --- [SCHEMAS]
+
+    static readonly Theme = Schema.Literals(Struct.keys(THEMES));
+    static readonly Json = Schema.fromJsonString(UxpManifest);
+    static readonly Identity = Schema.fromJsonString(Schema.Struct({ id: UxpManifest.fields.id, host: UxpManifest.fields.host.mapFields(Struct.pick(['app'])), requiredPermissions: UxpManifest.fields.requiredPermissions.mapFields(Struct.pick(['network'])) }));
+    static readonly Package = Schema.fromJsonString(UxpManifest.mapFields(Struct.pick(['manifestVersion', 'id', 'name', 'version', 'host'])));
+
+    // --- [OPERATIONS]
+
+    static readonly fill = (app: UxpManifest['host']['app'], theme: keyof typeof THEMES): Rgb => {
+        const channel = THEMES[theme] === 'light' ? 0 : 1;
+        return { mode: 'rgb', r: channel, g: channel, b: channel, alpha: HOSTS[app].opacity };
+    };
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ICON_SIZES, PluginsInfo, THEMES, UXP_HOSTS, UxpManifest };
+export { UxpManifest };

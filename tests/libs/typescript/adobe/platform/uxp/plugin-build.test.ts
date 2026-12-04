@@ -96,7 +96,7 @@ it.layer(layer, { excludeTestServices: true })('uxp', (methods) => {
             const written = yield* Schema.decodeEffect(Written)(text);
             const [command, panel] = written.entrypoints;
             const rows = [...written.icons, ...panel.icons];
-            yield* Schema.decodeEffect(UxpManifest.json)(text);
+            yield* Schema.decodeEffect(UxpManifest.Json)(text);
             assert.deepStrictEqual([written.main, written.host.data.loadEvent], ['main.js', 'startup']);
             assert.isFalse(Predicate.hasProperty(command, 'icons'));
             assert.deepStrictEqual(Array.dedupe(Array.map(rows, ({ species: [species], scale }) => `${species} ${scale.join(',')}`)), ['pluginList 1,2', 'toolbar 1,2']);

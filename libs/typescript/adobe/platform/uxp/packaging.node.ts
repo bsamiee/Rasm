@@ -4,7 +4,7 @@ import { platform } from 'node:process';
 import { HostError } from '@rasm/object-model/host-error';
 import { Array, Cause, Config, Effect, FileSystem, Option, Path, Schema, SemVer, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
-import { PluginsInfo, UXP_HOSTS, type UxpManifest } from '#/manifest.shared';
+import { UxpManifest } from '#/manifest.shared';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -14,6 +14,17 @@ const ADOBE: Partial<Record<NodeJS.Platform, Config.Config<string>>> = {
 };
 const MACHINE: Partial<Record<NodeJS.Platform, string>> = { darwin: join('/', 'Library', 'Application Support', 'Adobe') };
 const UNLISTED = '{"plugins":[]}';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const PluginsInfo = Object.assign(
+    Schema.fromJsonString(
+        Schema.Struct({
+            plugins: Schema.Array(Schema.StructWithRest(Schema.Struct({ pluginId: UxpManifest.fields.id, path: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Literals(['enabled', 'disabled'])), hostMinVersion: Schema.optionalKey(Schema.String) }), [Schema.Record(Schema.String, Schema.Unknown)])),
+        }),
+    ),
+    { file: (app: UxpManifest['host']['app']) => ['UXP', 'PluginsInfo', 'v1', `${app}.json`] as const },
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,7 +43,7 @@ const placement = Effect.fnUntraced(function* ({ id, name, version, host }: type
     const earlier = [...folders.filter((each) => each.startsWith(`${id}_`)).map((each) => path.join(external, each)), ...Array.fromNullishOr(rows[held]?.path).map((at) => at.replace('$localPlugins', path.dirname(external))), path.join(root, 'CEP', 'extensions', id)];
     return {
         target,
-        registry: UXP_HOSTS[host.app].pluginsInfo ? Option.some({ file: registry, text: applyEdits(before, modify(before, ['plugins', held === -1 ? rows.length : held], row, {})) }) : Option.none(),
+        registry: UxpManifest.hosts[host.app].pluginsInfo ? Option.some({ file: registry, text: applyEdits(before, modify(before, ['plugins', held === -1 ? rows.length : held], row, {})) }) : Option.none(),
         earlier: Array.dedupe(earlier).filter((at) => path.relative(at, target) !== ''),
     };
 });

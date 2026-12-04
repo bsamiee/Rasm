@@ -9,20 +9,20 @@ import { Array, Effect, FileSystem, Record, Result, Schema, String, Struct } fro
 import { applyEdits, type JSONPath, modify } from 'jsonc-parser';
 import Macros from 'unplugin-macros/vite';
 import { defaultClientConditions, defaultServerConditions, type Plugin, type UserConfig } from 'vite';
-import { ICON_SIZES, THEMES, UxpManifest } from '#/manifest.shared';
+import { UxpManifest } from '#/manifest.shared';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const HOST_MODULE = /^adobe:/u;
 const SCALES = [1, 2];
-const TONES = Array.groupBy(Struct.keys(THEMES), (theme): string => THEMES[theme]);
+const TONES = Array.groupBy(Struct.keys(UxpManifest.themes), (theme): string => UxpManifest.themes[theme]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const drawIcons = (app: UxpManifest['host']['app'], species: keyof typeof ICON_SIZES, stem: string, drawing: string) =>
+const drawIcons = (app: UxpManifest['host']['app'], species: keyof typeof UxpManifest.iconSizes, stem: string, drawing: string) =>
     Record.collect(TONES, (tone, theme) => ({
-        row: { width: ICON_SIZES[species], height: ICON_SIZES[species], path: `icons/${stem}-${tone}.png`, scale: SCALES, theme, species: [species] },
-        files: Effect.forEach(SCALES, (factor) => Effect.map(paint([drawing], { color: UxpManifest.fills[app][Array.headNonEmpty(theme)] }, { width: ICON_SIZES[species] * factor }), (source) => ({ fileName: `icons/${stem}-${tone}@${factor}x.png`, source })), { concurrency: 'unbounded' }),
+        row: { width: UxpManifest.iconSizes[species], height: UxpManifest.iconSizes[species], path: `icons/${stem}-${tone}.png`, scale: SCALES, theme, species: [species] },
+        files: Effect.forEach(SCALES, (factor) => Effect.map(paint([drawing], { color: UxpManifest.fill(app, Array.headNonEmpty(theme)) }, { width: UxpManifest.iconSizes[species] * factor }), (source) => ({ fileName: `icons/${stem}-${tone}@${factor}x.png`, source })), { concurrency: 'unbounded' }),
     }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -58,7 +58,7 @@ const uxpBuild = ({ link }: { readonly link: URL }): UserConfig => {
                         const fs = yield* FileSystem.FileSystem;
                         const { root } = this.environment.config;
                         const source = yield* fs.readFileString(join(root, UxpManifest.file));
-                        const { host, entrypoints } = yield* Schema.decodeEffect(UxpManifest.json)(source);
+                        const { host, entrypoints } = yield* Schema.decodeEffect(UxpManifest.Json)(source);
                         const entry = yield* Effect.fromNullishOr(Object.values(bundle).find((chunk) => chunk.type === 'chunk' && chunk.isEntry));
                         const plugin = drawIcons(host.app, 'pluginList', 'plugin', fileURLToPath(import.meta.resolve('#/icons/mark.svg')));
                         const panels = Array.filterMap(entrypoints, ({ type, id }, index) => (type === 'panel' ? Result.succeed({ index, icons: drawIcons(host.app, 'toolbar', id, join(root, 'icons', `${id}.svg`)) }) : Result.failVoid));
