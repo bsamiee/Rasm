@@ -57,7 +57,7 @@ const Webhook = Effect.fn('Webhook')(function* <S extends Schema.Top>({ scheme, 
         }),
         queued: Effect.fnUntraced(function* <E, R>(options: Omit<Parameters<typeof PersistedQueue.make>[0], 'schema'>, work: (delivery: Delivery<S['Type']>, attempts: number) => Effect.Effect<unknown, E, R>) {
             const queue = yield* PersistedQueue.make({ ...options, schema: payload });
-            yield* queue.take((event, { id, attempts }) => work({ id, event }, attempts)).pipe(Effect.ignoreCause({ log: 'Warn', message: `Webhook queue ${options.name} work failed` }), Effect.forever, Effect.forkScoped);
+            yield* queue.take((event, { id, attempts }) => work({ id, event }, attempts)).pipe(Effect.ignoreCause({ log: 'Warn', message: `${options.name}: webhook queue work failed` }), Effect.forever, Effect.forkScoped);
             return ({ id, event }: Delivery<S['Type']>) => queue.offer(event, { id });
         }),
     };

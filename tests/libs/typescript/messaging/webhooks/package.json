@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-webhooks",
     "private": true,
-    "description": "@rasm/webhooks suites on Node and workerd over each signature scheme, reference libraries, and delivery retries",
+    "description": "@rasm/webhooks suites on Node and workerd",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

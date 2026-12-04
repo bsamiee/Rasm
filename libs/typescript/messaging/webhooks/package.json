@@ -2,7 +2,7 @@
     "name": "@rasm/webhooks",
     "version": "0.1.0",
     "private": true,
-    "description": "Webhook receiving and signed sending over Effect HTTP, with per-scheme signature verification, queued deliveries, and retries",
+    "description": "Signed webhooks received and sent over Effect HTTP, with queued deliveries and retries",
     "license": "MIT",
     "repository": {
         "type": "git",

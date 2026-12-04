@@ -25,7 +25,7 @@ const keying = {
     verifying: Effect.fnUntraced(function* (bytes: Uint8Array) {
         const [signer, key] = yield* Effect.all([Signature.Signature, Signature.publicKey(Signature.ed25519, bytes)]);
         return {
-            sign: (): Effect.Effect<Uint8Array, CryptoError.CryptoError | Cause.IllegalArgumentError> => new Cause.IllegalArgumentError('Received a public key to sign with, accepted a shared secret or a private key'),
+            sign: (): Effect.Effect<Uint8Array, CryptoError.CryptoError | Cause.IllegalArgumentError> => new Cause.IllegalArgumentError('public key: verifies alone, sign with a shared secret or private key'),
             verify: (signature: Uint8Array, content: Uint8Array) => signer.verify(key, signature, content),
         };
     }),
