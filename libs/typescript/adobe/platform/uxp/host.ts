@@ -97,7 +97,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
         };
         yield* Effect.acquireRelease(
             Effect.sync(() => Reflect.set(Error, 'prepareStackTrace', prepare)),
-            () => Effect.sync(() => Reflect.set(Error, 'prepareStackTrace', previous)),
+            Function.constant(Effect.sync(() => Reflect.set(Error, 'prepareStackTrace', previous))),
         );
         const toHostError = (cause: unknown): HostError => {
             const line = Predicate.hasProperty(cause, 'stack') && Predicate.isString(cause.stack) ? Option.fromUndefinedOr(lines.get(cause)) : Option.none();

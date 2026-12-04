@@ -1,8 +1,8 @@
 import { readServerUrl } from '@rasm/mcp/harness';
-import { uxpBuild } from '@rasm/uxp/vite';
+import { uxpConfig } from '@rasm/uxp/vite';
 import { Effect } from 'effect';
 import { defineConfig } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig(() => Effect.runPromise(Effect.map(readServerUrl(new URL('../../../../../plugins/shared/adobe/.mcp.json', import.meta.url), 'atelier'), (link) => uxpBuild({ link }))));
+export default defineConfig(() => Effect.runPromise(Effect.map(readServerUrl(new URL('../../../../../plugins/shared/adobe/.mcp.json', import.meta.url), 'atelier'), (link) => uxpConfig({ link }))));

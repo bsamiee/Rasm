@@ -1,7 +1,7 @@
 {
     "name": "@rasm/uxp",
     "version": "0.1.0",
-    "description": "UXP plugin manifests, server-linked runtimes, Spectrum controls, Vite builds, .ccx packing, and per-user installs",
+    "description": "Adobe UXP plugin manifests, host and peer runtimes, Spectrum controls, Vite configuration, log discovery, .ccx packaging, and live reload",
     "license": "MIT",
     "repository": {
         "type": "git",

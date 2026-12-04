@@ -1,5 +1,5 @@
 import { isBuiltin } from 'node:module';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream } from '@exodus/bytes/encoding-lite.js';
@@ -19,16 +19,24 @@ const TONES = Array.groupBy(Struct.keys(UxpManifest.themes), (theme): string => 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const drawIcons = (app: UxpManifest['host']['app'], species: keyof typeof UxpManifest.iconSizes, stem: string, drawing: string) =>
+const renderIcons = (app: UxpManifest['host']['app'], species: keyof typeof UxpManifest.iconSizes, stem: string, drawing: string) =>
     Record.collect(TONES, (tone, theme) => ({
         row: { width: UxpManifest.iconSizes[species], height: UxpManifest.iconSizes[species], path: `icons/${stem}-${tone}.png`, scale: SCALES, theme, species: [species] },
-        files: Effect.forEach(SCALES, (factor) => Effect.map(paint([drawing], { color: UxpManifest.fill(app, Array.headNonEmpty(theme)) }, { width: UxpManifest.iconSizes[species] * factor }), (source) => ({ fileName: `icons/${stem}-${tone}@${factor}x.png`, source })), { concurrency: 'unbounded' }),
+        files: Effect.forEach(SCALES, (factor) => paint([drawing], { color: UxpManifest.fill(app, Array.headNonEmpty(theme)) }, { width: UxpManifest.iconSizes[species] * factor }).pipe(Effect.bindTo('source'), Effect.map(Struct.assign({ fileName: `icons/${stem}-${tone}@${factor}x.png` }))), {
+            concurrency: 'unbounded',
+        }),
     }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const uxpBuild = ({ link }: { readonly link: URL }): UserConfig => {
-    const domain = link.origin.replace(/^http/u, 'ws');
+const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mark.svg')) }: { readonly link?: URL | undefined; readonly mark?: string | undefined } = {}): UserConfig => {
+    const linkEdits: readonly (readonly [JSONPath, unknown])[] =
+        link === undefined
+            ? []
+            : [
+                  [['host', 'data', 'loadEvent'], 'startup'],
+                  [['requiredPermissions', 'network', 'domains'], [link.origin.replace(/^http/u, 'ws')]],
+              ];
     return {
         build: {
             ssr: 'main.ts',
@@ -60,15 +68,14 @@ const uxpBuild = ({ link }: { readonly link: URL }): UserConfig => {
                         const source = yield* fs.readFileString(join(root, UxpManifest.file));
                         const { host, entrypoints } = yield* Schema.decodeEffect(UxpManifest.Json)(source);
                         const entry = yield* Effect.fromNullishOr(Object.values(bundle).find((chunk) => chunk.type === 'chunk' && chunk.isEntry));
-                        const plugin = drawIcons(host.app, 'pluginList', 'plugin', fileURLToPath(import.meta.resolve('#/icons/mark.svg')));
-                        const panels = Array.filterMap(entrypoints, ({ type, id }, index) => (type === 'panel' ? Result.succeed({ index, icons: drawIcons(host.app, 'toolbar', id, join(root, 'icons', `${id}.svg`)) }) : Result.failVoid));
+                        const plugin = renderIcons(host.app, 'pluginList', 'plugin', resolve(root, mark));
+                        const panels = Array.filterMap(entrypoints, ({ type, id }, index) => (type === 'panel' ? Result.succeed({ index, icons: renderIcons(host.app, 'toolbar', id, join(root, 'icons', `${id}.svg`)) }) : Result.failVoid));
                         const edits: readonly (readonly [JSONPath, unknown])[] = [
                             [['main'], entry.fileName],
                             [['icons'], Array.map(plugin, Struct.get('row'))],
                             ...Array.map(panels, ({ index, icons }): readonly [JSONPath, unknown] => [['entrypoints', index, 'icons'], Array.map(icons, Struct.get('row'))]),
-                            [['host', 'data', 'loadEvent'], 'startup'],
                             [['featureFlags', 'unhandledRejection'], true],
-                            [['requiredPermissions', 'network', 'domains'], [domain]],
+                            ...linkEdits,
                         ];
                         const icons = yield* Effect.forEach([...plugin, ...Array.flatMap(panels, Struct.get('icons'))], Struct.get('files'), { concurrency: 'unbounded' });
                         this.emitFile({ type: 'asset', fileName: UxpManifest.file, source: edits.reduce((text, [path, value]) => applyEdits(text, modify(text, path, value, { formattingOptions: { insertSpaces: true, tabSize: 4 } })), source) });
@@ -84,4 +91,4 @@ const uxpBuild = ({ link }: { readonly link: URL }): UserConfig => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { uxpBuild };
+export { uxpConfig };
