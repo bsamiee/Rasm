@@ -43,7 +43,7 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Row `Rust Windows check` runs `check--clippy` of Rust projects no other OS tag limits on a Windows runner, as `rust-toolchain.toml` names no `targets` and no other machine compiles a `cfg(windows)` branch
 - Plugin `@rasm/nx-cargo` tags each crate `technology:rust` and root project `rasm` none, as crate names share no prefix
 - Plugin `@rasm/nx-cmake` tags each C++ project with a build or clang-tidy target `technology:cmake` and none by OS, and row `macOS` adds each tagged project its graph holds
-- Row `macOS` alone holds `xcode` family projects, and target `check` lints each C++ project under every lint workflow holding it
+- Row `macOS` alone holds `xcode` family projects, and target `check` lints each C++ project under every clang-tidy preset holding it
 - Rows setting `cmake` run `build--cmake` and `test--ctest` again per configuration a C++ project of their graph holds beside its default
 - Row `Windows` sets no `cmake`, as no C++ project builds there, and takes LLVM for the `clang++` .NET bindings read
 - Row `Browser` runs `host:browser` projects over `check,test,build,pack`
@@ -154,12 +154,11 @@ Workflow `Release` credentials and jobs:
 - Job `version` outputs the release commit and its projects only where `nx release` committed, as each versioned project writes its manifest
 - Job `version` assigns tagged `host:unreal` projects to job `unreal`, as their `attach` target packs inside their engine image on derby's runner
 - Job `version` assigns each other tagged project with an `attach` target by the tasks its `attach` reaches in the task graph
-- Tasks of a `host:browser` project send it to job `browser`, as its renders take the Linux runner image of CI row `Browser`
-- Projects tagged `technology:cmake` go to job `cmake`, judged by their own tag alone, as the tasks an attach reaches tag a dependent project too, and the rest go to job `deliver`
-- Job `cmake` attaches them on a runner per platform, as CPack names an archive by system and processor, and `nx run-many` skips a project a graph lacks
+- Tasks of a `host:browser` project send it to job `browser`, as its renders take the Linux runner image of CI row `Browser`, and the rest go to job `deliver`
+- Job `deliver` packs C++ projects too, as package preset `xcode` alone packs any
 - Jobs run only where job `version` lists a project for them or, for `deliver`, where the run publishes, and a preview or a release with no tag delivers nothing
 - Jobs `deliver` and `unreal` read environment `release` with `deployment: false`, for its secrets and the OIDC `environment` claim registries match, and record no deployment
-- Jobs `deliver`, `browser`, `cmake`, and `unreal` check out the release commit, and a failure after pushed tags re-runs that job alone
+- Jobs `deliver`, `browser`, and `unreal` check out the release commit, and a failure after pushed tags re-runs that job alone
 - `import-codesign-certs` imports one p12 per call, and the Developer ID import reuses the Apple Development import's keychain where both run
 - `pack` targets find each codesign identity by name in the user keychain list, which `import-codesign-certs` sets to its keychain first
 - Apple Development expires 2027-09-13 and Developer ID Application 2027-12-24, and a renewal replaces its p12 rows in Doppler and 1Password
