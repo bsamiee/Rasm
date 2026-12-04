@@ -7,7 +7,7 @@ import { Report, Row } from '@rasm/agent-report';
 import { Target } from '@rasm/application-tools/target';
 import { readShortcuts as illustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { readShortcuts as indesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
-import { ApplicationCatalog, ApplicationEntry } from '@rasm/macos-automation/application/catalog';
+import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
 import { Handle } from '@rasm/mcp/server';
 import type { Upstream } from '@rasm/mcp/upstream';
@@ -18,6 +18,10 @@ import { UXP_HOSTS } from '@rasm/uxp/manifest';
 import { Array, Cache, Config, Context, Duration, Effect, Exit, type FileSystem, HashMap, Layer, Option, Predicate, Record } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
 
 // --- [TABLES] --------------------------------------------------------------------------
 
@@ -30,10 +34,10 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
         const [catalog, files] = yield* Effect.all([ApplicationCatalog, Effect.context<FileSystem.FileSystem>()]);
         const declared = yield* Cache.makeWith(read, { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
         return {
-            toolbar: (row: ApplicationEntry) => Cache.get(declared, row),
-            logs: (row: ApplicationEntry) => Effect.provideContext(UxpLogs.folders(row), files),
+            toolbar: (row: Listed) => Cache.get(declared, row),
+            logs: (row: Listed) => Effect.provideContext(UxpLogs.folders(row), files),
             route: Effect.fnUntraced(function* (peers: Array.NonEmptyReadonlyArray<Upstream['peer']>) {
-                const [handle, known] = yield* Effect.all([Handle.current, Effect.map(catalog.entries, ApplicationEntry.byBundle)]);
+                const [handle, known] = yield* Effect.all([Handle.current, catalog.byBundle]);
                 const targeted = yield* Effect.transposeOption(Option.map(handle, (state) => state.get(Target)));
                 const held = Option.flatMap(targeted, (state) => state.held);
                 const target = held.pipe(
@@ -55,7 +59,7 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* (row: ApplicationEntry) {
+const read = Effect.fnUntraced(function* (row: Listed) {
     const [shortcuts, catalogued] = yield* Effect.all([Effect.transposeOption(Option.map(Record.get(SHORTCUTS, row.product), (reader) => reader(row))), readCatalogs(row)], { concurrency: 'unbounded' });
     const { rows, toolbar } = Option.getOrElse(shortcuts, () => ({ rows: [], toolbar: [] }));
     const declaration: ToolDeclaration = { tools: Array.reduce([...rows, ...catalogued], HashMap.empty<string, HashMap.HashMap.Value<ToolDeclaration['tools']>>(), (held, [key, tool]) => HashMap.set(held, key, { ...tool, ...Option.getOrUndefined(HashMap.get(held, key)) })), toolbar };

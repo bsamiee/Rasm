@@ -6,7 +6,7 @@ import { readReference } from '@rasm/aftereffects/scripting/reference.node' with
 import { readOmv } from '@rasm/extendscript/node';
 import { readInstalledOmv } from '@rasm/illustrator/scripting/declarations.node';
 import { source as indesign } from '@rasm/indesign/scripting/declarations.node';
-import { ApplicationCatalog, type ApplicationEntry } from '@rasm/macos-automation/application/catalog';
+import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Cli } from '@rasm/mcp/cli';
 import { registerResourceTemplate } from '@rasm/mcp/resource';
 import { Handles } from '@rasm/mcp/server';
@@ -22,6 +22,7 @@ import { McpSchema } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
 type Finding = Effect.Success<ReturnType<Effect.Success<ReturnType<Effect.Success<ReturnType<typeof readTypeScript>>>>['check']>>[number];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -60,7 +61,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
         const services = yield* Effect.context<Effect.Services<typeof illustrator | typeof mediaencoder>>();
         const catalogs = { illustrator: Effect.provideContext(illustrator, services), ...(yield* Effect.all({ mediaencoder: Effect.cached(Effect.provideContext(mediaencoder, services)), aftereffects: Effect.cached(readDocuments(AFTEREFFECTS)) })) };
         const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<typeof catalogs.illustrator>, Effect.Error<(typeof catalogs)[keyof typeof catalogs]>>> = { ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))), ...catalogs };
-        const refuse = Effect.fnUntraced(function* (row: ApplicationEntry, line: (at: number) => Option.Option<number>, host: keyof typeof CHECKED, listed: Array.NonEmptyReadonlyArray<Finding>) {
+        const refuse = Effect.fnUntraced(function* (row: Listed, line: (at: number) => Option.Option<number>, host: keyof typeof CHECKED, listed: Array.NonEmptyReadonlyArray<Finding>) {
             const { index } = yield* resolved[host];
             const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(listed, Struct.get('declared')))), [...index.classes, ...index.enumerations]);
             const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
@@ -70,7 +71,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                 [`${row.name} declarations refused the body before it ran:`, ...Array.map(listed, (each) => Option.match(Option.flatMap(each.line, line), { onNone: () => each.text, onSome: (at) => `line ${at}: ${each.text}` })), `read: ${Array.map(linked, Struct.get('uri')).join(', ')}`].join('\n'),
             );
         });
-        const check = (row: ApplicationEntry, program: string, line: (at: number) => Option.Option<number>) =>
+        const check = (row: Listed, program: string, line: (at: number) => Option.Option<number>) =>
             Option.match(Record.get(PRODUCTS, row.product), {
                 onNone: () => Effect.void,
                 onSome: (host) =>

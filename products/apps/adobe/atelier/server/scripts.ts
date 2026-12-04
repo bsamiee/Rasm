@@ -7,7 +7,6 @@ import { ExtendScriptEnvelope, lower } from '@rasm/extendscript/lowering';
 import { bundle } from '@rasm/extendscript/vite' with { type: 'macro' };
 import { AlertSuppression } from '@rasm/illustrator/scripting/alerts.es5';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
-import type { ApplicationEntry } from '@rasm/macos-automation/application/catalog';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/toolkit';
@@ -24,6 +23,7 @@ import { Declarations } from '#/declarations';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Listed = Effect.Success<typeof Target.current>['row'];
 type Route = Data.TaggedEnum<{
     Linked: object;
     Unlinked: object;
@@ -56,8 +56,8 @@ const reline = (line: (at: number) => Option.Option<number>) => (error: HostErro
 
 const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnType<typeof Link.listen<RpcGroup.Rpcs<typeof Evaluation.Rpcs>>>>, 'peers' | 'changes' | 'call'>, identifier: string) {
     const [server, declarations, platform] = yield* Effect.all([AutomationClient, Declarations, Effect.context<FileSystem.FileSystem | Path.Path>()]);
-    const dictionaries = yield* Cache.makeWith(({ url }: ApplicationEntry) => server.dictionary({ url }), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
-    const route = Effect.fnUntraced(function* (row: ApplicationEntry) {
+    const dictionaries = yield* Cache.makeWith(({ url }: Listed) => server.dictionary({ url }), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
+    const route = Effect.fnUntraced(function* (row: Listed) {
         const app = Array.findFirst(Struct.keys(UXP_HOSTS), (key) => UXP_HOSTS[key].pluginsInfo && UXP_HOSTS[key].product === row.product);
         const listed = yield* Effect.provideContext(Effect.transposeOption(Option.map(app, UxpPackage.installed)), platform);
         const plugged = Option.getOrElse(listed, Array.empty)

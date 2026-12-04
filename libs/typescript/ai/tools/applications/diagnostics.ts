@@ -1,7 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
-import type { ApplicationEntry } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Cli } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
@@ -27,7 +26,7 @@ const LogRecord = Schema.fromJsonString(Schema.Struct({ timestamp: Schema.DateTi
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Logs = Context.Reference<(row: ApplicationEntry) => Effect.Effect<(typeof AutomationClient.Diagnostics.Type)['folders'], Error>>('@rasm/application-tools/diagnostics/Logs', { defaultValue: () => () => Effect.succeed([]) });
+const Logs = Context.Reference<(row: Effect.Success<typeof Target.current>['row']) => Effect.Effect<(typeof AutomationClient.Diagnostics.Type)['folders'], Error>>('@rasm/application-tools/diagnostics/Logs', { defaultValue: () => () => Effect.succeed([]) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

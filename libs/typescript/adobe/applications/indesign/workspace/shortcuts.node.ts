@@ -1,5 +1,5 @@
 import { ShortcutNotation } from '@rasm/adobe-installation/shortcut-notation';
-import type { ApplicationEntry } from '@rasm/macos-automation/application/catalog';
+import type { Installation } from '@rasm/macos-automation/application/installation';
 import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
 import { Array, Effect, FileSystem, type HashMap, Path, PathFilter, Predicate, Record, Result, Schema, SchemaGetter, Stream } from 'effect';
 import { Xml } from 'effect/encoding';
@@ -28,7 +28,7 @@ const ShortcutSet = Schema.Array(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readShortcuts = Effect.fnUntraced(function* (product: Pick<ApplicationEntry, 'url'>) {
+const readShortcuts = Effect.fnUntraced(function* (product: Pick<Installation, 'url'>) {
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const root = path.join(path.dirname(yield* path.fromFileUrl(product.url)), ...SETS.folder);
     const sets = yield* files.glob(PathFilter.select(`*/${SETS.set}`, { dot: true }), { root });

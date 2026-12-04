@@ -1,6 +1,6 @@
 import { Call, Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
-import { ApplicationCatalog, ApplicationEntry } from '@rasm/macos-automation/application/catalog';
+import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import type { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
@@ -24,7 +24,7 @@ const Opens = Context.Reference<{ readonly latest: number }>('@rasm/application-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const unread = (reading: string, { message }: Pick<Error, 'message'>) => `${reading} unread: ${message}`;
-const describeInstance = (row: Pick<ApplicationEntry, 'url'>, target: Option.Option<Target>, { instance, url, state }: Pick<Instance, 'instance' | 'url' | 'state'>) => [
+const describeInstance = (row: Pick<Installation, 'url'>, target: Option.Option<Target>, { instance, url, state }: Pick<Instance, 'instance' | 'url' | 'state'>) => [
     ...Instance.State.match(state, {
         running: ({ status, active, windows, statusItems = Result.succeed(0) }) => [
             ...Instance.State.Status.matchOrElse(status, { responding: Array.empty<string> }, (standing) => [standing._tag, ...Instance.State.Status.facts(standing)]),
@@ -42,11 +42,12 @@ const describeInstance = (row: Pick<ApplicationEntry, 'url'>, target: Option.Opt
         .map((aim) => (aim.targets(instance) ? 'target' : 'attached')),
 ];
 const list = Effect.fnUntraced(function* ({ documents = [], installed = false }: Pick<Tool.Parameters<typeof Tools.applications>, 'documents' | 'installed'>) {
-    const [{ entries: offered }, server, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Handle]);
-    const [entries, instances, target, listings] = yield* Effect.all([offered, SubscriptionRef.get(server.running), handle.get(Target), Effect.forEach(documents, (document) => server.installationsOpening({ document }), { concurrency: 'unbounded' })]);
-    const [bundles, runs] = [ApplicationEntry.byBundle(entries), target.matching(instances)];
+    const [catalog, server, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Handle]);
+    const [bundles, instances, target, listings] = yield* Effect.all([catalog.byBundle, SubscriptionRef.get(server.running), handle.get(Target), Effect.forEach(documents, (document) => server.installationsOpening({ document }), { concurrency: 'unbounded' })]);
+    const entries = Record.values(bundles);
+    const runs = target.matching(instances);
     const repeated = Record.filter(Array.groupBy(entries, Struct.get('name')), (alike) => alike.length > 1);
-    const name = (row: ApplicationEntry) => Format.quoted(Record.has(repeated, row.name) ? `${row.name} at ${Format.path(row.url)}` : row.name);
+    const name = (row: Pick<Installation, 'name' | 'url'>) => Format.quoted(Record.has(repeated, row.name) ? `${row.name} at ${Format.path(row.url)}` : row.name);
     const openers = Array.zip(listings, documents).flatMap(([{ installations }, document]) => installations.map(({ url }) => ({ bundle: url.href, document: Format.quoted(Format.path(document)) })));
     const scope = Array.match(documents, {
         onEmpty: () => entries.map((row) => ({ row, opens: Array.empty<string>() })),
@@ -168,7 +169,8 @@ const open = Effect.fnUntraced(function* (application: string | undefined, { doc
 }, Effect.scoped);
 const close = Effect.fnUntraced(function* (application: string | undefined, { wait, ...given }: Pick<Tool.Parameters<typeof Tools.applications>, 'wait' | 'mode'>) {
     const [server, handle] = yield* Effect.all([AutomationClient, Handle]);
-    const [instances, target, chosen] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target), Effect.transposeOption(Option.map(Option.fromUndefinedOr(application), Target.resolve))]);
+    const chosen = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(application), Target.resolve));
+    const [instances, target] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target)]);
     const found = Option.map(chosen, target.matching(instances));
     const quit = Option.match(found, { onNone: () => Record.values(Instance.running(instances)).filter(({ instance }) => HashSet.has(target.opened, instance)), onSome: Struct.get('matched') });
     if (Array.isReadonlyArrayEmpty(quit)) {
@@ -217,11 +219,7 @@ const close = Effect.fnUntraced(function* (application: string | undefined, { wa
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Applications = {
-    run: Effect.fnUntraced(function* ({ action = 'list', application, ...given }: Tool.Parameters<typeof Tools.applications>) {
-        const [{ attached }, entries] = yield* Effect.all([Handle.use((handle) => handle.get(Target)), ApplicationCatalog.use(Struct.get('entries'))]);
-        const [named = application] = Record.keys(Record.filter(ApplicationEntry.byBundle(entries), (row, bundle) => HashSet.has(attached, bundle) && application !== undefined && ApplicationEntry.names(row, application)));
-        return yield* { open: () => open(named, given), close: () => close(named, given), list: () => UndefinedOr.match(named, { onDefined: describe, onUndefined: () => list(given) }) }[action]();
-    }),
+    run: ({ action = 'list', application, ...given }: Tool.Parameters<typeof Tools.applications>) => ({ open: () => open(application, given), close: () => close(application, given), list: () => UndefinedOr.match(application, { onDefined: describe, onUndefined: () => list(given) }) })[action](),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
