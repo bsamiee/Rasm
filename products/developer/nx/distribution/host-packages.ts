@@ -84,8 +84,7 @@ const Yak = Schema.Struct({ name: Schema.String, version: Schema.String, authors
 const Distributions = Schema.Struct({ distributions: Schema.Array(Schema.Struct({ filename: Schema.String })) });
 const Stub = Schema.fromJsonString(Schema.Struct({ main_library: Schema.Struct({ install_names: Schema.Array(Schema.Struct({ name: Schema.String })) }) }));
 const Chrome = Schema.fromJsonString(Schema.Struct({ manifest_version: Schema.Literal(3), version: Schema.String, key: Schema.optionalKey(Schema.Uint8ArrayFromBase64) }));
-const Unpacked = Schema.fromJsonString(Schema.Struct({ extensions: Schema.Array(Schema.Struct({ id: Schema.String, path: Schema.String })) }));
-const Opened = Schema.fromJsonString(Schema.Struct({ extensionPages: Schema.Array(Schema.Struct({ id: Schema.Int, url: Schema.String })) }));
+const Answer = Schema.fromJsonString(Schema.Struct({ extensions: Schema.Struct({ id: Schema.String, path: Schema.String }).pipe(Schema.Array, Schema.optionalKey), extensionPages: Schema.Struct({ id: Schema.Int, url: Schema.String }).pipe(Schema.Array, Schema.optionalKey) }));
 const Claude = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }));
 const Revision = Schema.Struct({ distributionChannels: Schema.Array(Schema.Struct({ crxVersion: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const Status = Schema.Struct({ publishedItemRevisionStatus: Revision, submittedItemRevisionStatus: Revision, lastAsyncUploadState: Schema.optionalKey(Schema.String) });
@@ -228,22 +227,18 @@ const HOSTS: readonly Host[] = [
             const fs = yield* FileSystem.FileSystem;
             const stage = yield* fs.makeTempDirectoryScoped();
             yield* copy(found, stage);
-            const headers = yield* Effect.forEach(Record.toEntries(nativeSdks), ([variable, header]) =>
-                Effect.map(
-                    Config.option(Config.String(variable)),
-                    Option.map((folder) => join(folder, header)),
-                ),
-            );
             const sdks = yield* Effect.forEach(
-                Array.getSomes(headers),
-                Effect.fnUntraced(function* (header) {
+                Record.toEntries(nativeSdks),
+                Effect.fnUntraced(function* ([variable, version]) {
+                    const header = join(yield* Effect.flatMap(Config.option(Config.String(variable)), Effect.fromOption), version);
                     const stubs = yield* fs.glob('lib/*.tbd', { root: dirname(header) });
                     const libraries = yield* Effect.forEach(stubs, (stub) => Effect.flatMap(fs.readFileString(join(dirname(header), stub)), Schema.decodeEffect(Stub)));
                     return { header, names: libraries.flatMap(({ main_library }) => main_library.install_names) };
-                }),
+                }, Effect.catchNoSuchElement),
             );
-            const linked = sdks.some(({ names }) => names.length > 0) ? yield* spawn(['otool', '-L', ...found.entries.map(([, at]) => at)]) : '';
-            const sdk = sdks.find(({ names }) => names.some(({ name }) => linked.includes(`\t${name} (compatibility version `)));
+            const held = Array.getSomes(sdks);
+            const linked = held.some(({ names }) => names.length > 0) ? yield* spawn(['otool', '-L', ...found.entries.map(([, at]) => at)]) : '';
+            const sdk = held.find(({ names }) => names.some(({ name }) => linked.includes(`\t${name} (compatibility version `)));
             const tag =
                 sdk === undefined
                     ? 'any'
@@ -309,15 +304,15 @@ const HOSTS: readonly Host[] = [
             help: 'chrome-devtools --help',
             unpacked: true,
             run: Effect.fnUntraced(function* ({ at }) {
-                const detached = Effect.map(spawn(['chrome-devtools', 'status']), (status) => !status.includes('--auto-connect'));
-                yield* Effect.when(spawn(['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/']), detached);
-                const folder = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(at));
-                yield* spawn(['chrome-devtools', 'install_extension', folder]);
-                const { extensions } = yield* Effect.flatMap(spawn(['chrome-devtools', 'list_extensions', '--output-format', 'json']), Schema.decodeEffect(Unpacked));
-                const { id } = yield* Effect.fromNullishOr(extensions.find(({ path }) => path === folder));
+                const call = (...words: readonly string[]) => Effect.flatMap(spawn(['chrome-devtools', ...words, '--output-format', 'json']), (answer) => Effect.mapError(Schema.decodeEffect(Answer)(answer), (cause) => new Cause.UnknownError(cause, `${at}: chrome-devtools ${words[0]}: ${answer.trim()}`)));
+                const [folder, status] = yield* Effect.all([Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(at)), spawn(['chrome-devtools', 'status'])]);
+                yield* Effect.when(spawn(['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/']), Effect.succeed(!status.includes('--auto-connect')));
+                yield* call('install_extension', folder);
+                const { extensions } = yield* call('list_extensions');
+                const { id } = yield* Effect.fromNullishOr(extensions?.find(({ path }) => path === folder));
                 const url = `chrome-extension://${id}/manifest.json`;
-                const { extensionPages } = yield* Effect.flatMap(spawn(['chrome-devtools', 'new_page', url, '--background', '--output-format', 'json']), Schema.decodeEffect(Opened));
-                const page = yield* Effect.fromNullishOr(extensionPages.find((opened) => opened.url === url));
+                const { extensionPages } = yield* call('new_page', url, '--background');
+                const page = yield* Effect.fromNullishOr(extensionPages?.find((opened) => opened.url === url));
                 yield* spawn(['chrome-devtools', 'evaluate_script', '() => chrome.runtime.reload()', '--pageId', `${page.id}`, '--waitForStableDom', 'false']);
             }),
         },
