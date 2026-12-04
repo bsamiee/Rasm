@@ -2,7 +2,7 @@ import { Array, Equal, Match, Option, Redacted, Result } from 'effect';
 import type { CommandLine } from 'effect/process';
 import type { Assign, BinaryCmd, Lit, Node, Redirect, SglQuoted, Stmt, Word, WordPart } from 'sh-syntax';
 import { ShellError } from '#/error';
-import { unquote } from '#/evaluation/expansion';
+import { Expansion } from '#/evaluation/expansion';
 import { breaks, type Change, Content, grammarOf, hole, quote, Quoting, quotingAt, type Refused, refusal, shapeOf } from '#/syntax/construction';
 import { identifier } from '#/syntax/dialect';
 import { Fragment, type Link, Script } from '#/syntax/script';
@@ -138,7 +138,7 @@ class Editor {
                 const head = Option.filter(Array.head(remaining), () => Option.exists(Array.head(args), (program) => removed.includes(program)));
                 const leading = Option.some(Quoting.Unquoted({ whole: true, command: true }));
                 const respelled = yield* Result.transposeMapOption(head, (word) =>
-                    Option.match(unquote(word, dialect), {
+                    Option.match(Expansion.text(Expansion.expand(word, dialect).expansion), {
                         onNone: () => Result.liftPredicate<readonly Change[], Refused>([], () => word.parts[0]?.type !== 'Lit', refusal('Position')),
                         onSome: (literal) => Result.map(quote(leading, Content.Words({ words: [literal], listed: true }), dialect), (fragment) => [{ start: tree.start(word), end: tree.end(word), fragment }]),
                     }),
@@ -301,7 +301,7 @@ class Editor {
 
     nested(word: Word, inner: Edit): Edit {
         const { tree, dialect } = this.script;
-        const literal = Option.isSome(tree.heredoc(word)) || Option.isSome(unquote(word, dialect));
+        const literal = Option.isSome(tree.heredoc(word)) || Option.isSome(Expansion.text(Expansion.expand(word, dialect).expansion));
         return Result.flatMap(inner, (changes) =>
             refuse(tree.start(word))(
                 Result.gen(this, function* () {

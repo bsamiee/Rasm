@@ -2,7 +2,7 @@ import { run } from '@rasm/process/run';
 import { Array, Data, type Duration, Effect, Function, Match, Option, Predicate, Record, Struct } from 'effect';
 import { type CallExpr, type CmdSubst, type DblQuoted, type File, LangVariant, type ParamExp, walk, type Word, type WordPart } from 'sh-syntax';
 import { ShellError } from '#/error';
-import { unquote } from '#/evaluation/expansion';
+import { Expansion } from '#/evaluation/expansion';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -181,7 +181,7 @@ const probe = Effect.fnUntraced(function* (at: Parameters<typeof ask>[0], builti
     const outputs = new Map((stated['feature'] ?? []).map(([, snippet, output]) => [snippet, output]));
     const measured = Struct.keys(features).filter((feature) => outputs.get(features[feature][0]) === features[feature][1]);
     const plain = new Dialect({ ...posix(at.shell, at.environment), variant: shells[shell].variant, features: new Set(measured) });
-    const literal = (word: Word | null | undefined) => Option.flatMap(Option.fromNullishOr(word), (held) => unquote(held, plain));
+    const literal = (word: Word | null | undefined) => Option.flatMap(Option.fromNullishOr(word), (held) => Expansion.text(Expansion.expand(held, plain).expansion));
     const list = (kind: string, file: File) => file.stmts.flatMap(({ cmd }) => (cmd?.type === 'CallExpr' ? (listings[kind]?.(cmd, literal) ?? []) : []));
     const listed = yield* Effect.forEach(records, ([kind, name, value]) => (name === '' ? Effect.map(parse(value, plain), (file) => list(kind, file)) : Effect.succeed<readonly Pair[]>([[name, value]])));
     const {

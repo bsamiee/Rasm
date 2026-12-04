@@ -4,7 +4,7 @@ import { BinTestOperator, type File, type Node, RedirOperator, UnTestOperator, t
 import { bind } from '#/analysis/binding';
 import { Written } from '#/analysis/invocation';
 import { ShellError } from '#/error';
-import { unquote } from '#/evaluation/expansion';
+import { Expansion } from '#/evaluation/expansion';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
 import type { Usage } from '#/programs/usage';
@@ -88,7 +88,7 @@ const breaks = (tree: Tree, word: Word, dialect: Dialect, source: string, change
             const text = strips ? body.replace(/(?<=\n|^)\t+$/u, '') : body;
             const lines = new Set(Array.dropRight(text.split('\n'), 1).map((line) => (strips ? line.replace(/^\t+/u, '') : line)));
             const tabbed = spans.some(([from, to]) => text.slice(from, to + 1).includes('\n\t') || (text[from] === '\t' && /^\t*$/u.test(text.slice(text.lastIndexOf('\n', from - 1) + 1, from))));
-            const delimiter = Option.flatMap(Option.fromNullOr(redirect.word), (closing) => unquote(closing, dialect));
+            const delimiter = Option.flatMap(Option.fromNullOr(redirect.word), (closing) => Expansion.text(Expansion.expand(closing, dialect).expansion));
             const closed = tree.located(word.end) === tree.end(word) || text === '' || text.endsWith('\n');
             return Option.liftPredicate('Delimiter' as const, () => !closed || (strips && tabbed) || !Option.exists(delimiter, (closing) => !lines.has(closing)));
         },
@@ -217,7 +217,7 @@ const interpolate = Effect.fnUntraced(function* (
     const contents = holes.map((given) => (isNode(given) ? carry(given, at.origin) : Result.succeed(wordsOf(given))));
     const raw = contents.map(Result.match({ onFailure: () => '', onSuccess: Content.$match({ Words: ({ words }) => words.map(reveal).join(' '), Source: ({ fragment }) => fragment.source }) }));
     const fill = (text: string, by: readonly string[]) => text.replaceAll(pattern, (_, order: string) => by[Number(order)] ?? '');
-    const literal = (word: Word) => Option.map(unquote(word, at.dialect), (written) => fill(written, raw));
+    const literal = (word: Word) => Option.map(Expansion.text(Expansion.expand(word, at.dialect).expansion), (written) => fill(written, raw));
     const marks = tree.links
         .keys()
         .flatMap((leaf) => (leaf.type === 'Lit' || leaf.type === 'SglQuoted' ? leaf.value.matchAll(pattern).map(([found, order = '']) => ({ order: Number(order), found, leaf })) : []))

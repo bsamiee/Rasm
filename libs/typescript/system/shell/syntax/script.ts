@@ -3,7 +3,7 @@ import type { CommandLine } from 'effect/process';
 import { BinTestOperator, createSourceIndex, type DblQuoted, type File, type Node, type Redirect, RedirOperator, type Stmt, walk, type Word } from 'sh-syntax';
 import type { Invocation, Place } from '#/analysis/invocation';
 import type { ShellError } from '#/error';
-import { expand } from '#/evaluation/expansion';
+import { Expansion } from '#/evaluation/expansion';
 import type { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
 
@@ -143,8 +143,9 @@ class Script extends Data.Class<{
 
     // --- [EXPANSION]
 
-    expand(word: Word, scope: Scope = this.scope): readonly [ReturnType<typeof expand>['expansion'], Scope] {
-        const { expansion, scope: next } = expand(word, scope, this.dialect, {
+    expand(word: Word, scope: Scope = this.scope): readonly [Expansion, Scope] {
+        const { expansion, scope: next } = Expansion.expand(word, this.dialect, {
+            scope,
             braces: (node) => Option.fromUndefinedOr(this.braces.get(node)),
             role: this.tree.role(word),
             secret: (part) => this.text.redacted.some(({ start, end }) => this.located(part.start) < end && this.located(part.end) > start),
@@ -153,8 +154,7 @@ class Script extends Data.Class<{
     }
 
     expanded(word: Word): Option.Option<string> {
-        const [expansion] = this.expand(word);
-        return expansion._tag === 'Expanded' ? expansion.text : Option.none();
+        return Expansion.text(this.expand(word)[0]);
     }
 
     // --- [DISPLAY]

@@ -5,7 +5,7 @@ import { Invocation, Loop, Place, Program, Redirection, Stdin, Within, Written }
 import { Callee, Flow, State } from '#/analysis/state';
 import type { ShellError } from '#/error';
 import { Binding } from '#/evaluation/binding';
-import { unquote } from '#/evaluation/expansion';
+import { Expansion } from '#/evaluation/expansion';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
 import type { Scope } from '#/evaluation/scope';
@@ -14,8 +14,6 @@ import { posix } from '#/syntax/dialect';
 import type { Script } from '#/syntax/script';
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-type Expansion = ReturnType<Script['expand']>[0];
 
 type Form = (stmt: Stmt, state: State, context: Context) => Effect.Effect<Flow, ShellError>;
 type Transfer = (simple: SimpleCommand, invocation: Invocation) => Effect.Effect<Flow, ShellError>;
@@ -172,7 +170,7 @@ const forget = (node: Node, state: State): State =>
         .reduce((held, name) => held.bind(name, Binding.Unknown({ origins: HashSet.make(Origin.Arithmetic()) })), state);
 const limit = (clause: Node, state: State, context: Context): ReadonlySet<string> => {
     const held = HashMap.toValues(state.variables.listed).flatMap(({ values }) => Array.fromIterable(values).flatMap(Binding.$match({ Known: ({ value }) => [value], Listed: ({ items }) => items, Unset: () => [], Unknown: () => [] })));
-    const written = descend([clause]).flatMap(({ node }) => (node.type === 'Word' ? Option.toArray(unquote(node, context.script.dialect)) : []));
+    const written = descend([clause]).flatMap(({ node }) => (node.type === 'Word' ? Option.toArray(Expansion.text(Expansion.expand(node, context.script.dialect).expansion)) : []));
     return new Set([...held, ...written]);
 };
 const pass = (words: readonly Written[]): State['positional'] =>
@@ -184,10 +182,7 @@ const redirect = (stmt: Stmt, scope: Scope, context: Context): readonly Redirect
     stmt.redirs.map(({ op, n, word, hdoc }) => {
         const expanded = Option.map(Option.fromNullOr(hdoc ?? word), (held) => context.script.expand(held, scope)[0]);
         const target = Option.flatMap(expanded, (expansion) => (expansion._tag === 'Expanded' ? Array.head(expansion.fields) : Option.some(Field.unknown(Origin.Unsupported()))));
-        const body = Option.map(
-            Option.flatMap(expanded, (expansion) => (expansion._tag === 'Expanded' ? expansion.text : Option.none())),
-            (written) => (hdoc === null ? `${written}\n` : written),
-        );
+        const body = Option.map(Option.flatMap(expanded, Expansion.text), (written) => (hdoc === null ? `${written}\n` : written));
         return Redirection.of(
             op,
             Option.map(Option.fromNullOr(n), ({ value }) => value),
@@ -516,11 +511,11 @@ const execute = (expr: CallExpr, stmt: Stmt, state: State, scope: Scope, context
     const assigned = Array.zip(expr.assigns, assignExpansions).reduce((held, [assigning, expansion]) => {
         const [name, listed] = [assigning.name?.value ?? '', assigning.array !== null || assigning.index !== null || assigning.append];
         const exported = context.script.dialect.options.allexport || held.variables.get(name).exported;
-        const bound = listed ? Binding.Unknown({ origins: HashSet.empty() }) : Option.match(expansion, { onNone: () => Binding.Known({ value: '' }), onSome: (found) => found.binding });
+        const bound = listed ? Binding.Unknown({ origins: HashSet.empty() }) : Option.match(expansion, { onNone: () => Binding.Known({ value: '' }), onSome: Expansion.binding });
         return held.assign(name, HashSet.make(bound), exported);
     }, simple.state);
     const name = Option.flatMap(Array.head(simple.words), ({ text: written }) => written);
-    const refused = [...argExpansions, ...Array.getSomes(assignExpansions)].some((expansion) => expansion._tag === 'Refused');
+    const refused = [...argExpansions, ...Array.getSomes(assignExpansions)].some(Expansion.$is('Refused'));
     return Match.value({ refused, bare: Array.isReadonlyArrayEmpty(simple.words), name: Option.getOrUndefined(name) }).pipe(
         Match.when({ refused: true }, () => Effect.succeed(Flow.of('exits', simple.state))),
         Match.when({ bare: true }, () => Effect.succeed(Flow.status(Option.some(assigned), Option.none()))),
@@ -540,7 +535,7 @@ const declare = (clause: Extract<Command, { readonly type: 'DeclClause' }>, simp
                 onNone: () => held,
                 onSome: ({ value: name }) => {
                     const [, [expansion]] = simple.context.expand(declared.naked || declared.array !== null ? [] : Array.fromNullishOr(declared.value), simple.scope);
-                    const assigned = Option.match(Option.fromUndefinedOr(expansion), { onNone: () => Binding.Unknown({ origins: HashSet.empty() }), onSome: (written) => written.binding });
+                    const assigned = Option.match(Option.fromUndefinedOr(expansion), { onNone: () => Binding.Unknown({ origins: HashSet.empty() }), onSome: Expansion.binding });
                     return held.assign(name, HashSet.make(declared.naked ? held.variables.get(name).binding : assigned), exports || held.variables.get(name).exported);
                 },
             }),
@@ -551,7 +546,7 @@ const declare = (clause: Extract<Command, { readonly type: 'DeclClause' }>, simp
 const enumerate = (clause: Extract<Command, { readonly type: 'ForClause' }>, items: readonly Word[], name: string, state: State, scope: Scope, context: Context): Effect.Effect<Flow, ShellError> => {
     const [, expansions] = context.expand(items, scope);
     const fields = expansions.flatMap((expansion) => (expansion._tag === 'Expanded' && expansion.exact ? expansion.fields.map((field) => field.text) : [Option.none<string>()]));
-    const origins = HashSet.fromIterable(Iterable.flatMap(expansions, ({ binding }) => Binding.origins(binding)));
+    const origins = HashSet.fromIterable(Iterable.flatMap(expansions, (expansion) => Binding.origins(Expansion.binding(expansion))));
     const unroll = (given: readonly string[]) =>
         Effect.reduce(
             given,
@@ -568,8 +563,8 @@ const enumerate = (clause: Extract<Command, { readonly type: 'ForClause' }>, ite
 };
 const select = (clause: Extract<Command, { readonly type: 'CaseClause' }>, state: State, scope: Scope, context: Context): Effect.Effect<Flow, ShellError> => {
     const [, [subject]] = context.expand(Array.fromNullishOr(clause.word), scope);
-    const given = subject?._tag === 'Expanded' ? subject.text : Option.none<string>();
-    const arms = clause.items.map((item) => ({ item, verdicts: context.expand(item.patterns, scope)[1].map((pattern) => Option.flatMap(given, (written) => (pattern._tag === 'Expanded' ? pattern.matches(written) : Option.none()))) }));
+    const given = Option.flatMap(Option.fromUndefinedOr(subject), Expansion.text);
+    const arms = clause.items.map((item) => ({ item, verdicts: context.expand(item.patterns, scope)[1].map((pattern) => Option.flatMap(given, (written) => Expansion.matches(pattern, written))) }));
     return Effect.map(
         Effect.reduce(
             arms,
