@@ -1,3 +1,5 @@
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include <algorithm>
 #include <bit>
 #include <cstdint>
@@ -150,9 +152,10 @@ public:
         display::Evaluation& evaluation = display::evaluation_of(*list, pipeline, now);
         const display::Look look = display::style_look_of(*list, evaluation, panel.style, RasmRhinoStyleStateIdle);
         const RasmRhinoStyle& style = look.row;
-        SetSize(has_flag(panel.flags, RasmRhinoPanelFlagBitsFillsWidth) ? (static_cast<float>(viewport->VP().ScreenPortWidth()) / pipeline.DpiScale()) - (2.0F * panel.inset.width) : panel.width,
+        SetSize(magic_enum::enum_flags_test(panel.flags, RasmRhinoPanelFlagsFillsWidth) ? (static_cast<float>(viewport->VP().ScreenPortWidth()) / pipeline.DpiScale()) - (2.0F * panel.inset.width)
+                                                                                        : panel.width,
                 0.0F);
-        if (has_flag(panel.flags, RasmRhinoPanelFlagBitsAtPointer) && overlay->pointer && overlay->pointer->viewport == viewport->RuntimeSerialNumber()) {
+        if (magic_enum::enum_flags_test(panel.flags, RasmRhinoPanelFlagsAtPointer) && overlay->pointer && overlay->pointer->viewport == viewport->RuntimeSerialNumber()) {
             SetLocation(ON_2fPoint{overlay->pointer->at.x + panel.inset.width, overlay->pointer->at.y + panel.inset.height}, ControlHorizontalAlignment::Left, ControlVerticalAlignment::Top);
         } else {
             if (panel.tracked.count != 0U) {
@@ -225,7 +228,7 @@ struct Panels final : public CRhinoMouseCallback {
             return;
         }
         shown->pointer = PointerPosition{.viewport = found->ActiveViewport().RuntimeSerialNumber(), .at = ON_2fPoint{static_cast<float>(point.x), static_cast<float>(point.y)}};
-        if (std::ranges::any_of(grids, [](const std::shared_ptr<Panel>& grid) { return grid->Visible() && has_flag(grid->placement().flags, RasmRhinoPanelFlagBitsAtPointer); })) {
+        if (std::ranges::any_of(grids, [](const std::shared_ptr<Panel>& grid) { return grid->Visible() && magic_enum::enum_flags_test(grid->placement().flags, RasmRhinoPanelFlagsAtPointer); })) {
             found->Redraw();
         }
     }
@@ -291,8 +294,9 @@ auto layout(Overlay& overlay) -> void {
             ProtectedRegion::end(std::move(stale));
         }
     }
-    panels.Enable(std::ranges::any_of(
-        panels.grids, [](const std::shared_ptr<Panel>& grid) { return has_flag(grid->placement().flags, RasmRhinoPanelFlagBitsAtPointer) || grid->placement().dismissed.count != 0U; }));
+    panels.Enable(std::ranges::any_of(panels.grids, [](const std::shared_ptr<Panel>& grid) {
+        return magic_enum::enum_flags_test(grid->placement().flags, RasmRhinoPanelFlagsAtPointer) || grid->placement().dismissed.count != 0U;
+    }));
 }
 
 auto claims(const Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> bool {

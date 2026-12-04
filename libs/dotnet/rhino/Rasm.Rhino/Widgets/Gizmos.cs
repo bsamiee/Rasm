@@ -56,21 +56,21 @@ public sealed record GumballAppearance {
 
     // --- [LOWERING]
 
-    private static readonly Seq<(Func<GumballAppearanceSettings, bool> Holds, RasmRhinoGumballControlFlagBits Flag)> Controls = [
-        (static held => held.RelocateEnabled, RasmRhinoGumballControlFlagBits.Relocate),
-        (static held => held.MenuEnabled, RasmRhinoGumballControlFlagBits.Menu),
-        (static held => held.TranslateXEnabled, RasmRhinoGumballControlFlagBits.TranslateX),
-        (static held => held.TranslateYEnabled, RasmRhinoGumballControlFlagBits.TranslateY),
-        (static held => held.TranslateZEnabled, RasmRhinoGumballControlFlagBits.TranslateZ),
-        (static held => held.TranslateXYEnabled, RasmRhinoGumballControlFlagBits.TranslateXY),
-        (static held => held.TranslateYZEnabled, RasmRhinoGumballControlFlagBits.TranslateYZ),
-        (static held => held.TranslateZXEnabled, RasmRhinoGumballControlFlagBits.TranslateZX),
-        (static held => held.RotateXEnabled, RasmRhinoGumballControlFlagBits.RotateX),
-        (static held => held.RotateYEnabled, RasmRhinoGumballControlFlagBits.RotateY),
-        (static held => held.RotateZEnabled, RasmRhinoGumballControlFlagBits.RotateZ),
-        (static held => held.ScaleXEnabled, RasmRhinoGumballControlFlagBits.ScaleX),
-        (static held => held.ScaleYEnabled, RasmRhinoGumballControlFlagBits.ScaleY),
-        (static held => held.ScaleZEnabled, RasmRhinoGumballControlFlagBits.ScaleZ),
+    private static readonly Seq<(Func<GumballAppearanceSettings, bool> Holds, RasmRhinoGumballControlFlags Flag)> Controls = [
+        (static held => held.RelocateEnabled, RasmRhinoGumballControlFlags.Relocate),
+        (static held => held.MenuEnabled, RasmRhinoGumballControlFlags.Menu),
+        (static held => held.TranslateXEnabled, RasmRhinoGumballControlFlags.TranslateX),
+        (static held => held.TranslateYEnabled, RasmRhinoGumballControlFlags.TranslateY),
+        (static held => held.TranslateZEnabled, RasmRhinoGumballControlFlags.TranslateZ),
+        (static held => held.TranslateXYEnabled, RasmRhinoGumballControlFlags.TranslateXY),
+        (static held => held.TranslateYZEnabled, RasmRhinoGumballControlFlags.TranslateYZ),
+        (static held => held.TranslateZXEnabled, RasmRhinoGumballControlFlags.TranslateZX),
+        (static held => held.RotateXEnabled, RasmRhinoGumballControlFlags.RotateX),
+        (static held => held.RotateYEnabled, RasmRhinoGumballControlFlags.RotateY),
+        (static held => held.RotateZEnabled, RasmRhinoGumballControlFlags.RotateZ),
+        (static held => held.ScaleXEnabled, RasmRhinoGumballControlFlags.ScaleX),
+        (static held => held.ScaleYEnabled, RasmRhinoGumballControlFlags.ScaleY),
+        (static held => held.ScaleZEnabled, RasmRhinoGumballControlFlags.ScaleZ),
     ];
 
     internal RasmRhinoGumballAppearance Lowered =>
@@ -94,7 +94,7 @@ public sealed record GumballAppearance {
             z_axis_color = Argb(Settings.ColorZ),
             menu_ball_color = Argb(Settings.ColorMenuButton),
             controls = Controls.Fold(
-                (RasmRhinoGumballControlFlagBits)(Masked(Extrude) * (uint)RasmRhinoGumballControlFlagBits.ExtrudeX),
+                (RasmRhinoGumballControlFlags)(Masked(Extrude) * (uint)RasmRhinoGumballControlFlags.ExtrudeX),
                 (flags, row) => row.Holds(Settings) ? flags | row.Flag : flags),
             free_translate = Settings.FreeTranslate,
             cut_axes = Masked(Cut),

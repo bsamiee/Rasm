@@ -1,5 +1,7 @@
 #pragma once
 
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -213,7 +215,7 @@ constexpr auto slice(Pool& pool [[clang::lifetimebound]], RasmRhinoRange range) 
     return std::span{pool}.subspan(range.first, range.count);
 }
 
-inline auto is_locked(const Rows& rows, std::uint32_t component) noexcept -> bool { return has_flag(rows.components[component].flags, RasmRhinoComponentFlagBitsLocked); }
+inline auto is_locked(const Rows& rows, std::uint32_t component) noexcept -> bool { return magic_enum::enum_flags_test(rows.components[component].flags, RasmRhinoComponentFlagsLocked); }
 
 inline auto written_by(const List& list [[clang::lifetimebound]]) -> std::span<const std::uint32_t> {
     const std::optional<std::uint32_t> held = list.interaction.held();
@@ -262,7 +264,7 @@ inline auto visible(const ON_Color& color) -> bool { return color.FractionAlpha(
 
 inline auto style_of(const Reader& reader, std::uint32_t style) noexcept -> const RasmRhinoStyle& {
     const Rows& rows = reader.rows();
-    return rows.styles[reader.evaluation().dark == has_flag(rows.presence, RasmRhinoPresenceFlagBitsDark) || rows.alternate == 0U ? style : style + rows.alternate];
+    return rows.styles[reader.evaluation().dark == magic_enum::enum_flags_test(rows.presence, RasmRhinoPresenceFlagsDark) || rows.alternate == 0U ? style : style + rows.alternate];
 }
 
 // --- [HOSTS]

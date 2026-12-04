@@ -78,18 +78,18 @@ internal static unsafe class Denoiser {
             beauty: static (state, beauty) =>
                 from albedo in beauty.Guides.TraverseM(guides => state.Scope.Image(guides.Albedo)).As()
                 from normal in beauty.Guides.Bind(static guides => guides.Normal).TraverseM(normal => state.Scope.Image(normal)).As()
-                let flags = RasmMetalDenoiseFlagBits.Hdr | (beauty.Guides.Match(Some: static guides => guides.Clean, None: static () => false) ? RasmMetalDenoiseFlagBits.CleanAux : default)
+                let flags = RasmMetalDenoiseFlags.Hdr | (beauty.Guides.Match(Some: static guides => guides.Clean, None: static () => false) ? RasmMetalDenoiseFlags.CleanAux : default)
                 from filtered in Filtered(state.Scope, RasmMetalDenoiseKind.Beauty, flags, state.Quality, state.Color, albedo, normal, state.Destination)
                 select filtered,
             lightmap: static (state, lightmap) =>
-                Filtered(state.Scope, RasmMetalDenoiseKind.Lightmap, lightmap.Directional ? RasmMetalDenoiseFlagBits.Directional : default, state.Quality, state.Color, None, None, state.Destination),
+                Filtered(state.Scope, RasmMetalDenoiseKind.Lightmap, lightmap.Directional ? RasmMetalDenoiseFlags.Directional : default, state.Quality, state.Color, None, None, state.Destination),
             albedo: static (state, _) =>
                 Filtered(state.Scope, RasmMetalDenoiseKind.Albedo, flags: default, state.Quality, state.Color, None, None, state.Destination),
             normal: static (state, _) =>
                 Filtered(state.Scope, RasmMetalDenoiseKind.Normal, flags: default, state.Quality, state.Color, None, None, state.Destination));
 
     private static IO<Unit> Filtered(
-        CommandScope scope, RasmMetalDenoiseKind kind, RasmMetalDenoiseFlagBits flags, DenoiseQuality quality, MPSImage source, Option<MPSImage> albedo, Option<MPSImage> normal, MPSImage destination) =>
+        CommandScope scope, RasmMetalDenoiseKind kind, RasmMetalDenoiseFlags flags, DenoiseQuality quality, MPSImage source, Option<MPSImage> albedo, Option<MPSImage> normal, MPSImage destination) =>
         (from extent in source.Colored
          from written in destination.Colored
          from matched in IO.lift(Fault.Unless(written == extent, MetalReason.Mismatch, (written, extent)))

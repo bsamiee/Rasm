@@ -495,7 +495,7 @@ internal static class Styles {
                             ghosted_opacity = style.GhostedOpacity.IfNone(0d),
                             tracking = style.Tracking.IfNone(0d),
                             point_style = style.Point.IfNone(PointStyle.Simple),
-                            flags = style.Uppercase.Exists(static uppercase => uppercase) ? RasmRhinoStyleFlagBits.Uppercase : default,
+                            flags = style.Uppercase.Exists(static uppercase => uppercase) ? RasmRhinoStyleFlags.Uppercase : default,
                         };
                         foreach ((RasmRhinoStyleState state, RasmRhinoStateStyle surface) in surfaces)
                             lowered.states[(int)state] = surface;

@@ -39,9 +39,7 @@
             <Output TaskParameter="ConsoleOutput" ItemName="_BindingToolVersion" />
         </Exec>
         <ItemGroup>
-            <_FlagMask Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(BindingHeader.FullPath)')), '(?m)^(?:typedef uint32_t (\w+)Flags\b)?.*\n?', '$1;'))))" MethodClassName="%(BindingHeader.MethodClassName)" Condition="'%(BindingHeader.LibraryPath)' != ''" />
-            <BindingRemap Include="@(_FlagMask->'%(Identity)FlagBits')" Declaration="%(_FlagMask.Identity)Flags" MethodClassName="%(_FlagMask.MethodClassName)" />
-            <_BindingArgument Include="@(_BindingSet->'--language%0Ac%0A--std%0Ac17%0A--additional%0A-ffreestanding%0A--additional%0A--target=arm64-apple-macos%0A--additional%0A-Werror%0A--resource-directory%0A$(_BindingResources)%0A--config%0Atypes=unix%0A--generate%0Ahelper-types%0A--generate%0Agenerated-code=type%0A--log%0Aexclusions')" KeepMetadata="MethodClassName" />
+            <_BindingArgument Include="@(_BindingSet->'--language%0Ac%0A--std%0Ac23%0A--additional%0A-ffreestanding%0A--additional%0A--target=arm64-apple-macos%0A--additional%0A-Werror%0A--resource-directory%0A$(_BindingResources)%0A--config%0Atypes=unix%0A--generate%0Ahelper-types%0A--generate%0Agenerated-code=type%0A--log%0Aexclusions')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('LibraryPath')->'--generate%0Adisable-runtime-marshalling')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->'--generate%0Aenum-member-type-name=false%0A--generate%0Afile-scoped-namespaces')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('IncludeDirectory')->'--include-directory%0A%(IncludeDirectory)')" KeepMetadata="MethodClassName" />
@@ -52,7 +50,7 @@
             <_BindingArgument Include="@(_BindingSet->'--namespace%0A%(Namespace)%0A--method-class-name%0A%(Identity)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('LibraryPath')->'--library-path%0A%(LibraryPath)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->'--with-access-specifier%0A*=%(Access)')" KeepMetadata="MethodClassName" />
-            <_BindingArgument Include="@(_BindingSet->HasMetadata('LibraryPath')->'--with-attribute%0A*FlagBits=System.Flags')" KeepMetadata="MethodClassName" />
+            <_BindingArgument Include="@(_BindingSet->HasMetadata('LibraryPath')->'--with-attribute%0A*Flags=System.Flags')" KeepMetadata="MethodClassName" />
             <_BindingInput Include="%(_BindingSet.IncludeDirectory)/*.h" MethodClassName="%(_BindingSet.MethodClassName)" Condition="'%(_BindingSet.IncludeDirectory)' != ''" />
             <_BindingDeclaration Include="@(BindingHeader);@(_BindingInput)" />
             <_BindingInput Include="@(_BindingSet->'$(IntermediateOutputPath)%(Identity).rsp')" KeepMetadata="MethodClassName" />

@@ -41,7 +41,7 @@ typedef uint32_t RasmRhinoObjectType;
 
 // --- [PARAMETERS]
 
-typedef enum RasmRhinoOperationKind {
+typedef enum RasmRhinoOperationKind : uint32_t {
     RasmRhinoOperationKindConstant,
     RasmRhinoOperationKindComponent,
     RasmRhinoOperationKindInitial,
@@ -65,15 +65,14 @@ typedef enum RasmRhinoOperationKind {
     RasmRhinoOperationKindArctangent,
 } RasmRhinoOperationKind;
 
-typedef enum RasmRhinoComponentFlagBits {
-    RasmRhinoComponentFlagBitsLogarithmic = 1U << 0U,
-    RasmRhinoComponentFlagBitsAdaptive = 1U << 1U,
-    RasmRhinoComponentFlagBitsLocked = 1U << 2U,
-} RasmRhinoComponentFlagBits;
+typedef enum RasmRhinoComponentFlags : uint32_t {
+    RasmRhinoComponentFlagsNone = 0U,
+    RasmRhinoComponentFlagsLogarithmic = 1U << 0U,
+    RasmRhinoComponentFlagsAdaptive = 1U << 1U,
+    RasmRhinoComponentFlagsLocked = 1U << 2U,
+} RasmRhinoComponentFlags;
 
-typedef uint32_t RasmRhinoComponentFlags;
-
-typedef enum RasmRhinoFormatKind {
+typedef enum RasmRhinoFormatKind : uint32_t {
     RasmRhinoFormatKindLength,
     RasmRhinoFormatKindAngle,
     RasmRhinoFormatKindNumber,
@@ -83,27 +82,25 @@ typedef enum RasmRhinoFormatKind {
 
 // --- [DRAGS]
 
-typedef enum RasmRhinoMotionKind {
+typedef enum RasmRhinoMotionKind : uint32_t {
     RasmRhinoMotionKindTranslate,
     RasmRhinoMotionKindRotate,
     RasmRhinoMotionKindScale,
     RasmRhinoMotionKindAlong,
 } RasmRhinoMotionKind;
 
-typedef enum RasmRhinoRailFlagBits {
-    RasmRhinoRailFlagBitsByLength = 1U << 0U,
-    RasmRhinoRailFlagBitsLogarithmic = 1U << 1U,
-} RasmRhinoRailFlagBits;
+typedef enum RasmRhinoRailFlags : uint32_t {
+    RasmRhinoRailFlagsNone = 0U,
+    RasmRhinoRailFlagsByLength = 1U << 0U,
+    RasmRhinoRailFlagsLogarithmic = 1U << 1U,
+} RasmRhinoRailFlags;
 
-typedef uint32_t RasmRhinoRailFlags;
+typedef enum RasmRhinoMotionFlags : uint32_t {
+    RasmRhinoMotionFlagsNone = 0U,
+    RasmRhinoMotionFlagsFollowsTangent = 1U << 0U,
+} RasmRhinoMotionFlags;
 
-typedef enum RasmRhinoMotionFlagBits {
-    RasmRhinoMotionFlagBitsFollowsTangent = 1U << 0U,
-} RasmRhinoMotionFlagBits;
-
-typedef uint32_t RasmRhinoMotionFlags;
-
-typedef enum RasmRhinoConstraintKind {
+typedef enum RasmRhinoConstraintKind : uint32_t {
     RasmRhinoConstraintKindNone,
     RasmRhinoConstraintKindLine,
     RasmRhinoConstraintKindArc,
@@ -117,7 +114,7 @@ typedef enum RasmRhinoConstraintKind {
     RasmRhinoConstraintKindVirtualPlane,
 } RasmRhinoConstraintKind;
 
-typedef enum RasmRhinoInputKind {
+typedef enum RasmRhinoInputKind : uint32_t {
     RasmRhinoInputKindPassive,
     RasmRhinoInputKindPress,
     RasmRhinoInputKindChoose,
@@ -126,23 +123,22 @@ typedef enum RasmRhinoInputKind {
     RasmRhinoInputKindCarry,
 } RasmRhinoInputKind;
 
-typedef enum RasmRhinoDragFlagBits {
-    RasmRhinoDragFlagBitsObjectSnap = 1U << 0U,
-    RasmRhinoDragFlagBitsOrtho = 1U << 1U,
-    RasmRhinoDragFlagBitsTrackingLine = 1U << 2U,
-    RasmRhinoDragFlagBitsFrom = 1U << 3U,
-    RasmRhinoDragFlagBitsTab = 1U << 4U,
-    RasmRhinoDragFlagBitsCurveMarks = 1U << 5U,
-    RasmRhinoDragFlagBitsThroughBase = 1U << 6U,
-    RasmRhinoDragFlagBitsProjectsSnaps = 1U << 7U,
-    RasmRhinoDragFlagBitsOffObject = 1U << 8U,
-} RasmRhinoDragFlagBits;
-
-typedef uint32_t RasmRhinoDragFlags;
+typedef enum RasmRhinoDragFlags : uint32_t {
+    RasmRhinoDragFlagsNone = 0U,
+    RasmRhinoDragFlagsObjectSnap = 1U << 0U,
+    RasmRhinoDragFlagsOrtho = 1U << 1U,
+    RasmRhinoDragFlagsTrackingLine = 1U << 2U,
+    RasmRhinoDragFlagsFrom = 1U << 3U,
+    RasmRhinoDragFlagsTab = 1U << 4U,
+    RasmRhinoDragFlagsCurveMarks = 1U << 5U,
+    RasmRhinoDragFlagsThroughBase = 1U << 6U,
+    RasmRhinoDragFlagsProjectsSnaps = 1U << 7U,
+    RasmRhinoDragFlagsOffObject = 1U << 8U,
+} RasmRhinoDragFlags;
 
 // --- [STYLES]
 
-typedef enum RasmRhinoStyleState {
+typedef enum RasmRhinoStyleState : uint32_t {
     RasmRhinoStyleStateIdle,
     RasmRhinoStyleStateHover,
     RasmRhinoStyleStatePressed,
@@ -152,15 +148,14 @@ typedef enum RasmRhinoStyleState {
     RasmRhinoStyleStateFaulted,
 } RasmRhinoStyleState;
 
-typedef enum RasmRhinoStyleFlagBits {
-    RasmRhinoStyleFlagBitsUppercase = 1U << 0U,
-} RasmRhinoStyleFlagBits;
-
-typedef uint32_t RasmRhinoStyleFlags;
+typedef enum RasmRhinoStyleFlags : uint32_t {
+    RasmRhinoStyleFlagsNone = 0U,
+    RasmRhinoStyleFlagsUppercase = 1U << 0U,
+} RasmRhinoStyleFlags;
 
 // --- [PRIMITIVES]
 
-typedef enum RasmRhinoPrimitiveKind {
+typedef enum RasmRhinoPrimitiveKind : uint32_t {
     RasmRhinoPrimitiveKindGeometry,
     RasmRhinoPrimitiveKindPoint,
     RasmRhinoPrimitiveKindSector,
@@ -172,69 +167,64 @@ typedef enum RasmRhinoPrimitiveKind {
     RasmRhinoPrimitiveKindObject,
 } RasmRhinoPrimitiveKind;
 
-typedef enum RasmRhinoReadoutKind {
+typedef enum RasmRhinoReadoutKind : uint32_t {
     RasmRhinoReadoutKindText,
     RasmRhinoReadoutKindValue,
     RasmRhinoReadoutKindDisplacement,
 } RasmRhinoReadoutKind;
 
-typedef enum RasmRhinoShapeKind {
+typedef enum RasmRhinoShapeKind : uint32_t {
     RasmRhinoShapeKindBox,
     RasmRhinoShapeKindPlane,
     RasmRhinoShapeKindEllipsoid,
     RasmRhinoShapeKindCylinder,
 } RasmRhinoShapeKind;
 
-typedef enum RasmRhinoShapeFlagBits {
-    RasmRhinoShapeFlagBitsCapped = 1U << 0U,
-    RasmRhinoShapeFlagBitsNormalForward = 1U << 1U,
-    RasmRhinoShapeFlagBitsNormalBackward = 1U << 2U,
-} RasmRhinoShapeFlagBits;
+typedef enum RasmRhinoShapeFlags : uint32_t {
+    RasmRhinoShapeFlagsNone = 0U,
+    RasmRhinoShapeFlagsCapped = 1U << 0U,
+    RasmRhinoShapeFlagsNormalForward = 1U << 1U,
+    RasmRhinoShapeFlagsNormalBackward = 1U << 2U,
+} RasmRhinoShapeFlags;
 
-typedef uint32_t RasmRhinoShapeFlags;
+typedef enum RasmRhinoPathFlags : uint32_t {
+    RasmRhinoPathFlagsNone = 0U,
+    RasmRhinoPathFlagsInterpolated = 1U << 0U,
+    RasmRhinoPathFlagsClosed = 1U << 1U,
+} RasmRhinoPathFlags;
 
-typedef enum RasmRhinoPathFlagBits {
-    RasmRhinoPathFlagBitsInterpolated = 1U << 0U,
-    RasmRhinoPathFlagBitsClosed = 1U << 1U,
-} RasmRhinoPathFlagBits;
-
-typedef uint32_t RasmRhinoPathFlags;
-
-typedef enum RasmRhinoRulerFlagBits {
-    RasmRhinoRulerFlagBitsLabels = 1U << 0U,
-    RasmRhinoRulerFlagBitsLeft = 1U << 1U,
-    RasmRhinoRulerFlagBitsRight = 1U << 2U,
-    RasmRhinoRulerFlagBitsFacesNormal = 1U << 3U,
-    RasmRhinoRulerFlagBitsFacesPlane = 1U << 4U,
-    RasmRhinoRulerFlagBitsAlignedLabels = 1U << 5U,
-    RasmRhinoRulerFlagBitsSnaps = 1U << 6U,
-} RasmRhinoRulerFlagBits;
-
-typedef uint32_t RasmRhinoRulerFlags;
+typedef enum RasmRhinoRulerFlags : uint32_t {
+    RasmRhinoRulerFlagsNone = 0U,
+    RasmRhinoRulerFlagsLabels = 1U << 0U,
+    RasmRhinoRulerFlagsLeft = 1U << 1U,
+    RasmRhinoRulerFlagsRight = 1U << 2U,
+    RasmRhinoRulerFlagsFacesNormal = 1U << 3U,
+    RasmRhinoRulerFlagsFacesPlane = 1U << 4U,
+    RasmRhinoRulerFlagsAlignedLabels = 1U << 5U,
+    RasmRhinoRulerFlagsSnaps = 1U << 6U,
+} RasmRhinoRulerFlags;
 
 // --- [PARTS]
 
-typedef enum RasmRhinoFrameKind {
+typedef enum RasmRhinoFrameKind : uint32_t {
     RasmRhinoFrameKindModel,
     RasmRhinoFrameKindSized,
     RasmRhinoFrameKindFacing,
     RasmRhinoFrameKindScreen,
 } RasmRhinoFrameKind;
 
-typedef enum RasmRhinoPartFlagBits {
-    RasmRhinoPartFlagBitsDisabled = 1U << 0U,
-} RasmRhinoPartFlagBits;
+typedef enum RasmRhinoPartFlags : uint32_t {
+    RasmRhinoPartFlagsNone = 0U,
+    RasmRhinoPartFlagsDisabled = 1U << 0U,
+} RasmRhinoPartFlags;
 
-typedef uint32_t RasmRhinoPartFlags;
+typedef enum RasmRhinoPanelFlags : uint32_t {
+    RasmRhinoPanelFlagsNone = 0U,
+    RasmRhinoPanelFlagsFillsWidth = 1U << 0U,
+    RasmRhinoPanelFlagsAtPointer = 1U << 1U,
+} RasmRhinoPanelFlags;
 
-typedef enum RasmRhinoPanelFlagBits {
-    RasmRhinoPanelFlagBitsFillsWidth = 1U << 0U,
-    RasmRhinoPanelFlagBitsAtPointer = 1U << 1U,
-} RasmRhinoPanelFlagBits;
-
-typedef uint32_t RasmRhinoPanelFlags;
-
-typedef enum RasmRhinoCellKind {
+typedef enum RasmRhinoCellKind : uint32_t {
     RasmRhinoCellKindRow,
     RasmRhinoCellKindDrawn,
     RasmRhinoCellKindEntry,
@@ -243,23 +233,21 @@ typedef enum RasmRhinoCellKind {
 
 // --- [LISTS]
 
-typedef enum RasmRhinoPresenceFlagBits {
-    RasmRhinoPresenceFlagBitsHidden = 1U << 0U,
-    RasmRhinoPresenceFlagBitsDisabled = 1U << 1U,
-    RasmRhinoPresenceFlagBitsFollows = 1U << 2U,
-    RasmRhinoPresenceFlagBitsDark = 1U << 3U,
-} RasmRhinoPresenceFlagBits;
+typedef enum RasmRhinoPresenceFlags : uint32_t {
+    RasmRhinoPresenceFlagsNone = 0U,
+    RasmRhinoPresenceFlagsHidden = 1U << 0U,
+    RasmRhinoPresenceFlagsDisabled = 1U << 1U,
+    RasmRhinoPresenceFlagsFollows = 1U << 2U,
+    RasmRhinoPresenceFlagsDark = 1U << 3U,
+} RasmRhinoPresenceFlags;
 
-typedef uint32_t RasmRhinoPresenceFlags;
+typedef enum RasmRhinoConduitFlags : uint32_t {
+    RasmRhinoConduitFlagsNone = 0U,
+    RasmRhinoConduitFlagsExclusive = 1U << 0U,
+    RasmRhinoConduitFlagsExtents = 1U << 1U,
+} RasmRhinoConduitFlags;
 
-typedef enum RasmRhinoConduitFlagBits {
-    RasmRhinoConduitFlagBitsExclusive = 1U << 0U,
-    RasmRhinoConduitFlagBitsExtents = 1U << 1U,
-} RasmRhinoConduitFlagBits;
-
-typedef uint32_t RasmRhinoConduitFlags;
-
-typedef enum RasmRhinoDisplayEventKind {
+typedef enum RasmRhinoDisplayEventKind : uint32_t {
     RasmRhinoDisplayEventKindMoved,
     RasmRhinoDisplayEventKindDropped,
     RasmRhinoDisplayEventKindRan,
@@ -758,17 +746,17 @@ typedef struct RasmRhinoDisplayCallbacks {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_add(RasmRhinoSession* session, const RasmRhinoDisplayList* list, RasmRhinoDisplayCallbacks callbacks, RasmRhinoHandle* handle);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_display_list_add(RasmRhinoSession* session, const RasmRhinoDisplayList* list, RasmRhinoDisplayCallbacks callbacks, RasmRhinoHandle* handle);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_define(RasmRhinoSession* session, RasmRhinoHandle handle, const RasmRhinoDisplayList* list);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_display_list_define(RasmRhinoSession* session, RasmRhinoHandle handle, const RasmRhinoDisplayList* list);
 
-__attribute__((nothrow)) RasmRhinoStatus
+[[gnu::nothrow]] RasmRhinoStatus
 rasm_rhino_display_list_values_set(RasmRhinoSession* session, RasmRhinoHandle handle, uint32_t first, const double* _Nullable values, size_t count, RasmRhinoTransition transition);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_bounds_read(RasmRhinoSession* session, RasmRhinoHandle handle, RasmRhinoBoundingBox* bounds);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_display_list_bounds_read(RasmRhinoSession* session, RasmRhinoHandle handle, RasmRhinoBoundingBox* bounds);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_draw(RasmRhinoSession* session, RasmRhinoHandle handle, void* pipeline);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_display_list_draw(RasmRhinoSession* session, RasmRhinoHandle handle, void* pipeline);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_conduit_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoConduit* conduit, RasmRhinoHandle* host);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_display_conduit_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoConduit* conduit, RasmRhinoHandle* host);
 
 RASM_RHINO_END

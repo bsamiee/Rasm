@@ -120,7 +120,7 @@ typedef struct RasmRhinoHandle {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-typedef enum RasmRhinoStatus {
+typedef enum RasmRhinoStatus : uint32_t {
     RasmRhinoStatusDone,
     RasmRhinoStatusDeclined,
     RasmRhinoStatusMissing,
@@ -136,10 +136,10 @@ typedef struct RasmRhinoSession RasmRhinoSession;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_open(uint64_t interface_digest, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_open(uint64_t interface_digest, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session);
 
-__attribute__((nothrow)) void rasm_rhino_close(RasmRhinoSession* session);
+[[gnu::nothrow]] void rasm_rhino_close(RasmRhinoSession* session);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_release(RasmRhinoSession* session, RasmRhinoHandle handle);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_release(RasmRhinoSession* session, RasmRhinoHandle handle);
 
 RASM_RHINO_END

@@ -9,7 +9,7 @@ RASM_RHINO_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum RasmRhinoLocalizerKind {
+typedef enum RasmRhinoLocalizerKind : uint32_t {
     RasmRhinoLocalizerKindControl,
     RasmRhinoLocalizerKindSphere,
     RasmRhinoLocalizerKindCylinder,
@@ -41,12 +41,12 @@ typedef struct RasmRhinoLocalizer {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_cages_cage_set(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* id);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_cages_cage_set(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* id);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_cages_cage_read(const void* geometry, RasmRhinoCage* cage, void* points, void* weights);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_cages_cage_read(const void* geometry, RasmRhinoCage* cage, void* points, void* weights);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_cages_morph_control_create(RasmRhinoCage cage, const RasmRhinoLocalizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_cages_morph_control_create(RasmRhinoCage cage, const RasmRhinoLocalizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_cages_captives_capture(RasmRhinoObject object, const void* joining, void* captives, RasmRhinoUuid* control);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_cages_captives_capture(RasmRhinoObject object, const void* joining, void* captives, RasmRhinoUuid* control);
 
 RASM_RHINO_END

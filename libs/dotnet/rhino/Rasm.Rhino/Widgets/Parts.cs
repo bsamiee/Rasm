@@ -192,21 +192,21 @@ public abstract partial record WidgetShape {
             ellipsoid: static _ => RasmRhinoShapeKind.Ellipsoid,
             cylinder: static _ => RasmRhinoShapeKind.Cylinder);
 
-    internal RasmRhinoShapeFlagBits Flags =>
+    internal RasmRhinoShapeFlags Flags =>
         Switch(
             box: static _ => default,
-            plane: static held => (held.Forward ? RasmRhinoShapeFlagBits.NormalForward : default) | (held.Backward ? RasmRhinoShapeFlagBits.NormalBackward : default),
+            plane: static held => (held.Forward ? RasmRhinoShapeFlags.NormalForward : default) | (held.Backward ? RasmRhinoShapeFlags.NormalBackward : default),
             ellipsoid: static _ => default,
-            cylinder: static held => held.Capped ? RasmRhinoShapeFlagBits.Capped : default);
+            cylinder: static held => held.Capped ? RasmRhinoShapeFlags.Capped : default);
 }
 
 [SmartEnum]
 public sealed partial class RulerSide {
-    public static readonly RulerSide Left = new(RasmRhinoRulerFlagBits.Left);
-    public static readonly RulerSide Right = new(RasmRhinoRulerFlagBits.Right);
-    public static readonly RulerSide Both = new(RasmRhinoRulerFlagBits.Left | RasmRhinoRulerFlagBits.Right);
+    public static readonly RulerSide Left = new(RasmRhinoRulerFlags.Left);
+    public static readonly RulerSide Right = new(RasmRhinoRulerFlags.Right);
+    public static readonly RulerSide Both = new(RasmRhinoRulerFlags.Left | RasmRhinoRulerFlags.Right);
 
-    internal RasmRhinoRulerFlagBits Flags { get; }
+    internal RasmRhinoRulerFlags Flags { get; }
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]

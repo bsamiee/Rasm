@@ -8,6 +8,7 @@ function(set_member_options)
         -Wno-nullability-extension
         -Wno-objc-missing-property-synthesis
         -Wno-padded
+        -Wno-pre-c23-compat
         -Wno-switch-default
         "$<$<AND:$<CXX_COMPILER_ID:Clang>,$<VERSION_GREATER_EQUAL:$<CXX_COMPILER_VERSION>,23>>:-Wno-lifetime-safety-lifetimebound-violation>"
         -ferror-limit=0
@@ -87,6 +88,7 @@ function(set_member_options)
         set_property(SOURCE ${sources} APPEND PROPERTY OBJECT_DEPENDS "${tidy}" ${configuration})
     endforeach()
     if(packaged)
+        set_property(TARGET ${packaged} APPEND PROPERTY INTERFACE_COMPILE_FEATURES c_std_${CMAKE_C_STANDARD})
         set_target_properties(${packaged} PROPERTIES MACHO_COMPATIBILITY_VERSION "${PROJECT_VERSION}" MACHO_CURRENT_VERSION "${PROJECT_VERSION}")
         install(TARGETS ${packaged} EXPORT ${PROJECT_NAME} FILE_SET HEADERS)
         install(PACKAGE_INFO ${PROJECT_NAME} EXPORT ${PROJECT_NAME})

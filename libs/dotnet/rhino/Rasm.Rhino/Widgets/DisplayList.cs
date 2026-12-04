@@ -178,7 +178,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
         return first;
     }
 
-    public IO<Unit> Lowered(Widget widget, WidgetPresence presence, WidgetHost host, RasmRhinoPresenceFlagBits stated, double refresh) =>
+    public IO<Unit> Lowered(Widget widget, WidgetPresence presence, WidgetHost host, RasmRhinoPresenceFlags stated, double refresh) =>
         from expanded in IO.lift(() => Lay(widget, WidgetStyleSheet.Base.Combine(widget.StyleSheet), presence.StyleSheet, panel: false))
         from built in toSeq(lowering.Parts.SelectMany(static laid => laid.Part.Primitives).OfType<Primitive.Built>().Distinct())
             .TraverseM(held => held.Build.Bind(geometry => IO.lift(() => lowering.Built[held] = geometry))).As()
@@ -321,7 +321,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
     // --- [ROWS]
 
     private Unit Write(
-        Option<Property<Plane>> frame, WidgetPresence presence, WidgetHost host, RasmRhinoPresenceFlagBits stated, double refresh, StyleEnvironment first, Seq<(RasmRhinoStyle First, RasmRhinoStyle Alternate)> tables) {
+        Option<Property<Plane>> frame, WidgetPresence presence, WidgetHost host, RasmRhinoPresenceFlags stated, double refresh, StyleEnvironment first, Seq<(RasmRhinoStyle First, RasmRhinoStyle Alternate)> tables) {
         for (int position = 0; position < lowering.Declarations.Count; position++) {
             bool locked = presence.Locked.Exists(held => held == position);
             components.Add(lowering.Declarations[position].Measure.Components, component => Lowered(component, locked));
@@ -344,7 +344,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             singular = Lowered(singular),
             plural = Lowered(plural),
             frame = frame.Map(static held => Run(held)).IfNone(default(RasmRhinoRange)),
-            presence = stated | (presence.Visible ? default : RasmRhinoPresenceFlagBits.Hidden) | (presence.Enabled ? default : RasmRhinoPresenceFlagBits.Disabled) | (first.Dark ? RasmRhinoPresenceFlagBits.Dark : default),
+            presence = stated | (presence.Visible ? default : RasmRhinoPresenceFlags.Hidden) | (presence.Enabled ? default : RasmRhinoPresenceFlags.Disabled) | (first.Dark ? RasmRhinoPresenceFlags.Dark : default),
             alternate = alternates ? (uint)tables.Count : 0u,
         };
         Transition = Styles.Transition(WidgetStyleSheet.ValueTransition, first);
@@ -362,9 +362,9 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             origin = component.Range.Origin.IfNone(component.Range.Low),
             rest = Lowered(component.Range.Rest.Map(static rest => (Scalar)rest).ToSeq()),
             format = Lowered(component.Format, component.Range.Decimals.IfNone(-1)),
-            flags = (component.Range.Scale == NumberScale.Logarithmic ? RasmRhinoComponentFlagBits.Logarithmic : default)
-                | (component.Adaptive ? RasmRhinoComponentFlagBits.Adaptive : default)
-                | (locked ? RasmRhinoComponentFlagBits.Locked : default),
+            flags = (component.Range.Scale == NumberScale.Logarithmic ? RasmRhinoComponentFlags.Logarithmic : default)
+                | (component.Adaptive ? RasmRhinoComponentFlags.Adaptive : default)
+                | (locked ? RasmRhinoComponentFlags.Locked : default),
         };
 
     private uint Lowered(ValueFormat format, int digits) =>
@@ -410,7 +410,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                 group = part.Group.Match(Some: Index, None: () => Index(part)),
                 style = laid.Style,
                 readout_style = laid.Readout,
-                flags = part.Enabled ? default : RasmRhinoPartFlagBits.Disabled,
+                flags = part.Enabled ? default : RasmRhinoPartFlags.Disabled,
             },
         };
 
@@ -469,7 +469,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                 plane = Plane.WorldXY,
                 components = Run(held.By),
                 rail = list.Lowered(held.Rail),
-                flags = held.FollowsTangent ? RasmRhinoMotionFlagBits.FollowsTangent : default,
+                flags = held.FollowsTangent ? RasmRhinoMotionFlags.FollowsTangent : default,
             }) switch {
                 var row => row with { origin = Lowered(motion.Origin.IfNone((Place)row.plane.Origin)), spans = Lowered(motion.Spans.Bind(static span => Seq(span.From, span.To))) },
             };
@@ -485,19 +485,19 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             with {
             from = Lowered(rail.From),
             to = Lowered(rail.To),
-            flags = (rail.ByLength ? RasmRhinoRailFlagBits.ByLength : default) | (rail.Scale == NumberScale.Logarithmic ? RasmRhinoRailFlagBits.Logarithmic : default),
+            flags = (rail.ByLength ? RasmRhinoRailFlags.ByLength : default) | (rail.Scale == NumberScale.Logarithmic ? RasmRhinoRailFlags.Logarithmic : default),
         });
 
     // --- [DRAGS]
 
-    private static readonly Seq<(Func<DragPermits, bool> Holds, RasmRhinoDragFlagBits Flag)> Permissions = [
-        (static held => held.ObjectSnap, RasmRhinoDragFlagBits.ObjectSnap),
-        (static held => held.Ortho, RasmRhinoDragFlagBits.Ortho),
-        (static held => held.TrackingLine, RasmRhinoDragFlagBits.TrackingLine),
-        (static held => held.From, RasmRhinoDragFlagBits.From),
-        (static held => held.Tab, RasmRhinoDragFlagBits.Tab),
-        (static held => held.CurveMarks, RasmRhinoDragFlagBits.CurveMarks),
-        (static held => held.OffObject, RasmRhinoDragFlagBits.OffObject),
+    private static readonly Seq<(Func<DragPermits, bool> Holds, RasmRhinoDragFlags Flag)> Permissions = [
+        (static held => held.ObjectSnap, RasmRhinoDragFlags.ObjectSnap),
+        (static held => held.Ortho, RasmRhinoDragFlags.Ortho),
+        (static held => held.TrackingLine, RasmRhinoDragFlags.TrackingLine),
+        (static held => held.From, RasmRhinoDragFlags.From),
+        (static held => held.Tab, RasmRhinoDragFlags.Tab),
+        (static held => held.CurveMarks, RasmRhinoDragFlags.CurveMarks),
+        (static held => held.OffObject, RasmRhinoDragFlags.OffObject),
     ];
 
     private RasmRhinoDrag Lowered(Drag drag) =>
@@ -516,10 +516,10 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             previews = objects.Add([.. drag.Previews]),
             pressure = Indexed(drag.Pressure, static held => held.First),
             elevator = drag.Permits.Elevator,
-            flags = Permissions.Fold(default(RasmRhinoDragFlagBits), (flags, row) => row.Holds(drag.Permits) ? flags | row.Flag : flags)
+            flags = Permissions.Fold(default(RasmRhinoDragFlags), (flags, row) => row.Holds(drag.Permits) ? flags | row.Flag : flags)
                     | drag.Constraint.Map(static held => held is DragConstraint.OnConstructionPlane plane
-                        ? (plane.ThroughBase ? RasmRhinoDragFlagBits.ThroughBase : default) | (plane.ProjectsSnaps ? RasmRhinoDragFlagBits.ProjectsSnaps : default)
-                        : default).IfNone(default(RasmRhinoDragFlagBits)),
+                        ? (plane.ThroughBase ? RasmRhinoDragFlags.ThroughBase : default) | (plane.ProjectsSnaps ? RasmRhinoDragFlags.ProjectsSnaps : default)
+                        : default).IfNone(default(RasmRhinoDragFlags)),
         };
 
     private RasmRhinoConstraint Lowered(DragConstraint constraint) =>
@@ -544,10 +544,10 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
 
     // --- [PRIMITIVES]
 
-    private static readonly Seq<(Func<Primitive.Ruler, bool> Holds, RasmRhinoRulerFlagBits Flag)> Markings = [
-        (static held => held.Labeled, RasmRhinoRulerFlagBits.Labels),
-        (static held => held.AlignedLabels, RasmRhinoRulerFlagBits.AlignedLabels),
-        (static held => held.Snaps, RasmRhinoRulerFlagBits.Snaps),
+    private static readonly Seq<(Func<Primitive.Ruler, bool> Holds, RasmRhinoRulerFlags Flag)> Markings = [
+        (static held => held.Labeled, RasmRhinoRulerFlags.Labels),
+        (static held => held.AlignedLabels, RasmRhinoRulerFlags.AlignedLabels),
+        (static held => held.Snaps, RasmRhinoRulerFlags.Snaps),
     ];
 
     private RasmRhinoPrimitive Lowered(Primitive primitive, uint label, Unicolour on, StyleEnvironment environment) =>
@@ -582,7 +582,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                             degree = held.Degree,
                             start_arrow = held.Start,
                             end_arrow = held.End,
-                            flags = (held.Interpolated ? RasmRhinoPathFlagBits.Interpolated : default) | (held.Closed ? RasmRhinoPathFlagBits.Closed : default),
+                            flags = (held.Interpolated ? RasmRhinoPathFlags.Interpolated : default) | (held.Closed ? RasmRhinoPathFlags.Closed : default),
                         },
                     },
                 },
@@ -684,8 +684,8 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
     private static RasmRhinoRuler Faced(RulerFacing facing) =>
         facing.Switch(
             view: static _ => new RasmRhinoRuler { plane = Plane.WorldXY },
-            normal: static _ => new RasmRhinoRuler { plane = Plane.WorldXY, flags = RasmRhinoRulerFlagBits.FacesNormal },
-            @in: static held => new RasmRhinoRuler { plane = held.Plane, flags = RasmRhinoRulerFlagBits.FacesPlane });
+            normal: static _ => new RasmRhinoRuler { plane = Plane.WorldXY, flags = RasmRhinoRulerFlags.FacesNormal },
+            @in: static held => new RasmRhinoRuler { plane = held.Plane, flags = RasmRhinoRulerFlags.FacesPlane });
 
     // --- [PANELS]
 
@@ -699,7 +699,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             inset = placement.Inset,
             horizontal = placement.Horizontal,
             vertical = placement.Vertical,
-            flags = (placement.FillsWidth ? RasmRhinoPanelFlagBits.FillsWidth : default) | (placement.AtPointer ? RasmRhinoPanelFlagBits.AtPointer : default),
+            flags = (placement.FillsWidth ? RasmRhinoPanelFlags.FillsWidth : default) | (placement.AtPointer ? RasmRhinoPanelFlags.AtPointer : default),
         });
         foreach ((LaidRow row, int index) in laid.Rows.Map(static (row, index) => (row, index))) {
             RasmRhinoScalar shown = Lowered(row.Row.Shown.IfNone(1d));

@@ -1,3 +1,5 @@
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -57,13 +59,13 @@ auto bitmap_of(const RasmRhinoBitmap& bitmap) -> std::expected<Image, Refusal> {
                               .width = bitmap.width,
                               .height = bitmap.height,
                               .row_stride = static_cast<int>(stride),
-                              .bottom_up = has_flag(flags, RasmRhinoBitmapFlagBitsBottomUp),
+                              .bottom_up = magic_enum::enum_flags_test(flags, RasmRhinoBitmapFlagsBottomUp),
                           }}
                         : std::unexpected{Refusal::Invalid};
         },
         elements_of(bitmap.pixels, bitmap.length),
         bitmap_formats.decode(bitmap.format),
-        flag_set_of<RasmRhinoBitmapFlagBits>(bitmap.flags));
+        flag_set_of(bitmap.flags));
 }
 
 auto svg_of(const ON_wString& text) -> std::expected<Image, Refusal> {

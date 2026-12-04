@@ -1,3 +1,5 @@
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -141,7 +143,7 @@ auto measure(ON_wString text, const ON_Font& font, double height, double trackin
                                       | std::views::join
                                       | std::ranges::to<std::vector>();
     const std::optional<int> tabular = numerals.empty() || std::ranges::min(numerals) == std::ranges::max(numerals) ? std::nullopt : std::optional{std::ranges::max(numerals)};
-    ON_wString cased = has_flag(flags, RasmRhinoStyleFlagBitsUppercase) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
+    ON_wString cased = magic_enum::enum_flags_test(flags, RasmRhinoStyleFlagsUppercase) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
     if (cased.FindOneOf(L"\r\u2028\u2029") >= 0) {
         for (const wchar_t* const breaking : {L"\r\n", L"\r", L"\u2028", L"\u2029"}) {
             cased.Replace(breaking, L"\n");

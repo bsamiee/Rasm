@@ -1,6 +1,7 @@
 #pragma once
 
 #include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_bitwise.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -130,20 +131,21 @@ constexpr auto enumerator_of(Enumeration value) noexcept -> std::expected<Enumer
 
 template <typename Flags>
     requires std::is_enum_v<Flags>
-constexpr auto flag_set_of(std::type_identity_t<std::underlying_type_t<Flags>> mask) noexcept -> std::expected<std::underlying_type_t<Flags>, Refusal> {
-    return mask == std::underlying_type_t<Flags>{} || magic_enum::enum_flags_contains<Flags>(mask) ? std::expected<std::underlying_type_t<Flags>, Refusal>{mask} : std::unexpected{Refusal::Invalid};
+constexpr auto flag_set_of(Flags mask) noexcept -> std::expected<Flags, Refusal> {
+    return magic_enum::enum_flags_contains(mask) ? std::expected<Flags, Refusal>{mask} : std::unexpected{Refusal::Invalid};
 }
 
 template <typename Flags>
     requires std::is_enum_v<Flags>
-constexpr auto has_flag(std::type_identity_t<std::underlying_type_t<Flags>> mask, Flags flag) noexcept -> bool {
-    return (mask & std::to_underlying(flag)) != std::underlying_type_t<Flags>{};
+constexpr auto flag_of(bool set, Flags flag) noexcept -> Flags {
+    return set ? flag : Flags{};
 }
 
-template <typename Flags>
+template <typename Flags, std::same_as<Flags>... Rest>
     requires std::is_enum_v<Flags>
-constexpr auto flag_of(bool set, Flags flag) noexcept -> std::underlying_type_t<Flags> {
-    return set ? std::to_underlying(flag) : std::underlying_type_t<Flags>{};
+constexpr auto flags_of(Flags first, Rest... rest) noexcept -> Flags {
+    using magic_enum::bitwise_operators::operator|;
+    return (first | ... | rest);
 }
 
 }

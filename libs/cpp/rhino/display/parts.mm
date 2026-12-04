@@ -1,5 +1,6 @@
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <array>
@@ -175,17 +176,19 @@ auto state_of(const List& list, std::uint32_t part, const Interaction& interacti
     const Rows& rows = list.rows;
     const std::uint32_t group = rows.parts[part].group;
     const auto grouped = [&rows, group](std::optional<std::uint32_t> held) { return held.transform([&rows](std::uint32_t index) { return rows.parts[index].group; }) == group; };
-    const auto disabled = [&list, &rows](std::uint32_t index) { return has_flag(rows.parts[index].flags, RasmRhinoPartFlagBitsDisabled) || rows.facts[index].locked || list.marked[index].locked; };
+    const auto disabled = [&list, &rows](std::uint32_t index) {
+        return magic_enum::enum_flags_test(rows.parts[index].flags, RasmRhinoPartFlagsDisabled) || rows.facts[index].locked || list.marked[index].locked;
+    };
     const auto selected = [&list](std::uint32_t index) {
         const RasmRhinoInput& input = list.rows.parts[index].input;
         return list.marked[index].selected || (input.kind == RasmRhinoInputKindChoose && equal(list.values[input.component].current, input.choice));
     };
     const bool faulted = interaction.pressed.transform([](const Press& press) { return press.faulted; }).value_or(false);
-    return has_flag(rows.presence, RasmRhinoPresenceFlagBitsDisabled) || disabled(part) || disabled(group) ? RasmRhinoStyleStateDisabled
-           : grouped(interaction.held())                                                                   ? (faulted ? RasmRhinoStyleStateFaulted : RasmRhinoStyleStatePressed)
-           : selected(part) || selected(group)                                                             ? RasmRhinoStyleStateSelected
-           : grouped(interaction.hovered)                                                                  ? RasmRhinoStyleStateHover
-                                                                                                           : RasmRhinoStyleStateIdle;
+    return magic_enum::enum_flags_test(rows.presence, RasmRhinoPresenceFlagsDisabled) || disabled(part) || disabled(group) ? RasmRhinoStyleStateDisabled
+           : grouped(interaction.held())                                                                                   ? (faulted ? RasmRhinoStyleStateFaulted : RasmRhinoStyleStatePressed)
+           : selected(part) || selected(group)                                                                             ? RasmRhinoStyleStateSelected
+           : grouped(interaction.hovered)                                                                                  ? RasmRhinoStyleStateHover
+                                                                                                                           : RasmRhinoStyleStateIdle;
 }
 
 auto record(List& list, std::uint32_t part, RasmRhinoStyleState from, RasmRhinoStyleState to, Clock::time_point now) -> void {
@@ -465,7 +468,7 @@ auto along(const Reader& reader, const RasmRhinoMotion& motion, const ON_Plane& 
     sample(reader, reader.rows().rails[motion.rail], values, points, tangents);
     const ON_Xform followed = [&] {
         ON_Xform rotation = ON_Xform::IdentityTransformation;
-        if (has_flag(motion.flags, RasmRhinoMotionFlagBitsFollowsTangent) && tangents[0].IsNotZero()) {
+        if (magic_enum::enum_flags_test(motion.flags, RasmRhinoMotionFlagsFollowsTangent) && tangents[0].IsNotZero()) {
             rotation.Rotation(plane.xaxis, tangents[0], plane.origin);
         }
         return rotation;
@@ -570,7 +573,7 @@ auto place(const Reader& reader, const View& view, Clock::time_point now) -> voi
         .shown = shown,
         .copies = copies > 1L && std::in_range<std::uint32_t>(copies) ? static_cast<std::uint32_t>(copies) : 1U,
         .state = placement.state,
-        .visible = framed.ahead && shown > 0.0 && !has_flag(reader.rows().presence, RasmRhinoPresenceFlagBitsHidden),
+        .visible = framed.ahead && shown > 0.0 && !magic_enum::enum_flags_test(reader.rows().presence, RasmRhinoPresenceFlagsHidden),
     };
     if (placement.visible) {
         placement.opacity = look_of(reader, now).opacity;
@@ -1261,10 +1264,11 @@ auto frame_at(const Reader& reader, const RasmRhinoPlane& axes, const RasmRhinoP
 auto motion_value_of(const Reader& reader, const RasmRhinoMotion& motion, std::size_t index, double value) -> double {
     const std::span<const RasmRhinoScalar> spans = slice(reader.rows().scalars, motion.spans);
     const RasmRhinoComponent& component = reader.rows().components[motion.components.first + index];
-    return spans.size() >= (2U * index) + 2U ? std::lerp(evaluate(reader, spans[2U * index]),
-                                                         evaluate(reader, spans[(2U * index) + 1U]),
-                                                         fraction_of(std::bit_cast<ON_Interval>(component.range), has_flag(component.flags, RasmRhinoComponentFlagBitsLogarithmic), value))
-                                             : value;
+    return spans.size() >= (2U * index) + 2U
+               ? std::lerp(evaluate(reader, spans[2U * index]),
+                           evaluate(reader, spans[(2U * index) + 1U]),
+                           fraction_of(std::bit_cast<ON_Interval>(component.range), magic_enum::enum_flags_test(component.flags, RasmRhinoComponentFlagsLogarithmic), value))
+               : value;
 }
 
 auto motion_of(const Reader& reader, const RasmRhinoMotion& motion, std::span<const double> values) -> ON_Xform {
@@ -1392,7 +1396,7 @@ auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
 auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void {
     const std::optional<View> view = view_of(pipeline);
     const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
-    if (!view || viewport == nullptr || has_flag(list.rows.presence, RasmRhinoPresenceFlagBitsHidden)) {
+    if (!view || viewport == nullptr || magic_enum::enum_flags_test(list.rows.presence, RasmRhinoPresenceFlagsHidden)) {
         return;
     }
     const unsigned int frame = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
@@ -1433,7 +1437,7 @@ auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selec
 auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection) -> std::optional<Hit> {
     const auto found = std::ranges::find(list.evaluations, viewport.RuntimeSerialNumber(), &Evaluation::viewport);
     ON_Xform camera;
-    if (found == list.evaluations.end() || has_flag(list.rows.presence, RasmRhinoPresenceFlagBitsHidden) || !viewport.VP().GetXform(ON::world_cs, ON::camera_cs, camera)) {
+    if (found == list.evaluations.end() || magic_enum::enum_flags_test(list.rows.presence, RasmRhinoPresenceFlagsHidden) || !viewport.VP().GetXform(ON::world_cs, ON::camera_cs, camera)) {
         return std::nullopt;
     }
     Evaluation& evaluation = *found;

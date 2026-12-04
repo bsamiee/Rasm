@@ -1,3 +1,5 @@
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -195,16 +197,22 @@ auto conduit_of(const std::shared_ptr<State>& state, RasmRhinoHandle list, const
     return build_from(
         [&state, list](std::optional<const CRhinoViewport&> bound, std::optional<unsigned int> document, std::optional<Lighting> lighting, ON::active_space space, RasmRhinoConduitFlags flags)
             -> std::unique_ptr<Host> {
-            return std::make_unique<Conduit>(
-                state, list, std::move(lighting), bound, document, space, has_flag(flags, RasmRhinoConduitFlagBitsExclusive), has_flag(flags, RasmRhinoConduitFlagBitsExtents));
+            return std::make_unique<Conduit>(state,
+                                             list,
+                                             std::move(lighting),
+                                             bound,
+                                             document,
+                                             space,
+                                             magic_enum::enum_flags_test(flags, RasmRhinoConduitFlagsExclusive),
+                                             magic_enum::enum_flags_test(flags, RasmRhinoConduitFlagsExtents));
         },
-        ON_UuidIsNil(viewport) ? require(!has_flag(conduit.flags, RasmRhinoConduitFlagBitsExclusive), Refusal::Invalid).transform([] { return std::optional<const CRhinoViewport&>{}; })
+        ON_UuidIsNil(viewport) ? require(!magic_enum::enum_flags_test(conduit.flags, RasmRhinoConduitFlagsExclusive), Refusal::Invalid).transform([] { return std::optional<const CRhinoViewport&>{}; })
                                : present(CRhinoViewport::FromViewportId(viewport), Refusal::Missing).transform([](const CRhinoViewport& found) { return std::optional<const CRhinoViewport&>{found}; }),
         conduit.document == CRhinoDoc::NullRuntimeSerialNumber ? std::expected<std::optional<unsigned int>, Refusal>{std::nullopt}
                                                                : document_of(conduit.document).transform([](const CRhinoDoc& document) { return std::optional{document.RuntimeSerialNumber()}; }),
         lighting_of(conduit),
         space_of(conduit.space),
-        flag_set_of<RasmRhinoConduitFlagBits>(conduit.flags));
+        flag_set_of(conduit.flags));
 }
 
 }

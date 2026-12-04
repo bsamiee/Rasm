@@ -14,12 +14,11 @@ typedef uint32_t RasmRhinoPickMode;
 
 typedef uint32_t RasmRhinoObjectType;
 
-typedef enum RasmRhinoPickFlagBits {
-    RasmRhinoPickFlagBitsSubObjectSelection = 1U << 0U,
-    RasmRhinoPickFlagBitsPickGroups = 1U << 1U,
-} RasmRhinoPickFlagBits;
-
-typedef uint32_t RasmRhinoPickFlags;
+typedef enum RasmRhinoPickFlags : uint32_t {
+    RasmRhinoPickFlagsNone = 0U,
+    RasmRhinoPickFlagsSubObjectSelection = 1U << 0U,
+    RasmRhinoPickFlagsPickGroups = 1U << 1U,
+} RasmRhinoPickFlags;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -41,8 +40,8 @@ typedef struct RasmRhinoPickFilterCallbacks {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_pick_filter_register(RasmRhinoSession* session, RasmRhinoPickFilterCallbacks callbacks, RasmRhinoHandle* filter);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_input_pick_filter_register(RasmRhinoSession* session, RasmRhinoPickFilterCallbacks callbacks, RasmRhinoHandle* filter);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_list_drag(RasmRhinoSession* session, RasmRhinoHandle handle, uint32_t document);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_input_list_drag(RasmRhinoSession* session, RasmRhinoHandle handle, uint32_t document);
 
 RASM_RHINO_END

@@ -1,5 +1,6 @@
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSHapticFeedback.h>
+#include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <array>
@@ -225,7 +226,7 @@ auto transform_constraint(Constraint constraint, const ON_Xform& outer) -> std::
 }
 
 auto rail_of(const display::Reader& reader, const RasmRhinoRail& rail) -> std::shared_ptr<const ON_Curve> {
-    return rail.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_of(reader, rail.places, rail.degree, 0U)}
+    return rail.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_of(reader, rail.places, rail.degree, RasmRhinoPathFlags{})}
                                    : reader.rows().geometries[rail.geometry].visit(Overloaded{
                                          [](const std::shared_ptr<const ON_Curve>& curve) { return curve; },
                                          [](const auto&) -> std::shared_ptr<const ON_Curve> { verbose_abort("rail geometry decoded as a curve holds another class"); },
@@ -432,7 +433,8 @@ auto closest(const Settings& settings, const ON_3dPoint& point, const CRhinoView
         },
         [&](ConstructionPlane) {
             const ON_Plane& plane = viewport.ConstructionPlane().m_plane;
-            return ON_Plane{has_flag(settings.flags, RasmRhinoDragFlagBitsThroughBase) ? settings.base.value_or(plane.origin) : plane.origin, plane.xaxis, plane.yaxis}.ClosestPointTo(point);
+            return ON_Plane{magic_enum::enum_flags_test(settings.flags, RasmRhinoDragFlagsThroughBase) ? settings.base.value_or(plane.origin) : plane.origin, plane.xaxis, plane.yaxis}.ClosestPointTo(
+                point);
         },
         [&](TargetPlane) { return ON_Plane{viewport.VP().TargetPoint(), viewport.VP().CameraZ()}.ClosestPointTo(point); },
         [&point](const VirtualPlane& plane) { return plane.plane.ClosestPointTo(point); },
@@ -454,7 +456,7 @@ auto gauge_of(const display::Reader& reader) -> const ON_Xform& { return reader.
 auto increment_of(const display::Reader& reader, std::uint32_t component) -> double {
     const display::Rows& rows = reader.rows();
     const RasmRhinoComponent& row = rows.components[component];
-    if (!has_flag(row.flags, RasmRhinoComponentFlagBitsAdaptive)) {
+    if (!magic_enum::enum_flags_test(row.flags, RasmRhinoComponentFlagsAdaptive)) {
         return row.increment;
     }
     const double value = reader.list().values[component].current;
@@ -489,7 +491,7 @@ auto value_of(const SolveContext& solving, std::size_t index, double placed) -> 
     const RasmRhinoComponent& component = rows.components[motion.components.first + index];
     const ON_Interval reach{evaluate(solving.reader, spans[2U * index]), evaluate(solving.reader, spans[(2U * index) + 1U])};
     return std::isnormal(reach.Length())
-               ? display::value_at(std::bit_cast<ON_Interval>(component.range), has_flag(component.flags, RasmRhinoComponentFlagBitsLogarithmic), reach.NormalizedParameterAt(placed))
+               ? display::value_at(std::bit_cast<ON_Interval>(component.range), magic_enum::enum_flags_test(component.flags, RasmRhinoComponentFlagsLogarithmic), reach.NormalizedParameterAt(placed))
                      .value_or(solving.current[index])
                : solving.current[index];
 }
@@ -511,12 +513,12 @@ auto along_of(const SolveContext& solving) -> std::optional<double> {
     double whole = 0.0;
     double reached = 0.0;
     const ON_Interval scale{evaluate(solving.reader, rail.from), evaluate(solving.reader, rail.to)};
-    const bool logarithmic = has_flag(rail.flags, RasmRhinoRailFlagBitsLogarithmic);
-    return (!has_flag(rail.flags, RasmRhinoRailFlagBitsByLength) ? std::optional{domain.NormalizedParameterAt(parameter)}
-            : !curve->GetLength(&whole) || !std::isnormal(whole) ? std::nullopt
-            : head.Length() <= 0.0                               ? std::optional{0.0}
-            : curve->GetLength(&reached, 1.0e-8, &head)          ? std::optional{reached / whole}
-                                                                 : std::nullopt)
+    const bool logarithmic = magic_enum::enum_flags_test(rail.flags, RasmRhinoRailFlagsLogarithmic);
+    return (!magic_enum::enum_flags_test(rail.flags, RasmRhinoRailFlagsByLength) ? std::optional{domain.NormalizedParameterAt(parameter)}
+            : !curve->GetLength(&whole) || !std::isnormal(whole)                 ? std::nullopt
+            : head.Length() <= 0.0                                               ? std::optional{0.0}
+            : curve->GetLength(&reached, 1.0e-8, &head)                          ? std::optional{reached / whole}
+                                                                                 : std::nullopt)
         .and_then(
             [&](double along) { return display::value_at(scale, logarithmic, curve->IsClosed() ? along + std::round(display::fraction_of(scale, logarithmic, solving.current[0]) - along) : along); });
 }
@@ -654,7 +656,7 @@ auto limit_of(const display::List& list, display::Evaluation& evaluation, const 
 auto round_to(const RasmRhinoComponent& component, double increment, double value) -> double {
     const double ratio = (component.range.t0 + increment) / component.range.t0;
     return !(increment > 0.0) || !std::isfinite(increment) ? value
-           : has_flag(component.flags, RasmRhinoComponentFlagBitsLogarithmic)
+           : magic_enum::enum_flags_test(component.flags, RasmRhinoComponentFlagsLogarithmic)
                ? (std::isnormal(std::log(ratio)) && component.origin > 0.0 && value > 0.0 ? component.origin * std::pow(ratio, std::round(std::log(value / component.origin) / std::log(ratio)))
                                                                                           : value)
                : component.origin + (std::round((value - component.origin) / increment) * increment);
@@ -708,9 +710,9 @@ auto attract(const display::Reader& reader,
     return std::ranges::fold_left(
                rulers_of(rows, reader.part(), component) | std::views::filter([&](std::uint32_t primitive) {
                    const ON_Xform placed = gauge * reader.at(rows.owners[primitive]).placement().sized;
-                   return has_flag(rows.primitives[primitive].data.ruler.flags, RasmRhinoRulerFlagBitsSnaps) && std::ranges::any_of(reader.cache(primitive).marks.lines, [&](const ON_Line& line) {
-                              return ON_Line{ON_2dPoint{placed * line.from}, ON_2dPoint{placed * line.to}}.MinimumDistanceTo(at) <= pickbox_radius;
-                          });
+                   return magic_enum::enum_flags_test(rows.primitives[primitive].data.ruler.flags, RasmRhinoRulerFlagsSnaps)
+                          && std::ranges::any_of(reader.cache(primitive).marks.lines,
+                                                 [&](const ON_Line& line) { return ON_Line{ON_2dPoint{placed * line.from}, ON_2dPoint{placed * line.to}}.MinimumDistanceTo(at) <= pickbox_radius; });
                }),
                rested,
                [&](const std::optional<Pull>& best, std::uint32_t primitive) {
@@ -838,7 +840,7 @@ auto follow_pointer(display::List& list, display::Evaluation& evaluation, Hold& 
     const RasmRhinoRange pressure = drag_of(rows, drag.part)->pressure;
     const std::optional<double> pressed = pressure.count == 0U ? std::nullopt : pointer.pressure.and_then([&](double force) {
         const RasmRhinoComponent& gripped = rows.components[pressure.first];
-        return display::value_at(std::bit_cast<ON_Interval>(gripped.range), has_flag(gripped.flags, RasmRhinoComponentFlagBitsLogarithmic), std::clamp(force, 0.0, 1.0));
+        return display::value_at(std::bit_cast<ON_Interval>(gripped.range), magic_enum::enum_flags_test(gripped.flags, RasmRhinoComponentFlagsLogarithmic), std::clamp(force, 0.0, 1.0));
     });
     if (pressed) {
         settlement.settled[pressure.first] = *pressed;
@@ -889,7 +891,7 @@ auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const
     const RasmRhinoPart& row = rows.parts[part];
     std::vector<std::uint32_t> components;
     std::ranges::set_union(rows.facts[part].writes, display::indices_of(row.step), std::back_inserter(components));
-    return require(!has_flag(row.flags, RasmRhinoPartFlagBitsDisabled) && !has_flag(rows.presence, RasmRhinoPresenceFlagBitsDisabled)
+    return require(!magic_enum::enum_flags_test(row.flags, RasmRhinoPartFlagsDisabled) && !magic_enum::enum_flags_test(rows.presence, RasmRhinoPresenceFlagsDisabled)
                        && !std::ranges::all_of(components, [&rows](std::uint32_t component) { return display::is_locked(rows, component); }),
                    Refusal::Declined)
         .and_then([&] { return evaluation_at(target, viewport, pointer.at); })
@@ -975,19 +977,20 @@ auto apply_move(display::List& list, Hold& held, std::uint32_t component, double
 auto step_value(const display::List& list, std::uint32_t component, double value, double steps) -> double {
     const RasmRhinoComponent& row = list.rows.components[component];
     const auto range = std::bit_cast<ON_Interval>(row.range);
-    return std::clamp(round_to(row,
-                               row.increment,
-                               has_flag(row.flags, RasmRhinoComponentFlagBitsLogarithmic) ? value * std::pow((row.range.t0 + row.increment) / row.range.t0, steps) : value + (steps * row.increment)),
-                      range.Min(),
-                      range.Max());
+    return std::clamp(
+        round_to(row,
+                 row.increment,
+                 magic_enum::enum_flags_test(row.flags, RasmRhinoComponentFlagsLogarithmic) ? value * std::pow((row.range.t0 + row.increment) / row.range.t0, steps) : value + (steps * row.increment)),
+        range.Min(),
+        range.Max());
 }
 
 auto increments_across(const display::List& list, std::uint32_t component) -> double {
     const RasmRhinoComponent& row = list.rows.components[component];
     const auto soft = std::bit_cast<ON_Interval>(row.soft);
     const ON_Interval shown = soft.IsInterval() ? soft : std::bit_cast<ON_Interval>(row.range);
-    const double across = has_flag(row.flags, RasmRhinoComponentFlagBitsLogarithmic) ? std::log(shown.Max() / shown.Min()) / std::log((row.range.t0 + row.increment) / row.range.t0)
-                                                                                     : (shown.Max() - shown.Min()) / row.increment;
+    const double across = magic_enum::enum_flags_test(row.flags, RasmRhinoComponentFlagsLogarithmic) ? std::log(shown.Max() / shown.Min()) / std::log((row.range.t0 + row.increment) / row.range.t0)
+                                                                                                     : (shown.Max() - shown.Min()) / row.increment;
     return std::isfinite(across) && across > 0.0 ? across : 0.0;
 }
 
@@ -1007,14 +1010,14 @@ auto gear_of(std::uint32_t modifiers) -> double {
 // --- [GETTERS]
 
 auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void {
-    const auto flag = [mask = settings.flags](RasmRhinoDragFlagBits bit) { return has_flag(mask, bit); };
-    const auto permits = [&flag](RasmRhinoDragFlagBits bit) -> BOOL32 { return flag(bit) ? TRUE : FALSE; };
+    const auto flag = [mask = settings.flags](RasmRhinoDragFlags bit) { return magic_enum::enum_flags_test(mask, bit); };
+    const auto permits = [&flag](RasmRhinoDragFlags bit) -> BOOL32 { return flag(bit) ? TRUE : FALSE; };
     auto* const xform = dynamic_cast<CRhinoGetXform*>(&getter);
     settings.constraint.visit(Overloaded{
         [](std::monostate) {},
         [&getter]<typename Shape>(const Shape& shape) { getter.Constrain(shape); },
         [&](const ON_Plane& plane) { getter.Constrain(plane, settings.elevator != 0); },
-        [&getter, off = flag(RasmRhinoDragFlagBitsOffObject)](const Geometric& geometric) {
+        [&getter, off = flag(RasmRhinoDragFlagsOffObject)](const Geometric& geometric) {
             geometric.geometry.visit(Overloaded{
                 [&getter, off](const std::shared_ptr<const ON_Curve>& curve) { getter.Constrain(*curve, off); },
                 [&getter, off](const std::shared_ptr<const ON_Surface>& surface) { getter.Constrain(*surface, off); },
@@ -1024,7 +1027,7 @@ auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void {
                 [](const auto&) {},
             });
         },
-        [&](ConstructionPlane) { getter.ConstrainToConstructionPlane(flag(RasmRhinoDragFlagBitsThroughBase), flag(RasmRhinoDragFlagBitsProjectsSnaps)); },
+        [&](ConstructionPlane) { getter.ConstrainToConstructionPlane(flag(RasmRhinoDragFlagsThroughBase), flag(RasmRhinoDragFlagsProjectsSnaps)); },
         [&getter](TargetPlane) { getter.ConstrainToTargetPlane(); },
         [&getter](const VirtualPlane& virtual_plane) { getter.ConstrainToVirtualCPlaneIntersection(virtual_plane.plane); },
     });
@@ -1043,16 +1046,16 @@ auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void {
     for (const ON_3dPoint& point : settings.construction_points) {
         getter.AddConstructionPoint(point);
     }
-    getter.PermitObjectSnap(permits(RasmRhinoDragFlagBitsObjectSnap));
-    getter.PermitOrthoSnap(permits(RasmRhinoDragFlagBitsOrtho));
-    if (settings.base && flag(RasmRhinoDragFlagBitsTrackingLine)) {
+    getter.PermitObjectSnap(permits(RasmRhinoDragFlagsObjectSnap));
+    getter.PermitOrthoSnap(permits(RasmRhinoDragFlagsOrtho));
+    if (settings.base && flag(RasmRhinoDragFlagsTrackingLine)) {
         getter.DrawLineFromPoint(*settings.base, TRUE);
     }
-    getter.PermitFromOption(permits(RasmRhinoDragFlagBitsFrom));
-    getter.PermitTabMode(flag(RasmRhinoDragFlagBitsTab));
-    getter.EnableCurveSnapTangentBar(permits(RasmRhinoDragFlagBitsCurveMarks));
-    getter.EnableCurveSnapPerpBar(permits(RasmRhinoDragFlagBitsCurveMarks));
-    getter.EnableCurveSnapArrow(permits(RasmRhinoDragFlagBitsCurveMarks));
+    getter.PermitFromOption(permits(RasmRhinoDragFlagsFrom));
+    getter.PermitTabMode(flag(RasmRhinoDragFlagsTab));
+    getter.EnableCurveSnapTangentBar(permits(RasmRhinoDragFlagsCurveMarks));
+    getter.EnableCurveSnapPerpBar(permits(RasmRhinoDragFlagsCurveMarks));
+    getter.EnableCurveSnapArrow(permits(RasmRhinoDragFlagsCurveMarks));
     getter.PermitElevatorMode(settings.elevator);
     if (xform != nullptr) {
         for (const CRhinoObjRef& preview : settings.previews) {
@@ -1077,7 +1080,7 @@ auto apply(const Settings& settings, CRhinoGripUserInterfaceObject& grip) -> voi
         },
         [](const auto&) {},
     });
-    grip.PermitObjectSnap(has_flag(settings.flags, RasmRhinoDragFlagBitsObjectSnap));
+    grip.PermitObjectSnap(magic_enum::enum_flags_test(settings.flags, RasmRhinoDragFlagsObjectSnap));
     grip.AddSnapPoints(static_cast<int>(settings.snap_points.size()), settings.snap_points.data());
 }
 

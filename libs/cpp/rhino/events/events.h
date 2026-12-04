@@ -9,7 +9,7 @@ RASM_RHINO_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum RasmRhinoEventKind {
+typedef enum RasmRhinoEventKind : uint32_t {
     RasmRhinoEventKindUpdateObjectMesh,
     RasmRhinoEventKindDeleteLayerCheck,
     RasmRhinoEventKindAliasTable,
@@ -59,14 +59,13 @@ typedef enum RasmRhinoEventKind {
     RasmRhinoEventKindRenderWindowPostEffectOnOff,
 } RasmRhinoEventKind;
 
-typedef enum RasmRhinoHeadlessFlagBits {
-    RasmRhinoHeadlessFlagBitsDocuments = 1U << 0U,
-    RasmRhinoHeadlessFlagBitsApplication = 1U << 1U,
-} RasmRhinoHeadlessFlagBits;
+typedef enum RasmRhinoHeadlessFlags : uint32_t {
+    RasmRhinoHeadlessFlagsNone = 0U,
+    RasmRhinoHeadlessFlagsDocuments = 1U << 0U,
+    RasmRhinoHeadlessFlagsApplication = 1U << 1U,
+} RasmRhinoHeadlessFlags;
 
-typedef uint32_t RasmRhinoHeadlessFlags;
-
-typedef enum RasmRhinoAliasEvent {
+typedef enum RasmRhinoAliasEvent : uint32_t {
     RasmRhinoAliasEventAdded,
     RasmRhinoAliasEventDeleted,
     RasmRhinoAliasEventUndeleted,
@@ -75,7 +74,7 @@ typedef enum RasmRhinoAliasEvent {
     RasmRhinoAliasEventCurrent,
 } RasmRhinoAliasEvent;
 
-typedef enum RasmRhinoRenderingInfo {
+typedef enum RasmRhinoRenderingInfo : uint32_t {
     RasmRhinoRenderingInfoDithering,
     RasmRhinoRenderingInfoCustomReflectiveEnvironment,
     RasmRhinoRenderingInfoRhinoSettings,
@@ -85,13 +84,13 @@ typedef enum RasmRhinoRenderingInfo {
     RasmRhinoRenderingInfoPostEffects,
 } RasmRhinoRenderingInfo;
 
-typedef enum RasmRhinoRenderMeshChange {
+typedef enum RasmRhinoRenderMeshChange : uint32_t {
     RasmRhinoRenderMeshChangeSingleObject,
     RasmRhinoRenderMeshChangeWholeDocument,
     RasmRhinoRenderMeshChangeDocumentRenderMeshes,
 } RasmRhinoRenderMeshChange;
 
-typedef enum RasmRhinoContentKind {
+typedef enum RasmRhinoContentKind : uint32_t {
     RasmRhinoContentKindUnset,
     RasmRhinoContentKindMaterial,
     RasmRhinoContentKindEnvironment,
@@ -127,7 +126,7 @@ typedef struct RasmRhinoEventWatcherCallbacks {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_events_watcher_register(
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_events_watcher_register(
     RasmRhinoSession* session, RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, RasmRhinoUuid subject, RasmRhinoEventWatcherCallbacks callbacks, RasmRhinoHandle* handle);
 
 RASM_RHINO_END

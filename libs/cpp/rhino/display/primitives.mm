@@ -1,4 +1,5 @@
 #include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <array>
@@ -217,7 +218,7 @@ auto cache_digest_of(const Reader& reader, std::uint32_t primitive) -> ON_SHA1_H
 // --- [CURVES]
 
 auto curve_through(ON_3dPointArray points, int degree, RasmRhinoPathFlags flags) -> std::unique_ptr<ON_Curve> {
-    const bool closed = has_flag(flags, RasmRhinoPathFlagBitsClosed);
+    const bool closed = magic_enum::enum_flags_test(flags, RasmRhinoPathFlagsClosed);
     const int count = points.Count();
     if (degree <= 1) {
         const ON_3dPoint first = points[0];
@@ -226,7 +227,7 @@ auto curve_through(ON_3dPointArray points, int degree, RasmRhinoPathFlags flags)
         }
         return std::make_unique<ON_PolylineCurve>(points);
     }
-    if (has_flag(flags, RasmRhinoPathFlagBitsInterpolated)) {
+    if (magic_enum::enum_flags_test(flags, RasmRhinoPathFlagsInterpolated)) {
         return std::unique_ptr<ON_Curve>{RhinoInterpCurve(degree, points, nullptr, nullptr, closed ? 3 : 0)};
     }
     const int order = std::min(degree + 1, count);
@@ -286,9 +287,9 @@ auto grade(const Reader& reader, RasmRhinoRange fill, ON_Hatch hatch) -> ON_Hatc
 // --- [SHAPES]
 
 auto normal_of(const RasmRhinoShape& shape) noexcept -> CRhinoWidgetGeometry::eDrawNormal {
-    const bool backward = has_flag(shape.flags, RasmRhinoShapeFlagBitsNormalBackward);
-    return has_flag(shape.flags, RasmRhinoShapeFlagBitsNormalForward) ? (backward ? CRhinoWidgetGeometry::dn_both : CRhinoWidgetGeometry::dn_forward)
-                                                                      : (backward ? CRhinoWidgetGeometry::dn_backward : CRhinoWidgetGeometry::dn_none);
+    const bool backward = magic_enum::enum_flags_test(shape.flags, RasmRhinoShapeFlagsNormalBackward);
+    return magic_enum::enum_flags_test(shape.flags, RasmRhinoShapeFlagsNormalForward) ? (backward ? CRhinoWidgetGeometry::dn_both : CRhinoWidgetGeometry::dn_forward)
+                                                                                      : (backward ? CRhinoWidgetGeometry::dn_backward : CRhinoWidgetGeometry::dn_none);
 }
 
 auto snaps_of(const RasmRhinoShape& shape) noexcept -> eRhSnapGeom {
@@ -323,7 +324,7 @@ auto record_shape(const RasmRhinoShape& shape) -> std::vector<Stroke> {
     Recorder recorder;
     const std::optional<CRhinoWidgetGeometry::CSweep> sweep = sweep_of(shape.sweep);
     const CRhinoWidgetGeometry::CSweep* const swept = sweep ? &*sweep : nullptr;
-    const bool capped = has_flag(shape.flags, RasmRhinoShapeFlagBitsCapped);
+    const bool capped = magic_enum::enum_flags_test(shape.flags, RasmRhinoShapeFlagsCapped);
     switch (shape.kind) {
     case RasmRhinoShapeKindBox:
         source.AddBoxToDrawCache(recorder, ON_Xform::IdentityTransformation, ON_nil_uuid);

@@ -9,34 +9,31 @@ RASM_RHINO_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum RasmRhinoBitmapFormat {
+typedef enum RasmRhinoBitmapFormat : uint32_t {
     RasmRhinoBitmapFormatRgba32f,
     RasmRhinoBitmapFormatRgba16f,
     RasmRhinoBitmapFormatRgba8,
     RasmRhinoBitmapFormatBgra8,
 } RasmRhinoBitmapFormat;
 
-typedef enum RasmRhinoBitmapFlagBits {
-    RasmRhinoBitmapFlagBitsBottomUp = 1U << 0U,
-} RasmRhinoBitmapFlagBits;
+typedef enum RasmRhinoBitmapFlags : uint32_t {
+    RasmRhinoBitmapFlagsNone = 0U,
+    RasmRhinoBitmapFlagsBottomUp = 1U << 0U,
+} RasmRhinoBitmapFlags;
 
-typedef uint32_t RasmRhinoBitmapFlags;
+typedef enum RasmRhinoFrameFlags : uint32_t {
+    RasmRhinoFrameFlagsNone = 0U,
+    RasmRhinoFrameFlagsThickDisplayActive = 1U << 0U,
+    RasmRhinoFrameFlagsDisplayPrecisionErrorGreater = 1U << 1U,
+} RasmRhinoFrameFlags;
 
-typedef enum RasmRhinoFrameFlagBits {
-    RasmRhinoFrameFlagBitsThickDisplayActive = 1U << 0U,
-    RasmRhinoFrameFlagBitsDisplayPrecisionErrorGreater = 1U << 1U,
-} RasmRhinoFrameFlagBits;
-
-typedef uint32_t RasmRhinoFrameFlags;
-
-typedef enum RasmRhinoFramePushFlagBits {
-    RasmRhinoFramePushFlagBitsClearsDepth = 1U << 0U,
-    RasmRhinoFramePushFlagBitsSavesAttributes = 1U << 1U,
-    RasmRhinoFramePushFlagBitsSavesBackBuffer = 1U << 2U,
-    RasmRhinoFramePushFlagBitsDisablesColorWrite = 1U << 3U,
-} RasmRhinoFramePushFlagBits;
-
-typedef uint32_t RasmRhinoFramePushFlags;
+typedef enum RasmRhinoFramePushFlags : uint32_t {
+    RasmRhinoFramePushFlagsNone = 0U,
+    RasmRhinoFramePushFlagsClearsDepth = 1U << 0U,
+    RasmRhinoFramePushFlagsSavesAttributes = 1U << 1U,
+    RasmRhinoFramePushFlagsSavesBackBuffer = 1U << 2U,
+    RasmRhinoFramePushFlagsDisablesColorWrite = 1U << 3U,
+} RasmRhinoFramePushFlags;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -78,23 +75,21 @@ typedef struct RasmRhinoPriorFrame RasmRhinoPriorFrame;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_frame_read(void* pipeline, double tolerance, RasmRhinoFrame* frame);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_display_frame_read(void* pipeline, double tolerance, RasmRhinoFrame* frame);
 
-__attribute__((nothrow)) RasmRhinoStatus
+[[gnu::nothrow]] RasmRhinoStatus
 rasm_rhino_display_frame_push(void* pipeline, const void* _Nullable projection, const void* _Nullable lights, RasmRhinoFramePushFlags flags, RasmRhinoPriorFrame* _Nullable* _Nonnull prior);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_frame_pop(void* pipeline, RasmRhinoPriorFrame* prior);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_display_frame_pop(void* pipeline, RasmRhinoPriorFrame* prior);
 
-__attribute__((nothrow)) RasmRhinoStatus
-rasm_rhino_display_depth_read(void* pipeline, RasmRhinoViewportRectangle region, float* pixels, size_t count, float* _Nullable min_depth, float* _Nullable max_depth);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_display_depth_read(void* pipeline, RasmRhinoViewportRectangle region, float* pixels, size_t count, float* _Nullable min_depth, float* _Nullable max_depth);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_bitmap_image_define(RasmRhinoSession* session, RasmRhinoBitmap bitmap, RasmRhinoHandle* image);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_display_bitmap_image_define(RasmRhinoSession* session, RasmRhinoBitmap bitmap, RasmRhinoHandle* image);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_svg_image_define(RasmRhinoSession* session, const void* svg, RasmRhinoHandle* image);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_display_svg_image_define(RasmRhinoSession* session, const void* svg, RasmRhinoHandle* image);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_image_draw(RasmRhinoSession* session, void* pipeline, RasmRhinoHandle image, RasmRhinoViewportRectangle destination);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_display_image_draw(RasmRhinoSession* session, void* pipeline, RasmRhinoHandle image, RasmRhinoViewportRectangle destination);
 
-__attribute__((nothrow)) RasmRhinoStatus
-rasm_rhino_display_perspective_match(uint32_t view, const RasmRhinoPoint* _Nullable world, const RasmRhinoScreenPoint* _Nullable screen, size_t count, void* viewport);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_display_perspective_match(uint32_t view, const RasmRhinoPoint* _Nullable world, const RasmRhinoScreenPoint* _Nullable screen, size_t count, void* viewport);
 
 RASM_RHINO_END

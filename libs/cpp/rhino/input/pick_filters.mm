@@ -53,7 +53,7 @@ public:
                                          .view = CRhinoView::RuntimeSerialNumber(context.m_view),
                                          .style = std::to_underlying(context.m_pick_style),
                                          .mode = std::to_underlying(context.m_pick_mode),
-                                         .flags = flag_of(context.m_bSubSelect, RasmRhinoPickFlagBitsSubObjectSelection) | flag_of(context.m_bPickGroups, RasmRhinoPickFlagBitsPickGroups),
+                                         .flags = flags_of(flag_of(context.m_bSubSelect, RasmRhinoPickFlagsSubObjectSelection), flag_of(context.m_bPickGroups, RasmRhinoPickFlagsPickGroups)),
                                      })
                                      .has_value();
         return answered && registration_ ? accepted != 0U : CRhinoPickFilter::IsAcceptableCandidate(context, object, ignore_selection_state, ignore_layer_locking, ignore_layer_visibility);

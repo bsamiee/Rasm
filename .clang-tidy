@@ -378,7 +378,7 @@ CustomChecks:
           match typeLoc(anyOf(pointerTypeLoc(declared), qualifiedTypeLoc(hasUnqualifiedLoc(pointerTypeLoc()), declared)), unless(isExpansionInSystemHeader()), header, c).bind("pointer")
       Diagnostic:
           - BindName: entry
-            Message: 'C entry without `nothrow`, declare `__attribute__((nothrow))` and define it `noexcept`'
+            Message: 'C entry without `nothrow`, declare `[[gnu::nothrow]]` and define it `noexcept`'
           - BindName: type
             Message: '`bool`, character, or `long` type in a C declaration, write a fixed-width integer type'
           - BindName: pointer

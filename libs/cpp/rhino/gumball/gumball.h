@@ -17,27 +17,26 @@ typedef int32_t RasmRhinoGumballScaleMode;
 
 // --- [APPEARANCE]
 
-typedef enum RasmRhinoGumballControlFlagBits {
-    RasmRhinoGumballControlFlagBitsRelocate = 1U << 0U,
-    RasmRhinoGumballControlFlagBitsMenu = 1U << 1U,
-    RasmRhinoGumballControlFlagBitsTranslateX = 1U << 2U,
-    RasmRhinoGumballControlFlagBitsTranslateY = 1U << 3U,
-    RasmRhinoGumballControlFlagBitsTranslateZ = 1U << 4U,
-    RasmRhinoGumballControlFlagBitsTranslateXY = 1U << 5U,
-    RasmRhinoGumballControlFlagBitsTranslateYZ = 1U << 6U,
-    RasmRhinoGumballControlFlagBitsTranslateZX = 1U << 7U,
-    RasmRhinoGumballControlFlagBitsRotateX = 1U << 8U,
-    RasmRhinoGumballControlFlagBitsRotateY = 1U << 9U,
-    RasmRhinoGumballControlFlagBitsRotateZ = 1U << 10U,
-    RasmRhinoGumballControlFlagBitsScaleX = 1U << 11U,
-    RasmRhinoGumballControlFlagBitsScaleY = 1U << 12U,
-    RasmRhinoGumballControlFlagBitsScaleZ = 1U << 13U,
-    RasmRhinoGumballControlFlagBitsExtrudeX = 1U << 14U,
-    RasmRhinoGumballControlFlagBitsExtrudeY = 1U << 15U,
-    RasmRhinoGumballControlFlagBitsExtrudeZ = 1U << 16U,
-} RasmRhinoGumballControlFlagBits;
-
-typedef uint32_t RasmRhinoGumballControlFlags;
+typedef enum RasmRhinoGumballControlFlags : uint32_t {
+    RasmRhinoGumballControlFlagsNone = 0U,
+    RasmRhinoGumballControlFlagsRelocate = 1U << 0U,
+    RasmRhinoGumballControlFlagsMenu = 1U << 1U,
+    RasmRhinoGumballControlFlagsTranslateX = 1U << 2U,
+    RasmRhinoGumballControlFlagsTranslateY = 1U << 3U,
+    RasmRhinoGumballControlFlagsTranslateZ = 1U << 4U,
+    RasmRhinoGumballControlFlagsTranslateXY = 1U << 5U,
+    RasmRhinoGumballControlFlagsTranslateYZ = 1U << 6U,
+    RasmRhinoGumballControlFlagsTranslateZX = 1U << 7U,
+    RasmRhinoGumballControlFlagsRotateX = 1U << 8U,
+    RasmRhinoGumballControlFlagsRotateY = 1U << 9U,
+    RasmRhinoGumballControlFlagsRotateZ = 1U << 10U,
+    RasmRhinoGumballControlFlagsScaleX = 1U << 11U,
+    RasmRhinoGumballControlFlagsScaleY = 1U << 12U,
+    RasmRhinoGumballControlFlagsScaleZ = 1U << 13U,
+    RasmRhinoGumballControlFlagsExtrudeX = 1U << 14U,
+    RasmRhinoGumballControlFlagsExtrudeY = 1U << 15U,
+    RasmRhinoGumballControlFlagsExtrudeZ = 1U << 16U,
+} RasmRhinoGumballControlFlags;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -83,15 +82,15 @@ typedef struct RasmRhinoGumballDrag {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus
+[[gnu::nothrow]] RasmRhinoStatus
 rasm_rhino_gumball_frame_read(uint32_t document, const RasmRhinoUuid* _Nullable objects, size_t object_count, const RasmRhinoPlane* _Nullable plane, RasmRhinoGumballFrame* frame);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_gumball_drag(uint32_t document,
-                                                                 const RasmRhinoGumballAppearance* appearance,
-                                                                 const RasmRhinoUuid* _Nullable objects,
-                                                                 size_t object_count,
-                                                                 const RasmRhinoVector* _Nullable directions,
-                                                                 size_t direction_count,
-                                                                 RasmRhinoGumballDrag* drag);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_gumball_drag(uint32_t document,
+                                                         const RasmRhinoGumballAppearance* appearance,
+                                                         const RasmRhinoUuid* _Nullable objects,
+                                                         size_t object_count,
+                                                         const RasmRhinoVector* _Nullable directions,
+                                                         size_t direction_count,
+                                                         RasmRhinoGumballDrag* drag);
 
 RASM_RHINO_END

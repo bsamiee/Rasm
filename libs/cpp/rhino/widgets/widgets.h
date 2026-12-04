@@ -18,8 +18,8 @@ typedef struct RasmRhinoObjectHost {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_widgets_object_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoObjectHost* object_host, RasmRhinoHandle* host);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_widgets_object_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoObjectHost* object_host, RasmRhinoHandle* host);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_widgets_phantom_object_add(RasmRhinoSession* session, RasmRhinoHandle list, uint32_t document, RasmRhinoHandle* host);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_widgets_phantom_object_add(RasmRhinoSession* session, RasmRhinoHandle list, uint32_t document, RasmRhinoHandle* host);
 
 RASM_RHINO_END

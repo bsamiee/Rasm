@@ -4,42 +4,33 @@
 #include <stdint.h>
 
 #ifdef __cplusplus
-#define RASM_METAL_BEGIN \
-    extern "C" { \
-    _Pragma("clang assume_nonnull begin")
-#define RASM_METAL_END \
-    _Pragma("clang assume_nonnull end") \
-    }
-#else
-#define RASM_METAL_BEGIN _Pragma("clang assume_nonnull begin")
-#define RASM_METAL_END _Pragma("clang assume_nonnull end")
+extern "C" {
 #endif
 
-RASM_METAL_BEGIN
+#pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum RasmMetalDenoiseKind {
+typedef enum RasmMetalDenoiseKind : uint32_t {
     RasmMetalDenoiseKindBeauty,
     RasmMetalDenoiseKindLightmap,
     RasmMetalDenoiseKindAlbedo,
     RasmMetalDenoiseKindNormal,
 } RasmMetalDenoiseKind;
 
-typedef enum RasmMetalDenoiseQuality {
+typedef enum RasmMetalDenoiseQuality : uint32_t {
     RasmMetalDenoiseQualityDefault,
     RasmMetalDenoiseQualityFast,
     RasmMetalDenoiseQualityBalanced,
     RasmMetalDenoiseQualityHigh,
 } RasmMetalDenoiseQuality;
 
-typedef enum RasmMetalDenoiseFlagBits {
-    RasmMetalDenoiseFlagBitsHdr = 1U << 0U,
-    RasmMetalDenoiseFlagBitsCleanAux = 1U << 1U,
-    RasmMetalDenoiseFlagBitsDirectional = 1U << 2U,
-} RasmMetalDenoiseFlagBits;
-
-typedef uint32_t RasmMetalDenoiseFlags;
+typedef enum RasmMetalDenoiseFlags : uint32_t {
+    RasmMetalDenoiseFlagsNone = 0U,
+    RasmMetalDenoiseFlagsHdr = 1U << 0U,
+    RasmMetalDenoiseFlagsCleanAux = 1U << 1U,
+    RasmMetalDenoiseFlagsDirectional = 1U << 2U,
+} RasmMetalDenoiseFlags;
 
 typedef uint8_t (*RasmMetalProgressCallback)(void* _Nullable context, double progress);
 
@@ -60,7 +51,7 @@ typedef struct RasmMetalDenoiseRequest {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-typedef enum RasmMetalStatus {
+typedef enum RasmMetalStatus : uint32_t {
     RasmMetalStatusDone,
     RasmMetalStatusDeclined,
     RasmMetalStatusInvalid,
@@ -75,16 +66,20 @@ typedef struct RasmMetalDenoiser RasmMetalDenoiser;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmMetalStatus rasm_metal_denoiser_create(uint64_t interface_digest, void* command_queue, RasmMetalDenoiser* _Nullable* _Nonnull denoiser);
+[[gnu::nothrow]] RasmMetalStatus rasm_metal_denoiser_create(uint64_t interface_digest, void* command_queue, RasmMetalDenoiser* _Nullable* _Nonnull denoiser);
 
-__attribute__((nothrow)) void rasm_metal_denoiser_destroy(RasmMetalDenoiser* denoiser);
+[[gnu::nothrow]] void rasm_metal_denoiser_destroy(RasmMetalDenoiser* denoiser);
 
-__attribute__((nothrow)) RasmMetalStatus rasm_metal_denoiser_execute(RasmMetalDenoiser* denoiser, const RasmMetalDenoiseRequest* request);
+[[gnu::nothrow]] RasmMetalStatus rasm_metal_denoiser_execute(RasmMetalDenoiser* denoiser, const RasmMetalDenoiseRequest* request);
 
-__attribute__((nothrow)) void* _Nullable rasm_metal_mps_convolution_create(void* device, uint32_t width, uint32_t height, const float* weights);
+[[gnu::nothrow]] void* _Nullable rasm_metal_mps_convolution_create(void* device, uint32_t width, uint32_t height, const float* weights);
 
-__attribute__((nothrow)) void* _Nullable rasm_metal_fx_spatial_descriptor_create(void);
+[[gnu::nothrow]] void* _Nullable rasm_metal_fx_spatial_descriptor_create();
 
-__attribute__((nothrow)) void* _Nullable rasm_metal_fx_temporal_descriptor_create(void);
+[[gnu::nothrow]] void* _Nullable rasm_metal_fx_temporal_descriptor_create();
 
-RASM_METAL_END
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif

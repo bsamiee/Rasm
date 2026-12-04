@@ -1,3 +1,5 @@
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include <array>
 #include <cmath>
 #include <concepts>
@@ -60,7 +62,7 @@ auto cell_row_of(const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, 
 }
 
 auto state_of(const display::List& list, bool faulted) -> RasmRhinoStyleState {
-    return faulted ? RasmRhinoStyleStateFaulted : has_flag(list.rows.presence, RasmRhinoPresenceFlagBitsDisabled) ? RasmRhinoStyleStateDisabled : RasmRhinoStyleStateIdle;
+    return faulted ? RasmRhinoStyleStateFaulted : magic_enum::enum_flags_test(list.rows.presence, RasmRhinoPresenceFlagsDisabled) ? RasmRhinoStyleStateDisabled : RasmRhinoStyleStateIdle;
 }
 
 auto extent_of(display::List& list, const RasmRhinoCell& row, display::Clock::time_point now) -> float {

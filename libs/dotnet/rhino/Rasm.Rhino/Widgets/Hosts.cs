@@ -344,7 +344,7 @@ internal sealed unsafe class WidgetPeer<T>(
          from lowered in candidate.Lowered(widget, presence, host, Stated(fresh), refresh)
          select fresh).Scoped(scope);
 
-    private RasmRhinoPresenceFlagBits Stated(Declarations<T> fresh) => binding.Follows || fresh.Reads ? RasmRhinoPresenceFlagBits.Follows : default;
+    private RasmRhinoPresenceFlags Stated(Declarations<T> fresh) => binding.Follows || fresh.Reads ? RasmRhinoPresenceFlags.Follows : default;
 
     private Unit Swapped(T next, Declarations<T> fresh, Option<Error> refusal) {
         (accepted, candidate) = (candidate, accepted);

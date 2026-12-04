@@ -37,9 +37,9 @@ public readonly ref struct PickCandidate {
 
     public PickMode PickMode => candidate.mode;
 
-    public bool PickGroupsEnabled => candidate.flags.HasFlag(RasmRhinoPickFlagBits.PickGroups);
+    public bool PickGroupsEnabled => candidate.flags.HasFlag(RasmRhinoPickFlags.PickGroups);
 
-    public bool SubObjectSelectionEnabled => candidate.flags.HasFlag(RasmRhinoPickFlagBits.SubObjectSelection);
+    public bool SubObjectSelectionEnabled => candidate.flags.HasFlag(RasmRhinoPickFlags.SubObjectSelection);
 }
 
 public sealed record PickFilterDefinition {

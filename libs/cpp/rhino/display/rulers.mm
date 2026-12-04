@@ -1,3 +1,5 @@
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -94,7 +96,7 @@ struct RulerContext {
 // --- [TRACKS]
 
 auto track_of(const Reader& reader, const RasmRhinoRail& rail) -> std::optional<Track> {
-    std::unique_ptr<ON_Curve> built = rail.places.count != 0U ? curve_of(reader, rail.places, rail.degree, 0U) : nullptr;
+    std::unique_ptr<ON_Curve> built = rail.places.count != 0U ? curve_of(reader, rail.places, rail.degree, RasmRhinoPathFlags{}) : nullptr;
     const ON_Curve* const curve = rail.places.count != 0U ? built.get() : &cast<ON_Curve>(reader.rows().geometries[rail.geometry])->get();
     if (curve == nullptr) {
         return std::nullopt;
@@ -103,8 +105,8 @@ auto track_of(const Reader& reader, const RasmRhinoRail& rail) -> std::optional<
         .built = std::move(built),
         .curve = *curve,
         .range = ON_Interval{evaluate(reader, rail.from), evaluate(reader, rail.to)},
-        .by_length = has_flag(rail.flags, RasmRhinoRailFlagBitsByLength),
-        .logarithmic = has_flag(rail.flags, RasmRhinoRailFlagBitsLogarithmic),
+        .by_length = magic_enum::enum_flags_test(rail.flags, RasmRhinoRailFlagsByLength),
+        .logarithmic = magic_enum::enum_flags_test(rail.flags, RasmRhinoRailFlagsLogarithmic),
         .closed = curve->IsClosed(),
     };
 }
@@ -337,7 +339,7 @@ auto rank_of(const RulerContext& context, const RasmRhinoGraduation& graduation,
     std::vector<double> parameters = parameters_of(context.track, values);
     std::vector<ON_2dPoint> screen =
         points_at(context.track, parameters) | std::views::transform([&context](const ON_3dPoint& point) { return flat_of(context.view, point); }) | std::ranges::to<std::vector>();
-    std::vector<Run> runs = has_flag(ruler.flags, RasmRhinoRulerFlagBitsLabels)
+    std::vector<Run> runs = magic_enum::enum_flags_test(ruler.flags, RasmRhinoRulerFlagsLabels)
                                 ? majors | std::views::transform([&](const Major& major) {
                                       return measure(tick_label_of(context.reader.list(), graduation, major.value, major.index, context.view.get().document),
                                                      context.reader.rows().fonts[lettering.font].get(),
@@ -360,9 +362,9 @@ auto across_of(const ON_Curve& curve, const RasmRhinoRuler& ruler, const View& v
         return std::nullopt;
     }
     ON_Plane frame;
-    const ON_3dVector facing = has_flag(ruler.flags, RasmRhinoRulerFlagBitsFacesPlane)                                       ? ON_CrossProduct(frame_of(ruler.plane).zaxis, tangent).UnitVector()
-                               : has_flag(ruler.flags, RasmRhinoRulerFlagBitsFacesNormal) && curve.FrameAt(parameter, frame) ? frame.yaxis.UnitVector()
-                                                                                                                             : ON_3dVector::ZeroVector;
+    const ON_3dVector facing = magic_enum::enum_flags_test(ruler.flags, RasmRhinoRulerFlagsFacesPlane) ? ON_CrossProduct(frame_of(ruler.plane).zaxis, tangent).UnitVector()
+                               : magic_enum::enum_flags_test(ruler.flags, RasmRhinoRulerFlagsFacesNormal) && curve.FrameAt(parameter, frame) ? frame.yaxis.UnitVector()
+                                                                                                                                             : ON_3dVector::ZeroVector;
     return screen_of(view, point).and_then([&](const ON_3dPoint& screen) {
         const double pixel = pixel_of(view, point, screen);
         return screen_of(view, point + (tangent * pixel)).transform([&](const ON_3dPoint& ahead) {
@@ -386,7 +388,9 @@ auto reach_of(const RulerContext& context, const RulerFrame& across, double side
     return across.facing.IsZero() ? context.view.get().local * (across.screen + (across.left * (side * length))) : across.point + (across.facing * (side * length * across.pixel));
 }
 
-auto label_side_of(const RasmRhinoRuler& ruler) noexcept -> double { return has_flag(ruler.flags, RasmRhinoRulerFlagBitsRight) && !has_flag(ruler.flags, RasmRhinoRulerFlagBitsLeft) ? 1.0 : -1.0; }
+auto label_side_of(const RasmRhinoRuler& ruler) noexcept -> double {
+    return magic_enum::enum_flags_test(ruler.flags, RasmRhinoRulerFlagsRight) && !magic_enum::enum_flags_test(ruler.flags, RasmRhinoRulerFlagsLeft) ? 1.0 : -1.0;
+}
 
 auto label_direction_of(const RasmRhinoRuler& ruler, const View& view, const RulerFrame& across) -> ON_2dVector {
     const double side = label_side_of(ruler);
@@ -406,13 +410,13 @@ auto mark_of(const RulerContext& context, const Run& run, std::uint32_t index, d
     const RasmRhinoRuler& ruler = context.ruler;
     const RasmRhinoStyle& lettering = context.lettering;
     const double side = label_side_of(ruler);
-    const double tick = has_flag(ruler.flags, side < 0.0 ? RasmRhinoRulerFlagBitsRight : RasmRhinoRulerFlagBitsLeft)
+    const double tick = magic_enum::enum_flags_test(ruler.flags, side < 0.0 ? RasmRhinoRulerFlagsRight : RasmRhinoRulerFlagsLeft)
                             ? screen_of(context.view, reach_of(context, across, side, ruler.major * context.dpi))
                                   .transform([&across](const ON_3dPoint& end) { return ON_2dPoint{end}.DistanceTo(across.screen); })
                                   .value_or(0.0)
                             : 0.0;
     const ON_2dVector normal = label_direction_of(ruler, context.view, across);
-    const bool rotated = has_flag(ruler.flags, RasmRhinoRulerFlagBitsAlignedLabels) && across.foreshortening >= align_limit;
+    const bool rotated = magic_enum::enum_flags_test(ruler.flags, RasmRhinoRulerFlagsAlignedLabels) && across.foreshortening >= align_limit;
     const double heading = std::atan2(-across.along.y, across.along.x);
     const double angle = !rotated ? 0.0 : heading > std::numbers::pi / 2.0 ? heading - std::numbers::pi : heading < -std::numbers::pi / 2.0 ? heading + std::numbers::pi : heading;
     const ON_BoundingBox plate = anchor_of(run, ON_2dPoint::Origin, 0.0, lettering, context.dpi).box;
@@ -485,8 +489,8 @@ auto rule_ticks(const RulerContext& context, const Rank& rank, Marks& marks) -> 
                                              })
                                            | std::ranges::to<std::vector>();
     const std::array<std::optional<double>, 2> sides{
-        has_flag(context.ruler.get().flags, RasmRhinoRulerFlagBitsLeft) ? std::optional{1.0} : std::nullopt,
-        has_flag(context.ruler.get().flags, RasmRhinoRulerFlagBitsRight) ? std::optional{-1.0} : std::nullopt,
+        magic_enum::enum_flags_test(context.ruler.get().flags, RasmRhinoRulerFlagsLeft) ? std::optional{1.0} : std::nullopt,
+        magic_enum::enum_flags_test(context.ruler.get().flags, RasmRhinoRulerFlagsRight) ? std::optional{-1.0} : std::nullopt,
     };
     for (const auto [index, tick, across] : std::views::zip(std::views::indices(ticks.size()), ticks, crossings)) {
         if (across && (tick.fixed || !is_crowded(screen, index, tick.length))) {

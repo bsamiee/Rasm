@@ -1,6 +1,7 @@
 #import <Metal/MTLDevice.h>
 #import <Metal/MTLPixelFormat.h>
 #include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <array>
@@ -75,7 +76,7 @@ auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> RasmRhinoFra
         .color_pixel_formats = {},
         .depth_stencil_pixel_format = 0U,
         .raster_sample_count = 0U,
-        .flags = flag_of(thick, RasmRhinoFrameFlagBitsThickDisplayActive) | flag_of(pipeline.IsDisplayPrecisionErrorGreaterThan(tolerance), RasmRhinoFrameFlagBitsDisplayPrecisionErrorGreater),
+        .flags = flags_of(flag_of(thick, RasmRhinoFrameFlagsThickDisplayActive), flag_of(pipeline.IsDisplayPrecisionErrorGreaterThan(tolerance), RasmRhinoFrameFlagsDisplayPrecisionErrorGreater)),
     };
     return encoder == nullptr || device == nil || engine == nullptr || attributes == nullptr || channel == channels.end()
                ? frame
@@ -218,15 +219,15 @@ rasm_rhino_display_frame_push(void* pipeline, const void* _Nullable projection, 
     const CDisplayPipelineAttributes* const attributes = target.m_pDisplayAttrs;
     return status_of(build_from(
                          [&target, projection, attributes](RasmRhinoFramePushFlags held, const std::optional<std::vector<ON_Light>>& listed) {
-                             const bool saves = has_flag(held, RasmRhinoFramePushFlagBitsSavesAttributes);
+                             const bool saves = magic_enum::enum_flags_test(held, RasmRhinoFramePushFlagsSavesAttributes);
                              return require(!saves || attributes != nullptr, Refusal::Declined)
                                  .and_then([&] {
                                      return push(target,
                                                  borrowed(static_cast<const ON_Viewport*>(projection)),
                                                  listed.transform([](const std::vector<ON_Light>& list) { return std::span<const ON_Light>{list}; }),
-                                                 has_flag(held, RasmRhinoFramePushFlagBitsClearsDepth),
-                                                 has_flag(held, RasmRhinoFramePushFlagBitsSavesBackBuffer),
-                                                 has_flag(held, RasmRhinoFramePushFlagBitsDisablesColorWrite));
+                                                 magic_enum::enum_flags_test(held, RasmRhinoFramePushFlagsClearsDepth),
+                                                 magic_enum::enum_flags_test(held, RasmRhinoFramePushFlagsSavesBackBuffer),
+                                                 magic_enum::enum_flags_test(held, RasmRhinoFramePushFlagsDisablesColorWrite));
                                  })
                                  .transform([saves, attributes](Pushed pushed) {
                                      auto owned = std::make_unique<RasmRhinoPriorFrame>(std::nullopt, std::move(pushed));
@@ -236,7 +237,7 @@ rasm_rhino_display_frame_push(void* pipeline, const void* _Nullable projection, 
                                      return owned;
                                  });
                          },
-                         flag_set_of<RasmRhinoFramePushFlagBits>(flags),
+                         flag_set_of(flags),
                          lights == nullptr
                              ? std::expected<std::optional<std::vector<ON_Light>>, Refusal>{std::nullopt}
                              : light_list_of(*static_cast<const ON_SimpleArray<ON_Geometry*>*>(lights)).transform([](std::vector<ON_Light> list) { return std::optional{std::move(list)}; })),

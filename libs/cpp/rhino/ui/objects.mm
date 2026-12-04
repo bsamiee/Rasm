@@ -7,6 +7,7 @@
 #import <Foundation/NSAttributedString.h>
 #import <Foundation/NSCharacterSet.h>
 #import <Foundation/NSString.h>
+#include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <array>
@@ -109,7 +110,7 @@ auto stops_of(const Overlay& overlay, std::span<const Target> targets) -> std::v
                  return display::indices_of(list == nullptr ? RasmRhinoRange{.first = 0U, .count = 0U} : target.parts)
                         | std::views::filter([list, &target](std::uint32_t part) {
                               const RasmRhinoPart& row = list->rows.parts[part];
-                              return owns(list->rows, target, part) && row.input.kind != RasmRhinoInputKindPassive && !has_flag(row.flags, RasmRhinoPartFlagBitsDisabled)
+                              return owns(list->rows, target, part) && row.input.kind != RasmRhinoInputKindPassive && !magic_enum::enum_flags_test(row.flags, RasmRhinoPartFlagsDisabled)
                                      && (row.input.kind != RasmRhinoInputKindChoose || display::equal(list->values[row.input.component].current, row.input.choice)
                                          || std::ranges::none_of(display::indices_of(list->rows.parts), [&](std::uint32_t other) {
                                                 const RasmRhinoInput& input = list->rows.parts[other].input;

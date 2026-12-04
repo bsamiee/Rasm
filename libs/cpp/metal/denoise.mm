@@ -73,7 +73,7 @@ constexpr auto quality_of(RasmMetalDenoiseQuality quality) noexcept -> std::expe
     return std::unexpected{RasmMetalStatusInvalid};
 }
 
-constexpr auto has_flag(RasmMetalDenoiseFlags flags, RasmMetalDenoiseFlagBits bit) noexcept -> bool { return (flags & static_cast<RasmMetalDenoiseFlags>(bit)) != 0U; }
+constexpr auto has_flag(RasmMetalDenoiseFlags flags, RasmMetalDenoiseFlags bit) noexcept -> bool { return (flags & bit) != 0U; }
 
 auto denoise(oidn::DeviceRef& device, RasmMetalDenoiseRequest request, Role role, oidn::Quality quality) -> RasmMetalStatus {
     constexpr std::size_t pixel_stride = 4U * sizeof(float);
@@ -90,13 +90,13 @@ auto denoise(oidn::DeviceRef& device, RasmMetalDenoiseRequest request, Role role
     if (request.normal_buffer != nullptr) {
         bind("normal", device.newBuffer((__bridge id<MTLBuffer>)request.normal_buffer));
     }
-    if (has_flag(request.flags, RasmMetalDenoiseFlagBitsHdr)) {
+    if (has_flag(request.flags, RasmMetalDenoiseFlagsHdr)) {
         filter.set("hdr", true);
     }
-    if (has_flag(request.flags, RasmMetalDenoiseFlagBitsCleanAux)) {
+    if (has_flag(request.flags, RasmMetalDenoiseFlagsCleanAux)) {
         filter.set("cleanAux", true);
     }
-    if (has_flag(request.flags, RasmMetalDenoiseFlagBitsDirectional)) {
+    if (has_flag(request.flags, RasmMetalDenoiseFlagsDirectional)) {
         filter.set("directional", true);
     }
     filter.set("quality", quality);

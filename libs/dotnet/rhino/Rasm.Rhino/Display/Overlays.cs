@@ -58,7 +58,7 @@ public abstract partial record DisplayImage {
                         width = pixels.Size.Width,
                         height = pixels.Size.Height,
                         format = pixels.Format,
-                        flags = pixels.BottomUp ? RasmRhinoBitmapFlagBits.BottomUp : default,
+                        flags = pixels.BottomUp ? RasmRhinoBitmapFlags.BottomUp : default,
                     };
                     return NativeMethods.rasm_rhino_display_bitmap_image_define(session, bitmap, image);
                 }
@@ -78,9 +78,9 @@ public sealed record Frame {
 
     public unsafe Option<IMTLRenderCommandEncoder> Encoder => Optional(Runtime.GetINativeObject<IMTLRenderCommandEncoder>((nint)Facts.render_encoder, owns: false));
 
-    public Option<double> ThicknessScale => Facts.flags.HasFlag(RasmRhinoFrameFlagBits.ThickDisplayActive) ? Facts.thickness_scale : None;
+    public Option<double> ThicknessScale => Facts.flags.HasFlag(RasmRhinoFrameFlags.ThickDisplayActive) ? Facts.thickness_scale : None;
 
-    public bool Imprecise => Facts.flags.HasFlag(RasmRhinoFrameFlagBits.DisplayPrecisionErrorGreater);
+    public bool Imprecise => Facts.flags.HasFlag(RasmRhinoFrameFlags.DisplayPrecisionErrorGreater);
 
     // --- [READING]
 
@@ -147,17 +147,17 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
     public static RenderState Lights(Seq<Light> lights) => Framed(None, lights, flags: default);
 
     [SupportedOSPlatform("macos27.0")]
-    public static RenderState DepthClear => Framed(None, None, RasmRhinoFramePushFlagBits.ClearsDepth);
+    public static RenderState DepthClear => Framed(None, None, RasmRhinoFramePushFlags.ClearsDepth);
 
     [SupportedOSPlatform("macos27.0")]
-    public static RenderState BackBuffer => Framed(None, None, RasmRhinoFramePushFlagBits.SavesBackBuffer);
+    public static RenderState BackBuffer => Framed(None, None, RasmRhinoFramePushFlags.SavesBackBuffer);
 
     [SupportedOSPlatform("macos27.0")]
-    public static RenderState ColorWriteDisabled => Framed(None, None, RasmRhinoFramePushFlagBits.DisablesColorWrite);
+    public static RenderState ColorWriteDisabled => Framed(None, None, RasmRhinoFramePushFlags.DisablesColorWrite);
 
     [SupportedOSPlatform("macos27.0")]
     public static RenderState Attributes(Action<DisplayPipelineAttributes> edit) =>
-        Framed(None, None, RasmRhinoFramePushFlagBits.SavesAttributes) switch {
+        Framed(None, None, RasmRhinoFramePushFlags.SavesAttributes) switch {
             var saved => new((pipeline, draw) => saved.Draw(pipeline, framed => {
                 edit(framed.DisplayPipelineAttributes);
                 draw(framed);
@@ -193,7 +193,7 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
         });
 
     [SupportedOSPlatform("macos27.0")]
-    private static unsafe RenderState Framed(Option<ViewportInfo> projection, Option<Seq<Light>> lights, RasmRhinoFramePushFlagBits flags, [CallerMemberName] string member = "") =>
+    private static unsafe RenderState Framed(Option<ViewportInfo> projection, Option<Seq<Light>> lights, RasmRhinoFramePushFlags flags, [CallerMemberName] string member = "") =>
         Ref(value: false) switch {
             var reported => new((pipeline, draw) => {
                 pipeline.Flush();

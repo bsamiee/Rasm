@@ -5,6 +5,7 @@
 #import <AppKit/NSView.h>
 #import <Foundation/NSGeometry.h>
 #include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -48,7 +49,7 @@ constexpr NSEventMask gestured = NSEventMaskRotate | NSEventMaskMagnify | NSEven
 
 namespace {
 
-auto follows(const display::List& list) noexcept -> bool { return has_flag(list.rows.presence, RasmRhinoPresenceFlagBitsFollows); }
+auto follows(const display::List& list) noexcept -> bool { return magic_enum::enum_flags_test(list.rows.presence, RasmRhinoPresenceFlagsFollows); }
 
 auto interaction_with(const display::List& list, std::optional<display::Press> pressed) -> display::Interaction {
     return {

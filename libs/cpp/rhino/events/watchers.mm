@@ -1,4 +1,5 @@
 #include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <array>
@@ -589,7 +590,8 @@ namespace {
 // --- [STARTS]
 
 auto start_event_watcher(const Watch& watch) -> std::expected<std::unique_ptr<Watcher>, Refusal> {
-    auto made = std::make_unique<EventWatcher>(watch, has_flag(watch.headless, RasmRhinoHeadlessFlagBitsDocuments), has_flag(watch.headless, RasmRhinoHeadlessFlagBitsApplication));
+    auto made = std::make_unique<EventWatcher>(
+        watch, magic_enum::enum_flags_test(watch.headless, RasmRhinoHeadlessFlagsDocuments), magic_enum::enum_flags_test(watch.headless, RasmRhinoHeadlessFlagsApplication));
     made->Register();
     return made;
 }
@@ -601,7 +603,7 @@ auto start_notification_watcher(const Watch& watch) -> std::expected<std::unique
             return std::make_unique<NotificationWatcher<Notification>>(watch, watch.product, *Identity...);
         } else if constexpr (HeadlessAware<Notification>) {
             return std::make_unique<NotificationWatcher<Notification>>(
-                watch, watch.product, has_flag(watch.headless, RasmRhinoHeadlessFlagBitsDocuments), has_flag(watch.headless, RasmRhinoHeadlessFlagBitsApplication));
+                watch, watch.product, magic_enum::enum_flags_test(watch.headless, RasmRhinoHeadlessFlagsDocuments), magic_enum::enum_flags_test(watch.headless, RasmRhinoHeadlessFlagsApplication));
         } else {
             return std::make_unique<NotificationWatcher<Notification>>(watch, watch.product);
         }
@@ -691,7 +693,7 @@ State::~State() {
 }
 
 auto State::watch(RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, const ON_UUID& subject, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal> {
-    return flag_set_of<RasmRhinoHeadlessFlagBits>(headless)
+    return flag_set_of(headless)
         .and_then([this, kind](RasmRhinoHeadlessFlags flags) -> std::expected<std::size_t, Refusal> {
             const Watch watch{.product = product_, .kind = kind, .headless = flags};
             const auto idle = std::ranges::find_if(*watchers, [&watch](const std::unique_ptr<Watcher>& watcher) { return watcher->idle_for(watch); });

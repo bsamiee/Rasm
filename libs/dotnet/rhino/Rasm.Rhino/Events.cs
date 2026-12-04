@@ -361,7 +361,7 @@ public static class Subscriptions {
 
     // --- [FAMILIES]
 
-    internal const RasmRhinoHeadlessFlagBits Headless = RasmRhinoHeadlessFlagBits.Documents | RasmRhinoHeadlessFlagBits.Application;
+    internal const RasmRhinoHeadlessFlags Headless = RasmRhinoHeadlessFlags.Documents | RasmRhinoHeadlessFlags.Application;
 
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<ObjectEvent> Objects =>
@@ -458,7 +458,7 @@ public static class Subscriptions {
                 static () => IO.pure(unit))));
 
     [SupportedOSPlatform("macos27.0")]
-    internal static unsafe IO<Unit> Registered(RasmRhinoEventKind kind, RasmRhinoHeadlessFlagBits headless, Option<Guid> subject, string label, Func<RasmRhinoEvent, IO<Unit>> on) =>
+    internal static unsafe IO<Unit> Registered(RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, Option<Guid> subject, string label, Func<RasmRhinoEvent, IO<Unit>> on) =>
         Native.Register(label, on, (session, context, handle) => NativeMethods.rasm_rhino_events_watcher_register(
             session, kind, headless, Conversions.Unset(subject), new RasmRhinoEventWatcherCallbacks { on = &Raised, released = &Native.Released, context = context }, handle)).Map(static _ => unit);
 

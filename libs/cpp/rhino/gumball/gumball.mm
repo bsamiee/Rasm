@@ -1,6 +1,7 @@
 #include "rhino/gumball/gumball.h"
 
 #include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <array>
@@ -39,12 +40,8 @@ using Ended = std::expected<RasmRhinoGumballDrag, Refusal>;
 
 constexpr std::size_t compass = gb_mode_uvn_extraordinary - gb_mode_uvn_east;
 
-constexpr RasmRhinoGumballControlFlags uvn_controls = RasmRhinoGumballControlFlags{}
-                                                      | RasmRhinoGumballControlFlagBitsRelocate
-                                                      | RasmRhinoGumballControlFlagBitsMenu
-                                                      | RasmRhinoGumballControlFlagBitsTranslateXY
-                                                      | RasmRhinoGumballControlFlagBitsTranslateYZ
-                                                      | RasmRhinoGumballControlFlagBitsTranslateZX;
+constexpr RasmRhinoGumballControlFlags uvn_controls = flags_of(
+    RasmRhinoGumballControlFlagsRelocate, RasmRhinoGumballControlFlagsMenu, RasmRhinoGumballControlFlagsTranslateXY, RasmRhinoGumballControlFlagsTranslateYZ, RasmRhinoGumballControlFlagsTranslateZX);
 
 // --- [TABLES] --------------------------------------------------------------------------
 
@@ -68,7 +65,9 @@ constexpr std::array controls{
     &CRhinoGumballAppearance::m_bEnableZExtrude,
 };
 
-static_assert(controls.size() == magic_enum::enum_count<RasmRhinoGumballControlFlagBits, magic_enum::as_flags<>>());
+constexpr auto control_flags = magic_enum::enum_values<RasmRhinoGumballControlFlags, magic_enum::as_flags<>>() | std::views::drop(1);
+
+static_assert(controls.size() == control_flags.size());
 
 constexpr std::tuple scales{
     &CRhinoGumballFrame::SetScaleFromLight,
@@ -138,7 +137,7 @@ public:
         }
         const ON_3dPoint& center = BaseGumball().m_frame.Center();
         const bool snaps = CRhinoGumballAppearance::default_bSnappy || m_pick_result.m_gumball_mode == gb_mode_translatefree;
-        input::apply(input::Settings{.base = center, .construction_points = {center}, .previews = previews_, .flags = flag_of(snaps, RasmRhinoDragFlagBitsObjectSnap) | RasmRhinoDragFlagBitsOrtho},
+        input::apply(input::Settings{.base = center, .construction_points = {center}, .previews = previews_, .flags = flags_of(flag_of(snaps, RasmRhinoDragFlagsObjectSnap), RasmRhinoDragFlagsOrtho)},
                      getter);
     }
 
@@ -294,36 +293,34 @@ auto frame_for(const CRhinoDoc& document, const Objects& objects, std::optional<
 // --- [APPEARANCE]
 
 auto appearance_of(const RasmRhinoGumballAppearance& requested, Directions directions) -> std::expected<CRhinoGumballAppearance, Refusal> {
-    return require(std::popcount(requested.extend_axes) <= 1, Refusal::Invalid)
-        .and_then([&requested] { return flag_set_of<RasmRhinoGumballControlFlagBits>(requested.controls); })
-        .transform([&](RasmRhinoGumballControlFlags stated) {
-            const bool uvn = !directions.empty();
-            CRhinoGumballAppearance appearance;
-            for (const auto [bit, control] : std::views::zip(std::views::iota(0U), controls)) {
-                appearance.*control = (((uvn ? stated & uvn_controls : stated) >> bit) & 1U) != 0U;
-            }
-            appearance.m_iCutAxis = static_cast<std::int8_t>(uvn ? 0U : requested.cut_axes);
-            appearance.m_iExtendAxis = static_cast<std::int8_t>(uvn || requested.extend_axes == 0U ? -1 : std::countr_zero(requested.extend_axes));
-            appearance.m_nEnableFreeTranslate = requested.free_translate;
-            appearance.m_colors.m_xcolor = color_of(requested.x_axis_color);
-            appearance.m_colors.m_ycolor = color_of(requested.y_axis_color);
-            appearance.m_colors.m_zcolor = color_of(requested.z_axis_color);
-            appearance.m_colors.m_menubuttoncolor = color_of(requested.menu_ball_color);
-            appearance.m_sizes.m_gumball_radius = requested.sizes.radius;
-            appearance.m_sizes.m_gumball_tip_length = requested.sizes.tip_length;
-            appearance.m_sizes.m_gumball_tip_width = requested.sizes.tip_width;
-            appearance.m_sizes.m_gumball_tail_size = requested.sizes.scale_handle_size;
-            appearance.m_sizes.m_gumball_ptran_dist = requested.sizes.plane_location;
-            appearance.m_sizes.m_gumball_ptran_size = requested.sizes.plane_size;
-            appearance.m_sizes.m_axis_thickness = requested.sizes.axis_thickness;
-            appearance.m_sizes.m_arc_thickness = requested.sizes.arc_thickness;
-            appearance.m_sizes.m_menu_dist = requested.sizes.menu_ball_location;
-            appearance.m_sizes.m_menu_size = requested.sizes.menu_ball_size;
-            appearance.m_sizes.m_gumball_ptran_angle = requested.sizes.plane_visibility_angle;
-            appearance.m_sizes.m_extrude_ball_size = requested.sizes.extrude_ball_size;
-            appearance.SetIsUvnGumball(uvn);
-            return appearance;
-        });
+    return require(std::popcount(requested.extend_axes) <= 1, Refusal::Invalid).and_then([&requested] { return flag_set_of(requested.controls); }).transform([&](RasmRhinoGumballControlFlags stated) {
+        const bool uvn = !directions.empty();
+        CRhinoGumballAppearance appearance;
+        for (const auto [flag, control] : std::views::zip(control_flags, controls)) {
+            appearance.*control = magic_enum::enum_flags_test(stated, flag) && (!uvn || magic_enum::enum_flags_test(uvn_controls, flag));
+        }
+        appearance.m_iCutAxis = static_cast<std::int8_t>(uvn ? 0U : requested.cut_axes);
+        appearance.m_iExtendAxis = static_cast<std::int8_t>(uvn || requested.extend_axes == 0U ? -1 : std::countr_zero(requested.extend_axes));
+        appearance.m_nEnableFreeTranslate = requested.free_translate;
+        appearance.m_colors.m_xcolor = color_of(requested.x_axis_color);
+        appearance.m_colors.m_ycolor = color_of(requested.y_axis_color);
+        appearance.m_colors.m_zcolor = color_of(requested.z_axis_color);
+        appearance.m_colors.m_menubuttoncolor = color_of(requested.menu_ball_color);
+        appearance.m_sizes.m_gumball_radius = requested.sizes.radius;
+        appearance.m_sizes.m_gumball_tip_length = requested.sizes.tip_length;
+        appearance.m_sizes.m_gumball_tip_width = requested.sizes.tip_width;
+        appearance.m_sizes.m_gumball_tail_size = requested.sizes.scale_handle_size;
+        appearance.m_sizes.m_gumball_ptran_dist = requested.sizes.plane_location;
+        appearance.m_sizes.m_gumball_ptran_size = requested.sizes.plane_size;
+        appearance.m_sizes.m_axis_thickness = requested.sizes.axis_thickness;
+        appearance.m_sizes.m_arc_thickness = requested.sizes.arc_thickness;
+        appearance.m_sizes.m_menu_dist = requested.sizes.menu_ball_location;
+        appearance.m_sizes.m_menu_size = requested.sizes.menu_ball_size;
+        appearance.m_sizes.m_gumball_ptran_angle = requested.sizes.plane_visibility_angle;
+        appearance.m_sizes.m_extrude_ball_size = requested.sizes.extrude_ball_size;
+        appearance.SetIsUvnGumball(uvn);
+        return appearance;
+    });
 }
 
 // --- [OBJECTS]

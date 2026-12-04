@@ -17,8 +17,8 @@ typedef struct RasmRhinoOverlay {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_ui_object_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoOverlay* overlay, RasmRhinoHandle* host);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_ui_object_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoOverlay* overlay, RasmRhinoHandle* host);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_ui_object_focus(RasmRhinoSession* session, uint32_t document);
+[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_ui_object_focus(RasmRhinoSession* session, uint32_t document);
 
 RASM_RHINO_END
