@@ -11,10 +11,6 @@
             "type": "string",
             "description": "Environment variable holding the store's credential, unset or empty skipping the publish"
         },
-        "item": {
-            "type": "string",
-            "description": "Chrome Web Store item ID, CHROME_WEB_STORE_PUBLISHER naming its publisher"
-        },
         "__unparsed__": {
             "type": "array",
             "$default": {

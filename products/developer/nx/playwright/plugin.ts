@@ -1,6 +1,8 @@
+import { existsSync } from 'node:fs';
 import { posix } from 'node:path';
 import { env } from 'node:process';
-import { hashObject } from '@nx/devkit/internal';
+import { readJsonFile } from '@nx/devkit';
+import { hashObject, type PackageJson } from '@nx/devkit/internal';
 import { infer, type Workspace } from '@rasm/nx/inference';
 import { Array, Effect, Order, Record, Result, Schema, String, Struct } from 'effect';
 import { matchOutputPaths } from 'nx/src/native';
@@ -19,9 +21,11 @@ const Target = Schema.Struct({ project: Schema.String, target: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* ({ options: { outputPath }, load, relativize, findPackages }: Workspace, file: string) {
+const read = Effect.fnUntraced(function* ({ options: { outputPath }, workspaceRoot, load, relativize, findPackages }: Workspace, file: string) {
     const { environment, scripts, routes, reported, commands, suites, loaded } = yield* load<typeof evaluate>(file, { outputPath });
-    const { packages, installed } = findPackages(file, ['@playwright/test'], loaded);
+    const manifest = posix.join(posix.dirname(file), 'package.json');
+    const { dependencies = {}, devDependencies = {} }: Partial<PackageJson> = existsSync(posix.join(workspaceRoot, manifest)) ? readJsonFile(posix.join(workspaceRoot, manifest)) : {};
+    const { packages, installed } = findPackages(file, ['@playwright/test', ...Record.keys({ ...dependencies, ...devDependencies })], loaded);
     const [tasks, unparsed] = Array.partition(commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(NX_RUN.exec(command)?.groups), () => command));
     return {
         packages,
@@ -34,7 +38,7 @@ const read = Effect.fnUntraced(function* ({ options: { outputPath }, load, relat
         suites: suites.map((suite) => ({ ...Struct.omit(suite, ['testDir']), outputDir: relativize(suite.outputDir) })),
         routes,
         warnings: unparsed.filter((command) => NX_COMMAND.test(command)).map((command) => `${file}: webServer command "${command}" names no Nx task, so test--playwright waits for none`),
-        sources: loaded,
+        sources: [...loaded, manifest],
     };
 });
 

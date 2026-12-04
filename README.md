@@ -170,7 +170,7 @@ Each target names one operation in every ecosystem:
 - `serve` runs development servers until the run ends, and `preview` builds a project, then serves its build output
 - `install` puts a development build where its host loads it, replacing the last and skipping packaging where allowed, or starts local services
 - `pack` writes release files that differ from build output, in its host or ecosystem's form, a folder product in a `.zip` or `.dmg`
-- `deploy` applies a project's Pulumi stacks after its dependencies', `-c release` a released version's, `deploy--pulumi --stack=<name>` one stack
+- `deploy` applies a project's Pulumi stacks after its dependencies', `-c release` a released version's, `deploy--pulumi --stack=<name>` one stack, or sets a store item's listing, creating the item from its packed build
 - `dry-run` previews what `deploy` applies over build output on disk and runs no other task, `dry-run--pulumi --stack=<name>` one stack
 - `upgrade` moves dependency requirements and locks to newer releases, through the ecosystem's own tool where one moves them
 - `clean` removes declared outputs, and configuration `cache` empties the caches its tools keep
@@ -214,7 +214,8 @@ Products deliver through the same targets in every ecosystem, development builds
 - `NX_DRY_RUN=true nx run-many -t nx-release-publish -p <projects>` sends nothing and prints what each store holds, Chrome Web Store review state included
 - `Release` publishes projects it tags to npm, PyPI, NuGet, and crates.io by trusted publishing alone, elsewhere by a `rasm/release` row named as the variable a target reads
 - Rows `NUGET_API_KEY` and `CARGO_REGISTRY_TOKEN` serve first publishes by hand alone, as crates.io takes a trusted publisher on a published crate
-- Store items take their first upload by hand at the store dashboard, as store APIs publish only to listed items
+- Store items with no `deploy--<host>` target take their first upload by hand at the store dashboard, as store APIs publish only to listed items
+- Use `docs/ChromeExtensions.md` for Chrome extension projects and their store items
 
 ## [08]-[MACHINES]
 

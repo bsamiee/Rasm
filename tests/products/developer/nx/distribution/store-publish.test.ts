@@ -7,12 +7,13 @@ import { describe, expect, vi } from 'vitest';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const extension = { 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n' };
-const clipper = { 'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }' };
 const item = 'jpignaibiiemhngfjkcpokkamffknabf';
+const listing = { category: 'Tools', description: 'Copies the tab link', purpose: 'Copy the tab link', justifications: {}, data: [] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const revision = (state: string, crxVersion: string) => ({ state, distributionChannels: [{ crxVersion }] });
+const clipper = (stated: { readonly item?: string }) => ({ 'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }', 'clipper/store.json': JSON.stringify({ ...stated, ...listing }) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -122,12 +123,12 @@ describe('nx-release-publish to the Chrome Web Store', () => {
     const [status, upload, submit] = [`GET ${root}:fetchStatus`, `POST ${media}:upload`, `POST ${root}:publish`].map((said) => `${said} Bearer access-9`);
     const archive = ['clipper', 'Clipper.zip', 'manifest.json'] as const;
 
-    it('names the first upload by hand and calls no store where no item ID is set', async ({ published, store, log }) => {
-        const publish = await published(clipper, archive, ['clipper@1.2.3']);
+    it('names deploy--chrome and calls no store where store.json states no item', async ({ published, store, log }) => {
+        const publish = await published(clipper({}), archive, ['clipper@1.2.3']);
 
         await publish();
 
-        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped \S+Clipper\.zip for https:\/\/chrome\.google\.com\/webstore\/devconsole: option item not set, .*first version uploaded by hand$/u));
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped \S+Clipper\.zip for https:\/\/chrome\.google\.com\/webstore\/devconsole: \S+clipper\/store\.json states no item, which deploy--chrome creates$/u));
         expect(store.asked()).toStrictEqual([]);
     });
 
@@ -138,33 +139,33 @@ describe('nx-release-publish to the Chrome Web Store', () => {
         { held: { submittedItemRevisionStatus: revision('REJECTED', '1.2.3') }, asked: [status, upload, submit] },
         { held: {}, asked: [status, upload, submit] },
     ])('uploads then submits for review under the access token alone unless a live revision holds the version, here $held', async ({ held, asked }, { published, store }) => {
-        const publish = await published(clipper, archive, ['clipper@1.2.3']);
+        const publish = await published(clipper({ item }), archive, ['clipper@1.2.3']);
         store.answer(`GET ${root}:fetchStatus`, Response.json({ itemId: item, ...held }));
         store.answer(`POST ${media}:upload`, Response.json({ itemId: item, crxVersion: '1.2.3', uploadState: 'SUCCEEDED' }));
         store.answer(`POST ${root}:publish`, Response.json({ itemId: item, state: 'PENDING_REVIEW' }));
 
-        await publish({ item });
+        await publish();
 
         expect(store.asked()).toStrictEqual(asked);
     });
 
     it('polls the item status while the upload is in progress, then submits it for review', async ({ published, store }) => {
-        const publish = await published(clipper, archive, ['clipper@1.2.3']);
+        const publish = await published(clipper({ item }), archive, ['clipper@1.2.3']);
         store.answer(`GET ${root}:fetchStatus`, Response.json({ itemId: item, lastAsyncUploadState: 'SUCCEEDED' }));
         store.answer(`POST ${media}:upload`, Response.json({ itemId: item, uploadState: 'IN_PROGRESS' }));
         store.answer(`POST ${root}:publish`, Response.json({ itemId: item, state: 'PENDING_REVIEW' }));
 
-        await publish({ item });
+        await publish();
 
         expect(store.asked()).toStrictEqual([status, upload, status, submit]);
     });
 
     it('fails naming the upload state where the store refuses the zip, submitting nothing', async ({ published, store }) => {
-        const publish = await published(clipper, archive, ['clipper@1.2.3']);
+        const publish = await published(clipper({ item }), archive, ['clipper@1.2.3']);
         store.answer(`GET ${root}:fetchStatus`, Response.json({ itemId: item }));
         store.answer(`POST ${media}:upload`, Response.json({ itemId: item, crxVersion: '1.2.3', uploadState: 'FAILED' }));
 
-        await expect(publish({ item })).rejects.toThrow(/uploads to https:\/\/chrome\.google\.com\/webstore\/devconsole in state FAILED/u);
+        await expect(publish()).rejects.toThrow(/uploads to https:\/\/chrome\.google\.com\/webstore\/devconsole in state FAILED/u);
         expect(store.asked()).not.toContain(submit);
     });
 });

@@ -23,14 +23,5 @@
     },
     "config": {
         "brand": "rgb(143 122 249)"
-    },
-    "nx": {
-        "targets": {
-            "nx-release-publish": {
-                "options": {
-                    "item": "jokaglohgghnkbfpggnifminellndbjo"
-                }
-            }
-        }
     }
 }

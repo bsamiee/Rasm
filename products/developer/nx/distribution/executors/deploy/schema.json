@@ -1,0 +1,28 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "dryRun": {
+            "type": "boolean",
+            "description": "Prints each change in place of making it, default from NX_DRY_RUN"
+        },
+        "outputsOf": {
+            "type": "string",
+            "description": "Target whose dependency outputs on disk the run reads in place of its own, so a preview runs no build"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "additionalProperties": true,
+    "description": "Brings the store item of each packed host package to what its project and the builds it depends on state"
+}

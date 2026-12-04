@@ -1,0 +1,11 @@
+# [VARAQ_PRIVACY]
+
+Varaq handles the addresses, titles, and previews of its user's tabs, and the times of their visits:
+- Varaq reads tab addresses and titles to list tabs, and takes previews of the pages its user views
+- Previews stay on the device, and each is deleted once no open tab shows its page
+- Visit times stay in memory and end when their tab or Chrome closes
+- Incognito previews stay in memory and end with their Incognito session
+- Panel and ring colors sync with the browser profile where Chrome Sync is on
+- Varaq sends nothing to any server, and holds no analytics, advertising, or remotely loaded code
+- Varaq shares data with no one
+- Changes to these terms appear in the history of this file, and questions go to the issue tracker of `bsamiee/Rasm` on GitHub

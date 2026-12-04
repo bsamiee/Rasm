@@ -2,7 +2,7 @@ import { ChildProcess as NodeChildProcess } from 'node:child_process';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type ProjectGraphProjectNode, type TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId, emitPluginWorkerLog, killChildOnHostExit } from '@nx/devkit/internal';
-import { Array, Cause, Config, ConfigProvider, Console, Effect, Formatter, Function, Inspectable, Layer, Logger, ManagedRuntime, Option, type PlatformError, Predicate, Pull, Record, Schema, Scope, type Sink, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Console, Effect, Formatter, Function, Inspectable, Layer, Logger, ManagedRuntime, Option, type PlatformError, Predicate, Pull, Record, Schema, Scope, type Sink, Stream, String } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import type { GitTagAndVersion } from 'nx/src/command-line/release/utils/git';
 
@@ -65,23 +65,29 @@ const executor = <S extends Parameters<typeof decodeOptions>[0]>(
     options: S,
     body: (
         stated: S['Type'] & typeof Run.Type,
-        context: ExecutorContext & { readonly project: ProjectGraphProjectNode; readonly files: Effect.Effect<readonly string[], Error>; readonly tag: Effect.Effect<Option.Option<GitTagAndVersion>, Error | Cause.Done<string>, NodeServices> },
+        context: ExecutorContext & {
+            readonly project: ProjectGraphProjectNode;
+            readonly files: Effect.Effect<readonly string[], Error>;
+            readonly outputs: (target: string) => Effect.Effect<readonly string[], Error>;
+            readonly tag: Effect.Effect<Option.Option<GitTagAndVersion>, Error | Cause.Done<string>, NodeServices>;
+        },
     ) => Effect.fn.Return<unknown, Error | readonly Error[] | Cause.Done<string>, NodeServices | Scope.Scope>,
 ) => {
     const [decode, operate] = [decodeOptions(options), Effect.fnUntraced(body)];
     const execute = (raw: unknown, context: ExecutorContext) =>
         run(
             Effect.gen(function* () {
-                const { configurationName, nxJsonConfiguration, projectGraph, root, taskGraph } = context;
+                const { configurationName, nxJsonConfiguration, projectGraph, root } = context;
                 const [decoded, project, target] = yield* Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[context.projectName ?? '']), Effect.fromNullishOr(context.targetName)]);
-                const files = Effect.gen(function* () {
+                const outputs = Effect.fnUntraced(function* (of: string) {
                     const { HashPlanInspector } = yield* Effect.promise(() => import('nx/src/hasher/hash-plan-inspector'));
-                    const [id, inspector] = [createTaskId(project.name, target, configurationName), new HashPlanInspector(projectGraph, root)];
+                    const [id, inspector] = [createTaskId(project.name, of, configurationName), new HashPlanInspector(projectGraph, root)];
                     yield* Effect.promise(() => inspector.init());
-                    const written = inspector.inspectTaskInputs({ project: project.name, target, ...(configurationName !== undefined && { configuration: configurationName }) })[id]?.depOutputs ?? [];
-                    const dependencies = taskGraph?.dependencies[id] ?? [];
-                    return written.length > 0 || dependencies.length === 0 ? written.toSorted() : yield* new Cause.NoSuchElementError(`${id} depends on ${dependencies.map(Struct.get('id')).join(' ')}, which wrote no file its dependentTasksOutputFiles inputs match`);
+                    const inspected = inspector.inspectTaskInputs({ project: project.name, target: of, ...(configurationName !== undefined && { configuration: configurationName }) });
+                    const [written, dependencies] = [inspected[id]?.depOutputs ?? [], Record.keys(inspected).filter((task) => task !== id)];
+                    return written.length > 0 || dependencies.length === 0 ? written.toSorted() : yield* new Cause.NoSuchElementError(`${id} depends on ${dependencies.join(' ')}, which wrote no file its dependentTasksOutputFiles inputs match`);
                 });
+                const files = outputs(target);
                 const tag = Effect.gen(function* () {
                     const [{ createNxReleaseConfig }, { getLatestGitTagForPattern, sanitizeProjectNameForGitTag }] = yield* Effect.promise(() => Promise.all([import('nx/src/command-line/release/config/config'), import('nx/src/command-line/release/utils/git')]));
                     const { error, nxReleaseConfig } = yield* Effect.promise(() => createNxReleaseConfig(projectGraph, {}, nxJsonConfiguration.release));
@@ -92,7 +98,7 @@ const executor = <S extends Parameters<typeof decodeOptions>[0]>(
                     const held = Array.findFirst(yield* Effect.promise(() => Promise.all(reads)), Predicate.isNotNull);
                     return decoded.dryRun || Option.isSome(held) ? held : yield* Cause.done(`skipped ${project.name}: no tag at HEAD`);
                 });
-                return { success: (yield* Pull.catchDone(operate(decoded, { ...context, project, files, tag }), (reason: string) => Console.log(reason))) !== false };
+                return { success: (yield* Pull.catchDone(operate(decoded, { ...context, project, files, outputs, tag }), (reason: string) => Console.log(reason))) !== false };
             }),
         );
     return Object.assign(execute, { options });

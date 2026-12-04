@@ -9,7 +9,6 @@ const execute = executor(
     Schema.Struct({
         dryRun: Schema.Boolean.annotate({ description: "Previews a project without a tag too and prints each store's state, default from NX_DRY_RUN" }).pipe(Schema.optionalKey),
         credential: Schema.String.annotate({ description: "Environment variable holding the store's credential, unset or empty skipping the publish" }),
-        item: Schema.optionalKey(Schema.String).annotate({ description: 'Chrome Web Store item ID, CHROME_WEB_STORE_PUBLISHER naming its publisher' }),
     }).annotate({
         hidden: true,
         description: "Publishes packed host packages to their host's store, and skips a package the store holds and a project without a credential or a tag of it at HEAD",

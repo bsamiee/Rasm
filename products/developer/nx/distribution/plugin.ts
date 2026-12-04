@@ -47,7 +47,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
     return items.map((item, index): CreateNodesResultArray[number] => {
         const { file, root, name, version, folders, packages, host } = item;
         const { technology, archive, build, pack } = host;
-        const [manifest, source, builder, variants] = [posix.relative(root, file), input(root), `build--${technology}`, Struct.pick(host, ['configurations'])];
+        const [manifest, source, builder, variants, session] = [posix.relative(root, file), input(root), `build--${technology}`, Struct.pick(host, ['configurations']), Struct.pick(host, ['parallelism'])];
         const packer = packages === undefined ? builder : `pack--${technology}`;
         const dependencies = uses.filter(({ user }) => user === item);
         const loaders = graph.pipe(Graph.dfs({ start: [index] }), Graph.values, Array.fromIterable).filter((other) => other.folders !== undefined);
@@ -57,6 +57,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
         const builds = hosts.length > 0 ? [{ projects: hosts.map((other) => other.name), target: 'build' }] : [];
         const packageName = requirements.find((member) => member.root === root)?.name;
         const dependents = requirements.filter((member) => packageName !== undefined && member.names.includes(packageName)).map(Struct.get('name'));
+        const released = { dependsOn: [packer, ...(dependents.length > 0 ? [{ projects: dependents, target: 'pack--*' }] : [])], inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }] };
         const { [technology]: nativeSdks = {} } = sdks;
         const { outputPath = build === undefined ? '{projectRoot}/Saved' : '{projectRoot}' } = settings;
         const inputs: NonNullable<TargetConfiguration['inputs']> = [
@@ -124,12 +125,16 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
                 { ...(build === undefined && { executor: 'unreal-build', parallelism: false }), ...target, metadata: describe(`Runs ${verb} of ${manifest} through ${command}`, help) },
             ]),
             ...UndefinedOr.map(host.install, ({ command, help, unpacked }) => ({
-                [`install--${technology}`]: { dependsOn: [unpacked === true ? `build--!(${technology})` : builder], ...variants, metadata: describe(`Installs the build through ${command}`, help) },
+                [`install--${technology}`]: { dependsOn: [unpacked === true ? `build--!(${technology})` : builder], ...variants, ...session, metadata: describe(`Installs the build through ${command}`, help) },
             })),
             ...UndefinedOr.map(host.serve, (command) => ({
                 [`serve--${technology}`]: { continuous: true, dependsOn: [`build--!(${technology})`], metadata: describe(`Serves the build to running hosts through ${command}`) },
             })),
-            ...UndefinedOr.map(archive, () => ({ 'attach--gh': { dependsOn: [packer, ...(dependents.length > 0 ? [{ projects: dependents, target: 'pack--*' }] : [])], inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }] } })),
+            ...UndefinedOr.map(archive, () => ({ 'attach--gh': released })),
+            ...UndefinedOr.map(host.deploy, ({ command }) => ({
+                [`deploy--${technology}`]: { ...released, ...session, metadata: describe(`Sets the store item of the ${archive} package through ${command}`) },
+                [`dry-run--${technology}`]: { executor: 'deploy', ...session, options: { dryRun: true, outputsOf: `deploy--${technology}` }, metadata: describe(`Prints each change deploy--${technology} makes over the packages and images on disk, running no task`) },
+            })),
             ...UndefinedOr.map(host.publish, ({ store, command, credential }) => ({
                 'nx-release-publish': {
                     dependsOn: [packer],

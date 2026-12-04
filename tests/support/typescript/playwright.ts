@@ -137,18 +137,23 @@ const branded = Effect.fnUntraced(function* ({ folder, root }: { readonly folder
     return { name: Option.match(named, { onNone: () => manifest.name, onSome: ({ message }) => message }), mark: hosted(pathToFileURL(join(root, 'icons', 'mark.svg')).href) };
 });
 
-const moving = (element: Element) => element.getAnimations({ subtree: true }).filter((animation) => animation instanceof CSSTransition).length;
-
-const paused = (element: Element) => element.getAnimations({ subtree: true }).forEach((animation) => animation.pause());
-
-const still = (page: Page) => (role: Parameters<Page['getByRole']>[0]) => Effect.promise(() => expect.poll(() => page.getByRole(role).evaluate(moving)).toBe(0)).pipe(Effect.andThen(Effect.promise(() => page.getByRole(role).evaluate(paused))));
+const still = (element: Element): Promise<void> => {
+    const running = element.getAnimations({ subtree: true }).filter((animation) => animation instanceof CSSTransition && animation.playState === 'running');
+    if (running.length > 0) {
+        return Promise.allSettled(running.map((animation) => animation.finished)).then(() => still(element));
+    }
+    element.getAnimations({ subtree: true }).forEach((animation) => {
+        animation.pause();
+    });
+    return Promise.resolve();
+};
 
 const themed = (mark: string) => {
     const image = Object.assign(new Image(), { src: mark });
     return image.decode().then(() => document.documentElement.style.setProperty('--ratio', `${image.naturalWidth} / ${image.naturalHeight}`));
 };
 
-const rendered = () => document.fonts.ready.then(() => [...document.images].every((image) => image.complete && image.naturalWidth > 0));
+const rendered = () => document.fonts.ready.then(() => Promise.all([...document.images].map((image) => image.decode())));
 
 const aligned = (heading: HTMLElement) => {
     const { x, y } = heading.getBoundingClientRect();
@@ -168,8 +173,8 @@ const scene = Effect.fnUntraced(function* ({ name, url, body, colorScheme, shows
     yield* Effect.promise(() => (body === undefined ? page.goto(url).then(Function.constVoid) : open(url, body)));
     yield* UndefinedOr.match(shows, { onUndefined: () => Effect.void, onDefined: (role) => Effect.promise(() => extension.act(page)).pipe(Effect.andThen(Effect.promise(() => expect(page.getByRole(role)).toBeVisible()))) });
     yield* UndefinedOr.match(after, { onUndefined: () => Effect.void, onDefined: (step) => Effect.promise(() => step({ page, extension, open })) });
-    yield* UndefinedOr.match(shows, { onUndefined: () => Effect.void, onDefined: still(page) });
-    yield* Effect.promise(() => page.waitForFunction(rendered));
+    yield* UndefinedOr.match(shows, { onUndefined: () => Effect.void, onDefined: (role) => Effect.promise(() => page.getByRole(role).evaluate(still)) });
+    yield* Effect.promise(() => page.evaluate(rendered));
     yield* Effect.promise(() => page.screenshot({ path: join(info.project.outputDir, `screenshot-${index + 1}-${name}.png`), scale: 'device' }));
 });
 
@@ -189,7 +194,7 @@ const tile = Effect.fnUntraced(function* (
     );
     yield* Effect.promise(() => page.evaluate(themed, brand.mark));
     yield* Effect.promise(() => page.locator('h1').evaluate((heading, text) => heading.replaceChildren(text), brand.name));
-    yield* Effect.promise(() => page.waitForFunction(rendered));
+    yield* Effect.promise(() => page.evaluate(rendered));
     yield* Effect.promise(() => page.locator('h1').evaluate(aligned));
     yield* Effect.promise(() => page.screenshot({ path: join(info.project.outputDir, `${name}.png`), scale: 'device' }));
 }, Effect.scoped);
@@ -236,10 +241,10 @@ const loaded = test.extend<{ readonly extension: Extension }, { readonly built: 
                 const { name } = yield* Effect.flatMap(Effect.fromNullishOr(configFile), (file) => Schema.decodeUnknownEffect(Named)(readJsonFile(join(dirname(file), 'package.json'))));
                 const graph = readCachedProjectGraph();
                 const nodes = Array.getSomes((graph.dependencies[name] ?? []).map(({ target }) => Option.fromNullishOr(graph.nodes[target])));
-                const targets = nodes.flatMap((node) => Array.map(Record.keys(node.data.targets ?? {}), (target) => [node, target] as const));
+                const targets = nodes.flatMap((node) => Record.keys(Record.filter(node.data.targets ?? {}, ({ outputs }) => outputs !== undefined)).map((target) => [node, target] as const));
                 const outputs = targets.flatMap(([node, target]) => getOutputsForTargetAndConfiguration({ project: node.name, target }, {}, node).map((at) => ({ folder: join(workspaceRoot, at), root: join(workspaceRoot, node.data.root) })));
                 const builds = Array.dedupeWith(outputs, (one, other) => one.folder === other.folder).filter(({ folder }) => Option.isSome(Option.flatMap(Option.liftPredicate(join(folder, 'manifest.json'), existsSync), (file) => Schema.decodeOption(Unpacked)(readFileSync(file, 'utf-8')))));
-                const built = yield* Option.filter(Array.head(builds), () => builds.length === 1).pipe(Effect.fromOption(() => new Cause.UnknownError(builds, `${name} depends on ${builds.length} projects whose builds write an unpacked Manifest V3 extension, and a suite loads exactly one`)));
+                const built = yield* Option.filter(Array.head(builds), () => builds.length === 1).pipe(Effect.fromOption(() => new Cause.UnknownError(builds, `${name} reads ${builds.length} unpacked Manifest V3 extensions from the outputs its dependencies declare, and a suite loads exactly one`)));
                 yield* Effect.promise(() => use(built));
             }).pipe(Effect.runPromise),
         { scope: 'worker' },

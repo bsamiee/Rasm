@@ -1,6 +1,6 @@
 import { constants, openAsBlob } from 'node:fs';
 import { cp } from 'node:fs/promises';
-import { basename, dirname, extname, join, posix } from 'node:path';
+import { basename, dirname, extname, join, parse, posix } from 'node:path';
 import { arch, platform } from 'node:process';
 import { patch } from '@decimalturn/toml-patch';
 import type { NodeServices } from '@effect/platform-node/NodeServices';
@@ -10,11 +10,12 @@ import { install } from '@rasm/nx/install';
 import { type executor, spawn } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
-import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Order, pipe, Predicate, Record, Result, Schedule, Schema, type Scope, SemVer, Stream, Struct } from 'effect';
+import { Array, Cause, Config, Console, Duration, Effect, FileSystem, Glob, Match, Option, Order, pipe, Predicate, Record, Result, Schedule, Schema, type Scope, SemVer, Stream, String, Struct } from 'effect';
 import { Toml, Yaml, Zip } from 'effect/encoding';
 import { HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
+import sharp from 'sharp';
 import { parseDocument, Scalar } from 'yaml';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -33,6 +34,7 @@ interface Package extends Manifest {
     readonly host: Host & { readonly archive: string };
     readonly version: string;
     readonly at: string;
+    readonly root: string;
     readonly packed: boolean;
     readonly text: string;
     readonly entries: readonly (readonly [name: string, at: string])[];
@@ -49,6 +51,7 @@ interface Host {
     readonly technology: string;
     readonly archive?: string;
     readonly configurations?: Readonly<Record<string, object>>;
+    readonly parallelism?: false;
     readonly lock?: string;
     readonly runtime?: string;
     readonly read: (text: string, file: string) => Effect.Effect<Option.Option<Manifest>, Error>;
@@ -65,9 +68,22 @@ interface Host {
             found: Package,
             store: string,
             token: string,
-            options: { readonly item?: string; readonly __unparsed__: readonly string[] },
-        ) => Effect.Effect<{ readonly state: string; readonly push?: Effect.Effect<string, Error | HttpClientError.HttpClientError, NodeServices | HttpClient.HttpClient> }, Error | HttpClientError.HttpClientError, HttpClient.HttpClient>;
+            options: { readonly __unparsed__: readonly string[] },
+        ) => Effect.Effect<{ readonly state: string; readonly push?: Effect.Effect<string, Error | HttpClientError.HttpClientError, NodeServices | HttpClient.HttpClient> }, Error | HttpClientError.HttpClientError, NodeServices | HttpClient.HttpClient>;
     };
+    readonly deploy?: Operation & { readonly run: (found: Package, options: { readonly files: readonly string[]; readonly dryRun: boolean }) => Effect.Effect<void, Error, NodeServices | Scope.Scope | HttpClient.HttpClient> };
+}
+
+interface Control {
+    readonly id: string;
+    readonly role: string;
+    readonly name?: string;
+    readonly value?: string | number;
+    readonly url?: string;
+    readonly checked?: boolean;
+    readonly required?: boolean;
+    readonly modal?: boolean;
+    readonly children?: readonly Control[];
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -77,6 +93,17 @@ const BLENDER_EXT_PATH = "shutil.which('blender_ext.py', os.F_OK)";
 const BUILDER = [...PYTHON, `import os, runpy, shutil, sys; sys.argv[0] = ${BLENDER_EXT_PATH}; runpy.run_path(sys.argv[0], run_name='__main__')`] as const;
 const BLENDER: Partial<Record<NodeJS.Platform, string>> = { darwin: 'macos', linux: 'linux', win32: 'windows' };
 const YAK: Readonly<Record<string, string>> = { darwin: 'mac', win32: 'win' };
+const DASHBOARD = 'https://chrome.google.com/webstore/devconsole';
+const DEVCONSOLE = new URLPattern({ pathname: '/webstore/devconsole/:publisher{/:item([a-p]{32})}?{/edit/:tab}?' });
+const LOAD = ['--timeout', `${Duration.toMillis(Duration.minutes(1))}`] as const;
+const MODAL = '[aria-modal=true]';
+const EXPANDED = '[role=combobox][aria-expanded=true]';
+const IMAGES = {
+    'Store icon': { drop: 'Store icon', many: false },
+    Screenshot: { drop: 'Global screenshots', many: true },
+    'Small promo tile': { drop: 'Small promo tile', many: false },
+    'Marquee promo tile': { drop: 'Marquee promo tile', many: false },
+} as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -86,8 +113,31 @@ const Extensions = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema
 const Yak = Schema.Struct({ name: Schema.String, version: Schema.String, authors: Schema.Array(Schema.String), description: Schema.String });
 const Distributions = Schema.Struct({ distributions: Schema.Array(Schema.Struct({ filename: Schema.String })) });
 const Stub = Schema.fromJsonString(Schema.Struct({ main_library: Schema.Struct({ install_names: Schema.Array(Schema.Struct({ name: Schema.String })) }) }));
-const Chrome = Schema.fromJsonString(Schema.Struct({ manifest_version: Schema.Literal(3), version: Schema.String }));
-const Answer = Schema.fromJsonString(Schema.Struct({ extensions: Schema.Struct({ id: Schema.String, path: Schema.String }).pipe(Schema.Array, Schema.optionalKey), extensionPages: Schema.Struct({ id: Schema.Int, url: Schema.String }).pipe(Schema.Array, Schema.optionalKey) }));
+const Chrome = Schema.fromJsonString(Schema.Struct({ manifest_version: Schema.Literal(3), version: Schema.String, icons: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }));
+const Control: Schema.Codec<Control> = Schema.Struct({
+    id: Schema.String,
+    role: Schema.String,
+    name: Schema.optionalKey(Schema.String),
+    value: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite])),
+    url: Schema.optionalKey(Schema.String),
+    checked: Schema.optionalKey(Schema.Boolean),
+    required: Schema.optionalKey(Schema.Boolean),
+    modal: Schema.optionalKey(Schema.Boolean),
+    children: Schema.suspend((): Schema.Codec<Control> => Control).pipe(Schema.Array, Schema.optionalKey),
+});
+const Answer = Schema.fromJsonString(
+    Schema.Struct({
+        extensions: Schema.Struct({ id: Schema.String, path: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
+        pages: Schema.Struct({ id: Schema.Int, url: Schema.String, selected: Schema.Boolean }).pipe(Schema.Array, Schema.optionalKey),
+        extensionPages: Schema.Struct({ id: Schema.Int, url: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
+        snapshot: Schema.optionalKey(Control),
+    }),
+);
+const Data = Schema.Literals(['Personally identifiable information', 'Health information', 'Financial and payment information', 'Authentication information', 'Personal communications', 'Location', 'Web history', 'User activity', 'Website content']);
+const Store = Schema.fromJsonString(Schema.Struct({ item: Schema.optionalKey(Schema.String), category: Schema.String, description: Schema.String, purpose: Schema.String, justifications: Schema.Record(Schema.String, Schema.String), data: Schema.Array(Data) }));
+const Header = Schema.TemplateLiteralParser(['Status: ', Schema.String]);
+const Want = Schema.Struct({ kind: Schema.Literals(['said', 'present', 'absent', 'item']), value: Schema.String });
+const Settling = Schema.Tuple([Want, Schema.String]).pipe(Schema.fromJsonString);
 const Claude = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }));
 const Revision = Schema.Struct({ state: Schema.String, distributionChannels: Schema.Array(Schema.Struct({ crxVersion: Schema.String })) }).pipe(Schema.optionalKey);
 const Ended = Schema.Literals(['REJECTED', 'CANCELLED']);
@@ -108,6 +158,8 @@ const Plugin = Schema.fromJsonString(
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeStore = Schema.decodeEffect(Store, { onExcessProperty: 'error' });
 
 const setVersion = (text: string, version: string, file: string) =>
     Effect.fromResult(SemVer.parse(version)).pipe(
@@ -135,6 +187,18 @@ const zip = Effect.fnUntraced(function* ({ entries }: Pick<Package, 'entries'>, 
     );
 });
 
+const extract = (at: string, member: string) =>
+    Effect.flatMap(FileSystem.FileSystem, (fs) =>
+        fs.stream(at).pipe(
+            Stream.pipeThroughChannel(Zip.decode()),
+            Stream.filter(({ header }) => Glob.match(Glob.make(`{,*/}${member}`), header.path)),
+            Stream.mapEffect(({ body }) => Stream.mkUint8Array(body)),
+            Stream.runHead,
+            Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} does not read as a zip archive`)),
+            Effect.flatMap(Effect.fromOption),
+        ),
+    );
+
 const find = Effect.fnUntraced(function* <A>({ files, project, projectGraph, root, targetName = '' }: Parameters<Parameters<typeof executor>[1]>[1], choose: (found: Package) => A | undefined) {
     const [fs, written] = yield* Effect.all([FileSystem.FileSystem, files]);
     const { tags = [], targets = {} } = project.data;
@@ -146,22 +210,153 @@ const find = Effect.fnUntraced(function* <A>({ files, project, projectGraph, roo
         Effect.fnUntraced(function* (file) {
             const folder = posix.join(file, posix.relative(host.manifest, '.'));
             const [at, packed] = [join(root, folder), folder.endsWith(host.archive)];
-            const manifest = fs.stream(at).pipe(
-                Stream.pipeThroughChannel(Zip.decode()),
-                Stream.filter(({ header }) => Glob.match(Glob.make(`{,*/}${host.manifest}`), header.path)),
-                Stream.mapEffect(({ body }) => body.pipe(Stream.decodeText, Stream.mkString)),
-                Stream.runHead,
-                Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} does not read as a zip archive`)),
-            );
-            const text = packed ? yield* Effect.flatMap(manifest, Effect.fromOption) : yield* fs.readFileString(join(root, file));
+            const text = packed ? new TextDecoder().decode(yield* extract(at, host.manifest)) : yield* fs.readFileString(join(root, file));
             const { version, ...fields } = yield* Effect.flatMap(route(text, join(root, file), [host]), Effect.fromOption);
             const entries = sources.filter((other) => ancestorDirectories(other).includes(folder)).map((other) => [posix.relative(folder, other), join(root, other)] as const);
-            return { ...fields, host, version: yield* Effect.fromNullishOr(version), at, packed, text, entries, tags };
+            return { ...fields, host, version: yield* Effect.fromNullishOr(version), at, root: join(root, project.data.root), packed, text, entries, tags };
         }, Effect.catchNoSuchElement),
     );
     const chosen = Array.getSomes(found).flatMap((each) => Array.fromNullishOr(choose(each)).map((operation) => [each, operation] as const));
     return Array.isReadonlyArrayNonEmpty(chosen) ? chosen : yield* new Cause.NoSuchElementError(`${project.name}:${targetName} finds no ${host.manifest} it takes in what ${written.length > 0 ? 'its builds wrote' : 'its folder holds'}`);
 });
+
+const alarms = () =>
+    [...document.querySelectorAll('[role=alert], [aria-live=assertive], [role=dialog] h4')]
+        .filter((node) => node.checkVisibility())
+        .map((node) => node.textContent.trim())
+        .filter((text) => text.length > 0);
+
+const settle = (raised: typeof alarms, want: typeof Want.Type, key: string) => {
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    const before = raised();
+    const showing = () => new Set([...document.querySelectorAll('[role=status], [aria-live]')].filter((node) => node.textContent.trim() === want.value));
+    const stale = showing();
+    const shows = {
+        said: () => {
+            const shown = showing();
+            stale.forEach((node) => {
+                if (!shown.has(node)) {
+                    stale.delete(node);
+                }
+            });
+            return [...shown].some((node) => !stale.has(node));
+        },
+        present: () => document.querySelector(want.value) !== null,
+        absent: () => document.querySelector(want.value) === null,
+        item: () => new URLPattern({ pathname: want.value }).exec(location.href)?.pathname.groups['item'] !== undefined,
+    };
+    const check = (observer: MutationObserver) => {
+        const alarm = raised().find((text) => !before.includes(text));
+        if (shows[want.kind]()) {
+            observer.disconnect();
+            resolve();
+        } else if (alarm !== undefined) {
+            observer.disconnect();
+            reject(new Error(alarm));
+        }
+    };
+    const observer = new MutationObserver((_, self) => {
+        check(self);
+    });
+    observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
+    check(observer);
+    Reflect.set(globalThis, Symbol.for(key), promise);
+};
+
+const devtools = (...words: readonly [string, ...string[]]) =>
+    Effect.flatMap(spawn(['chrome-devtools', ...words, '--output-format', 'json']), (printed) => Effect.mapError(Schema.decodeEffect(Answer)(printed), (cause) => new Cause.UnknownError(cause, `chrome-devtools ${words.join(' ')} prints an answer the Answer schema refuses`)));
+
+const connect = Effect.flatMap(spawn(['chrome-devtools', 'status']), (status) => Effect.when(spawn(['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/']), Effect.succeed(!status.includes('--auto-connect'))));
+
+const flatten = (control: Control): Array.NonEmptyReadonlyArray<Control> => [control, ...(control.children ?? []).flatMap(flatten)];
+
+const read = (page: string) => Effect.flatMap(devtools('take_snapshot', page), ({ snapshot }) => Effect.fromOption(Option.map(Option.fromNullishOr(snapshot), flatten), () => new Cause.NoSuchElementError(`chrome-devtools take_snapshot ${page} prints no snapshot`)));
+
+const named = (page: string, role: string, name: string) =>
+    Effect.flatMap(read(page), (controls) =>
+        Effect.fromOption(
+            Array.findFirst(controls, (control) => control.role === role && control.name === name),
+            () => new Cause.NoSuchElementError(`${DASHBOARD} shows no ${role} "${name}"`),
+        ),
+    );
+
+const act = Effect.fnUntraced(function* (page: string, want: typeof Want.Type, trigger: ReturnType<typeof devtools>) {
+    const settling = yield* Schema.encodeEffect(Settling)([want, settle.name]);
+    yield* devtools('evaluate_script', `() => (${settle.toString()})(${alarms.toString()}, ...${settling})`, '--pageId', page, '--waitForStableDom', 'false');
+    yield* trigger;
+    return yield* devtools('evaluate_script', `() => ((_, key) => Reflect.get(globalThis, Symbol.for(key)))(...${settling})`, '--pageId', page, '--waitForStableDom', 'false');
+});
+
+const press = (page: string, role: string, name: string, want?: typeof Want.Type) => Effect.flatMap(named(page, role, name), ({ id }) => (want === undefined ? devtools('click', page, id) : act(page, want, devtools('click', page, id))));
+
+const fill = (page: string, name: string, value: string) => Effect.flatMap(named(page, 'textbox', name), ({ id }) => devtools('fill', page, id, value));
+
+const choose = (page: string, name: string, value: string) => Effect.andThen(press(page, 'combobox', name, { kind: 'present', value: EXPANDED }), press(page, 'option', value, { kind: 'absent', value: EXPANDED }));
+
+const pixels = (bytes: Uint8Array, source: string) => Effect.tryPromise({ try: () => sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true }), catch: (cause) => new Cause.UnknownError(cause, `sharp decodes no image from ${source}`) });
+
+const identical = Effect.fnUntraced(function* ({ id, url }: Control, file: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const served = yield* Effect.fromOption(Option.fromNullishOr(url), () => new Cause.NoSuchElementError(`${DASHBOARD} image ${id} states no URL`));
+    const original = HttpClient.get(served.replace(/[=][\w-]+$/u, '=s0')).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap((response) => response.arrayBuffer),
+        Effect.flatMap((buffer) => pixels(new Uint8Array(buffer), served)),
+    );
+    const [held, wanted] = yield* Effect.all([original, Effect.flatMap(fs.readFile(file), (bytes) => pixels(bytes, file))], { concurrency: 'unbounded' });
+    return held.info.width === wanted.info.width && held.info.height === wanted.info.height && held.data.equals(wanted.data);
+});
+
+const remove = (page: string, alt: string) => Effect.andThen(press(page, 'button', `Remove image ${alt}`, { kind: 'present', value: MODAL }), press(page, 'button', 'Remove', { kind: 'absent', value: `img[alt=${JSON.stringify(alt)}]` }));
+
+const upload = (page: string, drop: string, file: string, alt: string) =>
+    read(page).pipe(
+        Effect.flatMap((shown) =>
+            Effect.fromOption(
+                Array.findFirst(shown, ({ role, name = '' }) => role === 'button' && name.startsWith(drop) && name.endsWith('Drop image here')),
+                () => new Cause.NoSuchElementError(`${DASHBOARD} offers no ${drop} drop target`),
+            ),
+        ),
+        Effect.flatMap(({ id }) => act(page, { kind: 'present', value: `img[alt=${JSON.stringify(alt)}]` }, devtools('upload_file', page, id, file))),
+    );
+
+const images = (page: string, controls: readonly Control[], files: readonly string[]) =>
+    Effect.map(
+        Effect.forEach(
+            Record.toEntries(IMAGES),
+            Effect.fnUntraced(function* ([group, { drop, many }]) {
+                const key = String.kebabCase(group);
+                const wanted = files.filter((file) => {
+                    const { name, ext } = parse(file);
+                    return ext === '.png' && (name === key || name.startsWith(`${key}-`));
+                });
+                const held = controls.filter(({ role, name = '' }) => role === 'image' && (name === group || name.startsWith(`${group} `)));
+                const alt = (index: number) => (many ? `${group} ${index + 1}` : group);
+                const same = held.length === wanted.length && (yield* Effect.forEach(Array.zip(held, wanted), ([image, file]) => identical(image, file))).every(Boolean);
+                return same ? [] : [...held.toReversed().map(({ name = '' }) => ({ said: `remove image ${name}`, apply: remove(page, name) })), ...wanted.map((file, index) => ({ said: `upload ${file} as image ${alt(index)}`, apply: upload(page, drop, file, alt(index)) }))];
+            }),
+        ),
+        Array.flatten,
+    );
+
+const settings = (page: string, controls: readonly Control[], fields: Readonly<Record<string, string>>, data: readonly string[]) =>
+    controls.flatMap(({ role, name = '', value, checked = false }) =>
+        Match.value(role).pipe(
+            Match.when('checkbox', () => (checked === (Schema.is(Data)(name) ? data.includes(name) : true) ? [] : [{ said: `${checked ? 'clear' : 'check'} "${name}"`, apply: press(page, 'checkbox', name) }])),
+            Match.when(Match.is('textbox', 'combobox'), (kind) => Option.toArray(Option.filter(Record.get(fields, name), (want) => want !== value)).map((want) => ({ said: `set ${kind} "${name}" to ${JSON.stringify(want)}`, apply: { textbox: fill, combobox: choose }[kind](page, name, want) }))),
+            Match.orElse(() => []),
+        ),
+    );
+
+const shownItem = (page: string) =>
+    Effect.flatMap(read(page), (controls) =>
+        Effect.fromOption(
+            Option.flatMapNullishOr(Option.fromNullishOr(Array.headNonEmpty(controls).url), (url) => DEVCONSOLE.exec(url)?.pathname.groups['item']),
+            () => new Cause.NoSuchElementError(`${DASHBOARD} shows no item page`),
+        ),
+    );
+
+const itemStatus = (controls: readonly Control[]) => Array.findFirst(controls, ({ name }) => Option.map(Schema.decodeUnknownOption(Header)(name), ([, state]) => state));
 
 // --- [HOSTS] ---------------------------------------------------------------------------
 
@@ -303,6 +498,7 @@ const HOSTS: readonly Host[] = [
         manifest: 'manifest.json',
         technology: 'chrome',
         archive: '.zip',
+        parallelism: false,
         read: (text, file) => Effect.succeed(Option.map(Schema.decodeOption(Chrome)(text), ({ version }) => ({ name: basename(dirname(file), extname(dirname(file))), version }))),
         write: setVersion,
         build: { executor: 'package', command: 'a zip of the extension folder' },
@@ -312,25 +508,28 @@ const HOSTS: readonly Host[] = [
             help: 'chrome-devtools --help',
             unpacked: true,
             run: Effect.fnUntraced(function* ({ at }) {
-                const call = (...words: readonly string[]) => Effect.flatMap(spawn(['chrome-devtools', ...words, '--output-format', 'json']), (answer) => Effect.mapError(Schema.decodeEffect(Answer)(answer), (cause) => new Cause.UnknownError(cause, `${at}: chrome-devtools ${words[0]}: ${answer.trim()}`)));
-                const [folder, status] = yield* Effect.all([Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(at)), spawn(['chrome-devtools', 'status'])]);
-                yield* Effect.when(spawn(['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/']), Effect.succeed(!status.includes('--auto-connect')));
-                yield* call('install_extension', folder);
-                const { extensions } = yield* call('list_extensions');
+                const [folder] = yield* Effect.all([Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(at)), connect]);
+                yield* devtools('install_extension', folder);
+                const { extensions } = yield* devtools('list_extensions');
                 const { id } = yield* Effect.fromNullishOr(extensions?.find(({ path }) => path === folder));
                 const url = `chrome-extension://${id}/manifest.json`;
-                const { extensionPages } = yield* call('new_page', url, '--background');
+                const { extensionPages } = yield* devtools('new_page', url, '--background');
                 const page = yield* Effect.fromNullishOr(extensionPages?.find((opened) => opened.url === url));
-                yield* spawn(['chrome-devtools', 'evaluate_script', '() => chrome.runtime.reload()', '--pageId', `${page.id}`, '--waitForStableDom', 'false']);
+                yield* devtools('evaluate_script', '() => chrome.runtime.reload()', '--pageId', `${page.id}`, '--waitForStableDom', 'false');
             }),
         },
         publish: {
-            store: 'https://chrome.google.com/webstore/devconsole',
+            store: DASHBOARD,
             command: 'the Chrome Web Store API upload, then publish',
             credential: 'CHROME_WEB_STORE_TOKEN',
-            open: Effect.fnUntraced(function* ({ at, version }, store, token, { item }) {
+            open: Effect.fnUntraced(function* ({ at, version, root }, store, token) {
+                const file = join(root, 'store.json');
+                const { item } = yield* Effect.flatMap(
+                    Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(file)),
+                    decodeStore,
+                );
                 if (item === undefined) {
-                    return { state: 'option item not set, the dashboard gives an item ID to the first version uploaded by hand' };
+                    return { state: `${file} states no item, which deploy--chrome creates` };
                 }
                 const [publisher, client] = yield* Effect.all([Config.NonEmptyString('CHROME_WEB_STORE_PUBLISHER'), HttpClient.HttpClient]);
                 const api = HttpClient.filterStatusOk(HttpClient.mapRequest(client, HttpClientRequest.bearerToken(token)));
@@ -354,6 +553,91 @@ const HOSTS: readonly Host[] = [
                 );
                 const state = [...revisions.map((revision) => `${revision.distributionChannels.map(Struct.get('crxVersion')).join(' ')} ${revision.state}`), ...Struct.keys(Record.filter({ takenDown, warned }, Boolean))].join(', ');
                 return { state: state || 'no version', ...(!held.some(({ crxVersion }) => crxVersion === version) && { push }) };
+            }),
+        },
+        deploy: {
+            command: 'the Developer Dashboard in the running Chrome, creating the item from the first package, setting its listing, privacy fields, and images, then submitting each change for review',
+            run: Effect.fnUntraced(function* ({ at, text, root }, { files, dryRun }) {
+                const fs = yield* FileSystem.FileSystem;
+                const file = join(root, 'store.json');
+                const browse = (...path: readonly string[]) => Effect.map(spawn(['gh', 'browse', '--no-browser', ...path], { cwd: root }), String.trim);
+                const [declared, { icons }, repository, homepage, privacy, stage] = yield* Effect.all([fs.readFileString(file), Schema.decodeEffect(Chrome)(text), browse(), browse('.'), browse('PRIVACY.md'), fs.makeTempDirectoryScoped(), connect], { concurrency: 'unbounded' });
+                const listing = yield* decodeStore(declared);
+                const mark = yield* Effect.fromOption(Record.get(icons, '128'), () => new Cause.NoSuchElementError(`${at} names no 128 icon, the store icon`));
+                const icon = join(stage, 'store-icon.png');
+                yield* Effect.all([Effect.flatMap(HttpClient.get(privacy), HttpClientResponse.filterStatusOk), Effect.flatMap(extract(at, mark), (bytes) => fs.writeFile(icon, bytes))], { concurrency: 'unbounded' });
+                const opened = yield* Effect.acquireRelease(
+                    Effect.flatMap(devtools('new_page', DASHBOARD, '--background', ...LOAD), ({ pages = [] }) => Effect.fromOption(Array.findFirst(pages, Struct.get('selected')), () => new Cause.NoSuchElementError(`chrome-devtools new_page ${DASHBOARD} selects no page`))),
+                    ({ id }) => Effect.orDie(devtools('close_page', `${id}`)),
+                );
+                const page = `${opened.id}`;
+                const publisher = yield* Effect.fromOption(Option.fromNullishOr(DEVCONSOLE.exec(opened.url)?.pathname.groups['publisher']), () => new Cause.NoSuchElementError(`${DASHBOARD} lands on ${opened.url}, which names no publisher`));
+                if (listing.item === undefined && dryRun) {
+                    return yield* Console.log(`would create an item from ${at} at ${opened.url}, write its ID to ${file}, then set its listing and submit it for review`);
+                }
+                const create = Effect.gen(function* () {
+                    yield* press(page, 'button', 'Add a new item', { kind: 'present', value: MODAL });
+                    const uploaded = yield* Effect.exit(act(page, { kind: 'item', value: DEVCONSOLE.pathname }, devtools('upload_file', page, (yield* named(page, 'button', 'Select file')).id, at)));
+                    const created = yield* Effect.catch(shownItem(page), (error) => Effect.andThen(uploaded, Effect.fail(error)));
+                    yield* fs.writeFileString(file, applyEdits(declared, modify(declared, ['item'], created, { getInsertionIndex: () => 0, formattingOptions: { insertSpaces: true, tabSize: 4, eol: '\n' } })));
+                    yield* Console.log(`created item ${created} from ${at}, its ID written to ${file}`);
+                    return created;
+                });
+                const item = listing.item ?? (yield* create);
+                const fields: Readonly<Record<string, string>> = {
+                    'Description*': listing.description,
+                    Category: listing.category,
+                    'Homepage URL': homepage,
+                    'Support URL': new URL('issues', `${repository}/`).href,
+                    'Single purpose description*': listing.purpose,
+                    'Privacy policy URL*': privacy,
+                    ...Record.mapKeys(listing.justifications, (permission) => `${permission} justification*`),
+                };
+                const tabs = { listing: (controls: readonly Control[]) => images(page, controls, [...files, icon]), privacy: () => Effect.succeed([]) };
+                const open = (tab: keyof typeof tabs) => Effect.andThen(devtools('navigate_page', page, '--url', `${DASHBOARD}/${publisher}/${item}/edit/${tab}`, ...LOAD), read(page));
+                const planned = yield* Effect.forEach(
+                    Record.toEntries(tabs),
+                    Effect.fnUntraced(function* ([tab, offered]) {
+                        const controls = yield* open(tab);
+                        return { tab, controls, changes: [...settings(page, controls, fields, listing.data), ...(yield* offered(controls))] };
+                    }),
+                );
+                const shown = planned.flatMap(({ controls }) => controls.filter(({ role }) => role === 'textbox' || role === 'combobox'));
+                const unstated = shown.filter(({ name = '', value = '', required = false }) => required && value === '' && !Record.has(fields, name)).map(({ name }) => name);
+                const unshown = Record.keys(fields).filter((name) => !shown.some((control) => control.name === name));
+                const refused = [...(unstated.length > 0 ? [`requires ${unstated.join(', ')}, which ${file} states nothing for`] : []), ...(unshown.length > 0 ? [`shows no field ${unshown.join(', ')}, which ${file} and the builds state`] : [])];
+                yield* Effect.when(new Cause.NoSuchElementError(`${DASHBOARD} ${refused.join(', and ')}`), Effect.succeed(refused.length > 0));
+                const changed = planned.filter(({ changes }) => changes.length > 0);
+                const draft = Option.contains(itemStatus(planned.flatMap(Struct.get('controls'))), 'Draft');
+                if (!(draft || listing.item === undefined || changed.length > 0)) {
+                    return yield* Console.log(`${item} lists what ${file} and the store images state, so nothing is submitted`);
+                }
+                if (dryRun) {
+                    yield* Effect.forEach(changed.flatMap(Struct.get('changes')), ({ said }) => Console.log(`would ${said}`), { discard: true });
+                    return yield* Console.log(`would submit ${item} for review`);
+                }
+                yield* Effect.forEach(
+                    changed,
+                    Effect.fnUntraced(function* ({ tab, changes }) {
+                        yield* open(tab);
+                        yield* Effect.forEach(changes, ({ said, apply }) => Effect.andThen(apply, Console.log(said)), { discard: true });
+                        yield* press(page, 'button', 'Save draft', { kind: 'said', value: 'Item saved.' });
+                    }),
+                    { discard: true },
+                );
+                yield* press(page, 'button', 'Submit for review', { kind: 'present', value: MODAL });
+                const dialog = flatten(
+                    yield* Effect.fromOption(
+                        Array.findFirst(yield* read(page), ({ role, modal }) => role === 'dialog' && modal === true),
+                        () => new Cause.NoSuchElementError(`${DASHBOARD} Submit for review opens no dialog`),
+                    ),
+                );
+                const confirm = yield* Effect.fromOption(
+                    Array.findFirst(dialog, ({ role, name }) => role === 'button' && name === 'Submit For Review'),
+                    () => new Cause.UnknownError(dialog, `${DASHBOARD} answers Submit for review with ${dialog.flatMap(({ name }) => Array.fromNullishOr(name)).join(' ')}`),
+                );
+                yield* act(page, { kind: 'absent', value: MODAL }, devtools('click', page, confirm.id));
+                return yield* Console.log(`submitted ${item} for review, ${Option.getOrElse(itemStatus(yield* read(page)), () => 'which states no status')}`);
             }),
         },
     },
