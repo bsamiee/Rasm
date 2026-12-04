@@ -88,7 +88,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                 },
             ],
             [native.SecTrustGetTypeID(), (trust) => readCopied(native.SecTrustCopyCertificateChain(trust), readValue)],
-            [native.CFArrayGetTypeID(), (array) => Array.getSomes(globalThis.Array.from({ length: Number(native.CFArrayGetCount(array)) }, (_, index) => Option.fromUndefinedOr(readValue(native.CFArrayGetValueAtIndex(array, index)))))],
+            [native.CFArrayGetTypeID(), (array) => globalThis.Array.from({ length: Number(native.CFArrayGetCount(array)) }, (_, index) => readValue(native.CFArrayGetValueAtIndex(array, index))).filter(Predicate.isNotUndefined)],
             [native.CFDictionaryGetTypeID(), readRecord],
         ]);
         const readDictionary = <const Name extends string>(ref: bigint, keys: Record.ReadonlyRecord<Name, string>, call: Call) =>
@@ -109,15 +109,13 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                         return native.CFStringCreateWithBytes(null, units, units.byteLength, kCFStringEncodingUTF16LE, 0);
                     }),
                     Match.when(Predicate.isBoolean, (flag) => native.CFRetain(ffi.getUint64(lib.getSymbol(flag ? 'kCFBooleanTrue' : 'kCFBooleanFalse')))),
-                    Match.when(
-                        Predicate.compose(Predicate.isBigInt, (integer) => BigInt.asIntN(64, integer) === integer),
-                        (integer) => native.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(integer)),
-                    ),
-                    Match.when(
-                        Predicate.compose(Predicate.isBigInt, (integer) => BigInt.asUintN(64, integer) === integer),
-                        (integer) => sendUnsignedLongLong(native.objc_msgSend(native.objc_getClass('NSNumber'), native.sel_registerName('alloc')), native.sel_registerName('initWithUnsignedLongLong:'), integer),
-                    ),
                     Match.when(Predicate.isBigInt, (integer) => {
+                        if (BigInt.asIntN(64, integer) === integer) {
+                            return native.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(integer));
+                        }
+                        if (BigInt.asUintN(64, integer) === integer) {
+                            return sendUnsignedLongLong(native.objc_msgSend(native.objc_getClass('NSNumber'), native.sel_registerName('alloc')), native.sel_registerName('initWithUnsignedLongLong:'), integer);
+                        }
                         throw new Cause.IllegalArgumentError(`${integer} lies outside ${-(2n ** 63n)} to ${2n ** 64n - 1n}, the integers a CFNumber holds`);
                     }),
                     Match.when(Predicate.isNumber, (number) => (Number.isSafeInteger(number) ? native.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(BigInt(number))) : native.CFNumberCreate(null, kCFNumberFloat64Type, Float64Array.of(number)))),
@@ -169,12 +167,12 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                 const data = native.CFPropertyListCreateData(null, createValue(value, stack), sdk.enumerations.CFPropertyListFormat[format], 0n, error);
                 return data === 0n ? PlatformError.systemError({ _tag: 'InvalidData', module: CoreFoundation.key, method: 'encodePropertyList', syscall: 'CFPropertyListCreateData', pathOrDescriptor: format, description: describe(error[0] ?? 0n) }) : Effect.succeed(readData(stack.adopt(data, native.CFRelease)));
             });
-        const readPreference = (domain: string, key: string) => readOwned((own, stack) => own(native.CFPreferencesCopyAppValue(createValue(key, stack), createValue(domain, stack))).pipe(Option.map(readValue)));
+        const readPreference = (domain: string, key: string) => readOwned((own, stack) => own(native.CFPreferencesCopyAppValue(createValue(key, stack), createValue(domain, stack))).pipe(Option.flatMapNullishOr(readValue)));
         const writePreference = (domain: string, key: string, value: Option.Option<PropertyList>) =>
             Effect.suspend(() => {
                 using stack = new DisposableStack();
                 const application = createValue(domain, stack);
-                native.CFPreferencesSetAppValue(createValue(key, stack), Option.getOrNull(Option.map(value, (held) => createValue(held, stack))), application);
+                native.CFPreferencesSetAppValue(createValue(key, stack), Option.match(value, { onNone: () => null, onSome: (held) => createValue(held, stack) }), application);
                 return native.CFPreferencesAppSynchronize(application) === 1 ? Effect.void : PlatformError.systemError({ _tag: 'Unknown', module: CoreFoundation.key, method: 'writePreference', syscall: 'CFPreferencesAppSynchronize', pathOrDescriptor: `${domain} ${key}` });
             });
         return { readValue, readDictionary, createValue, securityRefused, readBundle, decodePropertyList, encodePropertyList, readPreference, writePreference };
