@@ -29,7 +29,7 @@ class SystemSamples extends Context.Service<
     {
         readonly interfaces: Effect.Effect<readonly { readonly name: string; readonly traffic: { readonly receive: Traffic; readonly transmit: Traffic } }[], TelemetryError>;
         readonly memory: Effect.Effect<{ readonly used: number; readonly faults: number; readonly pageins: number; readonly pageouts: number; readonly swapins: number; readonly swapouts: number }, TelemetryError>;
-        readonly task: Effect.Effect<{ readonly threads: number; readonly virtual: number; readonly descriptors: number; readonly switches: number }, TelemetryError>;
+        readonly task: Effect.Effect<{ readonly threads: number; readonly virtual: number; readonly descriptors: number }, TelemetryError>;
     }
 >()('@rasm/telemetry/system/SystemSamples') {}
 

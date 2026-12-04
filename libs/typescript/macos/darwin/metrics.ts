@@ -69,8 +69,8 @@ const KernelStatistics = Layer.effect(
             }
             const descriptors = Buffer.alloc(needed);
             const held = native.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, descriptors, descriptors.length);
-            const { pti_virtual_size: virtual, pti_csw: switches, pti_threadnum: threads } = Record.map(decodeTask(info), Number);
-            return held > 0 ? Effect.succeed({ virtual, switches, threads, descriptors: held / fdinfo.size }) : refused(call);
+            const { pti_virtual_size: virtual, pti_threadnum: threads } = Record.map(decodeTask(info), Number);
+            return held > 0 ? Effect.succeed({ virtual, threads, descriptors: held / fdinfo.size }) : refused(call);
         }).pipe(Effect.mapError(TelemetryError.unavailable(`task info of process ${process.pid}`)));
         return { interfaces, memory, task };
     }),

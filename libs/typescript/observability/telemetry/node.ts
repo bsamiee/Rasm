@@ -321,15 +321,8 @@ const hostMetrics = (counted: ReturnType<typeof counter>, wall: number, { interf
         ...Option.toArray(memory).flatMap((statistics) => [counted(METRIC_SYSTEM_PAGING_FAULTS, {}, statistics.faults).update, ...Record.collect(PAGING, (field, attributes) => counted(METRIC_SYSTEM_PAGING_OPERATIONS, attributes, statistics[field]).update)]),
         ...interfaces.flatMap(({ name, traffic }) => Record.collect(traffic, (direction, counters) => Record.collect(counters, (field, total) => counted(TRAFFIC[field], { [ATTR_NETWORK_INTERFACE_NAME]: name, [ATTR_NETWORK_IO_DIRECTION]: DIRECTIONS[direction] }, total).update)).flat()),
         ...Record.collect(FAULTS, (field, type) => counted(METRIC_PROCESS_PAGING_FAULTS, { [ATTR_SYSTEM_PAGING_FAULT_TYPE]: type }, usage[field]).update),
-        ...Option.match(task, {
-            onNone: () => Record.collect(SWITCHES, (field, type) => counted(METRIC_PROCESS_CONTEXT_SWITCHES, { [ATTR_PROCESS_CONTEXT_SWITCH_TYPE]: type }, usage[field]).update),
-            onSome: ({ threads, virtual, descriptors, switches }) => [
-                Metric.gauge(METRIC_PROCESS_THREAD_COUNT).pipe(Metric.update(threads)),
-                Metric.gauge(METRIC_PROCESS_MEMORY_VIRTUAL).pipe(Metric.update(virtual)),
-                Metric.gauge(METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT).pipe(Metric.update(descriptors)),
-                counted(METRIC_PROCESS_CONTEXT_SWITCHES, {}, switches).update,
-            ],
-        }),
+        ...Record.collect(SWITCHES, (field, type) => counted(METRIC_PROCESS_CONTEXT_SWITCHES, { [ATTR_PROCESS_CONTEXT_SWITCH_TYPE]: type }, usage[field]).update),
+        ...Option.toArray(task).flatMap(({ threads, virtual, descriptors }) => [Metric.gauge(METRIC_PROCESS_THREAD_COUNT).pipe(Metric.update(threads)), Metric.gauge(METRIC_PROCESS_MEMORY_VIRTUAL).pipe(Metric.update(virtual)), Metric.gauge(METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT).pipe(Metric.update(descriptors))]),
     ];
 };
 const metricReader = Effect.gen(function* () {
