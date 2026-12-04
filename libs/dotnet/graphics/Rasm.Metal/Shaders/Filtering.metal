@@ -28,7 +28,7 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
 
 namespace {
 
-inline auto extent_of(const Read texture) -> int2 { return int2(texture.get_width(), texture.get_height()); }
+inline auto extent_of(const Read texture) -> int2 { return int2(uint2(texture.get_width(), texture.get_height())); }
 
 inline auto clamped(const Read texture, const int2 point) -> float4 { return texel(texture, point, WrapModeCodeClamp, WrapModeCodeClamp); }
 
@@ -83,7 +83,7 @@ inline auto energy(const Read spectrum, const int grid, const float2 point) -> f
     const float2 share = point - base;
     const auto texel = [=](const int2 offset) -> float {
         const int2 at = ((int2(base) + offset) % grid + grid) % grid;
-        return at.x <= grid / 2 ? spectrum.read(uint2(at)).r : spectrum.read(uint2(grid - at.x, (grid - at.y) % grid)).r;
+        return at.x <= grid / 2 ? spectrum.read(uint2(at)).r : spectrum.read(uint2(int2(grid - at.x, (grid - at.y) % grid))).r;
     };
     return metal::mix(metal::mix(texel(int2(0, 0)), texel(int2(1, 0)), share.x), metal::mix(texel(int2(0, 1)), texel(int2(1, 1)), share.x), share.y);
 }
@@ -219,7 +219,7 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
     float4 chosen = float4(0.0F);
     float best = INFINITY;
     for (uint quadrant = 0; quadrant < 4; ++quadrant) {
-        const uint2 at = position + uint2((quadrant & 1) != 0 ? parameters.Reach : 0, quadrant < 2 ? parameters.Reach : 0);
+        const uint2 at = position + uint2(int2((quadrant & 1) != 0 ? parameters.Reach : 0, quadrant < 2 ? parameters.Reach : 0));
         const float4 mean = means.read(at);
         const float3 spread = (squares.read(at) - mean * mean).rgb;
         const float sum = spread.r + spread.g + spread.b;
@@ -287,9 +287,9 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
     metal::array<float, 8> deviations;
     float least = INFINITY;
     for (uint sector = 0; sector < sums.size(); ++sector) {
-        const float4 mean = sums[sector] / sums[sector].w;
-        const float3 spread = metal::sqrt(metal::max((squares[sector] / sums[sector].w - mean * mean).rgb, 0.0F));
-        sums[sector] = mean;
+        const float share = sums[sector].w;
+        sums[sector] /= share;
+        const float3 spread = metal::sqrt(metal::max((squares[sector] / share - sums[sector] * sums[sector]).rgb, 0.0F));
         deviations[sector] = metal::max(0.02F, spread.r + spread.g + spread.b);
         least = metal::min(least, deviations[sector]);
     }
@@ -435,7 +435,7 @@ outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claim
 }
 
 [[kernel]] void spread_bokeh(Write output [[texture(0)]], constant SpreadBokehParameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
-    const float2 outline = iris_outline(parameters.Iris, float2(int2(position) - int2(output.get_width(), output.get_height()) / 2));
+    const float2 outline = iris_outline(parameters.Iris, float2(int2(position) - int2(uint2(output.get_width(), output.get_height())) / 2));
     const float4 radii = float4(parameters.Radii);
     output.write(float4(iris_tap(parameters.Iris, parameters.Fringe, outline, radii.r).r,
                         iris_tap(parameters.Iris, parameters.Fringe, outline, radii.g).g,

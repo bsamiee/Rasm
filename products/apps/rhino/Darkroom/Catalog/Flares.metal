@@ -19,7 +19,7 @@ inline auto anchor_point(const AnchorParameters anchor) -> Optional<Projected> {
 }
 
 inline auto anchor_hidden(const metal::texture2d<float, metal::access::read> depth, const int2 pixel, const float source) -> bool {
-    return metal::all(pixel >= 0 && pixel < int2(depth.get_width(), depth.get_height())) && depth.read(uint2(pixel)).r < source;
+    return metal::all(pixel >= 0 && pixel < int2(uint2(depth.get_width(), depth.get_height()))) && depth.read(uint2(pixel)).r < source;
 }
 
 // --- [ELEMENTS]

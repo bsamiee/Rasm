@@ -110,8 +110,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
 
     internal IO<Lifetime<IMTLComputePipelineState>> Kernel(Assembly library, string entry) =>
         use(IO.lift(() => Cached(kernels, (library, entry), () =>
-            from loaded in Library(library)
-            from function in Function(loaded, entry)
+            from function in Function(library, entry)
             from pipeline in Refused(device.CreateComputePipelineState(function, out NSError error), error, entry)
             select pipeline)));
 
@@ -178,6 +177,8 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         owned.ReadExactly(bytes);
         return Refused(device.CreateLibrary(DispatchData.FromReadOnlySpan(bytes), out NSError error), error, name);
     }
+
+    internal Fin<IMTLFunction> Function(Assembly library, string name) => Library(library).Bind(loaded => Function(loaded, name));
 
     private static Fin<IMTLFunction> Function(IMTLLibrary library, string name) =>
         Optional(library.CreateFunction(name)).ToFin(Fault.Of(MetalReason.Missing, name));

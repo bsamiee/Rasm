@@ -40,7 +40,7 @@ inline void diffused(metal::texture2d<float, metal::access::read_write> output,
     const uint threads = lanes.x * lanes.y;
     const uint lane = local.y * lanes.x + local.x;
     const TableTexture weights = dither.Weights;
-    const int2 reach = int2(weights.get_width(), weights.get_height());
+    const int2 reach = int2(uint2(weights.get_width(), weights.get_height()));
     const uint lag = uint(reach.x);
     if (window.Start == 0U) {
         for (uint texel = lane; texel < extent.x * extent.y; texel += threads) {
@@ -60,7 +60,7 @@ inline void diffused(metal::texture2d<float, metal::access::read_write> output,
             output.write(associated(float4(entry, value.a)), at);
             for (int line = 0; line < reach.y; ++line) {
                 for (int across = 0; across < reach.x; ++across) {
-                    const float weight = weights.read(uint2(across, line)).x;
+                    const float weight = weights.read(uint2(int2(across, line))).x;
                     const int2 target = int2(at) + int2(across - dither.Offset, line);
                     if (weight != 0.0F && metal::all(target >= 0) && metal::all(target < int2(extent))) {
                         const float4 held = output.read(uint2(target));

@@ -141,8 +141,8 @@ auto count(const metal::texture2d<float, metal::access::read> bins, const uint b
                               constant LightingBand& parameters [[buffer(0)]],
                               const uint2 position [[thread_position_in_grid]]) {
     const float4 level = levels.read(position);
-    const float bottom = metal::max(ranks.read(uint2(parameters.Low, 0)).x, parameters.Floor);
-    const float top = metal::max(ranks.read(uint2(parameters.High, 0)).x, parameters.Floor);
+    const float bottom = metal::max(ranks.read(uint2(int2(parameters.Low, 0))).x, parameters.Floor);
+    const float top = metal::max(ranks.read(uint2(int2(parameters.High, 0))).x, parameters.Floor);
     const bool banded = level.a > 0.0F && level.y >= bottom && level.y <= top;
     const float weight = banded ? (parameters.Lifted != 0 ? level.y - bottom : 1.0F) : 0.0F;
     output.write(parameters.Placed != 0 ? float4(placed(position, uint2(output.get_width(), output.get_height())) * weight, 0.0F, weight) : float4(sample.read(position).rgb * weight, weight),
