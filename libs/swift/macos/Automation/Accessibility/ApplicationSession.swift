@@ -1502,7 +1502,7 @@ package actor ApplicationSession {
     package nonisolated func execute(
         arguments: [String: AppleEventValue],
         dictionaries: ScriptingDictionaries,
-    ) async throws -> (reply: AppleEventValue, written: Result<[URL], FileFailure>, released: ApplicationFailure?) {
+    ) async throws(ApplicationFailure) -> (reply: AppleEventValue, written: Result<[URL], FileFailure>, released: ApplicationFailure?) {
         guard let url = instance.application.bundleURL else { throw ApplicationFailure(subject: "pid \(instance.process.pid)", reason: .absent) }
         await consent()
         let dictionary = try await dictionaries.dictionary(of: Installation(at: url))
@@ -1513,7 +1513,13 @@ package actor ApplicationSession {
                 { () async throws(AggregateError<AppleEventFailure>) in try await dictionary.send(nil, arguments: arguments, target: NSAppleEventDescriptor(processIdentifier: pid)) },
             )
         }
-        return (try hold.value.get(), written, hold.released)
+        let reply: Result<AppleEventValue, ApplicationFailure> = hold.value.mapError { (failures: AggregateError<AppleEventFailure>) -> ApplicationFailure in
+            ApplicationFailure(
+                subject: instance.application.name,
+                reason: .attempts(failures.errors.map { failure in ApplicationFailure(subject: instance.application.name, reason: .event(failure)) }),
+            )
+        }
+        return (try reply.get(), written, hold.released)
     }
 
     private func stale(_ ref: Int) -> ApplicationFailure {
