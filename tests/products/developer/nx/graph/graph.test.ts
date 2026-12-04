@@ -36,9 +36,7 @@ syncBuiltinESMExports();
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Event = Schema.fromJsonString(Schema.Struct({ kind: Schema.String, what: Schema.String, at: Schema.String, owned: Schema.Boolean })).annotate({
-    description: 'One spawn, worker thread, or file write a traced Nx process made, the plugin frame that made it, and whether plugin code owns it: a plugin frame on its stack, or no Nx frame at all',
-});
+const Event = Schema.fromJsonString(Schema.Struct({ kind: Schema.String, what: Schema.String, at: Schema.String, owned: Schema.Boolean }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

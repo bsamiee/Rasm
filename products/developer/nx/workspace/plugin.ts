@@ -45,7 +45,7 @@ const { createNodes, preTasksExecution, postTasksExecution } = infer(
                     cache: true,
                     inputs: ['{workspaceRoot}/.config/mise*.toml', '{workspaceRoot}/.config/mise*.lock', '{workspaceRoot}/.config/mise/locks/**/*', '{workspaceRoot}/rust-toolchain.toml', { runtime: 'mise --version' }],
                     metadata: {
-                        description: `Reports a tool row of ${MISE} or of an environment config beside it that its lock lacks for a locked platform, with mise lock --check under no environment and under each environment holding a lock`,
+                        description: `Reports tool rows of ${MISE} and each environment with a lock that their lock lacks for a locked platform`,
                         help: { command: 'mise lock --help', example: { args: ['--check'] } },
                     },
                 },
@@ -53,7 +53,7 @@ const { createNodes, preTasksExecution, postTasksExecution } = infer(
                     ...locking(),
                     inputs: [],
                     metadata: {
-                        description: `Writes the lock rows check--mise reports missing, every locked platform of each tool row of ${MISE} and of the environment configs beside it, with mise lock under no environment and under each environment holding a lock, moving no pinned version`,
+                        description: 'Writes the lock rows check--mise reports, moving no pinned version',
                         help: { command: 'mise lock --help', example: { args: ['--platform', 'linux-x64'] } },
                     },
                 },
@@ -68,8 +68,7 @@ const { createNodes, preTasksExecution, postTasksExecution } = infer(
                         },
                     },
                     metadata: {
-                        description:
-                            'Deletes the installed tool versions no config file or tool stub mise tracks selects and no running process was started from, and forgets tracked config files that no longer exist, with mise prune --yes, and under configuration cache then deletes the cache folder of mise, its version lists, release metadata, cached environment, and task artifacts, with mise cache clear, which keeps the downloads its download cache holds',
+                        description: 'Removes tool versions no tracked config or tool stub selects and no running process started from, and under configuration cache the mise cache, downloads excluded',
                         help: { command: 'mise prune --help', example: { args: ['--dry-run'] } },
                     },
                 },
@@ -80,7 +79,7 @@ const { createNodes, preTasksExecution, postTasksExecution } = infer(
                     configurations: { cache: { folders: [{ variable: 'ARTIFACTS_DIR' }, { variable: 'CACHE_DIR' }] } },
                     metadata: {
                         technologies: ['nx'],
-                        description: `Empties the folder ARTIFACTS_DIR of ${MISE} names once every other clean target ran, and under configuration cache the folder CACHE_DIR names too, whose entry holding Nx workspace data nx reset empties once the run's tasks end`,
+                        description: 'Empties ARTIFACTS_DIR after every other clean target, and under configuration cache CACHE_DIR, its Nx workspace data left to nx reset after the run',
                         help: { command: 'nx reset --help', example: { options: { folders: [{ variable: 'ARTIFACTS_DIR' }] } } },
                     },
                 },
@@ -89,7 +88,7 @@ const { createNodes, preTasksExecution, postTasksExecution } = infer(
                     options: { commands: [['mise', 'upgrade'], [...lock, '--bump'], lock].map((apply) => ({ apply, preview: [...apply, '--dry-run'] })) },
                     inputs: [],
                     metadata: {
-                        description: `Moves every tool row of ${MISE} to its newest release with mise upgrade, then moves every row of its lock and of each environment lock beside it with mise lock --bump, rows this host installs none of included, and locks the rows that read a version from a lock that moved with mise lock, once every other upgrade target ran`,
+                        description: 'Moves every mise tool and lock row to its newest release after every other upgrade target, rows this host does not install included',
                         help: { command: 'mise upgrade --help', example: { options: { dryRun: true } } },
                     },
                 },
@@ -100,7 +99,7 @@ const { createNodes, preTasksExecution, postTasksExecution } = infer(
                     inputs: ['{projectRoot}/.github/**/*'],
                     metadata: {
                         technologies: ['github-actions'],
-                        description: 'Moves every external action and reusable workflow the workflows and composite actions of the repository use to its newest release with jactionlint update --apply, keeping commit pins and their version comments',
+                        description: 'Moves external actions and reusable workflows to their newest release, keeping commit pins and version comments',
                         help: { command: 'jactionlint update --help', example: { options: { dryRun: true } } },
                     },
                 },
@@ -110,7 +109,7 @@ const { createNodes, preTasksExecution, postTasksExecution } = infer(
                     configurations: { cache: { commands: [['pixi', 'clean']] } },
                     metadata: {
                         technologies: ['pixi'],
-                        description: 'Under configuration cache, removes the installed Pixi environments and the caches of the .pixi folder of the workspace with pixi clean',
+                        description: 'Under configuration cache, removes Pixi environments and the caches in .pixi',
                         help: { command: 'pixi clean --help', example: { args: ['--activation-cache'] } },
                     },
                 },
@@ -119,7 +118,7 @@ const { createNodes, preTasksExecution, postTasksExecution } = infer(
                     inputs: [`{workspaceRoot}/${manifest}`, `{workspaceRoot}/${pixiLock}`],
                     metadata: {
                         technologies: ['pixi'],
-                        description: 'Moves every package of the Pixi environments to the newest release its requirement allows and rewrites pixi.lock with pixi update',
+                        description: 'Moves Pixi packages to the newest release their requirement allows',
                         help: { command: 'pixi update --help', example: { options: { dryRun: true } } },
                     },
                 },

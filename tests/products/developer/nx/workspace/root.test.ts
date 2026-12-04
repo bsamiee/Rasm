@@ -25,9 +25,7 @@ const plugged = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Explained = Schema.fromJsonString(Schema.Struct({ affected: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ kind: Schema.String }))) })).annotate({
-    description: 'The reasons nx affected --explain=stdout prints for each task a change reaches',
-});
+const Explained = Schema.fromJsonString(Schema.Struct({ affected: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ kind: Schema.String }))) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
