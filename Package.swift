@@ -18,7 +18,6 @@ let swiftSettings: [SwiftSetting] = [
 ]
 let softDeprecations: SwiftSetting = .unsafeFlags(["-warn-soft-deprecated"])
 let cxxSettings: [CXXSetting] = [
-    .define("_LIBCPP_ENABLE_THREAD_SAFETY_ANNOTATIONS"),
     .define("_LIBCPP_HARDENING_MODE", to: "_LIBCPP_HARDENING_MODE_DEBUG", .when(configuration: .debug)),
     .define("_LIBCPP_HARDENING_MODE", to: "_LIBCPP_HARDENING_MODE_EXTENSIVE", .when(configuration: .release)),
     .unsafeFlags([
@@ -122,9 +121,6 @@ let modules: [Target] = [
         dependencies: ["SPI"],
         path: "libs/swift/macos/CAutomation",
         publicHeadersPath: "include",
-        cSettings: [
-            .headerSearchPath("../SPI")
-        ],
         cxxSettings: [.headerSearchPath("../SPI")] + cxxSettings,
         linkerSettings: [
             .linkedFramework("Accelerate"), .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("Carbon"), .linkedFramework("CoreGraphics"),
