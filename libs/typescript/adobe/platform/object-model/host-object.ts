@@ -17,7 +17,7 @@ const HostObject = <const Fields extends Schema.Struct.Fields, Kind extends obje
             ),
     );
 };
-const Raised = Schema.Struct({ message: Schema.String, number: Schema.optionalKey(Schema.Int) }).annotate({ description: 'Message and error number of a value a host throws or answers' });
+const Raised = Schema.Struct({ message: Schema.String, number: Schema.optionalKey(Schema.Int) });
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -26,10 +26,10 @@ class HostError extends Schema.TaggedError<HostError, { readonly brand: unique s
         Refused: {},
         Unavailable: {},
         Cancelled: {},
-        Thrown: { line: Schema.OptionFromOptionalKey(Schema.Int.annotate({ description: 'Body line that threw' })) },
+        Thrown: { line: Schema.OptionFromOptionalKey(Schema.Int) },
     }),
     subject: Schema.String,
-    number: Schema.OptionFromOptionalKey(Schema.Int.annotate({ description: 'Error number the host attaches to what it threw' })),
+    number: Schema.OptionFromOptionalKey(Schema.Int),
     cause: Schema.optionalKey(Schema.Defect()),
     message: Schema.String,
 }) {

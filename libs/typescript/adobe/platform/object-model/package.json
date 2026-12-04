@@ -1,7 +1,7 @@
 {
     "name": "@rasm/object-model",
     "version": "0.1.0",
-    "description": "Object model of scriptable applications: object specifiers, containment of host objects, host value encoding, host object schemas and errors, and class and enumeration catalogs read from declarations, TypeScript packages included",
+    "description": "Object specifiers, host values, errors, and declared classes and enumerations of scriptable applications",
     "license": "MIT",
     "repository": {
         "type": "git",

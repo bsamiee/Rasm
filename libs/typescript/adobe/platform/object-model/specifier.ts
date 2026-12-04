@@ -8,11 +8,11 @@ import { format, parse } from '#/specifier.es5';
 const Selector = Schema.TaggedUnion({
     Index: { index: Schema.Int },
     Key: { key: Schema.String, value: Schema.Union([Schema.Int, Schema.String]) },
-}).annotate({ description: 'Specifier step selector by index, or by key such as id, uuid, fullName, or name' });
+});
 const Step = Schema.Struct({ separator: Schema.Literals(['/', '//']), kind: Schema.String, selector: Schema.optionalKey(Selector) });
 const Steps = Schema.Array(Step);
 
-class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol }>('Specifier')({ steps: Steps, end: Schema.optionalKey(Schema.NonEmptyArray(Step).annotate({ description: 'Range end' })) }) {
+class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol }>('Specifier')({ steps: Steps, end: Schema.optionalKey(Schema.NonEmptyArray(Step)) }) {
     static readonly FromString: Schema.Codec<Specifier, string> = Schema.String.annotate({ description: 'Object specifier, / for the application' }).pipe(
         Schema.decodeTo(Specifier, {
             decode: SchemaGetter.transformEffect((text: string, options) => Effect.fromNullishOr(parse(text)).pipe(Effect.mapError(() => new SchemaIssue.InvalidValue({ message: `No object specifier ${text}` }, text, options)))),
