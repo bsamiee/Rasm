@@ -12,7 +12,28 @@ import SPI.TCC
 import Synchronization
 package import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [ERRORS] --------------------------------------------------------------------------
+
+package struct PrivacyFailure: ModuleError, Equatable {
+    @CasePathable
+    package enum Reason: Equatable, Sendable {
+        case denied(responsible: String?, settings: URL)
+        case unknown(responsible: String?, settings: URL)
+        case system(Errno)
+    }
+
+    package let subject: String
+    package let reason: Reason
+
+    package var errorUserInfo: [String: Any] {
+        switch reason {
+            case .denied, .unknown: [:]
+            case .system(let error): [NSUnderlyingErrorKey: error]
+        }
+    }
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
 
 package enum Permission: CaseIterable, Sendable {
     // --- [ACCESS]
@@ -102,26 +123,5 @@ package enum Permission: CaseIterable, Sendable {
             return permissions.compactMap(\.missing)
         }
         if let aggregated = AggregateError(failures) { throw aggregated }
-    }
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-package struct PrivacyFailure: ModuleError, Equatable {
-    @CasePathable
-    package enum Reason: Equatable, Sendable {
-        case denied(responsible: String?, settings: URL)
-        case unknown(responsible: String?, settings: URL)
-        case system(Errno)
-    }
-
-    package let subject: String
-    package let reason: Reason
-
-    package var errorUserInfo: [String: Any] {
-        switch reason {
-            case .denied, .unknown: [:]
-            case .system(let error): [NSUnderlyingErrorKey: error]
-        }
     }
 }
