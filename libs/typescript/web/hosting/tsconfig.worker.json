@@ -3,7 +3,7 @@
     "compilerOptions": {
         "types": ["@cloudflare/workers-types"]
     },
-    "include": ["server/workerd.ts"],
+    "include": ["server/worker.ts", "server/workerd.ts"],
     "references": [
         {
             "path": "./tsconfig.lib.json"

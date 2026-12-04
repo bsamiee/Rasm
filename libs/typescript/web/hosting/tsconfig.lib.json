@@ -4,7 +4,7 @@
         "types": ["node", "vite/types/importMeta.d.ts"]
     },
     "include": ["**/*"],
-    "exclude": ["dist", "server/workerd.ts", "rendering/hydrate.ts"],
+    "exclude": ["dist", "server/worker.ts", "server/workerd.ts", "rendering/hydrate.ts"],
     "references": [
         {
             "path": "../../observability/telemetry"

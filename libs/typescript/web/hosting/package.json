@@ -32,6 +32,7 @@
         },
         "./session": "./session.ts",
         "./template": "./rendering/template.ts",
+        "./worker": "./server/worker.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -52,6 +53,7 @@
             },
             "./session": "./dist/session.js",
             "./template": "./dist/rendering/template.js",
+            "./worker": "./dist/server/worker.js",
             "./package.json": "./package.json"
         },
         "access": "public"
