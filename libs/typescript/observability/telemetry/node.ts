@@ -10,9 +10,9 @@ import { ATTR_PROCESS_PID } from '@opentelemetry/semantic-conventions/incubating
 import { Array, Cause, Config, Duration, Effect, Equal, Exit, Formatter, Function, flow, Layer, Logger, LogLevel, Metric, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
 import envPaths from 'env-paths';
 import { Logging } from '#/logging';
-import { SystemLog } from '#/logs/system';
 import { RotatingFile } from '#/rotating-file';
 import { runtimeMetrics } from '#/runtime-metrics';
+import { SystemLog } from '#/system-log';
 
 // --- [TABLES] --------------------------------------------------------------------------
 

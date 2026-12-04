@@ -77,7 +77,7 @@ import {
     V8JS_GC_TYPE_VALUE_WEAKCB,
 } from '@opentelemetry/semantic-conventions/incubating';
 import { Array, ByteSize, Config, type Context, Duration, Effect, FileSystem, Function, flow, HashMap, Layer, Metric, MutableHashMap, MutableRef, Option, Record, Result, Schema, Struct } from 'effect';
-import { SystemSamples } from '#/system-samples';
+import { OsCounters } from '#/os-counters';
 
 // --- [TABLES] --------------------------------------------------------------------------
 
@@ -131,7 +131,7 @@ const ProcNetRow = Schema.Tuple([NonNegativeBigInt, NonNegativeCount, NonNegativ
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const parseProcNetDev = (table: string): Effect.Success<SystemSamples['Service']['interfaces']> =>
+const parseProcNetDev = (table: string): Effect.Success<NonNullable<OsCounters['Service']['interfaces']>> =>
     Array.filterMap(table.split('\n'), (line) => {
         const colon = line.lastIndexOf(':');
         const name = colon === -1 ? '' : line.slice(0, colon).trim();
@@ -149,17 +149,22 @@ const parseProcNetDev = (table: string): Effect.Success<SystemSamples['Service']
             onSome: (row) => Result.succeed({ name, traffic: { receive: { bytes: ByteSize.bytes(row[0]), packets: row[1], errors: row[2], dropped: row[3] }, transmit: { bytes: ByteSize.bytes(row[8]), packets: row[9], errors: row[10], dropped: row[11] } } }),
         });
     });
-const readHostSamples = (samples: Option.Option<SystemSamples['Service']>, files: FileSystem.FileSystem) => {
-    const interfaces = Option.isSome(samples)
-        ? samples.value.interfaces
-        : files.readFileString('/proc/net/dev').pipe(
-              Effect.map(parseProcNetDev),
-              Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<ReturnType<typeof parseProcNetDev>[number]>())),
-          );
+const readHostSamples = (samples: Option.Option<OsCounters['Service']>, files: FileSystem.FileSystem) => {
+    const interfaces = Option.match(
+        Option.flatMap(samples, (host) => Option.fromUndefinedOr(host.interfaces)),
+        {
+            onSome: Function.identity,
+            onNone: () =>
+                files.readFileString('/proc/net/dev').pipe(
+                    Effect.map(parseProcNetDev),
+                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<ReturnType<typeof parseProcNetDev>[number]>())),
+                ),
+        },
+    );
     return Effect.all({
         interfaces,
-        memory: Effect.transposeOption(Option.map(samples, (host) => host.memory)),
-        task: Effect.transposeOption(Option.map(samples, (host) => host.task)),
+        memory: Effect.transposeOption(Option.flatMap(samples, (host) => Option.fromUndefinedOr(host.memory))),
+        task: Effect.transposeOption(Option.flatMap(samples, (host) => Option.fromUndefinedOr(host.process))),
         runtime: Effect.sync(() => ({ processors: cpus(), cpu: process.cpuUsage(), thread: process.threadCpuUsage(), usage: process.resourceUsage(), limit: totalmem(), free: freemem(), parallelism: availableParallelism() })),
     });
 };
@@ -192,10 +197,11 @@ const recordHostCounters = (recordDelta: ReturnType<typeof makeDeltaCounter>, wa
         }
         recordDelta('nodejs.eventloop.cpu.time', attributes, Duration.toSeconds(Duration.fromInputUnsafe({ microseconds: thread[field] })));
     }
-    if (Option.isSome(memory)) {
-        recordDelta(METRIC_SYSTEM_PAGING_FAULTS, {}, memory.value.faults);
+    if (Option.isSome(memory) && memory.value.paging !== undefined) {
+        const { paging } = memory.value;
+        recordDelta(METRIC_SYSTEM_PAGING_FAULTS, {}, paging.faults);
         for (const [field, attributes] of Record.toEntries(PAGING)) {
-            recordDelta(METRIC_SYSTEM_PAGING_OPERATIONS, attributes, memory.value[field]);
+            recordDelta(METRIC_SYSTEM_PAGING_OPERATIONS, attributes, paging[field]);
         }
     }
     for (const { name, traffic } of interfaces) {
@@ -213,7 +219,7 @@ const recordHostCounters = (recordDelta: ReturnType<typeof makeDeltaCounter>, wa
     for (const [field, type] of Record.toEntries(SWITCHES)) {
         recordDelta(METRIC_PROCESS_CONTEXT_SWITCHES, { [ATTR_PROCESS_CONTEXT_SWITCH_TYPE]: type }, usage[field]);
     }
-    if (Option.isSome(task)) {
+    if (Option.isSome(task) && task.value.disk !== undefined) {
         for (const [direction, bytes] of Record.toEntries(task.value.disk)) {
             recordDelta(METRIC_PROCESS_DISK_IO, { [ATTR_DISK_IO_DIRECTION]: DISK_DIRECTIONS[direction] }, ByteSize.toUnit(bytes, 'B'));
         }
@@ -238,7 +244,10 @@ const sampleSnapshot = Effect.fnUntraced(function* (reading: ReturnType<typeof r
     seen.forEach((type) => gauge(METRIC_V8JS_RESOURCE_ACTIVE, active[type] ?? 0, { [ATTR_V8JS_RESOURCE_TYPE]: type }));
     gauge(METRIC_PROCESS_MEMORY_USAGE, process.memoryUsage.rss());
     recordHostCounters(recordDelta, Duration.toSeconds(Duration.millis(elapsed.idle + elapsed.active)), host, services);
-    const used = Option.match(host.memory, { onNone: () => host.runtime.limit - host.runtime.free, onSome: (statistics) => ByteSize.toUnit(statistics.used, 'B') });
+    const used = Option.match(
+        Option.flatMap(host.memory, (statistics) => Option.fromUndefinedOr(statistics.used)),
+        { onNone: () => host.runtime.limit - host.runtime.free, onSome: (bytes) => ByteSize.toUnit(bytes, 'B') },
+    );
     gauge(METRIC_SYSTEM_MEMORY_LIMIT, host.runtime.limit);
     for (const [state, bytes] of [
         [SYSTEM_MEMORY_STATE_VALUE_USED, used],
@@ -248,11 +257,16 @@ const sampleSnapshot = Effect.fnUntraced(function* (reading: ReturnType<typeof r
         gauge(METRIC_SYSTEM_MEMORY_UTILIZATION, host.runtime.limit > 0 ? bytes / host.runtime.limit : 0, { [ATTR_SYSTEM_MEMORY_STATE]: state });
     }
     if (Option.isSome(host.task)) {
-        const { threads, virtual, footprint, descriptors } = host.task.value;
-        gauge(METRIC_PROCESS_THREAD_COUNT, threads);
-        gauge(METRIC_PROCESS_MEMORY_VIRTUAL, ByteSize.toUnit(virtual, 'B'));
-        gauge('process.memory.footprint', ByteSize.toUnit(footprint, 'B'));
-        gauge(METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT, descriptors);
+        const { threads, virtual, descriptors } = host.task.value;
+        if (threads !== undefined) {
+            gauge(METRIC_PROCESS_THREAD_COUNT, threads);
+        }
+        if (virtual !== undefined) {
+            gauge(METRIC_PROCESS_MEMORY_VIRTUAL, ByteSize.toUnit(virtual, 'B'));
+        }
+        if (descriptors !== undefined) {
+            gauge(METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT, descriptors);
+        }
     }
 });
 const observeHostEvents = (services: Context.Context<never>) => {
@@ -310,7 +324,7 @@ const runtimeMetrics = (options?: { readonly interval?: Duration.Input | undefin
             ));
         const [services, samples, files, delay] = yield* Effect.all([
             Effect.context<never>(),
-            Effect.serviceOption(SystemSamples),
+            Effect.serviceOption(OsCounters),
             FileSystem.FileSystem,
             Effect.acquireDisposable(
                 Effect.sync(() => {

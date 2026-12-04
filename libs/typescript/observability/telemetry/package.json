@@ -23,8 +23,8 @@
         "./rotating-file": "./rotating-file.ts",
         "./runtime-metrics": "./runtime-metrics.ts",
         "./node": "./node.ts",
-        "./logs/system": "./logs/system.ts",
-        "./system-samples": "./system-samples.ts",
+        "./system-log": "./system-log.ts",
+        "./os-counters": "./os-counters.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -37,8 +37,8 @@
             "./rotating-file": "./dist/rotating-file.js",
             "./runtime-metrics": "./dist/runtime-metrics.js",
             "./node": "./dist/node.js",
-            "./logs/system": "./dist/logs/system.js",
-            "./system-samples": "./dist/system-samples.js",
+            "./system-log": "./dist/system-log.js",
+            "./os-counters": "./dist/os-counters.js",
             "./package.json": "./package.json"
         },
         "access": "public"

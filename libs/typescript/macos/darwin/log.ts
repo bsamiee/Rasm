@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { SystemLog } from '@rasm/telemetry/logs/system';
+import { SystemLog } from '@rasm/telemetry/system-log';
 import { Effect, Iterable, Layer, type LogLevel, Option, PlatformError } from 'effect';
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
