@@ -15,7 +15,7 @@ const NAMES: readonly SurahNames[] = [surahNamesAr, surahNamesEn];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const headers = <F extends Schema.Struct.Fields>(row: Schema.Struct<F>) => Schema.Struct(Struct.Record(Struct.keys(row.fields), Schema.String.annotate({ description: 'Header name' })));
+const headers = <F extends Schema.Struct.Fields>(row: Schema.Struct<F>) => Schema.Struct(Struct.Record(Struct.keys(row.fields), Schema.String));
 const AyahRow = Schema.Struct({ surah: Digits.Numeral, number: Digits.Numeral, text: Schema.String });
 const SurahRow = Schema.Struct({ number: Digits.Numeral, name: Schema.String });
 const Ordinal = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
@@ -23,14 +23,14 @@ const AbsolutePath = Schema.String.check(Schema.isStartingWith('/'));
 const Riwayah = Schema.Literals(['Bazzi', 'Douri', 'Hafs', 'Qalun', 'Qunbul', 'Shuba', 'Sousi', 'Warsh'] as const satisfies Readonly<RiwayasNames>).annotate({ description: 'Riwayah counting surah and ayah numbers and divisions' });
 class Bounds extends Schema.Opaque<Bounds>()(
     Schema.Struct({
-        from: Schema.OptionFromOptionalKey(Ordinal.annotate({ description: 'First ayah counted within the division, its start when absent' })),
-        to: Schema.OptionFromOptionalKey(Ordinal.annotate({ description: 'Last ayah counted within the division, its end when absent' })),
+        from: Schema.OptionFromOptionalKey(Ordinal.annotate({ description: 'First ayah, counted within the surah or division' })),
+        to: Schema.OptionFromOptionalKey(Ordinal.annotate({ description: 'Last ayah, counted within the surah or division' })),
     }),
 ) {}
 class Ayah extends Schema.Class<Ayah, { readonly brand: unique symbol }>('Ayah')({
     number: Schema.Int,
     text: Schema.String,
-    basmalah: Schema.OptionFromOptionalKey(Schema.String.annotate({ description: 'Unnumbered basmalah the mushaf prints before the ayah' })),
+    basmalah: Schema.OptionFromOptionalKey(Schema.String),
 }) {
     forms(settings: Pick<TextStyle, 'digits'>) {
         const mark = settings.digits(ayahMark(this.number));
@@ -45,28 +45,26 @@ class Ayah extends Schema.Class<Ayah, { readonly brand: unique symbol }>('Ayah')
 class Surah extends Schema.Class<Surah, { readonly brand: unique symbol }>('Surah')({
     number: Schema.Int,
     names: Schema.NonEmptyArray(Schema.String),
-    ayahs: Schema.Array(Ayah).annotate({ description: 'Sorted by number, one per number' }),
+    ayahs: Schema.Array(Ayah),
 }) {}
 class Quran extends Schema.Class<Quran, { readonly brand: unique symbol }>('Quran')(
-    Schema.Struct({ riwayah: Schema.OptionFromOptionalKey(Riwayah), surahs: Schema.Array(Surah).annotate({ description: 'Sorted by number' }) }).check(
-        Schema.makeFilter(
-            ({ riwayah, surahs }) =>
-                Option.match(riwayah, {
-                    onNone: () => true,
-                    onSome: (name) => {
-                        const missing = surahs.flatMap(uncounted(getListsOfRiwaya(name)));
-                        return Array.isReadonlyArrayEmpty(missing) || `${name} counts no ${missing.join(', ')}`;
-                    },
-                }),
-            { description: 'Surah and ayah numbers the riwayah counts' },
+    Schema.Struct({ riwayah: Schema.OptionFromOptionalKey(Riwayah), surahs: Schema.Array(Surah) }).check(
+        Schema.makeFilter(({ riwayah, surahs }) =>
+            Option.match(riwayah, {
+                onNone: () => true,
+                onSome: (name) => {
+                    const missing = surahs.flatMap(uncounted(getListsOfRiwaya(name)));
+                    return Array.isReadonlyArrayEmpty(missing) || `${name} counts no ${missing.join(', ')}`;
+                },
+            }),
         ),
     ),
 ) {
-    static readonly Columns = Schema.Struct({ ayahs: headers(AyahRow), surahs: headers(SurahRow) });
+    static readonly Columns = Schema.Struct({ ayahs: headers(AyahRow), surahs: headers(SurahRow) }).annotate({ description: 'CSV header of each field' });
     static readonly Selection = Schema.TaggedUnion({
         Surah: { surah: Schema.String.annotate({ description: 'Surah name or number' }), ...Bounds.fields },
         Part: { part: Schema.Literals(PARTS).annotate({ description: 'Division the riwayah counts' }), number: Ordinal, ...Bounds.fields },
-    }).annotate({ description: 'Ayahs of a surah or numbered division, within ayah bounds' });
+    });
     static readonly #rows = <F extends Schema.Struct.Fields>(row: Schema.Struct<F>, text: string, headed: { readonly [K in keyof F]: string }) => Stream.make(text).pipe(Stream.pipeThroughChannel(Csv.decodeSchemaString(row.pipe(Schema.encodeKeys(headed)))({ headers: true, ignoreEmptyLines: true })), Stream.runCollect);
     static readonly decode = Effect.fn('Quran.decode')(function* (
         csv: { readonly ayahs: string; readonly surahs: string },
@@ -90,12 +88,12 @@ class Quran extends Schema.Class<Quran, { readonly brand: unique symbol }>('Qura
     });
     static readonly Render = Schema.Struct({
         marks: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literals(['waqf', 'division', 'sajdah', 'sajdah_line', 'sah', 'raised_dot'] as const satisfies readonly MarkKind[]).pipe(Schema.Array, Schema.mutable)]).annotate({ description: 'Signs printed against words, true for every kind' })),
-        lines: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Break text where printed lines break' })),
-    }).annotate({ description: 'Signs and line breaks written into mushaf ayah text' });
+        lines: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Breaks text where printed lines break' })),
+    });
     static readonly Source = Schema.TaggedUnion({
         Csv: { ayahs: AbsolutePath.annotate({ description: 'Ayah CSV path' }), surahs: AbsolutePath.annotate({ description: 'Surah CSV path' }), columns: Quran.Columns, riwayah: Quran.fields.riwayah },
-        Mushaf: { file: Schema.OptionFromOptionalKey(AbsolutePath.annotate({ description: 'Mushaf JSON path of any riwayah, bundled Hafs when absent' })), render: Schema.optionalKey(Quran.Render) },
-    }).annotate({ description: 'Caller CSV files, or mushaf JSON from @quran.ws/text' });
+        Mushaf: { file: Schema.OptionFromOptionalKey(AbsolutePath.annotate({ description: '@quran.ws/text mushaf JSON path, bundled Hafs when absent' })), render: Schema.optionalKey(Quran.Render) },
+    });
     static readonly mushaf = Effect.fn('Quran.mushaf')(function* (json: Option.Option<string> = Option.none(), render: Parameters<Mushaf['surahs'][number]['ayahs'][number]['render']>[0] = {}, tables: readonly SurahNames[] = NAMES) {
         const mushaf = yield* Option.match(json, {
             onNone: () => Effect.tryPromise({ try: () => Mushaf.hafs(), catch: TypographyError.unreadable('bundled Hafs mushaf') }),

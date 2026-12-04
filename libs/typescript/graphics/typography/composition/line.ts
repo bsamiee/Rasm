@@ -9,17 +9,10 @@ import { Direction } from '#/style/direction';
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')({
-    runs: Schema.NonEmptyArray(
-        Schema.Struct({
-            shaped: ShapedText,
-            ratios: Schema.Struct(Struct.Record(SPACINGS, Schema.Finite)).annotate({ description: 'Applied spacing ratios' }),
-            level: Schema.Int.annotate({ description: 'Bidi embedding level, odd setting right to left' }),
-        }),
-    ).annotate({ description: 'Style runs cut at bidi level boundaries in logical order, set from offset in the visual order their levels give' }),
-    direction: Direction.annotate({ description: 'Paragraph direction, the bidi base level' }),
-    offset: Schema.Finite.annotate({ description: 'Em from the line left edge to its first glyph, slack placed by alignment and direction' }),
-    slack: Schema.Finite.annotate({ description: 'Width left in em, negative when overfull' }),
-    addedWidths: Schema.Record(Schema.String, Schema.Finite).annotate({ description: 'Width each mechanism added in em, keyed by spacing axis, alternates, or script family mechanism' }),
+    runs: Schema.NonEmptyArray(Schema.Struct({ shaped: ShapedText, ratios: Schema.Struct(Struct.Record(SPACINGS, Schema.Finite)), level: Schema.Int })),
+    direction: Direction,
+    ...Struct.Record(['offset', 'slack'], Schema.Finite),
+    addedWidths: Schema.Record(Schema.String, Schema.Finite),
 }) {
     static readonly natural = (runs: Array.NonEmptyReadonlyArray<Styled>) => lineWidth(Array.map(itemize(runs).items, ({ item }) => prepare(item)));
     static readonly of = (runs: Array.NonEmptyReadonlyArray<Styled>, width: number, last = false): Line => {

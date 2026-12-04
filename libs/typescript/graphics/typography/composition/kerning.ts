@@ -44,10 +44,7 @@ const CALIBRATIONS = new WeakMap<Face, Map<typeof ScriptFamily.Type, Calibration
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('Kerning')(kerningSettings, {
-    description:
-        "Outline kerning of adjacent units, each script family fitting its own pairs, a pair across a separator kerned only between two units of the family whose separators admit it, a pair across bidi levels fitted between the visual neighbours facing the gap its point opens, each row an advance on the character before its index in that character's em",
-}) {
+class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('Kerning')(kerningSettings) {
     kerns(text: string, runs: Array.NonEmptyReadonlyArray<Run>) {
         return Stream.suspend(() => {
             const session = new Session({ text, runs, settings: this });

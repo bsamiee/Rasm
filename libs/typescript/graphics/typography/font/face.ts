@@ -26,43 +26,27 @@ interface Identity {
 
 const Outlines = Schema.Literals(['glyf', 'CFF ', 'CFF2']);
 const MemberFvars = Schema.Array(Tables.mapFields(Struct.pick(['fvar'])));
-class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')(
-    {
-        ...Record.map(Struct.omit(Names.ids, ['prefix']), (ids) => Schema.OptionFromOptionalKey(Schema.String.annotate({ description: `Name ID ${Object.values(ids).join(' else ')}, preferring English` }))),
-        unitsPerEm: Schema.Int.annotate({ description: 'Font units per em, other lengths in em' }),
-        glyphCount: Schema.Int.annotate({ description: 'Includes .notdef' }),
-        codePoints: Schema.Int.annotate({ description: 'Unicode code points mapped to glyphs' }),
-        outlines: Schema.OptionFromOptionalKey(Outlines.annotate({ description: 'Absent for bitmap-only face' })),
-        embedding: Schema.OptionFromOptionalKey(
-            Schema.Struct({ permission: Schema.Literals(['installable', 'editable', 'preview', 'restricted']), subsetting: Schema.Boolean, outlines: Schema.Boolean }).annotate({
-                description: 'OS/2 fsType, least restrictive permission among set bits',
-            }),
-        ),
-        ...Struct.Record(['weight', 'width'], Schema.OptionFromOptionalKey(Schema.Int.annotate({ description: 'OS/2 class at default instance' }))),
-        monospace: Schema.Boolean.annotate({ description: 'post table isFixedPitch' }),
-        metrics: Metrics,
-        layout: Layout,
-        color: Color,
-        axes: Schema.Array(Schema.Struct({ tag: Schema.String, name: Schema.OptionFromOptionalKey(Schema.String), ...Struct.Record(['min', 'default', 'max', 'value'], Schema.Finite), hidden: Schema.Boolean })).annotate({
-            description: 'fvar order with applied value',
-        }),
-        namedInstances: Schema.Array(
-            Schema.Struct({
-                ...Record.map({ style: 'fvar subfamilyNameID name', postscriptName: 'fvar postScriptNameID name else Adobe Technical Note 5902 name' }, (description) => Schema.OptionFromOptionalKey(Schema.String.annotate({ description }))),
-                variations: Schema.Record(Schema.String, Schema.Finite).annotate({ description: 'Axis values by tag' }),
-            }),
-        ).annotate({ description: 'fvar named instances, selectable by PostScript name' }),
-        extenders: Schema.Record(Schema.String, Schema.Array(Schema.Int)).annotate({ description: 'JSTF extender glyphs by script tag' }),
-        font: Schema.instanceOf(Font).pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded face omits font data'), encode: SchemaGetter.omit() })),
-    },
-    { description: 'Face at one instance, names from named instance matching coordinates, else Adobe Technical Note 5902 postscriptName' },
-) {
+class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')({
+    ...Record.map(Struct.omit(Names.ids, ['prefix']), () => Schema.OptionFromOptionalKey(Schema.String)),
+    ...Struct.Record(['unitsPerEm', 'glyphCount', 'codePoints'], Schema.Int),
+    outlines: Schema.OptionFromOptionalKey(Outlines),
+    embedding: Schema.OptionFromOptionalKey(Schema.Struct({ permission: Schema.Literals(['installable', 'editable', 'preview', 'restricted']), subsetting: Schema.Boolean, outlines: Schema.Boolean })),
+    ...Struct.Record(['weight', 'width'], Schema.OptionFromOptionalKey(Schema.Int)),
+    monospace: Schema.Boolean,
+    metrics: Metrics,
+    layout: Layout,
+    color: Color,
+    axes: Schema.Array(Schema.Struct({ tag: Schema.String, name: Schema.OptionFromOptionalKey(Schema.String), ...Struct.Record(['min', 'default', 'max', 'value'], Schema.Finite), hidden: Schema.Boolean })),
+    namedInstances: Schema.Array(Schema.Struct({ ...Struct.Record(['style', 'postscriptName'], Schema.OptionFromOptionalKey(Schema.String)), variations: Schema.Record(Schema.String, Schema.Finite) })),
+    extenders: Schema.Record(Schema.String, Schema.Array(Schema.Int)),
+    font: Schema.instanceOf(Font).pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded face omits font data'), encode: SchemaGetter.omit() })),
+}) {
     static readonly Instance = Schema.Struct({
         coordinates: Schema.Array(Schema.Finite)
-            .annotate({ description: 'Axis values in fvar order, under variations by tag' })
+            .annotate({ description: 'Axis values in fvar order, variations winning per tag' })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
         variations: Schema.Record(Tag, Schema.Finite)
-            .annotate({ description: 'Axis values by tag over selected instance, clamped to axis range, absent axes ignored' })
+            .annotate({ description: 'Axis values by tag over selected instance, clamped to axis range, tags the face lacks ignored' })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
         size: Schema.OptionFromOptionalKey(Schema.Finite.check(Schema.isGreaterThan(0)).annotate({ description: 'Point size for opsz axis, overrides opsz variation' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     });

@@ -2,12 +2,7 @@ import { Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class FontSource extends Schema.Opaque<FontSource>()(
-    Schema.Struct({
-        data: Schema.Uint8Array.annotate({ description: 'OpenType or TrueType font or collection bytes' }),
-        postscriptName: Schema.OptionFromOptionalKey(Schema.String.annotate({ description: 'Face or instance name, CoreText kCTFontNameAttribute (Skia-Regular_Black-Condensed), or Adobe Technical Note 5902 name, absent for single-face default' })),
-    }),
-) {}
+class FontSource extends Schema.Opaque<FontSource>()(Schema.Struct({ data: Schema.Uint8Array, postscriptName: Schema.OptionFromOptionalKey(Schema.String) })) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

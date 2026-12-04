@@ -7,21 +7,19 @@ import type { ShapedText } from '#/shaping/shaped-text';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Extents = Schema.Struct(Struct.Record(['ascender', 'descender', 'lineGap'], Schema.Finite));
-class Stroke extends Schema.Opaque<Stroke>()(Schema.Struct({ position: Schema.Finite.annotate({ description: 'Stroke center, negative below baseline' }), thickness: Schema.Finite })) {}
+class Stroke extends Schema.Opaque<Stroke>()(Schema.Struct(Struct.Record(['position', 'thickness'], Schema.Finite))) {}
 const Shift = Schema.Struct(Struct.Record(['size', 'offset'], Schema.Struct(Struct.Record(['x', 'y'], Schema.Finite))));
 class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('Metrics')({
     extents: Schema.Struct({
-        horizontal: Extents.annotate({ description: 'At the instance, OS/2 typo values under fsSelection USE_TYPO_METRICS else hhea, descender negative' }),
-        win: Schema.OptionFromOptionalKey(Extents.mapFields(Struct.omit(['lineGap'])).annotate({ description: 'OS/2 Windows clipping values, descender positive' })),
-        vertical: Schema.OptionFromOptionalKey(Extents.annotate({ description: 'vhea values' })),
+        horizontal: Extents,
+        win: Schema.OptionFromOptionalKey(Extents.mapFields(Struct.omit(['lineGap']))),
+        vertical: Schema.OptionFromOptionalKey(Extents),
     }),
-    ...Struct.Record(['xHeight', 'capHeight'], Schema.OptionFromOptionalKey(Schema.Finite.annotate({ description: 'OS/2 value' }))),
-    underline: Schema.OptionFromOptionalKey(Stroke.annotate({ description: 'post table stroke, else CFF Top DICT stroke' })),
-    strikeout: Schema.OptionFromOptionalKey(Stroke.annotate({ description: 'OS/2 stroke' })),
-    superscript: Schema.OptionFromOptionalKey(Shift.annotate({ description: 'OS/2 superscript em size and offset from the baseline, y up' })),
-    subscript: Schema.OptionFromOptionalKey(Shift.annotate({ description: 'OS/2 subscript em size and offset from the baseline, y down' })),
-    bounds: Schema.Struct(Struct.Record(['minX', 'minY', 'maxX', 'maxY'], Schema.Finite)).annotate({ description: 'head table box at default instance' }),
-    italicAngle: Schema.Finite.annotate({ description: 'Degrees counterclockwise from vertical, slnt axis value when present' }),
+    ...Struct.Record(['xHeight', 'capHeight'], Schema.OptionFromOptionalKey(Schema.Finite)),
+    ...Struct.Record(['underline', 'strikeout'], Schema.OptionFromOptionalKey(Stroke)),
+    ...Struct.Record(['superscript', 'subscript'], Schema.OptionFromOptionalKey(Shift)),
+    bounds: Schema.Struct(Struct.Record(['minX', 'minY', 'maxX', 'maxY'], Schema.Finite)),
+    italicAngle: Schema.Finite,
 }) {
     static readonly of = ({ font, tables, axes }: { readonly font: Font; readonly tables: Tables; readonly axes: Face['axes'] }) => {
         const em = (units: number) => units / font.face.upem;

@@ -19,17 +19,17 @@ const Place = Schema.Struct({
     next: Schema.OptionFromOptionalKey(Next).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
 });
 const Elongated = {
-    lower: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({ description: 'Lower elongation bound in nuqta, the length of each text-stage place and the least of each line-stage place' }),
-    upper: Schema.Int.annotate({ description: 'Upper elongation bound in nuqta, each chosen place stretching at most this far' }),
-    fractional: Schema.Boolean.annotate({ description: 'Elongation below one tatweel width' }).pipe(Schema.withConstructorDefault(Effect.succeed(false))),
+    lower: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({ description: 'Nuqta per text-stage place, fewest per line-stage place' }),
+    upper: Schema.Int.annotate({ description: 'Most nuqta per line-stage place' }),
+    fractional: Schema.Boolean.annotate({ description: 'Tatweels narrow to the exact length, whole tatweels when false' }).pipe(Schema.withConstructorDefault(Effect.succeed(false))),
     places: Schema.Array(Place)
-        .annotate({ description: 'Kashida places, each word elongating at its best-ranked matching letter pair, the default a Naskh set' })
+        .annotate({ description: 'Each word elongates at its best-ranked matching letter pair' })
         .pipe(Schema.withConstructorDefault(Effect.sync(() => naskh()))),
-    limit: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({ description: 'Most kashida places per run at the text stage, per run and rank at the line stage, every fitting place when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+    limit: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({ description: 'Most places per run at the text stage, per run and rank at the line stage, every fitting place when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
 };
 const Kashida = Schema.TaggedUnion({ None: {}, Tatweel: Elongated, Stretched: Elongated })
-    .check(Schema.makeFilter((kashida) => kashida._tag === 'None' || kashida.lower <= kashida.upper, { description: 'lower <= upper' }))
-    .annotate({ description: 'Perso-Arabic elongation by tatweel characters, or by jalt alternates then tatweels' })
+    .annotate({ description: 'Tatweel elongates by tatweel characters, Stretched by jalt alternates, then tatweels' })
+    .check(Schema.makeFilter((kashida) => kashida._tag === 'None' || kashida.lower <= kashida.upper, { expected: 'lower <= upper' }))
     .pipe((schema) => Object.assign(schema, { elongated: schema.isAnyOf(['Tatweel', 'Stretched']) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

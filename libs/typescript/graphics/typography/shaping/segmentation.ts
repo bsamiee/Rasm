@@ -9,9 +9,7 @@ const GRAPHEMES = new GraphemeClusterSegmenter();
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Span extends Schema.Class<Span, { readonly brand: unique symbol }>('Span')(Schema.Struct(Struct.Record(['start', 'end'], Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))).check(Schema.makeFilter(({ start, end }) => start <= end, { description: 'start <= end' })), {
-    description: 'UTF-16 range, end exclusive',
-}) {
+class Span extends Schema.Class<Span, { readonly brand: unique symbol }>('Span')(Schema.Struct(Struct.Record(['start', 'end'], Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))).check(Schema.makeFilter(({ start, end }) => start <= end, { expected: 'start <= end' }))) {
     static readonly styled = <R extends { readonly text: string }>(runs: readonly R[], first: number, last: number): readonly (R & { readonly start: number; readonly end: number })[] => {
         const [, placed] = Array.mapAccum(runs, 0, (at, run): readonly [number, R & { readonly start: number; readonly end: number }] => [at + run.text.length, { ...run, start: at, end: at + run.text.length }]);
         return Array.match(placed, { onEmpty: Array.empty, onNonEmpty: Array.groupWith((left, right) => Equal.equals(Struct.omit(left, ['text', 'start', 'end']), Struct.omit(right, ['text', 'start', 'end']))) })

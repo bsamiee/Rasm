@@ -6,24 +6,13 @@ import { TextStyle } from '#/style/text';
 
 const Length = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 class Verse extends Schema.Class<Verse, { readonly brand: unique symbol }>('Verse')({
-    width: Schema.Finite.annotate({ description: 'Hemistich width in em, the widest hemistich at desired spacing within the room the setting leaves' }),
-    hemistichs: Schema.NonEmptyArray(
-        Schema.Struct({
-            line: Line,
-            row: Schema.Int.annotate({ description: 'Row the hemistich sets on, Columns pairs sharing one baseline' }),
-            indents: Schema.Struct(Struct.Record(['start', 'end'], Schema.Finite)).annotate({ description: 'Em from the measure start and end edges' }),
-        }),
-    ),
+    width: Schema.Finite,
+    hemistichs: Schema.NonEmptyArray(Schema.Struct({ line: Line, row: Schema.Int, indents: Schema.Struct(Struct.Record(['start', 'end'], Schema.Finite)) })),
 }) {
     static readonly Setting = Schema.TaggedUnion({
-        Columns: { gap: Length.annotate({ description: 'Em between the hemistich columns' }) },
-        Staggered: {
-            indent: Length.annotate({ description: 'Em a hemistich indents from its own side, the other side taking the measure less width and indent' }),
-            sides: Schema.NonEmptyArray(Schema.Literals(['start', 'center', 'end']))
-                .annotate({ description: 'Side each hemistich takes in stanza order, cycling, center ignoring indent' })
-                .pipe(Schema.withConstructorDefault(Effect.succeed(['start', 'end'] as const))),
-        },
-    }).annotate({ description: 'Verse set as centered hemistich column pairs, even hemistichs at the start side, or one hemistich per row at cycling sides' });
+        Columns: { gap: Length },
+        Staggered: { indent: Length, sides: Schema.NonEmptyArray(Schema.Literals(['start', 'center', 'end'])).pipe(Schema.withConstructorDefault(Effect.succeed(['start', 'end'] as const))) },
+    });
     static readonly of = (hemistichs: Array.NonEmptyReadonlyArray<Parameters<typeof Line.of>[0]>, measure: number) => {
         const widest = Math.max(...Array.map(hemistichs, Line.natural));
         const alignment = TextStyle.fields.alignment.schema.cases.Justified.make({});

@@ -4,17 +4,10 @@ import type { Member } from '#/font/member';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Color')(
-    {
-        palettes: Schema.Array(
-            Schema.Struct({ name: Schema.OptionFromOptionalKey(Schema.String), colors: Schema.Array(Schema.Struct({ ...Struct.Record(['red', 'green', 'blue', 'alpha'], Schema.Int), name: Schema.OptionFromOptionalKey(Schema.String) })), ...Struct.Record(['light', 'dark'], Schema.Boolean) }).annotate({
-                description: 'Unpremultiplied 8-bit colors with light and dark background flags',
-            }),
-        ),
-        ...Struct.Record(['layers', 'paint', 'png'], Schema.Boolean),
-    },
-    { description: 'CPAL palettes, COLRv0 layers, COLRv1 paint, CBDT or sbix PNG images' },
-) {
+class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Color')({
+    palettes: Schema.Array(Schema.Struct({ name: Schema.OptionFromOptionalKey(Schema.String), colors: Schema.Array(Schema.Struct({ ...Struct.Record(['red', 'green', 'blue', 'alpha'], Schema.Int), name: Schema.OptionFromOptionalKey(Schema.String) })), ...Struct.Record(['light', 'dark'], Schema.Boolean) })),
+    ...Struct.Record(['layers', 'paint', 'png'], Schema.Boolean),
+}) {
     static readonly of = ({ handle, names }: Pick<Member, 'handle' | 'names'>) =>
         Color.make({
             palettes: handle.getColorPalettes().map((palette) => ({

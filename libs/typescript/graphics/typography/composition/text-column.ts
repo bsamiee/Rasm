@@ -5,8 +5,8 @@ import type { TextStyle } from '#/style/text';
 // --- [MODELS] --------------------------------------------------------------------------
 
 class TextColumn extends Schema.Class<TextColumn, { readonly brand: unique symbol }>('TextColumn')({
-    baselines: Schema.Finite.pipe(Schema.Array, Schema.Array).annotate({ description: 'Baseline depth in em below the column top per paragraph line, the first at its glyph extents top and each next one line height and paragraph space below' }),
-    height: Schema.Finite.annotate({ description: 'Depth in em of the last line glyph extents bottom, paragraph space dropped at both column edges' }),
+    baselines: Schema.Finite.pipe(Schema.Array, Schema.Array),
+    height: Schema.Finite,
 }) {
     static readonly of = (paragraphs: readonly { readonly lines: readonly Pick<ShapedText, 'extents'>[]; readonly settings: Pick<TextStyle, 'leading' | 'lineHeight'> }[]) => {
         const [bottom, baselines] = Array.mapAccum(paragraphs, Option.none<{ readonly baseline: number; readonly descent: number; readonly space: number }>(), (above, { lines, settings }) => {

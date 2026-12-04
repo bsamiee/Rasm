@@ -47,21 +47,23 @@ const Boundary = Schema.Struct({
     slant: Schema.Finite.annotate({ description: 'Em from foot to top, positive toward preceding join' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))),
     top: Schema.OptionFromOptionalKey(Schema.Finite.annotate({ description: 'Height in em, face ascender when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     foot: Schema.OptionFromOptionalKey(Schema.Finite.annotate({ description: 'Height in em, face descender when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-}).check(Schema.makeFilter(({ top, foot }) => !Option.exists(Option.all([top, foot]), ([upper, lower]) => upper <= lower), { description: 'top above foot' }));
+})
+    .annotate({ description: 'Line moved to touch the preceding join from the gap side' })
+    .check(Schema.makeFilter(({ top, foot }) => !Option.exists(Option.all([top, foot]), ([upper, lower]) => upper <= lower), { expected: 'foot < top' }));
 const Rule = Schema.Struct({
-    side: Schema.Literals(['following', 'preceding']).annotate({ description: 'Join the groups test, the first two letters of its word from the join when following, its last letter when preceding' }),
+    side: Schema.Literals(['following', 'preceding']).annotate({ description: 'Letters groups match, first two from the following join on, last of the preceding join' }),
     groups: Schema.Array(JoiningGroupName),
-    boundary: Boundary.annotate({ description: 'Line moved to touch the preceding join from the gap side' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.sync(() => Boundary.make({})))),
-    correction: Schema.Finite.annotate({ description: 'Em added to the gap the join closes to' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))),
+    boundary: Boundary.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.sync(() => Boundary.make({})))),
+    correction: Schema.Finite.annotate({ description: 'Em the join closes past its boundary, negative leaving a gap' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))),
 });
 const Fallback = Rule.mapFields(Struct.omit(['side', 'groups']));
 const JoinKerning = Schema.Struct({
     rows: Schema.Array(Rule).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
     fallback: Fallback.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.sync(() => Fallback.make({})))),
     rise: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
-        .annotate({ description: 'Most em the following join may shift up or down to nest closer, at the shift closing the most gap net of its own height, 0 keeping one baseline' })
+        .annotate({ description: 'Most em the following join shifts up or down to nest closer, 0 keeping one baseline' })
         .pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))),
-}).annotate({ description: 'Perso-Arabic join kerning, the gap between cursive joins closed to a boundary by joining group rows, first matching row winning, fallback otherwise, never looser than the face kerning' });
+}).annotate({ description: 'Gap between Perso-Arabic joins closes to the boundary of its first matching row, else of fallback, never looser than face kerning' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

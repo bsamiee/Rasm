@@ -8,7 +8,7 @@ const LETTER = new RegExp(Object.values(LETTERS).map(Struct.get('source')).join(
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ScriptFamily = Object.assign(Schema.Literals(Struct.keys(LETTERS)).annotate({ description: 'Script family, latin holding English, perso-arabic holding Arabic, Persian, and the languages written in Arabic script' }), {
+const ScriptFamily = Object.assign(Schema.Literals(Struct.keys(LETTERS)), {
     of: (text: string): Option.Option<keyof typeof LETTERS> =>
         Option.flatMap(Option.fromNullishOr(LETTER.exec(text)?.[0]), (letter) =>
             Option.map(

@@ -2,7 +2,7 @@
     "name": "@rasm/typography",
     "version": "0.1.0",
     "private": true,
-    "description": "OpenType typesetting of Latin and Perso-Arabic text from font faces to composed lines: text styles, bidi direction, shaping, justification with kashida, outline kerning each face calibrates, character sets, verse, and Quran text",
+    "description": "OpenType typesetting of Latin and Perso-Arabic text from font faces to composed lines, verse, and Quran text",
     "license": "MIT",
     "repository": {
         "type": "git",

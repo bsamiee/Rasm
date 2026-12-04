@@ -5,18 +5,14 @@ import { ScriptFamily } from '#/script-families/script-family';
 import { Direction } from '#/style/direction';
 import { Alignment, Rank, Spacing } from '#/style/justification';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const AUTO_LEADING = 1.2;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const FeatureValue = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Height = Schema.TaggedUnion({
     Auto: {
         ratio: Schema.Finite.check(Schema.isGreaterThan(0))
-            .annotate({ description: `Line height over the largest point size on the line, auto leading ${AUTO_LEADING}` })
-            .pipe(Schema.withConstructorDefault(Effect.succeed(AUTO_LEADING))),
+            .annotate({ description: 'Line height over the largest point size on the line' })
+            .pipe(Schema.withConstructorDefault(Effect.succeed(1.2))),
     },
     Fixed: { em: Schema.Finite.check(Schema.isGreaterThan(0)).annotate({ description: 'Baseline to baseline distance in em' }) },
     Extents: {
@@ -24,7 +20,7 @@ const Height = Schema.TaggedUnion({
             .annotate({ description: 'Line height over the glyph extents depth of the line above plus the glyph extents height of the line, marks included' })
             .pipe(Schema.withConstructorDefault(Effect.succeed(1))),
     },
-}).annotate({ description: 'Line height, Auto scaling point size whatever the face metrics, Fixed holding one baseline pitch, Extents separating vocalized lines without loosening plain ones' });
+});
 const Leading = Schema.Struct({
     height: Height.pipe(Schema.withConstructorDefault(Effect.sync(() => Height.cases.Auto.make({})))),
     ...Struct.Record(
@@ -37,37 +33,35 @@ const Leading = Schema.Struct({
 const Ranks = Schema.Struct({
     ...Record.map({ word: 0, alternates: 1, letter: 9, glyph: 10 }, (rank) => Rank.pipe(Schema.withConstructorDefault(Effect.succeed(rank)))),
     words: Schema.Record(ScriptFamily, Schema.optionalKey(Rank))
-        .annotate({ description: 'Word space ranks by script family of the letters beside the space, over word' })
+        .annotate({ description: 'Word space ranks by script family of the run, over word' })
         .pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
-}).annotate({ description: 'Justification mechanism ranks, each script family mechanism ranking its own places' });
-const MarkOffsets = Schema.Struct(Struct.Record(['x', 'y'], Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))))).annotate({ description: 'Mark offset in em from GDEF mark glyph placement, x right and y away from the base, below-base marks moving down' });
-class TextStyle extends Schema.Class<TextStyle, { readonly brand: unique symbol }>('TextStyle')(
-    {
-        direction: Schema.OptionFromOptionalKey(Direction.annotate({ description: 'Paragraph direction, the bidi base level, each paragraph taking its first strong character when unset' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-        numberingSystem: Schema.OptionFromOptionalKey(Digits.System.annotate({ description: 'Digits shaped text takes, source digits when unset' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-        alignment: Alignment.pipe(Schema.withConstructorDefault(Effect.sync(() => Alignment.cases.Justified.make({})))),
-        leading: Leading.pipe(Schema.withConstructorDefault(Effect.sync(() => Leading.make({})))),
-        justification: Ranks.pipe(Schema.withConstructorDefault(Effect.sync(() => Ranks.make({})))),
-        features: Schema.Record(Tag, FeatureValue)
-            .annotate({ description: 'OpenType feature values by tag, 0 disabling a default feature, above 1 selecting that alternate' })
-            .pipe(Schema.withConstructorDefault(Effect.succeed({}))),
-        spacing: Spacing.pipe(Schema.withConstructorDefault(Effect.sync(() => Spacing.make({})))),
-        marks: MarkOffsets.pipe(Schema.withConstructorDefault(Effect.sync(() => MarkOffsets.make({})))),
-        ...ScriptFamily.fields,
-    },
-    { description: 'Typesetting of one paragraph or run' },
-) {
+});
+const MarkOffsets = Schema.Struct({
+    x: Schema.Finite.annotate({ description: 'Em right of GDEF mark placement' }).pipe(Schema.withConstructorDefault(Effect.succeed(0))),
+    y: Schema.Finite.annotate({ description: 'Em away from the base, down for marks below it' }).pipe(Schema.withConstructorDefault(Effect.succeed(0))),
+});
+class TextStyle extends Schema.Class<TextStyle, { readonly brand: unique symbol }>('TextStyle')({
+    direction: Schema.OptionFromOptionalKey(Direction).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+    numberingSystem: Schema.OptionFromOptionalKey(Digits.System).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+    alignment: Alignment.pipe(Schema.withConstructorDefault(Effect.sync(() => Alignment.cases.Justified.make({})))),
+    leading: Leading.pipe(Schema.withConstructorDefault(Effect.sync(() => Leading.make({})))),
+    justification: Ranks.pipe(Schema.withConstructorDefault(Effect.sync(() => Ranks.make({})))),
+    features: Schema.Record(Tag, FeatureValue).pipe(Schema.withConstructorDefault(Effect.succeed({}))),
+    spacing: Spacing.pipe(Schema.withConstructorDefault(Effect.sync(() => Spacing.make({})))),
+    marks: MarkOffsets.pipe(Schema.withConstructorDefault(Effect.sync(() => MarkOffsets.make({})))),
+    ...ScriptFamily.fields,
+}) {
     static readonly Partial = TextStyle.mapFields((fields) =>
         Struct.map(Schema.optionalKey)({
             ...fields,
-            direction: Schema.OptionFromNullOr(Direction),
+            direction: Schema.OptionFromNullOr(Direction.annotate({ description: 'Bidi base level, first strong character of each paragraph when null' })),
             numberingSystem: Schema.OptionFromNullOr(Digits.System),
             ...Record.map({ leading: Leading, justification: Ranks, marks: MarkOffsets }, (section) => Schema.Struct(Struct.map(section.fields, Schema.optionalKey))),
             features: Schema.Record(Tag, Schema.NullOr(FeatureValue)),
-            spacing: Schema.Struct(Record.map(Spacing.fields, (range) => Schema.optionalKey(Schema.Struct(Struct.map(range.schema.fields, Schema.optionalKey))))),
+            spacing: Schema.Struct(Record.map(Spacing.fields, (range) => Schema.optionalKey(Schema.Struct(Struct.map(range.schema.fields, Schema.optionalKey))))).annotate({ description: 'Word and letter ratios of space advance, letter added between letters, glyph ratio of glyph width' }),
             ...ScriptFamily.partial,
         }),
-    ).annotate({ description: 'Absent keys, section fields, spacing bounds and feature tags stay unchanged, null unsets direction, numbering system or a feature tag' });
+    ).annotate({ description: 'Absent keys, section fields, spacing bounds, and feature tags stay unchanged, null unsets' });
     static readonly merge = (settings: TextStyle, change: typeof TextStyle.Partial.Type) =>
         TextStyle.makeEffect({
             ...settings,

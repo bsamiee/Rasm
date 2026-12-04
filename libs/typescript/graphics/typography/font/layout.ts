@@ -23,20 +23,14 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
         Schema.Struct({
             tag: Schema.String,
             ...Record.map(LABELS, () => Schema.OptionFromOptionalKey(Schema.String)),
-            parameters: Schema.Array(Schema.String).annotate({ description: 'cvNN named parameter labels' }),
-            characters: Schema.Array(Schema.String).annotate({ description: 'cvNN characters the variant serves' }),
-            rivals: Schema.Array(Schema.String).annotate({ description: 'Features enabling this one unsets: the other figure form or spacing, and stylistic sets substituting a glyph this set substitutes' }),
+            ...Struct.Record(['parameters', 'characters', 'rivals'], Schema.Array(Schema.String)),
         }),
-    ).annotate({ description: 'GSUB, GPOS, AAT, and kern features, ssNN FeatureParams naming a label, cvNN a label, tooltip, sample text, parameters and characters' }),
-    languageSystems: Schema.Array(Schema.Struct({ table: LayoutTable, script: Schema.String, language: Schema.OptionFromOptionalKey(Schema.String.annotate({ description: 'Script default when absent' })), features: Schema.Array(Schema.String) })).annotate({
-        description: 'Features each GSUB and GPOS language system enables (locl, vert)',
-    }),
-    substitutions: Schema.ReadonlyMap(Schema.String, Substitution)
-        .pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded layout omits substitutions'), encode: SchemaGetter.omit() }))
-        .annotate({ description: 'GSUB coverage and alternates of aalt, salt, jalt, cvNN and ssNN by tag' }),
+    ),
+    languageSystems: Schema.Array(Schema.Struct({ table: LayoutTable, script: Schema.String, language: Schema.OptionFromOptionalKey(Schema.String), features: Schema.Array(Schema.String) })),
+    substitutions: Schema.ReadonlyMap(Schema.String, Substitution).pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded layout omits substitutions'), encode: SchemaGetter.omit() })),
 }) {
     static readonly justificationAlternates = 'jalt';
-    static readonly Choice = Schema.Struct({ cluster: Schema.Int, glyph: Schema.Int, feature: Schema.String }).annotate({ description: 'Alternate glyph of one shaped cluster, feature selecting it in run features' });
+    static readonly Choice = Schema.Struct({ cluster: Schema.Int, glyph: Schema.Int, feature: Schema.String });
     static readonly of = Effect.fn('Layout.of')(function* ({ handle, sfnt, names }: Pick<Member, 'handle' | 'sfnt' | 'names'>, tables: Tables, data: Uint8Array) {
         const gsub = Option.map(
             Option.filter(Record.get(tables.directory.tables, 'GSUB'), ({ length }) => length > 0),
