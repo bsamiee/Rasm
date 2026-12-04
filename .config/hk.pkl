@@ -122,17 +122,16 @@ steps {
   ["gersemi"] {
     glob = "**/{CMakeLists.txt,*.cmake}{,.in}"
     local gersemi =
-      List("gersemi", "--config", ".config/gersemi.yaml", "--warnings-as-errors", "--no-cache")
+      #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake .cache/vcpkg/functions/installed"#
     check = new CommandSpec {
-      command = new Command { argv = gersemi + List("--check", "--diff", "{{files}}") }
+      command = "\(gersemi) --check --diff {{files}}"
       effect = "read"
     }
     fix = new CommandSpec {
-      command = new Command { argv = gersemi + List("--in-place", "{{files}}") }
+      command = "\(gersemi) --in-place {{files}}"
       effect = "write"
     }
   }
-  ["gersemi-config"] = (everyFile("gersemi")) { glob = ".config/gersemi.yaml" }
   ["google-java-format"] = (Builtins.google_java_format) {
     local formatter = List("google-java-format", "--aosp")
     check { command { argv = formatter + List("--dry-run", "--set-exit-if-changed", "{{files}}") } }
