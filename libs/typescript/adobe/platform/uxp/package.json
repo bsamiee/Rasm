@@ -16,13 +16,14 @@
     ],
     "type": "module",
     "sideEffects": [
-        "plugin.*"
+        "host.*"
     ],
     "imports": {
         "#/*": "./*.ts",
         "#/*.svg": "./*.svg"
     },
     "exports": {
+        "./host": "./host.ts",
         "./logs": "./logs.node.ts",
         "./manifest": "./manifest.shared.ts",
         "./packaging": "./packaging.node.ts",
@@ -40,6 +41,7 @@
             "#/*.svg": "./*.svg"
         },
         "exports": {
+            "./host": "./dist/host.js",
             "./manifest": "./dist/manifest.shared.js",
             "./packaging": "./dist/packaging.node.js",
             "./peer": "./dist/peer.shared.js",

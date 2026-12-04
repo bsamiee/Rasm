@@ -1,4 +1,4 @@
-import { UxpHost } from '@rasm/uxp/plugin';
+import { UxpHost } from '@rasm/uxp/host';
 import { InDesign } from '#/scripting/application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

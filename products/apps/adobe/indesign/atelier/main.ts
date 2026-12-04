@@ -15,8 +15,9 @@ import { InterfaceDescription } from '@rasm/macos-automation/interface/descripti
 import { PeerTools } from '@rasm/mcp/peer-tools';
 import { HostError } from '@rasm/object-model/host-error';
 import { TextStyle } from '@rasm/typography/style/text';
+import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';
+import { UxpPlugin } from '@rasm/uxp/plugin';
 import { createElement, createPicker } from '@rasm/uxp/spectrum';
 import { Array, Cause, Effect, Function, flow, Layer, Match, Number, Option, Record, Result, Schema, Scope, Semaphore, Stream, Struct } from 'effect';
 import { Tools } from '#/tools';

@@ -2,7 +2,7 @@ import { HostError } from '@rasm/object-model/host-error';
 import { HostObject } from '@rasm/object-model/host-object';
 import type { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
-import { UxpHost } from '@rasm/uxp/plugin';
+import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
 import { Effect, Option, Schema } from 'effect';
 import { AfterEffects } from '#/scripting/application';

@@ -1,8 +1,9 @@
 import { events } from '@rasm/premierepro/events/project';
 import { render } from '@rasm/premierepro/export/frame';
 import { execute, Premiere } from '@rasm/premierepro/scripting/application';
+import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';
+import { UxpPlugin } from '@rasm/uxp/plugin';
 import { Effect, Layer } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

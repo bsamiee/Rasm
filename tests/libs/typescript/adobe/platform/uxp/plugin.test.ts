@@ -6,8 +6,9 @@ import { InterfaceDescription } from '@rasm/macos-automation/interface/descripti
 import { Containment } from '@rasm/object-model/containment';
 import { HostError } from '@rasm/object-model/host-error';
 import { Peer } from '@rasm/rpc/peer';
+import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';
+import { UxpPlugin } from '@rasm/uxp/plugin';
 import { Array, Cause, Context, Deferred, Effect, flow, Layer, MutableRef, Option, Record, Schema, type Scope, Stream, Struct } from 'effect';
 import { HttpRouter, HttpServer, Url } from 'effect/http';
 import { RpcSerialization } from 'effect/rpc';

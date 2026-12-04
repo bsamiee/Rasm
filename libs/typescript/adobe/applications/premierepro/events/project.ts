@@ -1,4 +1,4 @@
-import { UxpHost } from '@rasm/uxp/plugin';
+import { UxpHost } from '@rasm/uxp/host';
 import { Array, Option, Stream } from 'effect';
 import { Premiere } from '#/scripting/application';
 

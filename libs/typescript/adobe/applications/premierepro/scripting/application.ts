@@ -1,7 +1,7 @@
 import type { Project, premierepro, Sequence } from '@adobe/premierepro';
 import { Containment } from '@rasm/object-model/containment';
 import { HostError } from '@rasm/object-model/host-error';
-import { UxpHost } from '@rasm/uxp/plugin';
+import { UxpHost } from '@rasm/uxp/host';
 import { Array, Context, Effect, Layer, Option, Predicate, Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------

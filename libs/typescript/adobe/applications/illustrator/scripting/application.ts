@@ -1,6 +1,6 @@
 import { Containment } from '@rasm/object-model/containment';
 import { HostObject } from '@rasm/object-model/host-object';
-import { UxpHost } from '@rasm/uxp/plugin';
+import { UxpHost } from '@rasm/uxp/host';
 import { Context, Effect, Layer, Path, Predicate, Schema, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------

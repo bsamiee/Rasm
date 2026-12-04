@@ -1,9 +1,9 @@
 import { HostError } from '@rasm/object-model/host-error';
 import { Query } from '@rasm/search/query';
 import { Unmatched } from '@rasm/search/unmatched';
-import { UxpHost } from '@rasm/uxp/plugin';
+import { UxpHost } from '@rasm/uxp/host';
 import type { Document, FindChangeTextOption, FindTextPreference, Font } from 'adobe:indesign';
-import { Array, Effect, Equal, Equivalence, Function, Number, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Equal, Equivalence, Function, Number, Option, Predicate, Record, Result, Struct } from 'effect';
 import { InDesign } from '#/scripting/application';
 import { pick, picked } from '#/scripting/properties';
 import { search } from '#/search/find-change';
@@ -66,12 +66,10 @@ const fontFile = Effect.fn('fontFile')(function* (face: Font, text: string, file
         Effect.filterOrFail(Number.isGreaterThan(0), () => refused()),
         Effect.as(Option.some({ file, postscriptName: Option.none<string>() })),
     );
-    return face.status.equals(host.FontStatus.INSTALLED)
-        ? yield* Effect.try({ try: () => fs.lstatSync(face.location), catch: HostError.refused(face.location) }).pipe(
-              Effect.as(Option.some({ file: face.location, postscriptName: Option.some(face.postscriptName) })),
-              Effect.catchIf((error) => Schema.is(UxpHost.Missing)(error.cause), Function.constant(subset)),
-          )
-        : Option.none();
+    if (!face.status.equals(host.FontStatus.INSTALLED)) {
+        return Option.none();
+    }
+    return (yield* UxpHost.exists(face.location)) ? Option.some({ file: face.location, postscriptName: Option.some(face.postscriptName) }) : yield* subset;
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

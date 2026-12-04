@@ -1,5 +1,5 @@
 import { HostError } from '@rasm/object-model/host-error';
-import { UxpHost } from '@rasm/uxp/plugin';
+import { UxpHost } from '@rasm/uxp/host';
 import type { Document, Page, PageItem, Spread } from 'adobe:indesign';
 import { Effect, Match, Number } from 'effect';
 import { InDesign } from '#/scripting/application';

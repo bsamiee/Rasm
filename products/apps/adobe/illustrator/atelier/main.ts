@@ -2,8 +2,9 @@ import { render } from '@rasm/illustrator/export/capture';
 import { Illustrator } from '@rasm/illustrator/scripting/application';
 import { toolbar } from '@rasm/illustrator/workspace/toolbar';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';
+import { UxpPlugin } from '@rasm/uxp/plugin';
 import { Effect, Layer } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

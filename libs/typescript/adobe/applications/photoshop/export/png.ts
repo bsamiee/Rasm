@@ -1,7 +1,7 @@
 import { HostError } from '@rasm/object-model/host-error';
 import type { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
-import { UxpHost } from '@rasm/uxp/plugin';
+import { UxpHost } from '@rasm/uxp/host';
 import { app } from 'adobe:photoshop';
 import type { File } from 'adobe:uxp';
 import { Effect, Option, Predicate, Result, Schema } from 'effect';

@@ -1,5 +1,5 @@
 import { Specifier } from '@rasm/object-model/specifier';
-import { UxpHost } from '@rasm/uxp/plugin';
+import { UxpHost } from '@rasm/uxp/host';
 import { action } from 'adobe:photoshop';
 import { Context, Effect, Function, Layer, Option, Record, Result, Schema, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Photoshop } from '#/scripting/application';

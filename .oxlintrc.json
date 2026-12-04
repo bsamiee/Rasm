@@ -235,7 +235,7 @@
             }
         },
         {
-            "files": ["**/adobe/*/*/plugin.ts"], // UXP plugin runtime, `UxpHost.evaluate` runs caller source
+            "files": ["**/adobe/platform/uxp/host.ts"], // UXP host runtime, `UxpHost.evaluate` runs caller source
             "rules": { "typescript/no-implied-eval": "off", "typescript/no-unsafe-call": "off" }
         },
         {
