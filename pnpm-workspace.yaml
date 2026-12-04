@@ -151,9 +151,11 @@ catalog:
     '@platformatic/kafka-opentelemetry': 0.5.0 # Producer and consumer spans for `@platformatic/kafka`
     '@types/nodemailer': 8.0.2
     cloudevents: 10.0.0
+    http-message-sig: 0.3.0 # RFC 9421 HTTP Message Signatures parser, signer, and verifier
     mqtt: 5.16.1
     nodemailer: 10.6.1
-    standardwebhooks: 1.3.0 # Standard Webhooks signing and signature verification
+    standardwebhooks: 1.4.1 # Standard Webhooks signing and signature verification
+    structured-headers: 2.1.1 # RFC 9651 and RFC 8941 structured field values parser and serializer
     zeromq: 6.8.0 # ZeroMQ sockets over the bundled libzmq build
 
     # --- [OBSERVABILITY]

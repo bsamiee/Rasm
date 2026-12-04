@@ -357,6 +357,9 @@ catalogs:
     harfbuzzjs:
       specifier: workspace:@rasm/harfbuzz@*
       version: workspace:@rasm/harfbuzz@*
+    http-message-sig:
+      specifier: 0.3.0
+      version: 0.3.0
     icu:
       specifier: 2.4.0
       version: 2.4.0
@@ -451,14 +454,17 @@ catalogs:
       specifier: 5.3.1
       version: 5.3.1
     standardwebhooks:
-      specifier: 1.3.0
-      version: 1.3.0
+      specifier: 1.4.1
+      version: 1.4.1
     storybook:
       specifier: 11.0.0-rc.3
       version: 11.0.0-rc.3
     stripe:
       specifier: 23.3.0-alpha.1
       version: 23.3.0-alpha.1
+    structured-headers:
+      specifier: 2.1.1
+      version: 2.1.1
     stylelint:
       specifier: 18.2.0
       version: 18.2.0
@@ -1515,6 +1521,16 @@ importers:
         version: 4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d)
 
   libs/typescript/messaging/webhooks:
+    dependencies:
+      '@opentelemetry/semantic-conventions':
+        specifier: 'catalog:'
+        version: 1.45.0
+      http-message-sig:
+        specifier: 'catalog:'
+        version: 0.3.0
+      structured-headers:
+        specifier: 'catalog:'
+        version: 2.1.1
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -1524,14 +1540,7 @@ importers:
         version: 4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d)
 
   libs/typescript/network/rpc:
-    dependencies:
-      '@rasm/search':
-        specifier: workspace:*
-        version: link:../../data/search
     devDependencies:
-      '@types/node':
-        specifier: 'catalog:'
-        version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
       effect:
         specifier: 'catalog:'
         version: 4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d)
@@ -3488,7 +3497,7 @@ importers:
         version: 4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d)
       standardwebhooks:
         specifier: 'catalog:'
-        version: 1.3.0
+        version: 1.4.1
       stripe:
         specifier: 'catalog:'
         version: 23.3.0-alpha.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))
@@ -7299,6 +7308,27 @@ packages:
   '@stablelib/base64@1.0.1':
     resolution: {integrity: sha512-1bnPQqSxSuc3Ii6MhBysoWCg58j97aUjuCSZrGSmDxNqtytIi0k8utUenAwTZN4V5mXXYGsVUI9zeBqy+jBOSQ==}
 
+  '@stablelib/binary@1.0.1':
+    resolution: {integrity: sha512-ClJWvmL6UBM/wjkvv/7m5VP3GMr9t0osr4yVgLZsLCOz4hGN9gIAFEqnJ0TsSMAN+n840nf2cHZnA5/KFqHC7Q==}
+
+  '@stablelib/ed25519@1.0.3':
+    resolution: {integrity: sha512-puIMWaX9QlRsbhxfDc5i+mNPMY+0TmQEskunY1rZEBPi1acBCVQAhnsk/1Hk50DGPtVsZtAWQg4NHGlVaO9Hqg==}
+
+  '@stablelib/hash@1.0.1':
+    resolution: {integrity: sha512-eTPJc/stDkdtOcrNMZ6mcMK1e6yBbqRBaNW55XA1jU8w/7QdnCF0CmMmOD1m7VSkBR44PWrMHU2l6r8YEQHMgg==}
+
+  '@stablelib/int@1.0.1':
+    resolution: {integrity: sha512-byr69X/sDtDiIjIV6m4roLVWnNNlRGzsvxw+agj8CIEazqWGOQp2dTYgQhtyVXV9wpO6WyXRQUzLV/JRNumT2w==}
+
+  '@stablelib/random@1.0.2':
+    resolution: {integrity: sha512-rIsE83Xpb7clHPVRlBj8qNe5L8ISQOzjghYQm/dZ7VaM2KHYwMW5adjQjrzTZCchFnNCNhkwtnOBa9HTMJCI8w==}
+
+  '@stablelib/sha512@1.0.1':
+    resolution: {integrity: sha512-13gl/iawHV9zvDKciLo1fQ8Bgn2Pvf7OV6amaRVKiq3pjQ3UmEpXxWiAfV8tYjUpeZroBxtyrwtdooQT/i3hzw==}
+
+  '@stablelib/wipe@1.0.1':
+    resolution: {integrity: sha512-WfqfX/eXGiAd3RJe4VU2snh/ZPwtSjLG4ynQ/vYzvghTh7dHFcI1wl+nrkWG6lGhukOxOsUHfv8dUXr58D0ayg==}
+
   '@storybook/addon-a11y@11.0.0-rc.3':
     resolution: {integrity: sha512-JGeyXP0Bwyz7eE9HFcvN1Fsp6GFCkQF1B3QsL5/EsBtND8tmR8TThP0bIN/t4wUMBmkqJxGosUa55LHB+WHGKg==}
     peerDependencies:
@@ -8863,6 +8893,9 @@ packages:
   htmlparser2@10.1.0:
     resolution: {integrity: sha512-VTZkM9GWRAtEpveh7MSF6SjjrpNVNNVJfFup7xTY3UpFtm67foy9HDVXneLtFVt4pMz5kZtgNcvCniNFb1hlEQ==}
 
+  http-message-sig@0.3.0:
+    resolution: {integrity: sha512-ossX5ZDDCRD+YtMzryp3gCg+5wqLFes1RVChEFmEE9Bzbd49Ts2IIIvFnTst/mYWx0ivrxrTTPsIIKKJ07s7+w==}
+
   http-proxy@1.18.1:
     resolution: {integrity: sha512-7mz/721AbnJwIVbnaSv1Cz3Am0ZLT/UBwkC92VlxhXv/k/BBQfM2fXElQNC27BVGr0uwUpplYPQM9LnaBMR5NQ==}
     engines: {node: '>=8.0.0'}
@@ -9996,8 +10029,8 @@ packages:
     resolution: {integrity: sha512-wPldCk3asibAjQ/kziWQQt1Wh3PgDFpC0XpwclzKcdT1vql6KeYxf5LIt4nlFkUeR8WuphYMKqUA56X4rjbfgQ==}
     engines: {node: '>=10.16.0'}
 
-  standardwebhooks@1.3.0:
-    resolution: {integrity: sha512-5W9skHjqAm2dlA9wWvglTP+oX47JX4lFXVk1aJV7+TG1snvTR4QXaVgPscEzvOw9GRreeavMwbqEeL+MGhZHCg==}
+  standardwebhooks@1.4.1:
+    resolution: {integrity: sha512-K1p/g4/3BBh3lQE/u9F3Oa5Do2+pN35JUaxJf2UL8I13tZpV22SZ+JPbgelyD/pikkjrRj9cNBB2rbKwpg0GFA==}
 
   std-env@4.3.0:
     resolution: {integrity: sha512-OtU/EgQ1kIm5KwqQpBC6ZEMXrZRui11w8zgfTWp8cdO9B8OaPsbA8bTHO2P+HNo1VlUTGMVBwPhydu6poeXiag==}
@@ -10070,6 +10103,14 @@ packages:
 
   strnum@2.5.1:
     resolution: {integrity: sha512-UM4nTLWzQiDBseVxUGxN0wJzIk0UU89Qi7pKXz9qISo+lhviJikTuikBsK/oFRlpvYHvSdz0TVoLyQ+sEpYwxA==}
+
+  structured-headers@2.0.3:
+    resolution: {integrity: sha512-4g5yxhlDMClRwCcfKfLeS7Z8yAVdOWGDADwm80Poh1iReU2KVKLGBlqwpHWJ2qovq0+ZIf1atAEO1eua2o9Rgg==}
+    engines: {node: '>=18', npm: '>=6'}
+
+  structured-headers@2.1.1:
+    resolution: {integrity: sha512-Ub9mpW7mtzUC7yM7Vrl+CwvHvXa4WhKWROUM9YKmkOsI55dMSg2rhiA7Q5vwRixQk1ndQ2m8YiM6YhO+GJn9LQ==}
+    engines: {node: '>=18', npm: '>=6'}
 
   stylelint-config-recess-order@7.10.2:
     resolution: {integrity: sha512-KZZTagoOcnqljXAeNeyFR7p+gs5axByiCbMdjx3KY2erCgSg79yZf/zL2DwVTfZwi6qS8t/mhlpxF+zo4Ru19A==}
@@ -13597,6 +13638,33 @@ snapshots:
 
   '@stablelib/base64@1.0.1': {}
 
+  '@stablelib/binary@1.0.1':
+    dependencies:
+      '@stablelib/int': 1.0.1
+
+  '@stablelib/ed25519@1.0.3':
+    dependencies:
+      '@stablelib/random': 1.0.2
+      '@stablelib/sha512': 1.0.1
+      '@stablelib/wipe': 1.0.1
+
+  '@stablelib/hash@1.0.1': {}
+
+  '@stablelib/int@1.0.1': {}
+
+  '@stablelib/random@1.0.2':
+    dependencies:
+      '@stablelib/binary': 1.0.1
+      '@stablelib/wipe': 1.0.1
+
+  '@stablelib/sha512@1.0.1':
+    dependencies:
+      '@stablelib/binary': 1.0.1
+      '@stablelib/hash': 1.0.1
+      '@stablelib/wipe': 1.0.1
+
+  '@stablelib/wipe@1.0.1': {}
+
   '@storybook/addon-a11y@11.0.0-rc.3(storybook@11.0.0-rc.3(@types/react@19.3.3)(react@19.3.1))':
     dependencies:
       axe-core: 4.14.1
@@ -15167,6 +15235,10 @@ snapshots:
       domutils: 3.2.2
       entities: 7.0.1
 
+  http-message-sig@0.3.0:
+    dependencies:
+      structured-headers: 2.0.3
+
   http-proxy@1.18.1(debug@4.4.3(supports-color@10.2.2)):
     dependencies:
       eventemitter3: 4.0.7
@@ -16442,9 +16514,10 @@ snapshots:
       cpu-features: 0.0.10
       nan: 2.30.0
 
-  standardwebhooks@1.3.0:
+  standardwebhooks@1.4.1:
     dependencies:
       '@stablelib/base64': 1.0.1
+      '@stablelib/ed25519': 1.0.3
       fast-sha256: 1.3.0
 
   std-env@4.3.0: {}
@@ -16523,6 +16596,10 @@ snapshots:
     dependencies:
       anynum: 1.0.1
 
+  structured-headers@2.0.3: {}
+
+  structured-headers@2.1.1: {}
+
   stylelint-config-recess-order@7.10.2(stylelint-order@9.0.0(stylelint@18.2.0))(stylelint@18.2.0):
     dependencies:
       stylelint: 18.2.0
@@ -16594,7 +16671,7 @@ snapshots:
 
   svix@2.11.1:
     dependencies:
-      standardwebhooks: 1.3.0
+      standardwebhooks: 1.4.1
 
   tagged-tag@1.0.0: {}
 

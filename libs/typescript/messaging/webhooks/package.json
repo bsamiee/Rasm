@@ -2,7 +2,7 @@
     "name": "@rasm/webhooks",
     "version": "0.1.0",
     "private": true,
-    "description": "Signed webhooks received and sent over Effect HTTP, with queued deliveries and retries",
+    "description": "Signed webhooks over Effect HTTP with Standard Webhooks, RFC 9421, SSRF protection, durable queues, and fan-out",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -37,6 +37,11 @@
             "./package.json": "./package.json"
         },
         "access": "public"
+    },
+    "dependencies": {
+        "@opentelemetry/semantic-conventions": "catalog:",
+        "http-message-sig": "catalog:",
+        "structured-headers": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",
