@@ -91,9 +91,9 @@
       },
       "RhinoCommon": {
         "type": "Direct",
-        "requested": "[9.0.26300.9401, )",
-        "resolved": "9.0.26300.9401",
-        "contentHash": "dHy7hJ0OffgidFZMrYmaRgirutzavd8RlE33UJwPQLKgMxclDl4Ekm1P+0Pl8IVgza01dvgE63IFb18t8R6OCw==",
+        "requested": "[9.1.26315.13001, )",
+        "resolved": "9.1.26315.13001",
+        "contentHash": "zm7nJp+qmW8Sid27U/TsNEoaxmNTIlTQdrTyA8ISdS+TjhWORojBFAFPc1fCsdeQMGSwNRdWGP3wWB0j6G/8kw==",
         "dependencies": {
           "System.Drawing.Common": "8.0.0"
         }

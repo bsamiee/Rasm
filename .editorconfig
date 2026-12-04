@@ -64,3 +64,17 @@ dotnet_diagnostic.VSTHRD111.severity = none
 
 [NativeMethods.g.cs]
 dotnet_diagnostic.CS0649.severity = none # Native code writes the fields of the structs ClangSharp generates
+
+# --- [MSBUILD_BUILDCHECK] ---------------------------------------------------------------
+
+[*.{csproj,props,targets}]
+build_check.BC0101.severity = error
+build_check.BC0102.severity = error
+build_check.BC0103.severity = error
+build_check.BC0104.severity = error
+build_check.BC0105.severity = error
+build_check.BC0106.severity = error
+build_check.BC0107.severity = error
+build_check.BC0201.severity = error
+build_check.BC0202.severity = error
+build_check.BC0203.severity = error

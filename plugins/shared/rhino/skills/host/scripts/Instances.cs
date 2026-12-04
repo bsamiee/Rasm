@@ -1,9 +1,9 @@
 #!/usr/bin/env dotnet
-#:package Grasshopper@9.0.26300.9401
-#:package Grasshopper2@9.0.26300.9401
+#:package Grasshopper@9.1.26315.13001
+#:package Grasshopper2@9.1.26315.13001
 #:package LanguageExt.Core@5.0.0-beta-78
 #:package ModelContextProtocol.Core@2.4.0
-#:package RhinoCommon@9.0.26300.9401
+#:package RhinoCommon@9.1.26315.13001
 #:property ManagePackageVersionsCentrally=false
 #:property PublishAot=false
 #:property TargetFramework=net10.0

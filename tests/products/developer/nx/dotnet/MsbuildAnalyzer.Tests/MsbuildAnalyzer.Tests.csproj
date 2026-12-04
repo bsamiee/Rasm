@@ -5,6 +5,10 @@
         <Description>Tests of MsbuildAnalyzer over temporary workspaces, ported from the specs of Nx's own .NET analyzer</Description>
     </PropertyGroup>
 
+    <PropertyGroup Label="Target Framework">
+        <TargetFramework>net11.0</TargetFramework>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Workspace Projects">

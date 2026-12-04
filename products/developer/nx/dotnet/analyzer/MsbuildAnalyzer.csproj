@@ -6,6 +6,10 @@
         <IsPublishable>true</IsPublishable>
     </PropertyGroup>
 
+    <PropertyGroup Label="Target Framework">
+        <TargetFramework>net11.0</TargetFramework>
+    </PropertyGroup>
+
     <PropertyGroup Label="Application">
         <OutputType>Exe</OutputType>
         <RollForward>LatestMajor</RollForward>

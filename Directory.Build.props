@@ -32,6 +32,13 @@
         <LangVersion>preview</LangVersion>
     </PropertyGroup>
 
+    <PropertyGroup Label="Features">
+        <EmbedMetalLibrary Condition="'$(EmbedMetalLibrary)' == ''">false</EmbedMetalLibrary>
+        <IsTestProject Condition="'$(IsTestProject)' == ''">false</IsTestProject>
+        <NeedsMacOSDeploymentTarget Condition="'$(NeedsMacOSDeploymentTarget)' == ''">false</NeedsMacOSDeploymentTarget>
+        <RhinoHost Condition="'$(RhinoHost)' == ''">false</RhinoHost>
+    </PropertyGroup>
+
     <PropertyGroup Label="Apple Deployment">
         <XcodeConfigFile>$(RepositoryRoot).config/xcode.xcconfig</XcodeConfigFile>
         <MacOSDeploymentTarget>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XcodeConfigFile)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
@@ -63,6 +70,8 @@
     <PropertyGroup Label="Restore">
         <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
         <RestoreLockedMode>true</RestoreLockedMode>
+        <RestoreUseStaticGraphEvaluation>true</RestoreUseStaticGraphEvaluation>
+        <RestoreEnableAnalyzerAssets>true</RestoreEnableAnalyzerAssets>
         <DisableImplicitAssetTargetFallback>true</DisableImplicitAssetTargetFallback>
     </PropertyGroup>
 
@@ -72,7 +81,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino">
-        <RhinoVersion>9.0.26300.9401</RhinoVersion>
+        <RhinoVersion>9.1.26315.13001</RhinoVersion>
     </PropertyGroup>
 
     <PropertyGroup Label="Runtime Lines">

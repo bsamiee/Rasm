@@ -4,20 +4,20 @@
     "net10.0": {
       "Grasshopper": {
         "type": "Direct",
-        "requested": "[9.0.26300.9401, )",
-        "resolved": "9.0.26300.9401",
-        "contentHash": "k6UV+3qquVu5c1qnYXPlDY76dDicdboXZpWJxVXlN2xG+r1MOqf90hUbiclOje2GdI9GWhl7t4fSBLKPcZ2gvA==",
+        "requested": "[9.1.26315.13001, )",
+        "resolved": "9.1.26315.13001",
+        "contentHash": "9orvgf87nphdcFfapnnEkVIa67JPBTtOK51kyTT4y4PlUOik90G2CNePtrP8PCN2PgJRg0zZcdzhiRjCf2Ko2g==",
         "dependencies": {
-          "RhinoCommon": "[9.0.26300.9401]"
+          "RhinoCommon": "[9.1.26315.13001]"
         }
       },
       "Grasshopper2": {
         "type": "Direct",
-        "requested": "[9.0.26300.9401, )",
-        "resolved": "9.0.26300.9401",
-        "contentHash": "wV3TFKuybzixIgp82xlnZZCnKdNOHSk2C7voourVwzmGw1LLBu/60QVTQAna42li5KHq+KqhHenfhZtplWEwvg==",
+        "requested": "[9.1.26315.13001, )",
+        "resolved": "9.1.26315.13001",
+        "contentHash": "HTM0pi1CIe0h7ArUZw4krPr3dWLZ7hJ7MisgitNWXxe9OSPJJk2rgtYZWsuzvnnMORhclEYT+6gHEgS0blSKAg==",
         "dependencies": {
-          "RhinoCommon": "[9.0.26300.9401]"
+          "RhinoCommon": "[9.1.26315.13001]"
         }
       },
       "LanguageExt.Core": {
@@ -38,9 +38,9 @@
       },
       "RhinoCommon": {
         "type": "Direct",
-        "requested": "[9.0.26300.9401, )",
-        "resolved": "9.0.26300.9401",
-        "contentHash": "dHy7hJ0OffgidFZMrYmaRgirutzavd8RlE33UJwPQLKgMxclDl4Ekm1P+0Pl8IVgza01dvgE63IFb18t8R6OCw==",
+        "requested": "[9.1.26315.13001, )",
+        "resolved": "9.1.26315.13001",
+        "contentHash": "zm7nJp+qmW8Sid27U/TsNEoaxmNTIlTQdrTyA8ISdS+TjhWORojBFAFPc1fCsdeQMGSwNRdWGP3wWB0j6G/8kw==",
         "dependencies": {
           "System.Drawing.Common": "8.0.0"
         }

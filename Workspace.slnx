@@ -1,4 +1,8 @@
 <Solution>
+    <Configurations>
+        <BuildType Name="Release" />
+        <BuildType Name="Debug" />
+    </Configurations>
     <Folder Name="/libs/" />
     <Folder Name="/libs/dotnet/" />
     <Folder Name="/libs/dotnet/drawing/">
@@ -50,7 +54,8 @@
     </Folder>
     <Folder Name="/tests/libs/dotnet/rhino/">
         <Project Path="tests/libs/dotnet/rhino/Rasm.Rhino.Tests.csproj">
-            <BuildType Solution="*|*" Project="Interface" />
+            <BuildType Solution="Debug|*" Project="Debug" />
+            <BuildType Solution="Release|*" Project="Interface" />
         </Project>
     </Folder>
     <Folder Name="/tests/products/" />
