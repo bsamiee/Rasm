@@ -3,9 +3,9 @@ import { Array, Effect, type FileSystem, Layer, ManagedRuntime, MutableRef, Opti
 import type { HttpClient } from 'effect/http';
 import type { KeyValueStore } from 'effect/persistence';
 import type { ChildProcessSpawner } from 'effect/process';
-import { Engine, Plugin } from '#/engine';
+import { Engine } from '#/engine';
 import { dispatch, type Hook, settle } from '#/host/dispatch';
-import { makeEngine, makePlugin } from '#/host/engine';
+import { makeEngine } from '#/host/engine';
 import { makePlatform } from '#/host/platform';
 import { follow, lower, type Mounted, makeDraft, makePanes, makePlaced, makeTheme } from '#/host/ui';
 import type { Agent, Mod, Tool } from '#/mod';
@@ -15,7 +15,7 @@ import { Draft, Panes, Placed, Theme } from '#/ui';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Table<R, F> = { readonly [N in Exclude<EventName, StreamingEventName>]?: Hook<N, R, F> };
-type Provided = Engine | Ledger | Draft | Panes | Placed | Plugin | Theme | FileSystem.FileSystem | HttpClient.HttpClient | KeyValueStore.KeyValueStore | ChildProcessSpawner.ChildProcessSpawner | Path.Path;
+type Provided = Engine | Ledger | Draft | Panes | Placed | Theme | FileSystem.FileSystem | HttpClient.HttpClient | KeyValueStore.KeyValueStore | ChildProcessSpawner.ChildProcessSpawner | Path.Path;
 interface Instance<A, E, F, S = never> {
     readonly layer: Layer.Layer<A, E, Provided>;
     readonly tables: readonly Table<A | Provided, F | PlatformError.PlatformError>[];
@@ -37,12 +37,11 @@ function start<A, E, F, S>($: EngineInterface, instance: Instance<A, E, F, S>) {
             Layer.provideMerge(instance.layer),
             Layer.provideMerge(
                 Layer.mergeAll(
-                    Layer.effect(Engine, makeEngine($, instance.turns, Option.map(instance.band, Struct.get('rows')))),
+                    Layer.effect(Engine, makeEngine($, instance.turns, Option.map(instance.band, Struct.get('rows')), instance.tools, instance.agents)),
                     Ledger.layer,
                     Layer.succeed(Draft)(makeDraft($)),
                     Layer.succeed(Panes)(makePanes($, instance.render)),
                     Layer.succeed(Placed)(makePlaced($, instance.placed)),
-                    Layer.effect(Plugin, makePlugin($, instance.tools, instance.agents)),
                     Layer.succeed(Theme)(makeTheme($, instance.theme)),
                 ),
             ),

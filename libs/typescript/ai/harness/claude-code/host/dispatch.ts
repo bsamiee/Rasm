@@ -1,6 +1,6 @@
 import type { Args, Chunk, EventName, EventResult, Frozen, HookStream, Next, StreamingEventName, StreamNext } from 'claude-code';
 import { Cause, Channel, Effect, Exit, Formatter, HashSet, type ManagedRuntime, Option, PlatformError, Predicate, Pull, Record, Ref, Scope } from 'effect';
-import { Plugin } from '#/engine';
+import { Engine } from '#/engine';
 import { call } from '#/host/call';
 import type { Agent, Tool } from '#/mod';
 
@@ -55,7 +55,7 @@ const route = <R, F>(tools: Record.ReadonlyRecord<string, Tool<R, F>>, agents: R
     },
     hooks: {
         'tool.run': (e, next) =>
-            Plugin.use(({ tools: named }) =>
+            Engine.use(({ plugin: { tools: named } }) =>
                 Option.match(findDeclared(named, tools, e.tool), {
                     onNone: () => next(e),
                     onSome: ([key, tool]) =>
@@ -66,13 +66,13 @@ const route = <R, F>(tools: Record.ReadonlyRecord<string, Tool<R, F>>, agents: R
                 }),
             ),
         'agent.offer': (e, next) =>
-            Plugin.use(({ name, agents: named }) =>
+            Engine.use(({ plugin: { name, agents: named } }) =>
                 Option.match(findDeclared(named, agents, e.agent), {
                     onNone: () => next(e),
                     onSome: ([, { isOffered }]) => (isOffered || next.origin.plugin === name ? next(e) : Effect.succeed({ isOffered: false })),
                 }),
             ),
-    } satisfies { readonly [N in 'tool.run' | 'agent.offer']: Hook<N, R | Plugin, PlatformError.PlatformError> },
+    } satisfies { readonly [N in 'tool.run' | 'agent.offer']: Hook<N, R | Engine, PlatformError.PlatformError> },
 });
 const stream = <N extends StreamingEventName, R, E, F>(e: Frozen<Args<N>>, next: ((input: Frozen<Args<N>>) => HookStream<Chunk<N>, EventResult<N>>) & Pick<StreamNext<N>, Picked | 'event'>, hook: StreamHook<N, R, F>, runtime: ManagedRuntime.ManagedRuntime<R, E>): AsyncGenerator<Chunk<N>, EventResult<N>> => {
     const onward = carry((input: Frozen<Args<N>>) => Channel.fromAsyncIterable(next(input), (cause) => new Cause.UnknownError(cause, `${next.event} next failed`)), next);

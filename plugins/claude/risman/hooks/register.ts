@@ -1,4 +1,4 @@
-import { Engine, Delivery } from '@rasm/claude-code/engine';
+import { Engine } from '@rasm/claude-code/engine';
 import { host } from '@rasm/claude-code/mod';
 import { HandlesApi } from '@rasm/mcp/handles';
 import type { On, ToolMcpServer } from 'claude-code';
@@ -40,7 +40,7 @@ class Bindings extends Context.Service<
         Bindings,
         Effect.gen(function* () {
             const [engine, http] = yield* Effect.all([Engine, HttpClient.HttpClient]);
-            const show = (handle: string, rows: Record.ReadonlyRecord<string, string>) => Effect.catchCause(engine.deliver(Delivery.Band({ group: handle, rows })), Effect.logWarning);
+            const show = (handle: string, rows: Record.ReadonlyRecord<string, string>) => Effect.catchCause(engine.deliver(Engine.Delivery.Band({ group: handle, rows })), Effect.logWarning);
             const forget = (follower: Follower) => SynchronizedRef.update(held, (known) => (Option.exists(HashMap.get(known, follower.binding), (kept) => kept === follower) ? HashMap.remove(known, follower.binding) : known));
             const [origins, bound, held, polls] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, string>>({}), Ref.make<Record.ReadonlyRecord<string, boolean>>({}), SynchronizedRef.make(HashMap.empty<Binding, Follower>()), FiberMap.make<string>()]);
             const deliver = Effect.fnUntraced(function* (follower: Follower, revision: number, polled: typeof HandlesApi.PollResult.Type) {
@@ -51,7 +51,7 @@ class Bindings extends Context.Service<
                     Option.filter(() => !idle || polled.notices.some(Struct.get('wake'))),
                     Option.match({
                         onNone: () => Effect.void,
-                        onSome: ({ sequence }) => engine.deliver(Delivery.Message({ agent: follower.binding.agent, text: Array.map(polled.notices, Struct.get('text')).join('\n') })).pipe(Effect.andThen(Ref.set(follower.after, sequence))),
+                        onSome: ({ sequence }) => engine.deliver(Engine.Delivery.Message({ agent: follower.binding.agent, text: Array.map(polled.notices, Struct.get('text')).join('\n') })).pipe(Effect.andThen(Ref.set(follower.after, sequence))),
                     }),
                 );
                 return polled.rows.revision;

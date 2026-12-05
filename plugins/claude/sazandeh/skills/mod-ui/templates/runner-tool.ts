@@ -1,4 +1,4 @@
-import { Engine, Plugin } from '@rasm/claude-code/engine';
+import { Engine } from '@rasm/claude-code/engine';
 import { type Element, host, Tool } from '@rasm/claude-code/mod';
 import type { AgentReportInput, On } from 'claude-code';
 import { Context, Effect, Layer, Option, Record, Schema, Stream, SubscriptionRef } from 'effect';
@@ -29,8 +29,8 @@ class Runs extends Context.Service<Runs, { readonly held: SubscriptionRef.Subscr
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const launch = Effect.fnUntraced(function* (question: string, call: string, loop: Option.Option<string>) {
-    const [engine, { agents }, { held }] = yield* Effect.all([Engine, Plugin, Runs]);
-    const agent = yield* Effect.fromOption(Record.get(agents, NAMES.agent));
+    const [engine, { held }] = yield* Effect.all([Engine, Runs]);
+    const agent = yield* Effect.fromOption(Record.get(engine.plugin.agents, NAMES.agent));
     const called = yield* engine.callTool({ tool: 'Agent', input: { subagent_type: agent, description: question.slice(0, 40), prompt: question }, ...Option.match(loop, { onNone: () => ({}), onSome: (agentId) => ({ agentId }) }) });
     return yield* Option.match(Schema.decodeUnknownOption(Launched)(called), {
         onNone: () => Effect.succeed({ deny: `${NAMES.tool}: refused, ${called.deny ?? called.text ?? 'Agent tool started no agent'}` }),
@@ -45,7 +45,7 @@ function register(on: On) {
         layer: Runs.layer,
         hooks: {
             'tool.check': (e, next) =>
-                Plugin.use(({ tools, agents }) =>
+                Engine.use(({ plugin: { tools, agents } }) =>
                     Option.contains(Record.get(tools, NAMES.tool), e.tool) || (e.tool === 'Agent' && Option.exists(Schema.decodeUnknownOption(Dispatch)(e.input), ({ subagent_type }) => Option.contains(Record.get(agents, NAMES.agent), subagent_type))) ? Effect.succeed({ decision: 'allow' as const }) : next(e),
                 ),
             'agent.report': (e, next) =>

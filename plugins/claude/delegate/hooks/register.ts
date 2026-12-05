@@ -1,6 +1,6 @@
 import { Report } from '@rasm/agent-report';
 import { Bash } from '@rasm/claude-code/bash';
-import { Engine, Plugin } from '@rasm/claude-code/engine';
+import { Engine } from '@rasm/claude-code/engine';
 import { host, reply, Tool } from '@rasm/claude-code/mod';
 import { ProcessTree } from '@rasm/process/tree';
 import { Shell } from '@rasm/shell/shell';
@@ -65,8 +65,8 @@ class Runner extends Context.Service<
     static readonly layer = Layer.effect(
         Runner,
         Effect.gen(function* () {
-            const [engine, path, plugin, data] = yield* Effect.all([Engine, Path.Path, Plugin, Config.String('CLAUDE_PLUGIN_DATA')]);
-            const { tool, agent } = yield* Option.all({ tool: Record.get(plugin.tools, 'run'), agent: Record.get(plugin.agents, 'run') }).pipe(Effect.fromOption, Effect.orDie);
+            const [engine, path, data] = yield* Effect.all([Engine, Path.Path, Config.String('CLAUDE_PLUGIN_DATA')]);
+            const { tool, agent } = yield* Option.all({ tool: Record.get(engine.plugin.tools, 'run'), agent: Record.get(engine.plugin.agents, 'run') }).pipe(Effect.fromOption, Effect.orDie);
             const types = yield* Cache.makeWith((id: string) => Effect.map(Effect.orElseSucceed(engine.agents, Record.empty), Record.get(id)), {
                 capacity: Number.POSITIVE_INFINITY,
                 timeToLive: (exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Duration.infinity : Duration.zero),
