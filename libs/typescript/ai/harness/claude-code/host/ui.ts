@@ -29,8 +29,8 @@ import type {
     UiSelectArgument,
 } from 'claude-code';
 import { Array, Data, Effect, Function, Layer, type ManagedRuntime, Match, Option, PlatformError, Predicate, PubSub, Record, Ref, Semaphore, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
+import { call } from '#/host/call';
 import { settle } from '#/host/dispatch';
-import { call } from '#/host/platform';
 import type { Element, Render, Row } from '#/mod';
 import { Panes } from '#/ui';
 

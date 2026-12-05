@@ -4,6 +4,7 @@ import { Array, Bytes, ByteSize, Cause, Clock, ConfigProvider, DateTime, Effect,
 import { FetchHttpClient } from 'effect/http';
 import { KeyValueStore } from 'effect/persistence';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
+import { call } from '#/host/call';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -40,12 +41,6 @@ const engineError = (event: EventName, subject: string) => (cause: unknown) => {
         cause,
     });
 };
-const call = Effect.fnUntraced(function* <A>(event: EventName, subject: string, run: (signal: AbortSignal) => PromiseLike<A>, refusal: (answer: A) => string | undefined = Function.constUndefined) {
-    const fail = engineError(event, subject);
-    const answer = yield* Effect.tryPromise({ try: run, catch: fail });
-    const description = refusal(answer);
-    return description === undefined ? answer : yield* fail(new Cause.UnknownError(answer, description));
-});
 const refuse = (module: string, method: string, option: string) => PlatformError.badArgument({ module, method, description: `unsupported ${option}` });
 const reveal = (word: CommandLine.Word) => (Redacted.isRedacted(word) ? Redacted.value(word) : word);
 
@@ -202,4 +197,4 @@ function platform($: EngineInterface) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { call, platform };
+export { platform };
