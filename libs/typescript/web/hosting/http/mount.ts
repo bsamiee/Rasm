@@ -55,9 +55,9 @@ const boundSchema = <const E extends Record.ReadonlyRecord<string, Binding>>(env
             Struct.lambda<Typed>((binding) => Bound[binding._tag]),
         ),
     );
-const resolveFlagOption = <T extends object>(option: T | boolean | undefined, defaults: T): T | undefined => {
+const resolveFlagOption = <T extends object>(option: T | boolean | undefined): Partial<T> | undefined => {
     if (option === true) {
-        return defaults;
+        return {};
     }
     return option === false ? undefined : option;
 };
@@ -79,8 +79,8 @@ const mountApp = <const E extends Record.ReadonlyRecord<string, Binding> = Recor
     } = {},
 ) => {
     const authServices = Layer.mergeAll(Identity.requireSignedInLayer, Identity.requireAllowedLayer).pipe(Layer.provideMerge(Identity.layer(app.access.allowedEmails, options)));
-    const otlpProxy = resolveFlagOption(options.otlpProxy, {});
-    const prometheus = resolveFlagOption(options.prometheus, {});
+    const otlpProxy = resolveFlagOption(options.otlpProxy);
+    const prometheus = resolveFlagOption(options.prometheus);
     const noContent = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('NoContent') });
     const serviceUnavailable = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('ServiceUnavailable') });
     const checkReadiness = options.readiness === undefined ? Effect.succeed(noContent) : options.readiness.pipe(Effect.tapError(Effect.logWarning), Effect.match({ onFailure: () => serviceUnavailable, onSuccess: () => noContent }));

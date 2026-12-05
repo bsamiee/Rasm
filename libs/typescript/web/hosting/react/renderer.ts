@@ -2,10 +2,10 @@ import { Array, Cache, Cause, Context, Duration, Effect, Exit, Fiber, FileSystem
 import { SecureRandom } from 'effect/crypto';
 import { type Cookies, Headers, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
 import { type DefaultTreeAdapterTypes, defaultTreeAdapter, parse, serialize } from 'parse5';
-import { type BootstrapScriptDescriptor, renderToReadableStream, type RenderToReadableStreamOptions } from 'react-dom/server';
+import type { BootstrapScriptDescriptor, RenderToReadableStreamOptions } from 'react-dom/server';
 import { HostingError } from '#/error';
 import { Security } from '#/http/security';
-import { Page } from '#/react/page';
+import type { Page } from '#/react/page';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -97,8 +97,8 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/react/rend
             readonly dir?: typeof Page.Direction.Type;
         } = {},
     ) {
-        const [{ shell, defaults }, context, request] = yield* Effect.all([Renderer, Effect.context<never>(), Effect.serviceOption(HttpServerRequest.HttpServerRequest)]);
-        const [parsed, json] = yield* Effect.all([shell(options.template ?? '/'), page.isVoid ? Effect.undefined : Effect.orDie(Schema.encodeEffect(page.data.json)(value))]);
+        const [{ shell, defaults }, context, request, requestScope] = yield* Effect.all([Renderer, Effect.context<never>(), Effect.serviceOption(HttpServerRequest.HttpServerRequest), Effect.serviceOption(Scope.Scope)]);
+        const [parsed, json, { renderToReadableStream }] = yield* Effect.all([shell(options.template ?? '/'), page.isVoid ? Effect.undefined : Effect.orDie(Schema.encodeEffect(page.data.json)(value)), Effect.promise(() => import('react-dom/server'))], { concurrency: 'unbounded' });
         const needsNonce = options.csp !== undefined || options.cspReportOnly !== undefined;
         const random = yield* needsNonce ? Effect.serviceOption(SecureRandom.SecureRandom) : Effect.succeedNone;
         const nextNonce = Option.match(random, {
@@ -108,7 +108,9 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/react/rend
         const scriptNonce = yield* needsNonce ? nextNonce : Effect.undefined;
         const styleNonce = yield* needsNonce && options.styleNonce === true ? nextNonce : Effect.undefined;
         const nonceOptions = { ...(scriptNonce === undefined ? {} : { scriptNonce }), ...(styleNonce === undefined ? {} : { styleNonce }) };
-        const [cspHeader, cspReportOnlyHeader] = yield* Effect.all([options.csp === undefined ? Effect.undefined : Security.csp.serialize(options.csp, nonceOptions), options.cspReportOnly === undefined ? Effect.undefined : Security.csp.serialize(options.cspReportOnly, nonceOptions)]);
+        const [cspHeader, cspReportOnlyHeader] = yield* Effect.fromResult(
+            Result.all([options.csp === undefined ? Result.succeed(undefined) : Security.csp.serialize(options.csp, nonceOptions), options.cspReportOnly === undefined ? Result.succeed(undefined) : Security.csp.serialize(options.cspReportOnly, nonceOptions)]),
+        );
         const baseSecurity = yield* options.security !== undefined || defaults.security !== undefined ? Effect.fromResult(Security.buildHeaders({ ...defaults.security, ...options.security }, Option.exists(request, Security.isHttpsRequest))) : Effect.succeed<Record<string, string>>({});
         const baseHeaders = Headers.fromInput({
             ...baseSecurity,
@@ -219,7 +221,19 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/react/rend
                 })
                 .catch(Function.constVoid);
         }
-        const stream = Stream.fromReadableStream<Uint8Array, HostingError>({ evaluate: () => rendered, onError: renderFailure, releaseLockOnEnd: true }).pipe(Stream.ensuring(abortStream));
+        const streamState = { started: false };
+        yield* Option.match(requestScope, {
+            onNone: () => Effect.void,
+            onSome: (scope) =>
+                Scope.addFinalizer(
+                    scope,
+                    Effect.suspend(() => (streamState.started ? Effect.void : abortStream)),
+                ),
+        });
+        const stream = Stream.suspend(() => {
+            streamState.started = true;
+            return Stream.fromReadableStream<Uint8Array, HostingError>({ evaluate: () => rendered, onError: renderFailure, releaseLockOnEnd: true });
+        }).pipe(Stream.ensuring(abortStream));
         return HttpServerResponse.stream(stream, responseInit);
     });
 }
@@ -229,6 +243,37 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/react/rend
 const getAttr = (element: DefaultTreeAdapterTypes.Element, name: string): string | undefined => element.attrs.find((attr) => attr.name === name)?.value;
 const findElement = (nodes: readonly DefaultTreeAdapterTypes.ChildNode[], tagName: string): DefaultTreeAdapterTypes.Element | undefined => nodes.find((node): node is DefaultTreeAdapterTypes.Element => defaultTreeAdapter.isElementNode(node) && node.tagName === tagName);
 const serializeNodes = (childNodes: readonly DefaultTreeAdapterTypes.ChildNode[]): string => serialize({ ...defaultTreeAdapter.createDocumentFragment(), childNodes: [...childNodes] });
+const headNonceTarget = (node: DefaultTreeAdapterTypes.ChildNode): 'script' | 'style' | undefined => {
+    if (!defaultTreeAdapter.isElementNode(node)) {
+        return undefined;
+    }
+    if (node.tagName === 'script') {
+        const rawType = getAttr(node, 'type');
+        const mime = rawType === undefined ? undefined : String.toLowerCase(String.split(rawType, ';')[0].trim());
+        return mime === undefined || !NON_EXECUTABLE_SCRIPT_TYPES.has(mime) ? 'script' : undefined;
+    }
+    if (node.tagName === 'style') {
+        return 'style';
+    }
+    if (node.tagName !== 'link') {
+        return undefined;
+    }
+    const rel = getAttr(node, 'rel');
+    if (rel === undefined) {
+        return undefined;
+    }
+    const rels = String.split(String.toLowerCase(rel), /\s+/u);
+    const rawAs = getAttr(node, 'as');
+    const asAttr = rawAs === undefined ? undefined : String.toLowerCase(rawAs);
+    if (rels.includes('modulepreload') || (rels.includes('preload') && asAttr === 'script')) {
+        return 'script';
+    }
+    return rels.includes('stylesheet') || (rels.includes('preload') && asAttr === 'style') ? 'style' : undefined;
+};
+const withNonceAttr = (element: DefaultTreeAdapterTypes.Element, nonce: string): DefaultTreeAdapterTypes.Element => ({
+    ...element,
+    attrs: [...element.attrs.filter(({ name }) => name !== 'nonce'), { name: 'nonce', value: nonce }],
+});
 const parseShell = Effect.fnUntraced(function* (path: string, source: string) {
     const doc = yield* Effect.try({
         try: () => parse(source, { sourceCodeLocationInfo: true }),
@@ -260,52 +305,26 @@ const parseShell = Effect.fnUntraced(function* (path: string, source: string) {
             ...(crossOrigin === undefined ? {} : { crossOrigin }),
         });
     });
+    const { Page: PageModule } = yield* Effect.promise(() => import('#/react/page'));
     const headHtml = serializeNodes(headNodes);
+    const headEntries = headNodes.map((node) => ({ node, target: headNonceTarget(node) }));
     return {
-        attributes: Page.documentAttributes(htmlElement.attrs, bodyElement?.attrs),
+        attributes: PageModule.documentAttributes(htmlElement.attrs, bodyElement?.attrs),
         bootstrapModules,
-        head: (scriptNonce?: string, styleNonce?: string) => serializeHead(headHtml, headNodes, scriptNonce, styleNonce),
+        head: (scriptNonce?: string, styleNonce?: string) => {
+            if (scriptNonce === undefined && styleNonce === undefined) {
+                return headHtml;
+            }
+            const nonces = { script: scriptNonce, style: styleNonce };
+            return serializeNodes(
+                headEntries.map(({ node, target }) => {
+                    const nonce = target === undefined ? undefined : nonces[target];
+                    return nonce !== undefined && defaultTreeAdapter.isElementNode(node) ? withNonceAttr(node, nonce) : node;
+                }),
+            );
+        },
     };
 });
-const withNonceAttr = (element: DefaultTreeAdapterTypes.Element, nonce: string): DefaultTreeAdapterTypes.Element => ({
-    ...element,
-    attrs: [...element.attrs.filter(({ name }) => name !== 'nonce'), { name: 'nonce', value: nonce }],
-});
-const serializeHead = (headHtml: string, headNodes: readonly DefaultTreeAdapterTypes.ChildNode[], scriptNonce: string | undefined, styleNonce: string | undefined): string => {
-    if (scriptNonce === undefined && styleNonce === undefined) {
-        return headHtml;
-    }
-    const stamped = headNodes.map((node) => {
-        if (!defaultTreeAdapter.isElementNode(node)) {
-            return node;
-        }
-        if (scriptNonce !== undefined && node.tagName === 'script') {
-            const rawType = getAttr(node, 'type');
-            const mime = rawType === undefined ? undefined : String.toLowerCase(String.split(rawType, ';')[0].trim());
-            return mime === undefined || !NON_EXECUTABLE_SCRIPT_TYPES.has(mime) ? withNonceAttr(node, scriptNonce) : node;
-        }
-        if (styleNonce !== undefined && node.tagName === 'style') {
-            return withNonceAttr(node, styleNonce);
-        }
-        if (node.tagName === 'link') {
-            const rel = getAttr(node, 'rel');
-            if (rel === undefined) {
-                return node;
-            }
-            const rels = String.split(String.toLowerCase(rel), /\s+/u);
-            const rawAs = getAttr(node, 'as');
-            const asAttr = rawAs === undefined ? undefined : String.toLowerCase(rawAs);
-            if (scriptNonce !== undefined && (rels.includes('modulepreload') || (rels.includes('preload') && asAttr === 'script'))) {
-                return withNonceAttr(node, scriptNonce);
-            }
-            if (styleNonce !== undefined && (rels.includes('stylesheet') || (rels.includes('preload') && asAttr === 'style'))) {
-                return withNonceAttr(node, styleNonce);
-            }
-        }
-        return node;
-    });
-    return serializeNodes(stamped);
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

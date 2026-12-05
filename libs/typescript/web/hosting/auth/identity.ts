@@ -1,4 +1,4 @@
-import { Array, Cause, Config, Context, Duration, Effect, Function, Layer, Match, Option, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
+import { Array, type Cause, Config, Context, Duration, Effect, Function, Layer, Match, Option, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
 import { Signature } from 'effect/crypto';
 import { FetchHttpClient, Headers, HttpClient, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
 import { HttpApiError } from 'effect/http-api';
@@ -121,7 +121,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         if (allowed.size > 0) {
             return yield* HostingError.of({ _tag: 'MissingAuthProvider' }, 'Identity')();
         }
-        return { read: resolveUser(new Cause.NoSuchElementError()), allowed, routes: Layer.empty };
+        return { read: Effect.succeedNone, allowed, routes: Layer.empty };
     }),
 }) {
     // --- [DESCRIPTORS]

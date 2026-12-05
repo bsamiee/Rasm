@@ -1,6 +1,6 @@
-import { Config, type Context, Effect, Layer, Option, Predicate, type Record, Redacted, Schema, Struct } from 'effect';
+import { Config, type Context, type Duration, Effect, Layer, Option, Predicate, type Record, Redacted, Schema, Struct } from 'effect';
 import { Aead, Cipher, Digest, Kdf, KeyAgreement, KeyWrap, Mac, SecureRandom, Signature } from 'effect/crypto';
-import { FetchHttpClient, HttpRouter } from 'effect/http';
+import { FetchHttpClient, HttpMiddleware, HttpRouter } from 'effect/http';
 import { WebApp } from '#/app';
 import { Worker } from '#/cloudflare/worker';
 import { HostingError } from '#/error';
@@ -37,11 +37,14 @@ const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][strin
     routes: Parameters<typeof mount<E, A, Err>>[2],
     options: Omit<NonNullable<Parameters<typeof mount>[3]>, 'draining' | 'readiness'> & {
         readonly readiness?: Effect.Effect<void, ReadinessErr>;
+        readonly assetsRoot?: string;
+        readonly trustedProxies?: Parameters<typeof HttpMiddleware.xForwardedHeaders>[0]['trustedProxies'];
+        readonly gracefulShutdownTimeout?: Duration.Input;
         readonly renderer?: Parameters<typeof Renderer.fromFetcher>[1];
         readonly worker?: Pick<Parameters<typeof Worker>[1], 'disableLogger' | 'passThroughOnException' | 'flushTimeout'>;
     } = {},
 ) => {
-    const { renderer: rendererOptions, worker: workerOptions, ...mountOptions } = options;
+    const { assetsRoot: _assetsRoot, trustedProxies: _trustedProxies, gracefulShutdownTimeout: _gracefulShutdownTimeout, renderer: rendererOptions, worker: workerOptions, ...mountOptions } = options;
     const application = Layer.unwrap(
         Effect.gen(function* () {
             const env = yield* Worker.Env;
@@ -87,6 +90,7 @@ const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][strin
     );
     return Worker(Worker.telemetry({ resource: { serviceName: app.name } }), {
         ...workerOptions,
+        fetchMiddleware: HttpMiddleware.decompression(),
         fetch: application,
     });
 };

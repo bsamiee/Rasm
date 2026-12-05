@@ -36,52 +36,73 @@ const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][strin
         readonly trustedProxies?: Parameters<typeof HttpMiddleware.xForwardedHeaders>[0]['trustedProxies'];
         readonly gracefulShutdownTimeout?: Duration.Input;
         readonly renderer?: Parameters<typeof Renderer.fromFileSystem>[1];
+        readonly worker?: {
+            readonly disableLogger?: boolean;
+            readonly passThroughOnException?: boolean;
+            readonly flushTimeout?: Duration.Input;
+        };
     } = {},
 ) => {
-    const { assetsRoot, trustedProxies, gracefulShutdownTimeout, renderer: rendererOptions, ...mountOptions } = options;
+    const { assetsRoot, trustedProxies, gracefulShutdownTimeout, renderer: rendererOptions, worker: _worker, ...mountOptions } = options;
     const draining = { value: false };
+    const shutdownTimeout = gracefulShutdownTimeout ?? Duration.seconds(20);
     const application = Layer.unwrap(
         Effect.gen(function* () {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const fibers = yield* FiberSet.make<unknown, never>();
+            const backgroundTasksLayer = Layer.succeed(mount.BackgroundTasks, {
+                waitUntil: (effect) => FiberSet.run(fibers, effect.pipe(Effect.scoped, Effect.ignore({ log: 'Error' }))).pipe(Effect.asVoid),
+            });
             const root = path.resolve(assetsRoot ?? path.join(process.argv[1] === undefined ? process.cwd() : path.dirname(process.argv[1]), WebApp.bundle.assets));
             const rendererLayer = Renderer.fromFileSystem(root, rendererOptions);
+            const appServices = Layer.mergeAll(rendererLayer, backgroundTasksLayer);
             const mounted = mount(app, runtime, routes, {
                 ...mountOptions,
                 draining: () => draining.value,
-            }).pipe(HttpRouter.provideRequest(rendererLayer), Layer.provide(rendererLayer));
+            }).pipe(HttpRouter.provideRequest(appServices), Layer.provide(appServices));
+            const drainBackgroundTasks = () => Effect.addFinalizer(() => FiberSet.awaitEmpty(fibers).pipe(Effect.timeoutOption(shutdownTimeout), Effect.asVoid));
             const rootExists = yield* fs.exists(root);
             if (!rootExists) {
-                return mounted;
+                return Layer.tap(mounted, drainBackgroundTasks);
             }
             const [immutableFiles, revalidatedFiles] = yield* Effect.all([HttpStaticServer.make({ root, index: undefined, cacheControl: `public, max-age=${Duration.toSeconds(Duration.days(365))}, immutable` }), HttpStaticServer.make({ root, index: undefined, cacheControl: 'public, max-age=0, must-revalidate' })]);
-            const notFound = Effect.succeed(HttpServerResponse.empty({ status: HttpStatus.fromLiteral('NotFound') }));
             const decodePathname = Option.liftThrowable(decodeURIComponent);
-            const serveStatic = (request: HttpServerRequest.HttpServerRequest) =>
+            const resolveRelative = (request: HttpServerRequest.HttpServerRequest) =>
                 HttpServerRequest.toURL(request).pipe(
                     Option.map(Struct.get('pathname')),
                     Option.flatMap(decodePathname),
                     Option.filter((decoded) => !decoded.includes('\0')),
                     Option.flatMap((decoded) => path.resolveWithin(root, String.replace(/^\/+/u, '')(decoded))),
                     Option.map((resolved) => path.relative(root, resolved)),
-                    Option.filter((relative) => relative !== '' && relative !== 'index.html' && String.toLowerCase(path.extname(relative)) !== '.map' && !relative.split(path.sep).some(String.startsWith('.'))),
-                    Option.map((relative) => {
+                );
+            const staticMiddleware = HttpRouter.middleware(
+                (effect) =>
+                    Effect.gen(function* () {
+                        const request = yield* HttpServerRequest.HttpServerRequest;
+                        if (request.method !== 'GET' && request.method !== 'HEAD') {
+                            return yield* effect;
+                        }
+                        const relative = Option.getOrUndefined(resolveRelative(request));
+                        if (relative === undefined || relative === '') {
+                            return yield* effect;
+                        }
+                        if (relative === 'index.html') {
+                            return HttpServerResponse.redirect('/', { status: HttpStatus.fromLiteral('PermanentRedirect') });
+                        }
+                        if (String.toLowerCase(path.extname(relative)) === '.map' || relative.split(path.sep).some(String.startsWith('.'))) {
+                            return yield* effect;
+                        }
+                        const info = yield* fs.stat(path.join(root, relative)).pipe(Effect.option);
+                        if (Option.isNone(info) || info.value.type !== 'File') {
+                            return yield* effect;
+                        }
                         const target = relative.startsWith(`${WebApp.bundle.assets}${path.sep}`) || relative.startsWith(`${WebApp.bundle.chunks}${path.sep}`) ? immutableFiles : revalidatedFiles;
                         const canonicalUrl = `/${relative.split(path.sep).map(encodeURIComponent).join('/')}`;
-                        return Effect.provideService(target, HttpServerRequest.HttpServerRequest, request.modify({ url: canonicalUrl }));
+                        return yield* Effect.provideService(target, HttpServerRequest.HttpServerRequest, request.modify({ url: canonicalUrl }));
                     }),
-                    Option.getOrElse(Function.constant(notFound)),
-                );
-            return Layer.mergeAll(mounted, HttpRouter.add('GET', '/index.html', HttpServerResponse.redirect('/', { status: HttpStatus.fromLiteral('PermanentRedirect') })), HttpRouter.add('GET', '/*', serveStatic));
-        }),
-    );
-    const backgroundTasksLayer = Layer.effect(
-        mount.BackgroundTasks,
-        Effect.gen(function* () {
-            const fibers = yield* FiberSet.make<unknown, never>();
-            yield* fibers.pipe(FiberSet.awaitEmpty, Effect.timeoutOption(gracefulShutdownTimeout ?? Duration.seconds(20)), Function.constant, Effect.addFinalizer);
-            return {
-                waitUntil: (effect) => FiberSet.run(fibers, effect.pipe(Effect.scoped, Effect.ignore({ log: 'Error' }))).pipe(Effect.asVoid),
-            };
+                { global: true },
+            );
+            return Layer.tap(Layer.provideMerge(mounted, staticMiddleware), drainBackgroundTasks);
         }),
     );
     const middleware = Function.flow(
@@ -92,7 +113,7 @@ const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][strin
             trustedProxies: trustedProxies ?? ((ip) => NetAddress.isLoopback(ip) || (NetAddress.isIpv4Address(ip) ? NetAddress.isPrivate(ip) : NetAddress.isUniqueLocal(ip))),
         }),
     );
-    const platformServices = Layer.mergeAll(nodeCrypto, layerNodeHttpOptions({ keepAlive: true }), backgroundTasksLayer);
+    const platformServices = Layer.mergeAll(nodeCrypto, layerNodeHttpOptions({ keepAlive: true }));
     const env = ConfigProvider.fromEnv();
     const telemetry = NodeTelemetry.layerFromConfig({ resource: { serviceName: app.name }, target: 'stderr' }).pipe(Layer.provide(ConfigProvider.layer(env.pipe(ConfigProvider.nested(app.name), ConfigProvider.constantCase, ConfigProvider.orElse(env)))));
     const serverConfig = layerConfig(createServer, {

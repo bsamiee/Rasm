@@ -30,8 +30,8 @@ const cloudflareConfig = <
         throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${conflictingEnv}`)();
     }
     const [explicitBinding, ...additionalBindings] = Record.keys(Record.filter(workerEnv, (entry) => entry !== false && entry?.type === 'assets'));
-    if (additionalBindings.length > 0) {
-        throw HostingError.of({ _tag: 'InvalidConfiguration' }, 'multiple Worker asset bindings')();
+    if (additionalBindings[0] !== undefined) {
+        throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${additionalBindings[0]}`)();
     }
     if (explicitBinding === undefined && worker.assets !== undefined && Predicate.isObject(workerEnv[defaultBinding])) {
         throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${defaultBinding}`)();

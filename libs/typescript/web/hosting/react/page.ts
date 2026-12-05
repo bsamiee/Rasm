@@ -69,15 +69,15 @@ class Page<S extends Schema.Codec<unknown, unknown> = typeof Schema.Void> extend
 
     // --- [PROPERTIES]
 
-    #json: ReturnType<typeof Schema.fromJsonString<S>> | undefined = undefined;
+    #data: Readonly<{ readonly id: string; readonly json: ReturnType<typeof Schema.fromJsonString<S>> }> | undefined = undefined;
 
     get isVoid(): boolean {
         return SchemaAST.isVoid(this.schema.ast);
     }
 
     get data() {
-        this.#json ??= Schema.fromJsonString(this.schema);
-        return Object.freeze({ id: `${this.name}-data`, json: this.#json });
+        this.#data ??= Object.freeze({ id: `${this.name}-data`, json: Schema.fromJsonString(this.schema) });
+        return this.#data;
     }
 
     // --- [RENDERING]

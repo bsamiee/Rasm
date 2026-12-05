@@ -109,6 +109,27 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
             };
         },
         applyToEnvironment(environment) {
+            const watchStageCloseBundle: Plugin['closeBundle'] = {
+                order: 'post',
+                handler(error) {
+                    if (error !== undefined || !this.meta.watchMode || !this.environment.config.build.write) {
+                        return;
+                    }
+                    const clientConfig = this.environment.config.environments['client'];
+                    const serverConfig = this.environment.config.environments[WebApp.bundle.environment];
+                    if (clientConfig === undefined || serverConfig === undefined || !clientConfig.build.write || !serverConfig.build.write) {
+                        return;
+                    }
+                    const clientOutDir = resolve(this.environment.config.root, clientConfig.build.outDir);
+                    const serverOutDir = resolve(this.environment.config.root, serverConfig.build.outDir);
+                    return Effect.gen(function* () {
+                        const fs = yield* FileSystem.FileSystem;
+                        if (yield* fs.exists(clientOutDir)) {
+                            yield* stageClientAssets(clientOutDir, serverOutDir);
+                        }
+                    }).pipe(Effect.provide(nodeServices), Effect.runPromise);
+                },
+            };
             if (environment.name === WebApp.bundle.environment) {
                 return {
                     name: '@rasm/web-hosting/vite/node:server',
@@ -126,57 +147,27 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                         },
                     },
                     outputOptions(outputOptions) {
-                        const sourcemapPathTransform =
-                            outputOptions.sourcemapPathTransform ??
-                            (() => {
-                                const workspace = searchForWorkspaceRoot(this.environment.config.root);
-                                return (source: string, map: string) => normalizePath(relative(workspace, resolve(dirname(map), source)));
-                            })();
-                        return {
-                            ...outputOptions,
+                        const defaults = {
                             minify: outputOptions.minify === undefined || outputOptions.minify === true ? { mangle: false } : outputOptions.minify,
                             sourcemapExcludeSources: outputOptions.sourcemapExcludeSources ?? true,
-                            sourcemapPathTransform,
+                        };
+                        if (outputOptions.sourcemapPathTransform !== undefined) {
+                            return { ...outputOptions, ...defaults };
+                        }
+                        const workspace = searchForWorkspaceRoot(this.environment.config.root);
+                        return {
+                            ...outputOptions,
+                            ...defaults,
+                            sourcemapPathTransform: (source, map) => normalizePath(relative(workspace, resolve(dirname(map), source))),
                         };
                     },
-                    closeBundle: {
-                        order: 'post',
-                        handler(error) {
-                            if (error !== undefined || !this.meta.watchMode || !this.environment.config.build.write) {
-                                return;
-                            }
-                            const clientConfig = this.environment.config.environments['client'];
-                            if (clientConfig === undefined || !clientConfig.build.write) {
-                                return;
-                            }
-                            const clientOutDir = resolve(this.environment.config.root, clientConfig.build.outDir);
-                            const serverOutDir = resolve(this.environment.config.root, this.environment.config.build.outDir);
-                            return Effect.gen(function* () {
-                                const fs = yield* FileSystem.FileSystem;
-                                if (yield* fs.exists(clientOutDir)) {
-                                    yield* stageClientAssets(clientOutDir, serverOutDir);
-                                }
-                            }).pipe(Effect.provide(nodeServices), Effect.runPromise);
-                        },
-                    },
+                    closeBundle: watchStageCloseBundle,
                 };
             }
             if (environment.name === 'client') {
                 return {
                     name: '@rasm/web-hosting/vite/node:client-stage',
-                    closeBundle: {
-                        order: 'post',
-                        handler(error) {
-                            if (error !== undefined || !this.meta.watchMode || !this.environment.config.build.write) {
-                                return;
-                            }
-                            const serverConfig = this.environment.config.environments[WebApp.bundle.environment];
-                            if (serverConfig === undefined || !serverConfig.build.write) {
-                                return;
-                            }
-                            return stageClientAssets(resolve(this.environment.config.root, this.environment.config.build.outDir), resolve(this.environment.config.root, serverConfig.build.outDir)).pipe(Effect.provide(nodeServices), Effect.runPromise);
-                        },
-                    },
+                    closeBundle: watchStageCloseBundle,
                 };
             }
             return false;

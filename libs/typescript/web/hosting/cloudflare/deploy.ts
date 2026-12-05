@@ -43,58 +43,6 @@ interface Stores {
 }
 type ConfiguredBinding = NonNullable<BuildOutputWorker['config']['env']>[string];
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const MODULE_CONTENT_TYPES = {
-    esm: 'application/javascript+module',
-    cjs: 'application/javascript',
-    json: 'application/json',
-    text: 'text/plain',
-    data: 'application/octet-stream',
-    wasm: 'application/wasm',
-    sourcemap: 'application/source-map',
-    python: 'text/x-python',
-    'python-requirement': 'text/x-python-requirement',
-} as const satisfies Record<NonNullable<BuildOutputWorker['config']['manifest']>['modules'][string]['type'], string>;
-const PERMISSION_GROUP_R2_WRITE = 'Workers R2 Storage Bucket Item Write';
-const R2_EMPTY_SCRIPT = `
-const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token, BUCKET: bucket, JURISDICTION: jurisdiction } = process.env;
-if (!account || !token || !bucket) throw new Error('Missing CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, or BUCKET');
-const base = 'https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(account) + '/r2/buckets/' + encodeURIComponent(bucket);
-const headers = { authorization: 'Bearer ' + token, ...(jurisdiction ? { 'cf-r2-jurisdiction': jurisdiction } : {}) };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const retryAfterMs = (res, attempt) => {
-  const raw = res.headers.get('retry-after');
-  const parsed = raw ? Number(raw) * 1000 : NaN;
-  const delay = Number.isFinite(parsed) && parsed > 0 ? parsed : Math.min(30_000, 1000 * 2 ** attempt);
-  return Math.min(30_000, delay);
-};
-const call = async (path, init = {}) => {
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const res = await fetch(base + path, { ...init, headers: { ...headers, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(30_000) });
-    if (res.status === 404) return null;
-    if (res.ok) return await res.json();
-    if ((res.status === 429 || res.status >= 500) && attempt < 5) { await sleep(retryAfterMs(res, attempt)); continue; }
-    throw new Error('R2 jobs API returned HTTP ' + res.status + ': ' + (await res.text().catch(() => '')));
-  }
-  throw new Error('R2 jobs API exhausted retries');
-};
-const created = await call('/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobType: 'prefixDelete', prefix: '' }) });
-if (!created) process.exit(0);
-if (created.success !== true || !created.result?.id) throw new Error('R2 jobs API returned invalid create response');
-let job = created.result;
-const deadline = Date.now() + 600_000;
-while (job.status === 'ENQUEUED' || job.status === 'RUNNING') {
-  if (Date.now() > deadline) throw new Error('R2 job ' + job.id + ' timed out');
-  await sleep(2_000);
-  const next = await call('/jobs/' + encodeURIComponent(job.id));
-  if (!next) process.exit(0);
-  if (next.success !== true || !next.result?.id) throw new Error('R2 jobs API returned invalid status response');
-  job = next.result;
-}
-if (job.status !== 'COMPLETED') throw new Error('R2 job ' + job.id + ' ended ' + job.status);
-`.trim();
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const PositivePort = Schema.Port.check(Schema.isGreaterThan(0));
@@ -199,13 +147,51 @@ const resolveWorkerBinding = Effect.fnUntraced(function* (
 
 // --- [RESOURCES]
 
+const PERMISSION_GROUP_R2_WRITE = 'Workers R2 Storage Bucket Item Write';
+const R2_EMPTY_SCRIPT = `
+const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token, BUCKET: bucket, JURISDICTION: jurisdiction } = process.env;
+if (!account || !token || !bucket) throw new Error('Missing CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, or BUCKET');
+const base = 'https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(account) + '/r2/buckets/' + encodeURIComponent(bucket);
+const headers = { authorization: 'Bearer ' + token, ...(jurisdiction ? { 'cf-r2-jurisdiction': jurisdiction } : {}) };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const retryAfterMs = (res, attempt) => {
+  const raw = res.headers.get('retry-after');
+  const parsed = raw ? Number(raw) * 1000 : NaN;
+  const delay = Number.isFinite(parsed) && parsed > 0 ? parsed : Math.min(30_000, 1000 * 2 ** attempt);
+  return Math.min(30_000, delay);
+};
+const call = async (path, init = {}) => {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const res = await fetch(base + path, { ...init, headers: { ...headers, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(30_000) });
+    if (res.status === 404) return null;
+    if (res.ok) return await res.json();
+    if ((res.status === 429 || res.status >= 500) && attempt < 5) { await sleep(retryAfterMs(res, attempt)); continue; }
+    throw new Error('R2 jobs API returned HTTP ' + res.status + ': ' + (await res.text().catch(() => '')));
+  }
+  throw new Error('R2 jobs API exhausted retries');
+};
+const created = await call('/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobType: 'prefixDelete', prefix: '' }) });
+if (!created) process.exit(0);
+if (created.success !== true || !created.result?.id) throw new Error('R2 jobs API returned invalid create response');
+let job = created.result;
+const deadline = Date.now() + 600_000;
+while (job.status === 'ENQUEUED' || job.status === 'RUNNING') {
+  if (Date.now() > deadline) throw new Error('R2 job ' + job.id + ' timed out');
+  await sleep(2_000);
+  const next = await call('/jobs/' + encodeURIComponent(job.id));
+  if (!next) process.exit(0);
+  if (next.success !== true || !next.result?.id) throw new Error('R2 jobs API returned invalid status response');
+  job = next.result;
+}
+if (job.status !== 'COMPLETED') throw new Error('R2 job ' + job.id + ' ended ' + job.status);
+`.trim();
 const indexNamedUnique = <B extends { readonly name?: string | undefined }, K>(kind: string, entries: readonly B[], normalize: (entry: B) => K): Effect.Effect<Record.ReadonlyRecord<string, B>, HostingError> =>
     Effect.reduce(
         entries,
         (): Record.ReadonlyRecord<string, B> => ({}),
         (indexed, entry) => {
             if (entry.name === undefined) {
-                return HostingError.of({ _tag: 'UnsupportedBinding', variable: kind, kind }, kind)();
+                return HostingError.of({ _tag: 'InvalidConfiguration' }, `${kind}.name`)();
             }
             const existing = indexed[entry.name];
             if (existing !== undefined && !Equal.equals(normalize(existing), normalize(entry))) {
@@ -360,19 +346,30 @@ const configureBucket = (
 
 // --- [WORKERS]
 
+const MODULE_CONTENT_TYPES = {
+    esm: 'application/javascript+module',
+    cjs: 'application/javascript',
+    json: 'application/json',
+    text: 'text/plain',
+    data: 'application/octet-stream',
+    wasm: 'application/wasm',
+    sourcemap: 'application/source-map',
+    python: 'text/x-python',
+    'python-requirement': 'text/x-python-requirement',
+} as const satisfies Record<NonNullable<BuildOutputWorker['config']['manifest']>['modules'][string]['type'], string>;
 const toCronSchedule = (cron: string) => ({ cron });
-
 const stageAssets = Effect.fnUntraced(function* (root: string, environment: keyof typeof WebApp.environments, directory: string, assetsDir: string) {
     const path = yield* Path.Path;
     const staged = path.join(root, '.cloudflare', 'staged', environment, directory);
+    const failed = HostingError.of({ _tag: 'AssetStagingFailed' }, staged);
     const resolvedAssets = path.resolve(assetsDir);
     const resolvedStaged = path.resolve(staged);
     if (Option.isSome(path.resolveWithin(resolvedAssets, path.relative(resolvedAssets, resolvedStaged))) || Option.isSome(path.resolveWithin(resolvedStaged, path.relative(resolvedStaged, resolvedAssets)))) {
-        return yield* HostingError.of({ _tag: 'AssetStagingFailed' }, staged)();
+        return yield* failed();
     }
     yield* Effect.tryPromise({
         try: () => rm(staged, { recursive: true, force: true }),
-        catch: HostingError.of({ _tag: 'AssetStagingFailed' }, staged),
+        catch: failed,
     });
     yield* Effect.tryPromise({
         try: () =>
@@ -381,7 +378,7 @@ const stageAssets = Effect.fnUntraced(function* (root: string, environment: keyo
                 force: true,
                 filter: (source) => String.toLowerCase(path.extname(source)) !== '.map',
             }),
-        catch: HostingError.of({ _tag: 'AssetStagingFailed' }, staged),
+        catch: failed,
     });
     return staged;
 });
@@ -621,7 +618,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
     );
     const databases = yield* indexNamedUnique(
         'd1',
-        Array.filterMap(allBindings, (binding) => (binding.type === 'd1' && binding.id === undefined ? Result.succeed(binding) : Result.failVoid)),
+        allBindings.filter((binding) => binding.type === 'd1').filter((binding) => binding.id === undefined),
         ({ jurisdiction: j }) => j,
     );
     const kvVariables = Array.dedupe(Array.filterMap(allEnvEntries, ([variable, binding]) => (binding.type === 'kv' && binding.id === undefined ? Result.succeed(variable) : Result.failVoid)));
@@ -646,7 +643,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
         });
     });
     if (Array.isArrayNonEmpty(missingBuckets)) {
-        return yield* HostingError.of({ _tag: 'BuildOutputInvalid' }, `${app.name} missing ${missingBuckets.join(', ')}`)();
+        return yield* HostingError.of({ _tag: 'BuildOutputInvalid' }, `${app.name} (${missingBuckets.join(', ')})`)();
     }
     const signing = jurisdiction === undefined ? {} : buildSigningBindings(accountId, name, jurisdiction, stores.r2, qualifyName, options);
     const isProduction = environment === 'production';

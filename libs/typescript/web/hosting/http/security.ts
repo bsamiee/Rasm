@@ -49,19 +49,14 @@ type SecurityHeadersOptions = Readonly<{
     reportingEndpoints?: Record.ReadonlyRecord<string, string>;
 }>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SOURCE_TOKEN = /^[[\u0021-\u007E]--[;,]]+$/v;
-const NONCE_VALUE = /^[A-Za-z0-9+/_-]+={0,2}$/u;
-const REPORT_GROUP = /^[A-Za-z0-9_!#$%&'*+.^`|~-]+$/u;
-const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);
-const NONE_KEYWORD = "'none'";
-const EMPTY_PARAMS = new Map<string, never>();
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CSP]
 
+const SOURCE_TOKEN = /^[[\u0021-\u007E]--[;,]]+$/v;
+const NONCE_VALUE = /^[A-Za-z0-9+/_-]+={0,2}$/u;
+const REPORT_GROUP = /^[A-Za-z0-9_!#$%&'*+.^`|~-]+$/u;
+const NONE_KEYWORD = "'none'";
 const isNoneToken = (token: string) => String.toLowerCase(token) === NONE_KEYWORD;
 const isStringList = (value: DirectiveValue): value is readonly string[] => Array.isArray(value);
 const mergeSourceLists = (base: readonly string[], extra: readonly string[]): readonly string[] => {
@@ -86,9 +81,9 @@ const mergeCsp = (base: ContentSecurityPolicy, overrides: ContentSecurityPolicy 
         }),
     };
 };
-const applyNonce = (policy: Record.ReadonlyRecord<string, DirectiveValue>, primary: 'script-src' | 'style-src', nonce: string): Effect.Effect<Record.ReadonlyRecord<string, DirectiveValue>, HostingError> => {
+const applyNonce = (policy: Record.ReadonlyRecord<string, DirectiveValue>, primary: 'script-src' | 'style-src', nonce: string): Result.Result<Record.ReadonlyRecord<string, DirectiveValue>, HostingError> => {
     if (!NONCE_VALUE.test(nonce)) {
-        return HostingError.of({ _tag: 'InvalidPolicy', directive: primary }, nonce)();
+        return Result.fail(HostingError.of({ _tag: 'InvalidPolicy', directive: primary }, nonce)());
     }
     const elem = `${primary}-elem` as const;
     const token = `'nonce-${nonce}'`;
@@ -99,40 +94,43 @@ const applyNonce = (policy: Record.ReadonlyRecord<string, DirectiveValue>, prima
     const inherited = isStringList(primaryValues) ? primaryValues : fallback;
     const nextElem = isStringList(elemValues) ? { [elem]: mergeSourceLists(elemValues, [token]) } : {};
     const nextPrimary = isStringList(primaryValues) || !isStringList(elemValues) ? { [primary]: mergeSourceLists(inherited, [token]) } : {};
-    return Effect.succeed({ ...policy, ...nextElem, ...nextPrimary });
+    return Result.succeed({ ...policy, ...nextElem, ...nextPrimary });
 };
-const serializeCsp = Effect.fnUntraced(function* (policy: ContentSecurityPolicy, { scriptNonce, styleNonce }: { readonly scriptNonce?: string; readonly styleNonce?: string } = {}) {
-    const withScript: Record.ReadonlyRecord<string, DirectiveValue> = scriptNonce === undefined ? policy : yield* applyNonce(policy, 'script-src', scriptNonce);
-    const effective = styleNonce === undefined ? withScript : yield* applyNonce(withScript, 'style-src', styleNonce);
-    const parts = yield* Effect.filterMapEffect(Object.entries(effective), ([directive, value]): Effect.Effect<Result.Result<string, void>, HostingError> => {
-        if (value === undefined || value === false) {
-            return Effect.succeed(Result.failVoid);
-        }
-        if (value === true) {
-            return Effect.succeed(Result.succeed(directive));
-        }
-        if (Predicate.isString(value)) {
-            return REPORT_GROUP.test(value) ? Effect.succeed(Result.succeed(`${directive} ${value}`)) : HostingError.of({ _tag: 'InvalidPolicy', directive }, value)();
-        }
-        return Effect.forEach(value, (token) => (SOURCE_TOKEN.test(token) ? Effect.succeed(token) : HostingError.of({ _tag: 'InvalidPolicy', directive }, token)())).pipe(
-            Effect.map((tokens) => {
-                if (directive === 'sandbox') {
-                    const deduped = Array.dedupe(tokens);
-                    return Result.succeed(deduped.length === 0 ? directive : `${directive} ${deduped.join(' ')}`);
-                }
-                if (directive === 'require-trusted-types-for') {
-                    const deduped = Array.dedupe(tokens);
-                    return deduped.length === 0 ? Result.failVoid : Result.succeed(`${directive} ${deduped.join(' ')}`);
-                }
-                return Result.succeed(`${directive} ${mergeSourceLists(tokens, []).join(' ')}`);
-            }),
-        );
+const serializeDirective = (directive: string, value: DirectiveValue): Result.Result<string | undefined, HostingError> => {
+    if (value === undefined || value === false) {
+        return Result.succeed(undefined);
+    }
+    if (value === true) {
+        return Result.succeed(directive);
+    }
+    if (Predicate.isString(value)) {
+        return REPORT_GROUP.test(value) ? Result.succeed(`${directive} ${value}`) : Result.fail(HostingError.of({ _tag: 'InvalidPolicy', directive }, value)());
+    }
+    const invalid = value.find((token) => !SOURCE_TOKEN.test(token));
+    if (invalid !== undefined) {
+        return Result.fail(HostingError.of({ _tag: 'InvalidPolicy', directive }, invalid)());
+    }
+    if (directive === 'sandbox') {
+        const deduped = Array.dedupe(value);
+        return Result.succeed(deduped.length === 0 ? directive : `${directive} ${deduped.join(' ')}`);
+    }
+    if (directive === 'require-trusted-types-for') {
+        const deduped = Array.dedupe(value);
+        return Result.succeed(deduped.length === 0 ? undefined : `${directive} ${deduped.join(' ')}`);
+    }
+    return Result.succeed(`${directive} ${mergeSourceLists(value, []).join(' ')}`);
+};
+const serializeCsp = (policy: ContentSecurityPolicy, { scriptNonce, styleNonce }: { readonly scriptNonce?: string; readonly styleNonce?: string } = {}): Result.Result<string, HostingError> =>
+    Result.gen(function* () {
+        const withScript: Record.ReadonlyRecord<string, DirectiveValue> = scriptNonce === undefined ? policy : yield* applyNonce(policy, 'script-src', scriptNonce);
+        const effective = styleNonce === undefined ? withScript : yield* applyNonce(withScript, 'style-src', styleNonce);
+        const parts = yield* Result.all(Record.collect(effective, serializeDirective));
+        return parts.filter(Predicate.isNotUndefined).join('; ');
     });
-    return parts.join('; ');
-});
 
 // --- [HEADERS]
 
+const EMPTY_PARAMS = new Map<string, never>();
 const serializeStructuredHeader = (directive: string, serialize: () => string): Result.Result<string, HostingError> => Result.try({ try: serialize, catch: HostingError.of({ _tag: 'InvalidPolicy', directive }, directive) });
 const buildSecurityHeaders = (options: SecurityHeadersOptions = {}, isHttps = false): Result.Result<Record.ReadonlyRecord<string, string>, HostingError> => {
     const { frameOptions = 'DENY', referrerPolicy = 'strict-origin-when-cross-origin', coop = false, corp = false, coep = false, originAgentCluster = true, hsts = false, permissionsPolicy, reportingEndpoints } = options;
@@ -173,6 +171,7 @@ const headersMiddleware = (options: SecurityHeadersOptions = {}) => {
 
 // --- [CROSS_ORIGIN]
 
+const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);
 const canonicalOrigin = (value: string): string | undefined => {
     const parsed = URL.parse(value);
     return parsed === null || parsed.origin === 'null' ? undefined : parsed.origin;
