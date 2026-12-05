@@ -1,0 +1,16 @@
+{
+    "name": "@rasm/test-iconography",
+    "private": true,
+    "description": "@rasm/iconography suites over SVG masters, optical-size families, palettes, framing, rendering, ICO, ICNS, and sprites",
+    "type": "module",
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/iconography": "workspace:*",
+        "@types/node": "catalog:",
+        "@xmldom/xmldom": "catalog:",
+        "effect": "catalog:",
+        "sharp": "catalog:",
+        "vitest": "catalog:"
+    }
+}

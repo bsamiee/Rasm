@@ -237,6 +237,9 @@
             "path": "./libs/typescript/developer/vite"
         },
         {
+            "path": "./tests/libs/typescript/graphics/iconography"
+        },
+        {
             "path": "./tests/libs/typescript/adobe/platform/uxp"
         },
         {
