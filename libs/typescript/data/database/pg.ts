@@ -1,5 +1,5 @@
 import { PgClient, PgTypes } from '@effect/sql-pg';
-import { type Config, DateTime, Function, Option, Result } from 'effect';
+import { type Config, DateTime, Effect, Option, Result } from 'effect';
 import { Engine } from '#/engine';
 import { postgresDialect } from '#/postgres';
 
@@ -12,8 +12,6 @@ type PgSingleConfig<R = never> = Omit<Parameters<typeof PgClient.makeClient<R>>[
 
 const pgEpochMs = Date.UTC(2000, 0, 1);
 const jsonbWireVersion = 1;
-const safeHighLimit = 2_097_152;
-const scratchView8 = new DataView(new ArrayBuffer(8));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,50 +22,47 @@ const readInt64 = (name: string, bytes: Uint8Array, offset: number, size: number
     }
     const high = readInt32(bytes, offset);
     const low = readInt32(bytes, offset + 4) >>> 0;
-    if ((high > -safeHighLimit && high < safeHighLimit) || (high === -safeHighLimit && low >= 1)) {
-        return Result.succeed(high * 4_294_967_296 + low);
-    }
-    scratchView8.setInt32(0, high);
-    scratchView8.setInt32(4, low);
-    return Result.succeed(scratchView8.getBigInt64(0, false));
+    const value = high * 4_294_967_296 + low;
+    return Result.succeed(Number.isSafeInteger(value) ? value : (BigInt(high) << 32n) | BigInt(low));
 };
-const readTimestamptz = (bytes: Uint8Array, offset: number, size: number) =>
-    Result.flatMap(readInt64('timestamptz', bytes, offset, size), (micros) => {
-        const millis = (typeof micros === 'number' ? Math.trunc(micros / 1000) : Number(micros / 1000n)) + pgEpochMs;
-        return Option.match(DateTime.make(millis), {
-            onNone: () => Result.fail(new PgTypes.CodecError({ message: `Unsupported timestamptz value: ${micros}` })),
-            onSome: Function.flow(DateTime.formatIso, Result.succeed),
-        });
-    });
-const buildRegistry = () => {
+const pgClientConfig = (names: Engine['Service']['names']) => {
     const { OID, ParameterTypeId, decode, encode, writeParameter } = PgTypes;
-    const registry = PgTypes.makeRegistry();
+    const types = PgTypes.makeRegistry();
     const register = <A>(oid: number, read: NonNullable<PgTypes.Codec<A>['read']>) =>
-        registry.register(oid, {
+        types.register(oid, {
             read,
             decode: (bytes) => read(bytes, 0, bytes.byteLength),
             encode: (value) => encode(value, oid),
             write: (sink, value) => writeParameter(sink, { [ParameterTypeId]: ParameterTypeId, oid, value }),
         });
     register(OID.int8, (bytes, offset, size) => readInt64('int8', bytes, offset, size));
-    register(OID.timestamptz, readTimestamptz);
+    register(OID.timestamptz, (bytes, offset, size) =>
+        Result.flatMap(readInt64('timestamptz', bytes, offset, size), (micros) =>
+            Option.match(DateTime.make((typeof micros === 'number' ? Math.trunc(micros / 1000) : Number(micros / 1000n)) + pgEpochMs), {
+                onNone: () => Result.fail(new PgTypes.CodecError({ message: `Unsupported timestamptz value: ${micros}` })),
+                onSome: (instant) => instant.pipe(DateTime.formatIso, Result.succeed),
+            }),
+        ),
+    );
     register(OID.jsonb, (bytes, offset, size) => (size > 1 && offset >= 0 && offset + size <= bytes.byteLength && bytes[offset] === jsonbWireVersion ? decode(bytes.subarray(offset + 1, offset + size), OID.text, 1) : Result.fail(new PgTypes.CodecError({ message: 'Invalid jsonb wire format' }))));
     register(OID.bool, (bytes, offset, size) => {
         const byte = size === 1 && offset >= 0 && offset < bytes.byteLength ? bytes[offset] : undefined;
-        return byte === 0 || byte === 1 ? Result.succeed(byte) : Result.fail(new PgTypes.CodecError({ message: `Invalid bool wire value of size ${size}` }));
+        if (byte === undefined) {
+            return Result.fail(new PgTypes.CodecError({ message: `bool expects 1 byte, received ${size}` }));
+        }
+        return byte === 0 || byte === 1 ? Result.succeed(byte) : Result.fail(new PgTypes.CodecError({ message: `Invalid bool wire value: ${byte}` }));
     });
-    return registry;
+    return { ...names, transformJson: false, types };
 };
-const pgClientConfig = (names: Engine['Service']['names']) => ({ ...names, transformJson: false, types: buildRegistry() });
+const dialect = (names: Engine['Service']['names']) => (client: PgClient.PgClient) => Effect.flatMap(client.poolStats, ({ max }) => postgresDialect(names, { singleConnection: max === 1 }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Pg = {
-    layer: <R = never>(config: PgConfig<R>, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(PgClient.PgClient, PgClient.make({ ...config, ...pgClientConfig(names) }), postgresDialect(names)),
-    layerConfig: <R = never>(config: Config.Wrap<PgConfig<R>>, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provideConfig(PgClient.PgClient, config, (settings) => PgClient.make({ ...settings, ...pgClientConfig(names) }), postgresDialect(names)),
-    layerClient: <R = never>(config: PgSingleConfig<R>, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(PgClient.PgClient, PgClient.makeClient({ ...config, ...pgClientConfig(names) }), postgresDialect(names, { singleConnection: true })),
-    layerClientConfig: <R = never>(config: Config.Wrap<PgSingleConfig<R>>, names: Engine['Service']['names'] = Engine.names.snake) =>
-        Engine.provideConfig(PgClient.PgClient, config, (settings) => PgClient.makeClient({ ...settings, ...pgClientConfig(names) }), postgresDialect(names, { singleConnection: true })),
+    layer: <R = never>(config: PgConfig<R>, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(PgClient.PgClient, PgClient.make({ ...config, ...pgClientConfig(names) }), dialect(names)),
+    layerConfig: <R = never>(config: Config.Wrap<PgConfig<R>>, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provideConfig(PgClient.PgClient, config, (settings) => PgClient.make({ ...settings, ...pgClientConfig(names) }), dialect(names)),
+    layerClient: <R = never>(config: PgSingleConfig<R>, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(PgClient.PgClient, PgClient.makeClient({ ...config, ...pgClientConfig(names) }), dialect(names)),
+    layerClientConfig: <R = never>(config: Config.Wrap<PgSingleConfig<R>>, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provideConfig(PgClient.PgClient, config, (settings) => PgClient.makeClient({ ...settings, ...pgClientConfig(names) }), dialect(names)),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

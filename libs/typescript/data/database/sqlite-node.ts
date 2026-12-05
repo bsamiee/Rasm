@@ -7,31 +7,40 @@ import { sqliteDialect } from '#/sqlite';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type SqliteNodeConfig = Omit<SqliteClient.SqliteClientConfig, keyof Engine['Service']['names']> & {
-    readonly extensions?: readonly string[];
-};
+type SqliteNodeConfig = Omit<SqliteClient.SqliteClientConfig, keyof Engine['Service']['names']> & { readonly extensions?: readonly string[] | undefined };
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const uriTrue = /^(?:[1-9]|true$|yes$|on$)/iu;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const acquire = ({ extensions, ...config }: SqliteNodeConfig, names: Engine['Service']['names']) => {
-    const client = SqliteClient.make({ ...config, ...names }).pipe(Effect.tap((opened) => (extensions === undefined ? Effect.void : Effect.forEach(extensions, opened.loadExtension, { discard: true }))));
-    if (config.filename === ':memory:' || config.filename === '' || config.filename.startsWith('file:') || config.readonly === true) {
-        return client;
+const acquire = Effect.fnUntraced(function* ({ extensions, ...config }: SqliteNodeConfig, names: Engine['Service']['names']) {
+    if (config.readonly !== true && config.filename !== ':memory:' && config.filename !== '' && !config.filename.startsWith('file:')) {
+        const folder = dirname(config.filename);
+        yield* FileSystem.FileSystem.use((files) => files.makeDirectory(folder, { recursive: true })).pipe(Effect.mapError((cause) => SqlError.SqlError.make({ reason: SqlError.ConnectionError.make({ cause, message: `Failed to create directory ${folder}`, operation: 'connect' }) })));
     }
-    const folder = dirname(config.filename);
-    return FileSystem.FileSystem.use((files) => files.makeDirectory(folder, { recursive: true })).pipe(
-        Effect.mapError((cause) => SqlError.SqlError.make({ reason: SqlError.ConnectionError.make({ cause, message: `Failed to create directory ${folder}`, operation: 'connect' }) })),
-        Effect.andThen(client),
-    );
-};
+    const client = yield* SqliteClient.make({ ...config, ...names });
+    if (extensions !== undefined) {
+        yield* Effect.forEach(extensions, client.loadExtension, { discard: true });
+    }
+    return client;
+});
+const dialect =
+    (names: Engine['Service']['names']) =>
+    ({ config: { filename, readonly } }: SqliteClient.SqliteClient) => {
+        const uri = filename.startsWith('file:') ? URL.parse(filename) : undefined;
+        const mode = uri?.searchParams.get('mode');
+        const open =
+            readonly !== true && filename !== ':memory:' && filename !== '' && (uri === undefined || (uri !== null && uri.pathname !== '/' && uri.pathname !== '/:memory:' && mode !== 'ro' && mode !== 'memory' && uri.searchParams.get('vfs') !== 'memdb' && !uriTrue.test(uri.searchParams.get('immutable') ?? '')));
+        return sqliteDialect(names, { open });
+    };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const SqliteNode = {
-    layer: (config: SqliteNodeConfig, names: Engine['Service']['names'] = Engine.names.snake) =>
-        Engine.provide(SqliteClient.SqliteClient, acquire(config, names), (client) => sqliteDialect(names, { open: client.config.readonly !== true && client.config.filename !== ':memory:' })),
-    layerConfig: (config: Config.Wrap<SqliteNodeConfig>, names: Engine['Service']['names'] = Engine.names.snake) =>
-        Engine.provideConfig(SqliteClient.SqliteClient, config, (settings) => acquire(settings, names), (client) => sqliteDialect(names, { open: client.config.readonly !== true && client.config.filename !== ':memory:' })),
+    layer: (config: SqliteNodeConfig, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(SqliteClient.SqliteClient, acquire(config, names), dialect(names)),
+    layerConfig: (config: Config.Wrap<SqliteNodeConfig>, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provideConfig(SqliteClient.SqliteClient, config, (settings) => acquire(settings, names), dialect(names)),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
