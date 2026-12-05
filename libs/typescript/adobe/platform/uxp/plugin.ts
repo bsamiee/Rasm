@@ -4,7 +4,6 @@ import { Peer } from '@rasm/rpc/peer';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import fs from 'adobe:fs';
 import uxp, { entrypoints } from 'adobe:uxp';
-import { formatHex8 } from 'culori/fn';
 import { Array, Cause, Context, Duration, Effect, Exit, Fiber, FiberMap, FiberSet, Function, flow, Layer, ManagedRuntime, type Path, PlatformError, Predicate, Record, Schema, Scope, ScopedRef, Stream } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import { Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
@@ -56,7 +55,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
             const runtime = ManagedRuntime.make(Layer.merge(pluginLayer, rejections).pipe(Layer.provideMerge([Layer.succeed(UxpPlugin, manifest), Layer.provide(OtlpTelemetry.layerFromConfig({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]), Layer.provideMerge(hostLayer)));
             const decodeElement = Schema.decodeUnknownEffect(Schema.instanceOf(HTMLElement));
             const runPanel = <X>(effect: Effect.Effect<unknown, X, UxpHost | UxpPlugin>): Promise<void> => runtime.runPromise(effect.pipe(logFailure, Effect.asVoid));
-            const paintTheme = (element: HTMLElement) => (theme: typeof UxpManifest.Theme.Type) => Effect.sync(() => Object.assign(element.style, { color: formatHex8(UxpManifest.fill(manifest.host.app, theme)) }));
+            const paintTheme = (element: HTMLElement) => (theme: typeof UxpManifest.Theme.Type) => Effect.sync(() => Object.assign(element.style, { color: UxpManifest.fill(manifest.host.app, theme).toHex({ collapse: false }) }));
             const mountPanel = Effect.fnUntraced(
                 function* (body: (typeof panels)[string], element: HTMLElement) {
                     const runFork = yield* FiberSet.makeRuntime<UxpHost | UxpPlugin, unknown, never>();

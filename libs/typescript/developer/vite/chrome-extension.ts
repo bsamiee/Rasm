@@ -2,8 +2,8 @@ import { join, parse } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Frame } from '@rasm/iconography/frame';
 import { Icon } from '@rasm/iconography/icon';
-import { Palette } from '@rasm/iconography/palette';
 import { Renderer } from '@rasm/iconography/renderer';
+import { Theme } from '@rasm/iconography/theme';
 import { Array, Cause, Effect, FileSystem, Layer, Predicate, Record, Schema } from 'effect';
 import { build, type Plugin, type ResolvedBuildEnvironmentOptions, type Rolldown, type UserConfig, type UserConfigFnPromise } from 'vite';
 import { checks } from '#/checks';
@@ -35,14 +35,14 @@ const Brand = Schema.fromJsonString(Schema.Struct({ config: Schema.Struct({ bran
 const emitted = Effect.fnUntraced(function* (directory: string, source: string, icons: Readonly<Record<string, string>>) {
     const [fs, renderer] = yield* Effect.all([FileSystem.FileSystem, Renderer]);
     const [locales, icon, { config }] = yield* Effect.all([fs.readDirectory(join(directory, '_locales')), Icon.fromDirectory(join(directory, 'icons'), 'mark'), Effect.flatMap(fs.readFileString(join(directory, 'package.json')), Schema.decodeEffect(Brand))]);
-    const palette = yield* Schema.decodeEffect(Palette)({ color: config.brand });
+    const theme = yield* Schema.decodeEffect(Theme)({ color: config.brand });
     const assets = yield* Effect.all(
         [
             ...locales.map((locale) => Effect.map(fs.readFile(join(directory, '_locales', locale, 'messages.json')), (file) => ({ fileName: `_locales/${locale}/messages.json`, source: file }))),
             ...Record.collect(icons, (size, fileName) => {
                 const width = Number(size);
                 const frame = width === STORE.width ? Frame.cases.OpticalPad.make({ width, padding: STORE.padding }) : Frame.cases.PixelGrid.make({ width });
-                return Effect.map(renderer.png(icon, { palette, frame }), (file) => ({ fileName, source: file }));
+                return Effect.map(renderer.png(icon, { theme, frame }), (file) => ({ fileName, source: file }));
             }),
         ],
         { concurrency: 'unbounded' },

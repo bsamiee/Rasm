@@ -4,8 +4,8 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream } from '@exodus/bytes/encoding-lite.js';
 import { Frame } from '@rasm/iconography/frame';
 import { Master } from '@rasm/iconography/master';
-import { Palette } from '@rasm/iconography/palette';
 import { Renderer } from '@rasm/iconography/renderer';
+import { Theme } from '@rasm/iconography/theme';
 import { checks } from '@rasm/vite/checks';
 import { Array, Cause, Effect, FileSystem, Layer, Path, Record, Result, Schema, String, Struct } from 'effect';
 import { Url } from 'effect/http';
@@ -31,9 +31,9 @@ const renderIcons = (app: UxpManifest['host']['app'], species: keyof typeof UxpM
         rows: Record.collect(TONES, (tone, theme) => ({ width: side, height: side, path: `icons/${stem}-${tone}.png`, scale: SCALES, theme, species: [species] })),
         files: Effect.gen(function* () {
             const [renderer, master] = yield* Effect.all([Renderer, Master.fromFile(drawing)]);
-            const palettes = yield* Effect.forEach(Record.toEntries(TONES), ([tone, theme]) => Effect.map(Schema.decodeEffect(Palette)({ color: UxpManifest.fill(app, Array.headNonEmpty(theme)) }), (palette) => ({ tone, palette })));
-            const variants = palettes.flatMap(({ tone, palette }) => SCALES.map((factor) => ({ fileName: `icons/${stem}-${tone}@${factor}x.png`, palette, width: side * factor })));
-            return yield* Effect.forEach(variants, ({ fileName, palette, width }) => Effect.map(renderer.png(master, { palette, frame: Frame.cases.PixelGrid.make({ width }) }), (source) => ({ fileName, source })), { concurrency: 'unbounded' });
+            const themes = yield* Effect.forEach(Record.toEntries(TONES), ([tone, theme]) => Effect.map(Schema.decodeEffect(Theme)({ color: UxpManifest.fill(app, Array.headNonEmpty(theme)) }), (resolved) => ({ tone, theme: resolved })));
+            const variants = themes.flatMap(({ tone, theme }) => SCALES.map((factor) => ({ fileName: `icons/${stem}-${tone}@${factor}x.png`, theme, width: side * factor })));
+            return yield* Effect.forEach(variants, ({ fileName, theme, width }) => Effect.map(renderer.png(master, { theme, frame: Frame.cases.PixelGrid.make({ width }) }), (source) => ({ fileName, source })), { concurrency: 'unbounded' });
         }),
     };
 };

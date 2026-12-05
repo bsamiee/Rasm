@@ -15,6 +15,9 @@
             "path": "../object-model/tsconfig.lib.json"
         },
         {
+            "path": "../../../graphics/color"
+        },
+        {
             "path": "./tsconfig.shared.json"
         }
     ],

@@ -1,4 +1,4 @@
-import type { Rgb } from 'culori/fn';
+import { Color } from '@rasm/color/color';
 import { Array, Result, Schema, SemVer, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -107,9 +107,9 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
 
     // --- [OPERATIONS]
 
-    static readonly fill = (app: UxpManifest['host']['app'], theme: typeof Theme.Type): Rgb => {
+    static readonly fill = (app: UxpManifest['host']['app'], theme: typeof Theme.Type): Color => {
         const channel = THEMES[theme] === 'light' ? 0 : 1;
-        return { mode: 'rgb', r: channel, g: channel, b: channel, alpha: HOSTS[app].opacity };
+        return Color.of('srgb', [channel, channel, channel], HOSTS[app].opacity);
     };
 }
 

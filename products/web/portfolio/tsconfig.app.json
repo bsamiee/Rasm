@@ -33,6 +33,9 @@
         },
         {
             "path": "../../../libs/typescript/graphics/iconography"
+        },
+        {
+            "path": "../../../libs/typescript/graphics/color"
         }
     ],
     "nx": {

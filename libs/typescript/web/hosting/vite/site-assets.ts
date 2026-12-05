@@ -33,9 +33,6 @@ type ColorSchemeScope = typeof Scheme.Type | 'all' | 'none';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const WEB_MANIFEST = 'manifest.webmanifest';
-const DECODER = new TextDecoder();
-const MAX_TOKEN_PASSES = 16;
-const MAX_PASS_SUBSTITUTIONS = 64;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -45,6 +42,10 @@ const WebManifest = Schema.fromJsonString(Schema.Unknown);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CSS]
+
+const DECODER = new TextDecoder();
+const MAX_TOKEN_PASSES = 16;
+const MAX_PASS_SUBSTITUTIONS = 64;
 
 const sanitizeTokens = (tokens: readonly TokenOrValue[]): readonly TokenOrValue[] =>
     tokens.map((token): TokenOrValue =>
@@ -147,14 +148,16 @@ const extractRootCustomProperties = (stylesheet: StyleSheet): Readonly<Record<ty
         readonly specificity: number;
         readonly order: number;
     }[] = [];
+    const pushCandidate = (schemes: readonly (typeof Scheme.Type)[], name: string, tokens: readonly TokenOrValue[], important: boolean, layerPath: readonly number[], specificity: number) => {
+        for (const scheme of schemes) {
+            candidates.push({ scheme, name, tokens, important, layerPath, specificity, order: (counters.order += 1) });
+        }
+    };
     const recordDeclarations = (declarations: readonly Declaration[], schemeScope: typeof Scheme.Type | undefined, important: boolean, layerPath: readonly number[], specificity: number) => {
         const schemes = schemeScope === undefined ? Scheme.literals : [schemeScope];
         for (const decl of declarations) {
             if (decl.property === 'custom' && decl.value.name.startsWith('--')) {
-                const tokens = sanitizeTokens(decl.value.value);
-                for (const scheme of schemes) {
-                    candidates.push({ scheme, name: decl.value.name, tokens, important, layerPath, specificity, order: (counters.order += 1) });
-                }
+                pushCandidate(schemes, decl.value.name, sanitizeTokens(decl.value.value), important, layerPath, specificity);
             }
         }
     };
@@ -178,9 +181,7 @@ const extractRootCustomProperties = (stylesheet: StyleSheet): Readonly<Record<ty
                 const tokens = initialValue.type === 'token-list' ? sanitizeTokens(initialValue.value) : undefined;
                 const resolvedTokens = tokens ?? (initialValue.type === 'color' ? [{ type: 'color' as const, value: initialValue.value }] : undefined);
                 if (resolvedTokens !== undefined) {
-                    for (const scheme of Scheme.literals) {
-                        candidates.push({ scheme, name, tokens: resolvedTokens, important: false, layerPath: [-1], specificity: 0, order: (counters.order += 1) });
-                    }
+                    pushCandidate(Scheme.literals, name, resolvedTokens, false, [-1], 0);
                 }
             } else if (rule.type === 'style') {
                 const { selectors, declarations } = rule.value;
@@ -512,22 +513,25 @@ const siteAssets = (options: SiteAssetsOptions): Plugin => {
                 return [];
             }
             const previousSignature = state.signature;
-            const { hot } = this.environment;
+            const { config, hot } = this.environment;
             return getRuntime().runPromise(
-                Effect.matchEffect(resolveThemeColors(this.environment.config, options), {
-                    onFailure: () => Effect.succeed(modules),
-                    onSuccess: Effect.fnUntraced(function* ({ signature, cssDeps }) {
-                        registerWatched(new Set(cssDeps));
-                        if (previousSignature === undefined || signature !== previousSignature) {
-                            state.signature = signature;
-                            yield* invalidate;
-                            if (previousSignature !== undefined) {
-                                hot.send({ type: 'full-reload', path: '*', triggeredBy: file });
-                                return [];
-                            }
-                        }
+                Effect.gen(function* () {
+                    const resolved = yield* Effect.option(resolveThemeColors(config, options));
+                    if (Option.isNone(resolved)) {
                         return modules;
-                    }),
+                    }
+                    const { signature, cssDeps } = resolved.value;
+                    registerWatched(new Set(cssDeps));
+                    if (previousSignature !== undefined && signature === previousSignature) {
+                        return modules;
+                    }
+                    state.signature = signature;
+                    yield* invalidate;
+                    if (previousSignature === undefined) {
+                        return modules;
+                    }
+                    hot.send({ type: 'full-reload', path: '*', triggeredBy: file });
+                    return [];
                 }),
             );
         },

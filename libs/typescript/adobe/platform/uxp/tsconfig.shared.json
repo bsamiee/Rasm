@@ -5,5 +5,5 @@
         "types": []
     },
     "include": ["**/*.shared.ts"],
-    "references": [{ "path": "../../../data/search" }, { "path": "../object-model/tsconfig.lib.json" }]
+    "references": [{ "path": "../../../data/search" }, { "path": "../../../graphics/color" }, { "path": "../object-model/tsconfig.lib.json" }]
 }

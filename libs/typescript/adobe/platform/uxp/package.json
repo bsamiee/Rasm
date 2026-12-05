@@ -58,6 +58,7 @@
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@exodus/bytes": "catalog:",
+        "@rasm/color": "workspace:*",
         "@rasm/iconography": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/rpc": "workspace:*",
@@ -65,14 +66,12 @@
         "@rasm/telemetry": "workspace:*",
         "@rasm/vite": "workspace:*",
         "core-js": "catalog:",
-        "culori": "catalog:",
         "image-size": "catalog:",
         "jsonc-parser": "catalog:",
         "unplugin-macros": "catalog:"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
-        "@types/culori": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vite": "catalog:"
