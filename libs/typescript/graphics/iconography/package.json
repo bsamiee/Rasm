@@ -19,6 +19,7 @@
     },
     "exports": {
         "./error": "./error.ts",
+        "./source/icon": "./source/icon.ts",
         "./source/master": "./source/master.ts",
         "./package.json": "./package.json"
     },
@@ -28,6 +29,7 @@
         },
         "exports": {
             "./error": "./dist/error.js",
+            "./source/icon": "./dist/source/icon.js",
             "./source/master": "./dist/source/master.js",
             "./package.json": "./package.json"
         },
