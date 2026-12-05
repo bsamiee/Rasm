@@ -13,7 +13,7 @@ interface MessageInput {
     readonly now: DateTime.Utc;
 }
 
-interface WebhookProtocol {
+interface Protocol {
     readonly signatureHeader: string;
     loadKey(input: never): Effect.Effect<{ readonly canSign: boolean }, unknown, unknown>;
     signMessage(keys: Array.NonEmptyReadonlyArray<never>, input: MessageInput & { readonly id: string }): Effect.Effect<Headers.Headers, unknown>;
@@ -22,7 +22,7 @@ interface WebhookProtocol {
     readonly verifyChallengeKeys?: ((keys: Array.NonEmptyReadonlyArray<never>, challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError>) | undefined;
 }
 
-interface EndpointFields<P extends WebhookProtocol, S extends Schema.Top> {
+interface EndpointFields<P extends Protocol, S extends Schema.Top> {
     readonly protocol: P;
     readonly payload: S;
     readonly tolerance: Duration.Duration;
@@ -36,7 +36,7 @@ interface EndpointFields<P extends WebhookProtocol, S extends Schema.Top> {
 }
 
 type EndpointOptions<S extends Schema.Top> = {
-    readonly [K in Exclude<keyof EndpointFields<WebhookProtocol, S>, 'protocol' | 'payload' | 'tolerance' | 'maxBodySize'>]?: EndpointFields<WebhookProtocol, S>[K] | undefined;
+    readonly [K in Exclude<keyof EndpointFields<Protocol, S>, 'protocol' | 'payload' | 'tolerance' | 'maxBodySize'>]?: EndpointFields<Protocol, S>[K] | undefined;
 } & {
     readonly tolerance?: Duration.Input | undefined;
     readonly maxBodySize?: ByteSize.Input | undefined;
@@ -50,50 +50,33 @@ const mediaTypePattern = /^[!#$%&'*+\-.^_`|~0-9a-z]+\/[!#$%&'*+\-.^_`|~0-9a-z]+$
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const utf8 = Schema.Uint8Array.pipe(
-    Schema.decodeTo(Schema.String, {
-        decode: SchemaGetter.transformEffect((bytes, options) => Effect.try({ try: () => decoder.decode(bytes), catch: () => new SchemaIssue.InvalidValue({ expected: 'a valid UTF-8 byte sequence' }, bytes, options) })),
-        encode: SchemaGetter.transform((text) => encoder.encode(text)),
-    }),
-);
-
-class Endpoint<out P extends WebhookProtocol = WebhookProtocol, S extends Schema.Top = Schema.Top> extends Data.Class<EndpointFields<P, S>> {
+class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.Top> extends Data.Class<EndpointFields<P, S>> {
     // --- [CONSTRUCTORS]
 
-    static readonly make = <Protocol extends WebhookProtocol, Payload extends Schema.Top>(options: EndpointOptions<Payload> & Pick<EndpointFields<Protocol, Payload>, 'protocol' | 'payload'>) => {
-        const tolerance = options.tolerance === undefined ? Duration.minutes(5) : Duration.fromInputUnsafe(options.tolerance);
-        if (Duration.isLessThan(tolerance, Duration.zero)) {
+    static readonly make = <Proto extends Protocol, Payload extends Schema.Top>(options: EndpointOptions<Payload> & Pick<EndpointFields<Proto, Payload>, 'protocol' | 'payload'>) => {
+        const tolerance = Duration.fromInputUnsafe(options.tolerance ?? Duration.minutes(5));
+        if (Duration.isNegative(tolerance)) {
             throw new Cause.IllegalArgumentError(`tolerance must be non-negative, received ${Duration.format(tolerance)}`);
         }
-        const trimmed = String.trim(options.contentType ?? 'application/json');
-        const essence = mediaTypeEssence(trimmed);
+        const [rawType, ...params] = String.split(String.trim(options.contentType ?? 'application/json'), ';');
+        const essence = String.toLowerCase(String.trim(rawType));
         if (!mediaTypePattern.test(essence)) {
             throw new Cause.IllegalArgumentError(`contentType must be a valid media type, received "${options.contentType}"`);
         }
-        const semi = trimmed.indexOf(';');
-        const contentType = semi === -1 ? essence : `${essence}${trimmed.slice(semi)}`;
         const maxBodySize = options.maxBodySize === undefined ? ByteSize.mebibytes(1) : ByteSize.fromInputUnsafe(options.maxBodySize);
         const { protocol, payload, idPrefix = 'msg_', eventType, deliveryId, timestamp, handshake } = options;
-        return new Endpoint<Protocol, Payload>({ protocol, payload, tolerance, maxBodySize, contentType, idPrefix, eventType, deliveryId, timestamp, handshake });
+        return new Endpoint<Proto, Payload>({ protocol, payload, tolerance, maxBodySize, contentType: [essence, ...params].join(';'), idPrefix, eventType, deliveryId, timestamp, handshake });
     };
 
-    // --- [INSTANCE]
+    // --- [OPERATIONS]
 
     readonly #codec = utf8.pipe(Schema.decodeTo(this.payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
     readonly #decode = Schema.decodeEffect(this.#codec);
     readonly #encode = Schema.encodeEffect(this.#codec);
     readonly #mediaType = mediaTypeEssence(this.contentType);
 
-    with(overrides: EndpointOptions<S>) {
-        const { tolerance, maxBodySize, contentType, idPrefix, ...callbacks } = overrides;
-        return Endpoint.make({
-            ...this,
-            ...callbacks,
-            tolerance: tolerance ?? this.tolerance,
-            maxBodySize: maxBodySize === undefined ? this.maxBodySize : ByteSize.fromInputUnsafe(maxBodySize),
-            contentType: contentType ?? this.contentType,
-            idPrefix: idPrefix ?? this.idPrefix,
-        });
+    with({ tolerance = this.tolerance, maxBodySize = this.maxBodySize, contentType = this.contentType, idPrefix = this.idPrefix, ...callbacks }: EndpointOptions<S>) {
+        return Endpoint.make({ ...this, ...callbacks, tolerance, maxBodySize, contentType, idPrefix });
     }
 
     asCodec(): Schema.Codec<S['Type'], Uint8Array, S['DecodingServices'], S['EncodingServices']> {
@@ -129,16 +112,23 @@ class Endpoint<out P extends WebhookProtocol = WebhookProtocol, S extends Schema
     }
 
     generateId() {
-        return Effect.serviceOption(SecureRandom.SecureRandom).pipe(
-            Effect.flatMap(Option.match({ onSome: (service) => service.uuidV7(), onNone: () => Effect.sync(() => SecureRandom.uuidV7Unsafe()) })),
-            Effect.map((uuid) => `${this.idPrefix}${uuid}`),
-        );
+        return Effect.gen({ self: this }, function* () {
+            const uuid = yield* Option.match(yield* Effect.serviceOption(SecureRandom.SecureRandom), { onSome: (service) => service.uuidV7(), onNone: () => Effect.sync(() => SecureRandom.uuidV7Unsafe()) });
+            return `${this.idPrefix}${uuid}`;
+        });
     }
 
     jsonSchema(options?: Schema.ToJsonSchemaOptions) {
         return Schema.toJsonSchemaDocument(this.payload, options);
     }
 }
+
+const utf8 = Schema.Uint8Array.pipe(
+    Schema.decodeTo(Schema.String, {
+        decode: SchemaGetter.transformEffect((bytes, options) => Effect.try({ try: () => decoder.decode(bytes), catch: () => new SchemaIssue.InvalidValue({ expected: 'UTF-8 byte sequence' }, bytes, options) })),
+        encode: SchemaGetter.transform((text) => encoder.encode(text)),
+    }),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
