@@ -120,8 +120,33 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
     }
 
     package struct Socket: Codable, Equatable, Sendable {
+        private enum Service: Codable, Equatable, Sendable {
+            case name(String)
+            case port(Int)
+
+            var stringValue: String {
+                switch self {
+                    case .name(let name): name
+                    case .port(let port): String(port)
+                }
+            }
+
+            init(from decoder: any Decoder) throws {
+                let value = try decoder.singleValueContainer()
+                self = try value.decodeIfMatching(String.self).map(Self.name) ?? .port(value.decode(Int.self))
+            }
+
+            func encode(to encoder: any Encoder) throws {
+                var value = encoder.singleValueContainer()
+                switch self {
+                    case .name(let name): try value.encode(name)
+                    case .port(let port): try value.encode(port)
+                }
+            }
+        }
+
         private enum CodingKeys: CaseIterable, CodingKey {
-            case type, passive, pathName, pathMode, nodeName, serviceName, family, `protocol`, secureWithKey
+            case type, passive, pathName, pathMode, nodeName, service, family, `protocol`, secureWithKey
 
             private static let named: [String: Self] = Dictionary(uniqueKeysWithValues: allCases.map { key in (key.stringValue, key) })
 
@@ -137,7 +162,7 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
                     case .pathName: LAUNCH_JOBSOCKETKEY_PATHNAME
                     case .pathMode: LAUNCH_JOBSOCKETKEY_PATHMODE
                     case .nodeName: LAUNCH_JOBSOCKETKEY_NODENAME
-                    case .serviceName: LAUNCH_JOBSOCKETKEY_SERVICENAME
+                    case .service: LAUNCH_JOBSOCKETKEY_SERVICENAME
                     case .family: LAUNCH_JOBSOCKETKEY_FAMILY
                     case .protocol: LAUNCH_JOBSOCKETKEY_PROTOCOL
                     case .secureWithKey: LAUNCH_JOBSOCKETKEY_SECUREWITHKEY
@@ -150,10 +175,15 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         package var pathName: String?
         package var pathMode: Int?
         package var nodeName: String?
-        package var serviceName: String?
+        private var service: Service?
         package var family: String?
         package var `protocol`: String?
         package var secureWithKey: String?
+
+        package var serviceName: String? {
+            get { service?.stringValue }
+            set { service = newValue.map(Service.name) }
+        }
 
         package init(
             type: String? = nil,
@@ -171,7 +201,7 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
             self.pathName = pathName
             self.pathMode = pathMode
             self.nodeName = nodeName
-            self.serviceName = serviceName
+            service = serviceName.map(Service.name)
             self.family = family
             self.protocol = `protocol`
             self.secureWithKey = secureWithKey

@@ -36,7 +36,7 @@ package actor DictionaryCache {
     private enum Source {
         case running(pid_t)
         case sdef(URL)
-        case aete(URL)
+        case bundle(URL)
     }
 
     private struct StaticEntry {
@@ -95,7 +95,7 @@ package actor DictionaryCache {
         let statics: [Source?] = [
             descriptor.scriptingDefinitionFile.flatMap { name in bundle?.url(forResource: name, withExtension: URL(filePath: name).pathExtension.isEmpty ? "sdef" : nil) }.map(Source.sdef),
             descriptor.executableName.flatMap { name in bundle?.url(forResource: name, withExtension: "sdef") }.map(Source.sdef),
-            descriptor.executableName.flatMap { name in bundle?.url(forResource: name, withExtension: "rsrc") }.map(Source.aete),
+            bundle.map { installed in Source.bundle(installed.bundleURL) },
         ]
         let live: [Source?] = [pid.map(Source.running), cache.map(Source.sdef), fallbackDefinition.map(Source.sdef)]
         var refusal: AppleEventFailure?
@@ -110,8 +110,8 @@ package actor DictionaryCache {
                         let contents: Result<Data?, any Error> = Result { try file.ifPresent { try Data(contentsOf: file) } }
                         let data = try contents.mapError { error in AppleEventFailure(subject: file.path(percentEncoded: false), reason: .foundation(error as NSError)) }.get()
                         return try data.map { data throws(AppleEventFailure) in (try ScriptingDictionary(definition: data), nil) }
-                    case .aete(let resource):
-                        let data = try await ScriptingDictionary.definition(terminology: resource)
+                    case .bundle(let bundle):
+                        let data = try await ScriptingDictionary.definition(terminology: bundle)
                         return (try ScriptingDictionary(definition: data), nil)
                 }
             }

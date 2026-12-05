@@ -382,35 +382,14 @@ extension ScriptingDictionary {
     }
 
     @concurrent
-    package static func definition(terminology resource: URL) async throws(AppleEventFailure) -> Data {
-        let (files, subject) = (FileManager.default, resource.path(percentEncoded: false))
-        let folder: URL
-        do {
-            folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: files.temporaryDirectory, create: true)
-        } catch {
-            throw AppleEventFailure(subject: subject, reason: .foundation(error as NSError))
+    package static func definition(terminology bundle: URL) async throws(AppleEventFailure) -> Data {
+        let (status, definition): (OSStatus, Data?) = await withTaskExecutorPreference(appleEventQueue) {
+            var copied: Unmanaged<CFData>?
+            let code: OSStatus = unsafe OSACopyScriptingDefinitionFromURL(bundle as CFURL, Int32(kOSAModeNull), &copied)
+            let data: Data? = unsafe copied?.takeRetainedValue() as Data?
+            return (code, data)
         }
-        let bundle = folder.appending(component: resource.deletingPathExtension().lastPathComponent)
-        let staged = Result { () throws(any Error) in
-            try files.createDirectory(at: bundle.appending(component: "Resources"), withIntermediateDirectories: true)
-            try files.copyItem(at: resource, to: bundle.appending(components: "Resources", resource.lastPathComponent))
-        }
-        let (status, definition): (OSStatus, Data?) =
-            switch staged {
-                case .success:
-                    await withTaskExecutorPreference(appleEventQueue) {
-                        var copied: Unmanaged<CFData>?
-                        let code: OSStatus = unsafe OSACopyScriptingDefinitionFromURL(bundle as CFURL, Int32(kOSAModeNull), &copied)
-                        let definition: Data? = unsafe copied?.takeRetainedValue() as Data?
-                        return (code, definition)
-                    }
-                case .failure: (noErr, nil)
-            }
-        switch (staged, Result { () throws(any Error) in try files.removeItem(at: folder) }) {
-            case (.failure(let error), _), (.success, .failure(let error)): throw AppleEventFailure(subject: subject, reason: .foundation(error as NSError))
-            case (.success, .success): break
-        }
-        guard status == noErr, let definition else { throw AppleEventFailure(subject: subject, reason: .osa(AppleEventFailure.Status(status))) }
+        guard status == noErr, let definition else { throw AppleEventFailure(subject: bundle.path(percentEncoded: false), reason: .osa(AppleEventFailure.Status(status))) }
         return definition
     }
 
