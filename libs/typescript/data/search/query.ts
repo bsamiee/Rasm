@@ -79,7 +79,13 @@ class Query extends Data.Class<{
         const limit = this.outOfOrder ?? DEFAULT_OUT_OF_ORDER;
         const search = (query: string) => {
             const [filtered, info, order] = FUZZY.search(haystack, Query.fold(query), limit, Number.POSITIVE_INFINITY);
-            return { hits: info === null ? filtered : order.map((position) => Array.getUnsafe(info.idx, position)), info, order };
+            if (info === null) {
+                return { hits: filtered, ranges: undefined };
+            }
+            return {
+                hits: order.map((position) => Array.getUnsafe(info.idx, position)),
+                ranges: order.map((position) => Array.getUnsafe(info.ranges, position)),
+            };
         };
         return {
             rank: (query) => {
@@ -98,7 +104,7 @@ class Query extends Data.Class<{
                 if (query.trim() === '') {
                     return [];
                 }
-                const { hits, info, order } = search(query);
+                const { hits, ranges } = search(query);
                 if (hits === null) {
                     return [];
                 }
@@ -109,7 +115,7 @@ class Query extends Data.Class<{
                         return [];
                     }
                     seen.add(owner);
-                    const raw = info === null ? [] : Array.getUnsafe(info.ranges, Array.getUnsafe(order, position));
+                    const raw = ranges === undefined ? [] : Array.getUnsafe(ranges, position);
                     return [{ item, name, ranges: mapRanges(name, raw) }];
                 });
             },
@@ -124,32 +130,38 @@ const mapRanges = (original: string, raw: readonly number[]): readonly Range[] =
     if (raw.length === 0) {
         return [];
     }
-    const { spans } = [...original].reduce<{ readonly offset: number; readonly spans: readonly Range[] }>(
-        ({ offset, spans: current }, glyph) => {
-            const next = offset + glyph.length;
-            const piece = Query.fold(glyph);
-            if (piece.length === 0) {
-                const last = current.at(-1);
-                return { offset: next, spans: last === undefined ? current : [...current.slice(0, -1), [last[0], next] as const] };
+    const spans: Range[] = [];
+    [...original].reduce((offset, glyph) => {
+        const next = offset + glyph.length;
+        const piece = Query.fold(glyph);
+        if (piece.length === 0) {
+            const last = spans.at(-1);
+            if (last !== undefined) {
+                spans[spans.length - 1] = [last[0], next];
             }
-            return { offset: next, spans: [...current, ...Array.replicate([offset, next] as const, piece.length)] };
-        },
-        { offset: 0, spans: [] },
-    );
-    return Array.chunksOf(raw, 2).reduce<readonly Range[]>((merged, [from, to]) => {
-        if (from === undefined || to === undefined || to <= from) {
-            return merged;
+        } else {
+            spans.push(...Array.replicate([offset, next] as const, piece.length));
+        }
+        return next;
+    }, 0);
+    const merged: Range[] = [];
+    Array.chunksOf(raw, 2).forEach(([from, to]) => {
+        if (to === undefined || to <= from) {
+            return;
         }
         const first = spans[from];
         const last = spans[to - 1];
         if (first === undefined || last === undefined) {
-            return merged;
+            return;
         }
         const previous = merged.at(-1);
-        return previous !== undefined && first[0] <= previous[1]
-            ? [...merged.slice(0, -1), [previous[0], Math.max(previous[1], last[1])] as const]
-            : [...merged, [first[0], last[1]] as const];
-    }, []);
+        if (previous !== undefined && first[0] <= previous[1]) {
+            merged[merged.length - 1] = [previous[0], Math.max(previous[1], last[1])];
+        } else {
+            merged.push([first[0], last[1]]);
+        }
+    });
+    return merged;
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

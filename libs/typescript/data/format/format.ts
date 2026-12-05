@@ -9,15 +9,15 @@ type Instant = DateTime.DateTime | Intl.FormattableTemporalObject;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DIGITS = { maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: 'morePrecision' } as const satisfies Intl.NumberFormatOptions;
-const BYTE_UNITS = [
+const BYTE_UNITS: Array.NonEmptyReadonlyArray<readonly [string, number]> = [
     ['byte', 0],
     ['kilobyte', 3],
     ['megabyte', 6],
     ['gigabyte', 9],
     ['terabyte', 12],
     ['petabyte', 15],
-] as const;
-const RELATIVE_UNITS = [
+];
+const RELATIVE_UNITS: Array.NonEmptyReadonlyArray<readonly [Intl.RelativeTimeFormatUnit, (span: Duration.Duration) => number]> = [
     ['year', (span: Duration.Duration) => Duration.toDays(span) / 365],
     ['month', (span: Duration.Duration) => Duration.toDays(span) / 30],
     ['week', Duration.toWeeks],
@@ -25,8 +25,8 @@ const RELATIVE_UNITS = [
     ['hour', Duration.toHours],
     ['minute', Duration.toMinutes],
     ['second', Duration.toSeconds],
-] as const;
-const isNumericLiteral = Schema.is(Schema.TemplateLiteral([Schema.Number]));
+];
+const isNumericLiteral = Schema.is(Schema.TemplateLiteral([Schema.Finite]));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ class Format extends Data.Class<{
     static readonly #numeral = Function.memoize((self: Format) => new Intl.NumberFormat(self.locales, { useGrouping: false }));
     static readonly #percent = Function.memoize((self: Format) => new Intl.NumberFormat(self.locales, { style: 'percent' }));
     static readonly #date = Function.memoize((self: Format) => new Intl.DateTimeFormat(self.locales, { dateStyle: self.dateStyle, timeStyle: self.timeStyle, timeZone: self.timeZone }));
-    static readonly #relative = Function.memoize((self: Format) => new Intl.RelativeTimeFormat(self.locales, { numeric: self.relativeNumeric }));
+    static readonly #relative = Function.memoize((self: Format) => new Intl.RelativeTimeFormat(self.locales, self.relativeNumeric === undefined ? undefined : { numeric: self.relativeNumeric }));
     static readonly #spans = Function.memoize((self: Format) => ({
         whole: new Intl.DurationFormat(self.locales, { style: self.durationStyle }),
         zero: new Intl.DurationFormat(self.locales, { style: self.durationStyle, millisecondsDisplay: 'always' }),
@@ -101,7 +101,9 @@ class Format extends Data.Class<{
         if (nanos > -1_000_000n && nanos < 1_000_000n) {
             return spans.whole.format({ microseconds: Number(nanos / 1000n), nanoseconds: Number(nanos % 1000n) });
         }
-        return Match.value(Duration.abs(span)).pipe(
+        return span.pipe(
+            Duration.abs,
+            Match.value,
             Match.when(Duration.isLessThan(Duration.seconds(1)), () => spans.whole.format({ milliseconds: Math.round(Duration.toMillis(span)) })),
             Match.when(Duration.isLessThan(Duration.minutes(1)), () => {
                 const { seconds, millis } = Duration.parts(Duration.millis(Math.round(Duration.toMillis(span))));
@@ -115,7 +117,7 @@ class Format extends Data.Class<{
     };
     readonly relative = (offset: Duration.Input) => {
         const span = Duration.fromInputUnsafe(offset);
-        const [unit, amount] = Array.findFirst(RELATIVE_UNITS, ([, to]) => Math.abs(to(span)) >= 1).pipe(Option.getOrElse(() => RELATIVE_UNITS[RELATIVE_UNITS.length - 1]));
+        const [unit, amount] = Array.findFirst(RELATIVE_UNITS, ([, to]) => Math.abs(to(span)) >= 1).pipe(Option.getOrElse(() => Array.lastNonEmpty(RELATIVE_UNITS)));
         return Format.#relative(this).format(Math.round(amount(span)), unit);
     };
     readonly date = (value: Instant) => Format.#date(this).format(toTemporalOrMillis(value));
