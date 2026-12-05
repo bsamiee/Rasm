@@ -5,7 +5,7 @@ import type { Measured } from '#/composition/justification';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
 import type { JustificationBehavior } from '#/script-families/behavior';
-import { joiningGroups, joins } from '#/script-families/perso-arabic/joining';
+import { Joining } from '#/script-families/perso-arabic/joining';
 import { Kashida } from '#/script-families/perso-arabic/style';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Profile } from '#/shaping/profile';
@@ -45,7 +45,7 @@ const drawsKashida = (face: Face, text: string) => {
 const candidates = (text: string, join: Span, rows: Option.Option.Value<ReturnType<typeof elongationOf>>['places']) => {
     const within = (groups: (typeof rows)[number]['before']) => (group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: ({ groups: listed, except }) => listed.includes(group.value) !== except });
     const follows = (next: (typeof rows)[number]['next'], letter: Option.Option<JoiningGroup>) => Option.match(next, { onNone: Function.constTrue, onSome: Match.valueTags({ End: () => Option.isNone(letter), Letter: ({ groups }) => Option.exists(letter, within(groups)) }) });
-    const letters = joiningGroups(join.slice(text));
+    const letters = Joining.groups(join.slice(text));
     return Array.getSomes(
         Array.window(letters, 2).map(([before, after], at) => {
             const next = Option.map(Array.get(letters, at + 2), Struct.get('group'));
@@ -59,7 +59,7 @@ const kashidaPlaces = (text: string, rows: Parameters<typeof candidates>[2], all
         .flatMap((word) =>
             Option.toArray(
                 Array.findFirst(
-                    joins(text, word)
+                    Joining.find(text, word)
                         .flatMap((join) => candidates(text, join, rows))
                         .toSorted(BY_RANK),
                     ({ cluster }) => allowed(cluster, word),

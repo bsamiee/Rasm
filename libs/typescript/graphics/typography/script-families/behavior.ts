@@ -4,7 +4,7 @@ import type { Kerning } from '#/composition/kerning';
 import type { TypographyError } from '#/font/error';
 import type { Face } from '#/font/face';
 import { latinKerning } from '#/script-families/latin';
-import { JoinKerning, joinKerning, joins } from '#/script-families/perso-arabic/joining';
+import { Joining } from '#/script-families/perso-arabic/joining';
 import { kashidaJustification } from '#/script-families/perso-arabic/kashida';
 import type { ScriptFamily } from '#/script-families/script-family';
 import type { Profile } from '#/shaping/profile';
@@ -58,9 +58,9 @@ interface Behavior {
 
 const behaviors: Readonly<Record<typeof ScriptFamily.Type, Behavior>> = {
     latin: { kerning: latinKerning },
-    'perso-arabic': { joins, justification: kashidaJustification, kerning: joinKerning },
+    'perso-arabic': { joins: Joining.find, justification: kashidaJustification, kerning: Joining.kerning },
 };
-const kerningSettings = { joins: JoinKerning.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.sync(() => JoinKerning.make({})))) };
+const kerningSettings = { joins: Joining.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed(Joining.make({})))) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
