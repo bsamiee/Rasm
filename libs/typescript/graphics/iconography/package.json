@@ -19,6 +19,7 @@
     },
     "exports": {
         "./error": "./error.ts",
+        "./source/master": "./source/master.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -27,6 +28,7 @@
         },
         "exports": {
             "./error": "./dist/error.js",
+            "./source/master": "./dist/source/master.js",
             "./package.json": "./package.json"
         },
         "access": "public"
