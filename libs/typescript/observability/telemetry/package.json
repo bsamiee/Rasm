@@ -21,6 +21,7 @@
         "./browser": "./browser.ts",
         "./log-filter": "./log-filter.ts",
         "./node": "./node.ts",
+        "./operation-metrics": "./operation-metrics.ts",
         "./os-counters": "./os-counters.ts",
         "./otlp": "./otlp.ts",
         "./system-log": "./system-log.ts",
@@ -34,6 +35,7 @@
             "./browser": "./dist/browser.js",
             "./log-filter": "./dist/log-filter.js",
             "./node": "./dist/node.js",
+            "./operation-metrics": "./dist/operation-metrics.js",
             "./os-counters": "./dist/os-counters.js",
             "./otlp": "./dist/otlp.js",
             "./system-log": "./dist/system-log.js",
@@ -92,6 +94,9 @@
     },
     "peerDependenciesMeta": {
         "@effect/opentelemetry": {
+            "optional": true
+        },
+        "@opentelemetry/api": {
             "optional": true
         },
         "@opentelemetry/api-config": {
