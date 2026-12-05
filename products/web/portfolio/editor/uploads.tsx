@@ -1,38 +1,39 @@
-import { useAtom, useAtomMount, useAtomValue } from '@effect/atom-react';
+import { useAtom, useAtomValue } from '@effect/atom-react';
 import { Choice } from '@rasm/react-controls/choice';
 import { MenuButton } from '@rasm/react-controls/menu-button';
 import { useUppyState } from '@uppy/react';
 import Dashboard from '@uppy/react/dashboard';
 import { Array, Predicate, Result, String, Struct } from 'effect';
 import { useState } from 'react';
-import { Destination, nextDestination, pendingUploads, preprocessing, queue, uppy } from '#/editor/uploader';
+import { Uploader } from '#/editor/uploader';
 import { choiceLayout, entryTitle, format, joinDetails } from '#/media/labels';
 import { Asset, type Assets, uploadLimit } from '#/model/asset';
 import type { Entry } from '#/model/portfolio';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const key = (value: Destination): string => (Destination.$is('Entry')(value) ? value.id : String.uncapitalize(value._tag));
+const key = (value: ReturnType<(typeof Uploader.Destination)['Library' | 'Hero' | 'Entry']>): string => (Uploader.Destination.$is('Entry')(value) ? value.id : String.uncapitalize(value._tag));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Uploads = ({ assets, entries, onPlace }: { readonly assets: Assets['Service']; readonly entries: readonly Entry[]; readonly onPlace: (entryId: Entry['id'], assetId: keyof Assets['Service']) => void }) => {
-    const uploader = useAtomValue(uppy);
-    useAtomMount(preprocessing);
-    const files = Object.values(useAtomValue(queue));
-    const pending = useAtomValue(pendingUploads);
+    const uploader = useAtomValue(Uploader.uppy);
+    const files = useAtomValue(Uploader.files);
+    const pending = useAtomValue(Uploader.pending);
     const batches = useUppyState(uploader, Struct.get('currentUploads'));
     const notices = useUppyState(uploader, Struct.get('info'));
     const [selected, setSelected] = useState<string>();
-    const [target, setTarget] = useAtom(nextDestination);
-    const options = [{ target: Destination.Library(), label: 'Library' }, { target: Destination.Hero(), label: 'Hero (one file)' }, ...entries.map((entry) => ({ target: Destination.Entry({ id: entry.id }), label: joinDetails([entryTitle(entry), String.capitalize(entry.kind)]) }))].map((option) => ({
-        ...option,
-        id: key(option.target),
-    }));
+    const [target, setTarget] = useAtom(Uploader.destination);
+    const options = [{ target: Uploader.Destination.Library(), label: 'Library' }, { target: Uploader.Destination.Hero(), label: 'Hero (one file)' }, ...entries.map((entry) => ({ target: Uploader.Destination.Entry({ id: entry.id }), label: joinDetails([entryTitle(entry), String.capitalize(entry.kind)]) }))].map(
+        (option) => ({
+            ...option,
+            id: key(option.target),
+        }),
+    );
     const documents = Array.filterMap(files, (file) => {
         const asset = file.meta.prepared === undefined ? undefined : assets[file.meta.prepared.asset.id];
         const { destination } = file.meta;
-        const entry = entries.find((item) => Destination.$is('Entry')(destination) && item.id === destination.id);
+        const entry = entries.find((item) => Uploader.Destination.$is('Entry')(destination) && item.id === destination.id);
         return file.progress.uploadComplete === true && Asset.guards.pdf(asset) && entry !== undefined ? Result.succeed({ id: file.id, label: joinDetails([asset.name, entryTitle(entry)]), entryId: entry.id, assetId: asset.id }) : Result.failVoid;
     });
     const selectedFile = files.find((file) => file.id === selected);
@@ -52,7 +53,7 @@ const Uploads = ({ assets, entries, onPlace }: { readonly assets: Assets['Servic
                             {...choiceLayout}
                             label="File destination"
                             onChange={(option) => uploader.setFileMeta(selectedFile.id, { destination: option.target })}
-                            options={options.map((option) => ({ ...option, isDisabled: Destination.$is('Hero')(option.target) && !Destination.$is('Hero')(selectedFile.meta.destination) && pending.some(Destination.$is('Hero')) }))}
+                            options={options.map((option) => ({ ...option, isDisabled: Uploader.Destination.$is('Hero')(option.target) && !Uploader.Destination.$is('Hero')(selectedFile.meta.destination) && pending.some(Uploader.Destination.$is('Hero')) }))}
                             value={key(selectedFile.meta.destination)}
                         />
                     ) : (

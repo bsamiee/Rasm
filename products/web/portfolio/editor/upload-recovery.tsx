@@ -4,7 +4,7 @@ import { Array, Result } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { RequestAlert } from '#/editor/request-alert.tsx';
 import { discardRequest, recoveryRequest } from '#/editor/state';
-import { queue } from '#/editor/uploader';
+import { Uploader } from '#/editor/uploader';
 import { confirmation, joinDetails } from '#/media/labels';
 import type { Recovery } from '#/model/api';
 
@@ -18,7 +18,7 @@ const UploadRecovery = () => {
         cleanup: { label: 'Remove leftover upload data', description: 'Uploaded file and its placements stay' },
         removing: { label: 'Finish removal', description: 'Deletes remaining upload data of removed file' },
     } satisfies Record<Recovery['status'], { readonly label: string; readonly description: string }>;
-    const queuedUploads = new Set(Array.filterMap(Object.values(useAtomValue(queue)), (file) => (file.meta.prepared !== undefined && file.progress.uploadComplete !== true ? Result.succeed(file.meta.prepared.asset.id) : Result.failVoid)));
+    const queuedUploads = new Set(Array.filterMap(useAtomValue(Uploader.files), (file) => (file.meta.prepared !== undefined && file.progress.uploadComplete !== true ? Result.succeed(file.meta.prepared.asset.id) : Result.failVoid)));
     return (
         <section className="upload-recovery">
             <header>

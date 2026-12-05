@@ -17,7 +17,7 @@ import { RequestAlert } from '#/editor/request-alert.tsx';
 import { busy, deleteRequest, draft, portfolio, reloadRequest, saveRequest, Tab, tab, Workspace, workspace } from '#/editor/state';
 import { UploadRecovery } from '#/editor/upload-recovery.tsx';
 import '#/editor/editor.css';
-import { Destination, nextDestination, pendingUploads } from '#/editor/uploader';
+import { Uploader } from '#/editor/uploader';
 import { confirmation, entryTitle, format } from '#/media/labels';
 import type { Assets } from '#/model/asset';
 import type { Composition } from '#/model/placement';
@@ -28,7 +28,7 @@ import { preview } from '#/site/state';
 
 const unsaved = Atom.make((get) => {
     const leaving = new AbortController();
-    if (Option.exists(AsyncResult.value(get(draft)), ({ portfolio: edited, saved }) => edited !== saved) || get(pendingUploads).length > 0) {
+    if (Option.exists(AsyncResult.value(get(draft)), ({ portfolio: edited, saved }) => edited !== saved) || get(Uploader.pending).length > 0) {
         globalThis.addEventListener('beforeunload', (event) => event.preventDefault(), { signal: leaving.signal });
     }
     get.addFinalizer(() => leaving.abort());
@@ -49,9 +49,9 @@ const DraftEditor = (state: Atom.Success<typeof draft>) => {
     const form = useRef<HTMLFormElement>(null);
     const hero = useRef<HTMLHeadingElement>(null);
     const setDraft = useAtomSet(draft);
-    const setTarget = useAtomSet(nextDestination);
+    const setTarget = useAtomSet(Uploader.destination);
     const setPreview = useAtomSet(preview);
-    const pending = useAtomValue(pendingUploads);
+    const pending = useAtomValue(Uploader.pending);
     const deletion = useAtomValue(deleteRequest);
     const working = useAtomValue(busy);
     const [operation, submit] = useAtom(saveRequest);
@@ -71,11 +71,11 @@ const DraftEditor = (state: Atom.Success<typeof draft>) => {
         target.current?.focus();
     };
     const open = (entry: Entry['id'], composition = Option.none<Composition['id']>(), target: RefObject<HTMLElement | null> = heading) => {
-        setTarget(Destination.Entry({ id: entry }));
+        setTarget(Uploader.Destination.Entry({ id: entry }));
         show(Workspace.Entry({ entry, composition }), target);
     };
     const place = (entry: Entry['id'], asset: Option.Option<keyof Assets['Service']>) => {
-        setTarget(Destination.Entry({ id: entry }));
+        setTarget(Uploader.Destination.Entry({ id: entry }));
         show(Workspace.Place({ entry, asset }), heading);
     };
     const add = (kind: Entry['kind']) => {
@@ -212,7 +212,7 @@ const DraftEditor = (state: Atom.Success<typeof draft>) => {
                                     onPlace={() => place(entering.entry.id, Option.none())}
                                     onSelect={(composition) => setView(Workspace.Entry({ entry: entering.entry.id, composition: Option.some(composition) }))}
                                     onUpload={() => {
-                                        setTarget(Destination.Entry({ id: entering.entry.id }));
+                                        setTarget(Uploader.Destination.Entry({ id: entering.entry.id }));
                                         setTab('files');
                                     }}
                                     selected={entering.composition}
@@ -260,7 +260,7 @@ const DraftEditor = (state: Atom.Success<typeof draft>) => {
                                     assets={state.assets}
                                     hero={hero}
                                     onChooseHero={() => {
-                                        setTarget(Destination.Hero());
+                                        setTarget(Uploader.Destination.Hero());
                                         setTab('files');
                                     }}
                                     portfolio={state.portfolio}

@@ -7,7 +7,7 @@ import { Array, Optic, Option, Struct } from 'effect';
 import { type Ref, useState } from 'react';
 import { Button } from 'react-aria-components';
 import { draft, entered, portfolio, updateEntry } from '#/editor/state';
-import { Destination, nextDestination, pendingUploads } from '#/editor/uploader';
+import { Uploader } from '#/editor/uploader';
 import { choiceLayout, confirmation, entryTitle, format, joinDetails, literalOptions } from '#/media/labels';
 import { Entry } from '#/model/portfolio';
 
@@ -15,12 +15,12 @@ import { Entry } from '#/model/portfolio';
 
 const EntryList = ({ entries, selected, onSelect, onRemove }: { readonly entries: readonly Entry[]; readonly selected: Option.Option<Entry['id']>; readonly onSelect: (id: Entry['id']) => void; readonly onRemove: () => void }) => {
     const setDraft = useAtomSet(draft);
-    const setTarget = useAtomSet(nextDestination);
-    const pending = useAtomValue(pendingUploads);
-    const locked = (keys: ReadonlySet<string>) => pending.some((target) => Destination.$is('Entry')(target) && keys.has(target.id));
+    const setTarget = useAtomSet(Uploader.destination);
+    const pending = useAtomValue(Uploader.pending);
+    const locked = (keys: ReadonlySet<string>) => pending.some((target) => Uploader.Destination.$is('Entry')(target) && keys.has(target.id));
     const remove = (keys: ReadonlySet<string>) => {
         setDraft(portfolio.key('entries').modify(Array.filter((candidate) => !keys.has(candidate.id))));
-        setTarget((target) => (Destination.$is('Entry')(target) && keys.has(target.id) ? Destination.Library() : target));
+        setTarget((target) => (Uploader.Destination.$is('Entry')(target) && keys.has(target.id) ? Uploader.Destination.Library() : target));
         onRemove();
     };
     return (
