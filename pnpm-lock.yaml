@@ -1310,6 +1310,9 @@ importers:
       '@rasm/agent-report':
         specifier: workspace:*
         version: link:../../protocol/report
+      '@rasm/darwin':
+        specifier: workspace:*
+        version: link:../../../macos/darwin
       '@rasm/database':
         specifier: workspace:*
         version: link:../../../data/database
@@ -1633,9 +1636,6 @@ importers:
 
   libs/typescript/macos/automation:
     dependencies:
-      '@effect/sql-sqlite-node':
-        specifier: 'catalog:'
-        version: 4.2.0(effect@4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d))
       '@rasm/database':
         specifier: workspace:*
         version: link:../../data/database
@@ -3783,6 +3783,27 @@ importers:
       vite:
         specifier: 'catalog:'
         version: 8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))
+
+  tests/libs/typescript/system/process:
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d))(redis@6.3.1(@opentelemetry/api@1.10.0))
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d))(vitest@5.1.2)
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/system/process
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d)
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))

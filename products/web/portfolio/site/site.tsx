@@ -1,6 +1,6 @@
 import { useAtom, useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react';
 import { ModalDialog } from '@rasm/react-controls/modal-dialog';
-import { Session } from '@rasm/web-hosting/session';
+import { Session } from '@rasm/web-hosting/auth/session';
 import { Match, Option } from 'effect';
 import { ArrowDown, ArrowUp, LucideProvider, Plus } from 'lucide-react';
 import { MotionConfig } from 'motion/react';

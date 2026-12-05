@@ -20,7 +20,7 @@ const isOverlappingPath = (left: string, right: string): boolean => {
     return aToB === '' || (!aToB.startsWith('..') && !isAbsolute(aToB)) || bToA === '' || (!bToA.startsWith('..') && !isAbsolute(bToA));
 };
 const stageClientAssets = Effect.fnUntraced(function* (sourceDir: string, targetOutDir: string) {
-    const destination = join(targetOutDir, 'assets');
+    const destination = join(targetOutDir, WebApp.bundle.assets);
     if (isOverlappingPath(sourceDir, destination)) {
         return yield* HostingError.of({ _tag: 'AssetStagingFailed' }, destination)();
     }
@@ -72,7 +72,7 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                     },
                     build: {
                         outDir: environments?.[WebApp.bundle.environment]?.build?.outDir ?? join(build?.outDir ?? 'dist', WebApp.bundle.environment),
-                        assetsDir: 'chunks',
+                        assetsDir: WebApp.bundle.chunks,
                         emptyOutDir: environments?.[WebApp.bundle.environment]?.build?.emptyOutDir ?? build?.emptyOutDir ?? true,
                         copyPublicDir: false,
                         sourcemap: true,

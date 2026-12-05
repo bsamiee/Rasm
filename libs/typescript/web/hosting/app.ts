@@ -12,7 +12,6 @@ type Binding = Data.TaggedEnum<{
     Text: { readonly value: string };
     Json: { readonly value: Schema.MutableJson };
 }>;
-type Environment = keyof typeof ENVIRONMENTS;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -30,11 +29,6 @@ const PositiveDuration = Schema.Duration.check(
         expected: 'a finite positive duration',
     }),
 );
-const CorsMaxAge = Schema.Duration.check(
-    Schema.makeFilter((duration) => Duration.isFinite(duration) && Duration.between(duration, { minimum: Duration.zero, maximum: Duration.days(1) }), {
-        expected: 'a finite duration between 0 and 1 day',
-    }),
-);
 const BucketAges = Schema.Record(Schema.String, PositiveDuration);
 const Bucket = Schema.Struct({
     abortMultipartUpload: PositiveDuration,
@@ -45,12 +39,13 @@ const Bucket = Schema.Struct({
         methods: Schema.NonEmptyArray(Schema.Literals(['GET', 'PUT', 'POST', 'DELETE', 'HEAD'])),
         headers: Schema.Array(Schema.NonEmptyString),
         exposeHeaders: Schema.Array(Schema.NonEmptyString),
-        maxAge: CorsMaxAge,
+        maxAge: Schema.Duration.check(
+            Schema.makeFilter((duration) => Duration.between(duration, { minimum: Duration.zero, maximum: Duration.days(1) }), {
+                expected: 'a finite duration between 0 and 1 day',
+            }),
+        ),
     }).pipe(Schema.Array, Schema.optionalKey),
 });
-const AllowedEmails = Schema.Array(Schema.NonEmptyString);
-const decodeBucket = Schema.decodeResult(Bucket, { errors: 'all' });
-const decodeAllowedEmails = Schema.decodeResult(AllowedEmails, { errors: 'all' });
 
 class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>> extends Data.Class<{
     readonly name: string;
@@ -61,47 +56,44 @@ class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.Rea
 
     static readonly Binding = Data.taggedEnum<Binding>();
     static readonly environments = ENVIRONMENTS;
-    static readonly bundle = { environment: 'node', entry: 'index' } as const;
+    static readonly bundle = { environment: 'node', entry: 'index', assets: 'assets', chunks: 'chunks' } as const;
+    static readonly workerAssets = { binding: 'ASSETS', variable: 'APP_ASSETS_BINDING' } as const;
     static readonly probes = { liveness: '/livez', readiness: '/readyz' } as const;
     static readonly environmentVariable = 'APP_ENVIRONMENT' as const;
 
     // --- [CONSTRUCTORS]
+
+    static readonly #decodeBucket = Schema.decodeResult(Bucket, { errors: 'all' });
+    static readonly #decodeAllowedEmails = Schema.decodeResult(Schema.Array(Schema.NonEmptyString), { errors: 'all' });
+    static readonly #reservedVariables: ReadonlySet<string> = new Set([WebApp.environmentVariable, WebApp.workerAssets.variable]);
 
     private constructor(props: { readonly name: string; readonly env: E; readonly access: { readonly allowedEmails: readonly string[] } }) {
         super(props);
     }
 
     static readonly make = <const B extends Record.ReadonlyRecord<string, Binding>>({ name, env, access = { allowedEmails: [] } }: { readonly name: string; readonly env: B; readonly access?: { readonly allowedEmails: readonly string[] } }): WebApp<B> => {
-        if (!APP_NAME.test(name)) {
-            throw HostingError.of({ _tag: 'InvalidConfiguration' }, 'name')();
-        }
-        const emails = decodeAllowedEmails(access.allowedEmails);
-        if (Result.isFailure(emails)) {
-            throw HostingError.of({ _tag: 'InvalidConfiguration' }, 'access.allowedEmails')(emails.failure);
-        }
         const app = new WebApp({ name, env, access });
-        for (const [variable, binding] of Record.toEntries(env)) {
-            if (!ENV_VARIABLE.test(variable) || variable === WebApp.environmentVariable) {
-                throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${variable}`)();
-            }
-            for (const environment of Struct.keys(ENVIRONMENTS)) {
-                if (app.resourceName(environment, variable).length > 63) {
-                    throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${variable}`)();
+        const environments = Struct.keys(ENVIRONMENTS);
+        const validAppName = APP_NAME.test(name) && environments.every((environment) => app.resourceName(environment).length <= 63);
+        return Result.all([
+            validAppName ? Result.void : Result.fail(HostingError.of({ _tag: 'InvalidConfiguration' }, 'name')()),
+            WebApp.#decodeAllowedEmails(access.allowedEmails).pipe(Result.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, 'access.allowedEmails'))),
+            ...Record.collect(env, (variable, binding) => {
+                const invalid = HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${variable}`);
+                if (!ENV_VARIABLE.test(variable) || WebApp.#reservedVariables.has(variable) || environments.some((environment) => app.resourceName(environment, variable).length > 63)) {
+                    return Result.fail(invalid());
                 }
-            }
-            if (WebApp.Binding.$is('Bucket')(binding)) {
-                const decoded = decodeBucket(binding);
-                if (Result.isFailure(decoded)) {
-                    throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${variable}`)(decoded.failure);
-                }
-            }
-        }
-        return app;
+                return WebApp.Binding.$is('Bucket')(binding) ? WebApp.#decodeBucket(binding).pipe(Result.mapError(invalid)) : Result.void;
+            }),
+        ]).pipe(
+            Result.map(() => app),
+            Result.getOrThrow,
+        );
     };
 
     // --- [NAMING]
 
-    resourceName(environment: Environment, ...variables: readonly string[]) {
+    resourceName(environment: keyof typeof ENVIRONMENTS, ...variables: readonly string[]) {
         return `${[this.name, ...variables].filter(String.isNonEmpty).map(flow(String.toLowerCase, String.snakeToKebab)).join('-')}${ENVIRONMENTS[environment].suffix}`;
     }
 }

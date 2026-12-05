@@ -7,7 +7,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { routed } from '@rasm/testing/playwright';
 import { WebApp } from '@rasm/web-hosting/app';
-import { Identity } from '@rasm/web-hosting/identity';
+import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Cause, Effect, FileSystem, Function, Layer, Schedule, Schema } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { ChildProcess } from 'effect/process';

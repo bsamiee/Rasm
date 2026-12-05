@@ -1,6 +1,6 @@
 import { useAtomSet } from '@effect/atom-react';
 import { Field } from '@rasm/react-controls/field';
-import { Session } from '@rasm/web-hosting/session';
+import { Session } from '@rasm/web-hosting/auth/session';
 import { Optic } from 'effect';
 import type { Atom } from 'effect/reactivity';
 import type { Ref } from 'react';

@@ -1,6 +1,6 @@
 import { Cause, Effect, Schema, type Scope, String } from 'effect';
 import { type HydrationOptions, hydrateRoot, type Root } from 'react-dom/client';
-import { Page } from '#/rendering/page';
+import { Page } from '#/react/page';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

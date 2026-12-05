@@ -10,8 +10,8 @@ import { all, type CustomResourceOptions, getProject, type Input, interpolate, j
 import { getDeviceOutput } from '@pulumi/tailscale';
 import { Secret } from '@pulumiverse/doppler';
 import { containers } from '@rasm/testing/containers';
-import type { planContainer } from '@rasm/web-hosting/deploy/container';
-import { Session } from '@rasm/web-hosting/session';
+import { Session } from '@rasm/web-hosting/auth/session';
+import type { planContainer } from '@rasm/web-hosting/node/container';
 import { Array, Data, Duration, Effect, Function, Option, Predicate, Record, String, Struct, UndefinedOr } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
 import type { configs, identified } from '#/repository-stack';

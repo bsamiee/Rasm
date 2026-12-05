@@ -6,7 +6,7 @@ import type { ErrorInfo } from 'react';
 import { type BootstrapScriptDescriptor, renderToReadableStream } from 'react-dom/server';
 import { HostingError } from '#/error';
 import { Security } from '#/http/security';
-import { Page } from '#/rendering/page';
+import { Page } from '#/react/page';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -55,7 +55,7 @@ const HTML_OMIT_ATTRS: ReadonlySet<string> = new Set(['lang', 'dir']);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/rendering/renderer', {
+class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/react/renderer', {
     make: Effect.fnUntraced(function* ({ readTemplate, cache = true, mode = 'stream', awaitAllReady, abortTimeout = DEFAULT_ABORT_TIMEOUT, security }: RendererConfig) {
         const load = (path: string) => readTemplate(path).pipe(Effect.flatMap((source) => parseShell(path, source)));
         const shell = cache
@@ -79,13 +79,13 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/rendering/
             readTemplate: (path) =>
                 Effect.tryPromise({
                     try: (signal) => assets.fetch(new Request(new URL(path, 'http://localhost'), { signal })),
-                    catch: HostingError.of({ _tag: 'TemplateUnavailable', status: HttpStatus.fromLiteral('ServiceUnavailable') }, path),
+                    catch: HostingError.of({ _tag: 'TemplateUnavailable' }, path),
                 }).pipe(
                     Effect.flatMap((response) =>
                         response.ok
                             ? Effect.tryPromise({
                                   try: () => response.text(),
-                                  catch: HostingError.of({ _tag: 'TemplateUnavailable', status: HttpStatus.fromLiteral('BadGateway') }, path),
+                                  catch: HostingError.of({ _tag: 'TemplateUnavailable' }, path),
                               })
                             : Effect.promise(() => response.body?.cancel().catch(Function.constVoid) ?? Promise.resolve()).pipe(Effect.andThen(HostingError.of({ _tag: 'TemplateUnavailable', status: response.status }, path)())),
                     ),

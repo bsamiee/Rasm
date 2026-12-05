@@ -6,7 +6,7 @@ import { HttpServerRespondable, HttpStatus, ProblemDetails } from 'effect/http';
 class HostingError
     extends Schema.TaggedError<HostingError, { readonly brand: unique symbol }>()('HostingError', {
         reason: Schema.TaggedUnion({
-            TemplateUnavailable: { status: Schema.Int },
+            TemplateUnavailable: { status: Schema.optionalKey(Schema.Int) },
             TemplateMalformed: {},
             RenderFailed: {},
             RenderTimeout: {},
@@ -27,20 +27,13 @@ class HostingError
 {
     // --- [TABLES]
 
-    static readonly #byReason = {
+    static readonly #defaultMeta = { status: 'InternalServerError', severity: 'Error' } as const satisfies { readonly status: HttpStatus.Literal; readonly severity: LogLevel.Severity };
+    static readonly #overrides: Partial<Record<HostingError['reason']['_tag'], { readonly status: HttpStatus.Literal; readonly severity: LogLevel.Severity }>> = {
         TemplateUnavailable: { status: 'ServiceUnavailable', severity: 'Warn' },
-        TemplateMalformed: { status: 'InternalServerError', severity: 'Error' },
-        RenderFailed: { status: 'InternalServerError', severity: 'Error' },
         RenderTimeout: { status: 'ServiceUnavailable', severity: 'Warn' },
-        InvalidPolicy: { status: 'InternalServerError', severity: 'Error' },
         MissingAuthProvider: { status: 'ServiceUnavailable', severity: 'Error' },
-        UnsupportedBinding: { status: 'InternalServerError', severity: 'Error' },
-        UnsupportedConfiguration: { status: 'InternalServerError', severity: 'Error' },
-        InvalidConfiguration: { status: 'InternalServerError', severity: 'Error' },
-        BuildOutputInvalid: { status: 'InternalServerError', severity: 'Error' },
-        AssetStagingFailed: { status: 'InternalServerError', severity: 'Error' },
-        SiteAssetFailed: { status: 'InternalServerError', severity: 'Error' },
-    } as const satisfies Record<HostingError['reason']['_tag'], { readonly status: HttpStatus.Literal; readonly severity: LogLevel.Severity }>;
+    };
+    static readonly #meta = (tag: HostingError['reason']['_tag']) => HostingError.#overrides[tag] ?? HostingError.#defaultMeta;
 
     // --- [CONSTRUCTORS]
 
@@ -48,7 +41,7 @@ class HostingError
         const details = HostingError.fields.reason.matchOrElse(
             reason,
             {
-                TemplateUnavailable: ({ status }) => [`HTTP ${status}`],
+                TemplateUnavailable: ({ status }) => (status === undefined ? [] : [`HTTP ${status}`]),
                 InvalidPolicy: ({ directive }) => [directive],
                 UnsupportedBinding: ({ variable, kind }) => [variable, kind],
                 UnsupportedConfiguration: ({ fields }) => [fields.join(', ')],
@@ -62,7 +55,7 @@ class HostingError
     // --- [REPORTING]
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
-        return HostingError.#byReason[this.reason._tag].severity;
+        return HostingError.#meta(this.reason._tag).severity;
     }
 
     override get [ErrorReporter.attributes](): Record.ReadonlyRecord<string, unknown> {
@@ -72,7 +65,7 @@ class HostingError
     // --- [HTTP]
 
     [HttpServerRespondable.symbol]() {
-        const { status } = HostingError.#byReason[this.reason._tag];
+        const { status } = HostingError.#meta(this.reason._tag);
         return Effect.succeed(
             ProblemDetails.toResponse({
                 type: ProblemDetails.blankType,

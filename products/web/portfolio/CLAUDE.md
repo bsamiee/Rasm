@@ -150,7 +150,7 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 - `server/documents.ts` serves the production content security policy, merging the storage origin into `connect-src` for allowed sessions via `Security.csp.merge`
 - `Renderer.render` adds one nonce per response to `script-src` for scripts React streams, and sets no header when no CSP is passed
 
-[IDENTITY]: Handlers read the signed-in user of each request through `Identity` of `@rasm/web-hosting/identity`, and browser views read `Session` of `@rasm/web-hosting/session`, which holds the session schema and sign-in and sign-out paths:
+[IDENTITY]: Handlers read the signed-in user of each request through `Identity` of `@rasm/web-hosting/auth/identity`, and browser views read `Session` of `@rasm/web-hosting/auth/session`, which holds the session schema and sign-in and sign-out paths:
 - `ACCESS` holds one access source as JSON, source `ForwardAuth` reading headers a proxy sets
 - Source `CloudflareAccess` verifies a Cloudflare Access token from its header or `CF_Authorization` cookie
 - `vite dev` with no `ACCESS` serves a development sign-in page when enabled, and a production build with no `ACCESS` refuses to start when `access.allowedEmails` is non-empty

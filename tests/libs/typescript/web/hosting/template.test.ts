@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
-import { Page } from '@rasm/web-hosting/rendering/page';
-import { Renderer } from '@rasm/web-hosting/rendering/renderer';
-import { Security } from '@rasm/web-hosting/security';
+import { Security } from '@rasm/web-hosting/http/security';
+import { Page } from '@rasm/web-hosting/react/page';
+import { Renderer } from '@rasm/web-hosting/react/renderer';
 import { Array, Cause, Deferred, Effect, Function, Option, pipe, Predicate, Record, Schema, Sink, Stream, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpEffect, HttpServerResponse } from 'effect/http';

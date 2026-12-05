@@ -10,7 +10,7 @@ import { WebApp } from '#/app';
 import { Identity } from '#/auth/identity';
 import { HostingError } from '#/error';
 import { Security } from '#/http/security';
-import type { Renderer } from '#/rendering/renderer';
+import type { Renderer } from '#/react/renderer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -8,10 +8,10 @@ import { NodeTelemetry } from '@rasm/telemetry/node';
 import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Option, Path, type Record, String } from 'effect';
 import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStaticServer, HttpStatus } from 'effect/http';
 import { NetAddress } from 'effect/net';
-import type { WebApp } from '#/app';
+import { WebApp } from '#/app';
 import { HostingError } from '#/error';
 import { mount } from '#/http/mount';
-import { Renderer } from '#/rendering/renderer';
+import { Renderer } from '#/react/renderer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -71,12 +71,12 @@ const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][strin
     const application = Layer.unwrap(
         Effect.gen(function* () {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const root = path.resolve(assetsRoot ?? path.join(process.argv[1] === undefined ? process.cwd() : path.dirname(process.argv[1]), 'assets'));
+            const root = path.resolve(assetsRoot ?? path.join(process.argv[1] === undefined ? process.cwd() : path.dirname(process.argv[1]), WebApp.bundle.assets));
             const readTemplate = (templatePath: string) => {
                 const normalized = templatePath === '/' || templatePath.endsWith('/') ? `${String.replace(/^\/+/u, '')(templatePath)}index.html` : String.replace(/^\/+/u, '')(templatePath);
-                return Effect.fromOption(path.resolveWithin(root, normalized), HostingError.of({ _tag: 'TemplateUnavailable', status: HttpStatus.fromLiteral('ServiceUnavailable') }, templatePath)).pipe(
+                return Effect.fromOption(path.resolveWithin(root, normalized), HostingError.of({ _tag: 'TemplateUnavailable' }, templatePath)).pipe(
                     Effect.flatMap(fs.readFileString),
-                    Effect.mapError((cause) => (cause._tag === 'HostingError' ? cause : HostingError.of({ _tag: 'TemplateUnavailable', status: HttpStatus.fromLiteral('ServiceUnavailable') }, templatePath)(cause))),
+                    Effect.mapError((cause) => (cause._tag === 'HostingError' ? cause : HostingError.of({ _tag: 'TemplateUnavailable' }, templatePath)(cause))),
                 );
             };
             const rendererLayer = Renderer.layer({ ...rendererOptions, readTemplate });
@@ -93,7 +93,7 @@ const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][strin
             const serveStatic = (request: HttpServerRequest.HttpServerRequest) =>
                 Option.match(resolveStaticRelativePath(path, root, request), {
                     onNone: () => Effect.succeed(notFound),
-                    onSome: (relative) => (relative.startsWith(`assets${path.sep}`) || relative.startsWith(`chunks${path.sep}`) ? immutableFiles : revalidatedFiles),
+                    onSome: (relative) => (relative.startsWith(`${WebApp.bundle.assets}${path.sep}`) || relative.startsWith(`${WebApp.bundle.chunks}${path.sep}`) ? immutableFiles : revalidatedFiles),
                 });
             return Layer.mergeAll(mounted, HttpRouter.add('GET', '/index.html', HttpServerResponse.redirect('/', { status: HttpStatus.fromLiteral('PermanentRedirect') })), HttpRouter.add('GET', '/*', serveStatic));
         }),

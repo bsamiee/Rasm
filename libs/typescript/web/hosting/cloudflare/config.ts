@@ -2,7 +2,6 @@ import { type BindingDevOptions, bindings, type HyperdriveBindingOptions, type W
 import { Array, Predicate, Record, String } from 'effect';
 import { CorePaths } from 'miniflare';
 import { WebApp } from '#/app';
-import { WorkerAssets } from '#/cloudflare/assets';
 import { HostingError } from '#/error';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -26,7 +25,7 @@ const cloudflareConfig = <const E extends AppEnv, const W extends WorkerOptions<
     const hasLocalBuckets = Record.some(app.env, (binding, variable) => WebApp.Binding.$is('Bucket')(binding) && devMap[variable]?.remote !== true);
     const workerEnv: NonNullable<WorkerConfig['env']> = worker.env ?? {};
     const [explicitBinding, ...additionalBindings] = Record.keys(Record.filter(workerEnv, (entry) => entry !== false && entry?.type === 'assets'));
-    const { bindingVariable, defaultBinding } = WorkerAssets;
+    const { variable: bindingVariable, binding: defaultBinding } = WebApp.workerAssets;
     if (Object.hasOwn(app.env, bindingVariable) || Object.hasOwn(workerEnv, bindingVariable)) {
         throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${bindingVariable}`)();
     }

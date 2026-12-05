@@ -4,6 +4,6 @@
         "lib": ["esnext", "dom"],
         "types": []
     },
-    "include": ["rendering/hydrate.ts"],
+    "include": ["react/hydrate.ts"],
     "references": [{ "path": "./tsconfig.lib.json" }]
 }

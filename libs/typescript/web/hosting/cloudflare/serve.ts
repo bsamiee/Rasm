@@ -1,13 +1,12 @@
 import { Config, type Context, Effect, Layer, Option, Predicate, type Record, Redacted, Schema, Struct } from 'effect';
 import { Aead, Cipher, Digest, Kdf, KeyAgreement, KeyWrap, Mac, SecureRandom, Signature } from 'effect/crypto';
-import { FetchHttpClient, HttpRouter, HttpStatus } from 'effect/http';
+import { FetchHttpClient, HttpRouter } from 'effect/http';
 import { KeyValueStore } from 'effect/persistence';
 import { WebApp } from '#/app';
-import { WorkerAssets } from '#/cloudflare/assets';
 import { Worker } from '#/cloudflare/worker';
 import { HostingError } from '#/error';
 import { mount } from '#/http/mount';
-import { Renderer } from '#/rendering/renderer';
+import { Renderer } from '#/react/renderer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -104,15 +103,15 @@ const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][strin
                 kv: (variable) => Effect.map(readBinding('kv', variable), kvStoreLayer),
                 json: readEnv,
             };
-            const assetName = yield* Schema.decodeUnknownEffect(AssetBindingName)(readEnv(WorkerAssets.bindingVariable));
-            const assetBinding = assetName ?? WorkerAssets.defaultBinding;
+            const assetName = yield* Schema.decodeUnknownEffect(AssetBindingName)(readEnv(WebApp.workerAssets.variable));
+            const assetBinding = assetName ?? WebApp.workerAssets.binding;
             const rawAssets = assetName === null ? undefined : readEnv(assetBinding);
             const assets = yield* rawAssets === undefined && Predicate.isNullish(assetName) ? Effect.undefined : Schema.decodeUnknownEffect(WorkerBinding.assets)(rawAssets).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${assetBinding}`)));
             const rendererLayer =
                 assets === undefined
                     ? Renderer.layer({
                           ...rendererOptions,
-                          readTemplate: (path) => HostingError.of({ _tag: 'TemplateUnavailable', status: HttpStatus.fromLiteral('ServiceUnavailable') }, path)(),
+                          readTemplate: (path) => HostingError.of({ _tag: 'TemplateUnavailable' }, path)(),
                       })
                     : Renderer.fromFetcher(assets, rendererOptions);
             const services = Layer.mergeAll(rendererLayer, webCryptoLayer, FetchHttpClient.layer);

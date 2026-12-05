@@ -1,5 +1,5 @@
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Session } from '@rasm/web-hosting/session';
+import { Session } from '@rasm/web-hosting/auth/session';
 import { Array, Option, Result, Schema, SchemaTransformation } from 'effect';
 import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from 'effect/http-api';
 import { Asset, AssetId, type Assets } from '#/model/asset';

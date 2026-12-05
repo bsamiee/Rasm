@@ -4,7 +4,7 @@
         "types": ["node"]
     },
     "include": ["**/*"],
-    "exclude": ["dist", "cloudflare/serve.ts", "cloudflare/worker.ts", "rendering/hydrate.ts"],
+    "exclude": ["dist", "cloudflare/serve.ts", "cloudflare/worker.ts", "react/hydrate.ts"],
     "references": [
         {
             "path": "../../observability/telemetry/tsconfig.lib.json"

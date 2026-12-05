@@ -1,5 +1,5 @@
 import { RegistryProvider } from '@effect/atom-react';
-import { Page } from '@rasm/web-hosting/rendering/page';
+import { Page } from '@rasm/web-hosting/react/page';
 import { Bootstrap } from '#/model/api';
 import { Site } from '#/site/site.tsx';
 import { bootstrap } from '#/site/state';

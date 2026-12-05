@@ -1,8 +1,8 @@
 import { Engine } from '@rasm/database/engine';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Identity } from '@rasm/web-hosting/identity';
-import { Renderer } from '@rasm/web-hosting/rendering/renderer';
-import { Security } from '@rasm/web-hosting/security';
+import { Identity } from '@rasm/web-hosting/auth/identity';
+import { Security } from '@rasm/web-hosting/http/security';
+import { Renderer } from '@rasm/web-hosting/react/renderer';
 import { Array, Effect, Match, Schema, SchemaGetter } from 'effect';
 import { HttpEffect, HttpRouter } from 'effect/http';
 import { HttpApiBuilder, HttpApiSchema } from 'effect/http-api';
