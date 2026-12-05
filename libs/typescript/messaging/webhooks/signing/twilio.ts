@@ -1,24 +1,20 @@
-import { Array, Cause, Data, Effect, Option, Order, Redacted, Result, String } from 'effect';
+import { Array, Cause, Data, Effect, Equivalence, Option, Order, Redacted, Result, String } from 'effect';
 import { CryptoError, Digest, Mac } from 'effect/crypto';
 import { Base64, Hex } from 'effect/encoding';
-import { Headers, Url } from 'effect/http';
+import { Headers } from 'effect/http';
 import type { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/error';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface LoadedKey {
-    readonly canSign: true;
-    readonly sign: (data: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError>;
-    readonly verify: (signature: Uint8Array, data: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>;
-    readonly digest: (body: Uint8Array) => Effect.Effect<Uint8Array>;
-}
+type LoadedKey = Effect.Success<ReturnType<TwilioSignature['loadKey']>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const pairOrder = Order.Tuple([Order.String, Order.String]);
+const pairEquivalence = Equivalence.Tuple([Equivalence.String, Equivalence.String]);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -33,7 +29,7 @@ class TwilioSignature extends Data.Class<{
 
     // --- [KEYS]
 
-    loadKey(input: Redacted.Redacted<string> | Mac.Key): Effect.Effect<LoadedKey, CryptoError.CryptoError, Mac.Mac | Digest.Digest> {
+    loadKey(input: Redacted.Redacted<string> | Mac.Key) {
         return Effect.gen({ self: this }, function* () {
             if (Mac.isKey(input) && input.algorithm.name !== this.algorithm.name) {
                 return yield* new CryptoError.CryptoError({ module: 'Mac', method: 'key', reason: new CryptoError.InvalidKey({ description: `expected ${this.algorithm.name} key, received ${input.algorithm.name}` }) });
@@ -41,10 +37,10 @@ class TwilioSignature extends Data.Class<{
             const [mac, digest] = yield* Effect.all([Mac.Mac, Digest.Digest]);
             const key = Mac.isKey(input) ? input : yield* Mac.key(this.algorithm, encoder.encode(Redacted.value(input)));
             return {
-                canSign: true,
-                sign: (data) => mac.sign(key, data),
-                verify: (signature, data) => mac.verify(key, signature, data),
-                digest: (body) => digest.digest(Digest.sha256, body),
+                canSign: true as const,
+                sign: (data: Uint8Array) => mac.sign(key, data),
+                verify: (signature: Uint8Array, data: Uint8Array) => mac.verify(key, signature, data),
+                digest: (body: Uint8Array) => digest.digest(Digest.sha256, body),
             };
         });
     }
@@ -53,12 +49,10 @@ class TwilioSignature extends Data.Class<{
 
     signMessage(keys: Array.NonEmptyReadonlyArray<LoadedKey>, input: Parameters<Endpoint['protocol']['signMessage']>[1]): Effect.Effect<Headers.Headers, CryptoError.CryptoError | Cause.IllegalArgumentError> {
         return Effect.gen({ self: this }, function* () {
-            const { data } = yield* Effect.fromResult(prepareMessage(input)).pipe(
-                Effect.tap(({ digest }) => verifyBodyDigest(keys[0], input.body, digest)),
-                Effect.mapError((error) => new Cause.IllegalArgumentError(error.message)),
-            );
+            const { data, digest } = yield* Effect.fromResult(prepareMessage(input));
+            yield* verifyBodyDigest(keys[0], input.body, digest);
             return Headers.fromInput({ [this.signatureHeader]: Base64.encode(yield* keys[0].sign(data)) });
-        });
+        }).pipe(Effect.catchTag('WebhookError', ({ message }) => new Cause.IllegalArgumentError(message)));
     }
 
     verifyMessage(keys: Array.NonEmptyReadonlyArray<LoadedKey>, input: Parameters<Endpoint['protocol']['verifyMessage']>[1]): Effect.Effect<{ readonly id: Option.Option<string> }, CryptoError.CryptoError | WebhookError> {
@@ -81,13 +75,13 @@ const prepareMessage = (input: { readonly method: string; readonly url: string; 
         return Result.try({
             try: () => {
                 const text = decoder.decode(input.body);
-                const pairs = Array.dedupeAdjacentWith(Array.sort(new URLSearchParams(text.startsWith('?') ? `%3F${text.slice(1)}` : text), pairOrder), (left, right) => pairOrder(left, right) === 0);
+                const pairs = Array.dedupeAdjacentWith(Array.sort(new URLSearchParams(text.startsWith('?') ? `%3F${text.slice(1)}` : text), pairOrder), pairEquivalence);
                 return { data: encoder.encode(`${input.url}${pairs.map(([key, value]) => `${key}${value}`).join('')}`), digest: Option.none() };
             },
             catch: WebhookError.of({ _tag: 'Mismatch' }, 'body'),
         });
     }
-    const values = Result.match(Url.fromString(input.url, 'https://webhook.local'), { onSuccess: (parsed) => parsed.searchParams.getAll('bodySHA256'), onFailure: Array.empty<string> });
+    const values = URL.parse(input.url, 'https://webhook.local')?.searchParams.getAll('bodySHA256') ?? [];
     const data = encoder.encode(input.url);
     if (!Array.isReadonlyArrayNonEmpty(values)) {
         return String.toUpperCase(input.method) === 'GET' && input.body.length === 0 ? Result.succeed({ data, digest: Option.none() }) : Result.fail(WebhookError.of({ _tag: 'Unsigned' }, 'bodySHA256')());

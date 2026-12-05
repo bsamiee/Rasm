@@ -13,7 +13,7 @@ import { Tailscale } from '@rasm/webhooks/providers/tailscale';
 import { Vercel } from '@rasm/webhooks/providers/vercel';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
-import { HttpSignature } from '@rasm/webhooks/signing/rfc9421';
+import { HttpSignature } from '@rasm/webhooks/signing/http-signature';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { CloudEvent, HTTP as CloudEventsHttp } from 'cloudevents';
 import { Array, Cause, DateTime, Effect, Exit, Fiber, Function, Layer, Metric, Option, Queue, Record, Redacted, Ref, Result, Schedule, Schema, type Scope, Struct } from 'effect';

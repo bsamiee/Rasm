@@ -4,7 +4,7 @@ import { Destination } from '@rasm/webhooks/destination';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { Tailscale } from '@rasm/webhooks/providers/tailscale';
 import { Receiver } from '@rasm/webhooks/receiver';
-import { HttpSignature } from '@rasm/webhooks/signing/rfc9421';
+import { HttpSignature } from '@rasm/webhooks/signing/http-signature';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { Duration, Effect, Equal, Function, Layer, Option, Record, Redacted, Result, Schema, Struct } from 'effect';
 import { Digest, Mac, SecureRandom } from 'effect/crypto';

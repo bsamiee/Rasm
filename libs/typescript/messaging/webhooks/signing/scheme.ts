@@ -1,14 +1,12 @@
 import { Array, Bytes, Cause, Data, DateTime, Duration, Effect, Function, Option, Redacted, Result, Schema, SchemaGetter, String } from 'effect';
 import { CryptoError, Digest, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { Base64, type EncodingError, Hex } from 'effect/encoding';
-import { Headers, Url } from 'effect/http';
+import { Headers } from 'effect/http';
 import type { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/error';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type SignInput = Parameters<Endpoint['protocol']['signMessage']>[1];
-type VerifyInput = Parameters<Endpoint['protocol']['verifyMessage']>[1];
 type Ed25519Key = Signature.PrivateKey<Signature.Ed25519> | Signature.PublicKey<Signature.Ed25519>;
 interface ByteEncoding {
     readonly encode: (bytes: Uint8Array) => string;
@@ -27,32 +25,14 @@ interface LoadedKey<ESign> {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8');
 const challengeDomain = encoder.encode('wev-v1');
-const secretPrefix = 'whsec_';
-const privatePrefix = 'whsk_';
-const publicPrefix = 'whpk_';
+const prefixes = { secret: 'whsec_', private: 'whsk_', public: 'whpk_' } as const;
 const utf8Encoding: ByteEncoding = { encode: (bytes) => decoder.decode(bytes), decode: (text) => Result.succeed(encoder.encode(text)) };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeEpochSeconds = Schema.decodeResult(
-    Schema.String.check(Schema.isPattern(/^\d+$/u)).pipe(
-        Schema.decodeTo(Schema.FiniteFromString),
-        Schema.decodeTo(Schema.DateTimeUtcFromMillis, {
-            decode: SchemaGetter.transform((seconds) => seconds * 1000),
-            encode: SchemaGetter.forbiddenEncoding,
-        }),
-    ),
-);
-
 class SymmetricKey extends Data.Class<{ readonly algorithm: Mac.Algorithm; readonly label: string }> {
     load(input: Redacted.Redacted<string> | Mac.Key) {
         return loadMacKey(this.label, this.algorithm, Mac.isKey(input) ? input : Mac.key(this.algorithm, encoder.encode(Redacted.value(input))));
-    }
-}
-
-class PrehashedEd25519Key extends Data.Class<{ readonly endpointId: string }> {
-    load(input: Redacted.Redacted<string> | Ed25519Key) {
-        return loadEd25519Key('v2a', Redacted.isRedacted(input) ? input.pipe(Redacted.value, decodePrefixedEd25519) : input, Effect.asSome(Digest.Digest), this.endpointId);
     }
 }
 
@@ -76,34 +56,29 @@ const standardKey = {
             return loadEd25519Key('v1a', input, Effect.succeedNone);
         }
         const text = Redacted.value(input);
-        if (text.startsWith(privatePrefix) || text.startsWith(publicPrefix)) {
+        if (text.startsWith(prefixes.private) || text.startsWith(prefixes.public)) {
             return loadEd25519Key('v1a', decodePrefixedEd25519(text), Effect.succeedNone);
         }
-        return loadMacKey(
-            'v1',
-            Mac.hmacSha256,
-            Base64.decode(stripPrefix(text, secretPrefix)).pipe(
-                Effect.fromResult,
-                Effect.flatMap((bytes) => Mac.key(Mac.hmacSha256, bytes)),
-            ),
+        const key = Base64.decode(stripPrefix(text, prefixes.secret)).pipe(
+            Effect.fromResult,
+            Effect.flatMap((bytes) => Mac.key(Mac.hmacSha256, bytes)),
         );
+        return loadMacKey('v1', Mac.hmacSha256, key);
     },
 };
 
 const discordKey = {
-    load: (input: Redacted.Redacted<string> | Ed25519Key) =>
-        loadEd25519Key(
-            '',
-            Redacted.isRedacted(input)
-                ? input.pipe(
-                      Redacted.value,
-                      Hex.decode,
-                      Effect.fromResult,
-                      Effect.flatMap((bytes) => Signature.publicKey(Signature.ed25519, bytes)),
-                  )
-                : input,
-            Effect.succeedNone,
-        ),
+    load: (input: Redacted.Redacted<string> | Ed25519Key) => {
+        const key = Redacted.isRedacted(input)
+            ? input.pipe(
+                  Redacted.value,
+                  Hex.decode,
+                  Effect.fromResult,
+                  Effect.flatMap((bytes) => Signature.publicKey(Signature.ed25519, bytes)),
+              )
+            : input;
+        return loadEd25519Key('', key, Effect.succeedNone);
+    },
 };
 
 class Scheme<out ESecret = EncodingError.EncodingError, out ESign = CryptoError.CryptoError | Cause.IllegalArgumentError, out R = Mac.Mac | Signature.Signature, in K = Redacted.Redacted<string> | Mac.Key | Ed25519Key> extends Data.Class<{
@@ -211,14 +186,14 @@ class Scheme<out ESecret = EncodingError.EncodingError, out ESign = CryptoError.
 
     static readonly generateSecret = Effect.fn('Scheme.generateSecret')(function* () {
         const random = yield* SecureRandom.SecureRandom;
-        return Redacted.make(`${secretPrefix}${Base64.encode(yield* random.randomBytes(32))}`);
+        return Redacted.make(`${prefixes.secret}${Base64.encode(yield* random.randomBytes(32))}`);
     });
 
     static readonly generateKeyPair = Effect.fn('Scheme.generateKeyPair')(function* () {
         const signer = yield* Signature.Signature;
         const { privateKey, publicKey } = yield* signer.generateKeyPair(Signature.ed25519);
         const [seed, rawPublic] = yield* Effect.all([Signature.toBytes(privateKey), Signature.toBytes(publicKey)]);
-        return { privateKey: Redacted.make(`${privatePrefix}${Base64.encode(seed)}`), publicKey: `${publicPrefix}${Base64.encode(rawPublic)}` };
+        return { privateKey: Redacted.make(`${prefixes.private}${Base64.encode(seed)}`), publicKey: `${prefixes.public}${Base64.encode(rawPublic)}` };
     });
 
     // --- [KEYS]
@@ -239,11 +214,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out ESign = CryptoError.
             const headerValue = Headers.get(headers, this.signatureHeader);
             const queryParam = this.token?.queryParam;
             if (Option.isNone(headerValue) && queryParam !== undefined && url !== undefined) {
-                const queryToken = Result.getSuccess(Url.fromString(url, 'https://webhook.local')).pipe(
-                    Option.flatMapNullishOr((parsed) => parsed.searchParams.get(queryParam)),
-                    Option.filter(String.isNonEmpty),
-                );
-                const rawToken = yield* Result.fromOption(queryToken, WebhookError.of({ _tag: 'Unsigned' }, this.signatureHeader));
+                const rawToken = yield* Option.fromNullishOr(URL.parse(url, 'https://webhook.local')?.searchParams.get(queryParam)).pipe(Option.filter(String.isNonEmpty), Result.fromOption(WebhookError.of({ _tag: 'Unsigned' }, this.signatureHeader)));
                 return { id: Option.none<string>(), timestamp: Option.none<DateTime.Utc>(), content: body, signatures: [{ label: '', bytes: encoder.encode(rawToken) }], queryAuth: true };
             }
             const rawHeader = yield* Result.fromOption(headerValue, WebhookError.of({ _tag: 'Unsigned' }, this.signatureHeader));
@@ -288,23 +259,18 @@ class Scheme<out ESecret = EncodingError.EncodingError, out ESign = CryptoError.
 
     // --- [PROTOCOL]
 
-    signMessage(keys: Array.NonEmptyReadonlyArray<Pick<LoadedKey<ESign>, 'label' | 'sign'>>, input: SignInput) {
+    signMessage(keys: Array.NonEmptyReadonlyArray<Pick<LoadedKey<ESign>, 'label' | 'sign'>>, input: Parameters<Endpoint['protocol']['signMessage']>[1]) {
         const content = this.signingInput(input.id, input.now, input.body);
-        return Effect.map(
-            Effect.forEach(keys, (key) => Effect.map(key.sign(content), (bytes) => ({ label: key.label, bytes }))),
-            (signatures) => this.formatHeaders(input.id, input.now, signatures),
-        );
+        return Effect.forEach(keys, (key) => Effect.map(key.sign(content), (bytes) => ({ label: key.label, bytes }))).pipe(Effect.map((signatures) => this.formatHeaders(input.id, input.now, signatures)));
     }
 
-    verifyMessage(keys: Array.NonEmptyReadonlyArray<Pick<LoadedKey<never>, 'label' | 'verify'>>, input: VerifyInput): Effect.Effect<{ readonly id: Option.Option<string>; readonly queryAuth?: boolean | undefined }, CryptoError.CryptoError | WebhookError> {
+    verifyMessage(keys: Array.NonEmptyReadonlyArray<Pick<LoadedKey<never>, 'label' | 'verify'>>, input: Parameters<Endpoint['protocol']['verifyMessage']>[1]): Effect.Effect<{ readonly id: Option.Option<string>; readonly queryAuth?: boolean | undefined }, CryptoError.CryptoError | WebhookError> {
         return Effect.gen({ self: this }, function* () {
             const parsed = yield* Effect.fromResult(this.parse(input.headers, input.body, input.url));
             const candidates = Array.cartesian(keys, parsed.signatures).filter(([key, { label }]) => label === key.label);
-            yield* Effect.fromOption(yield* Effect.findFirst(candidates, ([key, { bytes }]) => key.verify(bytes, parsed.content)), WebhookError.of({ _tag: 'Mismatch' }, this.signatureHeader));
-            const stale = parsed.timestamp.pipe(
-                Option.map((ts) => Duration.abs(DateTime.distance(input.now, ts))),
-                Option.filter(Duration.isGreaterThan(input.tolerance)),
-            );
+            const matched = yield* Effect.findFirst(candidates, ([key, { bytes }]) => key.verify(bytes, parsed.content));
+            yield* Effect.fromOption(matched, WebhookError.of({ _tag: 'Mismatch' }, this.signatureHeader));
+            const stale = parsed.timestamp.pipe(Option.map(DateTime.distance(input.now)), Option.map(Duration.abs), Option.filter(Duration.isGreaterThan(input.tolerance)));
             if (Option.isSome(stale)) {
                 return yield* WebhookError.of({ _tag: 'Stale', skew: stale.value }, this.signatureHeader)();
             }
@@ -328,8 +294,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out ESign = CryptoError.
     }
 
     get verifyChallengeKeys() {
-        const label = this.challenge;
-        const { signatureHeader } = this;
+        const { challenge: label, signatureHeader } = this;
         return label === undefined
             ? undefined
             : (keys: Array.NonEmptyReadonlyArray<Pick<LoadedKey<never>, 'challenge'>>, challenge: string, header: string): Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError> => {
@@ -346,17 +311,18 @@ class Scheme<out ESecret = EncodingError.EncodingError, out ESign = CryptoError.
 
     signChallenge(secret: K, challenge: string): Effect.Effect<string, ESecret | CryptoError.CryptoError | Cause.IllegalArgumentError, R | Mac.Mac> {
         const label = this.challenge;
-        return label === undefined ? new Cause.IllegalArgumentError(`${this.signatureHeader}: scheme does not define an endpoint verification challenge`) : Effect.flatMap(this.loadKey(secret), (loaded) => deriveChallenge(this.signatureHeader, loaded, label, challenge));
+        return label === undefined ? unsupportedChallenge(this.signatureHeader) : Effect.flatMap(this.loadKey(secret), (loaded) => deriveChallenge(this.signatureHeader, loaded, label, challenge));
     }
 
     verifyChallenge(secrets: Array.NonEmptyReadonlyArray<K>, challenge: string, header: string): Effect.Effect<void, ESecret | CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError, R | Mac.Mac> {
         const verify = this.verifyChallengeKeys;
-        return verify === undefined
-            ? new Cause.IllegalArgumentError(`${this.signatureHeader}: scheme does not define an endpoint verification challenge`)
-            : Effect.flatMap(
-                  Effect.forEach(secrets, (secret) => this.loadKey(secret)),
-                  (keys) => verify(keys, challenge, header),
-              );
+        return verify === undefined ? unsupportedChallenge(this.signatureHeader) : Effect.forEach(secrets, (secret) => this.loadKey(secret)).pipe(Effect.flatMap((keys) => verify(keys, challenge, header)));
+    }
+}
+
+class PrehashedEd25519Key extends Data.Class<{ readonly endpointId: string }> {
+    load(input: Redacted.Redacted<string> | Ed25519Key) {
+        return loadEd25519Key('v2a', Redacted.isRedacted(input) ? input.pipe(Redacted.value, decodePrefixedEd25519) : input, Effect.asSome(Digest.Digest), this.endpointId);
     }
 }
 
@@ -364,22 +330,30 @@ class Scheme<out ESecret = EncodingError.EncodingError, out ESign = CryptoError.
 
 const stripPrefix = (text: string, prefix: string) => (text.startsWith(prefix) ? text.slice(prefix.length) : text);
 
+const unsupportedChallenge = (signatureHeader: string) => new Cause.IllegalArgumentError(`${signatureHeader}: scheme does not define an endpoint verification challenge`);
+
+const decodeEpochSeconds = Schema.decodeResult(
+    Schema.String.check(Schema.isPattern(/^\d+$/u)).pipe(
+        Schema.decodeTo(Schema.FiniteFromString),
+        Schema.decodeTo(Schema.DateTimeUtcFromMillis, {
+            decode: SchemaGetter.transform((seconds) => seconds * 1000),
+            encode: SchemaGetter.forbiddenEncoding,
+        }),
+    ),
+);
+
 const decodePrefixedEd25519 = (text: string): Effect.Effect<Ed25519Key, EncodingError.EncodingError | CryptoError.CryptoError> => {
-    const isPrivate = text.startsWith(privatePrefix);
-    const raw = stripPrefix(text, isPrivate ? privatePrefix : publicPrefix);
-    return Base64.decode(raw).pipe(
+    const isPrivate = text.startsWith(prefixes.private);
+    return Base64.decode(stripPrefix(text, isPrivate ? prefixes.private : prefixes.public)).pipe(
         Effect.fromResult,
         Effect.flatMap((bytes): Effect.Effect<Ed25519Key, CryptoError.CryptoError> => (isPrivate ? Signature.privateKey(Signature.ed25519, bytes) : Signature.publicKey(Signature.ed25519, bytes))),
     );
 };
 
-const deriveChallenge = (signatureHeader: string, key: Pick<LoadedKey<never>, 'challenge'>, label: string, challenge: string) =>
-    Effect.fromNullishOr(key.challenge).pipe(
-        Effect.mapError(() => new Cause.IllegalArgumentError(`${signatureHeader}: key cannot derive endpoint verification challenge`)),
-        Effect.flatMap((derive) => derive(label, challenge)),
-    );
+const deriveChallenge = (signatureHeader: string, key: Pick<LoadedKey<never>, 'challenge'>, label: string, challenge: string): Effect.Effect<string, CryptoError.CryptoError | Cause.IllegalArgumentError> =>
+    key.challenge === undefined ? new Cause.IllegalArgumentError(`${signatureHeader}: key cannot derive endpoint verification challenge`) : key.challenge(label, challenge);
 
-const makeChallenge = (mac: Mac.Mac['Service'], endpointKey: Uint8Array) =>
+const makeChallenge = (mac: Mac.Mac['Service']) => (endpointKey: Uint8Array) =>
     Effect.fnUntraced(function* (label: string, challenge: string) {
         const rootKey = yield* Mac.key(Mac.hmacSha256, endpointKey);
         const derived = yield* mac.sign(rootKey, challengeDomain);
@@ -388,18 +362,20 @@ const makeChallenge = (mac: Mac.Mac['Service'], endpointKey: Uint8Array) =>
         return `${label},${Base64.encode(tag)}`;
     });
 
+const readExtractable = (effect: Effect.Effect<Uint8Array, CryptoError.CryptoError>): Effect.Effect<Option.Option<Uint8Array>, CryptoError.CryptoError> => effect.pipe(Effect.asSome, Effect.catchReason('CryptoError', 'NotExtractable', Function.constant(Effect.succeedNone)));
+
 const loadMacKey = Effect.fnUntraced(function* <EKey = never>(label: string, algorithm: Mac.Algorithm, input: Mac.Key | Effect.Effect<Mac.Key, EKey>) {
     const key = Effect.isEffect(input) ? yield* input : input;
     if (key.algorithm.name !== algorithm.name) {
         return yield* new CryptoError.CryptoError({ module: 'Mac', method: 'key', reason: new CryptoError.InvalidKey({ description: `expected ${algorithm.name} key, received ${key.algorithm.name}` }) });
     }
-    const [mac, bytes] = yield* Effect.all([Mac.Mac, Effect.option(Mac.toBytes(key))]);
+    const [mac, bytes] = yield* Effect.all([Mac.Mac, readExtractable(Mac.toBytes(key))]);
     return {
         label,
         canSign: true,
         sign: (content: Uint8Array) => mac.sign(key, content),
         verify: (signature: Uint8Array, content: Uint8Array) => mac.verify(key, signature, content),
-        challenge: Option.getOrUndefined(Option.map(bytes, (raw) => makeChallenge(mac, raw))),
+        challenge: Option.getOrUndefined(Option.map(bytes, makeChallenge(mac))),
     };
 });
 
@@ -409,7 +385,8 @@ const loadEd25519Key = Effect.fnUntraced(function* <EKey = never, RHash = never>
     const hash = Option.match(digest, { onNone: () => Effect.succeed<Uint8Array>, onSome: (service) => (content: Uint8Array) => service.digest(Digest.sha256, content) });
     const isPrivate = Signature.isPrivateKey(key);
     const publicKey = isPrivate ? yield* signer.publicKeyOf(key) : key;
-    const challenge = endpointId !== undefined && Option.isSome(mac) ? Option.getOrUndefined(Option.map(yield* Effect.option(Signature.toBytes(publicKey)), (raw) => makeChallenge(mac.value, Bytes.concat([raw, encoder.encode(`.${endpointId}`)])))) : undefined;
+    const rawPublic = endpointId !== undefined && Option.isSome(mac) ? yield* readExtractable(Signature.toBytes(publicKey)) : Option.none<Uint8Array>();
+    const challenge = endpointId !== undefined && Option.isSome(mac) && Option.isSome(rawPublic) ? makeChallenge(mac.value)(Bytes.concat([rawPublic.value, encoder.encode(`.${endpointId}`)])) : undefined;
     return {
         label,
         canSign: isPrivate,

@@ -3,7 +3,7 @@ import { Destination } from '@rasm/webhooks/destination';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
-import { HttpSignature } from '@rasm/webhooks/signing/rfc9421';
+import { HttpSignature } from '@rasm/webhooks/signing/http-signature';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { TwilioSignature } from '@rasm/webhooks/signing/twilio';
 import { Bytes, Cause, DateTime, Duration, Effect, Function, Option, Record, Redacted, Schema } from 'effect';
