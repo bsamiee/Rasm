@@ -30,10 +30,10 @@ interface Typesetter {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MODES = { kern: { restores: false, shapes: true }, replace: { restores: true, shapes: true }, restore: { restores: true, shapes: false } } as const;
-const SHAPING = ['item', 'features', 'language', 'script', 'direction', 'vertical', 'clusterLevel', 'flags'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const SHAPING = Struct.omit(ShapedText.Run.fields, ['text', 'kerns']);
 const FONT = Schema.String.annotate({ description: 'Font, PostScript, or full name, or family name for its Regular or first face' });
 const TARGET = Schema.String.annotate({ description: 'Text or text container specifier' });
 const Typesetting = Schema.Struct({ target: TARGET.annotate({ description: 'Text or text container specifier, / for text defaults' }), settings: Schema.OptionFromOptionalKey(TextStyle.Partial.check(Schema.isMinProperties(1))) });
@@ -45,7 +45,7 @@ const Tools = Toolkit.make(
         parameters: Face.Instance.pipe(
             Schema.fieldsAssign({
                 text: Schema.OptionFromOptionalKey(ShapedText.Run.fields.text.annotate({ description: 'Text shaped, face alone when absent' })),
-                ...Struct.pick(ShapedText.Run.fields, SHAPING),
+                ...SHAPING,
                 name: FONT,
                 width: Schema.OptionFromOptionalKey(Schema.Finite.annotate({ description: 'Line width in em to justify text to' })),
                 settings: TextStyle.Partial.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
@@ -93,7 +93,7 @@ const Tools = Toolkit.make(
 
 const specimen = Effect.fnUntraced(function* (data: FontSource, given: Tool.Parameters<typeof Tools.tools.font>) {
     const face = yield* Face.open(data, Struct.pick(given, Struct.keys(Face.Instance.fields)));
-    const run = Option.map(given.text, (text) => ShapedText.Run.make({ ...Struct.pick(given, SHAPING), text }));
+    const run = Option.map(given.text, (text) => ShapedText.Run.make({ ...Struct.pick(given, Struct.keys(SHAPING)), text }));
     const settings = yield* TextStyle.merge(TextStyle.make({}), Struct.evolve(given.settings, { features: (features = {}) => face.layout.exclusive(features) }));
     const natural = Option.map(run, (shaping) => ShapedText.of(face, shaping, settings));
     const justified = Option.map(Option.all([run, given.width]), ([shaping, width]) => Line.of([{ face, run: shaping, settings }], width));

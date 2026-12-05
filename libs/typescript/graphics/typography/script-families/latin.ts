@@ -91,7 +91,7 @@ const calibrate = (face: Face): Calibration => {
     const height = Record.map(CASES, ({ height: letter, metric }) => Option.orElse(face.metrics[metric], () => face.height(letter.codePointAt(0) ?? 0)));
     const zones = Record.map(CASES, ({ round }, kind): Option.Option<Zone> => Option.map(height[kind], (top) => Option.match(extent(round), { onNone: () => [0, top] as const, onSome: ([bottom, peak]) => [Math.min(0, bottom), Math.max(top, peak)] as const })));
     const kernings = new Map<string, number>();
-    const readStated = (first: string, second: string) => kernings.getOrInsertComputed(`${first}\t${second}`, () => ShapedText.kerning(face, ShapedText.Run.make({ text: `${first}${second}` }))(Span.make({ start: 0, end: first.length }), Span.make({ start: first.length, end: first.length + second.length })));
+    const readStated = (first: string, second: string) => kernings.getOrInsertComputed(`${first}\t${second}`, () => ShapedText.measureKerning(face, ShapedText.Run.make({ text: `${first}${second}` }))(Span.make({ start: 0, end: first.length }), Span.make({ start: first.length, end: first.length + second.length })));
     const drawn = CANDIDATES.filter((character) => face.draws(character));
     const pairs = Array.cartesian(drawn, drawn).filter(([first, second]) => LETTER.test(`${first}${second}`));
     const kerned = pairs.filter(([first, second]) => readStated(first, second) !== 0);

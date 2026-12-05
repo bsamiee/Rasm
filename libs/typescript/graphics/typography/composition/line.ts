@@ -39,7 +39,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     get extents() {
         const visual = Bidi.reorderVisual(this.runs.map(Struct.get('level'))).map((index) => Array.getUnsafe(this.runs, index));
         const [, boxes] = Array.mapAccum(visual, this.offset, (left, { shaped }) => [left + shaped.advance, Option.map(shaped.extents, (box) => ({ ...box, minX: box.minX + left, maxX: box.maxX + left }))] as const);
-        return ShapedText.enclosing(Array.getSomes(boxes));
+        return ShapedText.enclose(Array.getSomes(boxes));
     }
 }
 

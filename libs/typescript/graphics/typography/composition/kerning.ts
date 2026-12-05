@@ -67,7 +67,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     readonly #outlines = new Map<Face, Map<number, ReturnType<typeof Profile.outline>>>();
     readonly #profiles = new Map<string, Profile>();
     readonly #calibrations = new Map<Face, Map<typeof ScriptFamily.Type, Calibration>>();
-    readonly #kernings = new Map<string, ReturnType<typeof ShapedText.kerning>>();
+    readonly #kernings = new Map<string, ReturnType<typeof ShapedText.measureKerning>>();
 
     bidi(direction: TextStyle['direction']) {
         return this.#bidi.getOrInsertComputed(Option.getOrUndefined(direction), () => Bidi.resolve(this.text, direction));
@@ -201,7 +201,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
             return at + Array.getUnsafe(offsets, point - span.start);
         };
         const kerning = this.#kernings.getOrInsertComputed(`${preceding.item.start} ${following.item.end}`, () =>
-            ShapedText.kerning(
+            ShapedText.measureKerning(
                 following.face,
                 ShapedText.Run.make({
                     text: placed.map(({ span, settings }) => settings.formatDigits(span.slice(this.text))).join(''),
