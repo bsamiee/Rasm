@@ -558,7 +558,7 @@ const siteAssets = (options: SiteAssetsOptions): Plugin => {
             );
         },
         transformIndexHtml: () => runtime.runPromise(Effect.map(built, Struct.get('tags'))),
-        buildEnd: () => (state.config?.command === 'build' ? runtime.dispose() : undefined),
+        closeBundle: () => (state.config?.command === 'build' ? runtime.dispose() : undefined),
     };
 };
 
