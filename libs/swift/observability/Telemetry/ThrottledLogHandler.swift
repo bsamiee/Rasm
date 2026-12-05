@@ -16,7 +16,7 @@ private enum Diagnostic: Hashable, Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package struct OnceLogHandler: LogHandler {
+package struct ThrottledLogHandler: LogHandler {
     // --- [STATE]
 
     package var logLevel: Logger.Level = .trace
@@ -29,6 +29,7 @@ package struct OnceLogHandler: LogHandler {
         get { handler.metadata }
         set { handler.metadata = newValue }
     }
+
     package var metadataProvider: Logger.MetadataProvider? {
         get { handler.metadataProvider }
         set { handler.metadataProvider = newValue }

@@ -9,20 +9,34 @@ package struct SystemLoad: Encodable, Sendable {
             case processorIdle, processorsIdle, vmStatistics, end
         }
 
-        let start: SystemLoad
-        let end: SystemLoad
+        package let start: SystemLoad
+        package let end: SystemLoad
 
         private var ticks: [SIMD4<UInt64>] {
-            zip(start.processors, end.processors).map { (earlier: SIMD4<UInt32>, later: SIMD4<UInt32>) -> SIMD4<UInt64> in SIMD4(truncatingIfNeeded: later &- earlier) }
+            zip(start.processors, end.processors).map { earlier, later in SIMD4(truncatingIfNeeded: later &- earlier) }
         }
 
-        var processorIdle: Double? { Self.idle(ticks.reduce(.zero, &+)) }
-        var processorsIdle: [Double?] { ticks.map(Self.idle) }
-        var vmStatistics: [String: Int64] { fields(of: end.vmStatistics).merging(fields(of: start.vmStatistics)) { (later: Int64, earlier: Int64) -> Int64 in later &- earlier } }
+        package var processorIdle: Double? { Self.idle(ticks.reduce(.zero, &+)) }
+        package var processorsIdle: [Double?] { ticks.map(Self.idle) }
+        package var vmStatistics: [String: Int64] {
+            let later = SystemLoad.vmFields(of: end.vmStatistics)
+            let earlier = SystemLoad.vmFields(of: start.vmStatistics)
+            return later.reduce(into: [:]) { delta, entry in
+                delta[entry.key] = Int64(bitPattern: entry.value &- (earlier[entry.key] ?? 0))
+            }
+        }
 
         private static func idle(_ ticks: SIMD4<UInt64>) -> Double? {
             let total: UInt64 = ticks.wrappedSum()
             return total == 0 ? nil : Double(ticks[Int(CPU_STATE_IDLE)]) / Double(total)
+        }
+
+        package init(start: SystemLoad, end: SystemLoad) {
+            (self.start, self.end) = (start, end)
+        }
+
+        package init(since start: SystemLoad) throws(HostFailure) {
+            try self.init(start: start, end: SystemLoad())
         }
 
         package func encode(to encoder: any Encoder) throws {
@@ -46,12 +60,54 @@ package struct SystemLoad: Encodable, Sendable {
 
     package func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(fields(of: vmStatistics), forKey: .vmStatistics)
-        try container.encode(fields(of: swapUsage), forKey: .swapUsage)
+        try container.encode(Self.vmFields(of: vmStatistics), forKey: .vmStatistics)
+        try container.encode(Self.swapFields(of: swapUsage), forKey: .swapUsage)
         try container.encode(memoryFreePercentage, forKey: .memoryFreePercentage)
         try container.encode(loadAverage, forKey: .loadAverage)
     }
+
+    fileprivate static func vmFields(of stats: vm_statistics64) -> [String: UInt64] {
+        [
+            "free_count": UInt64(stats.free_count),
+            "active_count": UInt64(stats.active_count),
+            "inactive_count": UInt64(stats.inactive_count),
+            "wire_count": UInt64(stats.wire_count),
+            "zero_fill_count": stats.zero_fill_count,
+            "reactivations": stats.reactivations,
+            "pageins": stats.pageins,
+            "pageouts": stats.pageouts,
+            "faults": stats.faults,
+            "cow_faults": stats.cow_faults,
+            "lookups": stats.lookups,
+            "hits": stats.hits,
+            "purges": stats.purges,
+            "purgeable_count": UInt64(stats.purgeable_count),
+            "speculative_count": UInt64(stats.speculative_count),
+            "decompressions": stats.decompressions,
+            "compressions": stats.compressions,
+            "swapins": stats.swapins,
+            "swapouts": stats.swapouts,
+            "compressor_page_count": UInt64(stats.compressor_page_count),
+            "throttled_count": UInt64(stats.throttled_count),
+            "external_page_count": UInt64(stats.external_page_count),
+            "internal_page_count": UInt64(stats.internal_page_count),
+            "total_uncompressed_pages_in_compressor": stats.total_uncompressed_pages_in_compressor,
+            "swapped_count": UInt64(stats.swapped_count),
+        ]
+    }
+
+    private static func swapFields(of swap: xsw_usage) -> [String: UInt64] {
+        [
+            "xsu_total": swap.xsu_total,
+            "xsu_avail": swap.xsu_avail,
+            "xsu_used": swap.xsu_used,
+            "xsu_pagesize": UInt64(swap.xsu_pagesize),
+            "xsu_encrypted": swap.xsu_encrypted != 0 ? 1 : 0,
+        ]
+    }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SystemLoad {
     package init() throws(HostFailure) {
@@ -67,15 +123,14 @@ extension SystemLoad {
         let expected: Int = Int(processorCount) * Int(CPU_STATE_MAX)
         guard Int(words) == expected else { throw HostFailure(subject: processorSubject, reason: .size(expected: expected, read: Int(words))) }
         let processors: [SIMD4<UInt32>] = unsafe UnsafeRawBufferPointer(start: loads, count: Int(words) * MemoryLayout<integer_t>.stride).withMemoryRebound(to: processor_cpu_load_info.self) {
-            (cpus: UnsafeBufferPointer<processor_cpu_load_info>) -> [SIMD4<UInt32>] in
-            unsafe cpus.map { (cpu: processor_cpu_load_info) -> SIMD4<UInt32> in SIMD4(cpu.cpu_ticks.0, cpu.cpu_ticks.1, cpu.cpu_ticks.2, cpu.cpu_ticks.3) }
+            cpus in unsafe cpus.map { cpu in SIMD4(cpu.cpu_ticks.0, cpu.cpu_ticks.1, cpu.cpu_ticks.2, cpu.cpu_ticks.3) }
         }
         let statisticsSubject = "host_statistics64 \(vm_statistics64.self)"
         let capacity: Int = MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.stride
         var vmStatistics = vm_statistics64()
         var count = mach_msg_type_number_t(capacity)
-        let read: kern_return_t = withUnsafeMutablePointer(to: &vmStatistics) { (statistics: UnsafeMutablePointer<vm_statistics64>) -> kern_return_t in
-            unsafe statistics.withMemoryRebound(to: integer_t.self, capacity: capacity) { (words: UnsafeMutablePointer<integer_t>) -> kern_return_t in
+        let read: kern_return_t = withUnsafeMutablePointer(to: &vmStatistics) { statistics in
+            unsafe statistics.withMemoryRebound(to: integer_t.self, capacity: capacity) { words in
                 unsafe host_statistics64(host, HOST_VM_INFO64, words, &count)
             }
         }
@@ -88,26 +143,9 @@ extension SystemLoad {
         try self.init(
             processors: processors,
             vmStatistics: vmStatistics,
-            swapUsage: sysctlValue([CTL_VM, VM_SWAPUSAGE], xsw_usage()),
-            memoryFreePercentage: Int(sysctlValue("kern.memorystatus_level", UInt32())),
+            swapUsage: Sysctl.value([CTL_VM, VM_SWAPUSAGE], xsw_usage()),
+            memoryFreePercentage: Int(Sysctl.value("kern.memorystatus_level", UInt32())),
             loadAverage: SIMD3(averages),
         )
     }
-}
-
-extension SystemLoad.Interval {
-    package init(since start: SystemLoad) throws(HostFailure) {
-        try self.init(start: start, end: SystemLoad())
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-private func fields(of value: some BitwiseCopyable) -> [String: Int64] {
-    Dictionary(
-        uniqueKeysWithValues: Mirror(reflecting: value).children.compactMap { (child: Mirror.Child) -> (String, Int64)? in
-            guard let label = child.label, let count = child.value as? any BinaryInteger else { return nil }
-            return (label, Int64(truncatingIfNeeded: count))
-        }
-    )
 }

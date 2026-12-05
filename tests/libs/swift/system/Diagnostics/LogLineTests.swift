@@ -20,7 +20,7 @@ final class LogLineTests {
     func followReadsEachLineOnceAcrossARename() async throws {
         let (current, rotated) = (folder.appending(component: "server.log"), folder.appending(component: "server.log.1"))
         try Data("before start\n".utf8).write(to: current)
-        var batches = LogLine.follow(in: LogFolder(url: folder, glob: "server.log*")).makeAsyncIterator()
+        var batches = LogLine.follow(in: LogLine.Folder(url: folder, glob: "server.log*")).makeAsyncIterator()
         _ = await batches.next(isolation: #isolation)
         let appended = try FileHandle(forWritingTo: current)
         try appended.seekToEnd()
@@ -40,7 +40,7 @@ final class LogLineTests {
     func followReadsWhatAHeldDescriptorWrites() async throws {
         let current = folder.appending(component: "server.log")
         try Data().write(to: current)
-        var batches = LogLine.follow(in: LogFolder(url: folder, glob: "*.log")).makeAsyncIterator()
+        var batches = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")).makeAsyncIterator()
         _ = await batches.next(isolation: #isolation)
         let held = try FileHandle(forWritingTo: current)
         defer {
@@ -59,7 +59,7 @@ final class LogLineTests {
     func followReadsLinesWrittenBeforeTheFirstPull() async throws {
         let current = folder.appending(component: "server.log")
         try Data("before follow\n".utf8).write(to: current)
-        var batches = LogLine.follow(in: LogFolder(url: folder, glob: "*.log")).makeAsyncIterator()
+        var batches = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")).makeAsyncIterator()
         let appended = try FileHandle(forWritingTo: current)
         try appended.seekToEnd()
         try appended.write(contentsOf: Data("before the first pull\n".utf8))
@@ -78,7 +78,7 @@ final class LogLineTests {
         let (current, nested) = (folder.appending(component: "server.log"), folder.appending(components: "nested", "server.log"))
         try FileManager.default.createDirectory(at: nested.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data().write(to: current)
-        var batches = LogLine.follow(in: LogFolder(url: folder, glob: "*.log")).makeAsyncIterator()
+        var batches = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")).makeAsyncIterator()
         _ = await batches.next(isolation: #isolation)
         try Data("in a nested folder\n".utf8).write(to: nested)
         var written = Data("separated\u{2028}within\n".utf8)
@@ -95,7 +95,7 @@ final class LogLineTests {
     @Test
     func newestReadsLinesHoldingInvalidUTF8() throws {
         try #require("café\nlast\n".data(using: .isoLatin1)).write(to: folder.appending(component: "server.log"))
-        let newest = LogLine.newest(in: [LogFolder(url: folder, glob: "*.log")], since: nil, limit: 10) { _ in true }
+        let newest = LogLine.newest(in: [LogLine.Folder(url: folder, glob: "*.log")], since: nil, limit: 10) { _ in true }
         expectNoDifference(newest.lines.map(\.text), ["last", "caf\u{FFFD}"])
         #expect(newest.failures.isEmpty)
     }

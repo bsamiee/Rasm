@@ -1,4 +1,5 @@
 import AppKit
+import Applications
 import AsyncAlgorithms
 import CasePathsCore
 import Concurrency
@@ -64,7 +65,7 @@ final class AccountStore {
     private let antigravity: AntigravitySession
     private let observations: AntigravityObservation
     private let logger = Logging.Logger(label: String(reflecting: AccountStore.self))
-    private let signposter = OSSignposter(subsystem: ProgramIdentity.current.identifier, category: String(reflecting: AccountStore.self))
+    private let signposter = OSSignposter(subsystem: AppIdentity.current.identifier, category: String(reflecting: AccountStore.self))
     private let saves: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let coding: (decoder: JSONDecoder, encoder: JSONEncoder) = {
         let (decoder, encoder) = (JSONDecoder(), JSONEncoder())

@@ -31,8 +31,8 @@ struct JSONLogHandlerTests {
         let lines = try String(decoding: Data(contentsOf: file.url), as: UTF8.self).split(separator: "\n").map { line in try JSONDecoder().decode([String: JSONValue].self, from: Data(line.utf8)) }
         let expected: [[String: JSONValue]] = [
             [
-                "severity_text": .string("INFO"), "severity_number": .number(9), "body": .string("opened"), "scope": .string(label), "trace_id": .string("4bf92f3577b34da6"),
-                "span_id": .string("00f067aa0ba902b7"), "attributes": .object(["count": .number(3), "path": .string("/Users/a/b"), "tool": .string("view")]),
+                "severity_text": .string("INFO"), "severity_number": .integer(9), "body": .string("opened"), "scope": .string(label), "trace_id": .string("4bf92f3577b34da6"),
+                "span_id": .string("00f067aa0ba902b7"), "attributes": .object(["count": .integer(3), "path": .string("/Users/a/b"), "tool": .string("view")]),
                 "resource": .object(["service.name": .string("tests")]),
             ]
         ]

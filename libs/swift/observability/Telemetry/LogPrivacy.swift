@@ -2,7 +2,7 @@ package import Logging
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package enum Privacy: Int64, Logger.MetadataValueAttributes.Attribute {
+package enum LogPrivacy: Int64, Logger.MetadataValueAttributes.Attribute {
     case `private`
     case `public`
 
@@ -11,11 +11,5 @@ package enum Privacy: Int64, Logger.MetadataValueAttributes.Attribute {
             case .stringConvertible(is Bool), .stringConvertible(is any BinaryInteger), .stringConvertible(is any BinaryFloatingPoint): .public
             case .string, .stringConvertible, .dictionary, .array: value.attributes[Self.self] ?? .private
         }
-    }
-}
-
-extension Logger.MetadataValue.StringInterpolation {
-    package mutating func appendInterpolation(_ value: some Any, privacy: Privacy) {
-        appendInterpolation(value) { attributes in attributes[Privacy.self] = privacy }
     }
 }

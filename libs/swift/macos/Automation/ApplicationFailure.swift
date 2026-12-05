@@ -1,5 +1,6 @@
 package import AppleEvents
 package import ApplicationServices
+import Applications
 package import CasePaths
 package import Encoding
 package import Foundation
@@ -83,6 +84,23 @@ package struct ApplicationFailure: ModuleError, Equatable {
 }
 
 extension ApplicationFailure {
+    init(_ error: ApplicationsFailure) {
+        let reason: Reason =
+            switch error.reason {
+                case .absent: .absent
+                case .alreadyRunning: .alreadyRunning
+                case .notRunning: .system(.noSuchProcess)
+                case .outsideScope: .outsideClaim
+                case .refused: .refused
+                case .unmatched(let miss): .unmatched(miss)
+                case .system(let code): .system(code)
+                case .foundation(let cause): .foundation(cause)
+                case .codeSigning(let failure): .foundation(failure as NSError)
+                case .file(let failure): .foundation(failure as NSError)
+            }
+        self.init(subject: error.subject, reason: reason)
+    }
+
     init(subject: String, cause: any Error) {
         self.init(subject: subject, reason: (cause as? Errno).map(Reason.system) ?? .foundation(cause as NSError))
     }

@@ -1,6 +1,7 @@
 import AppKit
 package import AppleEvents
 @unsafe @preconcurrency import ApplicationServices
+import Applications
 import AsyncAlgorithms
 import CasePaths
 import CasePathsCore
@@ -329,7 +330,12 @@ package actor ApplicationSession {
         }
     }
 
-    func report(_ found: Result<DiagnosticReport, ProcessFailure>) { emit(found.map(InstanceEvent.Change.reported(report:))) }
+    func report(_ found: Result<DiagnosticReport, DiagnosticFailure>) {
+        switch found {
+            case .success(let report): emit(.reported(report: report))
+            case .failure(let failure): send(.failure(ApplicationFailure(subject: "Diagnostics of \(instance.application.name)", reason: .foundation(failure as NSError))))
+        }
+    }
 
     func mark(quitSent sent: Bool) {
         quitSent = sent
@@ -1561,8 +1567,8 @@ package actor ApplicationSession {
         return (open[controls[ref]?.container ?? ref]?.window, frame)
     }
 
-    func faults(since began: Date) async -> Result<[LogEntry], ProcessFailure> {
-        await Result { () async throws(ProcessFailure) -> [LogEntry] in try await LogEntry.history(of: .process(instance.process), since: began, limit: .max, levels: [.fault]) }
+    func faults(since began: Date) async -> Result<[LogEntry], DiagnosticFailure> {
+        await Result { () async throws(DiagnosticFailure) -> [LogEntry] in try await LogEntry.history(of: .process(instance.process), since: began, limit: .max, levels: [.fault]) }
     }
 
     func documents() -> [CGWindowID: URL] {
@@ -1579,7 +1585,13 @@ package actor ApplicationSession {
     ) async throws(ApplicationFailure) -> (reply: AppleEventValue, written: Result<[URL], FileFailure>, released: ApplicationFailure?) {
         guard let url = instance.application.bundleURL else { throw ApplicationFailure(subject: "pid \(instance.process.pid)", reason: .absent) }
         await consent()
-        let dictionary = try await dictionaries.dictionary(of: Installation(at: url))
+        let installation: Installation
+        do throws(ApplicationsFailure) {
+            installation = try Installation(at: url)
+        } catch {
+            throw ApplicationFailure(error)
+        }
+        let dictionary = try await dictionaries.dictionary(of: installation)
         let pid = instance.process.pid
         let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(ApplicationFailure) in
             try await ForegroundGrant.shared.holding(

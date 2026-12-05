@@ -221,7 +221,7 @@ package struct ActionStep: TaggedDecoding, Hashable, Sendable, CustomStringConve
         let rawValue: Double
 
         init?(rawValue: Double) {
-            let longest: Double = NSAppleEventDescriptor.replyDeadline / .milliseconds(1)
+            let longest: Double = Duration.seconds(120) / .milliseconds(1)
             guard (0...longest).contains(rawValue) else { return nil }
             self.rawValue = rawValue
         }
@@ -273,7 +273,7 @@ package struct ActionStep: TaggedDecoding, Hashable, Sendable, CustomStringConve
 extension ActionStep {
     package init(tag: Tag, from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let longest = Int(NSAppleEventDescriptor.replyDeadline / .milliseconds(1))
+        let longest = Int(Duration.seconds(120) / .milliseconds(1))
         let pacing = { () throws -> (hold: Duration, schedule: Input.Schedule, edges: Set<Input.Edge>, rules: [Rule]) in
             let hold: Duration = try fields.decodeIfPresent(Milliseconds.self, forKey: .hold)?.duration ?? .zero
             let schedule = try Input.Schedule(
@@ -286,7 +286,7 @@ extension ActionStep {
             let run: Duration = (schedule.every ?? .zero) * min(max(schedule.count - 1, 0), longest) + hold
             let rows: [Rule] = [
                 (!(1...longest).contains(schedule.count), .count, .outsidePressLimit(schedule.count, limit: longest)),
-                (run > NSAppleEventDescriptor.replyDeadline, .every, .pastReplyDeadline(run)),
+                (run > .seconds(120), .every, .pastReplyDeadline(run)),
                 ((schedule.every ?? spacing) < spacing, .every, .underHoldAndJitter(schedule.every ?? spacing, spacing)),
                 (schedule.every == nil && schedule.jitter > .zero, .jitter, .withoutInterval(schedule.jitter)),
             ]

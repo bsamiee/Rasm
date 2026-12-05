@@ -39,7 +39,7 @@ package struct InstanceSnapshot: Encodable, Sendable {
         guard let identifier = instance.application.bundleIdentifier else { throw ApplicationFailure(subject: "bundle identifier of \(subject)", reason: .absent) }
         self.instance = instance
         self.identifier = identifier
-        url = bundle.resolvedDirectory
+        url = URL(filePath: bundle.resolvingSymlinksInPath().path(percentEncoded: false), directoryHint: .isDirectory)
         self.language = language
         self.usage = usage
         self.powerAssertions = powerAssertions

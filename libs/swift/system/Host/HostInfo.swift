@@ -31,12 +31,12 @@ package struct HostInfo: Sendable {
 
 extension HostInfo.PerformanceLevel {
     init(level: Int32) throws(HostFailure) {
-        func count(_ field: String) throws(HostFailure) -> Int { try Int(sysctlValue("hw.perflevel\(level).\(field)", Int32())) }
+        func count(_ field: String) throws(HostFailure) -> Int { try Int(Sysctl.value("hw.perflevel\(level).\(field)", Int32())) }
         func cache(_ field: String) throws(HostFailure) -> Int? {
             do throws(HostFailure) { return try count(field) } catch  where error.reason == .system(.invalidArgument) { return nil }
         }
         try self.init(
-            name: String(sysctl: "hw.perflevel\(level).name"),
+            name: Sysctl.string("hw.perflevel\(level).name"),
             physicalCPU: count("physicalcpu"),
             physicalCPUMax: count("physicalcpu_max"),
             logicalCPU: count("logicalcpu"),
@@ -58,24 +58,24 @@ extension HostInfo {
                 var host: [UInt8] = Array(repeating: 0, count: MemoryLayout<uuid_t>.size)
                 var wait = timespec()
                 guard unsafe gethostuuid(&host, &wait) == 0 else { throw HostFailure(subject: "gethostuuid", reason: .system(Errno(rawValue: errno))) }
-                return host.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> UUID in unsafe UUID(uuid: bytes.loadUnaligned(as: uuid_t.self)) }
+                return host.withUnsafeBytes { bytes in unsafe UUID(uuid: bytes.loadUnaligned(as: uuid_t.self)) }
             },
-            product: Result { () throws(HostFailure) -> String in try String(sysctl: [CTL_HW, HW_PRODUCT]) },
+            product: Result { () throws(HostFailure) -> String in try Sysctl.string([CTL_HW, HW_PRODUCT]) },
             machine: Result { () throws(HostFailure) -> String in
                 var system = utsname()
                 guard unsafe uname(&system) == 0 else { throw HostFailure(subject: "uname", reason: .system(Errno(rawValue: errno))) }
-                return withUnsafeBytes(of: system.machine) { (bytes: UnsafeRawBufferPointer) -> String in unsafe String(decoding: bytes.prefix { (unit: UInt8) -> Bool in unit != 0 }, as: UTF8.self) }
+                return withUnsafeBytes(of: system.machine) { bytes in unsafe String(decoding: bytes.prefix { unit in unit != 0 }, as: UTF8.self) }
             },
-            productVersion: Result { () throws(HostFailure) -> String in try String(sysctl: "kern.osproductversion") },
-            buildVersion: Result { () throws(HostFailure) -> String in try String(sysctl: [CTL_KERN, KERN_OSVERSION]) },
+            productVersion: Result { () throws(HostFailure) -> String in try Sysctl.string("kern.osproductversion") },
+            buildVersion: Result { () throws(HostFailure) -> String in try Sysctl.string([CTL_KERN, KERN_OSVERSION]) },
             bootSessionUUID: Result { () throws(HostFailure) -> UUID in
-                let text: String = try String(sysctl: "kern.bootsessionuuid")
-                guard let session = UUID(uuidString: text) else { throw HostFailure(subject: "kern.bootsessionuuid", reason: .unparsable(text)) }
+                let text: String = try Sysctl.string("kern.bootsessionuuid")
+                guard let session = UUID(uuidString: text) else { throw HostFailure(subject: "kern.bootsessionuuid", reason: .malformed(text)) }
                 return session
             },
-            hvVMMPresent: Result { () throws(HostFailure) -> Bool in try sysctlValue("kern.hv_vmm_present", Int32()) != 0 },
+            hvVMMPresent: Result { () throws(HostFailure) -> Bool in try Sysctl.value("kern.hv_vmm_present", Int32()) != 0 },
             performanceLevels: Result { () throws(HostFailure) -> [PerformanceLevel] in
-                try (0..<sysctlValue("hw.nperflevels", Int32())).map { (level: Int32) throws(HostFailure) -> PerformanceLevel in try PerformanceLevel(level: level) }
+                try (0..<Sysctl.value("hw.nperflevels", Int32())).map { (level: Int32) throws(HostFailure) -> PerformanceLevel in try PerformanceLevel(level: level) }
             },
         )
     }

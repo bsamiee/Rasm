@@ -1,7 +1,9 @@
 package import AppKit
 package import AppleEvents
+package import Applications
 import AsyncAlgorithms
 import CasePathsCore
+import CodeSigning
 import Concurrency
 package import Encoding
 import Files
@@ -87,7 +89,7 @@ extension NSWorkspace {
                     }
                 let created: Bool = !before.contains(instance.process.pid)
                 let session = await sessions.session(for: instance)
-                let replacedOnDisk = !created && Result(catching: { () throws(ProcessFailure) in try instance.process.runsInstalledCode() }) == .success(false)
+                let replacedOnDisk = !created && Result(catching: { () throws(CodeSigningFailure) in try CodeSignature.runsInstalledCode(instance.process) }) == .success(false)
                 output.yield(.launched(instance: instance.process, identifier: installation.identifier, created: created, replacedOnDisk: replacedOnDisk))
                 let (launches, launched) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
                 let finishing = instance.application.observe(\.isFinishedLaunching, options: [.initial, .new]) { _, change in if change.newValue == true { launched.yield() } }
@@ -118,7 +120,7 @@ extension NSWorkspace {
         _ installation: Installation,
         in dictionaries: ScriptingDictionaries,
         sessions: SessionRegistry,
-        within deadline: Duration = NSAppleEventDescriptor.replyDeadline,
+        within deadline: Duration = .seconds(120),
         opening documents: [URL] = [],
         with parameters: [String: AppleEventValue] = [:],
         arguments: [String] = [],

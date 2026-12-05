@@ -69,8 +69,8 @@
     {
       "target": {
         "containerPath": "container:..",
-        "identifier": "UpdaterTests",
-        "name": "UpdaterTests"
+        "identifier": "ApplicationsTests",
+        "name": "ApplicationsTests"
       }
     },
     {

@@ -1,10 +1,12 @@
 package import AppKit
 @unsafe @preconcurrency import ApplicationServices
+import Applications
 import AsyncAlgorithms
 import CasePathsCore
 package import Diagnostics
 package import Encoding
 import Files
+package import Host
 package import OrderedCollections
 package import Processes
 import Synchronization
@@ -66,7 +68,7 @@ package actor SessionRegistry {
             throw ApplicationFailure(subject: "process \(process.pid)", reason: .absent)
         }
         let application: NSRunningApplication = found.application
-        guard matching().evaluate(bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL) else {
+        guard Installation.matches(matching(), bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL) else {
             throw ApplicationFailure(subject: application.name, reason: .outsideClaim)
         }
         return found
@@ -139,7 +141,7 @@ package actor SessionRegistry {
 
     package func diagnostics(
         application: (url: URL, instance: ProcessInstance?)?,
-        folders: [LogFolder],
+        folders: [LogLine.Folder],
         since: Double?,
         limit: Int,
         find: String?,
@@ -147,9 +149,20 @@ package actor SessionRegistry {
     ) async throws(ApplicationFailure) -> DiagnosticsReport {
         let predicate = matching()
         let running: Instance? = if let process = application?.instance { try instance(process, matching: matching) } else { nil }
-        let bundle: Bundle? =
-            try running == nil
-            ? application.map { application throws(ApplicationFailure) in Bundle(url: try Installation(at: application.url, matching: predicate).url) } ?? Bundle.main : nil
+        let bundle: Bundle?
+        if running == nil {
+            if let application {
+                do throws(ApplicationsFailure) {
+                    bundle = Bundle(url: try Installation(at: application.url, matching: predicate).url)
+                } catch {
+                    throw ApplicationFailure(error)
+                }
+            } else {
+                bundle = Bundle.main
+            }
+        } else {
+            bundle = nil
+        }
         let owns: (DiagnosticReport) -> Bool =
             switch (running?.process, bundle) {
                 case (.some(let process), _): { report in report.isWritten(by: process) }
@@ -189,7 +202,7 @@ package actor SessionRegistry {
         }
     }
 
-    private func deliver(_ found: Result<DiagnosticReport, ProcessFailure>) async {
+    private func deliver(_ found: Result<DiagnosticReport, DiagnosticFailure>) async {
         let reached: [ApplicationSession] = held.filter { process, _ in
             found[case: \.success].map { report in report.kind != .crash && report.isWritten(by: process) } ?? true
         }
@@ -351,5 +364,26 @@ package actor SessionRegistry {
 
     package nonisolated func observations(from updates: some AsyncSequence<Update, Never> & Sendable) -> some AsyncSequence<ApplicationSession.SessionSnapshot, Never> & Sendable {
         updates.compactMap { update in update.message?[case: \.observation] }
+    }
+}
+
+extension LoginSession {
+    package static func changes(from sessions: SessionRegistry) -> some AsyncSequence<Result<Self, ApplicationFailure>, Never> & Sendable {
+        let secureNotices: Set<WindowNotification> = [.secureInputEnabled, .secureInputDisabled]
+        let secureInput: AsyncStream<Result<WindowServerConnection.Notice, ApplicationFailure>> = sessions.notices(of: secureNotices)
+        let sessionChanges = Self.changes().map { session in Result<Self, ApplicationFailure>.success(session) }
+        let secureChanges = secureInput.map { delivered in delivered.map { _ in Self.current() } }
+        return merge(sessionChanges, secureChanges).removeDuplicates()
+    }
+
+    package static func require(_ subject: String) throws(ApplicationFailure) {
+        let reason: ApplicationFailure.Reason? =
+            switch current().availability {
+                case .available: nil
+                case .notOnConsole: .notOnConsole
+                case .screenLocked: .screenLocked
+                case .displayAsleep: .displayAsleep
+            }
+        if let reason { throw ApplicationFailure(subject: subject, reason: reason) }
     }
 }

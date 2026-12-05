@@ -97,7 +97,7 @@ package struct JSONLogHandler: LogHandler {
         let now = Date.now
         var attributes = [metadataProvider?.get() ?? [:], event.metadata ?? [:], event.attributes].reduce(into: metadata) { merged, next in merged.merge(next) { _, last in last } }
         if unified.isEnabled(type: event.level.logType) {
-            let fields = Dictionary(grouping: attributes.sorted { first, second in first.key < second.key }) { field in Privacy.of(field.value) == .public }
+            let fields = Dictionary(grouping: attributes.sorted { first, second in first.key < second.key }) { field in LogPrivacy.of(field.value) == .public }
                 .mapValues { marked in marked.map { field in " \(field.key)=\(field.value)" }.joined() }
             unified.log(level: event.level.logType, "\(event.message.description, privacy: .public)\(fields[true] ?? "", privacy: .public)\(fields[false] ?? "", privacy: .private(mask: .hash))")
         }
@@ -117,7 +117,7 @@ package struct JSONLogHandler: LogHandler {
         if let terminal, terminal.logLevel <= event.level { terminal.log(event: event) }
         if let export {
             var exported = event
-            exported.metadata = attributes.mapValues { value in Privacy.of(value) == .public ? value : "<private>" }
+            exported.metadata = attributes.mapValues { value in LogPrivacy.of(value) == .public ? value : "<private>" }
             export.log(event: exported)
         }
         let reported = file?.failure != nil
@@ -136,7 +136,7 @@ package struct JSONLogHandler: LogHandler {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Logging.Logger.Level {
-    package var severity: (text: String, number: Int) {
+    var severity: (text: String, number: Int) {
         switch self {
             case .trace: ("TRACE", 1)
             case .debug: ("DEBUG", 5)
@@ -164,7 +164,7 @@ extension LogEvent {
         let location: Logging.Logger.Metadata =
             level >= .warning
             ? [
-                OTelAttribute.code.file.path: .attributed(file, attributes: [Privacy.public]), OTelAttribute.code.function.name: .attributed(function, attributes: [Privacy.public]),
+                OTelAttribute.code.file.path: .attributed(file, attributes: [LogPrivacy.public]), OTelAttribute.code.function.name: .attributed(function, attributes: [LogPrivacy.public]),
                 OTelAttribute.code.line.number: .stringConvertible(line),
             ] : [:]
         guard let error else { return location }
@@ -181,9 +181,9 @@ extension LogEvent {
                 case nil: causes
             }
         let exception: [String: Logging.Logger.MetadataValue?] = [
-            OTelAttribute.exception.type: .attributed(String(reflecting: type(of: error)), attributes: [Privacy.public]),
-            OTelAttribute.exception.message: .attributed(error is any LocalizedError ? error.localizedDescription : String(describing: error), attributes: [Privacy.public]),
-            OTelAttribute.exception.stacktrace: stack.isEmpty ? nil : .attributed(stack.joined(separator: "\n"), attributes: [Privacy.public]),
+            OTelAttribute.exception.type: .attributed(String(reflecting: type(of: error)), attributes: [LogPrivacy.public]),
+            OTelAttribute.exception.message: .attributed(error is any LocalizedError ? error.localizedDescription : String(describing: error), attributes: [LogPrivacy.public]),
+            OTelAttribute.exception.stacktrace: stack.isEmpty ? nil : .attributed(stack.joined(separator: "\n"), attributes: [LogPrivacy.public]),
         ]
         return location.merging(exception.compactMapValues(\.self)) { _, stated in stated }
     }

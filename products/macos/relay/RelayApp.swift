@@ -1,4 +1,5 @@
 import AppKit
+import Applications
 import CasePathsCore
 import Logging
 import Observation
@@ -7,7 +8,6 @@ import ServiceLifecycle
 import Subprocess
 import SwiftUI
 import Telemetry
-import Updater
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -17,7 +17,7 @@ struct RelayApp: App {
 
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate: AppDelegate
     @SwiftUI.Environment(\.openWindow) private var openWindow: OpenWindowAction
-    private let updater = Updater()
+    private let updater = SoftwareUpdate()
 
     var body: some Scene {
         MenuBarExtra {
@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @ObservationIgnored private var running: Task<Void, Never>?
 
     override init() {
-        let telemetry = ProgramIdentity.current.telemetry(scopes: [AppDelegate.self], age: .seconds(45 * 86_400))
+        let telemetry = Telemetry.bootstrap(scopes: [AppDelegate.self], logRetention: .seconds(45 * 86_400))
         logger = Logger(label: String(reflecting: AppDelegate.self))
         services = ServiceGroup(services: [telemetry, MetricKitReports(to: logger)], logger: logger)
         super.init()

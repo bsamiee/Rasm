@@ -118,12 +118,26 @@ package struct DarwinNotification: ~Copyable, Sendable {
     }
 
     package func notifications() throws(Failure) -> AsyncStream<Void> {
+        try Self.observe([name])
+    }
+
+    package static func observe(_ names: [String]) throws(Failure) -> AsyncStream<Void> {
         let (wakes, delivery) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        var token: Int32 = NOTIFY_TOKEN_INVALID
-        let status: UInt32 = unsafe notify_register_dispatch(name, &token, .global()) { _ in delivery.yield() }
-        if let refused = Failure(name: name, status: status) { throw refused }
-        let registered: Int32 = token
-        delivery.onTermination = { _ in _ = notify_cancel(registered) }
+        var registered: [Int32] = []
+        registered.reserveCapacity(names.count)
+        for name in names {
+            var token: Int32 = NOTIFY_TOKEN_INVALID
+            let status: UInt32 = unsafe notify_register_dispatch(name, &token, .global()) { _ in delivery.yield() }
+            if let refused = Failure(name: name, status: status) {
+                for held in registered { _ = notify_cancel(held) }
+                throw refused
+            }
+            registered.append(token)
+        }
+        let tokens = registered
+        delivery.onTermination = { _ in
+            for token in tokens { _ = notify_cancel(token) }
+        }
         return wakes
     }
 }

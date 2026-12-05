@@ -1,3 +1,4 @@
+import CodeSigning
 import CustomDump
 import Darwin
 import Network
@@ -104,13 +105,14 @@ struct ProcessInstanceTests {
         #expect(throws: Errno.noSuchProcess) { try reused.listeningPorts() }
         #expect(throws: Errno.noSuchProcess) { try reused.executable() }
         let unsignalled = #expect(throws: ProcessFailure.self) { try reused.signal(0) }
-        let unchecked = #expect(throws: ProcessFailure.self) { try reused.runsInstalledCode() }
-        expectNoDifference([unsignalled?.reason, unchecked?.reason], [.system(.noSuchProcess), .system(.noSuchProcess)])
+        let unchecked = #expect(throws: CodeSigningFailure.self) { try CodeSignature.runsInstalledCode(reused) }
+        expectNoDifference(unsignalled?.reason, .system(.noSuchProcess))
+        expectNoDifference(unchecked?.reason, .system(.noSuchProcess))
     }
 
     @Test
     func findsTheRunningTestProcessRunningItsInstalledCode() throws {
-        #expect(try ProcessInstance(of: getpid()).runsInstalledCode())
+        #expect(try CodeSignature.runsInstalledCode(ProcessInstance(of: getpid())))
     }
 
     private static let crashReportCases: [(ProcessExit, Bool?)] = [

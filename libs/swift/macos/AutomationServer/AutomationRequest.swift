@@ -1,5 +1,6 @@
 import AppKit
 import AppleEvents
+import Applications
 import AsyncAlgorithms
 import Automation
 import CasePathsCore
@@ -12,6 +13,46 @@ import RPC
 import System
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+struct ServerClaim: Codable, Hashable, Sendable {
+    static let infoKey = "AutomationServerClaim"
+
+    let prefixes: [String]
+    let server: String
+    let scope: String
+
+    var predicate: NSPredicate {
+        NSCompoundPredicate(orPredicateWithSubpredicates: prefixes.map { prefix in NSPredicate(format: "%K BEGINSWITH %@", NSMetadataItemCFBundleIdentifierKey, prefix) })
+    }
+}
+
+private struct ClaimedInstallation: Encodable, Sendable {
+    private enum CodingKeys: CodingKey { case claim }
+
+    let installation: Installation
+    let claim: ServerClaim?
+
+    init(_ installation: Installation) {
+        self.installation = installation
+        claim = try? installation.infoPlistValue(ServerClaim.self, forKey: ServerClaim.infoKey)
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        try installation.encode(to: encoder)
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encodeIfPresent(claim, forKey: .claim)
+    }
+}
+
+private struct ClaimedListing: Encodable, Sendable {
+    let installations: [ClaimedInstallation]
+    let unreadable: [ApplicationsFailure]
+
+    init(_ listing: Installation.Listing) {
+        installations = listing.installations.map(ClaimedInstallation.init)
+        unreadable = listing.unreadable
+    }
+}
 
 enum AutomationRequest: Decodable, Sendable {
     struct Application: Decodable, Sendable {
@@ -36,11 +77,11 @@ enum AutomationRequest: Decodable, Sendable {
     case execute(instance: ProcessInstance, arguments: [String: AppleEventValue])
     case capture(instance: ProcessInstance, source: CaptureSource, longestSide: LongestSide?, mode: CaptureMode)
     case scale(image: Data, longestSide: LongestSide)
-    case diagnostics(application: Application?, folders: [LogFolder], since: Double?, limit: UInt, find: String?)
+    case diagnostics(application: Application?, folders: [LogLine.Folder], since: Double?, limit: UInt, find: String?)
 }
 
 private enum Pushed: CaseTagged, Sendable {
-    case installations(Installation.Listing)
+    case installations(ClaimedListing)
     case instances(read: EncodedResult<[InstanceSnapshot]>)
     case changed(read: EncodedResult<InstanceEvent>)
     case observed(ApplicationSession.SessionSnapshot)
@@ -78,22 +119,24 @@ extension AutomationRequest {
         switch self {
             case .subscribe:
                 let claimed: @Sendable (NSRunningApplication) -> Bool = { application in
-                    matching().evaluate(bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL)
+                    Installation.matches(matching(), bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL)
                 }
-                let listings = await Installation.search(predicate, in: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)).map(Pushed.installations)
+                let listings = await Installation.search(predicate, in: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)).map { listing in
+                    Pushed.installations(ClaimedListing(listing))
+                }
                 let followed = sessions.updates(for: claimed)
-                let instances = sessions.states(of: claimed, following: followed).map { (states: Result<OrderedDictionary<Instance, SessionRegistry.TrackedState>, ApplicationFailure>) -> Pushed in
+                let instances = sessions.states(of: claimed, following: followed).map { states -> Pushed in
                     let snapshots = Result { () throws(ApplicationFailure) -> [InstanceSnapshot] in
                         try states.get()
-                            .map { (entry: (key: Instance, value: SessionRegistry.TrackedState)) -> Result<InstanceSnapshot, ApplicationFailure> in
+                            .map { entry -> Result<InstanceSnapshot, ApplicationFailure> in
                                 Result { () throws(ApplicationFailure) in try InstanceSnapshot(entry.key, state: entry.value.state, language: entry.value.language) }
                             }
-                            .filter { (snapshot: Result<InstanceSnapshot, ApplicationFailure>) -> Bool in snapshot[case: \.failure]?.reason != .absent }
-                            .map { (snapshot: Result<InstanceSnapshot, ApplicationFailure>) throws(ApplicationFailure) -> InstanceSnapshot in try snapshot.get() }
+                            .filter { snapshot in snapshot[case: \.failure]?.reason != .absent }
+                            .map { snapshot throws(ApplicationFailure) in try snapshot.get() }
                     }
                     return Pushed.instances(read: EncodedResult(snapshots))
                 }
-                let changes = sessions.events(from: followed).compactMap { (event: Result<InstanceEvent, ApplicationFailure>) -> Pushed? in
+                let changes = sessions.events(from: followed).compactMap { event -> Pushed? in
                     switch event.map(\.isPushed) {
                         case .success(false): nil
                         case .success(true), .failure: .changed(read: EncodedResult(event))
@@ -103,18 +146,19 @@ extension AutomationRequest {
                 let loginSessions = LoginSession.changes(from: sessions).map { session in Pushed.session(read: EncodedResult(session)) }
                 let pushed = merge(merge(listings, instances, changes), merge(reads, loginSessions))
                 do throws(HostFailure) {
-                    let pressures = try SystemPressure.changes().map { (pressure: Result<SystemPressure, HostFailure>) -> Pushed in .pressure(read: EncodedResult(pressure)) }
+                    let pressures = try SystemPressure.changes().map { pressure in Pushed.pressure(read: EncodedResult(pressure)) }
                     return .stream(merge(pushed, pressures).map(\.self))
                 } catch {
                     return .stream(chain([Pushed.pressure(read: EncodedResult(Result<SystemPressure, HostFailure>.failure(error)))].async, pushed).map(\.self))
                 }
             case .installations(let name):
                 let named = NSPredicate(format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@", NSMetadataItemDisplayNameKey, name, NSMetadataItemFSNameKey, name)
-                return await .value(Installation.search(NSCompoundPredicate(andPredicateWithSubpredicates: [predicate, named]), in: []).first { _ in true })
+                let found = await Installation.search(NSCompoundPredicate(andPredicateWithSubpredicates: [predicate, named]), in: []).first { _ in true }
+                return .value(found.map(ClaimedListing.init))
             case .installation(let url):
-                return try .value(Installation(at: url, matching: predicate))
+                return try .value(ClaimedInstallation(Installation(at: url, matching: predicate)))
             case .pasteboard(let content):
-                return try await .value(Pasteboard(.general, reading: content))
+                return try await .value(Automation.Pasteboard(.general, reading: content))
             case .watch(let process, let mode):
                 let session = try await sessions.resolve(process, matching: matching)
                 switch mode {
@@ -132,7 +176,7 @@ extension AutomationRequest {
             case .intern(let process, let locators):
                 return try await .value(sessions.resolve(process, matching: matching).intern(locators))
             case .installationsOpening(let document):
-                return try await .value(Installation.opening(document, matching: predicate))
+                return try await .value(ClaimedListing(Installation.opening(document, matching: predicate)))
             case .launch(let url, let documents, let arguments, let environment, let new, let opening):
                 return try .stream(
                     NSWorkspace.shared.launchEvents(

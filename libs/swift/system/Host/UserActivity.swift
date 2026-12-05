@@ -1,5 +1,4 @@
 import AsyncAlgorithms
-import Concurrency
 package import CoreGraphics
 import Foundation
 package import IOKit.pwr_mgt
@@ -40,9 +39,9 @@ package struct UserActivity: ~Copyable, Sendable {
             throw HostFailure(subject: String(describing: Self.self), reason: .notify(error))
         }
         return chain([()].async, changed)
-            .map { (_: Void) -> Result<Bool, HostFailure> in
+            .map { _ in
                 Result { () throws(DarwinNotification.Failure) -> Bool in try DarwinNotification(name: kIOUserActivityNotifyName).state == UInt64(kIOUserIsActive) }
-                    .mapError { (error: DarwinNotification.Failure) -> HostFailure in HostFailure(subject: String(describing: Self.self), reason: .notify(error)) }
+                    .mapError { error in HostFailure(subject: String(describing: Self.self), reason: .notify(error)) }
             }
             .removeDuplicates()
     }

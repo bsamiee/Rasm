@@ -6,24 +6,24 @@ import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct LogFolder: Codable, Hashable, Sendable {
-    let url: URL
-    let glob: String?
-
-    package init(url: URL, glob: String? = nil) { (self.url, self.glob) = (url, glob) }
-
-    func match(_ files: [URL]) throws(FileFailure) -> [URL] {
-        guard let glob else { return files }
-        let folded = try FileFailure.ifPresent(url) { try url.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames } == false
-        return files.filter { file in unsafe fnmatch(glob, file.lastPathComponent, folded ? FNM_CASEFOLD : 0) == 0 }
-    }
-
-    func files() throws(FileFailure) -> [URL] {
-        try match(FileFailure.ifPresent(url) { try FileManager.default.subpathsOfDirectory(atPath: url.path(percentEncoded: false)).map { (path: String) -> URL in url.appending(path: path) } } ?? [])
-    }
-}
-
 package struct LogLine: Encodable, Sendable {
+    package struct Folder: Codable, Hashable, Sendable {
+        package let url: URL
+        package let glob: String?
+
+        package init(url: URL, glob: String? = nil) { (self.url, self.glob) = (url, glob) }
+
+        func match(_ files: [URL]) throws(FileFailure) -> [URL] {
+            guard let glob else { return files }
+            let folded = try FileFailure.ifPresent(url) { try url.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames } == false
+            return files.filter { file in unsafe fnmatch(glob, file.lastPathComponent, folded ? FNM_CASEFOLD : 0) == 0 }
+        }
+
+        func files() throws(FileFailure) -> [URL] {
+            try match(FileFailure.ifPresent(url) { try FileManager.default.subpathsOfDirectory(atPath: url.path(percentEncoded: false)).map { path in url.appending(path: path) } } ?? [])
+        }
+    }
+
     private struct Record: Decodable {
         let timestamp: Date
     }
@@ -34,12 +34,12 @@ package struct LogLine: Encodable, Sendable {
         return decoder
     }()
 
-    let file: URL
+    package let file: URL
     package let text: String
 
     init(file: URL, bytes: some Collection<UInt8>) { (self.file, text) = (file, String(decoding: bytes, as: UTF8.self)) }
 
-    var timestamp: Date? { Result { try Self.decoder.decode(Record.self, from: Data(text.utf8)) }[case: \.success]?.timestamp }
+    package var timestamp: Date? { Result { try Self.decoder.decode(Record.self, from: Data(text.utf8)) }[case: \.success]?.timestamp }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -47,7 +47,7 @@ package struct LogLine: Encodable, Sendable {
 extension LogLine {
     // --- [HISTORY]
 
-    package static func newest(in folders: [LogFolder], since earliest: Date?, limit: Int, where matching: (Self) -> Bool) -> (lines: [Self], failures: [FileFailure]) {
+    package static func newest(in folders: [Folder], since earliest: Date?, limit: Int, where matching: (Self) -> Bool) -> (lines: [Self], failures: [FileFailure]) {
         let floor = earliest ?? .distantPast
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
         let listed = folders.map { folder in Result { () throws(FileFailure) in try folder.files() } }
@@ -56,19 +56,19 @@ extension LogLine {
             do {
                 let values = try file.ifPresent { try file.resourceValues(forKeys: keys) }
                 guard let values, values.isRegularFile == true, let modified = values.contentModificationDate, modified >= floor,
-                    let descriptor = try file.ifPresent({ try FileDescriptor.open(FilePath(file.path(percentEncoded: false)), .readOnly, options: .closeOnExec) })
+                    let descriptor = try file.ifPresent({ try FileDescriptor.open(file.filePath, .readOnly, options: .closeOnExec) })
                 else { continue }
-                let handle = FileHandle(fileDescriptor: descriptor.rawValue, closeOnDealloc: true)
                 let stat = try descriptor.stat()
+                let bufferSize = max(Int(stat.preferredIOBlockSize), 4096)
                 var (end, carried, kept, older) = (stat.size, Data(), 0, false)
+                defer { try? descriptor.close() }
                 while end > 0, kept < limit, !older {
-                    let start = max(end - Int64(stat.preferredIOBlockSize), 0)
-                    try handle.seek(toOffset: UInt64(start))
-                    let read: Data = try handle.read(upToCount: Int(end - start)) ?? Data()
+                    let start = max(end - Int64(bufferSize), 0)
+                    let read = try readBytes(from: descriptor, offset: start, length: Int(end - start))
                     let pieces: [Data] = (read + carried).split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
-                    let lines = pieces.dropFirst(start > 0 ? 1 : 0).reversed().filter { (piece: Data) -> Bool in !piece.isEmpty }
-                        .map { (piece: Data) -> Self in Self(file: file, bytes: piece) }
-                        .map { (line: Self) -> (line: Self, at: Date) in (line, line.timestamp ?? modified) }
+                    let rawLines: [Self] = pieces.dropFirst(start > 0 ? 1 : 0).reversed().filter { piece in !piece.isEmpty }
+                        .map { piece in Self(file: file, bytes: piece) }
+                    let lines: [(line: Self, at: Date)] = rawLines.map { line in (line: line, at: line.timestamp ?? modified) }
                     let current = lines.prefix { line in line.at >= floor }
                     let found = current.filter { line in matching(line.line) }.prefix(limit - kept)
                     (end, carried, kept, older) = (start, start > 0 ? pieces[0] : Data(), kept + found.count, current.count < lines.count)
@@ -81,9 +81,17 @@ extension LogLine {
         return (ranked.sorted { first, second in first.at > second.at }.prefix(limit).map(\.line), failures)
     }
 
+    private static func readBytes(from descriptor: FileDescriptor, offset: Int64, length: Int) throws -> Data {
+        guard length > 0 else { return Data() }
+        var data = Data(count: length)
+        let count = try unsafe data.withUnsafeMutableBytes { buffer in try unsafe descriptor.read(fromAbsoluteOffset: offset, into: buffer) }
+        if count < length { data.count = count }
+        return data
+    }
+
     // --- [STREAM]
 
-    static func follow(in folder: LogFolder) -> some AsyncSequence<(lines: [Self], failures: [FileFailure]), Never> & Sendable {
+    package static func follow(in folder: Folder) -> some AsyncSequence<(lines: [Self], failures: [FileFailure]), Never> & Sendable {
         let keys: Set<URLResourceKey> = [.fileIdentifierKey, .fileSizeKey]
         let baseline = Result { () throws(FileFailure) in
             try folder.files().map { file throws(FileFailure) in try FileFailure.ifPresent(file) { try file.resourceValues(forKeys: keys) } }
@@ -100,10 +108,10 @@ extension LogLine {
         let found = FileEvent.events(of: [folder.url]).reductions(into: initial) { held, batch in
             let listed = Result { () throws(FileFailure) -> [URL] in
                 guard case .events(let events, _) = try batch.get(), !events.contains(where: \.mustScanSubDirs) else { return try folder.files() }
-                guard let root = try FileFailure.ifPresent(folder.url, { try FilePath(folder.url.canonical().path(percentEncoded: false)) }) else { return [] }
+                guard let root = try FileFailure.ifPresent(folder.url, { try folder.url.canonical().filePath }) else { return [] }
                 let paths = Set(
-                    events.compactMap { (event: FileEvent) -> FilePath? in
-                        let path = FilePath(event.url.path(percentEncoded: false))
+                    events.compactMap { event -> FilePath? in
+                        let path = event.url.filePath
                         return path.starts(with: root) && event.inode.map { inode in held.followed.contains(inode) } != true
                             ? FilePath(root: nil, path.components.dropFirst(root.components.count)) : nil
                     }
@@ -114,10 +122,7 @@ extension LogLine {
             held.found = []
             for file in listed[case: \.success] ?? [] {
                 do throws(FileFailure) {
-                    guard let descriptor = try FileFailure.ifPresent(file, { try FileDescriptor.open(FilePath(file.path(percentEncoded: false)), .readOnly, options: [.nonBlocking, .closeOnExec]) })
-                    else {
-                        continue
-                    }
+                    guard let descriptor = try FileFailure.ifPresent(file, { try FileDescriptor.open(file.filePath, .readOnly, options: [.nonBlocking, .closeOnExec]) }) else { continue }
                     let handle = FileHandle(fileDescriptor: descriptor.rawValue, closeOnDealloc: true)
                     guard let stat = try FileFailure.ifPresent(file, { try descriptor.stat() }), stat.type == .regular, held.followed.insert(stat.inode).inserted else { continue }
                     held.found.append((file, handle, sizes[stat.inode] ?? 0))
@@ -142,23 +147,18 @@ extension LogLine {
 
     private static func follow(_ file: URL, through handle: FileHandle, from offset: Int64, into delivery: AsyncStream<(lines: [Self], failures: [FileFailure])>.Continuation) async {
         let descriptor = FileDescriptor(rawValue: handle.fileDescriptor)
-        let events: AsyncPrefixWhileSequence<AsyncStream<DispatchSource.FileSystemEvent?>> = FileEvent.events(of: handle, eventMask: [.write, .extend, .rename, .delete]).prefix {
-            (event: DispatchSource.FileSystemEvent?) -> Bool in event?.contains(.delete) != true
+        let events: AsyncPrefixWhileSequence<AsyncStream<DispatchSource.FileSystemEvent?>> = FileEvent.events(of: handle, eventMask: [.write, .extend, .rename, .delete]).prefix { event in
+            event?.contains(.delete) != true
         }
         let deleted: [DispatchSource.FileSystemEvent?] = [.delete]
         let initial: (file: URL, offset: Int64, lines: [Self], failures: [FileFailure]) = (file, offset, [], [])
         let reads = chain(events, deleted.async)
             .reductions(into: initial) { held, event in
                 do {
-                    if event?.contains(.rename) == true {
-                        var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
-                        guard unsafe fcntl(descriptor.rawValue, F_GETPATH, &path) != -1 else { throw Errno(rawValue: errno) }
-                        held.file = URL(filePath: String(decoding: path.prefix { byte in byte != 0 }, as: UTF8.self))
-                    }
+                    if event?.contains(.rename) == true { held.file = URL(filePath: try descriptor.path().string) }
                     let stat = try descriptor.stat()
                     let start = held.offset <= stat.size ? held.offset : 0
-                    try handle.seek(toOffset: UInt64(start))
-                    let fresh: Data = try handle.readToEnd() ?? Data()
+                    let fresh = try readBytes(from: descriptor, offset: start, length: Int(max(stat.size - start, 0)))
                     let whole = fresh[..<(fresh.lastIndex(of: UInt8(ascii: "\n")).map { end in end + 1 } ?? fresh.startIndex)]
                     let current = held.file
                     (held.offset, held.lines, held.failures) = (start + Int64(whole.count), whole.split(separator: UInt8(ascii: "\n")).map { line in Self(file: current, bytes: line) }, [])

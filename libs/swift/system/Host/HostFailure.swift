@@ -1,5 +1,4 @@
 package import CasePaths
-package import Concurrency
 package import Encoding
 import Foundation
 package import Processes
@@ -12,7 +11,7 @@ package struct HostFailure: ModuleError, Equatable {
     package enum Reason: Equatable, Sendable {
         case absent
         case size(expected: Int, read: Int)
-        case unparsable(String)
+        case malformed(String)
         case system(Errno)
         case mach(ProcessFailure.Status)
         case notify(DarwinNotification.Failure)
@@ -21,10 +20,14 @@ package struct HostFailure: ModuleError, Equatable {
     package let subject: String
     package let reason: Reason
 
+    package init(subject: String, reason: Reason) {
+        (self.subject, self.reason) = (subject, reason)
+    }
+
     package var errorUserInfo: [String: Any] {
         switch reason {
             case .system(let error as any Error), .notify(let error as any Error): [NSUnderlyingErrorKey: error]
-            case .absent, .size, .unparsable, .mach: [:]
+            case .absent, .size, .malformed, .mach: [:]
         }
     }
 }

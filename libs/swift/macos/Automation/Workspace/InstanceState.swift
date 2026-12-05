@@ -64,7 +64,7 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
 
     package struct Termination: Equatable, Sendable {
         let exit: ProcessExit
-        let report: Result<DiagnosticReport, ProcessFailure>?
+        let report: Result<DiagnosticReport, DiagnosticFailure>?
     }
 
     case running(Activity)
@@ -232,7 +232,7 @@ extension Instance {
                     .exited(
                         termination: InstanceState.Termination(
                             exit: exit,
-                            report: await Result { () async throws(ProcessFailure) in
+                            report: await Result { () async throws(DiagnosticFailure) in
                                 try await DiagnosticReport.first(writtenBy: self.process, since: self.application.launchDate ?? .distantPast, clock: clock)
                             },
                         )

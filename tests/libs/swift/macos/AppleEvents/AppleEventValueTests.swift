@@ -37,7 +37,7 @@ private let wire: [(AppleEventValue, String)] = [
     (.specifier(class: "page", form: .index, key: .number(2), container: .null), #"{"_tag":"specifier","class":"page","container":null,"form":"index","key":2}"#),
 ]
 
-private let ordinals: [(KeyForm, String, DescType, FourCharCode)] = [
+private let ordinals: [(AppleEventValue.KeyForm, String, DescType, FourCharCode)] = [
     (.index, "first", DescType(typeAbsoluteOrdinal), FourCharCode(kAEFirst)),
     (.index, "every", DescType(typeAbsoluteOrdinal), FourCharCode(kAEAll)),
     (.relative, "next", DescType(typeEnumerated), FourCharCode(kAENext)),
@@ -97,7 +97,7 @@ struct AppleEventValueTests {
     }
 
     @Test(arguments: ordinals)
-    func sendsAnOrdinalAsTheKeyDataItsFormDeclaresAndReadsItBackAsItsName(form: KeyForm, text: String, type: DescType, code: FourCharCode) throws {
+    func sendsAnOrdinalAsTheKeyDataItsFormDeclaresAndReadsItBackAsItsName(form: AppleEventValue.KeyForm, text: String, type: DescType, code: FourCharCode) throws {
         let value = AppleEventValue.specifier(class: "cpar", form: form, key: .text(text), container: .null)
         let specifier = try value.descriptor(as: [], in: dictionary.get())
         let data = try #require(specifier.forKeyword(AEKeyword(keyAEKeyData)))

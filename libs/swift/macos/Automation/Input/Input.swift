@@ -96,8 +96,9 @@ extension Input {
                 ? max(pressDuration, keyRepeat?.interval ?? .zero)
                 : max(pressDuration, min(interval / 4, .milliseconds(80))))
         let least: Duration = max(every - schedule.jitter, pressDuration) * (schedule.count - 1) + pressDuration
-        guard least <= NSAppleEventDescriptor.replyDeadline else {
-            throw ApplicationFailure(subject: "\(schedule.count)x \(contact)", reason: .pastReplyDeadline(NSAppleEventDescriptor.replyDeadline))
+        let replyLimit: Duration = .seconds(120)
+        guard least <= replyLimit else {
+            throw ApplicationFailure(subject: "\(schedule.count)x \(contact)", reason: .pastReplyDeadline(replyLimit))
         }
         let initial: (start: Duration, clickState: Int64, edges: Set<Edge>) = (.zero, first, edges.union(schedule.count > 1 ? [Edge.up] : []))
         let presses: [(start: Duration, clickState: Int64, edges: Set<Edge>)] = (1..<schedule.count).reduce(into: [initial]) { presses, index in
@@ -179,9 +180,10 @@ extension Input {
                 }
             case .key(let key):
                 let strokes: [Stroke] = try key.strokes(holding: modifiers, on: layout)
-                let repeats: [Duration] = keyRepeat.map { (keyRepeat: (delay: Duration, interval: Duration)) -> [Duration] in
-                    Array(sequence(first: keyRepeat.delay) { offset in offset + keyRepeat.interval }.prefix { offset in offset <= hold })
-                } ?? []
+                let repeats: [Duration] =
+                    keyRepeat.map { (keyRepeat: (delay: Duration, interval: Duration)) -> [Duration] in
+                        Array(sequence(first: keyRepeat.delay) { offset in offset + keyRepeat.interval }.prefix { offset in offset <= hold })
+                    } ?? []
                 let typings: [(press: Int, order: Int)] = presses.indices.flatMap { (press: Int) -> [(press: Int, order: Int)] in
                     strokes.indices.map { (order: Int) -> (press: Int, order: Int) in (press, order) }
                 }

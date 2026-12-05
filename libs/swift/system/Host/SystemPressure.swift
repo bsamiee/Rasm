@@ -1,6 +1,5 @@
 import AsyncAlgorithms
-import Concurrency
-@unsafe @preconcurrency import Dispatch
+@unsafe @preconcurrency package import Dispatch
 import Encoding
 import Foundation
 import IOKit.pwr_mgt
@@ -9,35 +8,96 @@ import libkern.OSThermalNotification
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct SystemPressure: Encodable, Equatable, Sendable {
+    package enum ThermalLevel: Equatable, Hashable, Sendable, Encodable {
+        case nominal
+        case moderate
+        case heavy
+        case trapping
+        case sleeping
+        case unknown(UInt32)
+
+        init(_ level: OSThermalPressureLevel) {
+            self =
+                switch level {
+                    case kOSThermalPressureLevelNominal: .nominal
+                    case kOSThermalPressureLevelModerate: .moderate
+                    case kOSThermalPressureLevelHeavy: .heavy
+                    case kOSThermalPressureLevelTrapping: .trapping
+                    case kOSThermalPressureLevelSleeping: .sleeping
+                    default: .unknown(level.rawValue)
+                }
+        }
+
+        package var label: String {
+            switch self {
+                case .nominal: "nominal"
+                case .moderate: "moderate"
+                case .heavy: "heavy"
+                case .trapping: "trapping"
+                case .sleeping: "sleeping"
+                case .unknown(let raw): String(raw)
+            }
+        }
+
+        package func encode(to encoder: any Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(label)
+        }
+    }
+
+    package enum AdvisoryLevel: Equatable, Hashable, Sendable, Encodable {
+        case bad
+        case ok
+        case great
+        case unknown(Int)
+
+        init(_ level: Int) {
+            self =
+                switch level {
+                    case kIOSystemLoadAdvisoryLevelBad: .bad
+                    case kIOSystemLoadAdvisoryLevelOK: .ok
+                    case kIOSystemLoadAdvisoryLevelGreat: .great
+                    default: .unknown(level)
+                }
+        }
+
+        package var label: String {
+            switch self {
+                case .bad: "bad"
+                case .ok: "ok"
+                case .great: "great"
+                case .unknown(let raw): String(raw)
+            }
+        }
+
+        package func encode(to encoder: any Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(label)
+        }
+    }
+
     private enum CodingKeys: CodingKey {
         case memory, thermal, advisory, lowPowerMode
     }
 
-    let memory: DispatchSource.MemoryPressureEvent
-    let thermal: OSThermalPressureLevel
-    let advisory: Result<[String: Int], HostFailure>
-    let lowPowerMode: Bool
-
-    private static let thermals: [OSThermalPressureLevel: String] = [
-        kOSThermalPressureLevelNominal: "nominal", kOSThermalPressureLevelModerate: "moderate", kOSThermalPressureLevelHeavy: "heavy",
-        kOSThermalPressureLevelTrapping: "trapping", kOSThermalPressureLevelSleeping: "sleeping",
-    ]
-    private static let advisories: [Int: String] = [kIOSystemLoadAdvisoryLevelBad: "bad", kIOSystemLoadAdvisoryLevelOK: "ok", kIOSystemLoadAdvisoryLevelGreat: "great"]
+    package let memory: DispatchSource.MemoryPressureEvent
+    package let thermal: ThermalLevel
+    package let advisory: Result<[String: AdvisoryLevel], HostFailure>
+    package let lowPowerMode: Bool
 
     package func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(memory.description, forKey: .memory)
-        try fields.encode(Self.thermals[thermal] ?? String(thermal.rawValue), forKey: .thermal)
-        try fields.encode(
-            EncodedResult(advisory.map { (levels: [String: Int]) -> [String: String] in levels.mapValues { (level: Int) -> String in Self.advisories[level] ?? String(level) } }),
-            forKey: .advisory,
-        )
+        try fields.encode(thermal, forKey: .thermal)
+        try fields.encode(EncodedResult(advisory), forKey: .advisory)
         try fields.encode(lowPowerMode, forKey: .lowPowerMode)
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension SystemPressure {
-    init() throws(HostFailure) {
+    package init() throws(HostFailure) {
         let thermal: UInt64
         do throws(DarwinNotification.Failure) {
             thermal = try DarwinNotification(name: unsafe String(cString: kOSThermalNotificationPressureLevelName)).state
@@ -45,25 +105,23 @@ extension SystemPressure {
             throw HostFailure(subject: String(describing: Self.self), reason: .notify(error))
         }
         try self.init(
-            memory: DispatchSource.MemoryPressureEvent(rawValue: UInt(sysctlValue("kern.memorystatus_vm_pressure_level", UInt32()))),
-            thermal: OSThermalPressureLevel(rawValue: UInt32(truncatingIfNeeded: thermal)),
-            advisory: Result { () throws(HostFailure) -> [String: Int] in
+            memory: DispatchSource.MemoryPressureEvent(rawValue: UInt(Sysctl.value("kern.memorystatus_vm_pressure_level", UInt32()))),
+            thermal: ThermalLevel(OSThermalPressureLevel(rawValue: UInt32(truncatingIfNeeded: thermal))),
+            advisory: Result { () throws(HostFailure) -> [String: AdvisoryLevel] in
                 guard let detailed: CFDictionary = unsafe IOCopySystemLoadAdvisoryDetailed()?.takeRetainedValue() else {
                     throw HostFailure(subject: "IOCopySystemLoadAdvisoryDetailed", reason: .absent)
                 }
-                guard let levels = detailed as? [String: Int] else { throw HostFailure(subject: "IOCopySystemLoadAdvisoryDetailed", reason: .unparsable(String(describing: detailed))) }
-                return levels
+                guard let levels = detailed as? [String: Int] else { throw HostFailure(subject: "IOCopySystemLoadAdvisoryDetailed", reason: .malformed(String(describing: detailed))) }
+                return levels.mapValues(AdvisoryLevel.init)
             },
             lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
         )
     }
 
     package static func changes() throws(HostFailure) -> some AsyncSequence<Result<Self, HostFailure>, Never> & Sendable {
-        let advised: AsyncStream<Void>
-        let thermal: AsyncStream<Void>
+        let darwin: AsyncStream<Void>
         do throws(DarwinNotification.Failure) {
-            advised = try DarwinNotification(name: kIOSystemLoadAdvisoryNotifyName).notifications()
-            thermal = try DarwinNotification(name: unsafe String(cString: kOSThermalNotificationPressureLevelName)).notifications()
+            darwin = try DarwinNotification.observe([kIOSystemLoadAdvisoryNotifyName, unsafe String(cString: kOSThermalNotificationPressureLevelName)])
         } catch {
             throw HostFailure(subject: String(describing: Self.self), reason: .notify(error))
         }
@@ -72,9 +130,9 @@ extension SystemPressure {
         source.setEventHandler { signal.yield() }
         signal.onTermination = { _ in source.cancel() }
         source.activate()
-        let lowPowerMode = NotificationCenter.default.messages(of: ProcessInfo.processInfo, for: .powerStateDidChange).map { (_: ProcessInfo.PowerStateDidChangeMessage) -> Void in () }
-        return chain([()].async, merge(merge(pressed, advised, thermal), lowPowerMode))
-            .map { (_: Void) -> Result<Self, HostFailure> in Result { () throws(HostFailure) in try Self() } }
+        let lowPowerMode = NotificationCenter.default.messages(of: ProcessInfo.processInfo, for: .powerStateDidChange).map { _ in () }
+        return chain([()].async, merge(pressed, darwin, lowPowerMode))
+            .map { _ in Result { () throws(HostFailure) in try Self() } }
             .removeDuplicates()
     }
 }

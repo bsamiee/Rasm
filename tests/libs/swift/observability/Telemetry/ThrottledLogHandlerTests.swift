@@ -8,11 +8,11 @@ import Testing
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 @Suite
-struct OnceLogHandlerTests {
+struct ThrottledLogHandlerTests {
     @Test
     func countsEachCauseByErrorOrMessageAndLeavesACauseTheWrappedHandlerRefusedUncounted() {
         let store = InMemoryLogHandler()
-        let logger = Logger(label: String(reflecting: Self.self)) { _ in OnceLogHandler(store) }
+        let logger = Logger(label: String(reflecting: Self.self)) { _ in ThrottledLogHandler(store) }
         logger.debug("flush failed")
         logger.warning("flush failed", metadata: ["attempt": "1"])
         logger.warning("flush failed", metadata: ["attempt": "2"])
@@ -30,7 +30,7 @@ struct OnceLogHandlerTests {
     @Test
     func passesARepeatedCauseOnItsFirstSecondFourthAndEighthOccurrence() {
         let store = InMemoryLogHandler()
-        let logger = Logger(label: String(reflecting: Self.self)) { _ in OnceLogHandler(store) }
+        let logger = Logger(label: String(reflecting: Self.self)) { _ in ThrottledLogHandler(store) }
         for _ in 1...9 { logger.error("export failed", error: URLError(.timedOut)) }
         expectNoDifference(store.entries.map { entry in entry.metadata["occurrences"]?.description }, [nil, "2", "4", "8"])
     }
@@ -38,7 +38,7 @@ struct OnceLogHandlerTests {
     @Test
     func countsAnErrorApartFromOneOfTheSameDomainAndCodeWithAnotherUnderlyingCause() {
         let store = InMemoryLogHandler()
-        let logger = Logger(label: String(reflecting: Self.self)) { _ in OnceLogHandler(store) }
+        let logger = Logger(label: String(reflecting: Self.self)) { _ in ThrottledLogHandler(store) }
         let timedOut = NSError(domain: "Export", code: 7, userInfo: [NSUnderlyingErrorKey: URLError(.timedOut)])
         let unresolved = NSError(domain: "Export", code: 7, userInfo: [NSUnderlyingErrorKey: URLError(.cannotFindHost)])
         for error in [timedOut, unresolved, timedOut] { logger.error("export failed", error: error) }

@@ -13,7 +13,7 @@ final class LogLinePerformanceTests: XCTestCase {
         let options = XCTMeasureOptions.default
         options.iterationCount = 10
         measure(metrics: [XCTClockMetric(), XCTCPUMetric(limitingToCurrentThread: true), XCTMemoryMetric()], options: options) {
-            _ = LogLine.newest(in: [LogFolder(url: folder)], since: nil, limit: 10_000, where: { _ in true })
+            _ = LogLine.newest(in: [LogLine.Folder(url: folder)], since: nil, limit: 10_000, where: { _ in true })
         }
     }
 }

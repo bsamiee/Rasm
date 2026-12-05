@@ -1,5 +1,6 @@
 import AppKit
 import AppleEvents
+import Applications
 import AsyncAlgorithms
 import CasePathsCore
 import Foundation
@@ -31,7 +32,7 @@ extension ApplicationSession {
         clock: some Clock<Duration> & Sendable = ContinuousClock(),
     ) async throws(ApplicationFailure) -> InstanceState {
         let subject = "quit of \(instance.application.name)"
-        let deadline: Duration = NSAppleEventDescriptor.replyDeadline
+        let deadline: Duration = .seconds(120)
         let saves = { (eventClass: AEEventClass, eventID: AEEventID) -> Bool in
             dictionary?.commands.contains { command in
                 command.eventClass == eventClass && command.eventID == eventID && command.parameters.contains { parameter in parameter.code == AEKeyword(keyAESaveOptions) }
@@ -57,7 +58,7 @@ extension ApplicationSession {
                 return built
             }
             let closed: Result<Void, AppleEventFailure>? =
-                if let closing, let every = Ordinal.every.specifier(DescType(cDocument)) {
+                if let closing, let every = AppleEventValue.Ordinal.every.specifier(DescType(cDocument)) {
                     await Result { () async throws(AppleEventFailure) in
                         let parameters: [AEKeyword: NSAppleEventDescriptor] = [AEKeyword(keyDirectObject): every, AEKeyword(keyAESaveOptions): NSAppleEventDescriptor(enumCode: closing)]
                         try await NSAppleEventDescriptor.send(event(AEEventClass(kAECoreSuite), AEEventID(kAEClose), parameters), within: deadline) { _ in }
@@ -125,8 +126,19 @@ extension ApplicationSession {
         _ mode: QuitMode,
         dictionaries: ScriptingDictionaries,
     ) async throws(ApplicationFailure) -> (state: InstanceState, released: ApplicationFailure?) {
-        let installation = try [.saving, .discarding].contains(mode) ? instance.application.bundleURL.map { url throws(ApplicationFailure) in try Installation(at: url) } : nil
-        let dictionary: ScriptingDictionary? = if let installation, try installation.scriptable { try await dictionaries.dictionary(of: installation) } else { nil }
+        let installation: Installation?
+        do throws(ApplicationsFailure) {
+            installation = try [.saving, .discarding].contains(mode) ? instance.application.bundleURL.map { url throws(ApplicationsFailure) in try Installation(at: url) } : nil
+        } catch {
+            throw ApplicationFailure(error)
+        }
+        let scriptable: Bool
+        do throws(ApplicationsFailure) {
+            scriptable = try installation?.scriptable ?? false
+        } catch {
+            throw ApplicationFailure(error)
+        }
+        let dictionary: ScriptingDictionary? = if let installation, scriptable { try await dictionaries.dictionary(of: installation) } else { nil }
         let pid = instance.process.pid
         let hold = try await ForegroundGrant.shared.holding(
             excluding: { application in application.processIdentifier == pid },

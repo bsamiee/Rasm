@@ -111,6 +111,13 @@ extension ProcessInstance {
         .compactMap(\.self)
     }
 
+    package static func currentUser() throws(Errno) -> [Self] {
+        let (effective, real): (uid_t, uid_t) = (geteuid(), getuid())
+        return try unsafe instances(PROC_UID_ONLY, of: effective) { (row: kinfo_proc) -> Bool in
+            unsafe row.kp_eproc.e_ucred.cr_uid == effective && row.kp_eproc.e_pcred.p_ruid == real
+        }
+    }
+
     package static func all(executing matching: (FilePath) -> Bool) throws(Errno) -> [Self] {
         try pids().map { (pid: pid_t) throws(Errno) -> Self? in
             do throws(Errno) {
@@ -261,7 +268,7 @@ extension ProcessInstance {
         _ = try Self.executable(of: token)
     }
 
-    func auditToken() throws(ProcessFailure) -> audit_token_t {
+    package func auditToken() throws(ProcessFailure) -> audit_token_t {
         try read(exited: absence) { () throws(ProcessFailure) -> audit_token_t in
             var name = mach_port_name_t()
             let found = unsafe task_name_for_pid(mach_task_self_, pid, &name)

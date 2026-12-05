@@ -1,14 +1,14 @@
+import Applications
 import Files
 import Foundation
 import Subprocess
 import System
-import Telemetry
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 nonisolated struct FileLocations: Sendable {
     let home: URL
-    let stateDirectory: URL = ProgramIdentity.current.state
+    let stateDirectory: URL = AppIdentity.current.state
 
     init(environment: [Environment.Key: String]) {
         home = environment["HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) } ?? URL.homeDirectory

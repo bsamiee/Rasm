@@ -1,4 +1,5 @@
 import AppKit
+import Applications
 import Concurrency
 import Darwin
 import Encoding
@@ -9,7 +10,6 @@ import RPC
 import Subprocess
 import Synchronization
 import System
-import Telemetry
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -157,13 +157,13 @@ nonisolated struct AntigravitySession: Sendable {
 
     private struct ACPInitializeParams: Encodable, Sendable {
         struct ClientInfo: Encodable, Sendable {
-            let name = ProgramIdentity.current.identifier
+            let name = AppIdentity.current.identifier
             let version: String
         }
 
         let protocolVersion = 1
         let clientCapabilities: [String: JSONValue] = [:]
-        let clientInfo = ProgramIdentity.current.version.map { ClientInfo(version: $0) }
+        let clientInfo = AppIdentity.current.version.map { ClientInfo(version: $0) }
     }
 
     private struct ACPInitialization: Decodable, Sendable {

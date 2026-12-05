@@ -1,54 +1,7 @@
 import Carbon.OpenScripting
-package import CasePaths
 import CoreServices
-package import Encoding
 package import Foundation
 import Processes
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-package struct AppleEventFailure: ModuleError, Equatable {
-    package struct Status: Equatable, Sendable, StatusCode {
-        package let code: OSStatus
-
-        package init(_ code: OSStatus) { self.code = code }
-
-        package var name: String { Self.constant(of: code) }
-    }
-
-    @CasePathable
-    package enum Reason: Equatable, Sendable {
-        case undeclared
-        case osa(Status)
-        case foundation(NSError)
-        case unmatched(Unmatched)
-        case unencodable
-        case activating
-        case unconsented(Status, settings: URL)
-        case undelivered(Status)
-        case unanswered(Status)
-        case replied(Status, message: String?, offending: String?)
-        case cancelled
-    }
-
-    package let subject: String
-    package let reason: Reason
-
-    package init(subject: String, reason: Reason) {
-        self.subject = subject
-        self.reason = reason
-    }
-
-    package var errorUserInfo: [String: Any] {
-        switch reason {
-            case .foundation(let error): [NSUnderlyingErrorKey: error]
-            case .unmatched(let miss): [NSUnderlyingErrorKey: miss]
-            case .osa(let status), .unconsented(let status, _), .undelivered(let status), .unanswered(let status), .replied(let status, _, _):
-                [NSUnderlyingErrorKey: NSError(domain: NSOSStatusErrorDomain, code: Int(status.code))]
-            case .undeclared, .unencodable, .activating, .cancelled: [:]
-        }
-    }
-}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -57,14 +10,32 @@ let appleEventQueue = DispatchQueue(label: "AppleEvents", attributes: .concurren
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension NSAppleEventDescriptor {
-    package static let replyDeadline: Duration = .seconds(120)
-
     private static let automationSettings: URL = {
         guard let settings = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Automation") else {
             preconditionFailure("Automation settings URL is malformed")
         }
         return settings
     }()
+
+    package static func event(class eventClass: AEEventClass, id eventID: AEEventID, target: NSAppleEventDescriptor?) -> NSAppleEventDescriptor {
+        NSAppleEventDescriptor(
+            eventClass: eventClass,
+            eventID: eventID,
+            targetDescriptor: target,
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID),
+        )
+    }
+
+    static func specifier(_ desired: DescType, form: AppleEventValue.KeyForm, key: NSAppleEventDescriptor, in container: NSAppleEventDescriptor) -> NSAppleEventDescriptor? {
+        let fields: KeyValuePairs<Int, NSAppleEventDescriptor> = [
+            keyAEDesiredClass: NSAppleEventDescriptor(typeCode: desired),
+            keyAEContainer: container,
+            keyAEKeyForm: NSAppleEventDescriptor(enumCode: form.code),
+            keyAEKeyData: key,
+        ]
+        return fields.reduce(into: Self.record()) { record, field in record.setDescriptor(field.value, forKeyword: AEKeyword(field.key)) }.coerce(toDescriptorType: DescType(typeObjectSpecifier))
+    }
 
     private func failureSubject() -> String {
         let code = (UInt64(eventClass) << 32 | UInt64(eventID)).codeString
@@ -85,7 +56,7 @@ extension NSAppleEventDescriptor {
         let reason: AppleEventFailure.Reason =
             switch (status, thrown) {
                 case (OSStatus(errAEEventNotPermitted), _), (OSStatus(errAEEventWouldRequireUserConsent), _):
-                    .unconsented(
+                    .notPermitted(
                         AppleEventFailure.Status(
                             attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))
                                 .map { address in unsafe AEDeterminePermissionToAutomateTarget(address.aeDesc, eventClass, eventID, false) }
@@ -109,18 +80,20 @@ extension NSAppleEventDescriptor {
 
     package static func send<Value: Sendable>(
         _ event: sending NSAppleEventDescriptor,
-        within deadline: Duration?,
+        within deadline: Duration? = .seconds(120),
+        options: SendOptions = [.waitForReply, .neverInteract, SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))],
         formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)? = nil,
         reading: @escaping @Sendable (NSAppleEventDescriptor) -> Value,
     ) async throws(AppleEventFailure) -> Value {
         let subject = event.failureSubject()
-        let (replies, answer) = AsyncStream<Result<Value, AppleEventFailure>>.makeStream()
-        Task(executorPreference: appleEventQueue) { [event] in
-            let options: SendOptions = [.waitForReply, .neverInteract, SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))]
+        guard !Task.isCancelled else { throw AppleEventFailure(subject: subject, reason: .cancelled) }
+        let (replies, answer) = AsyncStream<Result<Value, AppleEventFailure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let timeout: TimeInterval = deadline.map { duration in max(duration / .seconds(1), 0) } ?? NSAppleEventTimeOutDefault
+        let worker = Task(executorPreference: appleEventQueue) { [event] in
             let reply: NSAppleEventDescriptor?
             let thrown: OSStatus?
             do {
-                reply = try event.sendEvent(options: options, timeout: deadline.map { deadline in (deadline / .seconds(1)).magnitude } ?? NSAppleEventTimeOutDefault)
+                reply = try event.sendEvent(options: options, timeout: timeout)
                 thrown = nil
             } catch {
                 reply = nil
@@ -134,7 +107,12 @@ extension NSAppleEventDescriptor {
             }
             answer.finish()
         }
-        return try (await replies.first { _ in true } ?? .failure(AppleEventFailure(subject: subject, reason: .cancelled))).get()
+        return try await withTaskCancellationHandler { () async throws(AppleEventFailure) -> Value in
+            try (await replies.first { _ in true } ?? .failure(AppleEventFailure(subject: subject, reason: .cancelled))).get()
+        } onCancel: {
+            worker.cancel()
+            answer.finish()
+        }
     }
 
     @concurrent

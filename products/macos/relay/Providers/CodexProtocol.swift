@@ -1,7 +1,7 @@
+import Applications
 import Encoding
 import Files
 import Foundation
-import Telemetry
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -24,9 +24,9 @@ nonisolated enum CodexProtocol {
 
     struct InitializeParams: Encodable, Sendable {
         struct ClientInfo: Encodable, Sendable {
-            let name: String = ProgramIdentity.current.identifier
+            let name: String = AppIdentity.current.identifier
             let title: String? = Bundle.main.object(forInfoDictionaryKey: kCFBundleNameKey as String) as? String
-            let version: String? = ProgramIdentity.current.version
+            let version: String? = AppIdentity.current.version
         }
 
         struct Capabilities: Encodable, Sendable {

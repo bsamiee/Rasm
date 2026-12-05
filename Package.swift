@@ -42,7 +42,7 @@ let modules: [Target] = [
 
     // --- [SYSTEM]
 
-    .target(name: "Concurrency", dependencies: ["Encoding", .product(name: "CasePaths", package: "swift-case-paths")], path: "libs/swift/system/Concurrency"),
+    .target(name: "Concurrency", path: "libs/swift/system/Concurrency"),
     .target(
         name: "Files",
         dependencies: [
@@ -63,8 +63,8 @@ let modules: [Target] = [
     .target(
         name: "Diagnostics",
         dependencies: [
-            "Concurrency", "Encoding", "Files", "Processes", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
-            .product(name: "CasePathsCore", package: "swift-case-paths"),
+            "CodeSigning", "Concurrency", "Encoding", "Files", "Processes", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "Subprocess", package: "swift-subprocess"),
         ],
         path: "libs/swift/system/Diagnostics",
@@ -83,7 +83,7 @@ let modules: [Target] = [
     .target(
         name: "Telemetry",
         dependencies: [
-            "Diagnostics", "Encoding", "Files", "Host", "Processes", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            "Applications", "Diagnostics", "Encoding", "Files", "Host", "Processes", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Configuration", package: "swift-configuration"),
             .product(name: "CoreMetrics", package: "swift-metrics"), .product(name: "Instrumentation", package: "swift-distributed-tracing"), .product(name: "Logging", package: "swift-log"),
             .product(name: "OTel", package: "swift-otel"), .product(name: "OTelSemanticConventions", package: "swift-otel-semantic-conventions"),
@@ -93,40 +93,56 @@ let modules: [Target] = [
         path: "libs/swift/observability/Telemetry",
     ),
 
-    // --- [DISTRIBUTION]
-
-    .target(name: "Updater", dependencies: ["Processes", .product(name: "Logging", package: "swift-log"), .product(name: "Sparkle", package: "Sparkle")], path: "libs/swift/distribution/Updater"),
-
     // --- [MACOS]
 
     .systemLibrary(name: "SPI", path: "libs/swift/macos/SPI"),
     .target(
+        name: "CodeSigning",
+        dependencies: ["Encoding", "Processes", .product(name: "CasePaths", package: "swift-case-paths")],
+        path: "libs/swift/macos/CodeSigning",
+    ),
+    .target(
+        name: "Keychain",
+        dependencies: ["Encoding", .product(name: "CasePaths", package: "swift-case-paths")],
+        path: "libs/swift/macos/Keychain",
+    ),
+    .target(
         name: "Privacy",
-        dependencies: ["Concurrency", "Encoding", "Processes", "SPI", .product(name: "CasePaths", package: "swift-case-paths")],
+        dependencies: ["Encoding", "Host", "Processes", "SPI", .product(name: "CasePaths", package: "swift-case-paths")],
         path: "libs/swift/macos/Privacy",
         linkerSettings: [.unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"])],
     ),
     .target(
+        name: "Applications",
+        dependencies: [
+            "CodeSigning", "Encoding", "Files", "Host", "Processes",
+            .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
+            .product(name: "Configuration", package: "swift-configuration"), .product(name: "Logging", package: "swift-log"),
+            .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "Sparkle", package: "Sparkle"),
+        ],
+        path: "libs/swift/macos/Applications",
+    ),
+    .target(
         name: "Launchd",
         dependencies: [
-            "Encoding", "Files", "Processes", "Telemetry", .product(name: "CasePaths", package: "swift-case-paths"),
+            "Applications", "CodeSigning", "Encoding", "Files", "Processes", "SPI", .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "Configuration", package: "swift-configuration"), .product(name: "Logging", package: "swift-log"),
-            .product(name: "Subprocess", package: "swift-subprocess"),
         ],
         path: "libs/swift/macos/Launchd",
     ),
     .target(
         name: "AppleEvents",
         dependencies: [
-            "Encoding", "Processes", .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
-            .product(name: "OrderedCollections", package: "swift-collections"),
+            "Encoding", "Files", "Processes", .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
+            .product(name: "Logging", package: "swift-log"), .product(name: "OrderedCollections", package: "swift-collections"),
         ],
         path: "libs/swift/macos/AppleEvents",
     ),
     .target(
         name: "Automation",
         dependencies: [
-            "AppleEvents", "Concurrency", "Diagnostics", "Encoding", "Files", "Host", "Privacy", "Processes", "SPI", "Telemetry",
+            "AppleEvents", "Applications", "CodeSigning", "Concurrency", "Diagnostics", "Encoding", "Files", "Host", "Privacy", "Processes", "SPI", "Telemetry",
             .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "Logging", package: "swift-log"),
@@ -138,7 +154,7 @@ let modules: [Target] = [
     .target(
         name: "AutomationServer",
         dependencies: [
-            "AppleEvents", "Automation", "Diagnostics", "Encoding", "Host", "Launchd", "Privacy", "Processes", "RPC", "Telemetry", "Updater",
+            "AppleEvents", "Applications", "Automation", "CodeSigning", "Diagnostics", "Encoding", "Host", "Launchd", "Privacy", "Processes", "RPC", "Telemetry",
             .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
             .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
             .product(name: "Tracing", package: "swift-distributed-tracing"), .product(name: "UnixSignals", package: "swift-service-lifecycle"),
@@ -149,14 +165,14 @@ let modules: [Target] = [
 let applications: [Target] = [
     .target(
         name: "Atelier",
-        dependencies: ["Automation", "AutomationServer"],
+        dependencies: ["Applications", "Automation", "AutomationServer"],
         path: "products/apps/adobe/atelier",
         exclude: ["AppIcon.icon", "Atelier.entitlements", "Atelier.xcodeproj", "Info.plist", "server"],
     ),
     .target(
         name: "Relay",
         dependencies: [
-            "Concurrency", "Encoding", "Files", "Processes", "RPC", "Telemetry", "Updater", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            "Applications", "Concurrency", "Encoding", "Files", "Processes", "RPC", "Telemetry", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
             .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"), .product(name: "Sparkle", package: "Sparkle"),
             .product(name: "Subprocess", package: "swift-subprocess"), .product(name: "Tracing", package: "swift-distributed-tracing"),
@@ -202,7 +218,7 @@ let tests: [Target] = [
     ),
     .testTarget(
         name: "ProcessesTests",
-        dependencies: ["Processes", .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "Subprocess", package: "swift-subprocess")],
+        dependencies: ["CodeSigning", "Processes", .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "Subprocess", package: "swift-subprocess")],
         path: "tests/libs/swift/system/Processes",
     ),
     .testTarget(name: "DiagnosticsTests", dependencies: ["Diagnostics", "Processes", .product(name: "CustomDump", package: "swift-custom-dump")], path: "tests/libs/swift/system/Diagnostics"),
@@ -211,16 +227,16 @@ let tests: [Target] = [
     .testTarget(
         name: "TelemetryTests",
         dependencies: [
-            "Encoding", "Files", "Telemetry", .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "InMemoryLogging", package: "swift-log"),
+            "Applications", "Encoding", "Files", "Telemetry", .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "InMemoryLogging", package: "swift-log"),
             .product(name: "InMemoryTracing", package: "swift-distributed-tracing"), .product(name: "Instrumentation", package: "swift-distributed-tracing"),
             .product(name: "Logging", package: "swift-log"), .product(name: "OTel", package: "swift-otel"),
         ],
         path: "tests/libs/swift/observability/Telemetry",
     ),
     .testTarget(
-        name: "UpdaterTests",
-        dependencies: ["Updater", .product(name: "InMemoryLogging", package: "swift-log"), .product(name: "Logging", package: "swift-log")],
-        path: "tests/libs/swift/distribution/Updater",
+        name: "ApplicationsTests",
+        dependencies: ["Applications", .product(name: "InMemoryLogging", package: "swift-log"), .product(name: "Logging", package: "swift-log")],
+        path: "tests/libs/swift/macos/Applications",
     ),
     .testTarget(
         name: "AppleEventsTests",
@@ -233,7 +249,7 @@ let tests: [Target] = [
     .testTarget(
         name: "AutomationTests",
         dependencies: [
-            "Automation", "Encoding", "Processes", .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "CustomDump", package: "swift-custom-dump"),
+            "Applications", "Automation", "Encoding", "Processes", .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "CustomDump", package: "swift-custom-dump"),
             .product(name: "PropertyBased", package: "swift-property-based"), .product(name: "Subprocess", package: "swift-subprocess"),
         ],
         path: "tests/libs/swift/macos/Automation",
