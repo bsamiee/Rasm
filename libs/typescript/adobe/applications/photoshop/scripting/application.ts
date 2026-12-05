@@ -3,6 +3,7 @@ import { HostError } from '@rasm/object-model/host-error';
 import { UxpHost } from '@rasm/uxp/host';
 import { action, app, constants, core } from 'adobe:photoshop';
 import { Array, Context, Effect, Exit, Layer, Option, Record, Schema, Struct } from 'effect';
+import type { ColorSampler } from 'photoshop/dom/ColorSampler';
 import type { ActionDescriptor, ExecutionContext } from 'photoshop/dom/CoreModules';
 import type { Document } from 'photoshop/dom/Document';
 
@@ -22,7 +23,7 @@ const ActiveTool = Schema.Struct({ key: Schema.String, title: Schema.String, cla
 
 class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/application/Photoshop', {
     make: Effect.sync(() => {
-        const channel = Containment.kind({ items: (document: Document) => document.channels, key: { fields: { name: Schema.String } }, by: { name: (document, name) => document.channels.getByName(String(name)) }, owner: Containment.parent });
+        const channel = Containment.kind({ items: (document: Document) => document.channels, key: { fields: { name: Schema.String } }, by: { name: (document, name) => document.channels.getByName(String(name)) }, owner: Struct.get('parent') });
         return {
             containment: new Containment(app, {
                 document: Containment.kind({ items: (photoshop: typeof app) => photoshop.documents, key: Identified }),
@@ -31,12 +32,12 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/
                 artboard: Containment.kind({ items: (document: Document) => document.artboards, key: Identified }),
                 componentChannel: channel,
                 alphaChannel: channel,
-                colorSampler: Containment.kind({ items: (document: Document) => document.colorSamplers, owner: Containment.parent }),
+                colorSampler: Containment.kind({ items: (document: Document) => document.colorSamplers, owner: Struct.get<ColorSampler, 'parent'>('parent') }),
                 countItem: Containment.kind({ items: (document: Document) => document.countItems, owner: ({ parent }) => parent.parent }),
-                guide: Containment.kind({ items: (document: Document) => document.guides, key: Identified, owner: Containment.parent }),
-                historyState: Containment.kind({ items: (document: Document) => document.historyStates, key: Identified, owner: Containment.parent }),
-                layerComp: Containment.kind({ items: (document: Document) => document.layerComps, key: Identified, owner: Containment.parent }),
-                pathItem: Containment.kind({ items: (document: Document) => document.pathItems, key: Identified, owner: Containment.parent }),
+                guide: Containment.kind({ items: (document: Document) => document.guides, key: Identified, owner: Struct.get('parent') }),
+                historyState: Containment.kind({ items: (document: Document) => document.historyStates, key: Identified, owner: Struct.get('parent') }),
+                layerComp: Containment.kind({ items: (document: Document) => document.layerComps, key: Identified, owner: Struct.get('parent') }),
+                pathItem: Containment.kind({ items: (document: Document) => document.pathItems, key: Identified, owner: Struct.get('parent') }),
             }),
         };
     }),
