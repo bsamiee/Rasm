@@ -206,9 +206,9 @@ pub(crate) struct Launch {
 pub(crate) enum AttachTarget {
     #[display("pid {_0}")]
     Pid(u32),
-    #[schemars(description = "host:port of a debug adapter listening there (debugpy.listen, lldb-dap or CodeLLDB in server mode), or for JavaScript a Node inspector")]
+    #[schemars(description = "host:port of a debug adapter (debugpy, lldb-dap or CodeLLDB), Node inspector, or Chrome DevTools with settings type pwa-chrome")]
     Address(SocketAddr),
-    #[schemars(description = "JavaScript: a CDP websocket URL (a page, a worker, workerd)")]
+    #[schemars(description = "JavaScript: a Node-compatible inspector WebSocket URL (Node, workerd)")]
     Websocket(String),
     #[schemars(description = "JavaScript: UXP plug-in build folder or .idjs or .psjs script, loaded through UXP Developer Tools and unloaded when the session ends")]
     Uxp(#[schemars(with = "String")] Utf8PathBuf),

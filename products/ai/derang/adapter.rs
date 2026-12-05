@@ -198,6 +198,13 @@ pub(crate) struct Adapter {
     pub(crate) rows: Vec<Row>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ProcessObservation {
+    pid: u32,
+    started: u64,
+    pub(crate) liveness: Liveness,
+}
+
 #[derive(Debug)]
 pub(crate) struct TargetProcess {
     pub(crate) pid: u32,
@@ -514,6 +521,10 @@ impl Environment {
     }
 }
 
+impl ProcessObservation {
+    pub(crate) async fn refresh(self) -> Result<Option<Self>, DerangError> { Ok(TargetProcess::observe(self.pid).await?.filter(|current| current.started == self.started)) }
+}
+
 impl TargetProcess {
     async fn read(pid: u32) -> Result<Self, DerangError> {
         let refresh = ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always).with_environ(UpdateKind::Always).with_exe(UpdateKind::Always).with_cmd(UpdateKind::Always);
@@ -534,20 +545,23 @@ impl TargetProcess {
         })
     }
 
-    pub(crate) async fn liveness(pid: u32) -> Result<Liveness, DerangError> {
+    pub(crate) async fn observe(pid: u32) -> Result<Option<ProcessObservation>, DerangError> {
         let system = processes(vec![Pid::from_u32(pid)], ProcessRefreshKind::nothing()).await?;
-        Ok(system.process(Pid::from_u32(pid)).map_or(Liveness::Gone, |process| match process.status() {
-            ProcessStatus::Stop | ProcessStatus::Tracing | ProcessStatus::Suspended => Liveness::Stopped,
-            ProcessStatus::Zombie | ProcessStatus::Dead => Liveness::Gone,
-            ProcessStatus::Run
-            | ProcessStatus::Waking
-            | ProcessStatus::Idle
-            | ProcessStatus::Sleep
-            | ProcessStatus::Wakekill
-            | ProcessStatus::Parked
-            | ProcessStatus::LockBlocked
-            | ProcessStatus::UninterruptibleDiskSleep
-            | ProcessStatus::Unknown(_) => Liveness::Running,
+        Ok(system.process(Pid::from_u32(pid)).and_then(|process| {
+            let liveness = match process.status() {
+                ProcessStatus::Stop | ProcessStatus::Tracing | ProcessStatus::Suspended => Liveness::Stopped,
+                ProcessStatus::Zombie | ProcessStatus::Dead => return None,
+                ProcessStatus::Run
+                | ProcessStatus::Waking
+                | ProcessStatus::Idle
+                | ProcessStatus::Sleep
+                | ProcessStatus::Wakekill
+                | ProcessStatus::Parked
+                | ProcessStatus::LockBlocked
+                | ProcessStatus::UninterruptibleDiskSleep
+                | ProcessStatus::Unknown(_) => Liveness::Running,
+            };
+            Some(ProcessObservation { pid, started: process.start_time(), liveness })
         }))
     }
 
@@ -717,7 +731,6 @@ impl Adapter {
                 }
                 json!({ "console": "internalConsole" })
             }
-            LaunchTarget::Program(_) if start.language.profile().native => json!({ "env": { "IDE_DISABLED_OS_ACTIVITY_DT_MODE": "1" } }),
             LaunchTarget::Program(_) => json!({}),
             unlaunched @ (LaunchTarget::Module(_) | LaunchTarget::Test(_) | LaunchTarget::Url(_)) => return Err(Fault::Unsupported { language: start.language, target: unlaunched.into() }.into()),
         };
@@ -727,7 +740,7 @@ impl Adapter {
         environment.adapter(start, places, interpreter.as_deref(), program, None, merge(specific, [launched])).await
     }
 
-    pub(crate) async fn for_attach(start: &Start<Target>, target: &AttachTarget, caller: &Utf8Path, tracker: &TaskTracker) -> Result<(Self, Value), DerangError> {
+    pub(crate) async fn for_attach(start: &Start<Target>, target: &AttachTarget, caller: &Utf8Path, tracker: &TaskTracker, spawned: &TaskTracker) -> Result<(Self, Value), DerangError> {
         let (folder, binary, process) = match target {
             AttachTarget::Pid(pid) => {
                 let process = TargetProcess::read(*pid).await?;
@@ -748,7 +761,7 @@ impl Adapter {
             }
             (AttachTarget::Websocket(opened), _) if language == Language::Javascript => (None, None, json!({ "continueOnAttach": running, "websocketAddress": opened })),
             (AttachTarget::Uxp(target), _) if language == Language::Javascript => {
-                let opened = uxp::attach(target, tracker).await.map_err(Fault::from)?;
+                let opened = uxp::attach(target, tracker, spawned).await.map_err(Fault::from)?;
                 (None, None, json!({ "continueOnAttach": running, "websocketAddress": format!("ws://{opened}") }))
             }
             (AttachTarget::Address(address), _) if language == Language::Javascript => (None, None, inspected(*address)),

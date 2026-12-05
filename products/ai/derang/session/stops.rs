@@ -264,28 +264,33 @@ pub(super) fn take_output(session: &Core, head: Vec<String>) -> Vec<Row> {
 pub(super) async fn resolve_frames(session: &Core, frames: Vec<StackFrame>) -> Result<Vec<ResolvedFrame>, DerangError> {
     let roots = [&session.adapter.root, &session.adapter.environment.root];
     let read = stream::iter(frames).then(async |frame: StackFrame| {
-        let parsed = frame.source.as_ref().and_then(|held| held.path.as_deref()).map(|path| match Url::parse(path) {
+        let given = frame.source.as_ref();
+        let reference = given.and_then(|held| held.source_reference).filter(|reference| *reference > 0);
+        let parsed = given.and_then(|held| held.path.as_deref()).map(|path| match Url::parse(path) {
             Ok(url) => Ok(url.to_file_path().ok().and_then(|local| Utf8PathBuf::from_path_buf(local).ok()).unwrap_or_else(|| path.into())),
             Err(ParseError::RelativeUrlWithoutBase) => Ok(path.into()),
             Err(source) => Err(Fault::Source { path: path.to_owned(), source }),
         });
-        let file = parsed.transpose()?.filter(|named| named.is_absolute());
-        let present = match OptionFuture::from(file.as_ref().map(fs_err::tokio::metadata)).await {
+        let path = match parsed.transpose() {
+            Ok(path) => path.filter(|named| named.is_absolute()),
+            Err(_) if reference.is_some() => None,
+            Err(error) => return Err(error.into()),
+        };
+        let local = path.as_ref().filter(|_| reference.is_none());
+        let present = match OptionFuture::from(local.map(fs_err::tokio::metadata)).await {
             Some(Ok(metadata)) => metadata.is_file(),
             Some(Err(error)) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => false,
             Some(Err(error)) => return Err(error.into()),
             None => false,
         };
-        let given = frame.source.as_ref();
-        let reference = given.and_then(|held| held.source_reference).filter(|reference| *reference > 0);
-        let source = file.filter(|_| present).map(Either::Left).or_else(|| reference.map(Either::Right));
         let subtle = matches!(frame.presentation_hint, Some(StackFramePresentationHint::Label | StackFramePresentationHint::Subtle | StackFramePresentationHint::Deemphasize));
-        let class = match (subtle || given.is_some_and(|held| held.presentation_hint == Some(SourcePresentationHint::Deemphasize)), &source) {
-            (false, Some(Either::Left(path))) if roots.iter().any(|root| path.starts_with(root)) => FrameClass::Program,
-            (false, Some(Either::Left(_))) => FrameClass::Library,
-            (false, Some(Either::Right(_))) => FrameClass::Referenced,
-            (true, _) | (false, None) => FrameClass::Collapsed,
+        let class = match subtle || given.is_some_and(|held| held.presentation_hint == Some(SourcePresentationHint::Deemphasize)) {
+            false if (present || reference.is_some()) && path.as_ref().is_some_and(|path| roots.iter().any(|root| path.starts_with(root))) => FrameClass::Program,
+            false if present => FrameClass::Library,
+            false if reference.is_some() => FrameClass::Referenced,
+            _ => FrameClass::Collapsed,
         };
+        let source = reference.map(Either::Right).or_else(|| path.filter(|_| present).map(Either::Left));
         Ok::<_, DerangError>(ResolvedFrame { frame, class, source })
     });
     read.try_collect().await
@@ -293,10 +298,12 @@ pub(super) async fn resolve_frames(session: &Core, frames: Vec<StackFrame>) -> R
 
 pub(super) fn frame_row(index: u64, ResolvedFrame { frame, class, source }: &ResolvedFrame, modules: &[Module]) -> Row {
     let module = frame.module_id.as_ref().and_then(|id| modules.iter().find(|module| &module.id == id)).map(|module| format!("module {}", module.name));
-    let at = source.as_ref().map_or_else(
-        || frame.source.as_ref()?.path.as_ref().map(|path| format!("{path}:{}", frame.line)),
-        |held| Some(held.as_ref().either(|file| format!("{file}:{}", frame.line), |reference| format!("ref {reference}, line {}", frame.line))),
-    );
+    let path = frame.source.as_ref().and_then(|held| held.path.as_deref());
+    let at = match source {
+        Some(Either::Left(file)) => Some(format!("{file}:{}", frame.line)),
+        Some(Either::Right(reference)) => Some(path.map_or_else(|| format!("ref {reference}, line {}", frame.line), |path| format!("{path}:{} (ref {reference})", frame.line))),
+        None => path.map(|path| format!("{path}:{}", frame.line)),
+    };
     let library = (*class == FrameClass::Library).then(|| "library".to_owned());
     Row::new(["frame".to_owned(), index.to_string()]).value(&frame.name).facts(iter::chain(at, library).chain(module))
 }

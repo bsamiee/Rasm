@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use dap_types::{
     Capabilities, EvaluateArguments, EvaluateArgumentsContext, ExceptionDetails, ExceptionInfoArguments, LoadedSourcesArguments, ModulesArguments, Scope, ScopePresentationHint, ScopesArguments,
-    SetExpressionArguments, SetVariableArguments, SourceArguments, StackFrame, StoppedEventReason, ThreadsArgument, Variable, VariablesArguments, requests,
+    SetExpressionArguments, SetVariableArguments, Source, SourceArguments, StackFrame, StoppedEventReason, ThreadsArgument, Variable, VariablesArguments, requests,
 };
 use futures::future::OptionFuture;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
@@ -180,7 +180,8 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
             (rows.collect(), Row::new(["sources"]))
         }
         Subject::Source { reference } => {
-            let answer = debuggee.connection.request::<requests::Source>(SourceArguments { source: None, source_reference: reference }).await?;
+            let source = Source { name: None, path: None, source_reference: Some(reference), presentation_hint: None, origin: None, sources: None, adapter_data: None, checksums: None };
+            let answer = debuggee.connection.request::<requests::Source>(SourceArguments { source: Some(source), source_reference: reference }).await?;
             let rows = iter::zip(1_u64.., answer.content.lines()).map(|(number, line)| Row::new([number]).value(line));
             (rows.collect(), Row::new(["source"]))
         }

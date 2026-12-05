@@ -40,10 +40,12 @@ redis = { version = "2.0.0-rc.4", features = ["tokio-rustls-comp", "tls-rustls-n
 
 # --- [SYSTEM]
 
+block2                = { version = "0.6.2", default-features = false, features = ["std"] } # Retained Objective-C callbacks
 dirs                  = "7.0.0"                                                             # Per-user cache, configuration, state, and runtime folders each platform names
 libproc               = "0.15.0"                                                            # Darwin process group membership and process information
 netstat2              = "0.11.2"                                                            # TCP sockets with their states, ports, and owning processes on every platform
 nix                   = { version = "0.32.0", features = ["resource", "user"] }             # Account identity, home directories, and process resource usage from the operating system
+objc2                 = { version = "0.6.5", default-features = false, features = ["std"] } # Retained Objective-C objects
 objc2-app-kit         = { version = "0.3.2", default-features = false, features = ["std"] } # Applications LaunchServices finds by bundle identifier through NSWorkspace
 objc2-foundation      = { version = "0.3.2", default-features = false, features = ["std"] } # Bundle folders and executables NSBundle reads, with NSString and NSURL values
 objc2-security        = { version = "0.3.2", default-features = false, features = ["std"] } # Code signing flags, entitlements, and platform identity Security.framework reads from a binary

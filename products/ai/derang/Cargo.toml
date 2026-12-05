@@ -63,8 +63,12 @@ rasm-telemetry                     = { workspace = true, features = ["process"] 
 nix = { workspace = true, features = ["signal"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2                = { workspace = true }
+objc2                 = { workspace = true }
+objc2-app-kit         = { workspace = true, features = ["NSRunningApplication", "NSWorkspace", "block2", "libc"] }
 objc2-security        = { workspace = true, features = ["CSCommon", "SecBase", "SecCode", "SecStaticCode"] }
 objc2-core-foundation = { workspace = true, features = ["CFBundle", "CFDictionary", "CFNumber", "CFString", "CFURL"] }
+objc2-foundation      = { workspace = true, features = ["NSError", "NSString"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

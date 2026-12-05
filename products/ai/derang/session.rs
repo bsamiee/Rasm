@@ -41,7 +41,7 @@ use tokio_util::codec::FramedRead;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tokio_util::task::TaskTracker;
 
-use crate::adapter::{Adapter, Invocation, Language, Liveness, TargetProcess, Transport};
+use crate::adapter::{Adapter, Invocation, Language, Liveness, ProcessObservation, TargetProcess, Transport};
 use crate::dap::{Connection, Framing};
 use crate::tools::{AttachTarget, ExceptionFilter, SessionId, Start, Target};
 use crate::{DerangError, Fault};
@@ -99,7 +99,7 @@ pub(crate) struct Stop {
     resumed: BTreeSet<i64> = BTreeSet::new(),
 }
 
-#[derive(Debug, Clone, derive_more::Display)]
+#[derive(Debug, derive_more::Display)]
 pub(crate) enum DetachOutcome {
     #[display("ended")]
     Ended,
@@ -109,6 +109,14 @@ pub(crate) enum DetachOutcome {
     Suspension(Suspension),
     #[display("unread, {}", Report::new(_0))]
     Unread(Arc<DerangError>),
+}
+
+#[derive(Debug)]
+enum Released {
+    Ended,
+    Unwatched,
+    Unread(Arc<DerangError>),
+    Process { observed: ProcessObservation, suspension: Option<Suspension>, resume_fault: Option<Arc<DerangError>> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, derive_more::Display)]
@@ -246,6 +254,26 @@ impl Phase {
     }
 }
 
+impl Released {
+    async fn outcome(&self, initial: bool) -> DetachOutcome {
+        match self {
+            Self::Ended => DetachOutcome::Ended,
+            Self::Unwatched => DetachOutcome::Unwatched,
+            Self::Unread(error) => DetachOutcome::Unread(Arc::clone(error)),
+            Self::Process { observed, suspension, resume_fault } => {
+                let current = if initial { Ok(Some(*observed)) } else { observed.refresh().await };
+                match (current, resume_fault, suspension) {
+                    (Ok(None), _, _) => DetachOutcome::Ended,
+                    (Err(error), _, _) => DetachOutcome::Unread(Arc::new(error)),
+                    (Ok(Some(_)), Some(error), _) => DetachOutcome::Unread(Arc::clone(error)),
+                    (Ok(Some(_)), None, Some(suspension)) => DetachOutcome::Suspension(*suspension),
+                    (Ok(Some(ProcessObservation { liveness, .. })), None, None) => DetachOutcome::Live(liveness),
+                }
+            }
+        }
+    }
+}
+
 impl Stop {
     fn originating_thread_stopped(&self) -> bool { self.event.thread_id.is_none_or(|thread| self.holds(thread)) }
 
@@ -319,7 +347,7 @@ pub(crate) struct Core {
     pub(crate) start: Start<Target>,
     adapter: Adapter,
     state: watch::Sender<State>,
-    outcome: OnceCell<DetachOutcome>,
+    released: OnceCell<Released>,
     closing: CancellationToken,
     quit: CancellationToken,
     spawned: TaskTracker,
@@ -494,9 +522,20 @@ impl Core {
 
     // --- [LIFECYCLE]
 
-    pub(crate) async fn release(&self, terminate: bool) -> DetachOutcome { self.outcome.get_or_init(|| self.end(terminate)).await.clone() }
+    pub(crate) async fn release(&self, terminate: bool) -> DetachOutcome {
+        let mut initial = false;
+        let released = self
+            .released
+            .get_or_init(async || {
+                let released = self.end(terminate).await;
+                initial = true;
+                released
+            })
+            .await;
+        released.outcome(initial).await
+    }
 
-    async fn end(&self, terminate: bool) -> DetachOutcome {
+    async fn end(&self, terminate: bool) -> Released {
         async fn attempt<T, E>(step: &'static str, work: Option<impl Future<Output = Result<T, E>>>) -> Option<T>
         where E: Error {
             let ended = time::timeout(GRACE, work?).await.inspect_err(|_elapsed| tracing::debug!(step, "teardown step timed out")).ok()?;
@@ -514,7 +553,7 @@ impl Core {
         let cleared = Registry::empty();
         for (index, Debuggee { connection, capabilities, threads, .. }) in debuggees.iter().enumerate().rev().filter(|(_, debuggee)| !debuggee.connection.is_closed()) {
             let stopped = phase.focus(Some(index)).and_then(|stop| stop.thread(threads)).filter(|_| live && !ends);
-            let closed = self.adapter.release.filter(|_| live && !ends && index == 0);
+            let closed = self.adapter.release.filter(|_| live && !ends && index == self.first_program());
             let disconnect = DisconnectArguments { restart: Some(false), terminate_debuggee: Some(ends), suspend_debuggee: Some(false) };
             attempt("clear breakpoints", live.then(|| breakpoints::apply(self, index, None, Some(&cleared)))).await;
             attempt("continue", stopped.map(|thread_id| connection.request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None }))).await;
@@ -531,32 +570,34 @@ impl Core {
         self.spawned.wait().await;
         let ended = ends || matches!(phase, Phase::Exited { .. });
         let Some(pid) = pid else {
-            return if ended { DetachOutcome::Ended } else { DetachOutcome::Unwatched };
+            return if ended { Released::Ended } else { Released::Unwatched };
         };
         if attempt("program exit", NonZero::new(pid).filter(|_| ends).map(rasm_process::exited)).await.is_some() {
-            return DetachOutcome::Ended;
+            return Released::Ended;
         }
-        let read = async {
-            let found = TargetProcess::liveness(pid).await?;
-            #[cfg(unix)]
-            if !ends && found == Liveness::Stopped {
-                kill(Pid::from_raw(pid.cast_signed()), Signal::SIGCONT).map_err(|source| Fault::Signal { signal: Signal::SIGCONT, pid, source })?;
-                return TargetProcess::liveness(pid).await;
-            }
-            Ok(found)
+        let suspension = match &phase {
+            Phase::Failed(failed) if let DerangError::Died { suspension: Some(suspension), .. } = failed.as_ref() => Some(*suspension),
+            Phase::Failed(_) => self.adapter.language.profile().refused,
+            Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Exited { .. } | Phase::Detached => None,
         };
-        match read.await {
-            Err(error) => DetachOutcome::Unread(Arc::new(error)),
-            Ok(Liveness::Gone) => DetachOutcome::Ended,
-            Ok(liveness @ (Liveness::Running | Liveness::Stopped)) => {
-                let Phase::Failed(failed) = &phase else {
-                    return DetachOutcome::Live(liveness);
+        let settled = async {
+            let observed = TargetProcess::observe(pid).await?;
+            #[cfg(unix)]
+            if let Some(held) = observed
+                && !ends
+                && held.liveness == Liveness::Stopped
+            {
+                return match kill(Pid::from_raw(pid.cast_signed()), Signal::SIGCONT) {
+                    Ok(()) => Ok(held.refresh().await?.map(|current| (current, None))),
+                    Err(source) => Ok(Some((held, Some(Arc::new(Fault::Signal { signal: Signal::SIGCONT, pid, source }.into()))))),
                 };
-                let DerangError::Died { suspension: Some(suspension), .. } = failed else {
-                    return self.adapter.language.profile().refused.map_or(DetachOutcome::Live(liveness), DetachOutcome::Suspension);
-                };
-                DetachOutcome::Suspension(*suspension)
             }
+            Ok(observed.map(|current| (current, None)))
+        };
+        match settled.await {
+            Ok(Some((observed, resume_fault))) => Released::Process { observed, suspension, resume_fault },
+            Ok(None) => Released::Ended,
+            Err(error) => Released::Unread(Arc::new(error)),
         }
     }
 
@@ -682,9 +723,18 @@ impl Core {
 
 impl Session {
     pub(crate) async fn open(id: SessionId, start: Start<Target>, caller: &Utf8Path, registry: Registry, tracker: &TaskTracker) -> Result<(Self, Vec<Row>), DerangError> {
-        let ((mut adapter, configuration), request) = match &start.target {
-            Target::Launch(launch) => (Adapter::for_launch(&start, launch, caller, &registry.places()).await?, StartDebuggingRequestArgumentsRequest::Launch),
-            Target::Attach(attached) => (Adapter::for_attach(&start, attached, caller, tracker).await?, StartDebuggingRequestArgumentsRequest::Attach),
+        let spawned = TaskTracker::new();
+        let (prepared, request) = match &start.target {
+            Target::Launch(launch) => (Adapter::for_launch(&start, launch, caller, &registry.places()).await, StartDebuggingRequestArgumentsRequest::Launch),
+            Target::Attach(attached) => (Adapter::for_attach(&start, attached, caller, tracker, &spawned).await, StartDebuggingRequestArgumentsRequest::Attach),
+        };
+        let (mut adapter, configuration) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                spawned.close();
+                spawned.wait().await;
+                return Err(error);
+            }
         };
         let (rows, entry) = (mem::take(&mut adapter.rows), start.stop_on_entry);
         let core = Arc::new(Core {
@@ -692,14 +742,16 @@ impl Session {
             start,
             adapter,
             state: watch::Sender::new(State { registry, entry, .. }),
-            outcome: OnceCell::new(),
+            released: OnceCell::new(),
             closing: CancellationToken::new(),
             quit: CancellationToken::new(),
-            spawned: TaskTracker::new(),
+            spawned,
             tracker: tracker.clone(),
         });
         let supervised = Arc::clone(&core);
-        tracker.spawn(core.closing.clone().cancelled_owned().then(async move |()| supervised.release(false).await));
+        tracker.spawn(core.closing.clone().cancelled_owned().then(async move |()| {
+            supervised.released.get_or_init(|| supervised.end(false)).await;
+        }));
         let session = Self { core: Arc::clone(&core), _closing: Arc::new(core.closing.clone().drop_guard()) };
         let connected = async {
             core.handshake(core.connect().await?, request, configuration).await?;
