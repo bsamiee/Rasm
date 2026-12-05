@@ -65,10 +65,10 @@ extension Pasteboard {
     static func locator(of name: NSPasteboard.Name) -> Locator { Locator(steps: [Locator.Step(role: .pasteboard, key: .identifier(value: name.rawValue))]) }
 
     private static func server(of name: NSPasteboard.Name) throws(ApplicationFailure) -> ProcessInstance? {
-        if let kept = cachedServer.withLock({ $0 }), !kept.hasExited { return kept }
+        if let kept = cachedServer.withLock({ server in server }), !kept.hasExited { return kept }
         do throws(Errno) {
             let found = try ProcessInstance.all { executable in executable == FilePath(kNSPasteboardServerPath) }.first
-            cachedServer.withLock { $0 = found }
+            cachedServer.withLock { server in server = found }
             return found
         } catch {
             throw ApplicationFailure(subject: "pasteboard server of \(name.rawValue)", reason: .system(error))
@@ -83,7 +83,7 @@ extension Pasteboard {
         writes.withLock { writes in writes[name] = server.map { server in (server, changeCount) } }
     }
 
-    init?(_ name: NSPasteboard.Name, since changeCount: Int, writer process: pid_t) async throws(ApplicationFailure) {
+    init?(_ name: NSPasteboard.Name, since changeCount: Int, writer process: pid_t, selectionBefore: String? = nil) async throws(ApplicationFailure) {
         guard NSPasteboard(name: name).changeCount != changeCount else { return nil }
         let read = try await Pasteboard(name, reading: true)
         let current: Int = NSPasteboard(name: name).changeCount
@@ -99,7 +99,11 @@ extension Pasteboard {
         let credited: Bool =
             switch (own, read.content) {
                 case (true, _): true
-                case (false, .text(let value)): try selected() == value
+                case (false, .text(let value)):
+                    try { () throws(ApplicationFailure) -> Bool in
+                        let currentSelection: String? = try selected()
+                        return currentSelection == value || (selectionBefore == value && currentSelection?.isEmpty != false)
+                    }()
                 case (false, .withheld), (false, .concealed), (false, nil): false
             }
         guard credited else { return nil }
@@ -108,15 +112,15 @@ extension Pasteboard {
 
     package init(_ name: NSPasteboard.Name, reading: Bool) async throws(ApplicationFailure) {
         let board = NSPasteboard(name: name)
-        let changeCount: Int = board.changeCount
+        var changeCount: Int = board.changeCount
         let accessBehavior: NSPasteboard.AccessBehavior = board.accessBehavior
         if let last = Self.reads.withLock({ reads in reads[name] }), !last.server.hasExited, last.reading == reading, last.read.changeCount == changeCount, last.read.accessBehavior == accessBehavior {
             self = last.read
             return
         }
         let server: ProcessInstance? = try Self.server(of: name)
-        let types: [NSPasteboard.PasteboardType] = board.types ?? []
-        let concealed: Bool = !concealing.isDisjoint(with: types)
+        var types: [NSPasteboard.PasteboardType] = board.types ?? []
+        var concealed: Bool = !concealing.isDisjoint(with: types)
         let patterns: Set<__NSPasteboardDetectionPattern> = [
             .__probableWebURL, .__probableWebSearch, .__number, .__link, .__phoneNumber, .__emailAddress, .__postalAddress, .__calendarEvent, .__shipmentTrackingNumber, .__flightNumber,
             .__moneyAmount,
@@ -132,6 +136,12 @@ extension Pasteboard {
         } catch {
             throw ApplicationFailure(subject: "pasteboard \(name.rawValue)", reason: .foundation(error as NSError))
         }
+        let currentCount: Int = board.changeCount
+        if currentCount != changeCount {
+            changeCount = currentCount
+            types = board.types ?? []
+            concealed = !concealing.isDisjoint(with: types)
+        }
         let content: Content? =
             switch (concealed, reading && types.contains(.string), accessBehavior) {
                 case (true, _, _): .concealed
@@ -144,8 +154,8 @@ extension Pasteboard {
             changeCount: changeCount,
             types: types.map(\.rawValue),
             accessBehavior: accessBehavior,
-            detectedPatterns: detected.patterns.map(\.rawValue).sorted(),
-            contentType: detected.contentType?.identifier,
+            detectedPatterns: concealed ? [] : detected.patterns.map(\.rawValue).sorted(),
+            contentType: concealed ? nil : detected.contentType?.identifier,
             content: content,
         )
         Self.reads.withLock { reads in reads[name] = server.map { server in (server, reading, self) } }

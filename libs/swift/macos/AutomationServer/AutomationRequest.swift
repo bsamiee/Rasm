@@ -10,6 +10,7 @@ import Host
 import OrderedCollections
 import Processes
 import RPC
+import Synchronization
 import System
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -23,6 +24,11 @@ struct ServerClaim: Codable, Hashable, Sendable {
 
     var predicate: NSPredicate {
         NSCompoundPredicate(orPredicateWithSubpredicates: prefixes.map { prefix in NSPredicate(format: "%K BEGINSWITH %@", NSMetadataItemCFBundleIdentifierKey, prefix) })
+    }
+
+    func matches(_ application: NSRunningApplication) -> Bool {
+        guard let identifier = application.bundleIdentifier else { return false }
+        return prefixes.contains { prefix in identifier.hasPrefix(prefix) }
     }
 }
 
@@ -82,11 +88,16 @@ enum AutomationRequest: Decodable, Sendable {
 
 private enum Pushed: CaseTagged, Sendable {
     case installations(ClaimedListing)
-    case instances(read: EncodedResult<[InstanceSnapshot]>)
+    case instances(read: EncodedResult<[Instance.Snapshot]>)
     case changed(read: EncodedResult<InstanceEvent>)
     case observed(ApplicationSession.SessionSnapshot)
     case session(read: EncodedResult<LoginSession>)
-    case pressure(read: EncodedResult<SystemPressure>)
+}
+
+private struct PortCacheEntry: Sendable {
+    let at: ContinuousClock.Instant
+    let launching: Bool
+    let ports: Result<[in_port_t], Errno>
 }
 
 private struct ExecuteResult: Encodable, Sendable {
@@ -114,22 +125,48 @@ private struct Scaled: Encodable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AutomationRequest {
-    func perform(matching: @escaping @Sendable () -> NSPredicate, dictionaries: ScriptingDictionaries, sessions: SessionRegistry) async throws -> RPCServer.Response {
+    private static let portCacheTTL: Duration = .seconds(2)
+
+    func perform(claim: ServerClaim?, dictionaries: ScriptingDictionaries, sessions: SessionRegistry) async throws -> RPCServer.Response {
+        let matching: @Sendable () -> NSPredicate = { claim?.predicate ?? NSPredicate(value: true) }
         let predicate = matching()
         switch self {
             case .subscribe:
-                let claimed: @Sendable (NSRunningApplication) -> Bool = { application in
-                    Installation.matches(matching(), bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL)
-                }
+                let claimed: @Sendable (NSRunningApplication) -> Bool = { application in claim.map { claim in claim.matches(application) } ?? true }
                 let listings = await Installation.search(predicate, in: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)).map { listing in
                     Pushed.installations(ClaimedListing(listing))
                 }
                 let followed = sessions.updates(for: claimed)
+                let portCache: Mutex<[ProcessInstance: PortCacheEntry]> = Mutex([:])
                 let instances = sessions.states(of: claimed, following: followed).map { states -> Pushed in
-                    let snapshots = Result { () throws(ApplicationFailure) -> [InstanceSnapshot] in
-                        try states.get()
-                            .map { entry -> Result<InstanceSnapshot, ApplicationFailure> in
-                                Result { () throws(ApplicationFailure) in try InstanceSnapshot(entry.key, state: entry.value.state, language: entry.value.language) }
+                    let snapshots = Result { () throws(ApplicationFailure) -> [Instance.Snapshot] in
+                        let listed = try states.get()
+                        let now: ContinuousClock.Instant = .now
+                        let activeProcesses: Set<ProcessInstance> = Set(listed.keys.map(\.process))
+                        portCache.withLock { cache in cache = cache.filter { process, _ in activeProcesses.contains(process) } }
+                        return
+                            try listed
+                            .map { entry -> Result<Instance.Snapshot, ApplicationFailure> in
+                                Result { () throws(ApplicationFailure) in
+                                    let ports: Result<[in_port_t], Errno>
+                                    if case .running(let activity) = entry.value.state {
+                                        let launching: Bool = activity.isLaunching
+                                        let cached: Result<[in_port_t], Errno>? = portCache.withLock { cache in
+                                            guard let stored = cache[entry.key.process], stored.launching == launching, stored.at.duration(to: now) < Self.portCacheTTL else { return nil }
+                                            return stored.ports
+                                        }
+                                        if let cached {
+                                            ports = cached
+                                        } else {
+                                            let fresh = Result { () throws(Errno) -> [in_port_t] in try entry.key.process.listeningPorts() }
+                                            portCache.withLock { cache in cache[entry.key.process] = PortCacheEntry(at: now, launching: launching, ports: fresh) }
+                                            ports = fresh
+                                        }
+                                    } else {
+                                        ports = .success([])
+                                    }
+                                    return try Instance.Snapshot(entry.key, state: entry.value.state, language: entry.value.language, listeningPorts: ports)
+                                }
                             }
                             .filter { snapshot in snapshot[case: \.failure]?.reason != .absent }
                             .map { snapshot throws(ApplicationFailure) in try snapshot.get() }
@@ -145,12 +182,7 @@ extension AutomationRequest {
                 let reads = sessions.observations(from: followed).map(Pushed.observed)
                 let loginSessions = LoginSession.changes(from: sessions).map { session in Pushed.session(read: EncodedResult(session)) }
                 let pushed = merge(merge(listings, instances, changes), merge(reads, loginSessions))
-                do throws(HostFailure) {
-                    let pressures = try SystemPressure.changes().map { pressure in Pushed.pressure(read: EncodedResult(pressure)) }
-                    return .stream(merge(pushed, pressures).map(\.self))
-                } catch {
-                    return .stream(chain([Pushed.pressure(read: EncodedResult(Result<SystemPressure, HostFailure>.failure(error)))].async, pushed).map(\.self))
-                }
+                return .stream(pushed.map(\.self))
             case .installations(let name):
                 let named = NSPredicate(format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@", NSMetadataItemDisplayNameKey, name, NSMetadataItemFSNameKey, name)
                 let found = await Installation.search(NSCompoundPredicate(andPredicateWithSubpredicates: [predicate, named]), in: []).first { _ in true }
@@ -167,7 +199,7 @@ extension AutomationRequest {
                 }
                 let usage = Result { () throws(Errno) in try ResourceUsage(of: process) }
                 let powerAssertions = Result { () throws(HostFailure) in try SystemSleep.assertions(of: process) }
-                return try await .value(InstanceSnapshot(session.instance, state: session.current, language: session.language, usage: usage, powerAssertions: powerAssertions))
+                return try await .value(Instance.Snapshot(session.instance, state: session.current, language: session.language, usage: usage, powerAssertions: powerAssertions))
             case .release(let process):
                 await sessions.release(process)
                 return .value(nil)

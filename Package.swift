@@ -165,7 +165,7 @@ let modules: [Target] = [
 let applications: [Target] = [
     .target(
         name: "Atelier",
-        dependencies: ["Applications", "Automation", "AutomationServer"],
+        dependencies: ["Applications", "AutomationServer"],
         path: "products/apps/adobe/atelier",
         exclude: ["AppIcon.icon", "Atelier.entitlements", "Atelier.xcodeproj", "Info.plist", "server"],
     ),

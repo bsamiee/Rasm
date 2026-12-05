@@ -3,6 +3,7 @@ import AppleEvents
 import Applications
 import AsyncAlgorithms
 import CasePathsCore
+import Concurrency
 import Foundation
 import Processes
 import System
@@ -33,6 +34,7 @@ extension ApplicationSession {
     ) async throws(ApplicationFailure) -> InstanceState {
         let subject = "quit of \(instance.application.name)"
         let deadline: Duration = .seconds(120)
+        let ends = clock.now.advanced(by: deadline)
         let saves = { (eventClass: AEEventClass, eventID: AEEventID) -> Bool in
             dictionary?.commands.contains { command in
                 command.eventClass == eventClass && command.eventID == eventID && command.parameters.contains { parameter in parameter.code == AEKeyword(keyAESaveOptions) }
@@ -82,6 +84,8 @@ extension ApplicationSession {
                     case .success: .success(nil)
                     case .failure where instance.process.hasExited: .success(nil)
                     case .failure(let error) where error.reason == .undelivered(AppleEventFailure.Status(OSStatus(procNotFound))): .success(SIGTERM)
+                    case .failure(let error) where mode == .asking && error.reason.is(\.notPermitted):
+                        instance.application.terminate() ? .success(nil) : .failure(ApplicationFailure(subject: subject, reason: .event(error)))
                     case .failure(let error): .failure(ApplicationFailure(subject: subject, reason: .event(error)))
                 }
             switch signal {
@@ -106,7 +110,19 @@ extension ApplicationSession {
                 prompted = prompted || message[case: \.event]?.change.is(\.prompting) == true
                 guard let state = message[case: \.state] else { continue }
                 switch (state, mode == .forcing, sent) {
-                    case (.exited, _, _): return await states().reduce(state) { _, next in next }
+                    case (.exited(let termination), _, _):
+                        if termination.report != nil || termination.exit.producesReport == false { return state }
+                        let remaining: Duration = clock.now.duration(to: ends)
+                        guard remaining > .zero else { return state }
+                        let drained: InstanceState? = await Task.withTimeout(remaining, clock: clock) {
+                            var latest: InstanceState = state
+                            for await next in await self.states() {
+                                latest = next
+                                if let ended = next[case: \.exited], ended.report != nil || ended.exit.producesReport == false { return latest }
+                            }
+                            return latest
+                        }
+                        return drained ?? state
                     case (.running(let running), false, _) where prompted || !running.prompting.isEmpty || running.status.is(\.unresponsive) && running.status.isIdle: return state
                     case (.running(let running), false, false) where running.status.is(\.unresponsive) && !running.status.isIdle && running.status != .unresponsive(thread: .runnable): continue
                     case (_, _, false):

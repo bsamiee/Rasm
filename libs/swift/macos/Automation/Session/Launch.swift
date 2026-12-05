@@ -49,15 +49,17 @@ extension NSWorkspace {
         configuration.createsNewApplicationInstance = newInstance
         configuration.arguments = arguments
         configuration.environment = environment
-        let fresh = NSAppleEventDescriptor(
-            eventClass: AEEventClass(kCoreEventClass),
-            eventID: AEEventID(kAEOpenApplication),
-            targetDescriptor: nil,
-            returnID: AEReturnID(kAutoGenerateReturnID),
-            transactionID: AETransactionID(kAnyTransactionID),
-        )
-        fresh.setParam(NSAppleEventDescriptor(enumCode: OSType(kAENo)), forKeyword: AEKeyword(keyAERestoreAppState))
-        configuration.appleEvent = creates ? fresh : nil
+        if creates, documents.isEmpty {
+            let fresh = NSAppleEventDescriptor(
+                eventClass: AEEventClass(kCoreEventClass),
+                eventID: AEEventID(kAEOpenApplication),
+                targetDescriptor: nil,
+                returnID: AEReturnID(kAutoGenerateReturnID),
+                transactionID: AETransactionID(kAnyTransactionID),
+            )
+            fresh.setParam(NSAppleEventDescriptor(enumCode: OSType(kAENo)), forKeyword: AEKeyword(keyAERestoreAppState))
+            configuration.appleEvent = fresh
+        }
         let ends = clock.now.advanced(by: deadline)
         let hold = try await ForegroundGrant.shared.holding(
             excluding: { application in installation.runs(application) && !(creates && before.contains(application.processIdentifier)) },
@@ -78,7 +80,9 @@ extension NSWorkspace {
                 } catch {
                     throw ApplicationFailure(subject: installation.executable?.path(percentEncoded: false) ?? installation.name, reason: .system(error))
                 }
-                let found: Instance? = executing.max { first, second in first.started < second.started }.flatMap { process in
+                let freshProcesses: [ProcessInstance] = executing.filter { process in !before.contains(process.pid) }
+                let candidates: [ProcessInstance] = freshProcesses.isEmpty ? executing : freshProcesses
+                let found: Instance? = candidates.max { first, second in first.started < second.started }.flatMap { process in
                     NSRunningApplication(processIdentifier: process.pid).map { application in Instance(application: application, process: process) }
                 }
                 let instance: Instance =
@@ -93,6 +97,7 @@ extension NSWorkspace {
                 output.yield(.launched(instance: instance.process, identifier: installation.identifier, created: created, replacedOnDisk: replacedOnDisk))
                 let (launches, launched) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
                 let finishing = instance.application.observe(\.isFinishedLaunching, options: [.initial, .new]) { _, change in if change.newValue == true { launched.yield() } }
+                defer { finishing.invalidate() }
                 let states = await session.states().removeDuplicates().map { (state: InstanceState) -> (state: InstanceState, ready: Bool)? in (state, false) }
                 let ready = launches.map { () async -> (state: InstanceState, ready: Bool)? in (await session.update(), true) }
                 let expiry = AsyncTimerSequence(interval: clock.now.duration(to: ends), clock: clock).prefix(1).map { _ in (state: InstanceState, ready: Bool)?.none }
@@ -104,7 +109,6 @@ extension NSWorkspace {
                     let reported: Bool = state[case: \.exited].map { (ended: InstanceState.Termination) -> Bool in ended.report != nil || ended.exit.producesReport == false } == true
                     if finished || reported || state.is(\.failed) || state[case: \.running]?.prompting.isEmpty == false { break }
                 }
-                finishing.invalidate()
                 if creates, let requested = await session.reveal() {
                     let unhidden: Bool = await RunningApplication(application: instance.application, process: instance.process).wait(
                         for: \.isHidden,

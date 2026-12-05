@@ -34,7 +34,7 @@ private final class Termination: NSObject, NSApplicationDelegate {
     }
 
     func end(_ status: Int32) -> Never {
-        if asked { NSApplication.shared.reply(toApplicationShouldTerminate: true) }
+        if asked, status == EXIT_SUCCESS { NSApplication.shared.reply(toApplicationShouldTerminate: true) }
         exit(status)
     }
 }
@@ -90,17 +90,14 @@ package enum AutomationServer {
         logger: Logger,
         cachedDefinition: @escaping @Sendable (Installation) -> URL?,
     ) -> ClosureService {
-        ClosureService { @MainActor in
+        ClosureService {
             try disclaimed.get()
             let claim = try Installation(at: Bundle.main.bundleURL).infoPlistValue(ServerClaim.self, forKey: ServerClaim.infoKey)
             do { try ForegroundGrant.recover() } catch { logger.error("front list recovery failed", error: error) }
-            let updater = SoftwareUpdate()
             let dictionaries = ScriptingDictionaries(cachedDefinition: cachedDefinition)
             let sessions = SessionRegistry()
-            defer { extendLifetime(updater) }
             let calls = DispatchQueue(label: "\(AutomationRequest.self).calls", attributes: .concurrent)
             let output = DispatchSerialQueue(label: "\(AutomationRequest.self).output")
-            let matching: @Sendable () -> NSPredicate = { claim?.predicate ?? NSPredicate(value: true) }
             let served = await Result { () async throws(RPCFailure) in
                 try await RPCServer.serve(
                     reading: JSONLines.bytes(FileHandle.standardInput.bytes).cancelOnGracefulShutdown(),
@@ -108,7 +105,7 @@ package enum AutomationServer {
                     onDrop: { failure in logger.debug("dropped", error: failure) },
                     { (request: AutomationRequest) in
                         try await withTaskExecutorPreference(calls) {
-                            try await request.perform(matching: matching, dictionaries: dictionaries, sessions: sessions)
+                            try await request.perform(claim: claim, dictionaries: dictionaries, sessions: sessions)
                         }
                     },
                 )
@@ -131,10 +128,15 @@ package enum AutomationServer {
         let permissions = ClosureService {
             do { try await Permission.request([.accessibility, .screenCapture]) } catch { logger.notice("missing permissions", error: error) }
         }
+        let updater = ClosureService { @MainActor in
+            let update = SoftwareUpdate()
+            defer { extendLifetime(update) }
+            try await gracefulShutdown()
+        }
         let quitting = ClosureService { _ = await quits.cancelOnGracefulShutdown().first { _ in true } }
         let services: [ServiceGroupConfiguration.ServiceConfiguration] =
             [ServiceGroupConfiguration.ServiceConfiguration(service: telemetry)]
-            + (serving ? [.init(service: MetricKitReports(to: logger)), .init(service: permissions, successTerminationBehavior: .ignore)] : [])
+            + (serving ? [.init(service: MetricKitReports(to: logger)), .init(service: updater), .init(service: permissions, successTerminationBehavior: .ignore)] : [])
             + [primary, quitting].map { service in
                 ServiceGroupConfiguration.ServiceConfiguration(service: service, successTerminationBehavior: .gracefullyShutdownGroup, failureTerminationBehavior: .gracefullyShutdownGroup)
             }

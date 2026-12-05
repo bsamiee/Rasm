@@ -17,6 +17,9 @@ import System
 package actor SessionRegistry {
     // --- [STATE]
 
+    private static let geometryNotifications: Set<WindowNotification> = [.moved, .resized, .addedToSpace, .removedFromSpace]
+    private static let structuralNotifications: Set<WindowNotification> = [.created, .destroyed, .shown, .hidden, .activeSpaceChanged]
+
     private var held: [ProcessInstance: ApplicationSession] = [:]
     private var reporting: Task<Void, Never>?
     private let followers: Mutex<[UUID: AsyncStream<ApplicationSession>.Continuation]> = Mutex([:])
@@ -139,7 +142,7 @@ package actor SessionRegistry {
         }
     }
 
-    package func diagnostics(
+    package nonisolated func diagnostics(
         application: (url: URL, instance: ProcessInstance?)?,
         folders: [LogLine.Folder],
         since: Double?,
@@ -148,7 +151,7 @@ package actor SessionRegistry {
         matching: @escaping @Sendable () -> NSPredicate,
     ) async throws(ApplicationFailure) -> DiagnosticsReport {
         let predicate = matching()
-        let running: Instance? = if let process = application?.instance { try instance(process, matching: matching) } else { nil }
+        let running: Instance? = if let process = application?.instance { try await instance(process, matching: matching) } else { nil }
         let bundle: Bundle?
         if running == nil {
             if let application {
@@ -237,9 +240,10 @@ package actor SessionRegistry {
                 for await session in await self.sessions()
                 where matching(session.instance.application) && followed.updateValue(session, forKey: session.instance.process) !== session {
                     group.addTask(name: session.instance.application.name) {
+                        let language: Locale.Language = await session.language
                         let messages = await session.messages().map(Optional.some)
                         for await message in chain(messages, [ApplicationSession.Message?.none].async) {
-                            delivery.yield(Update(instance: session.instance, message: message, language: await session.language))
+                            delivery.yield(Update(instance: session.instance, message: message, language: language))
                         }
                     }
                 }
@@ -256,13 +260,24 @@ package actor SessionRegistry {
         let (output, delivery) = AsyncStream<Result<OrderedDictionary<Instance, TrackedState>, ApplicationFailure>>.makeStream()
         let (recounts, recount) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (relists, relist) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let (geometryEvents, geometryEvent) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let observations: [NSKeyValueObservation] = [
             NSWorkspace.shared.observe(\.runningApplications, options: [.initial]) { _, _ in recount.yield() },
             NSWorkspace.shared.observe(\.frontmostApplication) { _, _ in relist.yield() },
         ]
-        let windowed = notices(of: Set(WindowNotification.allCases).subtracting([.reordered, .appUnresponsive, .appResponsive, .secureInputEnabled, .secureInputDisabled]))
+        let windowed = notices(of: Self.structuralNotifications.union(Self.geometryNotifications))
         let relisting = Task {
-            for await notice in windowed where notice.is(\.success) { relist.yield() }
+            for await notice in windowed {
+                guard case .success(let received) = notice else { continue }
+                if Self.geometryNotifications.contains(received.notification) {
+                    geometryEvent.yield()
+                } else {
+                    relist.yield()
+                }
+            }
+        }
+        let debouncedGeometry = Task {
+            for await _ in geometryEvents.debounce(for: .milliseconds(100)) { relist.yield() }
         }
         let bars: Result<[InstanceState.Window], ApplicationFailure> = Result { () throws(ApplicationFailure) in try InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)) }
         let hosts: [Result<AXNotificationObserver, ApplicationFailure>] = Set((bars[case: \.success] ?? []).map(\.owner)).map { host in
@@ -276,8 +291,8 @@ package actor SessionRegistry {
                 throw ApplicationFailure(refused, subject: "status item notifications of \(NSRunningApplication(processIdentifier: host)?.localizedName ?? "menu bar")", process: host)
             }
         }
-        let activeObservers: [AXNotificationObserver] = hosts.compactMap { $0[case: \.success] }
-        let refused: [ApplicationFailure] = hosts.compactMap { $0[case: \.failure] } + [bars[case: \.failure], staleTableRemoval].compactMap(\.self)
+        let activeObservers: [AXNotificationObserver] = hosts.compactMap { host in host[case: \.success] }
+        let refused: [ApplicationFailure] = hosts.compactMap { host in host[case: \.failure] } + [bars[case: \.failure], staleTableRemoval].compactMap(\.self)
         let refusals = refused.map(Result<Bool, ApplicationFailure>.failure).async
         let recounted = chain(refusals, recounts.map { () -> Result<Bool, ApplicationFailure> in .success(true) })
         let triggers = merge(recounted, relists.map { () -> Result<Bool, ApplicationFailure> in .success(false) })
@@ -340,8 +355,10 @@ package actor SessionRegistry {
         let runner = Task {
             defer {
                 relisting.cancel()
+                debouncedGeometry.cancel()
                 recount.finish()
                 relist.finish()
+                geometryEvent.finish()
                 for observation in observations { observation.invalidate() }
                 extendLifetime(activeObservers)
                 delivery.finish()

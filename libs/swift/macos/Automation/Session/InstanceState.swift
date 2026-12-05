@@ -35,6 +35,8 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
         var statusItems: Result<Int, ApplicationFailure>?
 
         var prompting: [Window] { windows.filter(\.prompting) }
+
+        package var isLaunching: Bool { status == .launching }
     }
 
     struct Window: Encodable, Equatable, Sendable {
@@ -99,12 +101,22 @@ extension InstanceState.Window {
     static func all(_ option: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID, of owner: pid_t? = nil, remote: Bool = false) throws(ApplicationFailure) -> [Self] {
         let listing: [Self] = try listed(option, relativeTo: window).filter { row in row.layer >= 0 && !row.frame.isEmpty }
         let rows: [Self] = listing.filter { row in owner.map { owner in row.owner == owner } ?? true }
-        guard remote else { return rows }
-        let pairs: [(pid_t, pid_t)?] = try Set(listing.map(\.owner)).map { (server: pid_t) throws(ApplicationFailure) -> (pid_t, pid_t)? in
+        guard remote, !rows.isEmpty else { return rows }
+        let ownedFrames: Set<CGRect> = Set(rows.map(\.frame))
+        let candidates: [Self]
+        if let owner {
+            candidates = listing.filter { row in row.owner != owner && ownedFrames.contains(row.frame) }
+        } else {
+            let byFrame: [CGRect: [Self]] = Dictionary(grouping: listing, by: \.frame)
+            candidates = byFrame.values.filter { group in Set(group.map(\.owner)).count > 1 }.flatMap(\.self)
+        }
+        guard !candidates.isEmpty else { return rows }
+        let pairs: [(pid_t, pid_t)?] = try Set(candidates.map(\.owner)).map { (server: pid_t) throws(ApplicationFailure) -> (pid_t, pid_t)? in
             try responsibleProcess(of: server).flatMap { (responsible: pid_t) -> (pid_t, pid_t)? in responsible == server ? nil : (server, responsible) }
         }
         let servers: [pid_t: pid_t] = Dictionary(uniqueKeysWithValues: pairs.compactMap(\.self))
-        let served: [CGRect: [Self]] = Dictionary(grouping: listing.filter { row in servers[row.owner] != nil }, by: \.frame)
+        guard !servers.isEmpty else { return rows }
+        let served: [CGRect: [Self]] = Dictionary(grouping: candidates.filter { row in servers[row.owner] != nil }, by: \.frame)
         return rows.map { row in
             var twinned: Self = row
             twinned.remote = served[row.frame]?.first { twin in servers[twin.owner] == row.owner && twin.title == row.title }?.number
@@ -125,7 +137,8 @@ extension InstanceState.Window {
 
 extension InstanceState.Activity {
     static func statusBars(in windows: [InstanceState.Window]) -> [InstanceState.Window] {
-        windows.filter { (row: InstanceState.Window) -> Bool in row.layer == CGWindowLevelForKey(.mainMenuWindow) && NSRunningApplication(processIdentifier: row.owner) != nil }
+        let menuLevel: CGWindowLevel = CGWindowLevelForKey(.mainMenuWindow)
+        return windows.filter { row in row.layer == menuLevel && NSRunningApplication(processIdentifier: row.owner) != nil }
     }
 
     static func statusItems(hostedIn windows: [InstanceState.Window]) throws(ApplicationFailure) -> [pid_t: Int] {

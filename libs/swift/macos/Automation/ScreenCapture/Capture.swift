@@ -370,7 +370,7 @@ extension ApplicationSession {
                 let named: SCWindow? = row.flatMap { row in shown.windows.first { window in window.windowID == row.number } }
                 let floor: Int = named?.windowLayer ?? .min
                 let joined: [SCWindow] = shown.windows.filter { window in
-                    let descends: Bool = sequence(first: window.windowID) { number in parents[number] }.dropFirst().prefix(parents.count).contains { number in number == row?.number }
+                    let descends: Bool = Swift.sequence(first: window.windowID) { number in parents[number] }.dropFirst().prefix(parents.count).contains { number in number == row?.number }
                     return descends || (window.windowLayer > floor && crop?.intersects(window.frame) == true)
                 }
                 let windows: [SCWindow] = row == nil ? joined : named.map { named in [named] + joined } ?? []
