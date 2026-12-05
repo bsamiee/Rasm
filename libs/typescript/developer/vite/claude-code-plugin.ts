@@ -1,7 +1,9 @@
 import { Buffer } from 'node:buffer';
 import { basename, dirname, join, posix } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
+import { run } from '@rasm/process/run';
 import { Array, Cause, Effect, FileSystem, Path, PathFilter, Predicate, Record, Schema } from 'effect';
+import type { ChildProcessSpawner } from 'effect/process';
 import type { UserConfig, UserConfigFnPromise } from 'vite';
 import { checks } from '#/checks';
 
@@ -43,7 +45,7 @@ const syncOutputs = Effect.fnUntraced(function* (out: string, bundle: Readonly<R
 const claudeCodePlugin = (directory: string): UserConfigFnPromise =>
     Effect.fnUntraced(
         function* () {
-            const [fs, path, services] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.context<FileSystem.FileSystem>()]);
+            const [fs, path, services] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.context<FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>()]);
             const [hooks, plugin, { files = [] }] = yield* Effect.all([
                 Effect.flatMap(fs.readFileString(join(directory, MANIFESTS.hooks)), Schema.decodeEffect(Hooks)),
                 fs.readFileString(join(directory, MANIFESTS.plugin)),
@@ -106,7 +108,8 @@ const claudeCodePlugin = (directory: string): UserConfigFnPromise =>
                         },
                         writeBundle({ dir }, bundle) {
                             return Effect.fromNullishOr(dir).pipe(
-                                Effect.flatMap((out) => syncOutputs(out, bundle, manifests)),
+                                Effect.flatMap((out) => Effect.andThen(syncOutputs(out, bundle, manifests), run(['claude', 'plugin', 'validate', out]))),
+                                Effect.asVoid,
                                 Effect.runPromiseWith(services),
                             );
                         },
