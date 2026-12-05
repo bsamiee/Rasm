@@ -78,25 +78,15 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
     let next = |subject: Subject| Call::new(Derang::read_tool_attr, &Read { session: session.id, of: subject, program: Some(selection.index) });
     let (rows, tail): (Vec<Row>, Row) = match of {
         Subject::Output { since } => {
-            const PAGE_WIDTH: usize = 4500;
-            const PAGE_LINES: usize = 40;
             let (first_program, mut page) = (session.first_program(), Row::default());
             session.state.send_modify(|held| {
                 held.output.flush();
-                let lines = held.output.lines.iter().filter(|line| line.index >= since).take(PAGE_LINES);
-                let rows = lines.map(|line| (line.index, line.row(first_program))).scan(0_usize, |used, (index, row)| {
-                    let width = iter::chain(&row.value, &row.facts).map(String::len).sum::<usize>().saturating_add(24);
-                    let total = used.saturating_add(width);
-                    let fits = *used == 0 || total <= PAGE_WIDTH;
-                    *used = total;
-                    fits.then_some((index, row))
-                });
-                let rows = rows.collect_vec();
-                let cursor = rows.last().map_or(held.output.next, |(index, _)| index.saturating_add(1));
-                held.seen.output = held.seen.output.max(cursor);
+                let lines = held.output.lines.iter().filter(|line| line.index >= since).map(|line| (line.index.saturating_add(1), line.row(first_program)));
                 let dropped = held.output.lines.front().map(|first| first.index.saturating_sub(since)).filter(|dropped| *dropped > 0);
-                let output = Row::new(["output"]).facts(dropped.map(|dropped| format!("{dropped} older lines dropped"))).call(next(Subject::Output { since: cursor }));
-                page = if rows.is_empty() { output.value("none") } else { output.rows(rows.into_iter().map(|(_, row)| row)) };
+                let output = Row::new(["output"]).facts(dropped.map(|dropped| format!("{dropped} older lines dropped")));
+                let (output, cursor) = output.page(lines, |cursor| next(Subject::Output { since: cursor.copied().unwrap_or(held.output.next) }));
+                held.seen.output = held.seen.output.max(cursor.unwrap_or(held.output.next));
+                page = if cursor.is_some() { output } else { output.value("none") };
             });
             return Ok(vec![page]);
         }
