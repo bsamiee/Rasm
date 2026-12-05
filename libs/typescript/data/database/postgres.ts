@@ -387,7 +387,7 @@ const planAltered = (planning: PlanContext, entry: MatchedPgTable, desired: PgTa
     ];
     const adding = new Set(added.map(({ definition }) => definition.column.name));
     const additions = desired.checks.filter(({ columns: checked }) => new Set(checked).isSubsetOf(adding));
-    const validated = Array.difference([...live.invalid.map(constraints.relabeled), ...retyped.validated, ...[...additions, ...constraints.added].map(Struct.get('name'))], [...retyped.dropped, ...constraints.dropped]);
+    const validated = Array.dedupe([...Array.difference(live.invalid.map(constraints.relabeled), [...retyped.dropped, ...constraints.dropped]), ...retyped.validated, ...[...additions, ...constraints.added].map(Struct.get('name'))]);
     const unchangedFields = fields.filter(({ definition, found }) => Option.isSome(found) && !adding.has(definition.column.name));
     return {
         renames: [...constraints.renames, ...indexes.renames],
