@@ -67,13 +67,7 @@
             "codegen--clang": {
                 "executor": "nx:run-commands",
                 "options": {
-                    "commands": [
-                        "git clean -dffxq -- .cache",
-                        "mkdir .cache",
-                        "xcrun clang++ -std=c++2c -fobjc-arc -DOS_OBJECT_USE_OBJC=0 -Wall -Wextra -Werror -framework CoreFoundation -framework Security -o .cache/sdk sdk.mm",
-                        ".cache/sdk > sdk.ts",
-                        "git clean -dffxq -- .cache"
-                    ],
+                    "command": "set -eu\ncache=\"$NX_WORKSPACE_ROOT/.cache\"\nmkdir -p \"$cache\"\nscratch=$(mktemp -d \"$cache/darwin-sdk.XXXXXXXX\")\ntrap 'rm -f \"$scratch/sdk\" \"$scratch/sdk.ts\"; rmdir \"$scratch\"' EXIT\ntrap 'exit 130' INT\ntrap 'exit 143' TERM\nxcrun clang++ -std=c++2c -fobjc-arc -DOS_OBJECT_USE_OBJC=0 -Wall -Wextra -Werror -framework CoreFoundation -framework Security -o \"$scratch/sdk\" sdk.mm\n\"$scratch/sdk\" > \"$scratch/sdk.ts\"\nnode --eval 'require(\"node:fs\").renameSync(process.argv[1], \"sdk.ts\")' \"$scratch/sdk.ts\"",
                     "cwd": "{projectRoot}",
                     "parallel": false
                 },
