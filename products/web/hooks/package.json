@@ -10,6 +10,7 @@
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/sql-pg": "catalog:",
+        "@rasm/telemetry": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@rasm/webhooks": "workspace:*",
         "effect": "catalog:"
