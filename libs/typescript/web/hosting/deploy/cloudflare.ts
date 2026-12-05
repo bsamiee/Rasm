@@ -26,8 +26,8 @@ import {
     ZeroTrustAccessPolicy,
 } from '@pulumi/cloudflare';
 import { local } from '@pulumi/command';
-import { type CustomResourceOptions, jsonStringify, type Output, output, type Resource, secret } from '@pulumi/pulumi';
-import { Array, Cause, type Context, Config, Duration, Effect, flow, Formatter, Match, Option, Predicate, Record, Redacted, Result, String, Struct, UndefinedOr } from 'effect';
+import { type CustomResourceOptions, jsonStringify, type Output, output, secret } from '@pulumi/pulumi';
+import { Array, Cause, type Context, Config, type Data, Duration, Effect, flow, Formatter, Match, Option, Predicate, Record, Redacted, Result, String, Struct, UndefinedOr } from 'effect';
 import { WebApp } from '#/app';
 import { Identity } from '#/identity';
 import { Session } from '#/session';
@@ -41,7 +41,6 @@ interface Stores {
 }
 interface DeployContext {
     readonly accountId: string;
-    readonly production: boolean;
     readonly root: string;
     readonly mode: keyof typeof WebApp.modes;
     readonly qualifyName: (configured: string) => string;
@@ -49,7 +48,7 @@ interface DeployContext {
     readonly options: CustomResourceOptions;
 }
 type ManifestModuleType = NonNullable<BuildOutputWorker['config']['manifest']>['modules'][string]['type'];
-type BucketBinding = Extract<WebApp['env'][string], { readonly _tag: 'bucket' }>;
+type BucketBinding = Data.TaggedEnum.Value<WebApp['env'][string], 'bucket'>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -65,26 +64,15 @@ const CONTENT = {
     'python-requirement': 'text/x-python-requirement',
 } as const satisfies Record<ManifestModuleType, string>;
 const UNNAMED: ReadonlySet<string> = new Set(['assets', 'ai', 'browser', 'images', 'media', 'version-metadata']);
-const MAX_CORS_AGE_SECONDS = 86_400;
+const MAX_CORS_AGE = Duration.days(1);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isPublishedAsset = (source: string) => extname(source) !== '.map';
-const toCronSchedule = (cron: string) => ({ cron });
-const toSecretBinding = (value: Redacted.Redacted<string>) => {
-    const raw = Redacted.value(value);
-    return { type: 'secret_text', text: secret(raw) };
-};
-const toWholeSeconds = (age: Duration.Duration) => {
-    const seconds = Duration.toSeconds(age);
-    return Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds) : undefined;
-};
 const buildAgeCondition = (age: Duration.Duration) => {
-    const maxAge = toWholeSeconds(age);
-    if (maxAge === undefined || maxAge <= 0) {
+    if (!Duration.isFinite(age) || !Duration.isPositive(age)) {
         return Effect.fail(new Cause.IllegalArgumentError('R2 lifecycle duration must be a finite positive duration'));
     }
-    return Effect.succeed({ condition: { type: 'Age', maxAge } });
+    return Effect.succeed({ condition: { type: 'Age', maxAge: Math.ceil(Duration.toSeconds(age)) } });
 };
 const indexNamed = <B extends { readonly name?: string | undefined }>(entries: readonly B[]) => Record.fromEntries(Array.filterMap(entries, (binding) => (binding.name === undefined ? Result.failVoid : Result.succeed([binding.name, binding] as const))));
 const stageAssets = Effect.fnUntraced(function* (root: string, mode: keyof typeof WebApp.modes, directory: string, assetsDir: string) {
@@ -94,7 +82,7 @@ const stageAssets = Effect.fnUntraced(function* (root: string, mode: keyof typeo
         catch: (cause) => new Cause.UnknownError(cause, `Failed to remove staged assets directory ${staged}`),
     });
     yield* Effect.tryPromise({
-        try: () => cp(assetsDir, staged, { recursive: true, filter: isPublishedAsset }),
+        try: () => cp(assetsDir, staged, { recursive: true, filter: (source) => extname(source) !== '.map' }),
         catch: (cause) => new Cause.UnknownError(cause, `Failed to copy assets from ${assetsDir} to ${staged}`),
     });
     return staged;
@@ -103,7 +91,7 @@ const resolveWorkerBinding = (workerName: string, qualifyName: (configured: stri
     Match.value(binding).pipe(
         Match.when({ type: 'text' }, ({ value }) => Effect.succeed({ type: 'plain_text', text: value })),
         Match.when({ type: 'json' }, ({ type, value }) => Effect.succeed({ type, json: jsonStringify(value) })),
-        Match.when({ type: 'secret' }, () => Effect.map(Config.Redacted(variable), toSecretBinding)),
+        Match.when({ type: 'secret' }, () => Config.Redacted(variable).pipe(Effect.map((value) => ({ type: 'secret_text', text: value.pipe(Redacted.value, secret) })))),
         Match.when({ type: 'd1', id: Predicate.isString }, ({ type, id }) => Effect.succeed({ type, id })),
         Match.when({ type: 'd1', name: Predicate.isString }, ({ type, name: database }) =>
             Option.match(Record.get(stores.d1, database), {
@@ -117,31 +105,16 @@ const resolveWorkerBinding = (workerName: string, qualifyName: (configured: stri
         Match.orElse(({ type }) => Effect.fail(new Cause.IllegalArgumentError(`Binding ${variable} of Worker ${workerName} is ${type}, expected text, json, secret, a d1 with an id or a name, a named r2 or queue, or one of ${UNNAMED.values().join(', ')}`))),
         Effect.map((fields) => ({ ...fields, name: variable })),
     );
-const createQueueConsumers = ({ accountId, qualifyName }: DeployContext, stores: Stores, workerName: string, scriptName: Output<string>, consumers: readonly Extract<NonNullable<BuildOutputWorker['config']['triggers']>[number], { readonly type: 'queue' }>[], applied: CustomResourceOptions) =>
-    consumers.flatMap(({ name: queue, deadLetterQueue, maxBatchSize, maxBatchTimeout, maxConcurrency, ...settings }) => {
-        const target = stores.queue[queue];
-        if (target === undefined) {
-            return [];
-        }
-        const tuned = {
-            ...Struct.pick(settings, ['maxRetries', 'retryDelay', 'visibilityTimeoutMs']),
-            maxConcurrency: maxConcurrency ?? undefined,
-            batchSize: maxBatchSize,
-            maxWaitTimeMs: UndefinedOr.map(maxBatchTimeout, flow(Duration.seconds, Duration.toMillis)),
-        };
-        return [new QueueConsumer(`${workerName}-${queue}`, { accountId, queueId: target.queueId, scriptName, type: 'worker', deadLetterQueue: UndefinedOr.map(deadLetterQueue, qualifyName), settings: tuned }, applied)];
-    });
-const deployWorker = Effect.fnUntraced(function* (deployContext: DeployContext, stores: Stores, { config, bundleDir, assetsDir }: BuildOutputWorker, directory: string) {
-    const { accountId, production, root, mode, qualifyName, bindings, options } = deployContext;
+const deployWorker = Effect.fnUntraced(function* ({ accountId, root, mode, qualifyName, bindings, options }: DeployContext, stores: Stores, { config, bundleDir, assetsDir }: BuildOutputWorker, directory: string) {
+    const { kept } = WebApp.modes[mode];
     const name = qualifyName(config.name);
     const published = assetsDir === undefined ? undefined : yield* stageAssets(root, mode, directory, assetsDir);
-    const triggers = config.triggers ?? [];
+    const [supportedTriggers, unsupportedTriggers] = Array.partition(config.triggers ?? [], (trigger) => (trigger.type === 'queue' || trigger.type === 'scheduled' ? Result.succeed(trigger) : Result.fail(`triggers.${trigger.type}`)));
+    const [consumers, schedules] = Array.partition(supportedTriggers, (trigger) => (trigger.type === 'queue' ? Result.succeed(trigger) : Result.fail(trigger)));
     const exported = config.exports ?? {};
-    const consumers = triggers.filter((trigger) => trigger.type === 'queue');
-    const schedules = triggers.filter((trigger) => trigger.type === 'scheduled');
     const workflowEvents = Object.values(exported).some((entry) => entry.type === 'workflow' && Predicate.hasProperty(entry, 'events') && entry.events !== undefined);
     const unapplied = [
-        ...Array.dedupe(Array.filterMap(triggers, ({ type }) => (type === 'queue' || type === 'scheduled' ? Result.failVoid : Result.succeed(`triggers.${type}`)))),
+        ...Array.dedupe(unsupportedTriggers),
         ...(Predicate.hasProperty(config.placement, 'hint') ? ['placement.hint'] : []),
         ...(config.observability?.redactQueryString === undefined ? [] : ['observability.redactQueryString']),
         ...(workflowEvents ? ['exports.workflow.events'] : []),
@@ -164,7 +137,7 @@ const deployWorker = Effect.fnUntraced(function* (deployContext: DeployContext, 
         },
         options,
     );
-    const configuredDomains = (production ? (config.domains ?? []) : [])
+    const configuredDomains = (kept ? (config.domains ?? []) : [])
         .map((domain) => (Predicate.isString(domain) ? { hostname: domain, production: true, previews: undefined } : { hostname: domain.hostname, production: domain.production, previews: domain.previews }))
         .filter((domain) => domain.production || domain.previews === true);
     const domains = configuredDomains.map(({ hostname, production: prodEnabled, previews }) => new WorkersCustomDomain(hostname, { accountId, hostname, service: worker.name, enabled: prodEnabled, previewsEnabled: previews }, options));
@@ -175,7 +148,7 @@ const deployWorker = Effect.fnUntraced(function* (deployContext: DeployContext, 
         return parsed === null ? productionHosts : [...productionHosts, parsed.host];
     });
     const provided = directory === DEFAULT_WORKER_DIRECTORY_NAME ? bindings(hosts) : {};
-    const remaining = Record.toEntries(Record.filter(config.env ?? {}, (_, variable) => !Record.has(provided, variable)));
+    const remaining = Record.toEntries(config.env ?? {}).filter(([variable]) => !Record.has(provided, variable));
     const stated = yield* Effect.forEach(remaining, ([variable, binding]) => resolveWorkerBinding(name, qualifyName, stores, variable, binding));
     const modules = bundleDir === undefined ? undefined : Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: CONTENT[type], contentFile: join(bundleDir, module) }));
     const nonWorkflowExports = Record.filter(exported, (entry) => entry.type !== 'workflow');
@@ -196,12 +169,24 @@ const deployWorker = Effect.fnUntraced(function* (deployContext: DeployContext, 
             bindings: [...stated, ...Record.collect(provided, (variable, binding) => ({ ...binding, name: variable }))],
             exports: Record.isEmptyRecord(nonWorkflowExports) ? undefined : nonWorkflowExports,
         },
-        { ...options, dependsOn: Record.values<keyof Stores, Stores[keyof Stores]>(stores).flatMap(Object.values<Resource>) },
+        { ...options, dependsOn: [...Object.values(stores.d1), ...Object.values(stores.r2), ...Object.values(stores.queue)] },
     );
     const applied = { ...options, dependsOn: [version] };
-    const cron = Array.isArrayNonEmpty(schedules) ? [new WorkersCronTrigger(name, { accountId, scriptName: worker.name, schedules: schedules.map(({ schedule }) => toCronSchedule(schedule)) }, applied)] : [];
-    const consumed = createQueueConsumers(deployContext, stores, name, worker.name, consumers, applied);
-    const workflows = Record.filterMap(exported, (entry, className) =>
+    const cron = Array.isArrayNonEmpty(schedules) ? [new WorkersCronTrigger(name, { accountId, scriptName: worker.name, schedules: schedules.map(({ schedule }) => ({ cron: schedule })) }, applied)] : [];
+    const consumed = consumers.flatMap(({ name: queue, deadLetterQueue, maxBatchSize, maxBatchTimeout, maxConcurrency, ...settings }) => {
+        const target = stores.queue[queue];
+        if (target === undefined) {
+            return [];
+        }
+        const tuned = {
+            ...Struct.pick(settings, ['maxRetries', 'retryDelay', 'visibilityTimeoutMs']),
+            maxConcurrency: maxConcurrency ?? undefined,
+            batchSize: maxBatchSize,
+            maxWaitTimeMs: UndefinedOr.map(maxBatchTimeout, flow(Duration.seconds, Duration.toMillis)),
+        };
+        return [new QueueConsumer(`${name}-${queue}`, { accountId, queueId: target.queueId, scriptName: worker.name, type: 'worker', deadLetterQueue: UndefinedOr.map(deadLetterQueue, qualifyName), settings: tuned }, applied)];
+    });
+    const workflows = Array.filterMap(Record.toEntries(exported), ([className, entry]) =>
         entry.type === 'workflow'
             ? Result.succeed(
                   new Workflow(
@@ -211,7 +196,13 @@ const deployWorker = Effect.fnUntraced(function* (deployContext: DeployContext, 
                           className,
                           scriptName: worker.name,
                           workflowName: qualifyName(entry.name),
-                          schedules: UndefinedOr.map(entry.schedules, flow(Array.ensure, Array.map(toCronSchedule))),
+                          schedules: UndefinedOr.map(
+                              entry.schedules,
+                              flow(
+                                  Array.ensure,
+                                  Array.map((schedule) => ({ cron: schedule })),
+                              ),
+                          ),
                           ...Struct.pick(entry, ['limits', 'concurrency', 'defaultRetention', 'jurisdiction']),
                       },
                       applied,
@@ -219,7 +210,7 @@ const deployWorker = Effect.fnUntraced(function* (deployContext: DeployContext, 
               )
             : Result.failVoid,
     );
-    return { url: address, domains: domains.map(({ hostname }) => hostname), version: version.id, invoked: [...cron, ...consumed, ...Object.values(workflows)].map(({ urn }) => urn) };
+    return { url: address, domains: domains.map(({ hostname }) => hostname), version: version.id, invoked: [...cron, ...consumed, ...workflows].map(({ urn }) => urn) };
 });
 const decodeUrlPart = (value: string, label: string) =>
     Effect.try({
@@ -252,13 +243,13 @@ const buildSigningBindings = (
     accountId: string,
     name: string,
     jurisdiction: string,
-    buckets: readonly (readonly [string, unknown])[],
+    bucketNames: readonly string[],
     r2Stores: Record.ReadonlyRecord<string, R2Bucket>,
     qualifyName: (configured: string) => string,
     options: CustomResourceOptions,
 ): Record.ReadonlyRecord<string, Omit<types.input.WorkerVersionBinding, 'name'>> => {
     const writing = getAccountApiTokenPermissionGroupsListOutput({ accountId, name: encodeURIComponent('Workers R2 Storage Bucket Item Write'), scope: 'com.cloudflare.edge.r2.bucket' }, options).results;
-    const resources = JSON.stringify(Record.fromIterableWith(buckets, ([bucket]) => [`com.cloudflare.edge.r2.bucket.${accountId}_${jurisdiction}_${qualifyName(bucket)}`, '*']));
+    const resources = JSON.stringify(Record.fromIterableWith(bucketNames, (bucket) => [`com.cloudflare.edge.r2.bucket.${accountId}_${jurisdiction}_${qualifyName(bucket)}`, '*']));
     const granted = new AccountToken(name, { accountId, name, policies: [{ effect: 'allow', permissionGroups: writing.apply(Array.map(({ id }) => ({ id }))), resources }] }, { ...options, dependsOn: Object.values(r2Stores) });
     return {
         AWS_ENDPOINT_URL_S3: { type: 'plain_text', text: `https://${accountId}${jurisdiction === 'default' ? '' : `.${jurisdiction}`}.r2.cloudflarestorage.com` },
@@ -279,31 +270,23 @@ const buildAccessBindings = (accountId: string, name: string, addresses: readonl
     const access = output({ _tag: 'Cloudflare' as const, teamDomain: getZeroTrustOrganizationOutput({ accountId }, options).authDomain, audience: guarded.aud }).apply((config) => Effect.runPromiseWith(context)(Identity.env(config)));
     return { [Identity.variables.access]: { type: 'plain_text', text: access[Identity.variables.access] } };
 };
-const buildExpireRule = Effect.fnUntraced(function* ([prefix, age]: readonly [string, Duration.Duration]) {
-    const transition = yield* buildAgeCondition(age);
-    return { id: `expire ${prefix}*`, enabled: true, conditions: { prefix }, deleteObjectsTransition: transition };
-});
-const buildInfrequentRule = Effect.fnUntraced(function* ([prefix, age]: readonly [string, Duration.Duration]) {
-    const transition = yield* buildAgeCondition(age);
-    return { id: `infrequent access ${prefix}*`, enabled: true, conditions: { prefix }, storageClassTransitions: [{ storageClass: 'InfrequentAccess', ...transition }] };
-});
 const configureBucket = Effect.fnUntraced(function* (
-    { accountId, token, kept, app, mode, options }: { readonly accountId: string; readonly token: Redacted.Redacted<string>; readonly kept: boolean; readonly app: WebApp; readonly mode: keyof typeof WebApp.modes; readonly options: CustomResourceOptions },
+    { accountId, token, app, mode, options }: { readonly accountId: string; readonly token: Redacted.Redacted<string>; readonly app: WebApp; readonly mode: keyof typeof WebApp.modes; readonly options: CustomResourceOptions },
     variable: string,
     { abort, expire, infrequentAccess, cors }: BucketBinding,
     bucket: R2Bucket,
 ) {
+    const { kept } = WebApp.modes[mode];
     const store = app.resource(mode, variable);
     const abortTransition = yield* buildAgeCondition(abort);
-    const expireRules = yield* Effect.forEach(Record.toEntries(expire[mode]), buildExpireRule);
-    const infrequentRules = yield* Effect.forEach(Record.toEntries(infrequentAccess), buildInfrequentRule);
+    const expireRules = yield* Effect.forEach(Record.toEntries(expire[mode]), ([prefix, age]) => Effect.map(buildAgeCondition(age), (deleteObjectsTransition) => ({ id: `expire ${prefix}*`, enabled: true, conditions: { prefix }, deleteObjectsTransition })));
+    const infrequentRules = yield* Effect.forEach(Record.toEntries(infrequentAccess), ([prefix, age]) => Effect.map(buildAgeCondition(age), (transition) => ({ id: `infrequent access ${prefix}*`, enabled: true, conditions: { prefix }, storageClassTransitions: [{ storageClass: 'InfrequentAccess', ...transition }] })));
     const rules = [{ id: 'abort', enabled: true, conditions: { prefix: '' }, abortMultipartUploadsTransition: abortTransition }, ...expireRules, ...infrequentRules];
     const allowed = yield* Effect.forEach(cors, ({ origins, methods, headers, exposed, age }) => {
-        const maxAgeSeconds = toWholeSeconds(age);
-        if (maxAgeSeconds === undefined || maxAgeSeconds > MAX_CORS_AGE_SECONDS) {
-            return Effect.fail(new Cause.IllegalArgumentError(`R2 CORS maxAgeSeconds for ${store} must be between 0 and ${MAX_CORS_AGE_SECONDS} seconds`));
+        if (!Duration.isFinite(age) || Duration.isNegative(age) || !Duration.isLessThanOrEqualTo(age, MAX_CORS_AGE)) {
+            return Effect.fail(new Cause.IllegalArgumentError(`R2 CORS maxAgeSeconds for ${store} must be between 0 and ${Duration.toSeconds(MAX_CORS_AGE)} seconds`));
         }
-        return Effect.succeed({ allowed: { origins: [...origins], methods: [...methods], headers: [...headers] }, exposeHeaders: [...exposed], maxAgeSeconds });
+        return Effect.succeed({ allowed: { origins: [...origins], methods: [...methods], headers: [...headers] }, exposeHeaders: [...exposed], maxAgeSeconds: Math.ceil(Duration.toSeconds(age)) });
     });
     const apiToken = Redacted.value(token);
     const jurisdictionEnv = bucket.jurisdiction.apply((value) => (value === 'default' ? '' : value));
@@ -322,7 +305,7 @@ const createStores = (
     accountId: string,
     configs: readonly BuildOutputWorker['config'][],
     bound: readonly NonNullable<BuildOutputWorker['config']['env']>[string][],
-    buckets: readonly (readonly [string, Extract<NonNullable<BuildOutputWorker['config']['env']>[string], { readonly type: 'r2' }>])[],
+    r2ByName: Record.ReadonlyRecord<string, Extract<NonNullable<BuildOutputWorker['config']['env']>[string], { readonly type: 'r2' }>>,
     qualifyName: (configured: string) => string,
     options: CustomResourceOptions,
     kept: boolean,
@@ -331,10 +314,10 @@ const createStores = (
     const consumed = queueTriggers.flatMap(({ name: queue, deadLetterQueue }) => [queue, ...Array.fromNullishOr(deadLetterQueue)]);
     const produced = indexNamed(bound.filter((binding) => binding.type === 'queue'));
     const protect = { ...options, protect: kept };
-    const databases = indexNamed(bound.filter((binding) => binding.type === 'd1').filter(({ id }) => id === undefined));
+    const databases = indexNamed(Array.filterMap(bound, (binding) => (binding.type === 'd1' && binding.id === undefined ? Result.succeed(binding) : Result.failVoid)));
     return {
         d1: Record.map(databases, ({ jurisdiction }, database) => new D1Database(qualifyName(database), { accountId, name: qualifyName(database), jurisdiction }, protect)),
-        r2: Record.map(Record.fromEntries(buckets), ({ jurisdiction }, bucket) => new R2Bucket(qualifyName(bucket), { accountId, name: qualifyName(bucket), jurisdiction }, protect)),
+        r2: Record.map(r2ByName, ({ jurisdiction }, bucket) => new R2Bucket(qualifyName(bucket), { accountId, name: qualifyName(bucket), jurisdiction }, protect)),
         queue: Record.fromIterableWith(Array.dedupe([...consumed, ...Record.keys(produced)]), (queue) => {
             const deliveryDelay = produced[queue]?.deliveryDelay;
             return [queue, new Queue(qualifyName(queue), { accountId, queueName: qualifyName(queue), settings: deliveryDelay === undefined ? undefined : { deliveryDelay } }, options)];
@@ -352,7 +335,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, mode, r
     const options: CustomResourceOptions = { provider: new Provider(name, { apiToken: Redacted.value(token) }) };
     const pooled = yield* Effect.forEach(Record.keys(Record.filter(app.env, WebApp.Binding.$is('postgres'))), (variable) => createHyperdriveBinding(app, mode, accountId, options, variable));
     const built = yield* Effect.tryPromise({ try: () => readBuildOutput(root), catch: (cause) => new Cause.UnknownError(cause, `${root} holds no readable Build Output`) });
-    if (Object.keys(built.containers).length > 0) {
+    if (Array.isArrayNonEmpty(built.containers)) {
         return yield* new Cause.IllegalArgumentError(`${app.name} Build Output declares containers, which @pulumi/cloudflare deployment does not support`);
     }
     const configs = Object.values(built.workers).map(({ config }) => config);
@@ -362,33 +345,29 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, mode, r
     if (Array.isArrayNonEmpty(jurisdictions)) {
         return yield* new Cause.IllegalArgumentError(`${app.name} binds buckets in jurisdictions ${[jurisdiction, ...jurisdictions].join(', ')}, one S3 endpoint serves one jurisdiction`);
     }
-    const buckets = Record.toEntries(indexNamed(r2Bindings));
-    const stores = createStores(accountId, configs, bound, buckets, qualifyName, options, kept);
+    const r2ByName = indexNamed(r2Bindings);
+    const stores = createStores(accountId, configs, bound, r2ByName, qualifyName, options, kept);
     const declaredBuckets = Record.toEntries(Record.filter(app.env, WebApp.Binding.$is('bucket')));
-    const missingBuckets: string[] = [];
-    const resolvedBuckets: (readonly [string, BucketBinding, R2Bucket])[] = [];
-    for (const [variable, binding] of declaredBuckets) {
+    const [resolvedBuckets, missingBuckets] = Array.partition(declaredBuckets, ([variable, binding]) => {
         const stated = app.resource('production', variable);
-        const bucket = stores.r2[stated];
-        if (bucket === undefined) {
-            missingBuckets.push(`${stated} (${variable})`);
-        } else {
-            resolvedBuckets.push([variable, binding, bucket]);
-        }
-    }
+        return Record.get(stores.r2, stated).pipe(
+            Result.fromOption(() => `${stated} (${variable})`),
+            Result.map((bucket) => [variable, binding, bucket] as const),
+        );
+    });
     if (Array.isArrayNonEmpty(missingBuckets)) {
         return yield* new Cause.NoSuchElementError(`Build Output of ${root} binds no buckets ${missingBuckets.join(', ')} of ${app.name}`);
     }
-    const signing = jurisdiction === undefined ? {} : buildSigningBindings(accountId, name, jurisdiction, buckets, stores.r2, qualifyName, options);
+    const signing = jurisdiction === undefined ? {} : buildSigningBindings(accountId, name, jurisdiction, Record.keys(r2ByName), stores.r2, qualifyName, options);
     const bindings = (hosts: Output<readonly string[]>): Record.ReadonlyRecord<string, Omit<types.input.WorkerVersionBinding, 'name'>> => ({
         [WebApp.bundle.mode]: { type: 'plain_text', text: mode },
         ...Record.fromEntries(pooled),
         ...signing,
         ...(Array.isReadonlyArrayNonEmpty(app.allowed) ? buildAccessBindings(accountId, name, app.allowed, hosts, context, options) : {}),
     });
-    const deployContext: DeployContext = { accountId, production: kept, root, mode, qualifyName, bindings, options };
+    const deployContext: DeployContext = { accountId, root, mode, qualifyName, bindings, options };
     const workers = yield* Effect.all(Record.map(built.workers, (worker, directory) => deployWorker(deployContext, stores, worker, directory)));
-    yield* Effect.forEach(resolvedBuckets, ([variable, binding, bucket]) => configureBucket({ accountId, token, kept, app, mode, options }, variable, binding, bucket), { discard: true });
+    yield* Effect.forEach(resolvedBuckets, ([variable, binding, bucket]) => configureBucket({ accountId, token, app, mode, options }, variable, binding, bucket), { discard: true });
     return workers;
 });
 
