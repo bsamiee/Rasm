@@ -66,19 +66,19 @@ const EXIT_SIGNALS: ReadonlySet<string> = new Set<ChildProcess.Signal>([
 
 class TimeSlicedScheduler extends Scheduler.MixedScheduler {
     static readonly #sliceNanos = 8_000_000n;
-    #fiber: WeakRef<Fiber.Fiber<unknown, unknown>> | undefined = undefined;
+    #fiberId = -1;
     #ops = 0;
     #start = 0n;
 
     override shouldYield(fiber: Fiber.Fiber<unknown, unknown>) {
-        const continuing = this.#fiber?.deref() === fiber && fiber.currentOpCount > this.#ops;
+        const continuing = this.#fiberId === fiber.id && fiber.currentOpCount > this.#ops;
         const sampled = !continuing || (fiber.currentOpCount & 15) === 0;
         const now = sampled ? fiber.getRef(Clock.Clock).monotonicTimeNanosUnsafe() : this.#start;
         if (!continuing) {
             this.#start = now;
         }
         const due = super.shouldYield(fiber) || (continuing && sampled && now - this.#start >= TimeSlicedScheduler.#sliceNanos);
-        this.#fiber = due ? undefined : new WeakRef(fiber);
+        this.#fiberId = due ? -1 : fiber.id;
         this.#ops = fiber.currentOpCount;
         return due;
     }
