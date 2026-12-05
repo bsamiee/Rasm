@@ -1,24 +1,23 @@
-import { Cause, Effect, Exit, Option, Schema } from 'effect';
+import { Cause, Effect, Exit, Function, Option, Pull, Schema, Stream } from 'effect';
 import { CircuitBreaker } from 'effect/persistence';
 import { RpcClientError } from 'effect/rpc';
 import { RpcError } from '#/error';
-import { wrapRpcClient } from '#/middleware/client-proxy';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const isRpcError = Schema.is(RpcError);
-const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
+import { ClientProxy } from '#/middleware/client-proxy';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const classifyFailure = (cause: Cause.Cause<unknown>, probe: boolean): CircuitBreaker.Outcome => {
-    if (Cause.hasInterruptsOnly(cause)) {
-        return CircuitBreaker.ignored;
+const isRpcError = Schema.is(RpcError);
+const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
+const isCircuitBreakerError = Schema.is(CircuitBreaker.CircuitBreakerError);
+
+const classifyClientExit: CircuitBreaker.Classifier<unknown, unknown> = (exit, { probe }) => {
+    if (Exit.isSuccess(exit)) {
+        return CircuitBreaker.success;
     }
-    const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
-    if (failure === undefined) {
-        return Cause.hasDies(cause) ? CircuitBreaker.failure() : CircuitBreaker.ignored;
+    if (Cause.hasDies(exit.cause)) {
+        return CircuitBreaker.failure();
     }
+    const failure = exit.cause.pipe(Cause.findErrorOption, Option.getOrUndefined);
     if (isRpcClientError(failure)) {
         return CircuitBreaker.failure();
     }
@@ -36,35 +35,42 @@ const classifyFailure = (cause: Cause.Cause<unknown>, probe: boolean): CircuitBr
     );
 };
 
-const classifyClientExit: CircuitBreaker.Classifier<unknown, unknown> = (exit, { probe }) =>
-    Exit.match(exit, {
-        onSuccess: () => CircuitBreaker.success,
-        onFailure: (cause) => classifyFailure(cause, probe),
-    });
+const openStream = Effect.fnUntraced(function* <A, E, R>(stream: Stream.Stream<A, E, R>) {
+    const pull = yield* Stream.toPull(stream);
+    const first = yield* Pull.catchDone(pull, Function.constant(Effect.undefined));
+    return first === undefined ? Stream.empty : Stream.concat(Stream.fromArray(first), pull.pipe(Effect.succeed, Stream.fromPull));
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const circuitBreaker = Effect.fnUntraced(function* <C extends object>(
+const withCircuitBreaker = <C extends object>(
     client: C,
     options?: Omit<Parameters<CircuitBreaker.CircuitBreaker['execute']>[1], 'key' | 'classify'> & {
         readonly key?: ((method: string) => string) | undefined;
         readonly classify?: CircuitBreaker.Classifier<unknown, unknown> | undefined;
     },
-): Effect.fn.Return<wrapRpcClient.Wrapped<C, RpcError>, never, CircuitBreaker.CircuitBreaker> {
-    const breaker = yield* CircuitBreaker.CircuitBreaker;
-    const classify = options?.classify ?? classifyClientExit;
-    return wrapRpcClient<C, RpcError>(client, {
-        onEffect: (method, effect) =>
-            breaker.execute(effect, { key: options?.key === undefined ? method : options.key(method), onRejection: options?.onRejection, classify }).pipe(
-                Effect.catchReasons('CircuitBreakerError', {
-                    CircuitOpen: ({ retryAfter }) => RpcError.of({ _tag: 'Unavailable', detail: 'circuit open', retryAfter }, method),
-                    CircuitHalfOpen: () => RpcError.of({ _tag: 'Unavailable', detail: 'circuit half-open' }, method),
-                    CircuitBreakerStoreError: () => RpcError.of({ _tag: 'Unavailable', detail: 'circuit breaker unavailable' }, method),
-                }),
-            ),
+): Effect.Effect<ClientProxy<C, RpcError>, never, CircuitBreaker.CircuitBreaker> =>
+    CircuitBreaker.CircuitBreaker.useSync((breaker) => {
+        const classify = options?.classify ?? classifyClientExit;
+        const execute = <A, E, R>(method: string, effect: Effect.Effect<A, E, R>) =>
+            breaker.execute(effect, { key: options?.key?.(method) ?? method, onRejection: options?.onRejection, classify }).pipe(
+                Effect.catchIf(isCircuitBreakerError, ({ reason }) =>
+                    RpcError.of(
+                        {
+                            _tag: 'Unavailable',
+                            detail: reason.message,
+                            ...(reason._tag === 'CircuitOpen' ? { retryAfter: reason.retryAfter } : {}),
+                        },
+                        method,
+                    ),
+                ),
+            );
+        return ClientProxy<C, RpcError>(client, {
+            onEffect: execute,
+            onStream: (method, stream) => Stream.unwrap(execute(method, openStream(stream))),
+        });
     });
-});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { circuitBreaker };
+export { withCircuitBreaker };

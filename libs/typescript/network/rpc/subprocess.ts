@@ -1,4 +1,4 @@
-import { Array, Bytes, Cause, Context, Deferred, Duration, Effect, Fiber, Layer, Option, Predicate, Queue, Ref, Result, Schedule, Schema, type Scope, Stdio, Stream, TxRef } from 'effect';
+import { Array, Bytes, Cause, Context, Deferred, Duration, Effect, Fiber, Function, Layer, Option, Predicate, Queue, Ref, Result, Schedule, Schema, Scope, Stdio, Stream, TxRef } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import { RpcClient } from 'effect/rpc';
 import { Socket } from 'effect/socket';
@@ -56,40 +56,37 @@ const formatFailureReason = (base: string, tail: Uint8Array): string => {
 };
 
 const exitFailureLabel = (cause: Cause.Cause<unknown>): string => {
-    const error = Result.getOrUndefined(Cause.findError(cause));
+    const error = cause.pipe(Cause.findError, Result.getOrUndefined);
     return Error.isError(error) ? error.message : Cause.pretty(cause);
 };
 
-const startStderrCollector = Effect.fnUntraced(function* (stderr: Handle['stderr'], tailLimit: number, drainTimeout: Duration.Duration, onStderr: SocketOptions['onStderr']) {
+const startStderrCollector = (stderr: Handle['stderr'], tailLimit: number, drainTimeout: Duration.Duration, onStderr: SocketOptions['onStderr']) => {
     if (stderr === undefined) {
-        return Effect.succeed(EMPTY_BYTES);
+        return Effect.succeed(Effect.succeed(EMPTY_BYTES));
     }
-    const tailRef = yield* Ref.make(EMPTY_BYTES);
-    const consume = Effect.fnUntraced(function* (chunk: Uint8Array) {
-        if (tailLimit > 0) {
-            yield* Ref.update(tailRef, (held) => appendTail(held, chunk, tailLimit));
-        }
-        if (onStderr === undefined) {
-            return;
-        }
-        yield* Effect.suspend(() => onStderr(chunk)).pipe(Effect.catchCauseIf(Predicate.not(Cause.hasInterruptsOnly), (cause) => Effect.ignoreCause(Effect.failCause(cause), { log: 'Unhandled', message: 'Subprocess onStderr failed' })));
-    });
-    const fiber = yield* stderr.pipe(Stream.runForEach(consume), Effect.ignoreCause, Effect.forkScoped({ startImmediately: true }));
-    return tailLimit > 0 ? Effect.timeoutOption(Fiber.await(fiber), drainTimeout).pipe(Effect.andThen(Ref.get(tailRef))) : Effect.succeed(EMPTY_BYTES);
-});
+    let tail = EMPTY_BYTES;
+    return stderr.pipe(
+        tailLimit > 0
+            ? Stream.map((chunk) => {
+                  tail = appendTail(tail, chunk, tailLimit);
+                  return chunk;
+              })
+            : Function.identity,
+        onStderr === undefined ? Stream.runDrain : Stream.runForEach((chunk) => Effect.suspend(() => onStderr(chunk)).pipe(Effect.catchCauseIf(Predicate.not(Cause.hasInterruptsOnly), (cause) => Effect.ignoreCause(Effect.failCause(cause), { log: 'Unhandled', message: 'Subprocess onStderr failed' })))),
+        Effect.ignoreCause,
+        Effect.forkScoped({ startImmediately: true }),
+        Effect.map((fiber) => (tailLimit > 0 ? Effect.timeoutOption(Fiber.await(fiber), drainTimeout).pipe(Effect.andThen(Effect.sync(() => tail))) : Effect.succeed(EMPTY_BYTES))),
+    );
+};
 
-const startExitWatcher = Effect.fnUntraced(function* (exitCode: Handle['exitCode'], readStderrTail: Effect.Effect<Uint8Array>) {
-    if (exitCode === undefined) {
-        return undefined;
-    }
-    return yield* exitCode.pipe(
+const startExitWatcher = (exitCode: NonNullable<Handle['exitCode']>, readStderrTail: Effect.Effect<Uint8Array>) =>
+    exitCode.pipe(
         Effect.matchCauseEffect({
             onSuccess: (code) => (code === 0 ? Effect.succeed(closeError(1000)) : Effect.map(readStderrTail, (tail) => closeError(1006, formatFailureReason(`exit code ${code}`, tail)))),
-            onFailure: (cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.map(readStderrTail, (tail) => closeError(1006, formatFailureReason(exitFailureLabel(cause), tail)))),
+            onFailure: (cause) => (Cause.hasInterruptsOnly(cause) ? Effect.failCause(Cause.fromReasons<never>(cause.reasons.filter(Cause.isInterruptReason))) : Effect.map(readStderrTail, (tail) => closeError(1006, formatFailureReason(exitFailureLabel(cause), tail)))),
         }),
         Effect.forkScoped({ startImmediately: true }),
     );
-});
 
 const readWriteFailure = Effect.fnUntraced(function* (stdinError: Ref.Ref<Option.Option<Cause.Cause<unknown>>>, closed: Deferred.Deferred<never, Socket.SocketError>) {
     const failed = yield* Ref.get(stdinError);
@@ -111,7 +108,7 @@ const mapPullCause = Effect.fnUntraced(function* (cause: Cause.Cause<unknown>, c
         return yield* Effect.failCause(failed.failure);
     }
     if (Cause.isDone(failed.success)) {
-        const exitFailure = exitFiber === undefined ? closeError(1000) : Effect.flatMap(Fiber.join(exitFiber), Effect.fail);
+        const exitFailure = exitFiber === undefined ? closeError(1000) : exitFiber.pipe(Fiber.join, Effect.flatten);
         return yield* Effect.raceFirst(exitFailure, Deferred.await(closed));
     }
     return yield* Socket.SocketError.make({ reason: Socket.SocketReadError.make({ cause: failed.success }) });
@@ -119,7 +116,7 @@ const mapPullCause = Effect.fnUntraced(function* (cause: Cause.Cause<unknown>, c
 
 const openProcess = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Handle, E, R | Scope.Scope>, tailLimit: number, drainTimeout: Duration.Duration, onStderr: SocketOptions['onStderr'], active: TxRef.TxRef<ActiveProcess | undefined>) {
     const { stdin, stdout, stderr, exitCode } = yield* Effect.mapError(spawn, openError);
-    const [outgoing, closed, stdinError] = yield* Effect.all([Queue.bounded<Uint8Array, Cause.Done>(0), Deferred.make<never, Socket.SocketError>(), Ref.make(Option.none<Cause.Cause<unknown>>())]);
+    const [outgoing, closed, stdinError, scope] = yield* Effect.all([Queue.bounded<Uint8Array, Cause.Done>(0), Deferred.make<never, Socket.SocketError>(), Ref.make(Option.none<Cause.Cause<unknown>>()), Effect.scope]);
     const close = (error: Socket.SocketError) => Deferred.fail(closed, error).pipe(Effect.andThen(Queue.end(outgoing)), Effect.asVoid);
     yield* Stream.fromQueue(outgoing).pipe(
         Stream.run(stdin),
@@ -129,10 +126,10 @@ const openProcess = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Hand
         Effect.forkScoped({ startImmediately: true }),
     );
     const readStderrTail = yield* startStderrCollector(stderr, tailLimit, drainTimeout, onStderr);
-    const exitFiber = yield* startExitWatcher(exitCode, readStderrTail);
+    const exitFiber = exitCode === undefined ? undefined : yield* startExitWatcher(exitCode, readStderrTail);
     const read = yield* Stream.toPull(Stream.interruptWhen(stdout, closed.pipe(Deferred.await, Effect.ignore)));
     const entry: ActiveProcess = { outgoing, close, writeFailure: readWriteFailure(stdinError, closed) };
-    yield* Effect.addFinalizer(() => TxRef.update(active, (held) => (held === entry ? undefined : held)).pipe(Effect.andThen(close(closeError(1006)))));
+    yield* Scope.addFinalizer(scope, TxRef.update(active, (held) => (held === entry ? undefined : held)).pipe(Effect.andThen(close(closeError(1006)))));
     yield* TxRef.set(active, entry);
     return {
         pull: read.pipe(Effect.catchCause((cause) => mapPullCause(cause, closed, exitFiber))),
@@ -145,11 +142,9 @@ const socket = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Handle, E
     const tailLimit = rawLimit > 0 ? Math.floor(rawLimit) : 0;
     const drainTimeout = options?.stderrDrainTimeout === undefined ? Duration.millis(50) : Duration.fromInputUnsafe(options.stderrDrainTimeout);
     const [services, active] = yield* Effect.all([Effect.context<R>(), TxRef.make<ActiveProcess | undefined>(undefined)]);
-    const reader = openProcess(spawn, tailLimit, drainTimeout, options?.onStderr, active).pipe(Effect.updateContext((context: Context.Context<Scope.Scope>) => Context.merge(services, context)));
-    const current = TxRef.get(active).pipe(
-        Effect.filterOrElse(Predicate.isNotUndefined, () => Effect.txRetry),
-        Effect.tx,
-    );
+    const captured = Context.makeUnsafe<R>(services.pipe(Context.omit(Scope.Scope)).mapUnsafe);
+    const reader = openProcess(spawn, tailLimit, drainTimeout, options?.onStderr, active).pipe(Effect.updateContext((context: Context.Context<Scope.Scope>) => Context.merge(captured, context)));
+    const current = TxRef.get(active).pipe(Effect.filterOrElse(Predicate.isNotUndefined, Function.constant(Effect.txRetry)), Effect.tx);
     const write = Effect.fnUntraced(function* (chunk: Uint8Array | string | Socket.CloseEvent) {
         const held = yield* current;
         if (Socket.isCloseEvent(chunk)) {
@@ -162,10 +157,13 @@ const socket = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Handle, E
         const remaining = yield* Queue.offerAll(held.outgoing, chunks.map(encodeChunk));
         return Array.isReadonlyArrayNonEmpty(remaining) ? yield* held.writeFailure : undefined;
     });
-    const writer = Effect.acquireRelease(Effect.succeed({ write, writeAll }), () =>
-        TxRef.get(active).pipe(
-            Effect.flatMap((held) => (held === undefined ? Effect.void : Queue.end(held.outgoing))),
-            Effect.asVoid,
+    const writer = Effect.acquireRelease(
+        Effect.succeed({ write, writeAll }),
+        Function.constant(
+            TxRef.get(active).pipe(
+                Effect.flatMap((held) => (held === undefined ? Effect.void : Queue.end(held.outgoing))),
+                Effect.asVoid,
+            ),
         ),
     );
     return Socket.make({ reader, writer });
@@ -177,15 +175,20 @@ const hasNonEmptyChunk = (chunks: readonly (Uint8Array | string)[]) => chunks.so
 
 const makeProtocol = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Handle, E, R | Scope.Scope>, options?: ProtocolOptions) {
     const { onStderr, stderrTailBytes, stderrDrainTimeout, ...socketOptions } = options ?? {};
-    const [channel, terminal] = yield* Effect.all([socket(spawn, { onStderr, stderrTailBytes, stderrDrainTimeout }), Deferred.make<never, Socket.SocketError>()]);
-    yield* Effect.addFinalizer(() => Deferred.fail(terminal, closeError(1006)).pipe(Effect.asVoid));
-    const reader = Effect.gen(function* () {
-        const [{ pull, upgrade }, answered] = yield* Effect.all([channel.reader, Ref.make(false)]);
+    const [channel, terminal, scope] = yield* Effect.all([socket(spawn, { onStderr, stderrTailBytes, stderrDrainTimeout }), Deferred.make<never, Socket.SocketError>(), Effect.scope]);
+    yield* Scope.addFinalizer(scope, Deferred.fail(terminal, closeError(1006)).pipe(Effect.asVoid));
+    const reader: Socket.Socket['reader'] = Effect.map(channel.reader, ({ pull, upgrade }) => {
+        let answered = false;
         return {
             upgrade,
             pull: pull.pipe(
-                Effect.tap((chunks) => (hasNonEmptyChunk(chunks) ? Ref.set(answered, true) : Effect.void)),
-                Effect.catch((error) => Effect.flatMap(Ref.get(answered), (ok) => (ok || Schema.is(Socket.SocketOpenError)(error.reason) ? error : openError(error)))),
+                Effect.mapBoth({
+                    onSuccess: (chunks) => {
+                        answered ||= hasNonEmptyChunk(chunks);
+                        return chunks;
+                    },
+                    onFailure: (error) => (answered || Schema.is(Socket.SocketOpenError)(error.reason) ? error : openError(error)),
+                }),
             ),
         };
     });
@@ -201,7 +204,7 @@ const makeProtocol = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Han
         );
     const retryPolicy = basePolicy.pipe(
         Schedule.toStep,
-        Effect.map((step) => (now: number, input: Socket.SocketError) => step(now, input).pipe(Effect.tapCauseIf(Predicate.not(Cause.hasInterruptsOnly), () => Deferred.fail(terminal, input)))),
+        Effect.map((step) => (now: number, input: Socket.SocketError) => step(now, input).pipe(Effect.tapCauseIf(Predicate.not(Cause.hasInterruptsOnly), Function.constant(Deferred.fail(terminal, input))))),
         Schedule.fromStep,
     );
     return yield* RpcClient.makeProtocolSocket({ ...socketOptions, pingInterval: socketOptions.pingInterval ?? Duration.infinity, retryPolicy }).pipe(Effect.provideService(Socket.Socket, Socket.make({ reader, writer })));

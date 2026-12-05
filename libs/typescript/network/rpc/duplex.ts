@@ -1,10 +1,10 @@
-import { Cause, Clock, Deferred, Duration, Effect, Function, Latch, Match, Option, Predicate, Queue, Result, Schedule, Schema } from 'effect';
+import { Cause, Clock, Deferred, Duration, Effect, Function, Latch, Match, Option, Predicate, Queue, Result, Schedule, Schema, Struct } from 'effect';
 import { type Rpc, RpcClient, RpcClientError, type RpcGroup, RpcMessage, RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Connection<Remote extends Rpc.Any, Flatten extends boolean = false> {
+interface Duplex<Remote extends Rpc.Any, Flatten extends boolean = false> {
     readonly client: Flatten extends true ? RpcClient.RpcClient.Flat<Remote, RpcClientError.RpcClientError> : RpcClient.RpcClient<Remote, RpcClientError.RpcClientError>;
     readonly closed: Effect.Effect<void>;
 }
@@ -27,14 +27,14 @@ interface DialOptions<Local extends Rpc.Any, Remote extends Rpc.Any, Flatten ext
     readonly onDisconnect?: Effect.Effect<void> | undefined;
 }
 interface ListenOptions<Local extends Rpc.Any, Remote extends Rpc.Any, E = never, R = never, Flatten extends boolean = false> extends ConnectOptions<Local, Remote, Flatten> {
-    readonly onPeer?: ((connection: Connection<Remote, Flatten>) => Effect.Effect<void, E, R>) | undefined;
+    readonly onPeer?: ((connection: Duplex<Remote, Flatten>) => Effect.Effect<void, E, R>) | undefined;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DEFAULT_RETRY_POLICY = Schedule.min([Schedule.exponential('500 millis', 1.5), Schedule.spaced('5 seconds')]);
-const CLIENT_TAGS: ReadonlySet<string> = new Set<RpcMessage.FromClientEncoded['_tag']>(['Request', 'Ack', 'Interrupt', 'Ping', 'Eof']);
-const SERVER_TAGS: ReadonlySet<string> = new Set<Exclude<RpcMessage.FromServerEncoded, RpcMessage.ClientProtocolError | RpcMessage.RequestEncoded>['_tag']>(['Chunk', 'Exit', 'Defect', 'Pong']);
+const CLIENT_TAGS: ReadonlySet<string> = new Set(Struct.keys({ Request: true, Ack: true, Interrupt: true, Ping: true, Eof: true } satisfies Record<RpcMessage.FromClientEncoded['_tag'], true>));
+const SERVER_TAGS: ReadonlySet<string> = new Set(Struct.keys({ Chunk: true, Exit: true, Defect: true, Pong: true } satisfies Record<Exclude<RpcMessage.FromServerEncoded, RpcMessage.ClientProtocolError | RpcMessage.RequestEncoded>['_tag'], true>));
 const SINGLE_CLIENT_IDS: ReadonlySet<number> = new Set([0]);
 const EMPTY_BYTES: Uint8Array = new Uint8Array();
 
@@ -48,26 +48,23 @@ const isFromServerEncoded = (value: unknown): value is RpcMessage.FromServerEnco
     if (!Predicate.isObject(value) || !Object.hasOwn(value, '_tag') || !Predicate.isString(value['_tag']) || !SERVER_TAGS.has(value['_tag'])) {
         return false;
     }
-    return value['_tag'] === 'Exit' ? Object.hasOwn(value, 'exit') && Predicate.isObject(value['exit']) : value['_tag'] !== 'Chunk' || (Object.hasOwn(value, 'values') && Array.isArray(value['values']));
+    return value['_tag'] === 'Exit' ? Object.hasOwn(value, 'exit') && Predicate.isObject(value['exit']) : value['_tag'] !== 'Chunk' || (Object.hasOwn(value, 'values') && (Array.isArray(value['values']) || ArrayBuffer.isView(value['values'])));
 };
 
-const runHook = (name: string, hook: Effect.Effect<void> | undefined): Effect.Effect<void> => (hook === undefined ? Effect.void : hook.pipe(Effect.catchCauseIf(Predicate.not(Cause.hasInterruptsOnly), (cause) => Effect.ignoreCause(Effect.failCause(cause), { log: 'Unhandled', message: `Duplex ${name} failed` }))));
+const runHook = (name: string, hook: Effect.Effect<void> | undefined): Effect.Effect<void> => (hook === undefined ? Effect.void : Effect.catchCauseIf(hook, Predicate.not(Cause.hasInterruptsOnly), (cause) => Effect.ignoreCause(Effect.failCause(cause), { log: 'Unhandled', message: `Duplex ${name} failed` })));
 
 const socketErrorFromCause = (cause: Cause.Cause<Socket.SocketError>): RpcClientError.RpcClientError =>
     RpcClientError.RpcClientError.make({
-        reason: Cause.findErrorOption(cause).pipe(
-            Option.filter(Socket.isSocketError),
-            Option.match({
-                onSome: (error) => error.reason,
-                onNone: () => RpcClientError.RpcClientDefect.make({ message: 'Duplex socket error', cause: Cause.squash(cause) }),
-            }),
-        ),
+        reason: Option.match(Cause.findErrorOption(cause), {
+            onSome: (error) => error.reason,
+            onNone: () => RpcClientError.RpcClientDefect.make({ message: 'Duplex socket error', cause: Cause.squash(cause) }),
+        }),
     });
 
 const decodeChunk = (parser: RpcSerialization.Parser, frame: Uint8Array | string, includesFraming: boolean): Result.Result<{ readonly decoded: readonly unknown[]; readonly stashed: Option.Option<unknown> }, unknown> => {
     const first = Result.try(() => parser.decode(frame));
     if (Result.isFailure(first)) {
-        return first;
+        return Result.fail(first.failure);
     }
     if (first.success.length === 0 || !includesFraming) {
         return Result.succeed({ decoded: first.success, stashed: Option.none() });
@@ -76,13 +73,13 @@ const decodeChunk = (parser: RpcSerialization.Parser, frame: Uint8Array | string
     return Result.succeed({ decoded: first.success, stashed: Result.isFailure(trailing) ? Option.some(trailing.failure) : Option.none() });
 };
 
-const makePinger = Effect.fnUntraced(function* (writePing: Effect.Effect<void, Socket.SocketError>, interval: Duration.Duration, timeoutInput?: Duration.Input) {
+const makePinger = Effect.fnUntraced(function* <E>(writePing: Effect.Effect<void, E>, interval: Duration.Duration, timeoutInput?: Duration.Input) {
     const clock = yield* Clock.Clock;
     const timeoutMillis = Duration.toMillis(Duration.fromInputUnsafe(timeoutInput ?? interval));
     let lastSeen = clock.currentTimeMillisUnsafe();
     let awaitingResponse = false;
     const latch = Latch.makeUnsafe();
-    const sendPing = writePing.pipe(Effect.timeoutOption(interval), Effect.ignoreCause);
+    const sendPing = writePing.pipe(Effect.timeoutOption(interval), Effect.ignore, Effect.catchDefect(Function.constant(Effect.void)));
     yield* Effect.suspend(() => {
         if (awaitingResponse && clock.currentTimeMillisUnsafe() - lastSeen >= timeoutMillis) {
             return latch.open;
@@ -110,7 +107,8 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
     const pingDuration = options.pingInterval === undefined ? Duration.infinity : Duration.fromInputUnsafe(options.pingInterval);
     const pingInterval = Duration.isFinite(pingDuration) && Duration.isGreaterThan(pingDuration, Duration.zero) ? pingDuration : undefined;
     let currentError: RpcClientError.RpcClientError | null = null;
-    let activeSession = { inboundParser: serialization.makeUnsafe(), outboundParser: serialization.makeUnsafe() };
+    let connected = false;
+    let parser = serialization.makeUnsafe();
     let deliverRequest: (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void> = Function.constant(Effect.void);
     let deliverResponse: (clientId: number, message: RpcMessage.FromServerEncoded) => Effect.Effect<void> = Function.constant(Effect.void);
     let activeClientIds: ReadonlySet<number> = new Set();
@@ -120,44 +118,48 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
     const writeDefect = (defect: unknown): Effect.Effect<void> =>
         encodeDefect(defect).pipe(
             Effect.flatMap((encoded) => {
-                const framed = activeSession.inboundParser.encode(RpcMessage.ResponseDefectEncoded(encoded));
+                const framed = parser.encode(RpcMessage.ResponseDefectEncoded(encoded));
                 return framed === undefined ? Effect.void : writeSafe(framed);
             }),
-            Effect.ignoreCause,
+            Effect.ignore,
+            Effect.catchDefect(Function.constant(Effect.void)),
         );
 
     const writeServerMessage = (response: RpcMessage.FromServerEncoded): Effect.Effect<void> =>
         Effect.suspend(() => {
-            const encoded = Result.try(() => activeSession.inboundParser.encode(response));
-            if (Result.isFailure(encoded)) {
-                return writeDefect(encoded.failure);
+            if (currentError !== null || Deferred.isDoneUnsafe(terminal)) {
+                return Effect.void;
             }
-            return encoded.success === undefined ? Effect.void : Effect.orDie(writeSafe(encoded.success));
+            try {
+                const encoded = parser.encode(response);
+                return encoded === undefined ? Effect.void : Effect.orDie(writeSafe(encoded));
+            } catch (error) {
+                return writeDefect(error);
+            }
         });
 
-    const writeClientMessage = (request: RpcMessage.FromClientEncoded): Effect.Effect<void, Socket.SocketError> =>
+    const writeClientMessage = (request: RpcMessage.FromClientEncoded): Effect.Effect<void, RpcClientError.RpcClientError> =>
         Effect.suspend(() => {
-            const encoded = activeSession.outboundParser.encode(request);
+            const encoded = parser.encode(request);
             return encoded === undefined ? Effect.void : writeSafe(encoded);
-        });
+        }).pipe(Effect.mapError(({ reason }) => RpcClientError.RpcClientError.make({ reason })));
 
-    const sendClientRequest = Effect.fnUntraced(function* (clientId: number, request: RpcMessage.FromClientEncoded): Effect.fn.Return<void, RpcClientError.RpcClientError> {
+    const sendClientRequest = (clientId: number, request: RpcMessage.FromClientEncoded): Effect.Effect<void, RpcClientError.RpcClientError> => {
         if (currentError !== null) {
-            return yield* currentError;
+            return currentError;
         }
         if (request._tag === 'Interrupt') {
             requestClientMap.delete(request.requestId);
         }
-        const sendEffect = writeClientMessage(request).pipe(Effect.mapError((error) => RpcClientError.RpcClientError.make({ reason: error.reason })));
         if (request._tag !== 'Request') {
-            return yield* sendEffect;
+            return writeClientMessage(request);
         }
         requestClientMap.set(request.id, clientId);
-        return yield* Effect.onError(sendEffect, () => {
+        return Effect.onError(writeClientMessage(request), () => {
             requestClientMap.delete(request.id);
             return Effect.void;
         });
-    });
+    };
 
     const serverProtocol = yield* RpcServer.Protocol.make((writeRequest) => {
         deliverRequest = writeRequest;
@@ -188,11 +190,17 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
 
     const broadcastClient = (response: RpcMessage.FromServerEncoded): Effect.Effect<void> => {
         const terminalResponse = response._tag === 'Defect' || response._tag === 'ClientProtocolError';
-        const targets = terminalResponse ? activeClientIds.union(new Set(requestClientMap.values())) : activeClientIds;
-        if (terminalResponse) {
-            requestClientMap.clear();
-        }
-        const deliver = Effect.forEach(targets, (clientId) => deliverResponse(clientId, response), { discard: true });
+        const targets = Effect.sync(() => {
+            const ids = terminalResponse ? activeClientIds.union(new Set(requestClientMap.values())) : activeClientIds;
+            if (terminalResponse) {
+                requestClientMap.clear();
+            }
+            return ids;
+        });
+        const deliver = Effect.flatMap(
+            targets,
+            Effect.forEach((clientId) => deliverResponse(clientId, response), { discard: true }),
+        );
         return terminalResponse ? Effect.uninterruptible(deliver) : deliver;
     };
 
@@ -232,7 +240,7 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
 
     const handleDecodeError = (error: unknown): Effect.Effect<void, Socket.SocketError> => {
         if (isFrameLimitError(error)) {
-            return Effect.ignore(writer.write(new Socket.CloseEvent(1009, error.message))).pipe(Effect.andThen(Socket.SocketError.make({ reason: Socket.SocketReadError.make({ cause: error }) })));
+            return Effect.ignore(writeSafe(new Socket.CloseEvent(1009, error.message))).pipe(Effect.andThen(Socket.SocketError.make({ reason: Socket.SocketReadError.make({ cause: error }) })));
         }
         if (serialization.includesFraming) {
             return writeDefect(error).pipe(Effect.andThen(Socket.SocketError.make({ reason: Socket.SocketReadError.make({ cause: error }) })));
@@ -254,30 +262,31 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
             }),
         );
 
-    const runSession = Effect.fnUntraced(function* (onConnected: () => void) {
+    const runSession = Effect.fnUntraced(function* () {
+        connected = false;
         const decodeErrors: unknown[] = [];
-        const inboundParser = serialization.makeUnsafe({
+        const sessionParser = serialization.makeUnsafe({
             onDecodeError: (error) => {
                 decodeErrors.push(error);
             },
         });
-        activeSession = { inboundParser, outboundParser: serialization.makeUnsafe() };
+        parser = sessionParser;
         const { pull } = yield* socket.reader;
         currentError = null;
-        onConnected();
+        connected = true;
         yield* runHook('onConnect', options.onConnect);
         const pinger = pingInterval === undefined ? undefined : yield* makePinger(writeClientMessage(RpcMessage.constPing), pingInterval, options.pingTimeout);
         const onFrame = pinger?.onFrame ?? Function.constVoid;
         const flushErrors = () => (decodeErrors.length === 0 ? Effect.void : Effect.forEach(decodeErrors.splice(0), writeDefect, { discard: true }));
         const handleFrame = (frame: Uint8Array | string): Effect.Effect<void, Socket.SocketError> =>
-            Result.match(decodeChunk(inboundParser, frame, serialization.includesFraming), {
+            Result.match(decodeChunk(sessionParser, frame, serialization.includesFraming), {
                 onFailure: handleDecodeError,
                 onSuccess: ({ decoded, stashed }) => {
                     if (decoded.length > 0) {
                         onFrame();
                     }
                     const dispatch = decoded.length === 0 ? Effect.void : Effect.forEach(decoded, dispatchDecoded, { discard: true });
-                    const trailing = Option.match(stashed, { onNone: () => Effect.void, onSome: handleDecodeError });
+                    const trailing = Option.match(stashed, { onNone: Function.constant(Effect.void), onSome: handleDecodeError });
                     return flushErrors().pipe(Effect.andThen(dispatch), Effect.andThen(trailing));
                 },
             });
@@ -287,23 +296,23 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
         }
     }, Effect.scoped);
 
-    const runOnce: Effect.Effect<void, Socket.SocketError> = Effect.suspend(() => {
-        let connected = false;
-        return runSession(() => {
-            connected = true;
-        }).pipe(
-            Effect.flatMap(() => runHook('onPingTimeout', options.onPingTimeout).pipe(Effect.andThen(Socket.SocketError.make({ reason: Socket.SocketReadError.make({ cause: new Error('ping timeout') }) })))),
-            Effect.tapCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : failConnection(socketErrorFromCause(cause), connected))),
-            Effect.ensuring(Effect.suspend(() => (connected ? runHook('onDisconnect', options.onDisconnect) : Effect.void))),
-        );
-    });
+    const runOnce: Effect.Effect<void, Socket.SocketError> = runSession().pipe(
+        Effect.andThen(runHook('onPingTimeout', options.onPingTimeout)),
+        Effect.andThen(Effect.suspend(() => Socket.SocketError.make({ reason: Socket.SocketReadError.make({ cause: new Error('ping timeout') }) }))),
+        Effect.tapCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : failConnection(socketErrorFromCause(cause), connected))),
+        Effect.ensuring(
+            Effect.suspend(() => {
+                const wasConnected = connected;
+                connected = false;
+                return wasConnected ? runHook('onDisconnect', options.onDisconnect) : Effect.void;
+            }),
+        ),
+    );
 
     const finalize = Deferred.fail(terminal, Socket.SocketError.make({ reason: Socket.SocketCloseError.make({ code: 1006, closeReason: 'duplex closed' }) })).pipe(Effect.andThen(closed.open), Effect.asVoid);
 
-    const start = Effect.suspend(() => {
-        const loop = reconnect ? runOnce.pipe(Effect.retryOrElse(options.retryPolicy ?? DEFAULT_RETRY_POLICY, () => Effect.void)) : Effect.ignore(runOnce);
-        return loop.pipe(Effect.ensuring(finalize), Effect.forkScoped({ startImmediately: true }), Effect.asVoid);
-    });
+    const loop = reconnect ? Effect.retryOrElse(runOnce, options.retryPolicy ?? DEFAULT_RETRY_POLICY, Function.constant(Effect.void)) : Effect.ignore(runOnce);
+    const start = loop.pipe(Effect.ensuring(finalize), Effect.forkScoped({ startImmediately: true }), Effect.asVoid);
 
     return { serverProtocol, clientProtocol, start, closed: closed.await };
 });
@@ -316,8 +325,6 @@ const attach = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote extend
     return { client, closed: transport.closed };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const listen = <Local extends Rpc.Any, Remote extends Rpc.Any, E = never, R = never, const Flatten extends boolean = false>(options: ListenOptions<Local, Remote, E, R, Flatten>) =>
     SocketServer.SocketServer.use((server) =>
         server.run(
@@ -327,6 +334,8 @@ const listen = <Local extends Rpc.Any, Remote extends Rpc.Any, E = never, R = ne
             }, Effect.scoped),
         ),
     );
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Duplex = {
     connect: <Local extends Rpc.Any, Remote extends Rpc.Any, const Flatten extends boolean = false>(socket: Socket.Socket, options: ConnectOptions<Local, Remote, Flatten>) => attach(socket, options, false),

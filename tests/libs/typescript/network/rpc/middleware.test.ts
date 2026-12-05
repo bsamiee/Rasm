@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { RpcError } from '@rasm/rpc/error';
-import { auth } from '@rasm/rpc/middleware/auth';
-import { circuitBreaker } from '@rasm/rpc/middleware/circuit-breaker';
+import { makeAuth } from '@rasm/rpc/middleware/auth';
+import { withCircuitBreaker } from '@rasm/rpc/middleware/circuit-breaker';
 import { Deadline } from '@rasm/rpc/middleware/deadline';
 import { RateLimit } from '@rasm/rpc/middleware/rate-limit';
 import { Telemetry } from '@rasm/rpc/middleware/telemetry';
@@ -18,7 +18,7 @@ class TokenStore extends Context.Service<TokenStore, { readonly lookup: (token: 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const UserAuth = auth(CurrentUser, '@rasm/test-rpc/UserAuth');
+const UserAuth = makeAuth(CurrentUser, '@rasm/test-rpc/UserAuth');
 
 const SlowRpcs = RpcGroup.make(
     Rpc.make('echo', { payload: { value: Schema.String }, success: Schema.String, error: RpcError }),
@@ -88,7 +88,7 @@ describe('Middleware', () => {
             });
             const raw = yield* RpcTest.makeClient(SlowRpcs).pipe(Effect.provide(handlers));
             const breakerLayer = CircuitBreaker.layer({ tripPolicy: CircuitBreaker.consecutive(2), openDuration: Duration.seconds(5) }).pipe(Layer.provide(CircuitBreaker.layerStoreMemory()));
-            const client = yield* circuitBreaker(raw).pipe(Effect.provide(breakerLayer));
+            const client = yield* withCircuitBreaker(raw).pipe(Effect.provide(breakerLayer));
 
             yield* Effect.flip(client.failUnavailable());
             yield* Effect.flip(client.failUnavailable());

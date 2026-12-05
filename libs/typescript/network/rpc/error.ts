@@ -21,7 +21,7 @@ class RpcError
     })
     implements HttpServerRespondable.Respondable
 {
-    // --- [RESPONSES]
+    // --- [DESCRIPTORS]
 
     static readonly #byReason = Record.map(
         {
@@ -43,18 +43,22 @@ class RpcError
         }),
     );
 
+    static readonly openRpcErrors: readonly OpenRpc.OpenRPCError[] = Record.collect(RpcError.#byReason, (tag, { code }) => ({
+        code,
+        message: String.noCase(tag, { transform: String.capitalize }),
+    }));
+
     // --- [CONSTRUCTORS]
 
     static readonly of = (reason: RpcError['reason'], subject: string): RpcError => {
-        const formatRetry = (value: Duration.Duration) => `retry after ${Duration.format(value)}`;
         const parts = RpcError.fields.reason.match(reason, {
             Unauthorized: ({ detail }) => Array.fromNullishOr(detail),
             Forbidden: ({ detail }) => Array.fromNullishOr(detail),
             NotFound: ({ resource }) => Array.fromNullishOr(resource),
             InvalidArgument: ({ detail }) => [detail],
             DeadlineExceeded: ({ duration }) => [Duration.format(duration)],
-            RateLimited: ({ retryAfter }) => [formatRetry(retryAfter)],
-            Unavailable: ({ detail, retryAfter }) => [...Array.fromNullishOr(detail), ...Array.fromNullishOr(retryAfter).map(formatRetry)],
+            RateLimited: ({ retryAfter }) => [`retry after ${Duration.format(retryAfter)}`],
+            Unavailable: ({ detail, retryAfter }) => [...Array.fromNullishOr(detail), ...Array.fromNullishOr(retryAfter).map((value) => `retry after ${Duration.format(value)}`)],
         });
         return RpcError.make({
             reason,
@@ -63,11 +67,6 @@ class RpcError
             message: [subject, String.noCase(reason._tag), ...parts].map(String.trim).filter(String.isNonEmpty).join(' '),
         });
     };
-
-    static readonly openRpcErrors: readonly OpenRpc.OpenRPCError[] = Record.collect(RpcError.#byReason, (tag, { code }) => ({
-        code,
-        message: String.noCase(tag, { transform: String.capitalize }),
-    }));
 
     // --- [REPORTING]
 
