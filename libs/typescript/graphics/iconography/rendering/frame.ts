@@ -2,10 +2,6 @@ import { Effect, Option, Schema } from 'effect';
 import { Palette } from '#/rendering/palette';
 import type { Master } from '#/source/master';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Frame = typeof FrameUnion.Type;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
@@ -36,7 +32,7 @@ const Frame = Object.assign(FrameUnion, {
         OpticalPad: ({ width, padding }) => Option.some(width - 2 * padding),
         Contain: ({ width, height, padding }) => Option.some(Math.min(width, height) - 2 * padding),
     }),
-    viewport: (frame: Frame, canvas: Master['viewBox'] | Master['size'], inkBounds?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }) => {
+    viewport: (frame: typeof FrameUnion.Type, canvas: Master['viewBox'] | Master['size'], inkBounds?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }) => {
         const originX = 'x' in canvas ? canvas.x : 0;
         const originY = 'y' in canvas ? canvas.y : 0;
         const background = frame._tag === 'Intrinsic' ? Option.none<Palette['color']>() : Option.fromUndefinedOr(frame.background);
