@@ -5,7 +5,7 @@ import { mount } from '@rasm/claude-code/mount';
 import { ProcessTree } from '@rasm/process/tree';
 import { Shell } from '@rasm/shell/shell';
 import type { AgentReportResult, Frozen, On, SessionMessage, ToolCallInput, ToolCallResult, TurnStepInput } from 'claude-code';
-import { Array, ByteSize, Cache, Channel, Config, Context, Data, DateTime, Duration, Effect, Equal, Exit, Fiber, FileSystem, Layer, Match, Option, Path, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
+import { Array, ByteSize, Cache, Channel, Config, Context, Data, DateTime, Duration, Effect, Equal, Exit, Fiber, FileSystem, Layer, Match, Option, Path, Predicate, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -96,12 +96,16 @@ const read = Effect.fnUntraced(function* (command: string, agent: Option.Option<
     const { dialect, cwd } = yield* opened.environment;
     const script = yield* Shell.use((shell) => shell.read(command, { dialect, cwd }));
     const top = (yield* script.invocations).filter(({ within }) => Array.isReadonlyArrayEmpty(within));
+    const { stmts } = script.tree.syntax;
+    const stmt = Predicate.isTupleOf(stmts, 1) ? stmts[0] : undefined;
+    const isSimpleCall = stmt !== undefined && !stmt.background && !stmt.negated && stmt.cmd?.type === 'CallExpr';
     const refused = [
         { reason: 'no command', holds: Array.isReadonlyArrayEmpty(top) },
         { reason: 'more than one command', holds: top.length > 1 && top.some(({ stage }) => Option.isNone(stage)) },
         { reason: 'pipeline', holds: top.some(({ stage }) => Option.isSome(stage)) },
         { reason: 'background command', holds: top.some(({ background }) => background) },
         { reason: 'leading assignment, which env states', holds: top.some(({ assigns }) => Array.isReadonlyArrayNonEmpty(assigns)) },
+        { reason: 'compound or multi-statement command', holds: Array.isReadonlyArrayNonEmpty(top) && !isSimpleCall && !top.some(({ stage }) => Option.isSome(stage)) && !top.some(({ background }) => background) },
         { reason: 'program named at run time', holds: top.some(({ name }) => Option.isNone(name)) },
     ].flatMap(({ reason, holds }) => (holds ? [reason] : []));
     const files = Array.dedupe(top.flatMap((invocation) => [...invocation.writes, ...invocation.words.map(Struct.get('field'))].flatMap(({ text }) => Option.toArray(Option.map(text, opened.path.resolve)))));
