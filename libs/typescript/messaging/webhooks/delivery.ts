@@ -40,17 +40,17 @@ class Delivery {
 
     // --- [CONSTRUCTORS]
 
-    readonly messages: Metric.Counter<number>;
-    readonly duration: Metric.Histogram<Duration.Duration>;
+    readonly metrics: OperationMetrics<Metric.Counter<number>>;
     readonly #operation: 'receive' | 'send';
     readonly #withSpan: <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
-    readonly #metrics: OperationMetrics<Metric.Counter<number>>;
 
-    constructor(span: string, operation: 'receive' | 'send', messages: { readonly name: string; readonly description: string }, duration: { readonly name: string; readonly description: string }) {
+    constructor(span: string, operation: 'receive' | 'send', messages: NonNullable<Parameters<typeof OperationMetrics.make>[0]['count']>, duration: Omit<Parameters<typeof OperationMetrics.make>[0]['duration'], 'boundaries'>) {
         const attributes = { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: operation };
-        this.#metrics = OperationMetrics.make({ duration, count: messages, attributes });
-        this.messages = this.#metrics.count;
-        this.duration = this.#metrics.duration;
+        this.metrics = OperationMetrics.make({
+            duration: { ...duration, boundaries: [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10] },
+            count: messages,
+            attributes,
+        });
         this.#operation = operation;
         this.#withSpan = Effect.withSpan(span, { attributes }, { captureStackTrace: false });
     }
@@ -58,7 +58,7 @@ class Delivery {
     // --- [OPERATIONS]
 
     measure<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
-        return this.#metrics.measure(effect).pipe(this.#withSpan);
+        return this.metrics.measure(effect).pipe(this.#withSpan);
     }
 
     startWorkers<S extends Schema.Constraint, Item, E, R, EDL = never, RDL = never>(

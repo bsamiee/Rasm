@@ -80,7 +80,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
     // --- [METRICS]
 
     static readonly #delivery = new Delivery('Webhook.verify', 'receive', { name: METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, description: 'Number of webhook deliveries received' }, { name: METRIC_MESSAGING_PROCESS_DURATION, description: 'Duration of webhook verification and decoding in seconds' });
-    static readonly metrics = { consumedMessages: Receiver.#delivery.messages, processDuration: Receiver.#delivery.duration };
+    static readonly metrics = { consumedMessages: Receiver.#delivery.metrics.count, processDuration: Receiver.#delivery.metrics.duration };
 
     // --- [CONSTRUCTORS]
 

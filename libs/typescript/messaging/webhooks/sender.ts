@@ -66,7 +66,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
     // --- [METRICS]
 
     static readonly #delivery = new Delivery('Webhook.deliver', 'send', { name: METRIC_MESSAGING_CLIENT_SENT_MESSAGES, description: 'Number of webhook deliveries attempted' }, { name: METRIC_MESSAGING_CLIENT_OPERATION_DURATION, description: 'Duration of webhook delivery operations in seconds' });
-    static readonly metrics = { sentMessages: Sender.#delivery.messages, operationDuration: Sender.#delivery.duration };
+    static readonly metrics = { sentMessages: Sender.#delivery.metrics.count, operationDuration: Sender.#delivery.metrics.duration };
 
     // --- [CONSTRUCTORS]
 
