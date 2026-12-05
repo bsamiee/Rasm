@@ -19,6 +19,7 @@
     },
     "exports": {
         "./error": "./error.ts",
+        "./rendering/frame": "./rendering/frame.ts",
         "./rendering/palette": "./rendering/palette.ts",
         "./source/icon": "./source/icon.ts",
         "./source/master": "./source/master.ts",
@@ -30,6 +31,7 @@
         },
         "exports": {
             "./error": "./dist/error.js",
+            "./rendering/frame": "./dist/rendering/frame.js",
             "./rendering/palette": "./dist/rendering/palette.js",
             "./source/icon": "./dist/source/icon.js",
             "./source/master": "./dist/source/master.js",
