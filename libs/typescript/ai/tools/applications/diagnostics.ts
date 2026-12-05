@@ -1,5 +1,5 @@
 import { pathToFileURL } from 'node:url';
-import { Report, Row } from '@rasm/agent-report';
+import { Report } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Cli } from '@rasm/mcp/cli';
@@ -31,7 +31,7 @@ const Logs = Context.Reference<(row: Effect.Success<typeof Target.current>['row'
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const parseNumeral = (value: string) => Option.map(BigDecimal.fromString([...value].map((char) => DIGITS.get(char) ?? char).join('')), (numeric) => ({ value, numeric }));
-const coalesce = (entries: readonly { readonly at: Option.Option<DateTime.Utc>; readonly text: string }[]): readonly Row[] => {
+const coalesce = (entries: readonly { readonly at: Option.Option<DateTime.Utc>; readonly text: string }[]): readonly Report['rows'][number][] => {
     const split = entries.map(({ at, text }) => ({ at, pieces: String.split(text, /(?<numeral>\p{Nd}+(?:\.\p{Nd}+)?)/u) }));
     const alike = Array.groupBy(split, ({ pieces }) => pieces.filter((_, index) => index % 2 === 0).join('\0'));
     return Record.collect(alike, (_, run) => {
@@ -49,7 +49,7 @@ const coalesce = (entries: readonly { readonly at: Option.Option<DateTime.Utc>; 
             });
         });
         const span = Option.map(Option.all([Array.lastNonEmpty(run).at, Array.headNonEmpty(run).at]), (ends) => Array.dedupe(ends.map(DateTime.formatIso)).join(' to '));
-        return new Row({ head: [...Option.toArray(span), ...(run.length > 1 ? [Report.format.count(run.length, { other: 'times' })] : [])], value: text.join('') });
+        return { head: [...Option.toArray(span), ...(run.length > 1 ? [Report.format.count(run.length, { other: 'times' })] : [])], value: text.join('') };
     });
 };
 const Diagnostics = {
@@ -89,16 +89,16 @@ const Diagnostics = {
                 );
             },
         });
-        const lines = [
-            ...reports.map((report) => new Row({ head: [report.kind, DateTime.formatIso(report.date)], value: Format.path(report.url), rows: Report.of(Struct.pick(report, ['event', 'exception', 'termination'])).rows })),
+        const lines: readonly Report['rows'][number][] = [
+            ...reports.map((report) => ({ head: [report.kind, DateTime.formatIso(report.date)], value: Format.path(report.url), rows: Report.of(Struct.pick(report, ['event', 'exception', 'termination'])).rows })),
             ...Report.of({ samples: samples.map(Format.path), unreadable }).rows,
             ...Record.collect(
                 Array.groupBy(recorded, ({ file }) => file),
-                (file, run) => new Row({ head: ['log'], value: Format.path(file), rows: coalesce(run) }),
+                (file, run) => ({ head: ['log'], value: Format.path(file), rows: coalesce(run) }),
             ),
-            ...logged.map((stated) => new Row({ head: ['unified log'], ...stated })),
+            ...logged.map((stated) => ({ head: ['unified log'], ...stated })),
         ];
-        return new Report({ rows: Array.isReadonlyArrayEmpty(lines) ? [new Row({ head: [Outline.noun('match').other], value: Report.format.count(lines.length) })] : lines });
+        return new Report({ rows: Array.isReadonlyArrayEmpty(lines) ? [{ head: [Outline.noun('match').other], value: Report.format.count(lines.length) }] : lines });
     }),
 };
 

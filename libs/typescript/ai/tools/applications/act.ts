@@ -1,4 +1,4 @@
-import { Call, Report, Row } from '@rasm/agent-report';
+import { Report } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
 import { Action } from '@rasm/macos-automation/action';
 import { Instance } from '@rasm/macos-automation/application/instance';
@@ -78,16 +78,15 @@ const isBatchable = Action.Step.match({
 const locate = ({ element, containers }: Parameters<typeof InterfaceIndex.open>[1]) => (element._tag === 'control' ? Option.some({ container: Array.lastNonEmpty<{ readonly locator: string }>(containers).locator, control: element.locator }) : Option.none());
 const place = (at: number | Sample, windows: readonly number[]) => ({ at, windows });
 const ends = (outcome: Delivered) => Result.isFailure(outcome) || outcome.success.proof === 'exit';
-const remedies = (application: string): Partial<Record.ReadonlyRecord<typeof ApplicationFailure.Reason.Type, Call>> => ({
-    ...Struct.Record(['notOpen', 'absent', 'undelivered'], Call.of(Tools.inspect, {})),
-    ...Struct.Record(['noChangeSeen', 'unansweredMayHaveRun'], Call.of(Tools.view, { of: 'front' })),
+const remedies = (application: string): Partial<Record.ReadonlyRecord<typeof ApplicationFailure.Reason.Type, NonNullable<Report['next']>>> => ({
+    ...Struct.Record(['notOpen', 'absent', 'undelivered'], Report.toolCall(Tools.inspect, {})),
+    ...Struct.Record(['noChangeSeen', 'unansweredMayHaveRun'], Report.toolCall(Tools.view, { of: 'front' })),
     ...Struct.Record(['noBackingStore', 'frontElsewhere'], Target.open(application, { activate: true })),
     alreadyRunning: Target.open(application, { new: true }),
 });
 const unread =
     (subject: string) =>
-    ({ message }: Error) =>
-        new Row({ head: [subject], value: 'unread', facts: [message] });
+    ({ message }: Error): Report['rows'][number] => ({ head: [subject], value: 'unread', facts: [message] });
 const read = Effect.fnUntraced(function* (target: Current) {
     const held = yield* InterfaceIndex.lastOf(target.live.instance);
     return yield* Option.match(held, { onNone: () => InterfaceIndex.read(target), onSome: (last) => Effect.succeed(last) });
@@ -212,7 +211,7 @@ const reportUsage = ({ usage, powerAssertions, load }: NonNullable<(typeof Actio
                 ),
             );
             const asserted = Array.flatMap(Array.getSuccesses([powerAssertions]), (held) => Record.collect(held, (type, names) => `${type} (${Report.format.list(names)})`));
-            return new Row({
+            return {
                 head: ['usage'],
                 value: cause,
                 facts: [
@@ -223,13 +222,15 @@ const reportUsage = ({ usage, powerAssertions, load }: NonNullable<(typeof Actio
                     ...Record.collect(Record.filter({ billedEnergy, servicedEnergy }, Number.isGreaterThan(0)), (key, nanojoules) => `${String.noCase()(key)}: ${Report.format.count(nanojoules / 1e9)} J`),
                     ...(Array.isReadonlyArrayEmpty(asserted) ? [] : [`power assertions: ${Report.format.list(asserted)}`]),
                 ],
-            });
+            };
         },
     }),
     Result.match(load, {
         onFailure: unread('load'),
-        onSuccess: ({ processorIdle, vmStatistics: { swapins = 0, swapouts = 0 } }) =>
-            new Row({ head: ['load'], facts: [...Array.fromNullishOr(processorIdle).map((idle) => `processor idle: ${Report.format.percent(idle)}`), ...Record.collect(Record.filter({ swapins, swapouts }, Number.isGreaterThan(0)), (key, pages) => `${key}: ${Report.format.count(pages)}`)] }),
+        onSuccess: ({ processorIdle, vmStatistics: { swapins = 0, swapouts = 0 } }) => ({
+            head: ['load'],
+            facts: [...Array.fromNullishOr(processorIdle).map((idle) => `processor idle: ${Report.format.percent(idle)}`), ...Record.collect(Record.filter({ swapins, swapouts }, Number.isGreaterThan(0)), (key, pages) => `${key}: ${Report.format.count(pages)}`)],
+        }),
     }),
 ];
 const line = ({ shown, numbered, remedies: offered }: { readonly shown: InterfaceIndex; readonly numbered: boolean; readonly remedies: ReturnType<typeof remedies> }, { number, label }: { readonly number: number; readonly label: readonly string[] }, outcome: Delivered, sent: Option.Option<typeof Action.Step.Type>) => {
@@ -239,7 +240,7 @@ const line = ({ shown, numbered, remedies: offered }: { readonly shown: Interfac
         onFailure: (failure) => {
             const known = Option.liftPredicate(failure, Schema.is(ApplicationFailure));
             const call = Option.flatMap(known, ({ reason }) => Option.fromUndefinedOr(offered[reason]));
-            return new Row({ head, value: Option.isSome(sent) ? 'failed' : 'not run', facts: [failure.message], ...Option.getOrUndefined(Option.map(call, (held) => ({ call: held }))) });
+            return { head, value: Option.isSome(sent) ? 'failed' : 'not run', facts: [failure.message], ...Option.getOrUndefined(Option.map(call, (held) => ({ call: held }))) };
         },
         onSuccess: ({ proof, evidence, resolved, openedContainer, route, activation, popUps, scrolled, restored }) => {
             const pointing = Option.filter(sent, Action.Step.isAnyOf(['pointer']));
@@ -260,7 +261,7 @@ const line = ({ shown, numbered, remedies: offered }: { readonly shown: Interfac
             });
             const accessible = (proof === 'accepted' || proof === 'change') && (resolved !== undefined || Option.exists(Option.filter(sent, Action.Step.isAnyOf(['press'])), ({ to, range }) => to === undefined && range === undefined));
             const closed = Record.filter({ closed: Array.countBy(popUps, (each) => each.closed), 'left open': Array.countBy(popUps, (each) => !each.closed) }, Number.isGreaterThan(0));
-            return new Row({
+            return {
                 head,
                 ...Array.match(status, { onEmpty: () => ({}), onNonEmpty: (words) => ({ value: words.join(' ') }) }),
                 facts: [
@@ -277,7 +278,7 @@ const line = ({ shown, numbered, remedies: offered }: { readonly shown: Interfac
                     ...Record.collect(closed, (left, amount) => `${Report.format.count(amount, Outline.noun('popUp'))} ${left}`),
                     ...Array.fromNullishOr(restored).map(({ message }) => message),
                 ],
-            });
+            };
         },
     });
 };
@@ -330,24 +331,24 @@ const Act = {
                 ...subject,
                 ...ran.map((each) => line(seen, each, each.outcome, Option.some(each.step))),
                 ...refused.map((each) => line(seen, each, Result.fail(each.failure), Option.none())),
-                ...Array.match(unrun, { onEmpty: Array.empty, onNonEmpty: (rest) => [new Row({ head: ['not run'], value: Report.format.list(rest.map(({ number, label }) => ['step', `${number}`, ...label].join(' '))) })] }),
+                ...Array.match(unrun, { onEmpty: Array.empty, onNonEmpty: (rest) => [{ head: ['not run'], value: Report.format.list(rest.map(({ number, label }) => ['step', `${number}`, ...label].join(' '))) }] }),
                 ...Result.match(changes, {
                     onFailure: (failure) => [unread('changes')(failure)],
-                    onSuccess: Option.match({ onNone: Array.empty<Row>, onSome: (lines) => (Array.isReadonlyArrayEmpty(lines) ? [new Row({ head: ['outline unchanged'] })] : lines) }),
+                    onSuccess: Option.match({ onNone: Array.empty<Report['rows'][number]>, onSome: (lines) => (Array.isReadonlyArrayEmpty(lines) ? [{ head: ['outline unchanged'] }] : lines) }),
                 }),
                 ...(answering && !unanswered ? [] : Option.toArray(Option.flatMapNullishOr(Array.last(acted), (held) => held.diagnosis)).flatMap(reportUsage)),
                 ...Array.match(faults, {
                     onEmpty: Array.empty,
-                    onNonEmpty: (held) => [new Row({ head: ['faults'], rows: held.map(({ level, subsystem, category, composedMessage }) => new Row({ head: [level, subsystem, category].filter(Predicate.isNotUndefined).filter(String.isNonEmpty), value: Format.quoted(composedMessage) })) })],
+                    onNonEmpty: (held) => [{ head: ['faults'], rows: held.map(({ level, subsystem, category, composedMessage }) => ({ head: [level, subsystem, category].filter(Predicate.isNotUndefined).filter(String.isNonEmpty), value: Format.quoted(composedMessage) })) }],
                 }),
                 ...Array.getFailures(diagnosed).map(unread('faults')),
-                ...acted.flatMap(({ released }) => released).map(({ message }) => new Row({ head: ['cleanup'], value: 'failed', facts: [message] })),
+                ...acted.flatMap(({ released }) => released).map(({ message }) => ({ head: ['cleanup'], value: 'failed', facts: [message] })),
                 ...Array.dedupe(Array.getFailures(written).map(unread('written'))),
-                ...Array.match(Array.getSuccesses(written).flat(), { onEmpty: Array.empty, onNonEmpty: (urls) => [new Row({ head: ['written'], value: Report.format.list(urls.map((url) => Format.quoted(Format.path(url)))) })] }),
+                ...Array.match(Array.getSuccesses(written).flat(), { onEmpty: Array.empty, onNonEmpty: (urls) => [{ head: ['written'], value: Report.format.list(urls.map((url) => Format.quoted(Format.path(url)))) }] }),
                 ...clipboard.flat(),
                 ...Array.getFailures(recordings.map((each) => each.frames)).map(unread('recording')),
                 ...frames,
-                ...(record && Array.isReadonlyArrayNonEmpty(runs) && Array.isReadonlyArrayEmpty(recordings) ? [new Row({ head: ['not recorded'], value: ran.some(({ operation }) => Option.isSome(operation)) ? 'linked source ran step' : 'no window shown, no element aimed at' })] : []),
+                ...(record && Array.isReadonlyArrayNonEmpty(runs) && Array.isReadonlyArrayEmpty(recordings) ? [{ head: ['not recorded'], value: ran.some(({ operation }) => Option.isSome(operation)) ? 'linked source ran step' : 'no window shown, no element aimed at' }] : []),
             ],
         });
     }, Effect.scoped),

@@ -1,4 +1,4 @@
-import { Report, Row } from '@rasm/agent-report';
+import { Report } from '@rasm/agent-report';
 import manifest from '@rasm/mcp/package.json' with { type: 'json' };
 import type { Peer } from '@rasm/rpc/peer';
 import { Array, Cause, Context, Data, Duration, Effect, Equal, FiberMap, Function, Match, Option, Predicate, pipe, Queue, RcRef, Record, Ref, Result, Schedule, Schema, Stream, Struct, Tuple } from 'effect';
@@ -309,7 +309,7 @@ const serveUpstreams = Effect.fnUntraced(function* <Target, R>(sources: Array.No
                 notice: {
                     push: false,
                     text: Result.match(event, {
-                        onSuccess: ({ name, target, detail }) => Report.text(new Report({ rows: [new Row({ head: [label, name, ...Option.toArray(target)], rows: Option.match(detail, { onNone: Array.empty, onSome: (data) => Report.of(data).rows }) })] })),
+                        onSuccess: ({ name, target, detail }) => new Report({ rows: [{ head: [label, name, ...Option.toArray(target)], rows: Option.match(detail, { onNone: Array.empty, onSome: (data) => Report.of(data).rows }) }] }).render(),
                         onFailure: ({ message }) => `${label}: events ended, ${message}`,
                     }),
                 },

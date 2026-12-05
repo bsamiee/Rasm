@@ -1,4 +1,4 @@
-import { Call, Report, Row } from '@rasm/agent-report';
+import { Report } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Capture } from '@rasm/macos-automation/capture';
@@ -16,6 +16,7 @@ import { Tools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type ReportRow = Report['rows'][number];
 type Handle = Context.Service.Identifier<typeof Server.Handle>;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -48,17 +49,17 @@ const front = (state: Instance['state']) => {
     const shown = windows(state).filter((window) => window.presented && window.kind !== 'menu');
     return Option.map(Option.firstSomeOf([Array.findFirst(shown, (window) => window.prompting || window.kind === 'window'), Array.head(shown)]), Struct.get('number'));
 };
-const refuse = (lines: readonly Row[]) => new Cause.NoSuchElementError(Report.text(new Report({ rows: lines })));
+const refuse = (lines: readonly ReportRow[]) => new Cause.NoSuchElementError(new Report({ rows: lines }).render());
 const point = (viewed: Context.Service.Shape<typeof FrameStore>, { instance, state, window }: Pick<Instance, 'instance' | 'state'> & { readonly window: Option.Option<Parameters<typeof InterfaceIndex.open>[1]> }) => {
     const wanted = Option.map(window, (node) => (node.live ? Array.lastNonEmpty(node.containers).window : undefined));
     const listed = windows(state);
     const live = bounds(listed);
     const held = listed.flatMap(({ number, onScreen }) => (onScreen && !Option.exists(wanted, (at) => at !== number) ? Array.fromNullishOr(viewed[`${number}`]).filter((image) => image.instance === instance) : []));
     const token = Option.flatMap(window, (node) => node.token);
-    const refresh = (value: string) => new Cause.NoSuchElementError(Report.text(new Report({ rows: [new Row({ head: [Option.getOrElse(token, () => 'pixels')], value })], next: Call.of(Tools.view, Option.match(token, { onNone: () => ({}), onSome: (of) => ({ of }) })) })));
+    const refresh = (value: string) => new Cause.NoSuchElementError(new Report({ rows: [{ head: [Option.getOrElse(token, () => 'pixels')], value }], next: Report.toolCall(Tools.view, Option.match(token, { onNone: () => ({}), onSome: (of) => ({ of }) })) }).render());
     const placed: Result.Result<Context.Service.Shape<typeof FrameStore>[string], Error> = Array.match(held, {
         onEmpty: () => Result.fail(refresh('no image of shown window')),
-        onNonEmpty: (several) => (Predicate.isTupleOf(several, 1) ? Result.succeed(several[0]) : Result.fail(new Cause.IllegalArgumentError(Report.text(Report.of({ in: 'required', images: several.map(Struct.get('named')) }))))),
+        onNonEmpty: (several) => (Predicate.isTupleOf(several, 1) ? Result.succeed(several[0]) : Result.fail(new Cause.IllegalArgumentError(Report.of({ in: 'required', images: several.map(Struct.get('named')) }).render()))),
     });
     const current = Result.filterOrFail(
         placed,
@@ -71,7 +72,16 @@ const point = (viewed: Context.Service.Shape<typeof FrameStore>, { instance, sta
             return within ? Result.succeed({ at: Tuple.make(left + (x * across) / width, top + (y * down) / height), windows: shown }) : Result.fail(new Cause.IllegalArgumentError(`point ${x},${y}: outside ${named}, ${InterfaceIndex.formatValue('region')({ _tag: 'size', value: Tuple.make(width, height) })}`));
         });
 };
-const formatFrames = ({ instance, state, before = state }: Pick<Instance, 'instance' | 'state'> & { readonly before?: Instance['state'] }, source: Capture['source'], taken: readonly (typeof Capture.Frame.Type)[], crop: readonly string[] = []) => {
+const formatFrames = (
+    { instance, state, before = state }: Pick<Instance, 'instance' | 'state'> & { readonly before?: Instance['state'] },
+    source: Capture['source'],
+    taken: readonly (typeof Capture.Frame.Type)[],
+    crop: readonly string[] = [],
+): readonly {
+    readonly line: ReportRow;
+    readonly frame: typeof Capture.Frame.Type;
+    readonly placement: readonly (readonly [string, Context.Service.Shape<typeof FrameStore>[string]])[];
+}[] => {
     const named = captions(state);
     const initial = bounds(windows(before));
     const final = bounds(windows(state));
@@ -100,23 +110,23 @@ const formatFrames = ({ instance, state, before = state }: Pick<Instance, 'insta
             const cy = down > 0 && frame.height > 0 ? Math.min(frame.height - 1, Math.max(0, Math.round(((top + high / 2 - y) * frame.height) / down))) : 0;
             return `[${cx},${cy}]`;
         };
-        const recognized = [
-            ...(frame.text ?? []).map(({ text: read, frame: box, enabled }) => new Row({ head: [center(box)], value: Format.quoted(read), facts: enabled ? [] : ['disabled'] })),
-            ...(frame.barcodes ?? []).map(({ payload, symbology, frame: box }) => new Row({ head: [center(box)], ...(payload === undefined ? {} : { value: Format.quoted(payload) }), facts: [symbology] })),
+        const recognized: readonly ReportRow[] = [
+            ...(frame.text ?? []).map(({ text: read, frame: box, enabled }) => ({ head: [center(box)], value: Format.quoted(read), facts: enabled ? [] : ['disabled'] })),
+            ...(frame.barcodes ?? []).map(({ payload, symbology, frame: box }) => ({ head: [center(box)], ...(payload === undefined ? {} : { value: Format.quoted(payload) }), facts: [symbology] })),
         ];
         const captured = Record.getSomes(Record.fromIterableWith(whole ? frame.windows : [], (number) => [`${number}`, Record.get(initial, `${number}`)]));
         const moved = Record.some(captured, (rectangle, id) => !Equal.equals(rectangle, final[id]));
         const placement = whole ? Array.take(frame.windows, 1).map((number) => Tuple.make(`${number}`, { instance, named: caption, bounds: captured, moved: moved || !Record.has(captured, `${number}`), ...Struct.pick(frame, ['frame', 'windows', 'width', 'height']) })) : [];
-        return { line: new Row({ head, facts, ...(Array.isReadonlyArrayEmpty(recognized) ? {} : { rows: recognized }) }), frame, placement };
+        return { line: { head, facts, ...(Array.isReadonlyArrayEmpty(recognized) ? {} : { rows: recognized }) }, frame, placement };
     });
 };
-const emitFrames = Effect.fnUntraced(function* (
+const emitFrames: (
     drawn: readonly {
-        readonly line: Row;
+        readonly line: ReportRow;
         readonly frame?: Pick<typeof Capture.Frame.Type, 'png' | 'activation'>;
         readonly placement?: readonly (readonly [window: string, Context.Service.Shape<typeof FrameStore>[string]])[];
     }[],
-) {
+) => Effect.Effect<readonly ReportRow[], never, Handle> = Effect.fnUntraced(function* (drawn) {
     const [{ add }, handle] = yield* Effect.all([ToolCall, Server.Handle]);
     yield* handle.update(FrameStore, (held) => ({ ...held, ...Record.fromEntries(drawn.flatMap(({ placement = [] }) => placement)) }));
     const images = drawn.flatMap(({ frame }) => Array.fromNullishOr(frame));
@@ -160,10 +170,10 @@ const capture = Effect.fnUntraced(function* (snapshot: Pick<Instance, 'instance'
     const reasons = Array.dedupe(unread.map(({ failure }) => failure.message));
     const lines: Parameters<typeof emitFrames>[0] = [
         ...formatFrames({ instance, state, before: snapshot.state }, source, taken, crop),
-        ...(Array.isReadonlyArrayEmpty(unread) ? [] : [{ line: new Row({ head: Array.isReadonlyArrayEmpty(subjects) ? [] : [Report.format.list(subjects)], value: 'no image', facts: reasons, call: Target.open(name, { activate: true }) }) }]),
-        ...Array.fromNullishOr(restored).map(({ message }) => ({ line: new Row({ head: ['cleanup'], value: 'failed', facts: [message] }) })),
+        ...(Array.isReadonlyArrayEmpty(unread) ? [] : [{ line: { head: Array.isReadonlyArrayEmpty(subjects) ? [] : [Report.format.list(subjects)], value: 'no image', facts: reasons, call: Target.open(name, { activate: true }) } }]),
+        ...Array.fromNullishOr(restored).map(({ message }) => ({ line: { head: ['cleanup'], value: 'failed', facts: [message] } })),
     ];
-    const movie: Parameters<typeof emitFrames>[0] = asked._tag === 'recording' ? Array.fromNullishOr(asked.movie).map((url) => ({ line: new Row({ head: ['movie'], value: Format.path(url) }) })) : [];
+    const movie: Parameters<typeof emitFrames>[0] = asked._tag === 'recording' ? Array.fromNullishOr(asked.movie).map((url) => ({ line: { head: ['movie'], value: Format.path(url) } })) : [];
     return Array.isReadonlyArrayEmpty(taken) ? yield* refuse(lines.map(({ line }) => line)) : [...movie, ...lines];
 });
 const element = Effect.fnUntraced(function* (target: Effect.Success<typeof Target.current>, read: InterfaceIndex, at: string, mode: Parameters<typeof capture>[2]) {
@@ -177,7 +187,7 @@ const element = Effect.fnUntraced(function* (target: Effect.Success<typeof Targe
         const root = Array.findFirst(windows(target.live.state), (each) => (each.container === held.ref ? Option.some(each.number) : Option.none()));
         const whole = Option.firstSomeOf([root, ...(Option.isNone(part) ? [Option.fromUndefinedOr(within.window), front(target.live.state)] : [])]);
         const source: Option.Option<Capture['source']> = unseen ? Option.none() : Option.firstSomeOf([Option.map(whole, (number): Capture['source'] => ({ _tag: 'windows', numbers: [number] })), part]);
-        return Effect.fromOption(source, () => refuse([new Row({ head: [named], value: 'not in view', call: Call.of(Tools.act, { steps: [unseen ? { pointer: named, button: 'none' } : { at: named }] }) })])).pipe(Effect.flatMap((taken) => capture(target.live, taken, mode, [`crop ${named}`])));
+        return Effect.fromOption(source, () => refuse([{ head: [named], value: 'not in view', call: Report.toolCall(Tools.act, { steps: [unseen ? { pointer: named, button: 'none' } : { at: named }] }) }])).pipe(Effect.flatMap((taken) => capture(target.live, taken, mode, [`crop ${named}`])));
     });
     const openers = shown.filter(({ held, within }) => held._tag === 'control' && held.opens !== undefined && within.kind !== 'statusItem');
     const opened = yield* Effect.forEach(openers, ({ held }) => InterfaceIndex.read(target, { _tag: 'menu', ref: held.ref }));
@@ -195,7 +205,7 @@ const document = Effect.fnUntraced(function* (id: string, mode: Parameters<typeo
         return yield* new Cause.NoSuchElementError(`document ${id}: shown in no window`);
     }
     yield* Target.hold(showing.map(({ each }) => Target.Hold.Using({ instance: each.instance })));
-    const drawn = yield* Effect.forEach(showing, ({ each, numbers }) => Effect.map(capture(each, { _tag: 'windows', numbers }, mode), Array.prepend<Parameters<typeof emitFrames>[0][number]>({ line: new Row({ head: [each.name ?? each.identifier] }) })), { concurrency: 'unbounded' });
+    const drawn = yield* Effect.forEach(showing, ({ each, numbers }) => Effect.map(capture(each, { _tag: 'windows', numbers }, mode), Array.prepend<Parameters<typeof emitFrames>[0][number]>({ line: { head: [each.name ?? each.identifier] } })), { concurrency: 'unbounded' });
     return drawn.flat();
 });
 
@@ -228,7 +238,7 @@ const View = {
                         return yield* capture(live, { _tag: 'windows', numbers }, mode);
                     }
                     const item = Array.findFirst(InterfaceIndex.list(yield* read), ({ element: held, containers, token }) => (held._tag === 'control' && Array.lastNonEmpty(containers).kind === 'statusItem' ? token : Option.none()));
-                    return yield* refuse([new Row({ head: ['windows'], value: 'none shown', call: Option.match(item, { onNone: () => Target.open(row.name), onSome: (at) => Call.of(Tools.act, { steps: [{ at }] }) }) })]);
+                    return yield* refuse([{ head: ['windows'], value: 'none shown', call: Option.match(item, { onNone: () => Target.open(row.name), onSome: (at) => Report.toolCall(Tools.act, { steps: [{ at }] }) }) }]);
                 }),
             ),
             Match.when('document', () => Effect.flatMap(named, (held) => document(held, mode))),
@@ -238,7 +248,7 @@ const View = {
                     const [{ row }, render, server, side, held] = yield* Effect.all([target, Render, AutomationClient, Side, named]);
                     const { image, title } = yield* render(row, held);
                     const { png, width, height } = yield* server.scale({ image, longestSide: side });
-                    return [{ line: new Row({ head: ['object', Format.quoted(title)], facts: [InterfaceIndex.formatValue('region')({ _tag: 'size', value: Tuple.make(width, height) })] }), frame: { png } }];
+                    return [{ line: { head: ['object', Format.quoted(title)], facts: [InterfaceIndex.formatValue('region')({ _tag: 'size', value: Tuple.make(width, height) })] }, frame: { png } }];
                 }),
             ),
             Match.when(Predicate.isString, (at) => Effect.flatMap(Effect.all([target, read]), ([aim, held]) => element(aim, held, at, mode))),

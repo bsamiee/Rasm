@@ -1,4 +1,4 @@
-import { Call, Report, Row } from '@rasm/agent-report';
+import { Report } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
@@ -90,10 +90,10 @@ const Inspect = {
         const at = Option.firstSomeOf([rememberedContainer, menu, scope]);
         const resume = Option.isSome(page) ? Option.none() : start;
         const pages = yield* Effect.when(InterfaceIndex.fill(target), Effect.succeed(Option.isSome(searched) && Option.isNone(scope) && !unopened));
-        const unread = Option.getOrElse(pages, () => []).flatMap(({ token, count, read: fetched }) => {
+        const unread: readonly Report['rows'][number][] = Option.getOrElse(pages, () => []).flatMap(({ token, count, read: fetched }) => {
             const left = count - Result.getOrElse(fetched, () => 0);
             const refused = Result.match(fetched, { onSuccess: Array.empty<string>, onFailure: ({ message }) => [message] });
-            return left > 0 ? [new Row({ head: [token], facts: [`${Report.format.count(left, Outline.noun('row'))} unread`, ...refused], call: Call.of(Tools.inspect, { in: token }), pinned: true })] : [];
+            return left > 0 ? [{ head: [token], facts: [`${Report.format.count(left, Outline.noun('row'))} unread`, ...refused], call: Report.toolCall(Tools.inspect, { in: token }), pinned: true }] : [];
         });
         const merged = Option.getOrElse(yield* handle.get(InterfaceIndex.Last), () => read);
         const lines = yield* Effect.fromResult(
@@ -103,7 +103,7 @@ const Inspect = {
                     const under = Option.map(at, (node) => (node.live ? Array.drop(descend(shown, node.element.ref), 1) : InterfaceIndex.recall(merged, node.element.locator)));
                     const among = unopened ? merged.map.coverage.openers.flatMap(({ control }) => InterfaceIndex.locate(merged, control)) : Option.getOrUndefined(under);
                     const found = InterfaceIndex.find(merged, query ?? '', Option.fromUndefinedOr(kind), among);
-                    const none = Array.isReadonlyArrayEmpty(found) ? [new Row({ head: [Outline.noun('match').other], value: Report.format.count(found.length) })] : [];
+                    const none: readonly Report['rows'][number][] = Array.isReadonlyArrayEmpty(found) ? [{ head: [Outline.noun('match').other], value: Report.format.count(found.length) }] : [];
                     return Result.map(Outline.hits(merged, found, { ...given, ...UndefinedOr.map(within, (held) => ({ in: held })) }, resume), Array.appendAll([...none, ...unread]));
                 },
             }),
@@ -133,19 +133,24 @@ const Inspect = {
             const [rows, token] = [list(collection), InterfaceIndex.refer(collection.kind, collection.ref)];
             const last = yield* Array.last(rows);
             const left = UndefinedOr.map(collection.total, (total) => total - asked.from - rows.length);
-            return yield* Option.liftPredicate(new Row({ head: ['more'], ...UndefinedOr.map(left, (count) => ({ value: Report.format.count(count) })), call: Call.of(Tools.inspect, { ...Option.getOrUndefined(searched), in: token, after: InterfaceIndex.refer(last.kind, last.ref) }), pinned: true }), () =>
+            return yield* Option.liftPredicate({ head: ['more'], ...UndefinedOr.map(left, (count) => ({ value: Report.format.count(count) })), call: Report.toolCall(Tools.inspect, { ...Option.getOrUndefined(searched), in: token, after: InterfaceIndex.refer(last.kind, last.ref) }), pinned: true }, () =>
                 UndefinedOr.match(left, { onUndefined: () => rows.length >= asked.count, onDefined: (count) => count > 0 }),
             );
         });
         const answer = Array.findFirst(InterfaceIndex.list(shown), ({ element }) => (element._tag === 'container' && element.prompting ? Option.some(element) : Option.none())).pipe(
             Option.flatMap((held) =>
-                Option.map(Option.fromUndefinedOr(held.default ?? held.cancel), (ref) => new Row({ head: [InterfaceIndex.refer(held.kind, held.ref)], facts: Struct.keys(Struct.pick(held, ['prompting'])), call: Call.of(Tools.act, { steps: [{ at: InterfaceIndex.refer('action', ref) }] }), pinned: true })),
+                Option.map(Option.fromUndefinedOr(held.default ?? held.cancel), (ref) => ({
+                    head: [InterfaceIndex.refer(held.kind, held.ref)],
+                    facts: Struct.keys(Struct.pick(held, ['prompting'])),
+                    call: Report.toolCall(Tools.act, { steps: [{ at: InterfaceIndex.refer('action', ref) }] }),
+                    pinned: true,
+                })),
             ),
         );
         return new Report({
             rows: [
                 ...(yield* Outline.subject(row.name, live, { facts: Option.toArray(idle) })),
-                ...(active === undefined && Array.isReadonlyArrayEmpty(pointed) ? [] : [new Row({ head: ['pointer'], facts: pointed, ...(active === undefined ? {} : { value: active }) })]),
+                ...(active === undefined && Array.isReadonlyArrayEmpty(pointed) ? [] : [{ head: ['pointer'], facts: pointed, ...(active === undefined ? {} : { value: active }) }]),
                 ...lines,
                 ...Option.toArray(continuation),
                 ...Option.toArray(answer),

@@ -1,6 +1,6 @@
 import type { Action } from '@rasm/agent-policy/action';
 import { Policy, type Table, type Verdict } from '@rasm/agent-policy/policy';
-import { Call } from '@rasm/agent-report';
+import { Report } from '@rasm/agent-report';
 import { enforce } from '@rasm/claude-code/enforcement';
 import { Engine, Delivery } from '@rasm/claude-code/engine';
 import { host } from '@rasm/claude-code/mod';
@@ -97,7 +97,7 @@ const told = (memories: Ref.Ref<readonly Memory[]>, read: Ref.Ref<Opened>) =>
         const [held, opened] = yield* Effect.all([Ref.get(memories), Ref.get(read)]);
         yield* Ref.update(read, HashSet.union(HashSet.fromIterable(held.filter(({ file }) => reach.paths.includes(file)).map(({ memory }) => ({ agent, memory })))));
         return held.flatMap((each): readonly Said[] => {
-            const said = { subject: `memory ${each.memory}`, next: new Call({ tool: 'Read', given: { file_path: each.file } }) };
+            const said = { subject: `memory ${each.memory}`, next: Report.toolCall('Read', { file_path: each.file }) };
             return Match.value({
                 refused: !HashSet.has(opened, { agent, memory: each.memory }) && (ran(each.refuse.programs, reach) || calls(each.refuse.tools, reach)),
                 pointed: touches(each.paths, reach) || ran(each.programs, reach) || calls(each.tools, reach) || Option.exists(reach.output, (text) => holds(each.output, text)),

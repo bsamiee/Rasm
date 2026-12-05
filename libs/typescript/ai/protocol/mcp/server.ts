@@ -1,5 +1,5 @@
 import { ATTR_ERROR_TYPE, ATTR_GEN_AI_OPERATION_NAME, ATTR_GEN_AI_PROMPT_NAME, ATTR_GEN_AI_TOOL_NAME, ATTR_MCP_METHOD_NAME, ATTR_MCP_RESOURCE_URI, ERROR_TYPE_VALUE_OTHER, GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL, METRIC_MCP_SERVER_OPERATION_DURATION } from '@opentelemetry/semantic-conventions/incubating';
-import { Report, Row } from '@rasm/agent-report';
+import { Report } from '@rasm/agent-report';
 import { Column } from '@rasm/database/column';
 import { Query } from '@rasm/search/query';
 import { Array, Boolean, Cause, Context, Data, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Function, Layer, Metric, Number, Option, Order, Predicate, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
@@ -229,7 +229,7 @@ const flattenContent = ({ content, structuredContent }: McpSchema.CallToolResult
     if (structuredContent === undefined) {
         return content;
     }
-    const shown = Predicate.isString(structuredContent) ? structuredContent : Report.text(Report.of(structuredContent));
+    const shown = Predicate.isString(structuredContent) ? structuredContent : Report.of(structuredContent).render();
     return [...content.filter((block) => !(block.type === 'text' && (block.text === shown || block.text === JSON.stringify(structuredContent)))), textBlock(shown)];
 };
 const partitionContent = ({ content }: McpSchema.CallToolResult) => Array.partition(content, (block) => (block.type === 'text' ? Result.succeed(block.text) : Result.fail(block)));
@@ -295,11 +295,11 @@ const recordCompletion =
     (slot: HandleState): HandleState => {
         const result = formatCallExit(exit);
         const [texts, blocks] = partitionContent(result);
-        const line = new Row({ head: ['finished'], value: `call ${call} ${tool}`, facts: [...(blocks.length > 0 ? [Report.format.count(blocks.length, { one: 'block', other: 'blocks' })] : []), ...(result.isError === true ? ['failed'] : []), ...texts] });
+        const line = { head: ['finished'], value: `call ${call} ${tool}`, facts: [...(blocks.length > 0 ? [Report.format.count(blocks.length, { one: 'block', other: 'blocks' })] : []), ...(result.isError === true ? ['failed'] : []), ...texts] };
         return applyRoute(
             limit,
             sequence,
-            Option.some({ notice: { text: Report.text(new Report({ rows: [line], budget: globalThis.Number.POSITIVE_INFINITY })), push: true } }),
+            Option.some({ notice: { text: new Report({ rows: [line], budget: globalThis.Number.POSITIVE_INFINITY }).render(), push: true } }),
             true,
         )({
             ...removeRunning(call)(slot),
@@ -344,20 +344,20 @@ const restoreTaken =
         blocks: [...taken.blocks, ...slot.blocks],
     });
 const noticeCount = (amount: number) => Report.format.count(amount, { one: 'notice', other: 'notices' });
-const buildCallResult = Effect.fnUntraced(function* (outcome: McpSchema.CallToolResult, { row, issued, started, budget }: { readonly row: TxSubscriptionRef.TxSubscriptionRef<HandleState>; readonly issued: Option.Option<Row>; readonly started: RunningCall; readonly budget: number }) {
+const buildCallResult = Effect.fnUntraced(function* (outcome: McpSchema.CallToolResult, { row, issued, started, budget }: { readonly row: TxSubscriptionRef.TxSubscriptionRef<HandleState>; readonly issued: Option.Option<Report['rows'][number]>; readonly started: RunningCall; readonly budget: number }) {
     const taken = yield* TxSubscriptionRef.modify(row, takePending(budget));
     yield* Effect.addFinalizer((exit) => (Exit.hasInterrupts(exit) ? TxSubscriptionRef.update(row, restoreTaken(taken)) : Effect.void));
     const [texts, blocks] = partitionContent(outcome);
     const otherRunning = Array.filter(taken.running, (each) => each !== started);
-    const leading = [
+    const leading: readonly Report['rows'][number][] = [
         ...Option.toArray(issued),
-        ...(taken.dropped > 0 ? [new Row({ head: ['dropped'], value: noticeCount(taken.dropped) })] : []),
-        ...taken.shown.map((shown) => new Row({ head: [shown] })),
-        ...(taken.later > 0 ? [new Row({ head: ['more'], value: noticeCount(taken.later) })] : []),
-        ...(taken.running.includes(started) ? [new Row({ head: ['early'], value: `call ${started.call} ${started.tool} keeps running` })] : []),
-        ...(Array.isReadonlyArrayNonEmpty(otherRunning) ? [new Row({ head: ['pending'], value: Report.format.list(Array.map(otherRunning, (each) => `call ${each.call} ${each.tool}`)) })] : []),
+        ...(taken.dropped > 0 ? [{ head: ['dropped'], value: noticeCount(taken.dropped) }] : []),
+        ...taken.shown.map((shown) => ({ head: [shown] })),
+        ...(taken.later > 0 ? [{ head: ['more'], value: noticeCount(taken.later) }] : []),
+        ...(taken.running.includes(started) ? [{ head: ['early'], value: `call ${started.call} ${started.tool} keeps running` }] : []),
+        ...(Array.isReadonlyArrayNonEmpty(otherRunning) ? [{ head: ['pending'], value: Report.format.list(Array.map(otherRunning, (each) => `call ${each.call} ${each.tool}`)) }] : []),
     ];
-    const text = [...(Array.isReadonlyArrayNonEmpty(leading) ? [Report.text(new Report({ rows: leading, budget: globalThis.Number.POSITIVE_INFINITY }))] : []), ...(Array.isReadonlyArrayNonEmpty(leading) && Array.isReadonlyArrayNonEmpty(texts) ? [''] : []), ...texts];
+    const text = [...(Array.isReadonlyArrayNonEmpty(leading) ? [new Report({ rows: leading, budget: globalThis.Number.POSITIVE_INFINITY }).render()] : []), ...(Array.isReadonlyArrayNonEmpty(leading) && Array.isReadonlyArrayNonEmpty(texts) ? [''] : []), ...texts];
     return McpSchema.CallToolResult.make({ ...outcome, content: [...(Array.isReadonlyArrayNonEmpty(text) ? [textBlock(text.join('\n'))] : []), ...blocks, ...taken.blocks] });
 });
 
@@ -468,7 +468,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
             onNone: () => issueHandle(state),
             onSome: (known) => Effect.mapError(findHandle(state, known), () => McpSchema.InvalidParams.make({ message: `handle ${known}: ${isUuidV7(known) ? `expired after ${state.retentionText} idle` : 'not issued here'}, omit handle for a new one` })),
         });
-        const issued = Option.isNone(wanted) || Option.exists(resumed, Struct.get('issued')) ? Option.some(new Row({ head: ['handle'], value: id, facts: ['pass on later calls'] })) : Option.none<Row>();
+        const issued: Option.Option<Report['rows'][number]> = Option.isNone(wanted) || Option.exists(resumed, Struct.get('issued')) ? Option.some({ head: ['handle'], value: id, facts: ['pass on later calls'] }) : Option.none();
         const release = TxSubscriptionRef.update(row, leaveHandle);
         const call = yield* Effect.acquireRelease(
             TxSubscriptionRef.modify(row, (slot): [number, HandleState] => [slot.calls + 1, { ...slot, calls: slot.calls + 1, inProgress: slot.inProgress + 1 }]),

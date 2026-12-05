@@ -1,5 +1,5 @@
 import type { Table, Verdict } from '@rasm/agent-policy/policy';
-import { Call } from '@rasm/agent-report';
+import { Report } from '@rasm/agent-report';
 import { Dialect } from '@rasm/shell/dialect';
 import type { Invocation } from '@rasm/shell/invocation';
 import { Shell } from '@rasm/shell/shell';
@@ -240,7 +240,7 @@ const route = Effect.fnUntraced(function* (invocation: Invocation, graph: Graph,
             {
                 subject: invocation.label,
                 deny: Array.match(skipped, { onEmpty: () => 'runs outside its Nx task', onNonEmpty: (named) => `runs without ${named.join(', ')}` }),
-                ...(Array.isReadonlyArrayEmpty(others) ? { next: new Call({ tool: 'Bash', given: { command } }) } : { values: { instead: `run one of: ${commands.join(', ')}` } }),
+                ...(Array.isReadonlyArrayEmpty(others) ? { next: Report.toolCall('Bash', { command }) } : { values: { instead: `run one of: ${commands.join(', ')}` } }),
             },
         ],
     });
@@ -313,7 +313,7 @@ const routeStep = Effect.fnUntraced(function* (invocation: Invocation, steps: St
             const missing = passed.filter((word) => !located.includes(path.resolve(root, word)));
             const mode = fixes && invocation.operands.some(({ roles }) => roles.includes('write')) ? 'fix' : 'check';
             const planned = Array.isReadonlyArrayNonEmpty(missing) && (yield* plansFiles(step, mode, files, cwd));
-            return planned ? [{ subject: invocation.label, deny: `runs without ${missing.join(', ')}`, next: new Call({ tool: 'Bash', given: { command: ['hk', mode, '--step', step, ...files].join(' ') } }) }] : [];
+            return planned ? [{ subject: invocation.label, deny: `runs without ${missing.join(', ')}`, next: Report.toolCall('Bash', { command: ['hk', mode, '--step', step, ...files].join(' ') }) }] : [];
         }),
     );
     return [...rewrites, ...denials.flat()];
@@ -351,7 +351,7 @@ const tasks: Table = {
             !nx.assigns.some(({ name, value }) => name === 'NX_DRY_RUN' && value.spells('true')) &&
             Option.exists(Array.head([...nx.subcommands, ...nx.operands.map(({ word }) => word)]), (command) => command.spells('run', 'run-many', 'affected', 'nx-release-publish')) &&
             nx.words.some((word) => word.test(/(?:^|[:,=])nx-release-publish(?:,|$)/u))
-                ? [{ subject: 'nx-release-publish', deny: 'publishes dependencies for real under --dry-run', next: new Call({ tool: 'Bash', given: { command: 'NX_DRY_RUN=true nx run-many --targets=nx-release-publish --projects=<projects>' } }) }]
+                ? [{ subject: 'nx-release-publish', deny: 'publishes dependencies for real under --dry-run', next: Report.toolCall('Bash', { command: 'NX_DRY_RUN=true nx run-many --targets=nx-release-publish --projects=<projects>' }) }]
                 : [],
     },
     'nx.skip-sync': {
@@ -448,7 +448,7 @@ const tasks: Table = {
             const known = cargo.only('--check', '-p', '--package', '--all') && cargo.rest.length === 0 && cargo.operands.length <= 1;
             return Match.value({ step: Option.getOrUndefined(step), routed: Option.getOrUndefined(Option.all([step, folders])), span: Option.getOrUndefined(Option.filter(extentOf(cargo), () => known)) }).pipe(
                 Match.when({ routed: Match.defined, span: Match.defined }, ({ routed: [[name], crates], span }): readonly Verdict<'Shell'>[] => [{ edit: (editor) => [editor.replace(span, Array.make('hk', mode, '--step', name, ...crates))] }]),
-                Match.when({ routed: Match.defined }, ({ routed: [[name], crates] }): readonly Verdict<'Shell'>[] => [{ subject: 'cargo fmt', deny: 'runs outside its hk step', next: new Call({ tool: 'Bash', given: { command: ['hk', mode, '--step', name, ...crates].join(' ') } }) }]),
+                Match.when({ routed: Match.defined }, ({ routed: [[name], crates] }): readonly Verdict<'Shell'>[] => [{ subject: 'cargo fmt', deny: 'runs outside its hk step', next: Report.toolCall('Bash', { command: ['hk', mode, '--step', name, ...crates].join(' ') }) }]),
                 Match.when({ step: Match.defined }, (): readonly Verdict<'Shell'>[] => [{ subject: 'cargo fmt', deny: 'resolves no crate here', values: { instead: 'pass --package <crate>, or run in its folder' } }]),
                 Match.orElse((): readonly Verdict<'Shell'>[] => []),
             );
@@ -480,7 +480,7 @@ const tasks: Table = {
                     Option.filter(pulumi.span, () => derived),
                     {
                         onSome: (span) => [{ edit: (editor) => [editor.replace(span, words)] }],
-                        onNone: () => [{ subject: `pulumi ${verb}`, deny: 'runs outside its Nx task', ...Option.match(owner, { onNone: () => ({ values: { instead: `run ${words.join(' ')}` } }), onSome: () => ({ next: new Call({ tool: 'Bash', given: { command: words.join(' ') } }) }) }) }],
+                        onNone: () => [{ subject: `pulumi ${verb}`, deny: 'runs outside its Nx task', ...Option.match(owner, { onNone: () => ({ values: { instead: `run ${words.join(' ')}` } }), onSome: () => ({ next: Report.toolCall('Bash', { command: words.join(' ') }) }) }) }],
                     },
                 );
             });

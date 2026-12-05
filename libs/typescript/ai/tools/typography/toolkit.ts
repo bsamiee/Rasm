@@ -1,4 +1,4 @@
-import { Report, Row } from '@rasm/agent-report';
+import { Report } from '@rasm/agent-report';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Unmatched } from '@rasm/search/unmatched';
@@ -159,13 +159,13 @@ const TypographyTools = {
                             const { specifier, written } = yield* host.kern({ target: selection.specifier, restore, kerns });
                             return new Report({
                                 rows: [
-                                    new Row({ head: [specifier] }),
+                                    { head: [specifier] },
                                     ...faces
                                         .flatMap(({ face, font }) => Array.cartesian([font], calibrated.get(face) ?? []))
-                                        .map(([font, { scriptFamily, pairs, residual }]) => new Row({ head: [font], facts: [scriptFamily, pairs === 0 ? 'prior' : Report.format.count(pairs, { one: 'stated pair', other: 'stated pairs' }), `residual ${Report.format.count(residual)} em`] })),
-                                    new Row({ head: ['across levels'], value: Report.format.count(Number.sumAll(groups.map(Struct.get('across'))), { one: 'pair unkerned, no point opening its gap', other: 'pairs unkerned, no point opening their gaps' }) }),
-                                    ...Option.toArray(restore).map(({ length }) => new Row({ head: ['restored'], value: `metrics kerning across ${Report.format.count(length, { one: 'character', other: 'characters' })}` })),
-                                    new Row({ head: ['written'], value: `${Report.format.count(written)} of ${Report.format.count(kerns.length, { one: 'kerning row', other: 'kerning rows' })}` }),
+                                        .map(([font, { scriptFamily, pairs, residual }]) => ({ head: [font], facts: [scriptFamily, pairs === 0 ? 'prior' : Report.format.count(pairs, { one: 'stated pair', other: 'stated pairs' }), `residual ${Report.format.count(residual)} em`] })),
+                                    { head: ['across levels'], value: Report.format.count(Number.sumAll(groups.map(Struct.get('across'))), { one: 'pair unkerned, no point opening its gap', other: 'pairs unkerned, no point opening their gaps' }) },
+                                    ...Option.toArray(restore).map(({ length }) => ({ head: ['restored'], value: `metrics kerning across ${Report.format.count(length, { one: 'character', other: 'characters' })}` })),
+                                    { head: ['written'], value: `${Report.format.count(written)} of ${Report.format.count(kerns.length, { one: 'kerning row', other: 'kerning rows' })}` },
                                 ],
                             });
                         }, Effect.scoped),
@@ -189,7 +189,7 @@ const TypographyTools = {
                         symbols: Effect.fnUntraced(function* ({ file, face: name }) {
                             const [host, symbols] = yield* Effect.all([typesetter, Effect.flatMap(files.readFileString(file), CharacterSets.decode)]);
                             const face = yield* openFace(host, name, Record.values(symbols.sets).flat().join(''));
-                            return new Report({ rows: Record.collect(symbols.supported(face).sets, (set, characters) => new Row({ head: [set], value: Array.match(characters, { onEmpty: () => 'none drawn', onNonEmpty: Array.join(' ') }) })) });
+                            return new Report({ rows: Record.collect(symbols.supported(face).sets, (set, characters) => ({ head: [set], value: Array.match(characters, { onEmpty: () => 'none drawn', onNonEmpty: Array.join(' ') }) })) });
                         }, Effect.scoped),
                     };
                 }),

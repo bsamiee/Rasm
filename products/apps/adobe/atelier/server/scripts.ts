@@ -1,6 +1,6 @@
 import { AcrobatEnvelope } from '@rasm/acrobat/scripting/envelope.node';
 import { ProductRegistry } from '@rasm/adobe-installation/registry.node';
-import { Report, Row } from '@rasm/agent-report';
+import { Report } from '@rasm/agent-report';
 import type { Target } from '@rasm/application-tools/target';
 import { Completion } from '@rasm/extendscript/completion';
 import { ExtendScript } from '@rasm/extendscript/script';
@@ -112,7 +112,7 @@ const scripts = Effect.fnUntraced(function* (links: { readonly peers: Effect.Eff
             const awaited = links.changes.pipe(Stream.flatMap(Stream.fromIterable), Stream.filter(serving), Stream.runHead, Effect.flatMap(Effect.fromOption(() => HostError.of({ _tag: 'Unavailable' }, `linked plugin of ${row.name}`)())));
             const sent: Effect.Effect<Effect.Success<ReturnType<typeof evaluate> | ReturnType<typeof execute>>, HostError | Error> = Route.$match(found, {
                 Linked: ({ peer }) => evaluate(peer),
-                Unlinked: () => new Report({ rows: [new Row({ head: [row.name, 'plugin'], value: 'unlinked', facts: ['script pending'] })] }).pipe(Report.text, Stream.succeed, returnEarly, Effect.andThen(awaited), Effect.raceFirst(exited), Effect.flatMap(evaluate)),
+                Unlinked: () => Stream.succeed(new Report({ rows: [{ head: [row.name, 'plugin'], value: 'unlinked', facts: ['script pending'] }] }).render()).pipe(returnEarly, Effect.andThen(awaited), Effect.raceFirst(exited), Effect.flatMap(evaluate)),
                 Uxp: ({ parameter, script }) => execute({ direct: script.wrap(lowered, HOST, label), [parameter]: { _tag: 'enumerator', name: script.language } }),
                 Acrobat: () => execute({ direct: AcrobatEnvelope.wrap(lowered, HOST, DIALOGS) }),
                 Script: () => execute({ direct: ExtendScript.wrap(lowered, HOST, SHIM, SHAM) }),

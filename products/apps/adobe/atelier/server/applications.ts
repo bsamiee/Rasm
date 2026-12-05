@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { readCatalogs } from '@rasm/adobe-installation/catalogs.node';
 import { PreferencesFolder } from '@rasm/adobe-installation/preferences.node';
 import { ProductRegistry } from '@rasm/adobe-installation/registry.node';
-import { Report, Row } from '@rasm/agent-report';
+import { Report } from '@rasm/agent-report';
 import { Target } from '@rasm/application-tools/target';
 import { readShortcuts as illustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { readShortcuts as indesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
@@ -58,8 +58,8 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
                     Option.flatMap((row) => Array.findFirst(peers, UxpPeer.runsIn(row))),
                 );
                 const names = Array.dedupe(peers.map(({ application }) => (Predicate.isString(application) ? application : Option.match(Record.get(known, application.href), { onNone: () => application.href, onSome: ({ name }) => name }))));
-                const rows = names.map((name) => new Row({ head: [name], call: Target.open(name) }));
-                return yield* Effect.fromOption(target, () => McpSchema.InvalidParams.make({ message: Report.text(new Report({ rows: [new Row({ head: ['target runs no plugin serving this call'] }), new Row({ head: ['serving:'], rows })] })) }));
+                const rows = names.map((name) => ({ head: [name], call: Target.open(name) }));
+                return yield* Effect.fromOption(target, () => McpSchema.InvalidParams.make({ message: new Report({ rows: [{ head: ['target runs no plugin serving this call'] }, { head: ['serving:'], rows }] }).render() }));
             }),
         };
     }),

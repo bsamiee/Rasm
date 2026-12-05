@@ -1,4 +1,4 @@
-import { Report, Row } from '@rasm/agent-report';
+import { Report } from '@rasm/agent-report';
 import { Bash } from '@rasm/claude-code/bash';
 import { Engine, Plugin } from '@rasm/claude-code/engine';
 import { host, reply, Tool } from '@rasm/claude-code/mod';
@@ -90,8 +90,8 @@ class Runner extends Context.Service<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const report = (row: Row) => Report.text(new Report({ rows: [row] }));
-const refuse = (reason: string, rows: readonly Row[]): ToolCallResult => ({ deny: report(new Row({ head: ['refused'], value: 'run', facts: [reason], rows })) });
+const report = (row: Report['rows'][number]) => new Report({ rows: [row] }).render();
+const refuse = (reason: string, rows: readonly Report['rows'][number][]): ToolCallResult => ({ deny: report({ head: ['refused'], value: 'run', facts: [reason], rows }) });
 const read = Effect.fnUntraced(function* (command: string, agent: Option.Option<string>) {
     const opened = yield* Bash.use((bash) => bash.shell(agent));
     const { dialect, cwd } = yield* opened.environment;
@@ -117,10 +117,10 @@ const launch = Effect.fnUntraced(function* (run: typeof Run.Type, e: Frozen<Tool
         onNone: () => Effect.succeed(refuse(refused.join(', '), [])),
         onSome: ({ label }) =>
             Effect.map(started, ([answer, limits, agents]) => {
-                const count = new Row({ head: ['agents'], value: `${Record.size(Record.filter(agents, ({ status }) => status === 'running'))} running`, facts: [`limit ${limits.concurrent}`] });
+                const count = { head: ['agents'], value: `${Record.size(Record.filter(agents, ({ status }) => status === 'running'))} running`, facts: [`limit ${limits.concurrent}`] };
                 return Option.match(Schema.decodeUnknownOption(Launched)(answer), {
                     onNone: () => refuse(answer.deny ?? answer.text ?? 'Agent tool started no agent', [count]),
-                    onSome: ({ result }) => ({ result: report(new Row({ head: ['started'], value: label, facts: [`agent ${result.agentId}`], rows: [count] })) }),
+                    onSome: ({ result }) => ({ result: report({ head: ['started'], value: label, facts: [`agent ${result.agentId}`], rows: [count] }) }),
                 });
             }),
     });
@@ -148,14 +148,14 @@ const describe = (held: Readonly<Record<string, Schema.Json>>, outer: boolean): 
             Match.orElse((scalar) => [`${key} ${JSON.stringify(scalar)}`]),
         ),
     ).flat();
-const summarize = (text: string): readonly Row[] =>
+const summarize = (text: string): readonly Report['rows'][number][] =>
     Match.value({ held: Option.getOrUndefined(Schema.decodeOption(FieldsJson)(text)), word: ANSWER.token.exec(text)?.groups?.['word'] }).pipe(
-        Match.when({ held: Match.defined }, ({ held }) => Array.match(describe(held, true), { onEmpty: Array.empty, onNonEmpty: (all) => [new Row({ head: ['fields'], value: Array.headNonEmpty(all), facts: Array.tailNonEmpty(all) })] })),
-        Match.when({ word: Match.string }, ({ word }) => [new Row({ head: ['text'], value: word })]),
+        Match.when({ held: Match.defined }, ({ held }) => Array.match(describe(held, true), { onEmpty: Array.empty, onNonEmpty: (all) => [{ head: ['fields'], value: Array.headNonEmpty(all), facts: Array.tailNonEmpty(all) }] })),
+        Match.when({ word: Match.string }, ({ word }) => [{ head: ['text'], value: word }]),
         Match.orElse(() =>
             Array.match(
                 text.split('\n').filter((line) => line.trim() !== ''),
-                { onEmpty: Array.empty, onNonEmpty: (lines) => [new Row({ head: ['lines'], value: Report.format.count(lines.length) })] },
+                { onEmpty: Array.empty, onNonEmpty: (lines) => [{ head: ['lines'], value: Report.format.count(lines.length) }] },
             ),
         ),
     );
@@ -171,7 +171,7 @@ const readAnswers = Effect.fnUntraced(function* (files: readonly string[], start
     return yield* Effect.forEach(fresh, ({ file, size }) => {
         const relative = path.relative(cwd, file);
         const shown = Option.getOrElse(Option.as(path.resolveWithin(cwd, relative), relative), () => file);
-        return Effect.map(ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes) ? Effect.asSome(fs.readFileString(file)) : Effect.succeedNone, (text) => new Row({ head: ['answer'], value: shown, facts: [ByteSize.format(size)], rows: Option.match(text, { onNone: Array.empty, onSome: summarize }) }));
+        return Effect.map(ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes) ? Effect.asSome(fs.readFileString(file)) : Effect.succeedNone, (text) => ({ head: ['answer'], value: shown, facts: [ByteSize.format(size)], rows: Option.match(text, { onNone: Array.empty, onSome: summarize }) }));
     });
 });
 const execute = Effect.fnUntraced(function* (run: typeof Run.Type, agent: string) {
@@ -202,16 +202,16 @@ const execute = Effect.fnUntraced(function* (run: typeof Run.Type, agent: string
     const ending = yield* Effect.raceAll([exited, Effect.as(Effect.sleep(run.limit), Ending.Limit()), watchQuiet(child.pid)]);
     const end = yield* DateTime.now;
     const { state, rows } = yield* Ending.$match(ending, {
-        Exited: ({ code, stderr }) => Effect.map(readAnswers(parsed.files, start, parsed.cwd), (written) => ({ state: `exit ${code}`, rows: [...written, ...Option.toArray(Option.map(stderr, (line) => new Row({ head: ['stderr'], value: line })))] })),
-        Failed: ({ reason }) => Effect.succeed({ state: 'failed', rows: [new Row({ head: ['reason'], value: reason })] }),
+        Exited: ({ code, stderr }) => Effect.map(readAnswers(parsed.files, start, parsed.cwd), (written) => ({ state: `exit ${code}`, rows: [...written, ...Option.toArray(Option.map(stderr, (line) => ({ head: ['stderr'], value: line })))] })),
+        Failed: ({ reason }) => Effect.succeed({ state: 'failed', rows: [{ head: ['reason'], value: reason }] }),
         Limit: () => Effect.succeed({ state: 'ended at limit', rows: [] }),
         Quiet: ({ sample: { cpu, write } }) =>
             Effect.succeed({
                 state: 'ended quiet',
-                rows: [new Row({ head: ['cpu'], value: Report.format.duration(cpu), facts: [`unchanged over ${Report.format.duration(QUIET.after)}`] }), ...Option.toArray(Option.map(write, ({ path: file, modified }) => new Row({ head: ['last write'], value: DateTime.formatIso(modified), facts: [file] })))],
+                rows: [{ head: ['cpu'], value: Report.format.duration(cpu), facts: [`unchanged over ${Report.format.duration(QUIET.after)}`] }, ...Option.toArray(Option.map(write, ({ path: file, modified }) => ({ head: ['last write'], value: DateTime.formatIso(modified), facts: [file] })))],
             }),
     });
-    return report(new Row({ head: ['run'], value: command.label, facts: [state, Report.format.duration(DateTime.distance(start, end))], rows: [...Option.toArray(Option.map(command.model, (model) => new Row({ head: ['model'], value: model }))), ...rows] }));
+    return report({ head: ['run'], value: command.label, facts: [state, Report.format.duration(DateTime.distance(start, end))], rows: [...Option.toArray(Option.map(command.model, (model) => ({ head: ['model'], value: model }))), ...rows] });
 }, Effect.scoped);
 const answer = Effect.fnUntraced(function* (e: Frozen<TurnStepInput>, agent: string) {
     const [engine, { tool }] = yield* Effect.all([Engine, Runner]);
@@ -230,7 +230,7 @@ const answer = Effect.fnUntraced(function* (e: Frozen<TurnStepInput>, agent: str
                       ),
                       Struct.get('text'),
                   ),
-                  () => report(new Row({ head: ['run'], value: 'no verdict' })),
+                  () => report({ head: ['run'], value: 'no verdict' }),
               ),
               toolUses: [],
           });
@@ -240,7 +240,7 @@ const closeRecord = Effect.fnUntraced(function* (agent: string) {
     const record = path.join(runs, `${agent}.json`);
     const held = yield* fs.readFileString(record).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Started.json)), Effect.option);
     yield* fs.remove(record, { force: true });
-    return Option.map(held, ({ command, pid, start }) => report(new Row({ head: ['run'], value: command.label, facts: ['stopped', Report.format.duration(DateTime.distance(start, now))], rows: [new Row({ head: ['pid'], value: `${pid}` })] })));
+    return Option.map(held, ({ command, pid, start }) => report({ head: ['run'], value: command.label, facts: ['stopped', Report.format.duration(DateTime.distance(start, now))], rows: [{ head: ['pid'], value: `${pid}` }] }));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

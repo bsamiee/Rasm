@@ -1,4 +1,4 @@
-import { Call, Report, Row } from '@rasm/agent-report';
+import { Report } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
 import type { Action } from '@rasm/macos-automation/action';
 import { Instance } from '@rasm/macos-automation/application/instance';
@@ -14,6 +14,7 @@ import { Tools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type ReportRow = Report['rows'][number];
 type Container = typeof Element.cases.container.Type;
 type Node = ReturnType<typeof InterfaceIndex.recall>[number];
 type NounKey = Container['kind'] | 'control' | 'option' | 'item' | 'row' | 'character' | 'popUp' | 'match';
@@ -38,7 +39,7 @@ const noun = (key: NounKey) => {
     const one = SPECIAL[key] ?? String.noCase()(key);
     return { one, other: one.endsWith('ch') ? `${one}es` : `${one}s` } as const;
 };
-const inspect = (given: Tool.ParametersEncoded<typeof Tools.inspect>) => (after: Option.Option<string>) => Call.of(Tools.inspect, Option.match(after, { onNone: () => given, onSome: (at) => ({ ...given, after: at }) }));
+const inspect = (given: Tool.ParametersEncoded<typeof Tools.inspect>) => (after: Option.Option<string>) => Report.toolCall(Tools.inspect, Option.match(after, { onNone: () => given, onSome: (at) => ({ ...given, after: at }) }));
 const label = (held: Readonly<Record<string, string | number | boolean | undefined>>) =>
     Record.collect(
         Record.filter(held, (value): value is string | number | true => value !== undefined && value !== false && value !== ''),
@@ -93,27 +94,27 @@ const nest = (marks: Marks, within: Option.Option<Container>, children: readonly
     ).other;
     return {
         facts: [...Array.fromIterable(common).map((fact) => `all ${groupNoun} ${fact}`), ...(Array.isReadonlyArrayEmpty(bare) ? [] : [`${Report.format.count(bare.length)} unnamed disabled`])],
-        rows: rows.map((each) => new Row({ ...each, facts: (each.facts ?? []).filter((fact) => !common.has(fact)) })),
+        rows: rows.map((each) => ({ ...each, facts: (each.facts ?? []).filter((fact) => !common.has(fact)) })),
     };
 };
-const runRows = (kind: Parameters<typeof InterfaceIndex.formatValue>[0], runs: Container['runs']) => {
+const runRows = (kind: Parameters<typeof InterfaceIndex.formatValue>[0], runs: Container['runs']): readonly ReportRow[] => {
     const print = InterfaceIndex.formatValue(kind);
-    return (runs ?? []).map(({ range, text, attributes }) => new Row({ head: [], value: print(text), facts: [...label({ range: print({ _tag: 'range', ...range }) }), ...Record.collect(attributes, (key, value) => `${key}: ${print(value)}`)] }));
+    return (runs ?? []).map(({ range, text, attributes }) => ({ head: [], value: print(text), facts: [...label({ range: print({ _tag: 'range', ...range }) }), ...Record.collect(attributes, (key, value) => `${key}: ${print(value)}`)] }));
 };
-const container = (marks: Marks, held: Container): Row => {
+const container = (marks: Marks, held: Container): ReportRow => {
     const { read, gone } = marks;
     const token = InterfaceIndex.refer(held.kind, held.ref);
     const listing = inspect({ in: token });
     const said = new Set((members(read).get(held.ref) ?? []).flatMap(({ name, value }) => [...Option.toArray(name), ...Option.toArray(value)]));
     const below = nest(marks, Option.some(held), held.children);
-    const rows = [
+    const rows: readonly ReportRow[] = [
         ...below.rows,
-        ...(held.runs === undefined ? held.text.filter((text) => !said.has(text) && !said.has(InterfaceIndex.formatValue('text')(text))).map((text) => new Row({ head: [], value: InterfaceIndex.formatValue('text')(text), cut: CUTS.indexOf('text') })) : runRows('text', held.runs)),
+        ...(held.runs === undefined ? held.text.filter((text) => !said.has(text) && !said.has(InterfaceIndex.formatValue('text')(text))).map((text) => ({ head: [], value: InterfaceIndex.formatValue('text')(text), cut: CUTS.indexOf('text') })) : runRows('text', held.runs)),
         ...Array.fromNullishOr(gone.get(held.ref))
             .filter(Array.isReadonlyArrayNonEmpty)
-            .map((tokens) => new Row({ head: ['gone'], value: tokens.join(', ') })),
+            .map((tokens) => ({ head: ['gone'], value: tokens.join(', ') })),
     ];
-    return new Row({
+    return {
         head: caption(held.kind, held.ref, held.title),
         facts: [
             ...label({
@@ -126,16 +127,16 @@ const container = (marks: Marks, held: Container): Row => {
             }),
             ...below.facts,
             ...Record.collect(
-                Record.filter({ opaque: Call.of(Tools.view, { of: token }), truncated: listing(Option.none()) }, (_, key) => held[key]),
-                (key, call) => `${key} - ${Call.text(call)}`,
+                Record.filter({ opaque: Report.toolCall(Tools.view, { of: token }), truncated: listing(Option.none()) }, (_, key) => held[key]),
+                (key, call) => `${key} - ${call.format()}`,
             ),
         ],
         pinned: held.prompting || rows.some(({ pinned }) => pinned === true),
         rows,
         more: listing,
-    });
+    };
 };
-const control = (marks: Marks, within: Option.Option<Container>, held: typeof Element.cases.control.Type, whole: boolean): Row => {
+const control = (marks: Marks, within: Option.Option<Container>, held: typeof Element.cases.control.Type, whole: boolean): ReportRow => {
     const { read, changed } = marks;
     const [token, print] = [InterfaceIndex.refer(held.kind, held.ref), InterfaceIndex.formatValue(held.kind)];
     const source = held.label?.source;
@@ -164,8 +165,8 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
     const valueEntry = Option.filter(Option.fromUndefinedOr(held.value), () => Array.isReadonlyArrayEmpty(inline) && source !== 'value' && held.kind !== 'label');
     const role = { default: Option.exists(within, (scope) => scope.default === held.ref), cancel: Option.exists(within, (scope) => scope.cancel === held.ref), focused: held.focused, changed: HashSet.has(changed, held.ref) };
     const kept = held.kind === 'collection' ? { cut: CUTS.indexOf('rows'), through: Tools.rows - 1 } : { cut: CUTS.indexOf('options'), through: listed.findIndex((child) => child._tag === 'option' && child.label === text) + KEPT.options };
-    const rows = [...runRows(held.kind, held.runs), ...below.rows.map((each, at) => (at > kept.through ? new Row({ ...each, cut: kept.cut }) : each))];
-    return new Row({
+    const rows = [...runRows(held.kind, held.runs), ...below.rows.map((each, at) => (at > kept.through ? { ...each, cut: kept.cut } : each))];
+    return {
         head: [token, ...classify(held), ...[[...naming, ...inline].join(', ')].filter(String.isNonEmpty)],
         ...Option.getOrUndefined(Option.map(valueEntry, (stated) => ({ value: print(stated) }))),
         facts: [
@@ -220,22 +221,21 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
         pinned: Record.some({ ...role, selected: held.selected !== undefined, answer: held.kind === 'action' && Option.exists(within, (scope) => scope.prompting), below: rows.some(({ pinned }) => pinned === true) }, (on) => on === true),
         ...(Array.isReadonlyArrayEmpty(rows) ? {} : { rows, more: inspect({ in: token }) }),
         ...(held.kind === 'label' ? { cut: CUTS.indexOf('text') } : {}),
-    });
+    };
 };
 const draw =
     (marks: Marks, within: Option.Option<Container>, whole = false, chosen?: string) =>
-    (element: Element): Row =>
+    (element: Element): ReportRow =>
         Element.match(element, {
             container: (held) => container(marks, held),
             control: (held) => control(marks, within, held, whole),
-            option: (held) =>
-                new Row({
-                    head: [InterfaceIndex.refer(held._tag, held.ref), Format.quoted(held.label)],
-                    facts: label({ selected: chosen === held.label, shortcut: UndefinedOr.map(held.shortcut, shortcut), help: help(held.help, held.label, whole) }),
-                    pinned: chosen === held.label,
-                }),
+            option: (held) => ({
+                head: [InterfaceIndex.refer(held._tag, held.ref), Format.quoted(held.label)],
+                facts: label({ selected: chosen === held.label, shortcut: UndefinedOr.map(held.shortcut, shortcut), help: help(held.help, held.label, whole) }),
+                pinned: chosen === held.label,
+            }),
         });
-const survey = (marks: Marks): readonly Row[] => {
+const survey = (marks: Marks): readonly ReportRow[] => {
     const { read } = marks;
     const tops = (flag: 'prompting' | 'focused') => new Set(InterfaceIndex.list(read).flatMap(({ element, containers }) => (element._tag === 'container' && element[flag] === true ? [Array.headNonEmpty(containers).ref] : [])));
     const [prompting, focused] = [tops('prompting'), tops('focused')];
@@ -246,12 +246,12 @@ const survey = (marks: Marks): readonly Row[] => {
     );
     return ordered.map((element) => {
         const line = draw(marks, Option.none())(element);
-        return primary.has(element.ref) ? line : new Row({ ...line, rows: (line.rows ?? []).map((row) => new Row({ ...row, cut: CUTS.indexOf('containers') })) });
+        return primary.has(element.ref) ? line : { ...line, rows: (line.rows ?? []).map((row) => ({ ...row, cut: CUTS.indexOf('containers') })) };
     });
 };
 const mention =
     (read: InterfaceIndex, gone = true) =>
-    (node: Node): Row => {
+    (node: Node): ReportRow => {
         const build = Array.head(read.map.application.builds);
         const at = (locator: Option.Option<string>) =>
             locator.pipe(
@@ -281,13 +281,13 @@ const mention =
             ]),
             Match.orElse(Array.empty<string>),
         );
-        return new Row({
+        return {
             head: [...Option.toArray(Option.firstSomeOf(node.live ? [node.token] : [node.token, node.path])), ...classify(node.element), ...(node.live ? Option.toArray(Option.map(node.path, Format.quoted)) : [])],
             facts,
             ...(node.live ? Option.getOrUndefined(Option.map(node.value, (value) => ({ value }))) : {}),
-        });
+        };
     };
-const page = (held: Row, after: Option.Option<Node>): Result.Result<readonly Row[], Unmatched> => {
+const page = (held: ReportRow, after: Option.Option<Node>): Result.Result<readonly ReportRow[], Unmatched> => {
     const rows = held.rows ?? [];
     const start: Result.Result<number, Unmatched> = Option.match(
         Option.flatMap(after, ({ token }) => token),
@@ -297,47 +297,45 @@ const page = (held: Row, after: Option.Option<Node>): Result.Result<readonly Row
                 Option.match(
                     Array.findFirstIndex(rows, ({ head }) => Option.contains(Array.head(head), token)),
                     {
-                        onNone: () => Result.fail(Unmatched.of({ subject: ['item', ...Array.fromNullishOr(held.more).map((more) => `of ${Call.text(more(Option.none()))}`)].join(' '), query: Option.some(token), candidates: rows.flatMap(({ head }) => Array.take(head, 1)) })),
+                        onNone: () => Result.fail(Unmatched.of({ subject: ['item', ...Array.fromNullishOr(held.more).map((more) => `of ${more(Option.none()).format()}`)].join(' '), query: Option.some(token), candidates: rows.flatMap(({ head }) => Array.take(head, 1)) })),
                         onSome: (found) => Result.succeed(found + 1),
                     },
                 ),
         },
     );
-    return Result.map(start, (from) => [new Row({ ...held, rows: Array.drop(rows, from).map((each) => new Row(Struct.omit(each, ['cut']))) })]);
+    return Result.map(start, (from) => [{ ...held, rows: Array.drop(rows, from).map((each) => Struct.omit(each, ['cut'])) }]);
 };
-const render = (read: InterfaceIndex, { in: within = Option.none(), after = Option.none(), changed = HashSet.empty() }: { readonly in?: Option.Option<Node>; readonly after?: Option.Option<Node>; readonly changed?: HashSet.HashSet<typeof Element.Ref.Type> } = {}) => {
+const render = (read: InterfaceIndex, { in: within = Option.none(), after = Option.none(), changed = HashSet.empty() }: { readonly in?: Option.Option<Node>; readonly after?: Option.Option<Node>; readonly changed?: HashSet.HashSet<typeof Element.Ref.Type> } = {}): Result.Result<readonly ReportRow[], Unmatched> => {
     const marks: Marks = { read, changed, gone: new Map() };
-    const held: Result.Result<Row, Unmatched> = Option.match(within, {
-        onNone: () => Result.succeed(new Row({ head: [], rows: survey(marks), more: inspect({}) })),
+    const held: Result.Result<ReportRow, Unmatched> = Option.match(within, {
+        onNone: () => Result.succeed({ head: [], rows: survey(marks), more: inspect({}) }),
         onSome: (node) =>
             node.live
                 ? Option.match(InterfaceIndex.get(read, node.element.ref), {
                       onNone: () => Result.fail(Unmatched.of({ subject: 'container or control of this read', query: node.token, candidates: InterfaceIndex.list(read).flatMap(({ element, token }) => (element._tag === 'container' ? Option.toArray(token) : [])) })),
                       onSome: (found) => Result.succeed(draw(marks, Option.some(Array.lastNonEmpty(found.containers)), true)(found.element)),
                   })
-                : Result.succeed(
-                      new Row({
-                          ...mention(read)(node),
-                          ...Option.getOrUndefined(
-                              Option.map(
-                                  Option.filter(node.token, () => node.element._tag === 'container'),
-                                  (token) => ({ rows: InterfaceIndex.recall(read, node.element.locator).map(mention(read, false)), more: inspect({ in: token }) }),
-                              ),
+                : Result.succeed({
+                      ...mention(read)(node),
+                      ...Option.getOrUndefined(
+                          Option.map(
+                              Option.filter(node.token, () => node.element._tag === 'container'),
+                              (token) => ({ rows: InterfaceIndex.recall(read, node.element.locator).map(mention(read, false)), more: inspect({ in: token }) }),
                           ),
-                      }),
-                  ),
+                      ),
+                  }),
     });
     return Result.flatMap(held, (line) => page(line, after));
 };
-const hits = (read: InterfaceIndex, found: readonly Node[], given: Tool.ParametersEncoded<typeof Tools.inspect>, after: Option.Option<Node> = Option.none()) => {
+const hits = (read: InterfaceIndex, found: readonly Node[], given: Tool.ParametersEncoded<typeof Tools.inspect>, after: Option.Option<Node> = Option.none()): Result.Result<readonly ReportRow[], Unmatched> => {
     const rows = found.map((node) => {
         const line = mention(read)(node);
         const openers = Result.match(InterfaceIndex.open(read, node), { onFailure: Array.empty<string>, onSuccess: (chain) => chain.flatMap(({ token }) => Option.toArray(token)) });
-        return new Row({ ...line, facts: [...(line.facts ?? []), ...label({ 'opened by': openers.join(', ') })] });
+        return { ...line, facts: [...(line.facts ?? []), ...label({ 'opened by': openers.join(', ') })] };
     });
-    return page(new Row({ head: [], rows, more: inspect(given) }), after);
+    return page({ head: [], rows, more: inspect(given) }, after);
 };
-const changes = (before: InterfaceIndex, after: InterfaceIndex, touched: ReadonlySet<typeof Element.Ref.Type>): readonly Row[] => {
+const changes = (before: InterfaceIndex, after: InterfaceIndex, touched: ReadonlySet<typeof Element.Ref.Type>): readonly ReportRow[] => {
     const steady = (element: Element): readonly (typeof Element.Ref.Type)[] => element.children.flatMap((child) => (child._tag === 'container' || (child._tag === 'control' && child.kind === 'row') ? [] : [child.ref, ...steady(child)]));
     const own = (read: InterfaceIndex, ref: typeof Element.Ref.Type) => new Set(Option.match(InterfaceIndex.get(read, ref), { onNone: Array.empty<typeof Element.Ref.Type>, onSome: ({ element }) => steady(element) }));
     const fields = ['value', 'selected', 'expanded'] as const;
@@ -357,10 +355,10 @@ const changes = (before: InterfaceIndex, after: InterfaceIndex, touched: Readonl
             .entries()
             .map(([ref, nodes]) => [ref, nodes.flatMap(({ element, token }) => (element._tag === 'container' || shows(after, element.ref) ? [] : Option.toArray(token)))] as const),
     );
-    const closed = InterfaceIndex.list(before).flatMap(({ element, name }) =>
+    const closed: readonly ReportRow[] = InterfaceIndex.list(before).flatMap(({ element, name }) =>
         element._tag === 'container' && !shows(after, element.ref)
             ? [
-                  new Row({
+                  {
                       head: caption(element.kind, element.ref, Option.getOrUndefined(name)),
                       facts: [
                           'closed',
@@ -369,7 +367,7 @@ const changes = (before: InterfaceIndex, after: InterfaceIndex, touched: Readonl
                               Array.empty<string>,
                           ),
                       ],
-                  }),
+                  },
               ]
             : [],
     );
@@ -398,7 +396,7 @@ const clipboard = (instance: Instance['instance'], { locator, types, accessBehav
         }),
         ...(content?._tag === 'withheld' ? [`Paste from Other Apps ${accessBehavior} in System Settings > Privacy & Security`] : []),
     ];
-    return AutomationClient.use((server) => server.intern({ instance, locators: [locator] })).pipe(Effect.map(Array.map((ref) => new Row({ head: [InterfaceIndex.refer('clipboard', ref), 'clipboard'], facts, ...(shown === undefined ? {} : { value: InterfaceIndex.formatValue('text')(shown) }) }))));
+    return AutomationClient.use((server) => server.intern({ instance, locators: [locator] })).pipe(Effect.map(Array.map((ref) => ({ head: [InterfaceIndex.refer('clipboard', ref), 'clipboard'], facts, ...(shown === undefined ? {} : { value: InterfaceIndex.formatValue('text')(shown) }) }))));
 };
 const subject = Effect.fnUntraced(function* (name: string, { instance, state }: Pick<Instance, 'instance' | 'state'>, { verb, facts = [], troubled = false, keyed = false }: { readonly verb?: string; readonly facts?: readonly string[]; readonly troubled?: boolean; readonly keyed?: boolean } = {}) {
     const [{ session, pressure }, handle] = yield* Effect.all([AutomationClient, Server.Handle]);
@@ -427,7 +425,7 @@ const subject = Effect.fnUntraced(function* (name: string, { instance, state }: 
         ),
         ...facts,
     ];
-    return verb !== undefined || Array.isReadonlyArrayNonEmpty(departures) || !target.targets(instance) ? [new Row({ head: [name, ...Array.fromNullishOr(verb)], facts: departures, pinned: true })] : [];
+    return verb !== undefined || Array.isReadonlyArrayNonEmpty(departures) || !target.targets(instance) ? [{ head: [name, ...Array.fromNullishOr(verb)], facts: departures, pinned: true }] : [];
 });
 const Outline = { subject, caption, render, hits, changes, clipboard, scroll, shortcut, noun, say: SAY } as const;
 

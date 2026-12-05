@@ -1,4 +1,4 @@
-import { Call, Report, Row } from '@rasm/agent-report';
+import { Report } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Instance } from '@rasm/macos-automation/application/instance';
@@ -115,9 +115,9 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
                     const target = Context.get(state, Key);
                     const ended = HashMap.filter(HashMap.union(target.seen, HashMap.fromIterable(Option.toArray(target.held).map(({ instance, bundle }) => [instance, bundle] as const))), (_, instance) => HashMap.has(left, instance));
                     const lines = Iterator.from(ended)
-                        .map(([, bundle]) => new Row({ head: [Option.match(Record.get(bundles, bundle), { onNone: () => Format.path(new URL(bundle)), onSome: Struct.get('name') }), Instance.State.cases.exited.fields._tag.schema.literal], facts: ['during server restart'] }))
+                        .map(([, bundle]) => ({ head: [Option.match(Record.get(bundles, bundle), { onNone: () => Format.path(new URL(bundle)), onSome: Struct.get('name') }), Instance.State.cases.exited.fields._tag.schema.literal], facts: ['during server restart'] }))
                         .toArray();
-                    return Array.isReadonlyArrayEmpty(lines) ? Option.none() : Option.some({ notice: { text: Report.text(new Report({ rows: lines })), push: true }, state: Context.add(state, Key, target.without(HashMap.keys(ended))) });
+                    return Array.isReadonlyArrayEmpty(lines) ? Option.none() : Option.some({ notice: { text: new Report({ rows: lines }).render(), push: true }, state: Context.add(state, Key, target.without(HashMap.keys(ended))) });
                 },
             });
             yield* served.events({
@@ -136,7 +136,7 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
             ]);
             yield* served.events({
                 stream: Stream.fromPubSub(failed),
-                route: ({ row, failure }, state) => Option.liftPredicate({ notice: { text: Report.text(new Report({ rows: [new Row({ head: [row.name ?? row.identifier, 'not watched'], facts: [failure.message] })] })), push: true } }, () => Context.get(state, Key).attaches(row)),
+                route: ({ row, failure }, state) => Option.liftPredicate({ notice: { text: new Report({ rows: [{ head: [row.name ?? row.identifier, 'not watched'], facts: [failure.message] }] }).render(), push: true } }, () => Context.get(state, Key).attaches(row)),
             });
             const watch = (row: Instance, mode: typeof Instance.ObservationMode.Type) =>
                 Effect.result(server.watch({ instance: row.instance, mode })).pipe(
@@ -198,20 +198,20 @@ const attach = <E, R>(lookup: (catalog: ApplicationCatalog['Service']) => (given
         });
         return row;
     });
-const open = (application: string, given: Omit<Tool.ParametersEncoded<typeof Tools.applications>, 'action' | 'application'> = {}) => Call.of(Tools.applications, { action: 'open', application, ...given });
+const open = (application: string, given: Omit<Tool.ParametersEncoded<typeof Tools.applications>, 'action' | 'application'> = {}) => Report.toolCall(Tools.applications, { action: 'open', application, ...given });
 const reportStanding = (name: string) => (found: Option.Option<Instance>) => {
-    const lines = Option.match(Option.map(found, Struct.get('state')), {
-        onNone: () => [new Row({ head: [name, 'not running'] })],
+    const lines: readonly Report['rows'][number][] = Option.match(Option.map(found, Struct.get('state')), {
+        onNone: () => [{ head: [name, 'not running'] }],
         onSome: Instance.State.match({
-            exited: ({ _tag }) => [new Row({ head: [name, _tag], call: open(name) })],
-            failed: Array.empty<Row>,
+            exited: ({ _tag }) => [{ head: [name, _tag], call: open(name) }],
+            failed: Array.empty<Report['rows'][number]>,
             running: ({ status, windows }) => [
-                ...windows.filter(Struct.get('prompting')).map(({ kind = 'window', title }) => new Row({ head: [name, 'prompting', String.noCase()(kind), ...Array.fromNullishOr(title).map(Format.quoted)] })),
-                ...Instance.State.Status.matchOrElse(status, { unresponsive: (standing) => [new Row({ head: [name, standing._tag], facts: Instance.State.Status.facts(standing) })] }, Array.empty<Row>),
+                ...windows.filter(Struct.get('prompting')).map(({ kind = 'window', title }) => ({ head: [name, 'prompting', String.noCase()(kind), ...Array.fromNullishOr(title).map(Format.quoted)] })),
+                ...Instance.State.Status.matchOrElse(status, { unresponsive: (standing) => [{ head: [name, standing._tag], facts: Instance.State.Status.facts(standing) }] }, Array.empty<Report['rows'][number]>),
             ],
         }),
     });
-    return Array.isReadonlyArrayEmpty(lines) ? Result.failVoid : Result.succeed(Report.text(new Report({ rows: lines })));
+    return Array.isReadonlyArrayEmpty(lines) ? Result.failVoid : Result.succeed(new Report({ rows: lines }).render());
 };
 const track = (running: AutomationClient['Service']['running'], instance: Instance['instance'], name: string, quitting = false) =>
     SubscriptionRef.changes(running).pipe(
@@ -267,10 +267,10 @@ const current = Effect.gen(function* () {
         const [shownNames, rest] = Array.splitAt(Array.dedupe(shown.flatMap(({ url }) => Option.toArray(Record.get(own, url.href))).map(Struct.get('name'))), 5);
         const names = Array.isReadonlyArrayEmpty(rest) ? shownNames : [...shownNames, Report.format.count(rest.length, { other: 'more' })];
         const report = Option.match(last, {
-            onNone: () => new Report({ rows: [new Row({ head: ['no target'], call: open('<name>') }), ...(Array.isReadonlyArrayEmpty(names) ? [] : [new Row({ head: ['showing'], value: Report.format.list(names) })])] }),
-            onSome: ({ name }) => new Report({ rows: [new Row({ head: ['no target'], facts: [`${name} ${standing}`] })], next: open(name) }),
+            onNone: () => new Report({ rows: [{ head: ['no target'], call: open('<name>') }, ...(Array.isReadonlyArrayEmpty(names) ? [] : [{ head: ['showing'], value: Report.format.list(names) }])] }),
+            onSome: ({ name }) => new Report({ rows: [{ head: ['no target'], facts: [`${name} ${standing}`] }], next: open(name) }),
         });
-        return new Cause.NoSuchElementError(Report.text(report));
+        return new Cause.NoSuchElementError(report.render());
     });
     const live = yield* SubscriptionRef.changes(running).pipe(
         Stream.map((latest) => Record.get(Instance.running(latest), aimed.seen.instance)),

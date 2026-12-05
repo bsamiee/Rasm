@@ -1,4 +1,4 @@
-import type { Call } from '@rasm/agent-report';
+import type { Report } from '@rasm/agent-report';
 import { type Array, Data, Option, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,9 +32,10 @@ class Outcome extends Data.Class<{
     readonly subject: string;
     readonly reason: string;
     readonly values: Readonly<Record<string, string>>;
-    readonly next: Option.Option<Call>;
+    readonly next: Option.Option<NonNullable<Report['next']>>;
 }> {
-    static readonly of = (rules: Array.NonEmptyReadonlyArray<string>, { subject, reason, values = {}, next }: Pick<Outcome, 'subject' | 'reason'> & { readonly values?: Outcome['values']; readonly next?: Call }) => new Outcome({ rules, subject, reason, values, next: Option.fromUndefinedOr(next) });
+    static readonly of = (rules: Array.NonEmptyReadonlyArray<string>, { subject, reason, values = {}, next }: Pick<Outcome, 'subject' | 'reason'> & { readonly values?: Outcome['values']; readonly next?: NonNullable<Report['next']> }) =>
+        new Outcome({ rules, subject, reason, values, next: Option.fromUndefinedOr(next) });
 }
 const Decision = Data.taggedEnum<Decision>();
 
