@@ -41,9 +41,9 @@ use nix::unistd::{Uid, User};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 #[cfg(windows)]
 use process_wrap::tokio::JobObject;
-use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 #[cfg(unix)]
-use process_wrap::tokio::{CommandWrapper, ProcessGroup};
+use process_wrap::tokio::ProcessGroup;
+use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 #[cfg(unix)]
 use rustix::fs::{FileType, fstat};
 #[cfg(unix)]
@@ -95,44 +95,14 @@ pub struct ProcessError {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[cfg(unix)]
-#[derive(Debug)]
-struct KillOnParentDeath {
-    grace: Duration,
-}
-
-#[cfg(unix)]
-impl CommandWrapper for KillOnParentDeath {
-    fn wrap_child(&mut self, child: Box<dyn ChildWrapper>, _core: &CommandWrap) -> io::Result<Box<dyn ChildWrapper>> {
-        let grace = self.grace.as_secs_f64();
-        let script = format!("exec 3<&0; {{ trap '' HUP INT TERM; read -r line; sleep {grace}; kill -s TERM 0; sleep {grace}; kill -s KILL 0; }} <&3 3<&- &");
-        let leader = child.id().ok_or(io::ErrorKind::NotFound)?;
-        let (watch, parent) = io::pipe()?;
-        let mut watcher = Command::new("sh");
-        watcher.args(["-c", &script]).stdin(watch).stdout(Stdio::null()).stderr(Stdio::null());
-        drop(CommandWrap::from(watcher).wrap(ProcessGroup::attach_to(leader)).spawn()?);
-        Ok(Box::new(KillOnParentDeathChild { inner: child, _parent: parent }))
-    }
-}
-
-#[cfg(unix)]
-#[derive(Debug)]
-struct KillOnParentDeathChild {
+#[derive(Debug, derive_more::Deref, derive_more::DerefMut)]
+pub struct Group {
+    #[deref]
+    #[deref_mut]
     inner: Box<dyn ChildWrapper>,
+    #[cfg(unix)]
     _parent: io::PipeWriter,
 }
-
-#[cfg(unix)]
-impl ChildWrapper for KillOnParentDeathChild {
-    fn inner(&self) -> &dyn ChildWrapper { self.inner.as_ref() }
-
-    fn inner_mut(&mut self) -> &mut dyn ChildWrapper { self.inner.as_mut() }
-
-    fn into_inner(self: Box<Self>) -> Box<dyn ChildWrapper> { self.inner }
-}
-
-#[derive(Debug, derive_more::Deref, derive_more::DerefMut)]
-pub struct Group(Box<dyn ChildWrapper>);
 
 impl Group {
     fn end(&mut self) {
@@ -203,15 +173,24 @@ pub fn detach() -> io::Result<()> {
 
 pub fn grouped(command: Command, grace: Duration) -> io::Result<Group> {
     let mut command = CommandWrap::from(command);
+    command.wrap(KillOnDrop);
     cfg_select! {
-        unix => command.wrap(ProcessGroup::leader()).wrap(KillOnParentDeath { grace }),
+        unix => {{
+            let (watch, parent) = io::pipe()?;
+            let group = Group { inner: command.wrap(ProcessGroup::leader()).spawn()?, _parent: parent };
+            let leader = group.id().ok_or(io::ErrorKind::NotFound)?;
+            let grace = grace.as_secs_f64();
+            let script = format!("exec 3<&0; {{ trap '' HUP INT TERM; read -r line; sleep {grace}; kill -s TERM 0; sleep {grace}; kill -s KILL 0; }} <&3 3<&- &");
+            let mut watcher = Command::new("sh");
+            watcher.args(["-c", &script]).stdin(watch).stdout(Stdio::null()).stderr(Stdio::null());
+            drop(CommandWrap::from(watcher).wrap(ProcessGroup::attach_to(leader)).spawn()?);
+            Ok(group)
+        }}
         windows => {{
             let _: Duration = grace;
-            command.wrap(JobObject)
+            command.wrap(JobObject).spawn().map(|inner| Group { inner })
         }}
-    };
-    command.wrap(KillOnDrop);
-    command.spawn().map(Group)
+    }
 }
 
 pub fn spawn(mut command: Command, buffer: usize, grace: Duration) -> Result<(Group, impl AsyncRead + Send + Unpin + 'static, impl AsyncWrite + Send + Unpin + 'static), ProcessError> {
@@ -247,20 +226,20 @@ pub async fn reap<T>(mut child: Group, grace: Duration, stopping: impl Future<Ou
         let exited = tokio::select! {
             biased;
             exited = child.inner_mut().wait() => Ok(exited),
-            limit = stopping => timeout(limit, child.wait()).await,
+            limit = stopping => timeout(limit, child.inner_mut().wait()).await,
         };
         #[cfg(unix)]
         let exited = match exited {
             Err(Elapsed { .. }) => {
                 child.signal(Signal::TERM.as_raw())?;
-                timeout(grace, child.wait()).await
+                timeout(grace, child.inner_mut().wait()).await
             }
             exited => exited,
         };
         child.end();
         match exited {
             Ok(status) => status,
-            Err(Elapsed { .. }) => timeout(grace, child.wait()).await?,
+            Err(Elapsed { .. }) => timeout(grace, child.inner_mut().wait()).await?,
         }
     });
     tokio::select! {

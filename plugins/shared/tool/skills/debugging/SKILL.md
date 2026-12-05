@@ -41,60 +41,67 @@ Attempts stop at these limits, then report what each tried:
 
 Program state decides the first call:
 
-| [INDEX] | [PROGRAM]                           | [ROUTE]                                                         |
-| :-----: | :---------------------------------- | :-------------------------------------------------------------- |
-|  [01]   | Fails from a command or test        | `session` `launch` with breakpoints                             |
-|  [02]   | Running with state worth keeping    | `session` `attach` by pid, address, or websocket                |
-|  [03]   | Running and hung                    | `sample`, then `attach` and `pause` to read the frames it names |
-|  [04]   | Ended in a crash it repeats         | Crash report, then `launch`, which stops at the fault           |
-|  [05]   | Ended in a crash it does not repeat | Crash report, or `attach` by `core` and `program`               |
+| [INDEX] | [PROGRAM]                           | [ROUTE]                                                                |
+| :-----: | :---------------------------------- | :--------------------------------------------------------------------- |
+|  [01]   | Fails from a command or test        | `session` `launch` with breakpoints                                    |
+|  [02]   | Running with state worth keeping    | `session` `attach` by `pid`, `address` with `language`, or `websocket` |
+|  [03]   | Running and hung                    | `sample`, then `attach` and `pause` to read the frames it names        |
+|  [04]   | Ended in a crash it repeats         | Crash report, then `launch`, which stops at the fault                  |
+|  [05]   | Ended in a crash it does not repeat | Crash report, or `attach` by `core` and `program`                      |
 
 ## [03]-[ANSWERS]
 
 Answers lead with a session's stop, end, and output since its previous answer, then rows of the call:
 
-| [INDEX] | [ROW]                                      | [MEANING]                                                         |
-| :-----: | :----------------------------------------- | :---------------------------------------------------------------- |
-|  [01]   | `state: stopped, <reason>`                 | Stop on a breakpoint, step, exception, pause, or signal           |
-|  [02]   | `exception: <id>`, `trace: <line>`         | Exception of the stop with its message and stack text             |
-|  [03]   | `frame <i>: <function>, <file>:<line>`     | Frame of the stopped thread, 0 the top                            |
-|  [04]   | `frames <a>-<b>: <function> to <function>` | Run of frames outside program source, first and last              |
-|  [05]   | `local <name>: <value>, type <T>, ref <n>` | Local of the first frame with source, `ref` naming its children   |
-|  [06]   | `changed <name>: <before> -> <after>`      | Local a repeated stop in one frame changed, `changed: none` alone |
-|  [07]   | `state: exited, code <n>`                  | Program ended                                                     |
-|  [08]   | `unhit <file>:<line>`                      | Breakpoint bound and never stopped before the exit                |
-|  [09]   | `unbound <file>:<line>`                    | Breakpoint never bound before the exit                            |
-|  [10]   | `output: <line>`                           | Program or adapter line printed since the last answer             |
-|  [11]   | `child <n>: <name>`                        | Child process the session follows                                 |
-|  [12]   | `session <id>: <state>`                    | Stop or end since the session's previous answer                   |
-|  [13]   | `state: running`                           | Program runs: run the code path, then `resume` `wait`             |
+| [INDEX] | [ROW]                                      | [MEANING]                                               |
+| :-----: | :----------------------------------------- | :------------------------------------------------------ |
+|  [01]   | `state: stopped, <reason>`                 | Stop on a breakpoint, step, exception, pause, or signal |
+|  [02]   | `exception: <id>`, `trace: <line>`         | Exception of the stop with its message and stack text   |
+|  [03]   | `frame <i>: <function>, <file>:<line>`     | Frame of the stopped thread, 0 the top                  |
+|  [04]   | `frames <a>-<b>: <function> to <function>` | Run of frames outside program source, first and last    |
+|  [05]   | `local <name>: <value>, type <T>, ref <n>` | Local of the selected frame, `ref` naming its children  |
+|  [06]   | `changed <name>: <before> -> <after>`      | Changed value across stops in the same thread and stack |
+|  [07]   | `state: exited, code <n>`                  | Program ended                                           |
+|  [08]   | `unhit <file>:<line>`                      | Breakpoint bound and never stopped before the exit      |
+|  [09]   | `unbound <file>:<line>`                    | Breakpoint never bound before the exit                  |
+|  [10]   | `output: <line>`                           | Program or adapter line printed since the last answer   |
+|  [11]   | `child <n>: <name>`                        | Child process the session follows                       |
+|  [12]   | `session <id>: <state>`                    | Stop or end since the session's previous answer         |
+|  [13]   | `state: running`                           | Program runs: run the code path, then `resume` `wait`   |
+
+To read retained output, call `read` with `of: "output"` and `since: 0`. Each page gives the next `read` call before its lines. If the cursor does not advance, no newer lines are ready.
 
 - Rows ending in `- <tool> {<arguments>}` name the call that reads more or waits again
 - Errors name their reason and subject, quote the adapter's or tool's own text, and end in a `next:` row naming the call that recovers
 
 ## [04]-[BREAKPOINTS]
 
-Call `breakpoints` with no edits to list states, stop counts, and declared exception filters. Give one form per breakpoint:
-- `file` with `line` or `statement` -> source line, `column` picking one function of a line holding more in JavaScript and C#
+Call `breakpoints` with `session` alone to list states, stop counts, and declared exception filters. Give one form per breakpoint:
+- `file` with `line` or `statement` -> source line, `column` picking a function on a line in JavaScript and C#, `near` resolving repeated statements
 - `function` -> entry of a named function, where the adapter declares function breakpoints
-- `watch` with the `reference` of its scope or value -> write or read of a variable in native code, its watch dropped once the process ends
-- `exceptions` `[{"filter": "<filter>"}]` -> stop at what a declared filter names, `condition` an exception type in Python, an expression elsewhere
+- `watch` with `reference` of its containing scope or value -> native data breakpoint, added at a stop through `breakpoints` `add`
+
+- Use `condition` to filter hits, `hit` for the adapter's hit-count syntax, and source `log` to print a message with `{expression}` interpolation
+- Use `remove` with names from breakpoint rows
+- Set `exceptions` to the full list of filters to arm. A filter's `condition` takes an exception type in Python or an expression where supported
 
 Breakpoint states and the next action:
 - `bound` -> adapter accepted the line, no proof that a loaded copy of the code runs it
-- `bound, moved to line <n>` -> asked line holds no code, and the stop comes at line `<n>`
-- `pending` -> module not loaded yet, reading `bound` once it loads
-- `failed` -> adapter refused the line, its message following
+- `bound, moved to line <n>` -> adapter placed the breakpoint on line `<n>`
+- `pending` -> adapter has yet to bind the breakpoint
+- `failed` -> adapter refused the breakpoint
 
-`restart` reuses the requested line numbers, including those found by statement matching. Launch again by statement when an edit moves the code.
+`session` `restart` matches statements against current source, keeps numeric line requests, and removes data breakpoints tied to the old process.
 
 ## [05]-[STOPS]
 
-Calls written `<tool>` `<value>` name a tool and its main argument: `read` `scopes` reads `of` `scopes`, `resume` `wait` takes `action` `wait`, and `repl` `<command>` is `evaluate` with `context` `repl`.
+Calls on an existing session take its returned id as `session`. `read` `scopes` sets `of` to `scopes`, `resume` `wait` sets `action` to `wait`, and `repl` `<command>` is `evaluate` with `context` `repl` and `expression` set to the command.
 
 Rules at a stop:
 - Each stop is read before the next `resume`, as a step over an unread stop loses a value that moved
-- Refs expire at the next stop
+- Pass a `ref` from the current stop as `reference` for its program
+- `read` `exception` gives stack text when the stop shows an exception summary
+- `resume` `until` sets a temporary breakpoint at `file` and `line`. `goto` moves execution to that line when the adapter supports it
 - Expressions that call functions run them at the stop, with their side effects
 - Stopped programs serve nothing they host, so a client timing out during a stop is the stop's doing
 
@@ -138,7 +145,7 @@ Cleanup removes what the session added:
 - Signals go to a pid the session started or attached to, by number, never a name or pattern
 - Reports, cores, samples, and scratch files written leave with the session, and `/cores` takes back its mode
 - Crash reports `~/Library/Logs/DiagnosticReports/<process>-*.ips`, one per abort or trap of a run, sanitizer and hardening aborts included
-- `session` `list` answers `sessions: none` at the end
+- `session` `list` shows each session's language, target, and phase. Check that the detached session id is absent
 
 `detach` answer row `program:` and its next action:
 - `ended`, `running` -> released

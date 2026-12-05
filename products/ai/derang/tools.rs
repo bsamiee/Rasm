@@ -61,54 +61,75 @@ const RETENTION: SignedDuration = SignedDuration::from_hours(4);
 pub(crate) struct SessionId(Uuid);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct BreakpointSpec {
+#[serde(untagged)]
+pub(crate) enum BreakpointSpec {
+    Number {
+        #[serde(flatten)]
+        source: BreakpointSource,
+        line: u32,
+        #[schemars(description = "Column of one function or lambda among several on the line, for JavaScript and C#; native and Python lambdas stop by line alone")]
+        column: Option<u32>,
+    },
+    Statement {
+        #[serde(flatten)]
+        source: BreakpointSource,
+        #[schemars(description = "Text of the line to stop on, or a distinctive part of it, matched against the file as it is now")]
+        statement: String,
+        #[schemars(description = "Occurrence of statement nearest this line wins when the text occurs more than once")]
+        near: Option<u32>,
+    },
+    Function {
+        #[schemars(description = "Function to stop on entering, named as the adapter resolves it")]
+        function: String,
+        #[serde(flatten)]
+        trigger: Trigger,
+    },
+    Data {
+        #[schemars(description = "Variable whose memory to watch from a stop (breakpoints.add only); stops the program on access")]
+        watch: String,
+        #[schemars(description = "Ref of the scope or structured value holding watch")]
+        reference: u64,
+        #[schemars(description = "Access that stops the program; the adapter's default when absent")]
+        access: Option<DataBreakpointAccessType>,
+        #[serde(flatten)]
+        trigger: Trigger,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct BreakpointSource {
+    #[schemars(description = "Absolute source path, or a source a frame or sources row names by URL or angle-bracket name (<string>, <node_internals>/main.js), which takes line alone")]
+    pub(crate) file: String,
+    #[schemars(description = "Logpoint: print this message, {expression} interpolated, in place of stopping")]
+    pub(crate) log: Option<String>,
     #[serde(flatten)]
-    pub(crate) point: BreakpointKind,
+    pub(crate) trigger: Trigger,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct Trigger {
     #[schemars(description = "Stop only when this expression is true")]
     pub(crate) condition: Option<String>,
     #[schemars(description = "Stop on this hit count in the adapter's own syntax: an expression such as >=5 or %2 for debugpy, js-debug, and CodeLLDB, a count for lldb-dap and DNCDbg")]
     pub(crate) hit: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub(crate) enum BreakpointKind {
-    Source {
-        #[schemars(description = "Absolute source path, or a source a frame or sources row names by URL or angle-bracket name (<string>, <node_internals>/main.js), which takes line alone")]
-        file: String,
-        #[serde(flatten)]
-        line: Line,
-        #[schemars(description = "Logpoint: print this message, {expression} interpolated, in place of stopping")]
-        log: Option<String>,
-    },
-    Function {
-        #[schemars(description = "Function to stop on entering, named as the adapter resolves it")]
-        function: String,
-    },
-    Data {
-        #[schemars(description = "Variable whose memory to watch from a stop, C, C++, Rust, and Swift: stops the program when it is accessed")]
-        watch: String,
-        #[schemars(description = "Ref of the scope or structured value holding watch")]
-        reference: u64,
-        #[schemars(description = "Access that stops the program; the adapter's default when absent")]
-        access: Option<DataBreakpointAccessType>,
-    },
-}
+impl BreakpointSpec {
+    pub(crate) const fn source(&self) -> Option<&BreakpointSource> {
+        match self {
+            Self::Number { source, .. } | Self::Statement { source, .. } => Some(source),
+            Self::Data { .. } | Self::Function { .. } => None,
+        }
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub(crate) enum Line {
-    Number {
-        line: u32,
-        #[schemars(description = "Column of one function or lambda among several on the line, for JavaScript and C#; native and Python lambdas stop by line alone")]
-        column: Option<u32>,
-    },
-    Statement {
-        #[schemars(description = "Text of the line to stop on, or a distinctive part of it, matched against the file as it is now")]
-        statement: String,
-        #[schemars(description = "Occurrence of statement nearest this line wins when the text occurs more than once")]
-        near: Option<u32>,
-    },
+    pub(crate) const fn trigger(&self) -> &Trigger {
+        match self {
+            Self::Number { source: BreakpointSource { trigger, .. }, .. }
+            | Self::Statement { source: BreakpointSource { trigger, .. }, .. }
+            | Self::Function { trigger, .. }
+            | Self::Data { trigger, .. } => trigger,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -144,6 +165,7 @@ pub(crate) struct Start<T, L = Language> {
     #[schemars(description = "Adapter launch or attach keys laid over the generated configuration (initCommands, postRunCommands), a null removing a generated key")]
     pub(crate) settings: Map<String, Value>,
     #[serde(default)]
+    #[schemars(description = "Source or function breakpoints to bind before execution; add data breakpoints after the first stop")]
     pub(crate) breakpoints: Vec<BreakpointSpec>,
     #[schemars(description = "Exception filters to arm; the adapter's defaults when absent")]
     pub(crate) exceptions: Option<Vec<ExceptionFilter>>,
@@ -301,7 +323,9 @@ pub(crate) enum Subject {
     Value {
         #[schemars(description = "Ref from a stop or an earlier read")]
         reference: u64,
+        #[schemars(description = "Zero-based offset in the same child list returned without paging")]
         start: Option<u64> = None,
+        #[schemars(description = "Maximum children to return; 0 or absent reads to the end")]
         count: Option<u64> = None,
         #[schemars(description = "Levels of children read below the value, 1 when absent")]
         depth: Option<NonZero<u8>> = None,
@@ -433,29 +457,39 @@ impl Derang {
             Conditions, hit counts, logpoints, function and data breakpoints require adapter support",
         annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
-    async fn breakpoints(&self, Parameters(edit): Parameters<Edit>) -> Answer { self.within(edit.session, None, async |session| breakpoints::edit(&session, edit).await).await }
+    async fn breakpoints(&self, Parameters(edit): Parameters<Edit>) -> Answer { self.within(edit.session, None, true, async |session| breakpoints::edit(&session, edit).await).await }
 
     #[tool(
         description = "Continue, step, run until or jump to a line, rerun a frame, or pause, then answer the next stop, the exit, or that the program runs; wait answers the stop held or the next",
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn resume(&self, Parameters(resume): Parameters<Resume>, Extension(progress): Extension<Progress>) -> Answer {
-        self.within(resume.session, resume.program, async |session| stops::resume(&session, resume, &progress).await).await
+        self.within(resume.session, resume.program, true, async |session| stops::resume(&session, resume, &progress).await).await
     }
 
     #[tool(
         description = "Read the stopped program: frames, scopes and their values, children of a value, threads, modules with symbol status, loaded sources and their text, the exception, or output",
         annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
-    async fn read(&self, Parameters(read): Parameters<Read>) -> Answer { self.within(read.session, read.program, async |session| inspection::read(&session, read).await).await }
+    async fn read(&self, Parameters(read): Parameters<Read>) -> Answer {
+        let notices = !matches!(read.of, Subject::Output { .. });
+        self.within(read.session, read.program, notices, async |session| inspection::read(&session, read).await).await
+    }
 
     #[tool(description = "Evaluate an expression, run a debugger console command, or set a variable, and answer the result and what the program printed", annotations(open_world_hint = false))]
     async fn evaluate(&self, Parameters(evaluate): Parameters<Evaluate>, cancelled: CancellationToken) -> Answer {
-        self.within(evaluate.session, evaluate.program, async |session| cancelled.run_until_cancelled(inspection::evaluate(&session, evaluate)).await.unwrap_or(Err(Fault::Cancelled.into()))).await
+        self.within(evaluate.session, evaluate.program, true, async |session| cancelled.run_until_cancelled(inspection::evaluate(&session, evaluate)).await.unwrap_or(Err(Fault::Cancelled.into())))
+            .await
     }
 
     async fn start<T>(&self, id: SessionId, asked: Start<T, Option<Language>>, kept: Option<Registry>, progress: &Progress, cancelled: &CancellationToken) -> Answer
     where Target: From<T> {
+        if let Some(watch) = asked.breakpoints.iter().find_map(|spec| match spec {
+            BreakpointSpec::Data { watch, .. } => Some(watch),
+            BreakpointSpec::Number { .. } | BreakpointSpec::Statement { .. } | BreakpointSpec::Function { .. } => None,
+        }) {
+            return Err(DerangError::from(Fault::Unwatched { watch: watch.clone() }).into());
+        }
         let target = Target::from(asked.target);
         let derived = match asked.language {
             Some(language) => Some(language),
@@ -481,15 +515,22 @@ impl Derang {
         };
         let opened = cancelled.run_until_cancelled(opening).await.unwrap_or(Err(Fault::Cancelled.into()));
         let (session, adapter) = opened.map_err(|source| DerangError::Session { session: id, program: None, source: Box::new(source) })?;
-        self.sessions.hold(id, session.clone());
-        cancelled.run_until_cancelled(stops::settle(&session, None, waited, progress)).await;
+        let settled = cancelled
+            .run_until_cancelled(async {
+                stops::settle(&session, None, waited, progress).await;
+                stops::snapshot(&session).await
+            })
+            .await;
+        let rows = settled.ok_or_else(|| DerangError::from(Fault::Cancelled))?;
         let head = iter::once(Row::new(["session"]).value(id)).chain(adapter).chain(session.listener());
         let rebound = kept.map_or_default(|before| session.read(|held| held.registry.changes_since(&before)));
-        Ok(head.chain(stops::snapshot(&session).await).chain(rebound).collect())
+        self.sessions.hold(id, session);
+        Ok(head.chain(rows).chain(rebound).collect())
     }
 
-    async fn within(&self, id: SessionId, program: Option<usize>, call: impl AsyncFnOnce(Session) -> Result<Vec<Row>, DerangError>) -> Answer {
+    async fn within(&self, id: SessionId, program: Option<usize>, notices: bool, call: impl AsyncFnOnce(Session) -> Result<Vec<Row>, DerangError>) -> Answer {
         let session = self.sessions.get(id).map_err(DerangError::from)?;
-        Ok(stops::notified(session, call).await.map_err(|source| DerangError::Session { session: id, program, source: Box::new(source) })?.collect())
+        let rows = if notices { stops::notified(session, call).await.map(Iterator::collect) } else { call(session).await.map(|rows| rows.into_iter().collect()) };
+        Ok(rows.map_err(|source| DerangError::Session { session: id, program, source: Box::new(source) })?)
     }
 }

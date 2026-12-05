@@ -126,7 +126,7 @@ Engine processes take an attach, as a launch under LLDB stops at an `ensure` ins
     ```
 
 3. Remote execution calls the code under test, and startup code runs once the attach ends the engine's wait
-4. `resume` `{"action": "wait", "wait_seconds": 300}`, as an engine start outlasts the default wait
+4. `resume` `{"session": "<id>", "action": "wait", "wait_seconds": 300}`, as an engine start outlasts the default wait
 
 - PIDs found by process name can belong to another editor, which step 1's shell rules out
 - `-WaitForDebugger` -> `EXC_BREAKPOINT` stop in `GuardedMain` once attached, which `continue` passes

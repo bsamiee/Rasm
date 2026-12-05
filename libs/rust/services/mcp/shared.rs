@@ -2,6 +2,8 @@
 use core::iter;
 #[cfg(feature = "http")]
 use core::net::{AddrParseError, IpAddr, SocketAddr};
+#[cfg(feature = "stdio")]
+use core::pin::pin;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::error::Report;
@@ -24,6 +26,8 @@ use rmcp::model::{
     ServerConfig, ServerNotification, SubscribeRequestMethod, SubscribeRequestParams, SubscriptionFilter, Tool, ToolListChangedNotification, UnsubscribeRequestMethod, UnsubscribeRequestParams,
     UpdateTaskMethod, UpdateTaskParams,
 };
+#[cfg(feature = "stdio")]
+use rmcp::service::ServerInitializeError;
 use rmcp::service::{NotificationContext, RequestContext, SubscriptionContext};
 #[cfg(feature = "http")]
 use rmcp::transport::streamable_http_server::SessionManager;
@@ -104,13 +108,27 @@ where S: HubService
             }}
             windows => rmcp::transport::stdio(),
         };
-        let running = Box::pin(rmcp::ServiceExt::serve(self.connection(), streams)).await.map_err(|source| StdioError::Initialize { source: Box::new(source) })?;
-        tokio::select! {
-            () = stop => (),
-            waited = running.waiting() => waited.map_or_else(|error| tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(error), "service task failed"), drop),
-        }
+        let stopping = CancellationToken::new();
+        let serving = async {
+            match Box::pin(rmcp::ServiceExt::serve_with_ct(self.connection(), streams, stopping.clone())).await {
+                Ok(running) => {
+                    running.waiting().await.map_or_else(|error| tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(error), "service task failed"), drop);
+                    Ok(())
+                }
+                Err(ServerInitializeError::Cancelled) => Ok(()),
+                Err(source) => Err(StdioError::Initialize { source: Box::new(source) }),
+            }
+        };
+        let mut serving = pin!(serving);
+        let served = tokio::select! {
+            () = stop => {
+                stopping.cancel();
+                serving.await
+            }
+            served = &mut serving => served,
+        };
         self.drain().await;
-        Ok(())
+        served
     }
 
     pub async fn drain(&self) {

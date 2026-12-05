@@ -13,6 +13,10 @@ Pages under js-debug's Chrome configuration, which reads a page URL as a file un
 
 Browsers started with `--remote-debugging-port=<port>` on a scratch `--user-data-dir` serve every page on that port:
 1. `curl -s http://127.0.0.1:<port>/json/list | jq -c '.[] | select(.type == "page") | {title, url}'` lists pages
-2. `session` attach by `address` `127.0.0.1:<port>` with `settings` `{"type": "pwa-chrome", "webRoot": "<folder served at the URL root>", "urlFilter": "<page URL pattern>"}` attaches the page `urlFilter` matches
+2. `session` attach with `language` `javascript` and `address` `127.0.0.1:<port>` uses the `settings` object below to match the page
+
+    ```json
+    {"type": "pwa-chrome", "webRoot": "<folder served at the URL root>", "urlFilter": "<page URL pattern>"}
+    ```
 
 Page `websocket` attaches bind no TypeScript line, as js-debug reads the page as a Node target and frames name its sources by relative path.

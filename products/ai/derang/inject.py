@@ -10,7 +10,7 @@ import sys
 
 
 def inject(*, site: str, host: str, answer: int, folder: str, children: bool) -> None:
-    """Answers a new listener's port, listened where the process listens already, or debugpy's refusal, and starts none once derang stopped waiting."""
+    """Answers the listener's address, an existing adapter, or debugpy's refusal while Derang is waiting."""
     shutil.rmtree(folder)
     with contextlib.suppress(OSError), socket.create_connection((host, answer)) as answering:
         sys.path.append(site)
@@ -18,8 +18,12 @@ def inject(*, site: str, host: str, answer: int, folder: str, children: bool) ->
             import debugpy
             from debugpy.server import api
 
-            debugpy.configure(subProcess=children)
-            response = "listened" if api.listen.called else {"listening": debugpy.listen((host, 0))[1]}
+            if api.listen.called:
+                endpoint = getattr(api.get_global_debugger(), "_server_socket_name", None)
+            else:
+                debugpy.configure(subProcess=children)
+                endpoint = debugpy.listen((host, 0))
+            response = "listened" if endpoint is None else {"listening": endpoint[:2]}
         except (ImportError, OSError, RuntimeError) as error:
             response = {"refused": repr(error)}
         answering.sendall(json.dumps(response).encode())

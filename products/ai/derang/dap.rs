@@ -13,11 +13,13 @@ use dap_types::requests::{Cancel, Request};
 use dap_types::{CancelArguments, Capabilities, ErrorResponse};
 use futures::{StreamExt as _, TryFutureExt as _};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
+use serde::Deserialize as _;
 use serde_json::{Map, Value};
 use tokio::io::AsyncWrite;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::codec::{Decoder, Encoder, FramedWrite};
+use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use crate::{DerangError, Fault};
@@ -39,12 +41,17 @@ impl Decoder for Framing {
         let Some(end) = memchr::memmem::find(src, SEPARATOR.as_bytes()) else { return Ok(None) };
         let header = str::from_utf8(&src[..end]).map_err(io::Error::other)?;
         let stated = header.lines().find_map(|line| line.strip_prefix(LENGTH)).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("frame header: {header}")))?;
-        let start = end.saturating_add(SEPARATOR.len());
-        let total = start.saturating_add(stated.trim().parse().map_err(io::Error::other)?);
+        let start = end + SEPARATOR.len();
+        let length = stated.trim().parse().map_err(io::Error::other)?;
+        let total = start.checked_add(length).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "frame length overflow"))?;
         let Some(body) = src.get(start..total) else { return Ok(None) };
-        let decoded = serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_slice(body));
+        let mut decoder = serde_json::Deserializer::from_slice(body);
+        let mut track = serde_path_to_error::Track::new();
+        let message = Message::deserialize(serde_path_to_error::Deserializer::new(&mut decoder, &mut track))
+            .and_then(|message| decoder.end().map(|()| message))
+            .map_err(|error| serde_path_to_error::Error::new(track.path(), error));
         src.advance(total);
-        Ok(Some(decoded))
+        Ok(Some(message))
     }
 }
 
@@ -68,6 +75,13 @@ struct Link {
 }
 
 impl Link {
+    fn close(&mut self, cause: Option<Arc<io::Error>>) {
+        if self.outgoing.is_ok() || (matches!(self.outgoing, Err(None)) && cause.is_some()) {
+            self.outgoing = Err(cause);
+        }
+        self.waiters.clear();
+    }
+
     fn send(&mut self, message: impl FnOnce(u64) -> Message) -> Result<u64, DerangError> {
         let outgoing = self.outgoing.as_ref().map_err(|source| DerangError::Died { suspension: None, source: source.clone() })?;
         self.sent = self.sent.saturating_add(1);
@@ -83,33 +97,55 @@ impl Link {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Connection(Arc<Mutex<Link>>);
+pub(crate) struct Connection {
+    link: Arc<Mutex<Link>>,
+    closed: CancellationToken,
+}
 
 impl Connection {
     pub(crate) fn open(writer: impl AsyncWrite + Send + 'static, tracker: &TaskTracker) -> Self {
         let (outgoing, queued) = mpsc::unbounded_channel();
         let written = UnboundedReceiverStream::new(queued).map(Ok).forward(FramedWrite::new(writer, Framing));
-        tracker.spawn(written.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "adapter message unwritten")));
-        Self(Arc::new(Mutex::new(Link { outgoing: Ok(outgoing), .. })))
+        let link = Arc::new(Mutex::new(Link { outgoing: Ok(outgoing), .. }));
+        let closed = CancellationToken::new();
+        let (weak, notified) = (Arc::downgrade(&link), closed.clone());
+        tracker.spawn(written.unwrap_or_else(move |error| {
+            tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "adapter message unwritten");
+            if let Some(active) = weak.upgrade() {
+                active.with_mut(|held| held.close(Some(Arc::new(error))));
+                notified.cancel();
+            }
+        }));
+        Self { link, closed }
     }
 
-    pub(crate) fn is_closed(&self) -> bool { self.0.lock().outgoing.as_ref().map_or(true, mpsc::UnboundedSender::is_closed) }
+    pub(crate) fn is_closed(&self) -> bool { self.link.lock().outgoing.as_ref().map_or(true, mpsc::UnboundedSender::is_closed) }
 
-    pub(crate) fn close(&self, cause: Option<Arc<io::Error>>) { self.0.with_mut(|link| (link.outgoing, link.waiters) = (Err(cause), BTreeMap::new())); }
+    pub(crate) fn close(&self, cause: Option<Arc<io::Error>>) {
+        self.link.with_mut(|link| link.close(cause));
+        self.closed.cancel();
+    }
 
-    pub(crate) fn declare(&self, capabilities: &Capabilities) { self.0.with_mut(|link| link.cancels = capabilities.supports_cancel_request.unwrap_or_default()); }
+    pub(crate) async fn closed(&self) -> Option<Arc<io::Error>> {
+        self.closed.cancelled().await;
+        self.cause()
+    }
+
+    fn cause(&self) -> Option<Arc<io::Error>> { self.link.lock().outgoing.as_ref().err().cloned().flatten() }
+
+    pub(crate) fn declare(&self, capabilities: &Capabilities) { self.link.with_mut(|link| link.cancels = capabilities.supports_cancel_request.unwrap_or_default()); }
 
     pub(crate) async fn request<R>(&self, arguments: R::Arguments) -> Result<R::Response, DerangError>
     where R: Request {
         let (waiter, answered) = oneshot::channel();
-        let sent = self.0.with_mut(|link| link.ask::<R>(arguments).inspect(|&seq| link.waiters.extend([(seq, waiter)])))?;
+        let sent = self.link.with_mut(|link| link.ask::<R>(arguments).inspect(|&seq| link.waiters.extend([(seq, waiter)])))?;
         let _abandoned = DropGuard::new(sent, |seq| {
-            let cancelled = self.0.with_mut(|link| (link.waiters.remove(&seq).is_some() && link.cancels).then(|| link.ask::<Cancel>(CancelArguments { request_id: Some(seq), progress_id: None })));
+            let cancelled = self.link.with_mut(|link| (link.waiters.remove(&seq).is_some() && link.cancels).then(|| link.ask::<Cancel>(CancelArguments { request_id: Some(seq), progress_id: None })));
             if let Some(Err(error)) = cancelled {
                 tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), seq, "cancel unsent");
             }
         });
-        let closed = |oneshot::error::RecvError { .. }| DerangError::Died { suspension: None, source: self.0.lock().outgoing.as_ref().err().cloned().flatten() };
+        let closed = |oneshot::error::RecvError { .. }| DerangError::Died { suspension: None, source: self.cause() };
         let Response { success, body, message, .. } = answered.await.map_err(closed)?;
         let unreadable = |source| DerangError::from(Fault::Answer { command: R::COMMAND, source });
         match (success, body) {
@@ -125,13 +161,13 @@ impl Connection {
     }
 
     pub(crate) fn answer(&self, response: Response) {
-        if let Some(waiter) = self.0.with_mut(|link| link.waiters.remove(&response.request_seq)) {
+        if let Some(waiter) = self.link.with_mut(|link| link.waiters.remove(&response.request_seq)) {
             drop(waiter.send(response));
         }
     }
 
     pub(crate) fn respond(&self, asked: &Asked, refusal: Option<String>) -> Result<(), DerangError> {
         let answer = |seq| Message::Response(Response { seq, request_seq: asked.seq, success: refusal.is_none(), command: asked.command.clone(), body: None, message: refusal });
-        self.0.with_mut(|link| link.send(answer)).map(drop)
+        self.link.with_mut(|link| link.send(answer)).map(drop)
     }
 }

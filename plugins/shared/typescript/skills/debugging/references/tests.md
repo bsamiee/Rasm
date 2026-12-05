@@ -5,7 +5,9 @@ Test runners under a launch run tests in worker processes, which `children: true
 ## [01]-[VITEST]
 
 Node projects stop in Vitest's test worker:
-1. `session` launch with `program` `<project>/node_modules/vitest/vitest.mjs`, `cwd` `<project>`, `args` `["run", "<test file>", "-t", "<test name>"]`, `children: true`, and `breakpoints` in the test or the code it reaches
+1. `session` launch with `program` `<project>/node_modules/vitest/vitest.mjs` and `cwd` `<project>`:
+   - `args`: `["run", "<test file>", "-t", "<test name>"]`
+   - `children: true`, with `breakpoints` in the test or the code it reaches
 2. Answer stops in program 2 (`forks.js`)
 
 - Pool `forks`, the default, runs test files in child processes, and `--pool threads` runs them in worker threads, followed without `children`
@@ -14,16 +16,24 @@ Node projects stop in Vitest's test worker:
 
 ## [02]-[VITEST_BROWSER]
 
-Browser mode runs tests in a Chromium page, attached through its debugging port:
-1. `vitest run <test file> --inspect-brk=127.0.0.1:<port> --no-file-parallelism` in the background opens the browser's port and holds the test file at its first statement
+Browser mode runs tests in a Chromium page. The inspector flag opens the browser's port and stops the test at its first statement:
+1. Run `vitest run <test file> --inspect-brk=127.0.0.1:<port> --no-file-parallelism` in the background
 2. `curl -s http://127.0.0.1:<port>/json/list` lists page `Vitest Browser Runner`
-3. `session` attach by `address` `127.0.0.1:<port>`, `breakpoints` in the test file, and `settings` `{"type": "pwa-chrome", "webRoot": "<project>", "urlFilter": "*__vitest_test__*"}` answers `Paused on debugger statement`
-4. `resume` `continue` runs to the breakpoint, and `session` `detach` lets the suite run to its end
+3. `session` attach with `language` `javascript`, `address` `127.0.0.1:<port>`, test breakpoints, and the `settings` object below
+
+    ```json
+    {"type": "pwa-chrome", "webRoot": "<project>", "urlFilter": "*__vitest_test__*"}
+    ```
+
+4. When the answer says `Paused on debugger statement`, `resume` `continue` runs to the next breakpoint
+5. `session` `detach` lets the suite run to its end
 
 ## [03]-[PLAYWRIGHT]
 
 Specs stop in Playwright's worker process:
-1. `session` launch with `program` `<project>/node_modules/@playwright/test/cli.js`, `cwd` `<project>`, `args` `["test", "<spec>", "--workers=1", "--timeout=0"]`, `children: true`, and `breakpoints` in the spec or fixture
+1. `session` launch with `program` `<project>/node_modules/@playwright/test/cli.js` and `cwd` `<project>`:
+   - `args`: `["test", "<spec>", "--workers=1", "--timeout=0"]`
+   - `children: true`, with `breakpoints` in the spec or fixture
 2. Answer stops in program 2 (`workerProcessEntry.js`)
 
 - `--timeout=0` keeps a paused test from timing out

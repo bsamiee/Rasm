@@ -12,8 +12,9 @@ Covers CPython programs under debugpy and CPython's own stack, fault, and profil
 Sessions run a `debugpy` uv resolves for the program's interpreter, with nothing added to its environment. Test launches import `pytest` in that interpreter.
 
 Launch readings:
-- `evaluate` `'_pydevd_bundle.pydevd_cython' in __import__('sys').modules` `False` -> debugpy holds no compiled tracer for this interpreter (prerelease, free-threaded build): stops hold, timing defects can move
-- Adapter output `Timed out waiting for debuggee to spawn` -> process-wide lazy imports stopped debugpy's startup: launch with `env` `{"PYTHON_LAZY_IMPORTS": "normal"}`, no `-X lazy_imports=all`
+- `evaluate` `'_pydevd_bundle.pydevd_cython' in __import__('sys').modules` returns `False` when debugpy uses its Python tracer
+- Breakpoints still stop with the Python tracer, but timing can differ on prerelease or free-threaded interpreters
+- `Timed out waiting for debuggee to spawn`: omit `-X lazy_imports=all` and set `env` to `{"PYTHON_LAZY_IMPORTS": "normal"}`
 
 ## [02]-[ROUTES]
 
@@ -84,16 +85,17 @@ debugpy's exception filters:
 |  [02]   | `userUnhandled` | Raise in program code a library catches (executor, server) |
 |  [03]   | `raised`        | Every raise in program code, caught ones included          |
 
-- Attaches arm no filter, so an attach states filters `uncaught` and `userUnhandled`
+- Attach arms no filters by default, so pass `exceptions` to stop on a raise
 - Services, task runners, and executors catch their handlers' exceptions, so `uncaught` stays silent there and `userUnhandled` stops at the raise
 - Failures returned as values raise nothing: a function breakpoint on the code building one, with a `condition` over it, stops there
 
 ## [06]-[ATTACH]
 
-Running processes of Python 3.14 or later attach by `pid`, the server starting debugpy inside them, and `detach` leaves its port open for later attaches by `address`. Processes started under `<python> -m debugpy --listen 127.0.0.1:<port> <script>` attach by `address` `127.0.0.1:<port>`, and so do processes older than 3.14 or run with `-X disable-remote-debug`, restarted under `debugpy --listen`.
+Running processes of Python 3.14 or later attach by `pid`, the server starting debugpy inside them. `detach` leaves its port open for later attaches. For Python older than 3.14 or started with `-X disable-remote-debug`, restart under `<python> -m debugpy --listen 127.0.0.1:<port> <script>`. Attach to a listening debugpy with `address` `127.0.0.1:<port>` and `language` `python`.
 
 Attach facts:
-- `printf 'p <name>\nw\nq\n' | sudo -n <target> -m pdb -p <pid>`, `<target>` the interpreter `ps -o command= -p <pid>` names, reads one frame with no port, and `q` leaves the process running
+- `printf 'p <name>\nw\nq\n' | sudo -n <target> -m pdb -p <pid>` reads one frame without opening a port; `q` leaves the process running
+- Use the interpreter from `ps -o command= -p <pid>` as `<target>`
 - `import` statements in that `pdb` call bind names in the stopped frame, `__import__` expressions bind none
 - Attaches run with `justMyCode` off
 - Files of another tree (container, remote host) map through `settings` `{"pathMappings": [{"localRoot": "<here>", "remoteRoot": "<there>"}]}`
@@ -101,7 +103,7 @@ Attach facts:
 ## [07]-[HANGS]
 
 Read hung processes in order, each read leaving them running:
-1. `sudo -n <target> -m profiling.sampling dump -a <pid>` prints every thread's Python stack from outside, threads inside a C call included, from Python 3.15
+1. On Python 3.15 or later, `sudo -n <target> -m profiling.sampling dump -a <pid>` prints all Python stacks, including threads inside a C call
 2. `dump --async-aware` prints each asyncio task's await chain in place of event loop frames
 3. Python 3.14 -> `printf 'w\nq\n' | sudo -n <target> -m pdb -p <pid>` prints the main thread's stack
 4. Attach (`[06]`), then `resume` `pause`, which stops nothing while the thread sits in a C call and stops once it returns
@@ -139,4 +141,4 @@ Memory growth reads `tracemalloc` between an early and a later hit of one breakp
 1. Early hit: `evaluate` `setattr(__import__('tracemalloc'), 'kept', __import__('tracemalloc').take_snapshot())`
 2. `resume` `continue` to a later hit
 3. `evaluate` `[str(s) for s in __import__('tracemalloc').take_snapshot().compare_to(__import__('tracemalloc').kept, 'lineno')[:5]]`
-4. `read` `value` of its `ref` prints each line whole, as the result cuts long paths
+4. `read` `value` with the result's `ref` as `reference` prints each list item separately

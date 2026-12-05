@@ -165,6 +165,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
         yield* Effect.acquireRelease(Effect.try({ try: () => core.RegisterConnectionHandler(handler), catch: coreRefused }), () => Effect.try({ try: () => core.UnregisterConnectionHandler(handler), catch: coreRefused }).pipe(Effect.ignore({ log: true })));
 
         const patch = (fields: Partial<SessionState>) => Ref.updateAndGet(state, (current) => ({ ...current, ...fields }));
+        const end = Ref.getAndUpdate(state, (current) => ({ ...current, host: Option.none(), frames: 0, error: Option.none() }));
         const requireHost = Effect.flatMap(Ref.get(state), ({ host }) => Effect.fromOption(host, HostError.of({ _tag: 'Unavailable' }, 'ExtendScript engine for session')));
         const withFrameLock = frameLock.withPermits(1);
         const selectFrame = Effect.fnUntraced(function* (frame: number) {
@@ -234,11 +235,14 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                 }
                 const session = yield* patch({ frames: decoded.stack.length, error: decoded.error });
                 const event: DebugProtocol.StoppedEvent = new StoppedEvent(Option.isSome(decoded.error) ? 'exception' : session.stop, THREAD, Option.getOrUndefined(Option.map(decoded.error, Struct.get('#value'))));
-                if (event.body.reason === 'breakpoint') {
-                    const top = yield* withFrameLock(selectFrame(0));
-                    const hits = Array.filter(Option.getOrElse(Record.get(session.breakpoints, top['@file']), Array.empty), ({ line }) => Option.contains(hostLine(session, top['@file'], line), top['@line']));
-                    if (hits.length > 0) {
-                        event.body.hitBreakpointIds = Array.map(hits, Struct.get('id'));
+                if (event.body.reason === 'breakpoint' && session.frames > 0 && Record.values(session.breakpoints).some((entries) => entries.length > 0)) {
+                    const top = yield* withFrameLock(selectFrame(0)).pipe(Effect.tapError(Effect.logWarning), Effect.option);
+                    if (Option.isSome(top)) {
+                        const { '@file': file, '@line': at } = top.value;
+                        const hits = Array.filter(Option.getOrElse(Record.get(session.breakpoints, file), Array.empty), ({ line }) => Option.contains(hostLine(session, file, line), at));
+                        if (hits.length > 0) {
+                            event.body.hitBreakpointIds = Array.map(hits, Struct.get('id'));
+                        }
                     }
                 }
                 yield* Effect.sync(() => emit(event));
@@ -256,14 +260,19 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                     return;
                 }
                 if (decoded['@new'] === '') {
-                    yield* patch({ host: Option.none(), frames: 0 });
-                    yield* Effect.sync(() => emit(new TerminatedEvent()));
+                    const previous = yield* end;
+                    if (Option.isSome(previous.host)) {
+                        yield* Effect.sync(() => emit(new TerminatedEvent()));
+                    }
                     return;
                 }
                 yield* patch({ host: Option.some({ specifier, engine: decoded['@new'] }) });
             }),
             Ended: Effect.fnUntraced(function* ({ program, result }) {
-                const session = yield* Ref.get(state);
+                const session = yield* end;
+                if (Option.isNone(session.host)) {
+                    return;
+                }
                 const [output, isError] = Option.match(result, {
                     onNone: () => ['', false] as const,
                     onSome: Evaluated.match({

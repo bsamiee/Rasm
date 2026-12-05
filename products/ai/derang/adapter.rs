@@ -35,7 +35,7 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
 use tempfile::TempDir;
 use tokio::io::AsyncReadExt as _;
 use tokio::net::TcpListener;
@@ -95,7 +95,7 @@ pub(crate) enum DebugpyFailure {
         fmt::from_fn(|text| if *version >= (3, 15) { write!(text, " or {executable} -m profiling.sampling dump -a {pid}") } else { Ok(()) })
     )]
     Blocked { pid: u32, executable: Utf8PathBuf, version: (u8, u8), limit: Duration },
-    #[display("its debugpy.listen port held at no socket it or its adapter owns")]
+    #[display("debugpy is already listening, but its address could not be resolved. Attach by the address returned by debugpy.listen")]
     Unserved,
 }
 
@@ -105,15 +105,7 @@ pub(crate) enum InspectorFailure {
     Disabled,
     #[display("its executable is not a recognized Node runtime")]
     Executable,
-    #[display(
-        "port {port} held by {}; restart it under --inspect=127.0.0.1:<port> on a free port, then attach by that address",
-        fmt::from_fn(|text| match holders {
-            [] => text.write_str("another user's process"),
-            held => write!(text, "pid {}", held.iter().format(", ")),
-        })
-    )]
-    Held { port: u16, holders: Vec<u32> },
-    #[display("no answer within {} s of SIGUSR1", limit.as_secs())]
+    #[display("no answer within {} s of SIGUSR1. Check the process's inspector settings and port, or start it with --inspect=127.0.0.1:0 and attach by the printed address", limit.as_secs())]
     Unanswered { limit: Duration },
 }
 
@@ -228,7 +220,7 @@ struct Debugpy {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum InjectionAnswer {
-    Listening(u16),
+    Listening(IpAddr, u16),
     Listened,
     Refused(String),
 }
@@ -270,14 +262,17 @@ impl Language {
             Target::Attach(AttachTarget::Pid(pid)) => {
                 let process = TargetProcess::read(*pid).await?;
                 let Some(executable) = process.executable.as_deref() else { return Ok(None) };
-                let interpreter = search_image(executable, |image| {
-                    let node = imports_or_exports(image, NODE_START)?.map(|()| Self::Javascript);
-                    Ok(node.or(imports_or_exports(image, PYTHON_MAIN)?.map(|()| Self::Python)))
-                });
-                match (interpreter.await?, process.debugger_pipe().await?) {
-                    (Some(language), _) => Ok(Some(language)),
-                    (None, Some(_)) => Ok(Some(Self::Dotnet)),
-                    (None, None) => search_image(executable, compiled).await,
+                let interpreter = search_image(executable, |image| match imports_or_exports(image, NODE_START)? {
+                    Some(()) => Ok(Some(Self::Javascript)),
+                    None => Ok(imports_or_exports(image, PYTHON_MAIN)?.map(|()| Self::Python)),
+                })
+                .await?;
+                if interpreter.is_some() {
+                    return Ok(interpreter);
+                }
+                match process.debugger_pipe().await? {
+                    Some(_) => Ok(Some(Self::Dotnet)),
+                    None => search_image(executable, compiled).await,
                 }
             }
         }
@@ -374,14 +369,24 @@ impl Environment {
             (None, Some(script)) => fs_err::tokio::read_to_string(script).await?.lines().any(|line| line.trim_end() == "# /// script").then_some(script),
             (None, None) => None,
         };
-        let project = self.variables.get(OsStr::new("UV_PROJECT_ENVIRONMENT")).map(|environment| environment.display().to_string());
-        let request = match declared {
-            Some(inline) => {
+        let project;
+        let request = match (declared, self.variables.get(OsStr::new("UV_PROJECT_ENVIRONMENT"))) {
+            (Some(inline), _) => {
                 let locked = fs_err::tokio::try_exists(inline.with_added_extension("lock")).await?.then_some("--locked");
                 Invocation::new("uv", iter::chain(["sync", "--script", inline.as_str()], locked)).run(self).await?;
                 vec!["--script", inline.as_str()]
             }
-            None => project.iter().map(String::as_str).collect(),
+            (None, Some(environment)) => {
+                let environment = Utf8PathBuf::try_from(Path::new(environment).to_owned()).map_err(FromPathBufError::into_io_error)?;
+                project = if environment.is_absolute() {
+                    environment
+                } else {
+                    let workspace = Invocation::new("uv", ["workspace", "dir"]).run(self).await?;
+                    Utf8Path::new(&workspace).join(environment)
+                };
+                vec![project.as_str()]
+            }
+            (None, None) => Vec::new(),
         };
         Ok(Invocation::new("uv", iter::chain(["python", "find"], request)).run(self).await?.into())
     }
@@ -547,17 +552,22 @@ impl TargetProcess {
     }
 
     async fn debugger_pipe(&self) -> Result<Option<&Utf8Path>, DerangError> {
+        if self.suspended {
+            return Ok(Some(&self.temporary));
+        }
         let (folder, prefix) = (self.temporary.clone(), format!("clr-debug-pipe-{}-", self.pid));
-        let listed = task::spawn_blocking(move || {
-            fs_err::read_dir(folder)?.map_ok(|entry| entry.file_name()).process_results(|mut names| names.any(|name| name.as_encoded_bytes().starts_with(prefix.as_bytes())))
+        let listed = task::spawn_blocking(move || match fs_err::read_dir(folder) {
+            Ok(entries) => entries.map_ok(|entry| entry.file_name()).process_results(|mut names| names.any(|name| name.as_encoded_bytes().starts_with(prefix.as_bytes()))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
         });
         let piped = listed.await.map_err(io::Error::from)??;
-        Ok((piped || self.suspended).then_some(&self.temporary))
+        Ok(piped.then_some(&self.temporary))
     }
 
     async fn debugpy(&self, environment: &Environment, children: bool) -> Result<SocketAddr, DerangError> {
         const INJECTED: Duration = Duration::from_secs(10);
-        if let Some(address) = self.find_adapter(false).await? {
+        if let Some(address) = self.find_adapter().await? {
             return Ok(address);
         }
         let refused = |cause| DerangError::from(Fault::Debugpy { pid: self.pid, cause });
@@ -587,26 +597,33 @@ impl TargetProcess {
         let waited = time::timeout(INJECTED, answered).await;
         let text = waited.map_err(|time::error::Elapsed { .. }| refused(DebugpyFailure::Blocked { pid: self.pid, executable: python.to_owned(), version, limit: INJECTED }))??;
         match remote.decode(&folder, &text)? {
-            InjectionAnswer::Listening(port) => Ok(SocketAddr::from((Ipv4Addr::LOCALHOST, port))),
-            InjectionAnswer::Listened => self.find_adapter(true).await?.ok_or_else(|| refused(DebugpyFailure::Unserved)),
+            InjectionAnswer::Listening(host, port) => Ok(SocketAddr::new(host, port)),
+            InjectionAnswer::Listened => self.find_adapter().await?.ok_or_else(|| refused(DebugpyFailure::Unserved)),
             InjectionAnswer::Refused(refusal) => Err(Fault::Injection { pid: self.pid, refusal }.into()),
         }
     }
 
-    async fn find_adapter(&self, own: bool) -> Result<Option<SocketAddr>, DerangError> {
+    async fn find_adapter(&self) -> Result<Option<SocketAddr>, DerangError> {
         let held = tcp_sockets().await?.into_iter().flat_map(|(pids, tcp)| pids.into_iter().map(move |pid| (pid, tcp.clone()))).collect_vec();
-        let peers = held.iter().filter(|(pid, tcp)| *pid == self.pid && tcp.state == TcpState::Established && tcp.remote_addr.is_loopback()).map(|(_, tcp)| tcp.remote_port).collect::<BTreeSet<_>>();
-        let adapters = held.iter().filter(|(_, tcp)| tcp.state == TcpState::Listen && peers.contains(&tcp.local_port)).map(|(pid, _)| Pid::from_u32(*pid)).collect_vec();
-        let system = processes(adapters.clone(), ProcessRefreshKind::nothing().with_exe(UpdateKind::Always)).await?;
-        let interpreted = |pid: &&Pid| system.process(**pid).and_then(Process::exe).and_then(Utf8Path::from_path).is_some_and(|exe| Some(exe) == self.executable.as_deref());
-        let serving = adapters.iter().filter(interpreted).map(|pid| pid.as_u32()).chain(own.then_some(self.pid)).collect::<BTreeSet<_>>();
-        let client = held.iter().find(|(pid, tcp)| serving.contains(pid) && tcp.state == TcpState::Listen && !peers.contains(&tcp.local_port));
-        Ok(client.map(|(_, tcp)| SocketAddr::new(tcp.local_addr, tcp.local_port)))
+        let local = |tcp: &TcpSocketInfo| SocketAddr::new(tcp.local_addr, tcp.local_port);
+        let remote = |tcp: &TcpSocketInfo| SocketAddr::new(tcp.remote_addr, tcp.remote_port);
+        let peers =
+            held.iter().filter(|(pid, tcp)| *pid == self.pid && tcp.state == TcpState::Established && tcp.remote_addr.is_loopback()).map(|(_, tcp)| (remote(tcp), local(tcp))).collect::<BTreeSet<_>>();
+        let adapters =
+            held.iter().filter(|(_, tcp)| tcp.state == TcpState::Established && peers.contains(&(local(tcp), remote(tcp)))).map(|(pid, tcp)| (Pid::from_u32(*pid), local(tcp))).collect_vec();
+        let system = processes(adapters.iter().map(|(pid, _)| *pid).collect(), ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always)).await?;
+        let serving = adapters
+            .into_iter()
+            .filter_map(|(pid, server)| {
+                let [_, package, flag, ..] = system.process(pid)?.cmd() else { return None };
+                (flag == "--for-server" && Path::new(package).ends_with("debugpy/adapter")).then_some((pid.as_u32(), server))
+            })
+            .collect::<BTreeMap<_, _>>();
+        Ok(held.iter().filter(|(_, tcp)| tcp.state == TcpState::Listen).find_map(|(pid, tcp)| serving.get(pid).filter(|server| **server != local(tcp)).map(|_| local(tcp))))
     }
 
     async fn inspector(&self, environment: &Environment) -> Result<(SocketAddr, Option<&'static str>), DerangError> {
         const OPENED: Duration = Duration::from_secs(5);
-        const PORT: u16 = 9229;
         let client = Client::builder().no_proxy().redirect(redirect::Policy::none()).timeout(Duration::from_millis(250)).build().map_err(io::Error::other)?;
         let existing = self.listeners().await?;
         if let Some(address) = Self::inspection(&client, existing.iter().copied()).await {
@@ -621,10 +638,6 @@ impl TargetProcess {
         let executable = self.executable.as_deref().ok_or_else(|| refused(InspectorFailure::Executable))?;
         if search_image(executable, |image| imports_or_exports(image, NODE_START)).await?.is_none() {
             return Err(refused(InspectorFailure::Executable));
-        }
-        let holding = tcp_sockets().await?.into_iter().find(|(pids, tcp)| tcp.state == TcpState::Listen && tcp.local_port == PORT && !pids.contains(&self.pid));
-        if let Some((holders, _)) = holding {
-            return Err(refused(InspectorFailure::Held { port: PORT, holders }));
         }
         Invocation::new("node", ["-e", format!("process._debugProcess({})", self.pid).as_str()]).run(environment).await?;
         let deadline = time::Instant::now() + OPENED;

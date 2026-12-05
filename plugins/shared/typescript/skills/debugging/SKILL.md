@@ -36,21 +36,21 @@ js-debug runs under the project's Node, and launched processes hold `--require <
 ## [03]-[LAUNCH]
 
 Launches take the entry as `program` and breakpoints in `.ts` sources:
-- Program 0 is js-debug's own session, and the Node process, its worker threads, and followed processes are `child <n>` rows in start order
+- Program 0 is js-debug's adapter session. Program 1 is the first target, and workers and followed processes appear as `child <n>` rows
 - `children: true` follows processes the program forks or spawns (test workers, plug-in workers, executors), and worker threads follow without it
 - Runners and CLIs reading configuration from the project root take `cwd` `<project>`
 - `.ts` entries run where `node <entry>.ts` runs, and other TypeScript runs from its built `.js` with breakpoints in the `.ts` sources
 
 ## [04]-[ATTACH]
 
-Running processes attach by `pid` with `wait_seconds` 3, answering `running` with row `child 1` once js-debug attached:
-- Requests sent before row `child 1` appears run past every breakpoint
-- Breakpoint rows of an attached process read `pending` until the line first runs
-- PID attach finds the process's inspector. If activation fails, start Node with `--inspect=127.0.0.1:<free-port>` and attach by PID or address
-- Code that runs at startup starts under `--inspect-wait=127.0.0.1:<port>`, which holds the process until a client attaches, and the attach binds `breakpoints` before its first line
+Running processes attach by `pid`. If the answer is `state: running`, use `read` `threads` to check for program 1 before sending a trigger:
+- Read `breakpoints` for bindings in loaded sources
+- PID attach finds the target process's inspector
+- Inspector activation fails -> start Node with `--inspect=127.0.0.1:<port>`, then attach by `pid` or `address` with `language` `javascript`
+- Start under `--inspect-wait=127.0.0.1:<port>` to hold startup until attach. Supply `breakpoints` on attach to bind before the first line
 - `websocket` `<webSocketDebuggerUrl>` attaches one target of the port's `/json/list`
 - Single executables attach by `pid`, or start under `NODE_OPTIONS=--inspect=127.0.0.1:<port>`
-- Frames of an executable's embedded entry read `<node_internals>/<main>`, `<main>` naming `main` of its build configuration, and no breakpoint binds there
+- Embedded entry frames read `<node_internals>/<main>`, where `<main>` comes from the build configuration. Breakpoints do not bind there
 - Embedded entries stop at a `debugger` statement rebuilt into them, and probe `<main>:<line>` reads their values
 
 ## [05]-[STOPS]
@@ -58,7 +58,7 @@ Running processes attach by `pid` with `wait_seconds` 3, answering `running` wit
 js-debug takes conditions, hit counts, and logpoints, and refuses function breakpoints:
 - Set logpoints in Node's type-stripped `.ts` files on launch. js-debug 1.140.1 can evaluate expressions twice if added after the file loads
 - Exception filters are `all` and `uncaught`, none armed by default: `uncaught` stops on an uncaught throw or rejection, `all` on every throw
-- Top-level throws of an ES module stop under `uncaught` as `Paused on promise rejection` inside `node:internal/modules/esm`, and under `all` at the throw
+- Top-level ES module throws stop at the throw with `all`; `uncaught` reports `Paused on promise rejection` in `node:internal/modules/esm`
 - Snapshot locals hold the innermost block scope, and `read` `scopes` lists function, closure, module, and global scopes by ref
 
 ## [06]-[SOURCE_MAPS]
@@ -99,5 +99,5 @@ node inspect --probe <file>:<line> --expr '<expression>' --max-hit 1 --json --pi
 
 - Launch ends with no stop -> checks of `[06]`, then `children: true` where the line runs in a forked process
 - Stop shows values from before an edit -> built output older than its source runs: rebuild, then launch again
-- Output `either --process-timeout or --inspect-publish-uid can be used, not both` -> `--process-timeout` in the run's `NODE_OPTIONS` or arguments refuses every inspector, so the debug run drops it
-- Evaluation of an outer variable answers `ReferenceError: <name> is not defined` -> V8 keeps only variables a closure reads, so `evaluate` takes `frame` of the declaring function
+- `either --process-timeout or --inspect-publish-uid can be used, not both`: remove `--process-timeout` from this run's `NODE_OPTIONS` or arguments
+- If an outer variable gives `ReferenceError`, evaluate in the declaring function's `frame`. V8 only retains variables the closure reads

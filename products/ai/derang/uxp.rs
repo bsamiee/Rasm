@@ -1,7 +1,7 @@
 use core::future::ready;
+use core::mem;
 use core::net::{Ipv4Addr, SocketAddr};
 use core::time::Duration;
-use core::{iter, mem};
 use std::error::Report;
 use std::io;
 
@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use serde_with::{DisplayFromStr, OneOrMany, PickFirst, serde_as};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
 use tokio::time;
 use tokio_tungstenite::tungstenite::{self, Message, Utf8Bytes};
 use tokio_tungstenite::{WebSocketStream, accept_async, client_async};
@@ -23,7 +24,6 @@ use tokio_util::task::TaskTracker;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ANSWERED: Duration = Duration::from_secs(20);
 const RELAY: i32 = i32::MAX;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -206,11 +206,27 @@ impl Service {
             Err(UxpError::Refused { action, error })
         }
     }
+
+    async fn inspect(&mut self, session: &str) -> Result<WebSocketStream<TcpStream>, UxpError> {
+        let Debugged { wsdebug_url } = self.request("debug", json!({ "pluginSessionId": session })).await?;
+        let stream = TcpStream::connect(self.socket.get_ref().peer_addr()?).await?;
+        let (host, _) = client_async(wsdebug_url.replacen("ws=", "ws://", 1), stream).await?;
+        Ok(host)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn text(message: &Value) -> Message { Message::text(message.to_string()) }
+
+async fn answered<T>(waiting: impl Future<Output = Result<T, UxpError>>) -> Result<T, UxpError> {
+    const ANSWERED: Duration = Duration::from_secs(20);
+    time::timeout(ANSWERED, waiting).await.map_err(|source| UxpError::Unanswered { limit: ANSWERED, source })?
+}
+
+fn report(error: UxpError) {
+    tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "UXP session ended with a failure");
+}
 
 fn decode<T>(subject: &str, text: &str) -> Result<T, UxpError>
 where T: DeserializeOwned {
@@ -236,9 +252,11 @@ pub(crate) fn script_host(target: &Utf8Path) -> Option<(&'static str, &Utf8Path,
 fn request(method: &str, params: &Value) -> Message { text(&json!({ "id": RELAY, "method": method, "params": params })) }
 
 async fn relay(listener: TcpListener, host: &mut WebSocketStream<TcpStream>, reload: Option<&CancellationToken>) -> Result<(), UxpError> {
-    let accepted = time::timeout(ANSWERED, listener.accept()).await;
-    let (stream, _) = accepted.map_err(|source| UxpError::Unanswered { limit: ANSWERED, source })??;
-    let mut debugger = accept_async(stream).await?;
+    let mut debugger = answered(async {
+        let (stream, _) = listener.accept().await?;
+        Ok(accept_async(stream).await?)
+    })
+    .await?;
     let inspect = |message: &Utf8Bytes| decode::<Inspected>("DevTools protocol message", message);
     let (mut paused, mut entered) = (reload.is_some(), false);
     let mut run = Run::Held(Vec::new());
@@ -278,6 +296,43 @@ async fn relay(listener: TcpListener, host: &mut WebSocketStream<TcpStream>, rel
     }
 }
 
+async fn serve(service: &mut Service, session: &str, listener: TcpListener, loaded: bool, opened: &mut Option<oneshot::Sender<Result<(), UxpError>>>) -> Result<(), UxpError> {
+    let mut host = answered(service.inspect(session)).await?;
+    let reload = CancellationToken::new();
+    let running = async {
+        let (enable, release) = (request("Debugger.enable", &json!({})), request("Runtime.runIfWaitingForDebugger", &json!({})));
+        let instrumented = request("Debugger.setInstrumentationBreakpoint", &json!({ "instrumentation": "beforeScriptWithSourceMapExecution" }));
+        let start = if loaded { vec![release, enable, instrumented] } else { vec![enable, release] };
+        answered(async { Ok(host.send_all(&mut stream::iter(start).map(Ok)).await?) }).await?;
+        if opened.take().is_none_or(|ready| ready.send(Ok(())).is_err()) {
+            return Ok(());
+        }
+        let serving = async {
+            if let Some(closed) = reload.run_until_cancelled(frames(&mut service.socket).try_for_each(|_| ready(Ok(())))).await {
+                return closed;
+            }
+            let IgnoredAny = answered(service.request("reload", json!({ "pluginSessionId": session }))).await?;
+            frames(&mut service.socket).try_for_each(|_| ready(Ok(()))).await
+        };
+        tokio::select! {
+            ended = relay(listener, &mut host, loaded.then_some(&reload)) => ended,
+            closed = serving => closed,
+        }
+    }
+    .await;
+    if !host.is_terminated() {
+        let released = answered(async {
+            host.send(request("Debugger.disable", &json!({}))).await?;
+            Ok(host.close(None).await?)
+        })
+        .await;
+        if let Err(error) = released {
+            report(error);
+        }
+    }
+    running
+}
+
 pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker) -> Result<SocketAddr, UxpError> {
     const PORT: u16 = 14_001;
     let script = script_host(target);
@@ -297,42 +352,35 @@ pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker) -> Result<S
     let stated = written.zip(preferences).map(|(text, path)| decode::<Preferences>(&path.display().to_string(), &text)).transpose()?;
     let port = stated.and_then(|held| held.port).unwrap_or(PORT);
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let opened = async {
-        let mut service = Service::connect(address, wanted).await?;
-        let Loaded { plugin_session_id } = service.request(action, fields).await?;
-        let Debugged { wsdebug_url } = service.request("debug", json!({ "pluginSessionId": plugin_session_id })).await?;
-        let (mut host, _) = client_async(wsdebug_url.replacen("ws=", "ws://", 1), TcpStream::connect(address).await?).await?;
-        let (enable, release) = (request("Debugger.enable", &json!({})), request("Runtime.runIfWaitingForDebugger", &json!({})));
-        let instrumented = request("Debugger.setInstrumentationBreakpoint", &json!({ "instrumentation": "beforeScriptWithSourceMapExecution" }));
-        let start = if loaded { vec![release, enable, instrumented] } else { vec![enable, release] };
-        host.send_all(&mut stream::iter(start).map(Ok)).await?;
-        Ok::<_, UxpError>((service, plugin_session_id, host))
-    };
-    let (mut service, session, mut host) = time::timeout(ANSWERED, opened).await.map_err(|source| UxpError::Unanswered { limit: ANSWERED, source })??;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let served = listener.local_addr()?;
-    let reload = CancellationToken::new();
+    let (notify, pending) = oneshot::channel();
     drop(tracker.spawn(async move {
-        let serving = async {
-            if let Some(closed) = reload.run_until_cancelled(frames(&mut service.socket).try_for_each(|_| ready(Ok(())))).await {
-                return closed;
+        let mut opened = Some(notify);
+        let run = async {
+            let (mut service, session) = answered(async {
+                let mut service = Service::connect(address, wanted).await?;
+                let Loaded { plugin_session_id } = service.request(action, fields).await?;
+                Ok((service, plugin_session_id))
+            })
+            .await?;
+            let relayed = serve(&mut service, &session, listener, loaded, &mut opened).await;
+            if loaded {
+                answered(service.request::<IgnoredAny>("unload", json!({ "pluginSessionId": session }))).await.map_or_else(report, drop);
             }
-            let IgnoredAny = service.request("reload", json!({ "pluginSessionId": session })).await?;
-            frames(&mut service.socket).try_for_each(|_| ready(Ok(()))).await
-        };
-        let relayed = tokio::select! {
-            ended = relay(listener, &mut host, loaded.then_some(&reload)) => ended,
-            closed = serving => closed,
-        };
-        let released = OptionFuture::from((!host.is_terminated()).then(async || {
-            host.send(request("Debugger.disable", &json!({}))).await?;
-            Ok::<_, UxpError>(host.close(None).await?)
-        }));
-        let released = released.await.transpose().err();
-        let unloaded = OptionFuture::from(loaded.then(|| service.request::<IgnoredAny>("unload", json!({ "pluginSessionId": session })))).await;
-        for error in iter::chain(iter::chain(relayed.err(), released), unloaded.transpose().err()) {
-            tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "UXP session ended with a failure");
+            relayed
+        }
+        .await;
+        if let Err(error) = run {
+            match opened {
+                Some(ready) =>
+                    if let Err(Err(error)) = ready.send(Err(error)) {
+                        report(error);
+                    },
+                None => report(error),
+            }
         }
     }));
+    pending.await.map_err(|oneshot::error::RecvError { .. }| UxpError::Closed)??;
     Ok(served)
 }

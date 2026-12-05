@@ -196,7 +196,7 @@ fn main() -> ExitCode {
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),
         async |rasm_cli::Invocation { args: Arguments { folder }, .. }, mut signals| {
-            let instructions = "program indexes a session's programs, 0 the root and higher its children, and defaults to the one that stopped, as thread defaults to its stopped thread";
+            let instructions = "program takes the index shown by read threads and defaults to the program that stopped; thread defaults to its stopped thread";
             let settings = Settings { instructions: Some(instructions.to_owned()), always_load: true, .. };
             let served = try bikeshed Result<(), StdioError> {
                 let hub = Hub::routed(rasm_mcp::implementation!(), settings, async |routers| Derang::build(&routers, folder.clone())).await?;
