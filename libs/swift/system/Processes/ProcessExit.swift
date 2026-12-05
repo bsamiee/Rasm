@@ -89,11 +89,10 @@ extension ProcessExit {
             }
         }
         source.setRegistrationHandler {
-            if process.hasExited {
-                if mask.contains(.exit) { event.yield(.success(.exit)) }
-                source.cancel()
-                event.finish()
-            }
+            guard process.hasExited else { return }
+            if mask.contains(.exit) { event.yield(.success(.exit)) }
+            source.cancel()
+            event.finish()
         }
         event.onTermination = { _ in source.cancel() }
         source.activate()
@@ -103,9 +102,9 @@ extension ProcessExit {
     private static func deliverExit(from queue: FileHandle, status: Bool, to exit: AsyncStream<Result<Self, Errno>>.Continuation) {
         exit.yield(
             Result { () throws(Errno) -> Self in
-                guard let event = try readEvent(from: queue) else { return .unobserved(nil) }
-                let detail: [Detail] = Detail.all(in: event.data)
-                let ended: TerminationStatus = event.data & _WSTOPPED == 0 ? .exited(event.data >> 8 & 0xff) : .signaled(event.data & _WSTOPPED)
+                guard let data = try readEvent(from: queue) else { return .unobserved(nil) }
+                let detail: [Detail] = Detail.all(in: data)
+                let ended: TerminationStatus = data & _WSTOPPED == 0 ? .exited(data >> 8 & 0xff) : .signaled(data & _WSTOPPED)
                 return status ? .exited(ended, detail: detail) : .statusWithheld(detail: detail)
             }
         )
@@ -116,16 +115,17 @@ extension ProcessExit {
         let descriptor = kqueue()
         guard descriptor >= 0 else { throw Errno(rawValue: errno) }
         let queue = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        guard fcntl(descriptor, F_SETFD, FD_CLOEXEC) == 0 else { throw Errno(rawValue: errno) }
         var change = unsafe kevent(ident: UInt(pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | flags), fflags: notes, data: 0, udata: nil)
         guard unsafe kevent(descriptor, &change, 1, nil, 0, nil) == 0 else { throw Errno(rawValue: errno) }
         return queue
     }
 
-    private static func readEvent(from queue: FileHandle) throws(Errno) -> (notes: UInt, data: Int32)? {
+    private static func readEvent(from queue: FileHandle) throws(Errno) -> Int32? {
         var event = unsafe kevent()
         var now = timespec()
         return switch unsafe kevent(queue.fileDescriptor, nil, 0, &event, 1, &now) {
-            case 1: unsafe (UInt(event.fflags), Int32(truncatingIfNeeded: event.data))
+            case 1: unsafe Int32(truncatingIfNeeded: event.data)
             case 0: nil
             default: throw Errno(rawValue: errno)
         }

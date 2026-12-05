@@ -157,7 +157,12 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
                     value.finish()
             }
         }
-        value.onTermination = { [weak self] _ in self?.state.withLock { state in state.listeners[method]?[id] = nil } }
+        value.onTermination = { [weak self] _ in
+            self?.state.withLock { state in
+                state.listeners[method]?[id] = nil
+                if state.listeners[method]?.isEmpty == true { state.listeners[method] = nil }
+            }
+        }
         let closed = state.withLock { state in
             if state.closed == nil { state.listeners[method, default: [:]][id] = listener }
             return state.closed
@@ -234,8 +239,14 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
     private func finish(_ ending: Failure) {
         let taken = state.withLock { state in state.closed == nil ? exchange(&state, with: State(closed: ending)) : State() }
         outgoing.finish()
-        for reply in taken.calls.values { reply.yield(.failure(ending)) }
+        for reply in taken.calls.values {
+            reply.yield(.failure(ending))
+            reply.finish()
+        }
         for listener in taken.listeners.values.flatMap(\.values) { listener(.failure(ending)) }
-        for end in taken.endings.values { end.yield(ending) }
+        for end in taken.endings.values {
+            end.yield(ending)
+            end.finish()
+        }
     }
 }

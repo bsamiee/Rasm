@@ -9,7 +9,7 @@ package import System
 // --- [ERRORS] --------------------------------------------------------------------------
 
 package struct ProcessFailure: ModuleError, Equatable {
-    package struct Status: Equatable, StatusCode {
+    package struct Status: Equatable, Sendable, StatusCode {
         let code: Int32
         package let name: String
 

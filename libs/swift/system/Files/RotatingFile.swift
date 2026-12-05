@@ -63,7 +63,7 @@ package final class RotatingFile: Sendable {
                 state.withLock { held in held.writer = (current.descriptor, current.stat.inode) }
                 try current.descriptor.writeAll(data)
             }
-            .mapError { error in FileFailure(file: url, reason: .filesystem(error as NSError)) }
+            .mapError { error in FileFailure(file: url, error) }
             state.withLock { held in held.failure = if case .failure(let failure) = outcome { failure } else { nil } }
             return outcome
         }

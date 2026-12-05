@@ -8,14 +8,14 @@ package import System
 package struct FileFailure: ModuleError, Equatable {
     @CasePathable
     package enum Reason: Equatable, Sendable {
-        case unwatched
-        case unexcluded
-        case held
-        case compromised
-        case uncopied(to: FilePath, cause: NSError)
+        case watchFailed
+        case exclusionFailed
+        case alreadyLocked
+        case lockLost
+        case copyFailed(to: FilePath, cause: NSError)
         case cancelled
-        case unarbitrated
-        case dissented(NSError, process: pid_t?)
+        case arbitrationUnavailable
+        case rejected(NSError, process: pid_t?)
         case filesystem(NSError)
     }
 
@@ -36,14 +36,14 @@ package struct FileFailure: ModuleError, Equatable {
 
     package var errorUserInfo: [String: Any] {
         switch reason {
-            case .uncopied(_, let error), .dissented(let error, _), .filesystem(let error): [NSUnderlyingErrorKey: error]
-            case .unwatched, .unexcluded, .held, .compromised, .cancelled, .unarbitrated: [:]
+            case .copyFailed(_, let error), .rejected(let error, _), .filesystem(let error): [NSUnderlyingErrorKey: error]
+            case .watchFailed, .exclusionFailed, .alreadyLocked, .lockLost, .cancelled, .arbitrationUnavailable: [:]
         }
     }
 }
 
 extension FileFailure {
     package static func ifPresent<Value>(_ file: URL, _ read: () throws -> Value) throws(Self) -> Value? {
-        do { return try file.ifPresent(read) } catch { throw FileFailure(file: file, reason: .filesystem(error as NSError)) }
+        do { return try file.ifPresent(read) } catch { throw FileFailure(file: file, error) }
     }
 }

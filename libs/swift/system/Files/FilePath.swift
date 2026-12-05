@@ -87,16 +87,16 @@ private final class Copying: Sendable {
                         case (false, _, COPYFILE_ERR):
                             let failed = FileFailure(
                                 file: unsafe from.map { path in URL(filePath: unsafe String(cString: path)) } ?? copying.source.url,
-                                reason: .uncopied(to: unsafe to.map { path in unsafe FilePath(platformString: path) } ?? copying.destination, cause: error as NSError),
+                                reason: .copyFailed(to: unsafe to.map { path in unsafe FilePath(platformString: path) } ?? copying.destination, cause: error as NSError),
                             )
                             copying.failure.withLock { failure in failure = failure ?? failed }
                             return COPYFILE_QUIT
                         case (false, COPYFILE_COPY_DATA, COPYFILE_PROGRESS):
-                            copying.advance(to: copying.finished.load(ordering: .relaxed) + UInt64(copied))
+                            copying.advance(to: copying.finished.load(ordering: .relaxed) + UInt64(max(copied, 0)))
                             return COPYFILE_CONTINUE
                         case (false, COPYFILE_RECURSE_FILE, COPYFILE_FINISH):
                             copying.progress?.completedFileCount += 1
-                            copying.advance(to: copying.finished.add(UInt64(copied), ordering: .relaxed).newValue)
+                            copying.advance(to: copying.finished.add(UInt64(max(copied, 0)), ordering: .relaxed).newValue)
                             return COPYFILE_CONTINUE
                         case (false, _, _): return COPYFILE_CONTINUE
                     }
@@ -122,7 +122,7 @@ private final class Copying: Sendable {
                 case (0..., _, _): nil
                 case (_, true, _): FileFailure(file: source.url, reason: .cancelled)
                 case (_, false, let recorded?): recorded
-                case (_, false, nil): FileFailure(file: source.url, reason: .uncopied(to: destination, cause: error as NSError))
+                case (_, false, nil): FileFailure(file: source.url, reason: .copyFailed(to: destination, cause: error as NSError))
             }
         switch (failed, freed) {
             case (nil, 0):

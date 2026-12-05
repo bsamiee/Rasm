@@ -35,24 +35,24 @@ extension URL {
             throw FileFailure(file: directory, error)
         }
         let stagingPath = directory.appending(component: ".\(UUID().uuidString).tmp").filePath
+        let descriptor: FileDescriptor
         do {
-            let descriptor = try FileDescriptor.open(stagingPath, .writeOnly, options: [.create, .exclusiveCreate, .closeOnExec], permissions: permissions)
-            do {
-                try descriptor.closeAfter {
-                    try descriptor.writeAll(data)
-                    guard fchmod(descriptor.rawValue, permissions.rawValue) == 0 else { throw Errno(rawValue: errno) }
-                    if fcntl(descriptor.rawValue, F_FULLFSYNC) == -1 {
-                        let error = Errno(rawValue: errno)
-                        guard [.notSupported, .invalidArgument].contains(error) else { throw error }
-                        guard fsync(descriptor.rawValue) == 0 else { throw Errno(rawValue: errno) }
-                    }
-                }
-                try stagingPath.rename(to: filePath)
-            } catch {
-                _ = unsafe unlink(stagingPath.string)
-                throw error
-            }
+            descriptor = try FileDescriptor.open(stagingPath, .writeOnly, options: [.create, .exclusiveCreate, .closeOnExec], permissions: permissions)
         } catch {
+            throw FileFailure(file: self, error)
+        }
+        do {
+            try descriptor.closeAfter {
+                try descriptor.writeAll(data)
+                guard fchmod(descriptor.rawValue, permissions.rawValue) == 0 else { throw Errno(rawValue: errno) }
+                guard
+                    fcntl(descriptor.rawValue, F_FULLFSYNC) != -1
+                        || ([.notSupported, .invalidArgument].contains(Errno(rawValue: errno)) && fsync(descriptor.rawValue) == 0)
+                else { throw Errno(rawValue: errno) }
+            }
+            try stagingPath.rename(to: filePath)
+        } catch {
+            _ = unsafe unlink(stagingPath.string)
             throw FileFailure(file: self, error)
         }
     }

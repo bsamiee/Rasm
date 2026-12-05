@@ -4,8 +4,8 @@ package import Encoding
 
 package struct RPCError: Error, Codable, Equatable, CustomStringConvertible {
     package let code: Int
-    let message: String
-    let data: JSONValue?
+    package let message: String
+    package let data: JSONValue?
 
     package init(code: Int, message: String, data: JSONValue? = nil) { (self.code, self.message, self.data) = (code, message, data) }
 

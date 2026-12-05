@@ -86,6 +86,9 @@ extension FileDescriptor {
                 case .shared: LOCK_SH
                 case .exclusive: LOCK_EX
             }
+        if flock(rawValue, operation | LOCK_NB) == 0 { return }
+        let initial = Errno(rawValue: errno)
+        guard initial == .wouldBlock else { throw initial }
         let watched: Int32 = fcntl(rawValue, F_DUPFD_CLOEXEC, 0)
         guard watched != -1 else { throw Errno(rawValue: errno) }
         for await _ in FileEvent.events(of: FileHandle(fileDescriptor: watched, closeOnDealloc: true), eventMask: .funlock) {

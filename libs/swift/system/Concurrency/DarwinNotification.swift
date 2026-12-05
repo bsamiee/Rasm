@@ -14,6 +14,10 @@ package struct DarwinNotification: ~Copyable, Sendable {
         package struct Status: Equatable, Sendable, StatusCode {
             package let code: UInt32
 
+            package init(code: UInt32) {
+                self.code = code
+            }
+
             package var name: String {
                 switch Int32(bitPattern: code) {
                     case NOTIFY_STATUS_INVALID_NAME: "NOTIFY_STATUS_INVALID_NAME"

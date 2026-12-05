@@ -365,25 +365,33 @@ func fileDescriptors(of pid: pid_t) throws(Errno) -> [proc_fdinfo] {
 }
 
 func listKernel<Element>(of _: Element.Type, _ query: (UnsafeMutableRawPointer?, Int32) -> Int32) throws(Errno) -> [Element] {
+    let stride = MemoryLayout<Element>.stride
+    let maxCapacity = Int(Int32.max) / stride
     errno = 0
-    let capacity = query(nil, 0)
-    if capacity == 0 {
+    let initial = query(nil, 0)
+    guard initial >= 0 else { throw Errno(rawValue: errno) }
+    guard initial > 0 else {
         let code = errno
         guard code == 0 else { throw Errno(rawValue: code) }
         return []
     }
-    guard capacity > 0 else { throw Errno(rawValue: errno) }
-    var status: Int32 = 0
-    let listed = unsafe [Element](unsafeUninitializedCapacity: Int(capacity) / MemoryLayout<Element>.stride) { buffer, count in
-        errno = 0
-        let written = unsafe query(buffer.baseAddress, Int32(buffer.count * MemoryLayout<Element>.stride))
-        if written <= 0 {
-            status = errno
-            count = 0
-        } else {
-            count = Int(written) / MemoryLayout<Element>.stride
+    var capacity = Int(initial) / stride
+    for attempt in 0..<8 {
+        capacity = min(capacity + max(capacity / 4, 16), maxCapacity)
+        var outcome: (written: Int32, code: Int32) = (0, 0)
+        let listed = unsafe [Element](unsafeUninitializedCapacity: capacity) { buffer, count in
+            errno = 0
+            let written = unsafe query(buffer.baseAddress, Int32(buffer.count * stride))
+            outcome = (written, errno)
+            count = written > 0 ? Int(written) / stride : 0
         }
+        guard outcome.written >= 0 else { throw Errno(rawValue: outcome.code) }
+        if outcome.written == 0 {
+            guard outcome.code == 0 else { throw Errno(rawValue: outcome.code) }
+            return []
+        }
+        if listed.count < capacity || capacity == maxCapacity || attempt == 7 { return listed }
+        capacity = min(capacity * 2, maxCapacity)
     }
-    guard status == 0 else { throw Errno(rawValue: status) }
-    return listed
+    return []
 }

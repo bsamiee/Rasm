@@ -50,12 +50,7 @@ package enum RPCServer {
                 return read
             }
             defer { group.cancelAll() }
-            return await group.first { ending in
-                switch ending {
-                    case .failure: true
-                    case .success: false
-                }
-            }
+            return await group.first { ending in if case .failure = ending { true } else { false } }
         }
         if case .failure(let error)? = ended { throw RPCFailure(subject: "connection", cause: error) }
     }
@@ -98,9 +93,9 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
             case (_, _, .interrupt, .some(let target)): state.withLock { state in state.running[target] }?.interrupt()
             case (_, _, .ack, .some(let target)): state.withLock { state in state.running[target] }?.acks.yield()
             case (.some(let id), .some(let method), .none, _):
+                let (acks, ack) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
                 state.withLock { state in
                     guard !state.closed, state.running[id] == nil else { return }
-                    let (acks, ack) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
                     state.running[id] = Call(task: Task { await self.answer(id, method, message, acknowledged: acks) }, acks: ack)
                 }
             case (_, _, .some, .none), (.none, _, .none, _), (.some, .none, .none, _): break

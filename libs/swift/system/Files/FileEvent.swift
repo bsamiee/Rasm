@@ -207,7 +207,7 @@ package struct FileEvent: Sendable {
                         let ids = unsafe UnsafeBufferPointer(start: eventIds, count: count)
                         let events: [FileEvent] = zip(entries, flags.indices).compactMap { (fields: [String: Any], index: Int) -> FileEvent? in
                             guard let path = fields[kFSEventStreamEventExtendedDataPathKey] as? String else { return nil }
-                            let inode: Inode? = (fields[kFSEventStreamEventExtendedFileIDKey] as? UInt64).map { (inode: UInt64) -> Inode in Inode(inode) }
+                            let inode: Inode? = (fields[kFSEventStreamEventExtendedFileIDKey] as? UInt64).map(Inode.init(_:))
                             let document: Int? = fields[kFSEventStreamEventExtendedDocIDKey] as? Int
                             return unsafe FileEvent(url: URL(filePath: path), flags: Flags(rawValue: flags[index]), id: ids[index], inode: inode, documentIdentifier: document)
                         }
@@ -228,11 +228,11 @@ package struct FileEvent: Sendable {
                     if let created = unsafe created,
                         unsafe !exclusions.isEmpty && !FSEventStreamSetExclusionPaths(created, exclusions.map { (file: URL) -> String in file.path(percentEncoded: false) } as CFArray)
                     {
-                        exclusions.map { (file: URL) -> FileFailure in FileFailure(file: file, reason: .unexcluded) }
+                        exclusions.map { (file: URL) -> FileFailure in FileFailure(file: file, reason: .exclusionFailed) }
                     } else if let created = unsafe created, unsafe FSEventStreamStart(created) {
                         []
                     } else {
-                        files.map { (file: URL) -> FileFailure in FileFailure(file: file, reason: .unwatched) }
+                        files.map { (file: URL) -> FileFailure in FileFailure(file: file, reason: .watchFailed) }
                     }
                 guard let created = unsafe created, refusals.isEmpty else {
                     for refusal in refusals { owner.continuation.yield(.failure(refusal)) }

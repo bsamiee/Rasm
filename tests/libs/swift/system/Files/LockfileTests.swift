@@ -4,21 +4,6 @@ import Logging
 import System
 import Testing
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-private enum LockError: LockFailure {
-    case lock(FileFailure)
-    case cancelled
-    indirect case cleanup(operation: Self, release: Self)
-
-    func releasing(_ release: Result<Void, Self>) -> Self {
-        switch release {
-            case .success: self
-            case .failure(let error): .cleanup(operation: self, release: error)
-        }
-    }
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 private struct Logged: LogHandler {
@@ -32,6 +17,21 @@ private struct Logged: LogHandler {
     }
 
     func log(event _: LogEvent) { events.yield() }
+}
+
+// --- [ERRORS] --------------------------------------------------------------------------
+
+private enum LockError: LockFailure {
+    case lock(FileFailure)
+    case cancelled
+    indirect case cleanup(operation: Self, release: Self)
+
+    func releasing(_ release: Result<Void, Self>) -> Self {
+        switch release {
+            case .success: self
+            case .failure(let error): .cleanup(operation: self, release: error)
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -56,7 +56,7 @@ struct LockfileTests {
                 do { try await ContinuousClock().sleep(for: .seconds(30)) } catch { throw .cancelled }
             }
         }
-        guard case .failure(.cleanup(operation: .lock(let failure), release: _)) = outcome, case .compromised = failure.reason else {
+        guard case .failure(.cleanup(operation: .lock(let failure), release: _)) = outcome, case .lockLost = failure.reason else {
             Issue.record("withLocks ended with \(outcome)")
             return
         }

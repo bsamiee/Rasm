@@ -21,18 +21,18 @@ package enum JSONLines {
 
     package struct Bytes<Source: AsyncIteratorProtocol<UInt8, Failure>, Failure: Error>: AsyncSequence, AsyncIteratorProtocol {
         var bytes: Source
+        let maxBytes: Int
 
         package func makeAsyncIterator() -> Self { self }
 
-        package mutating func next(isolation actor: isolated any Actor?) async throws(Failure) -> Data? {
+        package mutating func next(isolation actor: isolated any Actor?) async throws -> Data? {
             var line = Data()
-            repeat {
-                switch try await bytes.next(isolation: actor) {
-                    case UInt8(ascii: "\n"): return line
-                    case let byte?: line.append(byte)
-                    case nil: return line.isEmpty ? nil : line
-                }
-            } while true
+            while let byte = try await bytes.next(isolation: actor) {
+                if byte == UInt8(ascii: "\n") { return line }
+                guard line.count < maxBytes else { throw Overflow(limit: maxBytes) }
+                line.append(byte)
+            }
+            return line.isEmpty ? nil : line
         }
     }
 
@@ -64,33 +64,25 @@ package enum JSONLines {
                     cursor = 0
                 }
                 scanned = buffer.count
+                guard buffer.count <= maxBytes else { throw Overflow(limit: maxBytes) }
                 if ended {
                     guard !buffer.isEmpty else { return nil }
-                    guard buffer.count <= maxBytes else { throw Overflow(limit: maxBytes) }
-                    let tail = buffer
-                    buffer.removeAll(keepingCapacity: false)
-                    scanned = 0
-                    return tail
+                    defer {
+                        buffer.removeAll(keepingCapacity: false)
+                        scanned = 0
+                    }
+                    return buffer
                 }
                 guard let chunk = try await chunks.next(isolation: actor) else {
                     ended = true
                     continue
                 }
                 guard !chunk.isEmpty else { continue }
-                guard let newline = chunk.firstIndex(of: UInt8(ascii: "\n")) else {
-                    guard buffer.count + chunk.count <= maxBytes else { throw Overflow(limit: maxBytes) }
-                    buffer.append(chunk)
-                    scanned = buffer.count
-                    continue
+                let remaining = maxBytes - buffer.count
+                if chunk.count > remaining, !chunk.prefix(remaining + 1).contains(UInt8(ascii: "\n")) {
+                    throw Overflow(limit: maxBytes)
                 }
-                let head = chunk[..<newline]
-                guard buffer.count + head.count <= maxBytes else { throw Overflow(limit: maxBytes) }
-                let line = buffer.isEmpty ? Data(head) : buffer + head
-                buffer.removeAll(keepingCapacity: true)
-                let remainder = chunk[chunk.index(after: newline)...]
-                if !remainder.isEmpty { buffer.append(remainder) }
-                (cursor, scanned) = (0, 0)
-                return line
+                buffer.append(chunk)
             }
         }
     }
@@ -108,8 +100,8 @@ package enum JSONLines {
         try encoder.encode(value) + [UInt8(ascii: "\n")]
     }
 
-    package static func bytes<S: AsyncSequence<UInt8, Failure>, Failure>(_ source: S) -> Bytes<S.AsyncIterator, Failure> {
-        Bytes(bytes: source.makeAsyncIterator())
+    package static func bytes<S: AsyncSequence<UInt8, Failure>, Failure>(_ source: S, maxBytes: Int = defaultMaxBytes) -> Bytes<S.AsyncIterator, Failure> {
+        Bytes(bytes: source.makeAsyncIterator(), maxBytes: maxBytes)
     }
 
     package static func chunks<S: AsyncSequence<Data, Failure>, Failure>(_ source: S, maxBytes: Int = defaultMaxBytes) -> Chunks<S.AsyncIterator, Failure> {

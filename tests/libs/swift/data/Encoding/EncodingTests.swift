@@ -135,9 +135,9 @@ struct CaseEncodingTests {
 @Suite
 struct JSONLinesTests {
     @Test(arguments: [("{}\n\n[1]\n\"tail\"", ["{}", "", "[1]", "\"tail\""]), ("{}\n", ["{}"]), ("", [])] as [(String, [String?])])
-    func splitsAtNewlines(text: String, expected: [String?]) async {
+    func splitsAtNewlines(text: String, expected: [String?]) async throws {
         var lines: [String?] = []
-        for await line in JSONLines.bytes(Data(text.utf8).async) { lines.append(String(data: line, encoding: .utf8)) }
+        for try await line in JSONLines.bytes(Data(text.utf8).async) { lines.append(String(data: line, encoding: .utf8)) }
         expectNoDifference(lines, expected)
     }
 

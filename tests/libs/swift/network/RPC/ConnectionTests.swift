@@ -93,7 +93,7 @@ struct ConnectionTests {
                 return try await answer
             }
         }
-        #expect(failure.reason.is(\.unreadable))
+        #expect(failure.reason.is(\.decodingFailed))
     }
 
     @Test

@@ -172,7 +172,7 @@ extension DADisk.Description {
         deciding decide: @escaping @Sendable (Element) -> DADissenter? = { _ in nil },
         register: (DASession, UnsafeMutableRawPointer) throws(FileFailure) -> Void,
     ) throws(FileFailure) -> AsyncStream<Element> {
-        guard let session = DASessionCreate(nil) else { throw FileFailure(file: URL(filePath: _PATH_DEV, directoryHint: .isDirectory), reason: .unarbitrated) }
+        guard let session = DASessionCreate(nil) else { throw FileFailure(file: URL(filePath: _PATH_DEV, directoryHint: .isDirectory), reason: .arbitrationUnavailable) }
         let (elements, continuation) = AsyncStream<Element>.makeStream()
         let registration = Registration(session, continuation, deciding: decide)
         try unsafe register(session, registration.context)
@@ -255,7 +255,7 @@ extension DADisk {
         let outcomes = try unsafe Registration<Result<Void, FileFailure>>.open { session, context throws(FileFailure) in
             let named: DADisk? = unsafe DADiskGetBSDName(self).flatMap { (name: UnsafePointer<CChar>) -> DADisk? in unsafe DADiskCreateFromBSDName(nil, session, name) }
             guard let disk = named ?? Description(self)?.volumePath.flatMap({ (volume: URL) -> DADisk? in DADiskCreateFromVolumePath(nil, session, volume as CFURL) }) else {
-                throw FileFailure(file: node, reason: .unarbitrated)
+                throw FileFailure(file: node, reason: .arbitrationUnavailable)
             }
             unsafe request(
                 disk,
@@ -296,8 +296,9 @@ extension DADisk.Approval {
                 }
                 .compactMap { service in
                     defer { _ = IOObjectRelease(service) }
-                    guard unsafe IOObjectConformsTo(service, kIOMediaClass) != 0 else { return nil }
-                    return unsafe IORegistryEntryCreateCFProperty(service, kIOBSDNameKey as CFString, nil, 0)?.takeRetainedValue() as? String
+                    return unsafe IOObjectConformsTo(service, kIOMediaClass) != 0
+                        ? unsafe IORegistryEntryCreateCFProperty(service, kIOBSDNameKey as CFString, nil, 0)?.takeRetainedValue() as? String
+                        : nil
                 }
                 let devices = URL(filePath: _PATH_DEV, directoryHint: .isDirectory)
                 let nodes: [URL] = names.flatMap { name in [devices.appending(path: name), devices.appending(path: "r" + name)] }
@@ -307,14 +308,24 @@ extension DADisk.Approval {
 
     private static func dissent(holding files: [URL], options: Int32) -> DADissenter? {
         let group = UInt32(bitPattern: getpgrp())
+        let selfPID = getpid()
+        let stride = MemoryLayout<pid_t>.stride
         let held: Bool = files.contains { (file: URL) -> Bool in
             let path: String = file.path(percentEncoded: false)
             let size: Int32 = unsafe proc_listpidspath(UInt32(PROC_PGRP_ONLY), group, path, UInt32(options), nil, 0)
-            let holders: [pid_t] = unsafe [pid_t](unsafeUninitializedCapacity: Int(max(size, 0)) / MemoryLayout<pid_t>.stride) { buffer, count in
-                let filled: Int32 = unsafe proc_listpidspath(UInt32(PROC_PGRP_ONLY), group, path, UInt32(options), buffer.baseAddress, Int32(buffer.count * MemoryLayout<pid_t>.stride))
-                count = Int(max(filled, 0)) / MemoryLayout<pid_t>.stride
+            guard size > 0 else { return false }
+            var capacity = Int(size) / stride
+            for _ in 0..<4 {
+                capacity = min(capacity + max(capacity / 4, 16), Int(Int32.max) / stride)
+                let holders: [pid_t] = unsafe [pid_t](unsafeUninitializedCapacity: capacity) { buffer, count in
+                    let filled: Int32 = unsafe proc_listpidspath(UInt32(PROC_PGRP_ONLY), group, path, UInt32(options), buffer.baseAddress, Int32(buffer.count * stride))
+                    count = Int(max(filled, 0)) / stride
+                }
+                if holders.contains(selfPID) { return true }
+                if holders.count < capacity { return false }
+                capacity *= 2
             }
-            return holders.contains(getpid())
+            return false
         }
         return held ? DADissenterCreate(nil, DAReturn(truncatingIfNeeded: kDAReturnBusy), nil) : nil
     }
@@ -331,6 +342,6 @@ extension DADissenter {
         let status: DAReturn = DADissenterGetStatus(self)
         let process: pid_t = DADissenterGetProcessID(self)
         let explanation: [String: Any]? = DADissenterGetStatusString(self).map { (explanation: CFString) -> [String: Any] in [NSLocalizedFailureReasonErrorKey: explanation as String] }
-        return .dissented(NSError(domain: NSMachErrorDomain, code: Int(status), userInfo: explanation), process: process == 0 ? nil : process)
+        return .rejected(NSError(domain: NSMachErrorDomain, code: Int(status), userInfo: explanation), process: process == 0 ? nil : process)
     }
 }
