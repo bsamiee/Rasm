@@ -21,7 +21,11 @@
         "./duplex": "./duplex.ts",
         "./endpoint": "./endpoint.ts",
         "./error": "./error.ts",
-        "./middleware": "./middleware.ts",
+        "./middleware/auth": "./middleware/auth.ts",
+        "./middleware/circuit-breaker": "./middleware/circuit-breaker.ts",
+        "./middleware/deadline": "./middleware/deadline.ts",
+        "./middleware/rate-limit": "./middleware/rate-limit.ts",
+        "./middleware/telemetry": "./middleware/telemetry.ts",
         "./peer": "./peer.ts",
         "./serialization": "./serialization.ts",
         "./subprocess": "./subprocess.ts",
@@ -35,7 +39,11 @@
             "./duplex": "./dist/duplex.js",
             "./endpoint": "./dist/endpoint.js",
             "./error": "./dist/error.js",
-            "./middleware": "./dist/middleware.js",
+            "./middleware/auth": "./dist/middleware/auth.js",
+            "./middleware/circuit-breaker": "./dist/middleware/circuit-breaker.js",
+            "./middleware/deadline": "./dist/middleware/deadline.js",
+            "./middleware/rate-limit": "./dist/middleware/rate-limit.js",
+            "./middleware/telemetry": "./dist/middleware/telemetry.js",
             "./peer": "./dist/peer.js",
             "./serialization": "./dist/serialization.js",
             "./subprocess": "./dist/subprocess.js",
@@ -45,7 +53,8 @@
     },
     "dependencies": {
         "@msgpack/msgpack": "catalog:",
-        "@opentelemetry/semantic-conventions": "catalog:"
+        "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/telemetry": "workspace:*"
     },
     "devDependencies": {
         "effect": "catalog:"

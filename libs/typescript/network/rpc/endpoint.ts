@@ -1,9 +1,9 @@
-import { Cause, Context, Effect, Function, Layer, Logger, Schema, type SchemaAST, Struct } from 'effect';
+import { Cause, Context, Effect, Layer, Logger, Schema, type SchemaAST, Struct } from 'effect';
 import { HttpRouter, HttpServerResponse } from 'effect/http';
 import { OpenRpc, Rpc, RpcClient, RpcGroup, RpcSerialization, RpcServer, RpcTest } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { RpcError } from '#/error';
-import { Middleware } from '#/middleware';
+import { Telemetry } from '#/middleware/telemetry';
 import { Subprocess } from '#/subprocess';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,9 +32,146 @@ const DISCOVER_GROUP = RpcGroup.make(DISCOVER_RPC);
 const UnknownJsonString = Schema.fromJsonString(Schema.Unknown);
 const JsonFromString = Schema.fromJsonString(Schema.Json);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
-const isRpcWithProps = (value: unknown): value is Rpc.AnyWithProps => Rpc.isRpc(value) && Schema.isSchema(value.payloadSchema) && Schema.isSchema(value.successSchema) && Schema.isSchema(value.errorSchema);
+class Endpoint<Rpcs extends Rpc.Any> {
+    // --- [CONSTRUCTORS]
+
+    static readonly make = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>, options?: EndpointOptions) => new Endpoint(group, options);
+
+    readonly group: RpcGroup.RpcGroup<Rpcs>;
+    readonly #info: OpenRpc.OpenRPCInfo;
+    readonly #servers: readonly OpenRpc.OpenRPCServer[] | undefined;
+    readonly #serialization: Layer.Layer<RpcSerialization.RpcSerialization>;
+    readonly #telemetry: boolean;
+    readonly #onInvalidRequest: ((invalid: RpcServer.InvalidRequest) => Effect.Effect<void>) | undefined;
+    #openRpc: OpenRpc.OpenRPCSpec | undefined;
+
+    private constructor(group: RpcGroup.RpcGroup<Rpcs>, options?: EndpointOptions) {
+        this.group = group;
+        this.#info = options?.info ?? { title: 'RPC Endpoint', version: '0.0.0' };
+        this.#servers = options?.servers;
+        this.#serialization = options?.serialization ?? RpcSerialization.layerNdjson;
+        this.#telemetry = options?.telemetry ?? false;
+        this.#onInvalidRequest = options?.onInvalidRequest;
+    }
+
+    // --- [SPEC]
+
+    openRpc(): OpenRpc.OpenRPCSpec {
+        if (this.#openRpc !== undefined) {
+            return this.#openRpc;
+        }
+        const spec = OpenRpc.fromRpcGroup(this.group, { info: this.#info, servers: this.#servers });
+        if (Context.getOrUndefined(this.group.annotations, OpenRpc.Errors) !== undefined) {
+            this.#openRpc = spec;
+            return spec;
+        }
+        const methods = spec.methods.map((method) => {
+            const rpc = this.group.requests.get(method.name);
+            if (!Rpc.isRpc(rpc) || Context.getOrUndefined(rpc.annotations, OpenRpc.Errors) !== undefined || !containsAst(Rpc.exitSchema(rpc).error.ast, RpcError.ast)) {
+                return method;
+            }
+            const existing = method.errors ?? [];
+            const existingCodes = new Set(existing.values().map(Struct.get('code')));
+            return { ...method, errors: [...existing, ...RpcError.openRpcErrors.filter((error) => !existingCodes.has(error.code))] };
+        });
+        this.#openRpc = { ...spec, methods };
+        return this.#openRpc;
+    }
+
+    // --- [SERVERS]
+
+    #serveWithProtocol<Transport>(transportLayer: Layer.Layer<RpcServer.Protocol, never, Transport | RpcSerialization.RpcSerialization>, serverOptions?: BaseServerOptions): Layer.Layer<never, never, Transport | ServerRequirements<Rpcs>> {
+        const { discoverMethod = false, onInvalidRequest = this.#onInvalidRequest, ...rest } = serverOptions ?? {};
+        if (discoverMethod && this.group.requests.has(DISCOVER_RPC._tag)) {
+            throw new Cause.IllegalArgumentError(`RpcGroup already defines ${DISCOVER_RPC._tag}`);
+        }
+        const protocolLayer = transportLayer.pipe(Layer.provide(this.#serialization));
+        const runOptions = { ...rest, onInvalidRequest };
+        const baseGroup = discoverMethod ? this.group.merge(DISCOVER_GROUP) : this.group;
+        const servedGroup = this.#telemetry ? baseGroup.middleware(Telemetry) : baseGroup;
+        const makeServer = RpcServer.make(servedGroup, runOptions).pipe(Effect.forkScoped, Layer.effectDiscard);
+        const withTelemetry = this.#telemetry ? Layer.provide(makeServer, Telemetry.server) : makeServer;
+        const withDiscover = discoverMethod
+            ? Layer.provide(
+                  withTelemetry,
+                  DISCOVER_GROUP.toLayer(
+                      Effect.suspend(() => Schema.encodeEffect(UnknownJsonString)(this.openRpc())).pipe(
+                          Effect.flatMap(Schema.decodeEffect(JsonFromString)),
+                          Effect.orDie,
+                          Effect.map((doc) => ({ 'rpc.discover': () => Effect.succeed(doc) })),
+                      ),
+                  ),
+              )
+            : withTelemetry;
+        return Layer.provide(withDiscover, protocolLayer);
+    }
+
+    serveHttp(
+        serverOptions: Omit<Parameters<typeof RpcServer.layerHttp>[0], 'group'> & {
+            readonly discoveryPath?: HttpRouter.PathInput | undefined;
+            readonly discoverMethod?: boolean | undefined;
+        },
+    ) {
+        const { path, protocol = 'http', streamBufferSize, discoveryPath, ...rest } = serverOptions;
+        if (discoveryPath !== undefined && protocol === 'websocket' && discoveryPath === path) {
+            throw new Cause.IllegalArgumentError(`discoveryPath "${discoveryPath}" collides with WebSocket GET route "${path}"`);
+        }
+        const transport = protocol === 'websocket' ? RpcServer.layerProtocolWebsocket({ path }) : RpcServer.layerProtocolHttp({ path, streamBufferSize });
+        const rpcLayer = this.#serveWithProtocol(transport, rest);
+        return discoveryPath === undefined ? rpcLayer : Layer.merge(rpcLayer, Layer.suspend(() => HttpRouter.add('GET', discoveryPath, HttpServerResponse.jsonUnsafe(this.openRpc()))));
+    }
+
+    serveSocket(serverOptions?: BaseServerOptions) {
+        return this.#serveWithProtocol(RpcServer.layerProtocolSocketServer, serverOptions);
+    }
+
+    serveStdio(serverOptions?: BaseServerOptions & NonNullable<Parameters<typeof RpcServer.layerProtocolStdio>[0]>) {
+        const { onStdinEnd, ...rest } = serverOptions ?? {};
+        return this.#serveWithProtocol(RpcServer.layerProtocolStdio({ onStdinEnd }), rest).pipe(Layer.provideMerge(Layer.succeed(Logger.LogToStderr)(true)));
+    }
+
+    // --- [CLIENTS]
+
+    #makeClient<E, R>(protocol: Layer.Layer<RpcClient.Protocol, E, R>, makeOptions: ClientMakeOptions) {
+        return Effect.gen({ self: this }, function* () {
+            const context = yield* Layer.build(protocol);
+            const client = yield* RpcClient.make(this.group, makeOptions).pipe(Effect.provide(context));
+            return this.#telemetry ? Telemetry.wrapClient(client) : client;
+        });
+    }
+
+    clientHttp(url: string, clientOptions?: ClientMakeOptions & Omit<Parameters<typeof RpcClient.layerProtocolHttp>[0], 'url'>) {
+        const [makeOptions, httpOptions] = splitClientOptions(clientOptions ?? {});
+        return this.#makeClient(RpcClient.layerProtocolHttp({ url, ...httpOptions }).pipe(Layer.provide(this.#serialization)), makeOptions);
+    }
+
+    clientWebSocket(url: Parameters<typeof Socket.layerWebSocket>[0], clientOptions?: SocketClientOptions & NonNullable<Parameters<typeof Socket.layerWebSocket>[1]>) {
+        const [makeOptions, { openTimeout, protocols, headers, highWaterMark, ...socketProtocol }] = splitClientOptions(clientOptions ?? {});
+        const protocol = RpcClient.layerProtocolSocket(socketProtocol).pipe(Layer.provide(Socket.layerWebSocket(url, { openTimeout, protocols, headers, highWaterMark })), Layer.provide(this.#serialization));
+        return this.#makeClient(protocol, makeOptions);
+    }
+
+    clientSocket(clientOptions?: SocketClientOptions) {
+        const [makeOptions, socketProtocol] = splitClientOptions(clientOptions ?? {});
+        return this.#makeClient(RpcClient.layerProtocolSocket(socketProtocol).pipe(Layer.provide(this.#serialization)), makeOptions);
+    }
+
+    clientSubprocess<E, R>(spawn: Parameters<typeof Subprocess.layerProtocol<E, R>>[0], clientOptions?: ClientMakeOptions & NonNullable<Parameters<typeof Subprocess.layerProtocol>[1]>) {
+        const [makeOptions, subprocessProtocol] = splitClientOptions(clientOptions ?? {});
+        return this.#makeClient(Subprocess.layerProtocol(spawn, subprocessProtocol).pipe(Layer.provide(this.#serialization)), makeOptions);
+    }
+
+    testClient(clientOptions?: Omit<NonNullable<Parameters<typeof RpcTest.makeClient>[1]>, 'flatten'>): Effect.Effect<RpcClient.RpcClient<Rpcs>, never, Parameters<typeof RpcTest.makeClient<Rpcs>>[0] extends RpcGroup.RpcGroup<infer G> ? Effect.Services<ReturnType<typeof RpcTest.makeClient<G, false>>> : never> {
+        if (!this.#telemetry) {
+            return RpcTest.makeClient(this.group, clientOptions);
+        }
+        return RpcTest.makeClient(this.group.middleware(Telemetry), clientOptions).pipe(Effect.provide(Telemetry.server), Effect.map(Telemetry.wrapClient));
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const containsAst = (node: SchemaAST.AST, target: SchemaAST.AST, seen = new Set<SchemaAST.AST>()): boolean => {
     if (node === target) {
@@ -51,167 +188,6 @@ const containsAst = (node: SchemaAST.AST, target: SchemaAST.AST, seen = new Set<
 };
 
 const splitClientOptions = <O extends ClientMakeOptions>({ spanPrefix, spanAttributes, generateRequestId, disableTracing, ...rest }: O) => [{ spanPrefix, spanAttributes, generateRequestId, disableTracing }, rest] as const;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const make = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>, options?: EndpointOptions) => {
-    const info = options?.info ?? { title: 'RPC Endpoint', version: '0.0.0' };
-    const servers = options?.servers;
-    const serialization = options?.serialization ?? RpcSerialization.layerNdjson;
-    const telemetry = options?.telemetry ?? false;
-    const defaultOnInvalidRequest = options?.onInvalidRequest;
-    const preInstrumented = telemetry
-        ? new Set(
-              group.requests
-                  .entries()
-                  .filter(([, rpc]) => isRpcWithProps(rpc) && rpc.middlewares.values().some((middleware) => middleware.key === Middleware.Telemetry.key))
-                  .map(([tag]) => tag),
-          )
-        : undefined;
-    const telemetryOnRequest = preInstrumented === undefined ? undefined : <X, E, R>(effect: Effect.Effect<X, E, R>, request: { readonly tag: string }): Effect.Effect<X, E, R> => (preInstrumented.has(request.tag) ? effect : Middleware.Telemetry.onRequest(effect, request));
-    let cachedDoc: OpenRpc.OpenRPCSpec | null = null;
-
-    const openRpc = (): OpenRpc.OpenRPCSpec => {
-        if (cachedDoc !== null) {
-            return cachedDoc;
-        }
-        const spec = OpenRpc.fromRpcGroup(group, { info, servers });
-        if (Context.getOrUndefined(group.annotations, OpenRpc.Errors) !== undefined) {
-            cachedDoc = spec;
-            return spec;
-        }
-        const methods = spec.methods.map((method) => {
-            const rpc = group.requests.get(method.name);
-            if (!isRpcWithProps(rpc) || Context.getOrUndefined(rpc.annotations, OpenRpc.Errors) !== undefined || !containsAst(Rpc.exitSchema(rpc).error.ast, RpcError.ast)) {
-                return method;
-            }
-            const existing = method.errors ?? [];
-            const existingCodes = new Set(existing.values().map(Struct.get('code')));
-            return { ...method, errors: [...existing, ...RpcError.openRpcErrors.filter((error) => !existingCodes.has(error.code))] };
-        });
-        cachedDoc = { ...spec, methods };
-        return cachedDoc;
-    };
-
-    const serveWithProtocol = <Transport>(transportLayer: Layer.Layer<RpcServer.Protocol, never, Transport | RpcSerialization.RpcSerialization>, serverOptions?: BaseServerOptions): Layer.Layer<never, never, Transport | ServerRequirements<Rpcs>> => {
-        const { discoverMethod = false, onInvalidRequest = defaultOnInvalidRequest, ...rest } = serverOptions ?? {};
-        if (discoverMethod && group.requests.has(DISCOVER_RPC._tag)) {
-            throw new Cause.IllegalArgumentError(`RpcGroup already defines ${DISCOVER_RPC._tag}`);
-        }
-        const protocolLayer = transportLayer.pipe(Layer.provide(serialization));
-        const runOptions = { ...rest, onInvalidRequest, onRequest: telemetryOnRequest };
-        const serverLayer = discoverMethod
-            ? RpcServer.make(group.merge(DISCOVER_GROUP), runOptions).pipe(
-                  Effect.forkScoped,
-                  Layer.effectDiscard,
-                  Layer.provide(
-                      DISCOVER_GROUP.toLayer(
-                          Effect.suspend(() => Schema.encodeEffect(UnknownJsonString)(openRpc())).pipe(
-                              Effect.flatMap(Schema.decodeEffect(JsonFromString)),
-                              Effect.orDie,
-                              Effect.map((doc) => ({ 'rpc.discover': () => Effect.succeed(doc) })),
-                          ),
-                      ),
-                  ),
-              )
-            : RpcServer.make(group, runOptions).pipe(Effect.forkScoped, Layer.effectDiscard);
-        return serverLayer.pipe(Layer.provide(protocolLayer));
-    };
-
-    const makeClient = Effect.fnUntraced(function* <E, R>(protocol: Layer.Layer<RpcClient.Protocol, E, R>, makeOptions: ClientMakeOptions) {
-        const context = yield* Layer.build(protocol);
-        const client = yield* RpcClient.make(group, makeOptions).pipe(Effect.provide(context));
-        return telemetry ? Middleware.Telemetry.wrapClient(client) : client;
-    });
-
-    const serveHttp = (
-        serverOptions: Omit<Parameters<typeof RpcServer.layerHttp>[0], 'group'> & {
-            readonly discoveryPath?: HttpRouter.PathInput | undefined;
-            readonly discoverMethod?: boolean | undefined;
-        },
-    ) => {
-        const { path, protocol = 'http', streamBufferSize, discoveryPath, ...rest } = serverOptions;
-        if (discoveryPath !== undefined && protocol === 'websocket' && discoveryPath === path) {
-            throw new Cause.IllegalArgumentError(`discoveryPath "${discoveryPath}" collides with WebSocket GET route "${path}"`);
-        }
-        const transport = protocol === 'websocket' ? RpcServer.layerProtocolWebsocket({ path }) : RpcServer.layerProtocolHttp({ path, streamBufferSize });
-        const rpcLayer = serveWithProtocol(transport, rest);
-        return discoveryPath === undefined
-            ? rpcLayer
-            : Layer.merge(
-                  rpcLayer,
-                  HttpRouter.use((router) => router.add('GET', discoveryPath, HttpServerResponse.jsonUnsafe(openRpc()))),
-              );
-    };
-
-    const serveSocket = (serverOptions?: BaseServerOptions) => serveWithProtocol(RpcServer.layerProtocolSocketServer, serverOptions);
-
-    const serveStdio = (serverOptions?: BaseServerOptions & NonNullable<Parameters<typeof RpcServer.layerProtocolStdio>[0]>) => {
-        const { onStdinEnd, ...rest } = serverOptions ?? {};
-        return serveWithProtocol(RpcServer.layerProtocolStdio({ onStdinEnd }), rest).pipe(Layer.provideMerge(Layer.succeed(Logger.LogToStderr)(true)));
-    };
-
-    const clientHttp = (url: string, clientOptions?: ClientMakeOptions & Omit<Parameters<typeof RpcClient.layerProtocolHttp>[0], 'url'>) => {
-        const [makeOptions, httpOptions] = splitClientOptions(clientOptions ?? {});
-        return makeClient(RpcClient.layerProtocolHttp({ url, ...httpOptions }).pipe(Layer.provide(serialization)), makeOptions);
-    };
-
-    const clientWebSocket = (url: Parameters<typeof Socket.layerWebSocket>[0], clientOptions?: SocketClientOptions & NonNullable<Parameters<typeof Socket.layerWebSocket>[1]>) => {
-        const [makeOptions, { openTimeout, protocols, headers, highWaterMark, ...socketProtocol }] = splitClientOptions(clientOptions ?? {});
-        const protocol = RpcClient.layerProtocolSocket(socketProtocol).pipe(Layer.provide(Socket.layerWebSocket(url, { openTimeout, protocols, headers, highWaterMark })), Layer.provide(serialization));
-        return makeClient(protocol, makeOptions);
-    };
-
-    const clientSocket = (clientOptions?: SocketClientOptions) => {
-        const [makeOptions, socketProtocol] = splitClientOptions(clientOptions ?? {});
-        return makeClient(RpcClient.layerProtocolSocket(socketProtocol).pipe(Layer.provide(serialization)), makeOptions);
-    };
-
-    const clientSubprocess = <E, R>(spawn: Parameters<typeof Subprocess.layerProtocol<E, R>>[0], clientOptions?: ClientMakeOptions & NonNullable<Parameters<typeof Subprocess.layerProtocol>[1]>) => {
-        const [makeOptions, subprocessProtocol] = splitClientOptions(clientOptions ?? {});
-        return makeClient(Subprocess.layerProtocol(spawn, subprocessProtocol).pipe(Layer.provide(serialization)), makeOptions);
-    };
-
-    const testClient = (clientOptions?: Omit<NonNullable<Parameters<typeof RpcTest.makeClient>[1]>, 'flatten'>) => {
-        if (telemetryOnRequest === undefined) {
-            return RpcTest.makeClient(group, clientOptions);
-        }
-        return Effect.gen(function* () {
-            let clientWrite: (response: Parameters<Parameters<typeof RpcServer.makeNoSerialization<Rpcs>>[1]['onFromServer']>[0]) => Effect.Effect<void> = Function.constant(Effect.void);
-            const server = yield* RpcServer.makeNoSerialization(group, {
-                disableFatalDefects: clientOptions?.disableFatalDefects,
-                spanPrefix: clientOptions?.spanPrefix,
-                spanAttributes: clientOptions?.spanAttributes,
-                onFromServer: (response) => clientWrite(response),
-            });
-            const created = yield* RpcClient.makeNoSerialization(group, {
-                supportsAck: true,
-                spanPrefix: clientOptions?.spanPrefix,
-                spanAttributes: clientOptions?.spanAttributes,
-                onFromClient: ({ message }) => server.write(0, message, { onRequest: telemetryOnRequest }),
-            });
-            clientWrite = created.write;
-            return Middleware.Telemetry.wrapClient(created.client);
-        });
-    };
-
-    return {
-        group,
-        openRpc,
-        serveHttp,
-        serveSocket,
-        serveStdio,
-        clientHttp,
-        clientWebSocket,
-        clientSocket,
-        clientSubprocess,
-        testClient,
-    };
-};
-
-const Endpoint = {
-    make,
-} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
