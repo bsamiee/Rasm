@@ -1,2 +1,0 @@
-Baseline grids, layout grids, and document grid preferences join here
-Guides and margins stay in document/

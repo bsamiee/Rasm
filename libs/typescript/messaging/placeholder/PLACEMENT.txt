@@ -1,2 +1,0 @@
-Asynchronous messaging transports, brokers, socket protocols, and push delivery SDKs naming no vendor join here, with no generic broker wrapper
-Each protocol takes a folder of its own beside kafka, nats, mqtt, amqp, zeromq, and webhooks, composing through @rasm/cloudevents, @rasm/event-contracts, and effect

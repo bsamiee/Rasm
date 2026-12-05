@@ -1,6 +1,0 @@
-Root holds package.json, tsconfig.json, error.ts, quran.ts, and this file.
-Text settings, direction, UTF-16 spans, and offset mapping go in text/. Faces and their tables go in font/.
-Bidi levels, glyph shaping, and outline profiles go in shaping/. Line fitting, kerning, columns, and verse go in composition/.
-Script detection and family-specific behavior go in script-families/. Each operation dispatches through its own script policy using ScriptFamily keys.
-Quran corpus selection and mark formatting belong to quran.ts and load their optional dependencies through their own entry point.
-The UXP bundle reaches text/style.ts, text/direction.ts, text/justification-rank.ts, font/source.ts, font/tag.ts, script-families/script-family.ts, and script-families/perso-arabic/style.ts. Keep ICU, HarfBuzz, fontkit, and Node builtins outside those import paths.

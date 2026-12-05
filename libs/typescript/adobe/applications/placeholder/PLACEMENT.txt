@@ -1,3 +1,0 @@
-The next Adobe application joins here (Bridge, Lightroom Classic) as a package folder named for the application
-Its package takes the template folders: scripting, events, document, text, export, workspace, preferences, requests
-Application packages import platform and field packages, never another application package

@@ -1,2 +1,0 @@
-Text frame columns, span and split columns, and column rules join here
-Page margin columns stay in document/
