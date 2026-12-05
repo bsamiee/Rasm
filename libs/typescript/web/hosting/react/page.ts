@@ -1,41 +1,21 @@
-import { Array, Data, Record, Result, Schema, SchemaAST, String } from 'effect';
-import { type CSSProperties, createElement, type HTMLAttributes, type HtmlHTMLAttributes, type ReactElement } from 'react';
+import { Array, Data, Function, Predicate, Record, Result, Schema, SchemaAST, String } from 'effect';
+import { find, hastToReact, html } from 'property-information';
+import { createElement, type HTMLAttributes, type HtmlHTMLAttributes, type ReactElement } from 'react';
+import styleToJS from 'style-to-js';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type HtmlProps = Omit<HtmlHTMLAttributes<HTMLHtmlElement>, 'children' | 'dangerouslySetInnerHTML' | 'lang' | 'dir'>;
-type BodyProps = Omit<HTMLAttributes<HTMLBodyElement>, 'children' | 'dangerouslySetInnerHTML'>;
 interface DocumentAttributes {
     readonly lang?: string | undefined;
     readonly dir?: typeof Direction.Type | undefined;
-    readonly htmlProps?: HtmlProps | undefined;
-    readonly bodyProps?: BodyProps | undefined;
+    readonly htmlProps?: Omit<HtmlHTMLAttributes<HTMLHtmlElement>, 'children' | 'dangerouslySetInnerHTML' | 'lang' | 'dir'> | undefined;
+    readonly bodyProps?: Omit<HTMLAttributes<HTMLBodyElement>, 'children' | 'dangerouslySetInnerHTML'> | undefined;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const GLOBAL_HTML_PROPS: Record.ReadonlyRecord<string, string> = {
-    class: 'className',
-    tabindex: 'tabIndex',
-    contenteditable: 'contentEditable',
-    spellcheck: 'spellCheck',
-    autocapitalize: 'autoCapitalize',
-    autocorrect: 'autoCorrect',
-    autofocus: 'autoFocus',
-    accesskey: 'accessKey',
-    enterkeyhint: 'enterKeyHint',
-    inputmode: 'inputMode',
-    itemscope: 'itemScope',
-    itemtype: 'itemType',
-    itemprop: 'itemProp',
-    itemref: 'itemRef',
-    itemid: 'itemID',
-    'xml:lang': 'xmlLang',
-    popovertarget: 'popoverTarget',
-    popovertargetaction: 'popoverTargetAction',
-};
-const BOOLEAN_HTML_ATTRS: ReadonlySet<string> = new Set(['hidden', 'inert', 'itemscope', 'autofocus']);
 const EVENT_HANDLER_ATTR = /^on[a-z]/u;
+const HTML_OMIT_ATTRS: ReadonlySet<string> = new Set(['lang', 'dir']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,7 +30,10 @@ class Page<S extends Schema.Codec<unknown, unknown> = typeof Schema.Void> extend
     // --- [DESCRIPTORS]
 
     static readonly Direction = Direction;
-    static readonly toReactProps = (attributes: Iterable<{ readonly name: string; readonly value: string }>, omit?: ReadonlySet<string>): Record.ReadonlyRecord<string, unknown> =>
+
+    // --- [ATTRIBUTES]
+
+    static readonly #toReactProps = (attributes: Iterable<{ readonly name: string; readonly value: string }>, omit?: ReadonlySet<string>): Record.ReadonlyRecord<string, unknown> =>
         Record.fromEntries(
             Array.filterMap(attributes, ({ name, value }): Result.Result<readonly [string, unknown], void> => {
                 const lower = String.toLowerCase(name);
@@ -58,16 +41,31 @@ class Page<S extends Schema.Codec<unknown, unknown> = typeof Schema.Void> extend
                     return Result.failVoid;
                 }
                 if (lower === 'style') {
-                    const parsed = parseInlineStyle(value);
-                    return Object.keys(parsed).length === 0 ? Result.failVoid : Result.succeed(['style', parsed] as const);
+                    return Result.try({ try: () => styleToJS(value, { reactCompat: true }), catch: Function.constVoid }).pipe(
+                        Result.filterOrFail(Predicate.not(Record.isEmptyRecord), Function.constVoid),
+                        Result.map((parsed) => ['style', parsed] as const),
+                    );
                 }
-                const reactKey = GLOBAL_HTML_PROPS[lower] ?? name;
-                if (BOOLEAN_HTML_ATTRS.has(lower)) {
-                    return Result.succeed([reactKey, value === '' || String.toLowerCase(value) === lower || value === 'true'] as const);
-                }
-                return Result.succeed([reactKey, value] as const);
+                const info = find(html, lower);
+                const mapped = info.defined ? (hastToReact[info.property] ?? info.property) : lower;
+                const reactKey = lower.startsWith('data-') || lower.startsWith('aria-') ? lower : mapped;
+                const propValue = info.boolean || (info.overloadedBoolean && (value === '' || String.toLowerCase(value) === lower)) ? true : value;
+                return Result.succeed([reactKey, propValue] as const);
             }),
         );
+
+    static readonly documentAttributes = (htmlAttributes: Iterable<{ readonly name: string; readonly value: string }>, bodyAttributes: Iterable<{ readonly name: string; readonly value: string }> = []) => {
+        const htmlEntries = [...htmlAttributes];
+        const rawLang = htmlEntries.find(({ name }) => String.toLowerCase(name) === 'lang')?.value;
+        const rawDir = htmlEntries.find(({ name }) => String.toLowerCase(name) === 'dir')?.value;
+        const normalizedDir = rawDir === undefined ? undefined : String.toLowerCase(rawDir);
+        return {
+            lang: rawLang !== undefined && String.isNonEmpty(rawLang) ? rawLang : undefined,
+            dir: Schema.is(Direction)(normalizedDir) ? normalizedDir : undefined,
+            htmlProps: Page.#toReactProps(htmlEntries, HTML_OMIT_ATTRS),
+            bodyProps: Page.#toReactProps(bodyAttributes),
+        };
+    };
 
     // --- [PROPERTIES]
 
@@ -98,25 +96,6 @@ class Page<S extends Schema.Codec<unknown, unknown> = typeof Schema.Void> extend
         return createElement('html', htmlAttributes, createElement('head', head === undefined ? null : { dangerouslySetInnerHTML: { __html: head } }), createElement('body', bodyAttributes, this.render(value), json === undefined ? null : createElement('script', { id: this.data.id, type: 'application/json' }, json)));
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const parseInlineStyle = (raw: string): CSSProperties => {
-    const entries = Array.filterMap(raw.split(';'), (declaration) => {
-        const colon = declaration.indexOf(':');
-        if (colon <= 0) {
-            return Result.failVoid;
-        }
-        const property = declaration.slice(0, colon).trim();
-        const value = declaration.slice(colon + 1).trim();
-        if (!String.isNonEmpty(property) || !String.isNonEmpty(value)) {
-            return Result.failVoid;
-        }
-        const key = property.startsWith('--') ? property : property.replaceAll(/-(?<letter>[a-z])/gu, (_, letter: string) => String.toUpperCase(letter));
-        return Result.succeed([key, value] as const);
-    });
-    return Record.fromEntries(entries) as CSSProperties;
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

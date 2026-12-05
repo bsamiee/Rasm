@@ -72,7 +72,9 @@
         "@opentelemetry/semantic-conventions": "catalog:",
         "entities": "catalog:",
         "parse5": "catalog:",
-        "structured-headers": "catalog:"
+        "property-information": "catalog:",
+        "structured-headers": "catalog:",
+        "style-to-js": "catalog:"
     },
     "devDependencies": {
         "@cloudflare/build-output-utils": "catalog:",
