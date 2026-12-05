@@ -3,10 +3,24 @@ import { Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { Tag } from '#/font/tables';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Direction } from '#/style/direction';
-import { Alignment, Rank, Spacing } from '#/style/justification';
+import { JustificationRank } from '#/style/justification-rank';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const LineAlignment = Schema.Literals(['start', 'center', 'end', 'justified']);
+const Alignment = Schema.TaggedUnion({
+    Aligned: { side: LineAlignment.pick(['start', 'center', 'end']) },
+    Justified: {
+        last: LineAlignment.annotate({ description: 'Last line alignment, justified filling the measure' }).pipe(Schema.withConstructorDefault(Effect.succeed('start'))),
+        single: LineAlignment.annotate({ description: 'Alignment of a justified line holding one word' }).pipe(Schema.withConstructorDefault(Effect.succeed('justified'))),
+    },
+});
+const Spacing = Schema.Struct(
+    Record.map({ word: 1, letter: 0, glyph: 1 }, (value) => {
+        const range = Schema.Struct(Struct.Record(['min', 'desired', 'max'], Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(value))))).check(Schema.makeFilter(({ min, desired, max }) => min <= desired && desired <= max, { expected: 'min <= desired <= max' }));
+        return range.pipe(Schema.withConstructorDefault(Effect.sync(() => range.make({}))));
+    }),
+);
 const FeatureValue = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Height = Schema.TaggedUnion({
     Auto: {
@@ -31,8 +45,8 @@ const Leading = Schema.Struct({
     ),
 });
 const Ranks = Schema.Struct({
-    ...Record.map({ word: 0, alternates: 1, letter: 9, glyph: 10 }, (rank) => Rank.pipe(Schema.withConstructorDefault(Effect.succeed(rank)))),
-    words: Schema.Record(ScriptFamily, Schema.optionalKey(Rank))
+    ...Record.map({ word: 0, alternates: 1, letter: 9, glyph: 10 }, (rank) => JustificationRank.pipe(Schema.withConstructorDefault(Effect.succeed(rank)))),
+    words: Schema.Record(ScriptFamily, Schema.optionalKey(JustificationRank))
         .annotate({ description: 'Word space ranks by script family of the run, over word' })
         .pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
 });
