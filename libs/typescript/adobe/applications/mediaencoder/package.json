@@ -38,7 +38,6 @@
     },
     "dependencies": {
         "@rasm/object-model": "workspace:*",
-        "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*"
     },
     "devDependencies": {

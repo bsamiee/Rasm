@@ -37,7 +37,6 @@ interface InterfaceIndex {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SEPARATOR = ' > ';
-const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
 const REFERENCE = /^@\p{L}(?<ref>\p{Nd}+)$/u;
 const APPLICATION = Element.ReadScope.cases.application.make({});
 const FILL_LIMIT = 200;
@@ -89,18 +88,9 @@ const formatValue =
                 record: ({ fields }) => `{${Record.collect(fields, (field, each) => `${field}: ${formatValue(kind)(each)}`).join(', ')}}`,
             }),
         );
-const segment = (text: string) =>
-    Iterator.from(WORDS.segment(text))
-        .filter(({ isWordLike }) => isWordLike === true)
-        .map((word) => word.segment)
-        .toArray();
-const holds = (step: string) => {
-    const [wanted, same] = [segment(step), Array.makeEquivalence(Query.Equivalence)];
-    return (name: string) => Query.Equivalence(name, step) || Array.window(segment(name), wanted.length).some((run) => same(run, wanted));
-};
 const split = (at: string) => {
     const segments = String.split(at, '>').map(String.trim).filter(String.isNonEmpty);
-    const tests = Array.dropRight(segments, 1).map(holds);
+    const tests = Array.dropRight(segments, 1).map(Query.containsWords);
     return {
         last: Option.getOrElse(Array.last(segments), () => ''),
         descends: (above: readonly string[]) => Array.isReadonlyArrayEmpty(above.reduce((left, held) => (Option.exists(Array.head(left), (test) => test(held)) ? Array.drop(left, 1) : left), tests)),
@@ -215,7 +205,7 @@ const seek = (read: InterfaceIndex, at: string, recalled: Option.Option<ReturnTy
         onNone: () => {
             const { last, descends } = split(at);
             const pools: readonly (readonly Node[])[] = [nodes, ...Option.toArray(recalled).map((map) => map.nodes)];
-            const tiers = Array.cartesian(pools, [(name: string) => Query.Equivalence(name, last), holds(last)]);
+            const tiers = Array.cartesian(pools, [(name: string) => Query.Equivalence(name, last), Query.containsWords(last)]);
             const found = Array.findFirst(tiers, ([pool, test]) =>
                 Option.liftPredicate(
                     pool.filter((each) => Option.exists(each.name, test) && descends(each.above)),

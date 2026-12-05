@@ -7,9 +7,6 @@
         },
         {
             "path": "../../platform/object-model/tsconfig.lib.json"
-        },
-        {
-            "path": "../../../data/search"
         }
     ]
 }

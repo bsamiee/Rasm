@@ -17,9 +17,6 @@
             "entry": [],
             "project": []
         },
-        "libs/typescript/adobe/applications/mediaencoder": {
-            "ignoreDependencies": ["@rasm/search"]
-        },
         "libs/typescript/graphics/harfbuzz": {
             "ignoreDependencies": ["@types/emscripten"]
         },

@@ -6,7 +6,7 @@ import { Cause, Effect, Option, Schema } from 'effect';
 
 const Wire = Schema.Union([
     Schema.TaggedStruct('Value', { value: Schema.optionalKey(Schema.Json) }),
-    Unmatched.stated,
+    Unmatched.Stated,
     Schema.TaggedStruct('IllegalArgument', { message: Schema.String }),
     Schema.TaggedStruct('Thrown', { message: Schema.String, number: Schema.optionalKey(Schema.Finite), line: Schema.optionalKey(Schema.Int) }),
 ]).pipe(Schema.toTaggedUnion('_tag'));

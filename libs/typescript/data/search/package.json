@@ -1,7 +1,7 @@
 {
     "name": "@rasm/search",
     "version": "0.1.0",
-    "description": "Fuzzy name ranking, failed lookups naming near matches, and decimal digits of every Intl numbering system",
+    "description": "Unicode fuzzy name ranking, locale word matching, and failed lookups naming near matches",
     "license": "MIT",
     "repository": {
         "type": "git",
