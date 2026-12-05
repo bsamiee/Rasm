@@ -11,6 +11,7 @@
         "./mod": "./mod.ts",
         "./engine": "./engine.ts",
         "./ui": "./ui.ts",
+        "./element": "./element.ts",
         "./ledger": "./session/ledger.ts",
         "./skills": "./session/skills.ts",
         "./bash": "./session/bash.ts",
