@@ -1,7 +1,7 @@
 import type { Action } from '@rasm/agent-policy/action';
 import type { Invocation } from '@rasm/shell/invocation';
 import type { Frozen, ToolCallInput, ToolCallResult } from 'claude-code';
-import { Context, Data, DateTime, Effect, Exit, HashMap, Layer, Match, Option, Schema, SubscriptionRef } from 'effect';
+import { Array, Context, Data, DateTime, Effect, Exit, HashMap, Layer, Match, Option, Schema, Struct, SubscriptionRef } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,73 +25,68 @@ class Use extends Data.Class<{
     readonly programs: readonly Program[];
     readonly changes: readonly Change[];
 }> {}
-const Answer = Schema.Union([
+const ToolAnswer = Schema.Union([
     Schema.Struct({ tool: Schema.Literals(['Write', 'Edit']), result: Schema.Struct({ filePath: Schema.String, staged: Schema.optional(Schema.Boolean) }) }),
-    Schema.Struct({ tool: Schema.Literal('NotebookEdit'), result: Schema.Struct({ notebook_path: Schema.String }) }),
+    Schema.Struct({ tool: Schema.Literal('NotebookEdit'), result: Schema.Struct({ notebook_path: Schema.String, error: Schema.optional(Schema.String) }) }),
     Schema.Struct({ tool: Schema.Literal('Bash'), result: Schema.Struct({ gitOperation: Schema.optional(Schema.Struct({ commit: Schema.optional(Schema.Struct({ sha: Schema.String })) })) }) }),
 ]);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const read = (tool: string, answered: Option.Option<ToolCallResult>): Facts =>
-    Option.match(
-        Option.flatMap(answered, (result) => Schema.decodeUnknownOption(Answer)({ ...result, tool })),
-        {
-            onNone: () => ({}),
-            onSome: (answer) =>
-                Match.value(answer).pipe(
-                    Match.discriminator('tool')('Write', 'Edit', ({ result: { filePath, staged } }): Facts => ({ changes: staged === true ? [] : [new Change({ path: filePath, removed: false })] })),
-                    Match.discriminator('tool')('NotebookEdit', ({ result: { notebook_path: path } }): Facts => ({ changes: [new Change({ path, removed: false })] })),
-                    Match.discriminator('tool')('Bash', ({ result: { gitOperation } }): Facts => (gitOperation?.commit === undefined ? {} : { commit: Option.some(gitOperation.commit.sha) })),
-                    Match.exhaustive,
-                ),
-        },
-    );
-const parse = (invocations: readonly Invocation[]): Facts => ({
-    programs: invocations.flatMap((invocation) =>
-        Option.toArray(invocation.name).map(
-            (program) =>
-                new Program({
-                    program,
-                    path: invocation.path,
-                    operands: invocation.operands.flatMap(({ word }) => Option.toArray(word.text)),
-                    cwd: invocation.cwd,
-                }),
-        ),
-    ),
-    changes: invocations
-        .flatMap(({ writes, deletes }) => [
-            { fields: writes, removed: false },
-            { fields: deletes, removed: true },
-        ])
-        .flatMap(({ fields, removed }) => fields.flatMap(({ text }) => Option.toArray(text)).map((path) => new Change({ path, removed }))),
-});
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Ledger extends Context.Service<Ledger>()('@rasm/claude-code/session/ledger', {
-    make: Effect.gen(function* () {
-        const uses = yield* SubscriptionRef.make(HashMap.empty<string, Use>());
-        const apply = (call: string, facts: Facts) =>
-            SubscriptionRef.update(
-                uses,
-                HashMap.modify(call, (was) => new Use({ ...was, ...facts, changes: [...was.changes, ...(facts.changes ?? [])] })),
-            );
-        const settle = (call: string, facts: Facts) => Effect.flatMap(DateTime.now, (end) => apply(call, { ...facts, end: Option.some(end) }));
-        return {
-            uses,
-            track: Effect.fnUntraced(function* <E, R>(e: Frozen<ToolCallInput>, asked: Option.Option<Command>, run: Effect.Effect<ToolCallResult, E, R>) {
-                const use = new Use({ call: e.tool_use_id, agent: Option.fromUndefinedOr(e.agentId), tool: e.tool, asked, ran: asked, rules: [], start: yield* DateTime.now, end: Option.none(), commit: Option.none(), programs: [], changes: [] });
-                yield* SubscriptionRef.update(uses, HashMap.set(use.call, use));
-                return yield* Effect.onExit(run, (exit) => settle(use.call, read(e.tool, Exit.getSuccess(exit))));
-            }),
-            amend: (call: string, { invocations, ...facts }: Pick<Facts, 'ran' | 'rules'> & { readonly invocations?: readonly Invocation[] }) => apply(call, { ...facts, ...(invocations === undefined ? {} : parse(invocations)) }),
-        };
-    }),
+    make: Effect.map(SubscriptionRef.make(HashMap.empty<string, Use>()), (uses) => ({
+        uses,
+        track: <E, R>(e: Frozen<ToolCallInput>, asked: Option.Option<Command>, run: Effect.Effect<ToolCallResult, E, R>) => trackUse(uses, e, asked, run),
+        amend: (call: string, { invocations, ...facts }: Pick<Facts, 'ran' | 'rules'> & { readonly invocations?: readonly Invocation[] }) => applyFacts(uses, call, { ...facts, ...(invocations === undefined ? {} : parseInvocations(invocations)) }),
+    })),
 }) {
+    static readonly Use = Use;
     static readonly layer = Layer.effect(this, this.make);
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const applyFacts = (uses: SubscriptionRef.SubscriptionRef<HashMap.HashMap<string, Use>>, call: string, facts: Facts) =>
+    SubscriptionRef.updateSome(uses, (held) => Option.map(HashMap.get(held, call), (was) => HashMap.set(held, call, new Use({ ...was, ...facts, rules: [...was.rules, ...(facts.rules ?? [])], programs: [...was.programs, ...(facts.programs ?? [])], changes: [...was.changes, ...(facts.changes ?? [])] }))));
+const readResultFacts = (tool: string, answered: Option.Option<ToolCallResult>): Facts =>
+    Option.match(
+        Option.flatMap(
+            Option.filter(answered, (result) => result.deny === undefined && result.isError !== true),
+            (result) => Schema.decodeUnknownOption(ToolAnswer)({ ...result, tool }),
+        ),
+        {
+            onNone: () => ({}),
+            onSome: Match.type<typeof ToolAnswer.Type>().pipe(
+                Match.discriminator('tool')('Write', 'Edit', ({ result: { filePath, staged } }): Facts => (staged === true ? {} : { changes: [new Change({ path: filePath, removed: false })] })),
+                Match.discriminator('tool')('NotebookEdit', ({ result: { notebook_path: path, error } }): Facts => (error === undefined ? { changes: [new Change({ path, removed: false })] } : {})),
+                Match.discriminator('tool')('Bash', ({ result: { gitOperation } }): Facts => (gitOperation?.commit === undefined ? {} : { commit: Option.some(gitOperation.commit.sha) })),
+                Match.exhaustive,
+            ),
+        },
+    );
+const invocationProgram = (invocation: Invocation) => Option.map(invocation.name, (program) => new Program({ program, path: invocation.path, operands: Array.getSomes(invocation.operands.map(Struct.get('word')).map(Struct.get('text'))), cwd: invocation.cwd }));
+const invocationChanges = (invocation: Invocation): readonly Change[] => [...Array.getSomes(invocation.writes.map(Struct.get('text'))).map((path) => new Change({ path, removed: false })), ...Array.getSomes(invocation.deletes.map(Struct.get('text'))).map((path) => new Change({ path, removed: true }))];
+const parseInvocations = (invocations: readonly Invocation[]): Facts => ({
+    programs: Array.getSomes(invocations.map(invocationProgram)),
+    changes: invocations.flatMap(invocationChanges),
+});
+const claimUse = Effect.fnUntraced(function* (uses: SubscriptionRef.SubscriptionRef<HashMap.HashMap<string, Use>>, e: Frozen<ToolCallInput>, asked: Option.Option<Command>) {
+    const start = yield* DateTime.now;
+    const use = new Use({ call: e.tool_use_id, agent: Option.fromUndefinedOr(e.agentId), tool: e.tool, asked, ran: asked, rules: [], start, end: Option.none(), commit: Option.none(), programs: [], changes: [] });
+    return yield* SubscriptionRef.modify(uses, (held) => (HashMap.has(held, use.call) ? [Option.none<string>(), held] : [Option.some(use.call), HashMap.set(held, use.call, use)]));
+});
+const finishUse = Effect.fnUntraced(function* (uses: SubscriptionRef.SubscriptionRef<HashMap.HashMap<string, Use>>, tool: string, owned: Option.Option<string>, exit: Exit.Exit<ToolCallResult, unknown>) {
+    if (Option.isSome(owned)) {
+        yield* applyFacts(uses, owned.value, { ...readResultFacts(tool, Exit.getSuccess(exit)), end: Option.some(yield* DateTime.now) });
+    }
+});
+const trackUse = <E, R>(uses: SubscriptionRef.SubscriptionRef<HashMap.HashMap<string, Use>>, e: Frozen<ToolCallInput>, asked: Option.Option<Command>, run: Effect.Effect<ToolCallResult, E, R>) =>
+    Effect.acquireUseRelease(
+        claimUse(uses, e, asked),
+        () => run,
+        (owned, exit) => finishUse(uses, e.tool, owned, exit),
+    );
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Ledger, Use };
+export { Ledger };

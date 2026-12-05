@@ -1,9 +1,13 @@
 import type { Element } from '@rasm/claude-code/element';
-import { Ledger, type Use } from '@rasm/claude-code/ledger';
+import { Ledger } from '@rasm/claude-code/ledger';
 import { mount } from '@rasm/claude-code/mount';
 import { Ui } from '@rasm/claude-code/ui';
 import type { On } from 'claude-code';
 import { Array, DateTime, Effect, HashMap, Option, Order, Stream, SubscriptionRef } from 'effect';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Use = InstanceType<typeof Ledger.Use>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -12,7 +16,8 @@ const BAND = 3;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const button = (use: Use): Element<Ui> => ({ _tag: 'Button', key: use.call, onPress: () => Ui.use(({ panes }) => panes.open({ id: PANE }, { to: { key: use.call } })), children: { _tag: 'Text', wrap: 'truncate-end', children: use.tool } });
+const openPane = (to?: { readonly key: string }) => Ui.use(({ panes }) => panes.open({ id: PANE }, to === undefined ? undefined : { to }));
+const button = (use: Use): Element<Ui> => ({ _tag: 'Button', key: use.call, onPress: () => openPane({ key: use.call }), children: { _tag: 'Text', wrap: 'truncate-end', children: use.tool } });
 const line = (use: Use): Element => ({
     _tag: 'Box',
     key: use.call,
@@ -32,12 +37,12 @@ function register(on: On) {
             'tool.call': (e, next) => Ledger.use((ledger) => ledger.track(e, Option.none(), next(e))),
         },
         render: {
-            state: Stream.unwrap(Ledger.use(({ uses }) => Effect.succeed(uses.pipe(SubscriptionRef.changes)))).pipe(
+            state: Stream.unwrap(Ledger.useSync(({ uses }) => SubscriptionRef.changes(uses))).pipe(
                 Stream.map((uses) =>
                     uses.pipe(
                         HashMap.toValues,
                         Array.filter((use) => Option.isNone(use.end)),
-                        Array.sort(Order.mapInput(DateTime.Order, (use: Use) => use.start)),
+                        Array.sort(Order.Struct({ start: DateTime.Order, call: Order.String })),
                     ),
                 ),
             ),
@@ -48,7 +53,7 @@ function register(on: On) {
                           _tag: 'Box',
                           flexDirection: 'row',
                           gap: 1,
-                          children: [{ _tag: 'Text', dimColor: true, children: 'running' }, ...running.slice(0, BAND).map(button), ...(running.length > BAND ? [{ _tag: 'Button', key: PANE, label: `+${running.length - BAND}`, onPress: () => Ui.use(({ panes }) => panes.open({ id: PANE })) } as const] : [])],
+                          children: [{ _tag: 'Text', dimColor: true, children: 'running' }, ...running.slice(0, BAND).map(button), ...(running.length > BAND ? [{ _tag: 'Button', key: PANE, label: `+${running.length - BAND}`, onPress: () => openPane() } as const] : [])],
                       }),
             PromptHint: (_e, running, next) => (Array.isReadonlyArrayNonEmpty(running) ? next({ tail: 'ctrl+x tab reaches the running calls' }) : next()),
             Pane: {
