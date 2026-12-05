@@ -1,7 +1,7 @@
 import { Array, Function, Option, Record, Result, Schema, Struct } from 'effect';
 import { distribute, finish, lineWidth, MECHANISMS, type Measured, prepare, ranks, SPACINGS, type Styled } from '#/composition/justification';
 import { ScriptFamily } from '#/script-families/script-family';
-import { Levels } from '#/shaping/bidi';
+import { Bidi } from '#/shaping/bidi';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Span } from '#/shaping/span';
 import { Direction } from '#/style/direction';
@@ -37,7 +37,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
         return Math.sumPrecise(this.runs.map(({ shaped }) => shaped.advance));
     }
     get extents() {
-        const visual = Levels.order(this.runs.map(Struct.get('level'))).map((index) => Array.getUnsafe(this.runs, index));
+        const visual = Bidi.reorderVisual(this.runs.map(Struct.get('level'))).map((index) => Array.getUnsafe(this.runs, index));
         const [, boxes] = Array.mapAccum(visual, this.offset, (left, { shaped }) => [left + shaped.advance, Option.map(shaped.extents, (box) => ({ ...box, minX: box.minX + left, maxX: box.maxX + left }))] as const);
         return ShapedText.enclosing(Array.getSomes(boxes));
     }
@@ -52,17 +52,16 @@ const itemize = (runs: Array.NonEmptyReadonlyArray<Styled>) => {
     });
     const text = placed.map(({ run, span }) => span.slice(run.text)).join('');
     const kerns = placed.flatMap(({ run, span, line }) => run.kerns.filter(({ index }) => span.contains(index)).map((row) => ({ ...row, index: row.index - span.start + line.start })));
-    const direction = Option.getOrElse(Array.headNonEmpty(runs).settings.direction, () => Levels.base(text));
     const overrides = Array.filterMap(placed, ({ run, line }) => Option.match(run.direction, { onNone: () => Result.failVoid, onSome: (overriding) => Result.succeed({ span: line, direction: overriding }) }));
-    const levels = Levels.line(text, Levels.of(text, Option.some(direction), overrides), direction);
+    const bidi = Bidi.resolve(text, Array.headNonEmpty(runs).settings.direction, overrides).resetLine(text);
     const items = Array.flatMap(placed, ({ face, run, settings, span, line }) =>
-        Array.map(Array.match(Levels.runs(levels, line), { onEmpty: () => Array.of({ span: line, level: Levels.paragraph(direction) }), onNonEmpty: Function.identity }), ({ span: cut, level }) => {
+        Array.map(Array.match(bidi.splitRuns(line), { onEmpty: () => Array.of({ span: line, level: bidi.baseLevel, direction: bidi.base }), onNonEmpty: Function.identity }), ({ span: cut, level, direction }) => {
             const item = Span.make({ start: span.start + cut.start - line.start, end: span.start + cut.end - line.start });
             const touching = kerns.filter(({ index, length }) => index - 1 < cut.end && cut.start < index + length).map((row) => ({ ...row, index: row.index - line.start + span.start }));
-            return { level, item: { face, settings, run: { ...run, item: Option.some(item), direction: Option.some(Levels.direction(level)), kerns: touching }, scriptFamily: ScriptFamily.of(item.slice(run.text)) } };
+            return { level, item: { face, settings, run: { ...run, item: Option.some(item), direction: Option.some(direction), kerns: touching }, scriptFamily: ScriptFamily.of(item.slice(run.text)) } };
         }),
     );
-    return { text, direction, items };
+    return { text, direction: bidi.base, items };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

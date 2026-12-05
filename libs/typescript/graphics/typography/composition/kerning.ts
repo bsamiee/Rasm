@@ -3,7 +3,7 @@ import { Feature } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { behaviors, type Calibration, kerningSettings, type Pair, type Unit } from '#/script-families/behavior';
 import { ScriptFamily } from '#/script-families/script-family';
-import { Levels } from '#/shaping/bidi';
+import { Bidi } from '#/shaping/bidi';
 import { Profile } from '#/shaping/profile';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Span } from '#/shaping/span';
@@ -22,7 +22,7 @@ interface Placed extends Unit {
     readonly run: number;
     readonly item: Span;
     readonly level: number;
-    readonly levels: readonly number[];
+    readonly bidi: Bidi;
     readonly scriptFamily: Option.Option<typeof ScriptFamily.Type>;
 }
 interface Facing {
@@ -52,7 +52,7 @@ class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('
             const owners = new Map(units.flatMap((unit) => Array.range(unit.span.start, unit.span.end - 1).map((at) => [at, unit] as const)));
             const candidates = Array.filterMap(Array.window(units, 2), ([preceding, following]) => {
                 const paired = Option.isSome(familyOf(preceding, following, text.slice(preceding.span.end, following.span.start)));
-                const adjacent = preceding.level === following.level && following.levels.slice(preceding.span.end, following.span.start).every((level) => level === following.level);
+                const adjacent = preceding.level === following.level && following.bidi.levels.slice(preceding.span.end, following.span.start).every((level) => level === following.level);
                 return paired ? Result.succeed({ following, adjacent, facing: session.facing(preceding, following, owners) }) : Result.failVoid;
             });
             const byRun = Map.groupBy(candidates, ({ following }) => following.run);
@@ -61,16 +61,16 @@ class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('
     }
 }
 class Session extends Data.Class<{ readonly text: string; readonly runs: Array.NonEmptyReadonlyArray<Run>; readonly settings: Kerning }> {
-    readonly #levels = new Map<typeof Direction.Type | undefined, readonly number[]>();
+    readonly #bidi = new Map<typeof Direction.Type | undefined, Bidi>();
     readonly #offsets = new Map<number, readonly number[]>();
-    readonly #visuals = new Map<readonly number[], { readonly order: readonly number[]; readonly position: ReadonlyMap<number, number>; readonly nearest: Record<'left' | 'right', readonly Option.Option<{ readonly at: number; readonly unit: Placed }>[]> }>();
+    readonly #visuals = new Map<Bidi, { readonly order: readonly number[]; readonly position: ReadonlyMap<number, number>; readonly nearest: Record<'left' | 'right', readonly Option.Option<{ readonly at: number; readonly unit: Placed }>[]> }>();
     readonly #outlines = new Map<Face, Map<number, ReturnType<typeof Profile.outline>>>();
     readonly #profiles = new Map<string, Profile>();
     readonly #calibrations = new Map<Face, Map<typeof ScriptFamily.Type, Calibration>>();
     readonly #kernings = new Map<string, ReturnType<typeof ShapedText.kerning>>();
 
-    levels(direction: TextStyle['direction']) {
-        return this.#levels.getOrInsertComputed(Option.getOrUndefined(direction), () => Levels.of(this.text, direction));
+    bidi(direction: TextStyle['direction']) {
+        return this.#bidi.getOrInsertComputed(Option.getOrUndefined(direction), () => Bidi.resolve(this.text, direction));
     }
     offsets(index: number) {
         return this.#offsets.getOrInsertComputed(index, () => {
@@ -81,9 +81,9 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     }
     units(index: number): readonly Placed[] {
         const run = Array.getUnsafe(this.runs, index);
-        const levels = this.levels(run.settings.direction);
+        const bidi = this.bidi(run.settings.direction);
         const offsets = this.offsets(index);
-        return Levels.runs(levels, run.span).flatMap(({ span: item, level }) => {
+        return bidi.splitRuns(run.span).flatMap(({ span: item, level }) => {
             const scriptFamily = ScriptFamily.of(item.slice(this.text));
             const clusters = new Set(this.shape(index, item, level).glyphs.map(Struct.get('cluster')));
             const covered = new Set(Span.numerals(this.text, item).flatMap(({ start, end }) => Array.range(start, end - 1)));
@@ -105,15 +105,15 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
                 run: index,
                 item,
                 level,
-                levels,
+                bidi,
                 scriptFamily,
             }));
         });
     }
     visual(direction: TextStyle['direction'], owners: ReadonlyMap<number, Placed>) {
-        const levels = this.levels(direction);
-        return this.#visuals.getOrInsertComputed(levels, () => {
-            const order = Levels.order(levels);
+        const bidi = this.bidi(direction);
+        return this.#visuals.getOrInsertComputed(bidi, () => {
+            const order = bidi.reorderVisual();
             const owned = order.map((logical, at) => Option.map(Option.fromUndefinedOr(owners.get(logical)), (unit) => ({ at, unit })));
             const unowned: (typeof owned)[number] = Option.none();
             const [, left] = Array.mapAccum(owned, unowned, (last, held) => {
@@ -132,7 +132,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
         return Array.findFirst(this.runs.slice(preceding.run, following.run + 1), ({ span }) => span.contains(point - 1)).pipe(
             Option.flatMap(({ settings, size }) => {
                 const { order, position, nearest } = this.visual(settings.direction, owners);
-                const direction = Levels.direction(Array.getUnsafe(this.levels(settings.direction), point - 1));
+                const direction = this.bidi(settings.direction).directionAt(point - 1);
                 return Option.fromUndefinedOr(position.get(point - 1)).pipe(
                     Option.flatMap((at) => Option.all({ near: Option.flatten(Array.get(nearest[Direction.toPhysical(direction, 'start')], at)), far: Option.flatten(Array.get(nearest[Direction.toPhysical(direction, 'end')], Direction.step(direction, at))) })),
                     Option.filter(({ near, far }) => near.unit.span.start < point && far.unit.span.start >= point),
@@ -206,7 +206,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
                 ShapedText.Run.make({
                     text: placed.map(({ span, settings }) => settings.formatDigits(span.slice(this.text))).join(''),
                     item: Option.some(Span.make({ start: locate(preceding.run, preceding.item.start), end: locate(following.run, following.item.end) })),
-                    direction: Option.some(Levels.direction(following.level)),
+                    direction: Option.some(Bidi.directionOf(following.level)),
                     features: placed.flatMap(({ span, settings, at, offsets }) => Record.collect(settings.features, (tag, value) => new Feature(tag, value, at, at + Array.getUnsafe(offsets, span.length)))),
                 }),
             ),
@@ -227,7 +227,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     }
     shape(index: number, span: Span, level: number) {
         const { span: within, face, settings } = Array.getUnsafe(this.runs, index);
-        return ShapedText.of(face, ShapedText.Run.make({ text: within.slice(this.text), item: Option.some(Span.make({ start: span.start - within.start, end: span.end - within.start })), direction: Option.some(Levels.direction(level)) }), settings);
+        return ShapedText.of(face, ShapedText.Run.make({ text: within.slice(this.text), item: Option.some(Span.make({ start: span.start - within.start, end: span.end - within.start })), direction: Option.some(Bidi.directionOf(level)) }), settings);
     }
 }
 
