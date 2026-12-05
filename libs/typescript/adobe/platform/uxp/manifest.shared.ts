@@ -22,12 +22,13 @@ const Size = Schema.optionalKey(Schema.Struct({ width: Schema.Finite, height: Sc
 const Side = Schema.Int.check(Schema.isGreaterThan(0));
 const Domains = Schema.Union([Schema.NonEmptyArray(Schema.String), Schema.Literal('all')]);
 const LocalizedString = Schema.Union([Schema.NonEmptyString, Schema.StructWithRest(Schema.Struct({ default: Schema.NonEmptyString }), [Schema.Record(Schema.String, Schema.NonEmptyString)])]);
+const Theme = Schema.Literals(Struct.keys(THEMES));
 const Icon = Schema.Struct({
     width: Side,
     height: Side,
     path: Schema.String,
     scale: Schema.Finite.pipe(Schema.Array, Schema.optionalKey),
-    theme: Schema.Literals([...Struct.keys(THEMES), 'all']).pipe(Schema.Array, Schema.optionalKey),
+    theme: Schema.Literals([...Theme.literals, 'all']).pipe(Schema.Array, Schema.optionalKey),
     species: Schema.Literals(['generic', ...Struct.keys(ICON_SIZES)]).pipe(Schema.Array, Schema.optionalKey),
 }).check(
     Schema.makeFilter(({ width, height }) => width === height || `width ${width} differs from height ${height}`),
@@ -64,7 +65,7 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
             Schema.Union([
                 Entrypoint.pipe(Schema.fieldsAssign({ type: Schema.Literal('command'), shortcut: Schema.optionalKey(Schema.Struct({ mac: Schema.optionalKey(Schema.String), win: Schema.optionalKey(Schema.String) })) })),
                 Entrypoint.pipe(Schema.fieldsAssign({ type: Schema.Literal('panel'), minimumSize: Size, maximumSize: Size, preferredDockedSize: Size, preferredFloatingSize: Size, allowViewPersistence: Flag, icons: Icons })),
-            ]),
+            ]).pipe(Schema.toTaggedUnion('type')),
         ),
         requiredPermissions: Schema.Struct({
             localFileSystem: Schema.optionalKey(Schema.Literals(['plugin', 'request', 'fullAccess'])),
@@ -96,18 +97,17 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
     static readonly iconSizes = ICON_SIZES;
     static readonly file = 'manifest.json';
     static readonly engine = { chrome: '118' } as const;
-    static readonly origin = 'file://';
 
     // --- [SCHEMAS]
 
-    static readonly Theme = Schema.Literals(Struct.keys(THEMES));
+    static readonly Theme = Theme;
     static readonly Json = Schema.fromJsonString(UxpManifest);
     static readonly Identity = Schema.fromJsonString(Schema.Struct({ id: UxpManifest.fields.id, host: UxpManifest.fields.host.mapFields(Struct.pick(['app'])), requiredPermissions: UxpManifest.fields.requiredPermissions.mapFields(Struct.pick(['network'])) }));
     static readonly Package = Schema.fromJsonString(UxpManifest.mapFields(Struct.pick(['manifestVersion', 'id', 'name', 'version', 'host'])));
 
     // --- [OPERATIONS]
 
-    static readonly fill = (app: UxpManifest['host']['app'], theme: keyof typeof THEMES): Rgb => {
+    static readonly fill = (app: UxpManifest['host']['app'], theme: typeof Theme.Type): Rgb => {
         const channel = THEMES[theme] === 'light' ? 0 : 1;
         return { mode: 'rgb', r: channel, g: channel, b: channel, alpha: HOSTS[app].opacity };
     };

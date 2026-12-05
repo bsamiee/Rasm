@@ -3,7 +3,6 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Cause, Context, Effect, Layer, Option, Predicate, Schema, SchemaTransformation, type Scope, String } from 'effect';
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc';
-import { UxpManifest } from '#/manifest.shared';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -19,6 +18,7 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
     // --- [CONSTANTS]
 
     static readonly path = '/link' as const;
+    static readonly origin = 'file://' as const;
 
     // --- [SCHEMAS]
 
@@ -36,7 +36,7 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
     static readonly Evaluate = Object.assign(RpcGroup.make(Rpc.make('evaluate', { payload: Schema.Struct({ code: Schema.String, label: Schema.String }), success: EvaluateResult, error: UxpPeer.Failure })), {
         Result: EvaluateResult,
         wrapBody: (body: string, awaits: boolean) => `((alert, confirm, prompt) => ${awaits ? 'async ' : ''}function body() {\n${body}\n})((...message) => undefined, (...message) => false, (...message) => null)`,
-        formatLabel: (body: string) => `Run ${Array.findFirst(body.split('\n'), (line) => Option.liftPredicate(line.trim(), String.isNonEmpty)).pipe(Option.getOrElse(() => 'script'))}`,
+        formatLabel: (body: string) => `Run ${Array.findFirst(String.linesIterator(body), String.hasNonWhitespace).pipe(Option.match({ onNone: () => 'script', onSome: String.trim }))}`,
     });
     static readonly Render = RpcGroup.make(
         Rpc.make('render', {
@@ -50,13 +50,15 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
 
     static readonly group = <R extends Rpc.Any>(rpcs: RpcGroup.RpcGroup<R>) => UxpPeer.Events.merge(rpcs.middleware(Dialogs));
     static readonly dialogs = <R>(effect: Effect.Effect<unknown, HostError, Scope.Scope | R>) =>
-        Layer.effect(Dialogs)(
-            Effect.map(Effect.context<R>(), (services) => {
+        Layer.effect(
+            Dialogs,
+            Effect.gen(function* () {
+                const services = yield* Effect.context<R>();
                 const suppress = Effect.updateContext(effect, (scope: Context.Context<Scope.Scope>) => Context.merge(services, scope));
                 return (request) => Effect.scoped(Effect.andThen(suppress, request));
             }),
         );
-    static readonly listener = (origin: string | Predicate.Predicate<Option.Option<string>> = UxpManifest.origin) => ({
+    static readonly listener = (origin: string | Predicate.Predicate<Option.Option<string>> = UxpPeer.origin) => ({
         path: UxpPeer.path,
         origin,
         peer: UxpPeer,
