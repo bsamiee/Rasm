@@ -56,11 +56,11 @@ const describeMediaError = (type: string) =>
     );
 const signed = Effect.fn('signed')(function* (request: unknown) {
     const client = yield* HttpApiClient.make(Api);
-    return yield* client.assets.sign({ payload: yield* Schema.decodeUnknownEffect(ObjectStorage.Request)(request) });
+    return yield* client.assets.sign({ payload: yield* Schema.decodeUnknownEffect(ObjectStorage.UploadRequest)(request) });
 }, Effect.provide(FetchHttpClient.layer));
 const uploadRendition = (api: Effect.Success<typeof PortfolioClient>, http: HttpClient.HttpClient, name: string) =>
     Effect.fnUntraced(function* ([{ key }, rendition]: readonly [{ readonly key: string }, File]) {
-        const { url, headers } = yield* api.assets.sign({ payload: ObjectStorage.Request.cases.PutObject.make({ key }) });
+        const { url, headers } = yield* api.assets.sign({ payload: ObjectStorage.UploadRequest.cases.PutObject.make({ key }) });
         const body = yield* Effect.tryPromise({ try: () => rendition.bytes(), catch: MediaError.of('Unreadable', `${name} rendition ${rendition.name}`) });
         yield* Effect.flatMap(http.execute(HttpClientRequest.put(url, { headers }).pipe(HttpClientRequest.bodyUint8Array(body, rendition.type))), HttpClientResponse.filterStatusOk).pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false));
     });

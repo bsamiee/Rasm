@@ -130,8 +130,10 @@ catalog:
     '@aws-sdk/client-s3': 3.1178.0
     '@aws-sdk/client-sts': 3.1178.0 # AssumeRole credentials scoped to one bucket
     '@aws-sdk/lib-storage': 3.1178.0
+    '@azure/storage-blob': 12.34.0
     '@effect-aws/client-s3': 2.0.0 # S3 commands as Effects with tagged service errors, paginator streams, and scoped client release
     '@effect-aws/client-sts': 2.0.0 # STS commands as Effects with tagged service errors and scoped client release
+    '@google-cloud/storage': 9.0.0
     '@smithy/core': 3.41.1 # Request type AWS SDK middleware narrows before setting a header
     '@tus/s3-store': 2.1.0
     '@tus/server': 2.4.7
@@ -609,6 +611,7 @@ catalogs:
 
     peers:
         '@aws-sdk/client-s3': ^3.0.0
+        '@azure/storage-blob': ^12.34.0
         '@bufbuild/protobuf': ^2.17.0
         '@bufbuild/protovalidate': ^1.3.0
         '@cloudflare/build-output-utils': ^1.0.0-0
@@ -621,6 +624,7 @@ catalogs:
         '@effect/sql-pg': ^4.2.0
         '@effect/sql-sqlite-do': ^4.2.0
         '@effect/sql-sqlite-node': ^4.2.0
+        '@google-cloud/storage': ^9.0.0
         '@nx/devkit': '>=24.1.0-0'
         '@nx/web': '>=24.1.0-0' # Nx resolves the executor from the workspace's own `@nx/web`, released in step with its `nx`
         '@opentelemetry/api': ^1.10.0

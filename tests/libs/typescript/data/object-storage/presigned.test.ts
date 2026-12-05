@@ -1,6 +1,6 @@
 import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import { assert, layer } from '@effect/vitest';
-import { s3Storage } from '@rasm/object-storage/s3';
+import { S3 } from '@rasm/object-storage/s3';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { containers } from '@rasm/testing/containers';
 import { ByteSize, ConfigProvider, Effect, Layer, Option, Record, Schema } from 'effect';
@@ -19,15 +19,15 @@ const failure = /<Code>(?<code>[^<]+)<\/Code>/u;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const body = (size: number) => Uint8Array.from({ length: size }, (_, index) => (index * 31) % 253);
-const sent = Effect.fnUntraced(function* (request: typeof ObjectStorage.Request.Encoded, size: number, bytes?: Uint8Array) {
-    const decoded = yield* Schema.decodeEffect(ObjectStorage.Request)(request);
-    const { url, headers } = yield* ObjectStorage.use(({ sign }) => sign(decoded, { size: ByteSize.bytes(size), mime }));
+const sent = Effect.fnUntraced(function* (request: typeof ObjectStorage.UploadRequest.Encoded, size: number, bytes?: Uint8Array) {
+    const decoded = yield* Schema.decodeEffect(ObjectStorage.UploadRequest)(request);
+    const { url, headers } = yield* ObjectStorage.use(({ sign }) => sign(decoded, { size: ByteSize.bytes(size), contentType: mime }));
     const made = HttpClientRequest.make(request.method)(url, { headers });
     const response = yield* HttpClient.execute(bytes === undefined ? made : HttpClientRequest.bodyUint8Array(made, bytes, Option.getOrUndefined(Headers.get(Headers.fromInput(headers), 'content-type'))));
     const text = yield* response.text;
     return { status: response.status, code: Option.fromNullishOr(failure.exec(text)?.groups?.['code']), etag: Headers.get(response.headers, 'etag'), text };
 });
-const stat = (key: string) => ObjectStorage.use((storage) => storage.stat(key)).pipe(Effect.map(Option.map(({ size, mime: stated }) => ({ size: ByteSize.toNumberUnsafe(size), mime: stated }))));
+const stat = (key: string) => ObjectStorage.use((storage) => storage.head(key)).pipe(Effect.map(Option.map(({ size, contentType }) => ({ size: ByteSize.toNumberUnsafe(size), mime: contentType }))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -42,7 +42,7 @@ const served = Layer.unwrap(
             (client) => Effect.promise(() => client.send(new CreateBucketCommand({ Bucket: bucket }))),
             (client) => Effect.sync(() => client.destroy()),
         );
-        return Layer.merge(s3Storage(bucket).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ AWS_ENDPOINT_URL_S3: endpoint, AWS_REGION: region, AWS_ACCESS_KEY_ID: credentials.accessKeyId, AWS_SECRET_ACCESS_KEY: credentials.secretAccessKey })))), FetchHttpClient.layer);
+        return Layer.merge(S3.env(bucket).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ AWS_ENDPOINT_URL_S3: endpoint, AWS_REGION: region, AWS_ACCESS_KEY_ID: credentials.accessKeyId, AWS_SECRET_ACCESS_KEY: credentials.secretAccessKey })))), FetchHttpClient.layer);
     }),
 );
 
@@ -83,7 +83,7 @@ layer(served, { excludeTestServices: true })('presigned requests to S3', (it) =>
             const uploadId = yield* Effect.fromNullishOr(uploaded.exec((yield* sent({ method: 'POST', key }, 0)).text)?.groups?.['id']);
             yield* sent({ method: 'PUT', key, uploadId, partNumber: 1 }, 5, body(5));
             const held = yield* sent({ method: 'GET', key, uploadId }, 0);
-            yield* ObjectStorage.use((storage) => storage.remove(key, Option.some(uploadId)));
+            yield* ObjectStorage.use((storage) => storage.abortUpload(key, uploadId).pipe(Effect.andThen(storage.delete(key))));
             const gone = yield* sent({ method: 'GET', key, uploadId }, 0);
             assert.deepStrictEqual({ held: Array.from(held.text.matchAll(listed), (match) => match.groups?.['part']), gone: [gone.status, gone.code], stored: yield* stat(key) }, { held: ['1'], gone: [404, Option.some('NoSuchUpload')], stored: Option.none() });
         }),

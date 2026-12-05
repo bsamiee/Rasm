@@ -1,13 +1,12 @@
 import { assert, layer } from '@effect/vitest';
-import { r2Storage } from '@rasm/object-storage/r2';
+import { R2 } from '@rasm/object-storage/r2';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { env } from 'cloudflare:workers';
-import { Array, ByteSize, ConfigProvider, Effect, Layer, Option, Record } from 'effect';
+import { Array, ByteSize, Effect, Option, Record } from 'effect';
 import { HttpServerRequest, HttpServerResponse } from 'effect/http';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const unsigned = { AWS_ENDPOINT_URL_S3: 'http://127.0.0.1', AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: 'unsigned', AWS_SECRET_ACCESS_KEY: 'unsigned' };
 const media = { mime: 'video/mp4', options: { disposition: 'inline', securityHeaders: () => ({ 'X-Content-Type-Options': 'nosniff' }) } } as const;
 const code = { ok: 200, partial: 206, unchanged: 304, missing: 404 };
 const content = Uint8Array.from({ length: 61 }, (_, index) => (index * 37) % 251);
@@ -22,7 +21,7 @@ const read = Effect.fn('read')(function* (key: string, init: RequestInit = {}) {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(r2Storage({ bucket: env.BUCKET, name: 'objects' }).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(unsigned)))), { excludeTestServices: true })('object storage over an R2 binding', (it) => {
+layer(R2.layer({ bucket: env.BUCKET, name: 'objects' }), { excludeTestServices: true })('object storage over an R2 binding', (it) => {
     it.effect(
         'passes the method, range, and precondition of a request to the store, and sets the caller headers',
         Effect.fnUntraced(function* () {
@@ -51,10 +50,10 @@ layer(r2Storage({ bucket: env.BUCKET, name: 'objects' }).pipe(Layer.provide(Conf
             const storage = yield* ObjectStorage;
             const key = 'media/stated';
             yield* stored(key, content.subarray(0, 13));
-            const stat = storage.stat(key).pipe(Effect.map(Option.map(({ size, mime }) => ({ size: ByteSize.toNumberUnsafe(size), mime }))));
+            const stat = storage.head(key).pipe(Effect.map(Option.map(({ size, contentType }) => ({ size: ByteSize.toNumberUnsafe(size), contentType }))));
             const before = yield* stat;
-            yield* storage.remove(key, Option.none());
-            assert.deepStrictEqual([before, yield* stat], [Option.some({ size: 13, mime: media.mime }), Option.none()]);
+            yield* storage.delete(key);
+            assert.deepStrictEqual([before, yield* stat], [Option.some({ size: 13, contentType: media.mime }), Option.none()]);
         }),
     );
 });

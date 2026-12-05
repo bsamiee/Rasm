@@ -104,7 +104,7 @@ const page = HttpRouter.add(
             const [{ data: published }, session, { origin }] = yield* Effect.all([readDocument('published'), Identity.session, ObjectStorage.use(({ endpoint }) => endpoint)], { concurrency: 'unbounded' });
             return yield* Template.render(sitePage, { published, session }, { 'connect-src': [origin] });
         },
-        Effect.catchTag('UnknownError', unavailable),
+        Effect.catchTag('StorageError', unavailable),
         Effect.map(Identity.noStore),
     ),
 );

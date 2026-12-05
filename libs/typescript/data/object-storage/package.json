@@ -1,8 +1,7 @@
 {
     "name": "@rasm/object-storage",
     "version": "0.1.0",
-    "private": true,
-    "description": "Objects in an R2 or S3 bucket served with ranges and preconditions and written through SigV4 presigned S3 requests",
+    "description": "Effect object storage service with S3, R2, GCS, Azure Blob, local directory, and memory providers, HTTP range serving, and presigned URLs",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -19,9 +18,14 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./error": "./error.ts",
         "./storage": "./storage.ts",
-        "./r2": "./r2.ts",
         "./s3": "./s3.ts",
+        "./r2": "./r2.ts",
+        "./directory": "./directory.ts",
+        "./memory": "./memory.ts",
+        "./gcs": "./gcs.ts",
+        "./azure": "./azure.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -29,9 +33,14 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./error": "./dist/error.js",
             "./storage": "./dist/storage.js",
-            "./r2": "./dist/r2.js",
             "./s3": "./dist/s3.js",
+            "./r2": "./dist/r2.js",
+            "./directory": "./dist/directory.js",
+            "./memory": "./dist/memory.js",
+            "./gcs": "./dist/gcs.js",
+            "./azure": "./dist/azure.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -42,16 +51,26 @@
     },
     "devDependencies": {
         "@aws-sdk/client-s3": "catalog:",
+        "@azure/storage-blob": "catalog:",
         "@cloudflare/workers-types": "catalog:",
+        "@google-cloud/storage": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
         "@aws-sdk/client-s3": "catalog:peers",
+        "@azure/storage-blob": "catalog:peers",
+        "@google-cloud/storage": "catalog:peers",
         "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
         "@aws-sdk/client-s3": {
+            "optional": true
+        },
+        "@azure/storage-blob": {
+            "optional": true
+        },
+        "@google-cloud/storage": {
             "optional": true
         }
     },
