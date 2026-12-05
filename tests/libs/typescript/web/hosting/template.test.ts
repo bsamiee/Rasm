@@ -1,6 +1,7 @@
 import { assert, it } from '@effect/vitest';
-import { Page } from '@rasm/web-hosting/page';
-import { Template } from '@rasm/web-hosting/template';
+import { Page } from '@rasm/web-hosting/rendering/page';
+import { Renderer } from '@rasm/web-hosting/rendering/renderer';
+import { Security } from '@rasm/web-hosting/security';
 import { Array, Cause, Deferred, Effect, Function, Option, pipe, Predicate, Record, Schema, Sink, Stream, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpEffect, HttpServerResponse } from 'effect/http';
@@ -10,20 +11,19 @@ import { createElement, Suspense, use } from 'react';
 
 const Sheet = ({ drawn }: { readonly drawn: Promise<string> }) => createElement('p', null, use(drawn));
 const renderPage = Effect.fn('renderPage')(
-    function* (drawn: Effect.Effect<string>, policy?: Page<typeof Schema.String>['policy']) {
+    function* (drawn: Effect.Effect<string>, policy?: Parameters<typeof Security.csp.serialize>[0]) {
         const sheet = Effect.runPromiseWith(yield* Effect.context<never>())(drawn);
         const page = new Page({
             name: 'drawings',
             schema: Schema.String,
             render: (title) => createElement('main', null, createElement('title', null, title), createElement('meta', { name: 'description', content: 'Sections and plans' }), createElement(Suspense, { fallback: 'Drawing sheet' }, createElement(Sheet, { drawn: sheet }))),
-            ...(policy !== undefined && { policy }),
         });
-        const response = HttpServerResponse.toWeb(yield* Template.render(page, '</script><script>alert(1)</script>', { 'connect-src': ['https://bucket.example'] }));
+        const response = HttpServerResponse.toWeb(yield* Renderer.render(page, '</script><script>alert(1)</script>', policy === undefined ? {} : { csp: Security.csp.merge(policy, { 'connect-src': ['https://bucket.example'] }) }));
         const body = yield* Effect.fromNullishOr(response.body);
         return { page, headers: response.headers, text: Stream.fromReadableStream({ evaluate: () => body.pipeThrough(new TextDecoderStream()), onError: (error) => new Cause.UnknownError(error, 'response body read') }) };
     },
     Effect.provide([
-        Template.layer({ fetch: HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.html('<!doctype html><html lang="fa"><head><meta charset="UTF-8"><link rel="icon" href="/favicon.ico"><script type="module" src="/assets/main-4f2a.js"></script></head><body></body></html>'))) }),
+        Renderer.fromFetcher({ fetch: HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.html('<!doctype html><html lang="fa"><head><meta charset="UTF-8"><link rel="icon" href="/favicon.ico"><script type="module" src="/assets/main-4f2a.js"></script></head><body></body></html>'))) }),
         SecureRandom.layerWebCrypto,
     ]),
 );
@@ -36,7 +36,7 @@ it.effect(
         const drawn = yield* Deferred.make<string>();
         const { text } = yield* drawn.pipe(Deferred.await, renderPage);
         const [shell, rest] = yield* Stream.peel(text, Sink.reduceWhile(Function.constant(''), Predicate.not(String.includes('Drawing sheet')), String.concat));
-        assert.deepStrictEqual({ module: shell.includes('<script type="module" src="/assets/main-4f2a.js"></script>'), fallback: shell.includes('Drawing sheet'), settled: shell.includes('Sheet A-101') }, { module: true, fallback: true, settled: false });
+        assert.deepStrictEqual({ module: /<script\b(?=[^>]*\btype="module")(?=[^>]*\bsrc="\/assets\/main-4f2a\.js")[^>]*><\/script>/u.test(shell), fallback: shell.includes('Drawing sheet'), settled: shell.includes('Sheet A-101') }, { module: true, fallback: true, settled: false });
         yield* Deferred.succeed(drawn, 'Sheet A-101');
         assert.include(yield* Stream.mkString(rest), 'Sheet A-101');
     }),

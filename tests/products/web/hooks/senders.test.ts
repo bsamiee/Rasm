@@ -55,10 +55,10 @@ const receiver = Layer.unwrap(
             stderr: 'ignore',
         });
         const client = HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(`http://127.0.0.1:${port}`));
-        const exited = Effect.flatMap(server.exitCode, (code) => new Cause.UnknownError(code, `@rasm/hooks exits ${code} before it answers ${WebApp.bundle.readiness}`));
-        yield* Effect.timeout(HttpClient.filterStatusOk(client).get(WebApp.bundle.readiness), '1 second').pipe(
+        const exited = Effect.flatMap(server.exitCode, (code) => new Cause.UnknownError(code, `@rasm/hooks exits ${code} before it answers ${WebApp.probes.readiness}`));
+        yield* Effect.timeout(HttpClient.filterStatusOk(client).get(WebApp.probes.readiness), '1 second').pipe(
             Effect.retry({ schedule: Schedule.spaced('100 millis') }),
-            Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => new Cause.TimeoutError(`@rasm/hooks answers no ${WebApp.bundle.readiness} on port ${port} within 30 seconds`) }),
+            Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => new Cause.TimeoutError(`@rasm/hooks answers no ${WebApp.probes.readiness} on port ${port} within 30 seconds`) }),
             Effect.raceFirst(exited),
         );
         return Layer.merge(Layer.succeed(HttpClient.HttpClient, client), PgClient.layer({ url: Redacted.make(database.getConnectionUri()) }));

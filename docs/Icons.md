@@ -22,7 +22,7 @@ Builds derive every host form from masters into build output, and no painted or 
 - Build theming writes each host tone over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
 - `@rasm/iconography` loads masters (`Master`, `Icon`), themes and frames them (`Palette`, `Frame`), renders via `Renderer`, and writes `Ico`, `Icns`, and `Sprite`
 - Tones come from a host library (`UxpManifest.hosts` of `@rasm/uxp/manifest`, `Rasm.Rhino.props`), a web app's theme, or a product's own value (Chrome `config.brand`)
-- `@rasm/web-hosting/vite/head` rasterizes web favicons, touch icons, and PWA icons through `@vite-pwa/assets-generator`
+- `@rasm/web-hosting/vite/site-assets` rasterizes web favicons, touch icons, and PWA icons through `@vite-pwa/assets-generator`
 - `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size, from a release archive on Windows and its crate on Linux and macOS
 - Hosts theming at run time (Blender preview tint, Apple template rendering) read an untinted master
 
@@ -36,7 +36,7 @@ Each host form, its build owner, and files it writes:
 |  [04]   | Grasshopper 2 | `Rasm.Grasshopper.targets`                                          | Embedded `<TypeName>.ghicon` and `mark.ghicon`    |
 |  [05]   | Blender       | `rasm.extension.ui` at load and draw                                | Previews tinted per place, turned variants        |
 |  [06]   | Chrome        | `@rasm/vite/chrome-extension`                                       | Manifest PNG sizes                                |
-|  [07]   | Web           | `@rasm/web-hosting/vite/head`                                       | ICO, touch and PWA icons, painted SVG, head links |
+|  [07]   | Web           | `@rasm/web-hosting/vite/site-assets`                                | ICO, touch and PWA icons, painted SVG, head links |
 
 ## [03]-[APPLE]
 

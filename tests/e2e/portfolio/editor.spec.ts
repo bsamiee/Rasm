@@ -52,7 +52,7 @@ it('answers the draft to the owner alone, and refuses the owner a write another 
     const read = (identity: Record<string, string>) => request.get('/api/draft', { headers: identity }).then((response) => response.status());
     const written = (site: Record<string, string>) => request.put('/api/draft', { headers: { ...OWNER, ...UNREVISED, ...site }, data: {} }).then((response) => response.status());
     expect({ visitor: await read({}), guest: await read(GUEST), owner: await read(OWNER), crossSite: await written({ 'sec-fetch-site': 'cross-site' }), sameOrigin: await written(SAME_ORIGIN) }).toStrictEqual({
-        visitor: 403,
+        visitor: 401,
         guest: 403,
         owner: 200,
         crossSite: 403,
