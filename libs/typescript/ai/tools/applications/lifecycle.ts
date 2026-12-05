@@ -71,7 +71,7 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
 });
 const describe = Effect.fnUntraced(function* (given: string) {
     const [server, maps, handle, row] = yield* Effect.all([AutomationClient, InterfaceMap.Store, Server.Handle, Target.find(given)]);
-    const [dictionary, mapped, instances, target, now] = yield* Effect.all([Effect.result(server.dictionary({ url: row.url })), Effect.result(maps.read(row.identifier)), SubscriptionRef.get(server.running), handle.get(Target), DateTime.now]);
+    const [dictionary, mapped, instances, target, now] = yield* Effect.all([Effect.when(Effect.result(server.dictionary({ url: row.url })), Effect.succeed(Option.isNone(row.drivenBy))), Effect.result(maps.read(row.identifier)), SubscriptionRef.get(server.running), handle.get(Target), DateTime.now]);
     const identity = Record.getSomes({ product: Option.liftPredicate(row.product, (code) => code !== row.identifier), channel: row.channel, version: row.version, build: Option.filter(row.build, (build) => !Option.contains(row.version, build)) });
     const facts = Record.map<string, Option.Option<unknown>, unknown>(
         {
@@ -80,14 +80,25 @@ const describe = Effect.fnUntraced(function* (given: string) {
             ...Struct.pick(row, ['scriptable', 'multipleInstancesProhibited', 'urlSchemes']),
             quarantine: Option.map(row.quarantine, Struct.evolve({ timeStamp: UndefinedOr.map(DateTime.formatIso) })),
             documents: Option.map(row.documentTypes, (types) => types.flatMap(Struct.get('extensions'))),
-            openTakes: Option.map(Option.flatMap(Result.getSuccess(dictionary), Struct.get('open')), ({ parameters }) => parameters.map(Struct.get('name'))),
+            openTakes: Option.flatMap(dictionary, Result.getSuccess).pipe(
+                Option.flatMap(Struct.get('open')),
+                Option.map(({ parameters }) => parameters.map(Struct.get('name'))),
+            ),
             appIntents: Option.map(row.appIntents, (intents) =>
                 intents.map(({ identifier, title = identifier, openAppWhenRun, parameters }) => ({ intent: title, opensApplication: openAppWhenRun, takes: parameters.map(Struct.get('name')), optional: parameters.filter(Struct.get('isOptional')).map(Struct.get('name')) })),
             ),
         },
         Option.getOrUndefined,
     );
-    const failures = { installation: row.unread, 'scripting dictionary': Option.toArray(Option.filter(Result.getFailure(dictionary), () => Option.contains(row.scriptable, true))), map: mapped.pipe(Result.getFailure, Option.toArray) };
+    const failures = {
+        installation: row.unread,
+        'scripting dictionary': dictionary.pipe(
+            Option.flatMap(Result.getFailure),
+            Option.filter(() => Option.contains(row.scriptable, true)),
+            Option.toArray,
+        ),
+        map: mapped.pipe(Result.getFailure, Option.toArray),
+    };
     const languages = Result.getOrElse(mapped, Record.empty<string, InterfaceMap>);
     const { matched } = target.matching(instances)(row);
     return new Report({
