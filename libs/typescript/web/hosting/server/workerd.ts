@@ -1,11 +1,24 @@
-import { D1 } from '@rasm/database/d1';
-import { r2Storage } from '@rasm/object-storage/r2';
-import { env } from 'cloudflare:workers';
-import { Config, Effect, Layer, Predicate, type Record, Redacted, Schema, Struct } from 'effect';
-import { type HttpRouter, HttpServer } from 'effect/http';
+import { env as ambientEnv } from 'cloudflare:workers';
+import { Config, type Context, type Duration, Effect, Layer, Option, Predicate, type Record, Redacted, Schema, Struct } from 'effect';
+import { Aead, Cipher, Digest, Kdf, KeyAgreement, KeyWrap, Mac, SecureRandom, Signature } from 'effect/crypto';
+import { FetchHttpClient, HttpRouter, HttpServer } from 'effect/http';
 import { WebApp } from '#/app';
+import { HostingError } from '#/error';
+import { Renderer } from '#/rendering/renderer';
+import { Security } from '#/security';
 import { mount } from '#/server/mount';
-import { Worker } from '#/server/worker';
+import { Worker } from '#/worker';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface ServeOptions extends Omit<NonNullable<Parameters<typeof mount>[3]>, 'renderer' | 'draining'> {
+    readonly renderer?: Omit<NonNullable<NonNullable<Parameters<typeof mount>[3]>['renderer']>, 'readTemplate'>;
+    readonly worker?: {
+        readonly disableLogger?: boolean;
+        readonly passThroughOnException?: boolean;
+        readonly flushTimeout?: Duration.Input;
+    };
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -18,18 +31,62 @@ const WorkerBinding = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readBinding = <K extends keyof typeof WorkerBinding>(kind: K, variable: string) => Effect.suspend(() => Schema.decodeUnknownEffect(WorkerBinding[kind])(Reflect.get(env, variable)));
+const readBinding = <K extends keyof typeof WorkerBinding>(kind: K, variable: string) =>
+    Effect.serviceOption(Worker.Env).pipe(
+        Effect.map(Option.getOrElse(() => ambientEnv)),
+        Effect.flatMap((source) => Schema.decodeUnknownEffect(WorkerBinding[kind])(Reflect.get(source, variable))),
+    );
+const webCryptoLayer = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto, Signature.layerWebCrypto, Aead.layerWebCrypto, Cipher.layerWebCrypto, Kdf.layerWebCrypto, KeyAgreement.layerWebCrypto, KeyWrap.layerWebCrypto).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
+const backgroundTasksMiddleware = HttpRouter.middleware<{ provides: Context.Service.Identifier<typeof mount.BackgroundTasks> }>()(
+    (effect) =>
+        Effect.provideServiceEffect(
+            effect,
+            mount.BackgroundTasks,
+            Effect.map(Effect.context<Context.Service.Identifier<typeof Worker.Execution>>(), (invocation) => ({
+                waitUntil: (task) => Worker.waitUntil(task).pipe(Effect.provideContext(invocation)),
+            })),
+        ),
+    { global: true },
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err>(app: WebApp<E>, routes: Parameters<typeof mount<E, A, Err, HttpRouter.Request<'Requires', InstanceType<typeof Worker.Execution>> | HttpRouter.Request<'GlobalRequires', InstanceType<typeof Worker.Execution>>>>[2]) => {
+const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err>(app: WebApp<E>, routes: Parameters<typeof mount<E, A, Err>>[2], options: ServeOptions = {}) => {
+    const { renderer: rendererOptions, worker: workerOptions, ...mountOptions } = options;
     const runtime: Parameters<typeof mount>[1] = {
-        sqlite: (variable) => Effect.map(readBinding('sqlite', variable), (db) => D1.layer({ db })),
-        bucket: (variable) => Effect.zipWith(Config.Literals(Struct.keys(WebApp.modes), WebApp.bundle.mode), readBinding('bucket', variable), (mode, bucket) => r2Storage({ bucket, name: app.resource(mode, variable) })),
+        sqlite: Effect.fnUntraced(function* (variable: string) {
+            const [db, { D1 }] = yield* Effect.all([readBinding('sqlite', variable), Effect.promise(() => import('@rasm/database/d1'))]);
+            return D1.layer({ db });
+        }),
+        bucket: Effect.fnUntraced(function* (variable: string) {
+            const [environment, bucket, { R2 }, { ObjectStorage }] = yield* Effect.all([
+                Config.Literals(Struct.keys(WebApp.environments), WebApp.environmentVariable).pipe(Config.withDefault('production')),
+                readBinding('bucket', variable),
+                Effect.promise(() => import('@rasm/object-storage/r2')),
+                Effect.promise(() => import('@rasm/object-storage/storage')),
+            ]);
+            return R2.layerConfig({ bucket: Config.succeed(bucket), name: Config.succeed(app.resourceName(environment, variable)), signing: ObjectStorage.awsEnvConfig });
+        }),
         postgres: (variable) => Effect.map(readBinding('postgres', variable), ({ connectionString }) => Redacted.make(connectionString)),
     };
-    const application = Layer.unwrap(Effect.map(readBinding('assets', 'ASSETS'), (assets) => mount(app, runtime, routes, assets))).pipe(Layer.provide(HttpServer.layerServices));
-    return Worker(Worker.telemetry({ resource: { serviceName: app.name } }), Worker.fetch(application));
+    const requestServices = Layer.merge(webCryptoLayer, FetchHttpClient.layer);
+    const application = Layer.unwrap(
+        Effect.gen(function* () {
+            const assets = yield* readBinding('assets', 'ASSETS').pipe(Effect.option);
+            const rendererLayer = Option.match(assets, {
+                onNone: () => Renderer.layer({ ...rendererOptions, readTemplate: (path) => HostingError.of({ _tag: 'TemplateUnavailable', status: 503 }, `Template ${path}`)() }),
+                onSome: (fetcher) => Renderer.fromFetcher(fetcher, rendererOptions),
+            });
+            const mounted = mount(app, runtime, routes, mountOptions);
+            return mounted.pipe(HttpRouter.provideRequest(rendererLayer), Layer.provide(rendererLayer), Layer.provide(backgroundTasksMiddleware));
+        }),
+    ).pipe(HttpRouter.provideRequest(requestServices), Layer.provide(requestServices), Layer.provide(HttpServer.layerServices));
+    const telemetryLayer = Worker.telemetry({ resource: { serviceName: app.name } });
+    return Worker(telemetryLayer, {
+        ...workerOptions,
+        fetch: application,
+        ...(mountOptions.security === false ? {} : { fetchMiddleware: Security.headers(mountOptions.security) }),
+    });
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

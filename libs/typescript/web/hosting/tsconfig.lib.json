@@ -1,10 +1,10 @@
 {
     "extends": "./tsconfig.json",
     "compilerOptions": {
-        "types": ["node", "vite/types/importMeta.d.ts"]
+        "types": ["node"]
     },
     "include": ["**/*"],
-    "exclude": ["dist", "server/worker.ts", "server/workerd.ts", "rendering/hydrate.ts"],
+    "exclude": ["dist", "worker.ts", "server/workerd.ts", "rendering/hydrate.ts"],
     "references": [
         {
             "path": "../../observability/telemetry/tsconfig.lib.json"

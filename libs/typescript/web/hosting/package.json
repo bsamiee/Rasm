@@ -2,7 +2,7 @@
     "name": "@rasm/web-hosting",
     "version": "0.1.0",
     "private": true,
-    "description": "Web apps declared once and hosted on Node or Cloudflare Workers, with bindings, request identity, deployment, and streamed server rendering",
+    "description": "Web apps declared once and hosted on Node or Cloudflare Workers, with bindings, request identity, security headers, deployment, and streamed server rendering",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -20,21 +20,24 @@
     },
     "exports": {
         "./app": "./app.ts",
+        "./cloudflare/config": "./cloudflare/config.ts",
         "./deploy/cloudflare": "./deploy/cloudflare.ts",
-        "./deploy/machine": "./deploy/machine.ts",
-        "./hydrate": "./rendering/hydrate.ts",
+        "./deploy/container": "./deploy/container.ts",
+        "./error": "./error.ts",
         "./identity": "./identity.ts",
-        "./page": "./rendering/page.ts",
+        "./rendering/hydrate": "./rendering/hydrate.ts",
+        "./rendering/page": "./rendering/page.ts",
+        "./rendering/renderer": "./rendering/renderer.ts",
+        "./security": "./security.ts",
         "./server": {
             "workerd": "./server/workerd.ts",
             "default": "./server/node.ts"
         },
+        "./server/mount": "./server/mount.ts",
         "./session": "./session.ts",
-        "./template": "./rendering/template.ts",
-        "./vite/cloudflare": "./vite/cloudflare.ts",
-        "./vite/head": "./vite/head.ts",
         "./vite/node": "./vite/node.ts",
-        "./worker": "./server/worker.ts",
+        "./vite/site-assets": "./vite/site-assets.ts",
+        "./worker": "./worker.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -43,27 +46,32 @@
         },
         "exports": {
             "./app": "./dist/app.js",
+            "./cloudflare/config": "./dist/cloudflare/config.js",
             "./deploy/cloudflare": "./dist/deploy/cloudflare.js",
-            "./deploy/machine": "./dist/deploy/machine.js",
-            "./hydrate": "./dist/rendering/hydrate.js",
+            "./deploy/container": "./dist/deploy/container.js",
+            "./error": "./dist/error.js",
             "./identity": "./dist/identity.js",
-            "./page": "./dist/rendering/page.js",
+            "./rendering/hydrate": "./dist/rendering/hydrate.js",
+            "./rendering/page": "./dist/rendering/page.js",
+            "./rendering/renderer": "./dist/rendering/renderer.js",
+            "./security": "./dist/security.js",
             "./server": {
                 "workerd": "./dist/server/workerd.js",
                 "default": "./dist/server/node.js"
             },
+            "./server/mount": "./dist/server/mount.js",
             "./session": "./dist/session.js",
-            "./template": "./dist/rendering/template.js",
-            "./vite/cloudflare": "./dist/vite/cloudflare.js",
-            "./vite/head": "./dist/vite/head.js",
             "./vite/node": "./dist/vite/node.js",
-            "./worker": "./dist/server/worker.js",
+            "./vite/site-assets": "./dist/vite/site-assets.js",
+            "./worker": "./dist/worker.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
-        "@types/web-app-manifest": "catalog:"
+        "@opentelemetry/semantic-conventions": "catalog:",
+        "parse5": "catalog:",
+        "structured-headers": "catalog:"
     },
     "devDependencies": {
         "@cloudflare/build-output-utils": "catalog:",
@@ -71,7 +79,6 @@
         "@cloudflare/workers-types": "catalog:",
         "@effect/platform-cloudflare": "catalog:",
         "@effect/platform-node": "catalog:",
-        "@opentelemetry/semantic-conventions": "catalog:",
         "@pulumi/cloudflare": "catalog:",
         "@pulumi/command": "catalog:",
         "@pulumi/pulumi": "catalog:",
@@ -83,13 +90,13 @@
         "@types/node": "catalog:",
         "@types/react": "catalog:",
         "@types/react-dom": "catalog:",
+        "@types/web-app-manifest": "catalog:",
         "@vite-pwa/assets-generator": "catalog:",
         "cf": "catalog:",
-        "cheerio": "catalog:",
         "culori": "catalog:",
         "effect": "catalog:",
+        "lightningcss": "catalog:",
         "miniflare": "catalog:",
-        "postcss": "catalog:",
         "react": "catalog:",
         "react-dom": "catalog:",
         "vite": "catalog:"
@@ -99,7 +106,6 @@
         "@cloudflare/vite-plugin": "catalog:peers",
         "@effect/platform-cloudflare": "catalog:peers",
         "@effect/platform-node": "catalog:peers",
-        "@opentelemetry/semantic-conventions": "catalog:peers",
         "@pulumi/cloudflare": "catalog:peers",
         "@pulumi/command": "catalog:peers",
         "@pulumi/pulumi": "catalog:peers",
@@ -109,11 +115,10 @@
         "@rasm/telemetry": "workspace:^",
         "@vite-pwa/assets-generator": "catalog:peers",
         "cf": "catalog:peers",
-        "cheerio": "catalog:peers",
         "culori": "catalog:peers",
         "effect": "catalog:peers",
+        "lightningcss": "catalog:peers",
         "miniflare": "catalog:peers",
-        "postcss": "catalog:peers",
         "react": "catalog:peers",
         "react-dom": "catalog:peers",
         "vite": "catalog:peers"
@@ -129,9 +134,6 @@
             "optional": true
         },
         "@effect/platform-node": {
-            "optional": true
-        },
-        "@opentelemetry/semantic-conventions": {
             "optional": true
         },
         "@pulumi/cloudflare": {
@@ -161,16 +163,13 @@
         "cf": {
             "optional": true
         },
-        "cheerio": {
-            "optional": true
-        },
         "culori": {
             "optional": true
         },
-        "miniflare": {
+        "lightningcss": {
             "optional": true
         },
-        "postcss": {
+        "miniflare": {
             "optional": true
         },
         "react": {

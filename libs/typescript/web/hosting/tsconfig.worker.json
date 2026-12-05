@@ -3,13 +3,13 @@
     "compilerOptions": {
         "types": ["@cloudflare/workers-types"]
     },
-    "include": ["server/worker.ts", "server/workerd.ts"],
+    "include": ["worker.ts", "server/workerd.ts"],
     "references": [
         {
             "path": "./tsconfig.lib.json"
         },
         {
-            "path": "../../observability/telemetry"
+            "path": "../../observability/telemetry/tsconfig.lib.json"
         },
         {
             "path": "../../data/database"
