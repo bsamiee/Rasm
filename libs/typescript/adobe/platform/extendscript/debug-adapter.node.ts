@@ -69,7 +69,7 @@ const ProtocolModule = Schema.Struct({
     GetBreakpoints: fn<(specifier: string, engine: string) => Promise<unknown>>(),
     GetOrSetFrame: fn<(specifier: string, engine: string, get: boolean, frame: number) => Promise<unknown>>(),
     GetProperties: fn<(specifier: string, engine: string, options: { readonly object: string; readonly all: boolean; readonly max: number }) => Promise<unknown>>(),
-    SendDebugCommand: fn<(specifier: string, engine: string, command: Command, options?: { readonly breakpoints?: BreakpointSet; readonly shutdown?: boolean }) => Promise<void>>(),
+    SendDebugCommand: fn<(specifier: string, engine: string, command: Command, options?: { readonly shutdown?: boolean }) => Promise<void>>(),
     Eval: fn<(specifier: string, engine: string, options: { readonly source: string; readonly debug: number; readonly file?: string; readonly breakpoints?: BreakpointSet }) => Promise<unknown>>(),
     DeliverDirectMessage: fn<(listener: Listener, xml: string) => void>(),
 });
@@ -174,6 +174,10 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
         });
         const syncBreakpoints = (session: SessionState, specifier: string, engine: string) => invoke(`breakpoints of ${specifier}`, () => protocol.SetBreakpoints(specifier, buildBreakpointSet(session, engine)));
         const evaluateExpression = Effect.fnUntraced(function* (expression: string) {
+            const { error: pending } = yield* Ref.get(state);
+            if (Option.isSome(pending)) {
+                return yield* HostError.of({ _tag: 'Unavailable' }, 'evaluation at an ExtendScript exception stop')({ message: 'read scopes or exception to preserve the pending throw' });
+            }
             const { specifier, engine } = yield* requireHost;
             const outcome = yield* query(`evaluation in ${specifier}`, () => protocol.Eval(specifier, engine, { source: expression, debug: 0 }), OptionalEvaluated);
             const decoded = yield* Effect.fromOption(outcome, HostError.refused(`evaluation of ${expression} in ${specifier}`));
@@ -209,13 +213,13 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
         });
         const resume = Effect.fnUntraced(function* ([command, stop]: readonly [Command, Stop]) {
             const { specifier, engine } = yield* requireHost;
-            const session = yield* patch({ stop, frames: 0, error: Option.none() });
+            yield* invoke(`${command} in ${specifier}`, () => protocol.SendDebugCommand(specifier, engine, command));
+            yield* patch({ stop, frames: 0, error: Option.none() });
             yield* Effect.sync(() => {
                 variables.reset();
                 sources.reset();
             });
-            return yield* invoke(`${command} in ${specifier}`, () => protocol.SendDebugCommand(specifier, engine, command, command === 'break' ? undefined : { breakpoints: buildBreakpointSet(session, engine) }));
-        });
+        }, withFrameLock);
         const readFrame = (session: SessionState, specifier: string, engine: string) =>
             Effect.fnUntraced(function* (index: number) {
                 const frame = yield* query(`frame ${index} of ${specifier}`, () => protocol.GetOrSetFrame(specifier, engine, true, index), HostFrame);
@@ -237,7 +241,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                 const session = yield* patch({ frames: decoded.stack.length, error: decoded.error });
                 const event: DebugProtocol.StoppedEvent = new StoppedEvent(Option.isSome(decoded.error) ? 'exception' : session.stop, THREAD, Option.getOrUndefined(Option.map(decoded.error, Struct.get('#value'))));
                 if (event.body.reason === 'breakpoint' && session.frames > 0 && !Record.isEmptyReadonlyRecord(session.breakpoints)) {
-                    const top = yield* withFrameLock(selectFrame(0)).pipe(Effect.tapError(Effect.logWarning), Effect.option);
+                    const top = yield* selectFrame(0).pipe(Effect.tapError(Effect.logWarning), Effect.option);
                     if (Option.isSome(top)) {
                         const { '@file': file, '@line': at } = top.value;
                         const hits = Array.filter(Option.getOrElse(Record.get(session.breakpoints, file), Array.empty), ({ line }) => Option.contains(hostLine(session, file, line), at));
@@ -247,7 +251,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                     }
                 }
                 yield* Effect.sync(() => emit(event));
-            }),
+            }, withFrameLock),
             Print: Effect.fnUntraced(function* ({ body }) {
                 const [decoded, { engine }] = yield* Effect.all([Schema.decodeUnknownEffect(Printed)(body), requireHost]);
                 if (decoded['@engine'] !== '' && decoded['@engine'] !== engine) {
@@ -354,7 +358,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                     ),
                     totalFrames: session.frames,
                 };
-            }),
+            }, withFrameLock),
             scopes: Effect.fnUntraced(function* ({ frameId }) {
                 const frame = yield* selectFrame(frameId);
                 const bindings = Option.match(frame['@name'], {
