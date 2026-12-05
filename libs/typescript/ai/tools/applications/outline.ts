@@ -1,4 +1,5 @@
 import { Report } from '@rasm/agent-report';
+import { Host } from '@rasm/darwin/host';
 import type { Action } from '@rasm/macos-automation/action';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
@@ -31,6 +32,8 @@ const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
 const NAMING = /[\p{L}\p{N}]/u;
 const SAY = { gone: 'not shown', front: 'front' } as const;
 const SPECIAL: Readonly<Partial<Record<NounKey, string>>> = { web: 'web view', popUp: 'pop-up' };
+const MEMORY_PRESSURE: Readonly<Record<string, string>> = { DISPATCH_MEMORYPRESSURE_WARN: 'warning', DISPATCH_MEMORYPRESSURE_CRITICAL: 'critical' };
+const THERMAL_PRESSURE: Readonly<Record<string, string>> = { kOSThermalPressureLevelHeavy: 'heavy', kOSThermalPressureLevelTrapping: 'trapping', kOSThermalPressureLevelSleeping: 'sleeping' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -398,30 +401,34 @@ const clipboard = (instance: Instance['instance'], { locator, types, accessBehav
     return AutomationClient.use((server) => server.intern({ instance, locators: [locator] })).pipe(Effect.map(Array.map((ref) => ({ head: [InterfaceIndex.refer('clipboard', ref), 'clipboard'], facts, ...(shown === undefined ? {} : { value: InterfaceIndex.formatValue('text')(shown) }) }))));
 };
 const subject = Effect.fnUntraced(function* (name: string, { instance, state }: Pick<Instance, 'instance' | 'state'>, { verb, facts = [], troubled = false, keyed = false }: { readonly verb?: string; readonly facts?: readonly string[]; readonly troubled?: boolean; readonly keyed?: boolean } = {}) {
-    const [{ session, pressure }, handle] = yield* Effect.all([AutomationClient, Server.Handle]);
-    const [screen, strain, target] = yield* Effect.all([session, pressure, handle.get(Target)]);
+    const [{ session }, handle] = yield* Effect.all([AutomationClient, Server.Handle]);
+    const [screen, target] = yield* Effect.all([session, handle.get(Target)]);
     const stalled = Instance.State.match(state, {
         running: ({ status }) => Instance.State.Status.matchOrElse(status, { responding: Array.empty<string> }, (standing) => [standing._tag, ...Instance.State.Status.facts(standing)]),
         failed: ({ failure }) => [failure.message],
         exited: ({ _tag }) => [_tag],
     });
+    const strain =
+        troubled || Array.isReadonlyArrayNonEmpty(stalled)
+            ? yield* Effect.serviceOption(Host).pipe(
+                  Effect.flatMap((host) => Effect.transposeOption(Option.map(host, ({ pressure }) => Effect.option(pressure)))),
+                  Effect.map(Option.flatten),
+              )
+            : Option.none();
     const departures = [
         ...stalled,
         ...label({ [SAY.front]: state._tag === 'running' && state.active }),
         ...Option.match(screen, { onNone: Array.empty<string>, onSome: ({ onConsole, locked, asleep, secureInput }) => label({ 'screen in another session': !onConsole, 'screen locked': locked, 'display asleep': asleep, 'secure input on': keyed && secureInput }) }),
-        ...Option.match(
-            Option.filter(strain, () => troubled || Array.isReadonlyArrayNonEmpty(stalled)),
-            {
-                onNone: Array.empty<string>,
-                onSome: ({ memory, thermal, advisory, lowPowerMode }) =>
-                    label({
-                        'memory pressure': memory === 'normal' ? undefined : memory,
-                        'thermal pressure': thermal === 'nominal' || thermal === 'moderate' ? undefined : thermal,
-                        'system load advisory': Result.match(advisory, { onFailure: () => false, onSuccess: (levels) => Record.some(levels, (level) => level === 'bad') }) && 'bad',
-                        'low power mode': lowPowerMode,
-                    }),
-            },
-        ),
+        ...Option.match(strain, {
+            onNone: Array.empty<string>,
+            onSome: ({ memory, thermal, advisory, lowPowerMode }) =>
+                label({
+                    'memory pressure': Option.getOrUndefined(Record.get(MEMORY_PRESSURE, memory.pressure)),
+                    'thermal pressure': Option.getOrUndefined(Record.get(THERMAL_PRESSURE, thermal)),
+                    'system load advisory': Record.some(advisory, (level) => level === 'kIOSystemLoadAdvisoryLevelBad') && 'bad',
+                    'low power mode': lowPowerMode,
+                }),
+        }),
         ...facts,
     ];
     return verb !== undefined || Array.isReadonlyArrayNonEmpty(departures) || !target.targets(instance) ? [{ head: [name, ...Array.fromNullishOr(verb)], facts: departures, pinned: true }] : [];

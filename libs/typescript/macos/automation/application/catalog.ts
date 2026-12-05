@@ -59,22 +59,24 @@ const claim = (claiming: readonly Installation[], rows: readonly ApplicationOffe
     }));
 };
 const lookup = Effect.fnUntraced(function* <E>(rows: readonly Application[], query: string, further: Effect.Effect<readonly Application[], E>, prefer: HashSet.HashSet<string> = HashSet.empty()) {
+    const isPreferred = (row: Application) => HashSet.has(prefer, row.url.href) && matchesForm(row, query);
     const hasPrefer = HashSet.size(prefer) > 0;
-    const preferred = hasPrefer ? rows.filter((row) => HashSet.has(prefer, row.url.href) && matchesForm(row, query)) : [];
+    const preferred = hasPrefer ? rows.filter(isPreferred) : [];
     const listed = Array.isReadonlyArrayNonEmpty(preferred) ? preferred : rows.filter((row) => matchesAny(row, query));
-    const listedHrefs = new Set(rows.map(hrefOf));
-    const missingPreferred = hasPrefer && Array.isReadonlyArrayEmpty(preferred) && HashSet.some(prefer, (href) => !listedHrefs.has(href));
+    const missingPreferred = hasPrefer && Array.isReadonlyArrayEmpty(preferred) && HashSet.some(prefer, (href) => !rows.some((row) => row.url.href === href));
     const more = Array.isReadonlyArrayEmpty(listed) || missingPreferred ? yield* further : [];
     const all = [...rows, ...more];
-    const preferredMore = hasPrefer ? more.filter((row) => HashSet.has(prefer, row.url.href) && matchesForm(row, query)) : [];
-    const attached = [...preferred, ...preferredMore];
+    const attached = hasPrefer ? Array.dedupeWith([...preferred, ...more.filter(isPreferred)], sameBundle) : [];
     if (Array.isReadonlyArrayNonEmpty(attached)) {
-        const distinct = Array.dedupeWith(attached, sameBundle);
-        return Predicate.isTupleOf(distinct, 1) ? distinct[0] : yield* Unmatched.of({ query: Option.some(query), subject: 'single application', candidates: distinct.map(hrefOf) });
+        return Predicate.isTupleOf(attached, 1) ? attached[0] : yield* Unmatched.of({ query: Option.some(query), subject: 'single application', candidates: attached.map(hrefOf) });
     }
     const exact = Array.isReadonlyArrayNonEmpty(listed) ? listed : more.filter((row) => matchesAny(row, query));
-    const ranked = Array.isReadonlyArrayNonEmpty(exact) ? new Set<Application>() : new Set(Query.rank(query, all, (row) => [row.name]));
-    const matched = Array.isReadonlyArrayNonEmpty(exact) ? exact : all.filter((row) => ranked.has(row));
+    const matched = Array.isReadonlyArrayNonEmpty(exact)
+        ? exact
+        : (() => {
+              const ranked = new Set(Query.rank(query, all, (row) => [row.name]));
+              return all.filter((row) => ranked.has(row));
+          })();
     if (Array.isReadonlyArrayEmpty(matched)) {
         return yield* Unmatched.of({ query: Option.some(query), subject: 'application installed or running', candidates: Array.dedupe(all.map(Struct.get('name'))) });
     }

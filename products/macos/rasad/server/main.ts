@@ -1,6 +1,7 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { ApplicationTools } from '@rasm/application-tools/toolkit';
+import { Host } from '@rasm/darwin/host';
 import { Job } from '@rasm/darwin/launchd';
 import { UnifiedLog } from '@rasm/darwin/log';
 import { KernelStatistics } from '@rasm/darwin/statistics';
@@ -9,6 +10,7 @@ import { AutomationClient } from '@rasm/macos-automation/client';
 import { Cli } from '@rasm/mcp/cli';
 import { NodeTelemetry } from '@rasm/telemetry/node';
 import { Duration, Effect, Layer, Option } from 'effect';
+import { SecureRandom } from 'effect/crypto';
 import manifest from '#/package.json' with { type: 'json' };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -28,4 +30,4 @@ Effect.gen(function* () {
         app: ApplicationTools.layer().pipe(Layer.provideMerge(ApplicationCatalog.layer(ApplicationCatalog.fromInstallations)), Layer.provideMerge(application)),
         ending: ended,
     });
-}).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Job.layer, UnifiedLog, KernelStatistics), layer)), runMain({ teardown: NodeTelemetry.teardown }));
+}).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Job.layer, Host.layer.pipe(Layer.provide(SecureRandom.layerWebCrypto)), UnifiedLog, KernelStatistics), layer)), runMain({ teardown: NodeTelemetry.teardown }));

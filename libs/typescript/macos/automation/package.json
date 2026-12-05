@@ -52,7 +52,6 @@
         "access": "public"
     },
     "dependencies": {
-        "@effect/sql-sqlite-node": "catalog:",
         "@rasm/database": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/rpc": "workspace:*",

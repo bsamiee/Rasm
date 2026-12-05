@@ -7,11 +7,9 @@ import { ApplicationFailure } from '#/failure';
 const spent = {
     ...Struct.Record(['user', 'system', 'runnable', 'pageWait', 'performanceUser', 'performanceSystem', 'secureSystem', 'performanceSecureSystem', 'billedSystem', 'servicedSystem', 'childUser', 'childSystem', 'childElapsed'], Schema.DurationFromMillis),
     cpuByQoS: Schema.Record(Schema.String, Schema.DurationFromMillis),
-    diskBytesRead: Schema.ByteSizeFromNumber,
+    ...Struct.Record(['diskBytesRead', 'diskBytesWritten', 'logicalBytesWritten'], Schema.ByteSizeFromNumber),
     ...Struct.Record(
         [
-            'diskBytesWritten',
-            'logicalBytesWritten',
             'pageins',
             'pageCacheHits',
             'faults',

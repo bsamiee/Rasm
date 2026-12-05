@@ -78,11 +78,16 @@ const route = ({ instance, changed, before, after, targets }: NoticeInput, state
     const held = Option.filter(Context.get(state, InterfaceIndex.Last), (read) => read.instance === instance);
     const stated = (container: number, sequence: number) => Option.exists(held, ({ snapshots }) => Option.exists(HashMap.get(snapshots, container), (read) => sequence <= read.sequence));
     const head = ({ _tag, kind, container, title }: Extract<(typeof Event.InstanceEvent.Type)['change'], { readonly container: number }>) => [application, _tag, ...Outline.caption(kind, container, title)];
+    const tokenFor = (ref: number, fallback: string) =>
+        Option.getOrElse(
+            Option.flatMap(held, (read) => Option.flatMap(InterfaceIndex.get(read, ref), ({ token }) => token)),
+            () => InterfaceIndex.refer(fallback, ref),
+        );
     const ask = (prompted: HashMap.HashMap.Value<TrackedInstances>['secure'][number]) => {
         const roles = Record.fromEntries(Record.collect(Record.getSomes({ default: Option.fromUndefinedOr(prompted.default), cancel: Option.fromUndefinedOr(prompted.cancel) }), (role, ref) => [`${ref}`, role] as const));
-        const answers = prompted.answers.map(({ ref, label }) => [...Array.fromNullishOr(label).map(Report.quoted), InterfaceIndex.refer('action', ref), ...Option.toArray(Record.get(roles, `${ref}`)).map((role) => `(${role})`)].join(' '));
-        const field = Array.fromNullishOr(prompted.secure).flatMap(({ ref, label }) => [['secure', InterfaceIndex.refer('text', ref), ...Array.fromNullishOr(label).map(Report.quoted)].join(' '), 'person fills field']);
-        const answer = Option.map(Option.fromUndefinedOr(prompted.default), (ref) => Report.toolCall(Tools.act, { steps: [{ at: InterfaceIndex.refer('action', ref) }] }));
+        const answers = prompted.answers.map(({ ref, label }) => [...Array.fromNullishOr(label).map(Report.quoted), tokenFor(ref, 'action'), ...Option.toArray(Record.get(roles, `${ref}`)).map((role) => `(${role})`)].join(' '));
+        const field = Array.fromNullishOr(prompted.secure).flatMap(({ ref, label }) => [['secure', tokenFor(ref, 'text'), ...Array.fromNullishOr(label).map(Report.quoted)].join(' '), 'person fills field']);
+        const answer = Option.map(Option.fromUndefinedOr(prompted.default), (ref) => Report.toolCall(Tools.act, { steps: [{ at: tokenFor(ref, 'action') }] }));
         const read = Report.toolCall(Tools.inspect, { in: InterfaceIndex.refer(prompted.kind, prompted.container) });
         return {
             head: head(prompted),

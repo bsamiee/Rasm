@@ -17,7 +17,7 @@ import { Tools } from '#/tools';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Opens = Context.Reference<{ readonly latest: number }>('@rasm/application-tools/applications/Opens', { defaultValue: () => ({ latest: 0 }) });
+const Opens = Context.Reference<{ readonly latest: number }>('@rasm/application-tools/lifecycle/Opens', { defaultValue: () => ({ latest: 0 }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

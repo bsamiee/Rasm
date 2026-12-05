@@ -16,6 +16,10 @@ const RecognizedBarcode = Schema.Struct({
     symbology: Schema.String,
     frame: Element.Frame,
 });
+const RecognizedTable = Schema.Struct({
+    rows: Schema.Struct({ text: Schema.String, frame: Element.Frame }).pipe(Schema.Array, Schema.Array),
+    frame: Element.Frame,
+});
 const Frame = Schema.Struct({
     png: Schema.Uint8Array,
     width: Schema.Int,
@@ -27,6 +31,7 @@ const Frame = Schema.Struct({
     activation: Schema.optionalKey(Instance.ActivationState),
     text: RecognizedText.pipe(Schema.Array, Schema.optionalKey),
     barcodes: RecognizedBarcode.pipe(Schema.Array, Schema.optionalKey),
+    tables: RecognizedTable.pipe(Schema.Array, Schema.optionalKey),
     at: Schema.optionalKey(Schema.DateTimeUtcFromString),
     changed: Schema.optionalKey(Element.Frame),
     markers: Schema.Union([Schema.TaggedStruct('step', { index: Schema.Int, at: Schema.DateTimeUtcFromString }), Schema.TaggedStruct('event', Event.InstanceEvent.fields)]).pipe(Schema.Array, Schema.optionalKey),

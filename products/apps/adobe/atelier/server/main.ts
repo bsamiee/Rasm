@@ -5,6 +5,7 @@ import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Target } from '@rasm/application-tools/target';
 import { ApplicationTools } from '@rasm/application-tools/toolkit';
+import { Host } from '@rasm/darwin/host';
 import { Job } from '@rasm/darwin/launchd';
 import { UnifiedLog } from '@rasm/darwin/log';
 import { KernelStatistics } from '@rasm/darwin/statistics';
@@ -22,6 +23,7 @@ import { NodeTelemetry } from '@rasm/telemetry/node';
 import { TypographyTools } from '@rasm/typography-tools';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Context, Duration, Effect, FileSystem, Function, Layer, Option, Predicate, Schema, Struct } from 'effect';
+import { SecureRandom } from 'effect/crypto';
 import { type Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Applications } from '#/applications';
 import { Declarations } from '#/declarations';
@@ -60,7 +62,7 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
                 diagnostics: 'an Adobe application adds its UXP log lines',
             },
             script: {
-                description: `code is a TypeScript function body that returns its result. It runs in the linked plugin of the target, else through its script command as InDesign UXP, Acrobat JavaScript, or ExtendScript, and a failure names the body line. Linked plugin bodies alone take await and resolve(specifier). UXP bodies load their module with require('<host>'). ${Declarations.checked.join(', ')} bodies are checked before they run, and a refusal links each declaration they broke. Acrobat bodies reach host objects through stand-ins that dismiss each dialog or refuse it by member and parameter, and code given to Acrobat as a string (Function, indirect eval, setTimeOut, action scripts) shows its dialogs`,
+                description: `code is a TypeScript function body returning its result. It runs in the target's linked plugin, or else via the script command as InDesign UXP, Acrobat JavaScript, or ExtendScript; failures report the body line. Only linked plugins support await and resolve(specifier). UXP scripts load their host module with require('<host>'). ${Declarations.checked.join(', ')} scripts are type-checked before running, linking any broken declarations. Acrobat scripts access host objects through proxies that dismiss or refuse dialogs, while dynamic code strings (Function, indirect eval, setTimeOut, action scripts) still display dialogs`,
                 run: (yield* scripts(links, identifier)).run,
             },
             render: Effect.fnUntraced(function* (row, id) {
@@ -71,7 +73,7 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
             source: (row) =>
                 Effect.map(links.peers, (peers) =>
                     Option.map(Array.findFirst(peers, matching(row, InterfaceDescription.Rpcs)), ({ client }) => ({
-                        describe: (payload) => Effect.map(Effect.all([client.describe(payload), applications.toolbar(row)]), Function.tupled(InterfaceDescription.applyTools)),
+                        describe: (payload) => Effect.map(Effect.all([client.describe(payload), applications.toolbar(row)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)),
                         operate: (operation) => client.operate(operation),
                     })),
                 ),
@@ -110,4 +112,4 @@ Effect.gen(function* () {
         app: tools(identifier).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Applications.layer)), Layer.provide(layerNodeHttpOptions({ keepAlive: true })), Layer.provideMerge(application)),
         ending: ended,
     });
-}).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Job.layer, UnifiedLog, KernelStatistics), layer)), runMain({ teardown: NodeTelemetry.teardown }));
+}).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Job.layer, Host.layer.pipe(Layer.provide(SecureRandom.layerWebCrypto)), UnifiedLog, KernelStatistics), layer)), runMain({ teardown: NodeTelemetry.teardown }));

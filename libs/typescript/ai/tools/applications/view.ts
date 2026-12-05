@@ -72,7 +72,7 @@ const point = (viewed: Context.Service.Shape<typeof FrameStore>, { instance, sta
         });
 };
 const formatFrames = (
-    { instance, state, before = state }: Pick<Instance, 'instance' | 'state'> & { readonly before?: Instance['state'] },
+    { instance, state, before = state, viewed = Record.empty() }: Pick<Instance, 'instance' | 'state'> & { readonly before?: Instance['state']; readonly viewed?: Context.Service.Shape<typeof FrameStore> },
     source: Capture['source'],
     taken: readonly (typeof Capture.Frame.Type)[],
     crop: readonly string[] = [],
@@ -86,6 +86,7 @@ const formatFrames = (
     const final = bounds(windows(state));
     const first = Array.head(taken);
     const began = Option.flatMapNullishOr(first, (held) => held.at);
+    const stored = Record.values(viewed).filter((entry) => entry.instance === instance && !entry.moved && !Record.some(entry.bounds, (rect, id) => !Equal.equals(rect, final[id])));
     return taken.map((frame, index) => {
         const [head = ['display'], ...beside] = frame.windows.map((number) => named[`${number}`] ?? [`${number}`, ...Outline.caption('window')]);
         const [caption = 'display'] = head;
@@ -103,15 +104,26 @@ const formatFrames = (
             ...(frame.backingStore ? ['backing store'] : []),
             ...Array.fromNullishOr(frame.document).map((url) => `document: ${url}`),
         ];
-        const [[x, y], [across, down]] = frame.frame;
-        const center = ([[left, top], [wide, high]]: typeof Element.Frame.Type) => {
-            const cx = across > 0 && frame.width > 0 ? Math.min(frame.width - 1, Math.max(0, Math.round(((left + wide / 2 - x) * frame.width) / across))) : 0;
-            const cy = down > 0 && frame.height > 0 ? Math.min(frame.height - 1, Math.max(0, Math.round(((top + high / 2 - y) * frame.height) / down))) : 0;
-            return `[${cx},${cy}]`;
-        };
+        const matching = stored.filter((entry) => (Array.isReadonlyArrayNonEmpty(frame.windows) ? entry.windows.some((number) => frame.windows.includes(number)) : intersects(entry.frame, frame.frame)));
+        const fallbackSpace = Predicate.isTupleOf(matching, 1) ? Option.some(matching[0]) : Option.none();
+        const space: Option.Option<Pick<typeof Capture.Frame.Type, 'frame' | 'width' | 'height'>> = source._tag === 'windows' ? Option.some(frame) : fallbackSpace;
+        const center = ([[left, top], [wide, high]]: typeof Element.Frame.Type) =>
+            Option.flatMap(space, ({ frame: [[x, y], [across, down]], width, height }) => {
+                if (across <= 0 || down <= 0 || width <= 0 || height <= 0) {
+                    return Option.none();
+                }
+                const cx = Math.min(width - 1, Math.max(0, Math.round(((left + wide / 2 - x) * width) / across)));
+                const cy = Math.min(height - 1, Math.max(0, Math.round(((top + high / 2 - y) * height) / down)));
+                return Option.some(`[${cx},${cy}]`);
+            });
+        const formatTableRow = (cells: readonly { readonly text: string; readonly frame: typeof Element.Frame.Type }[], rowIndex: number): ReportRow => ({
+            head: [`row ${rowIndex + 1}`],
+            value: cells.map(({ text: cellText, frame: cellBox }) => [...Option.toArray(center(cellBox)), Report.quoted(cellText)].join(' ')).join(' | '),
+        });
         const recognized: readonly ReportRow[] = [
-            ...(frame.text ?? []).map(({ text: read, frame: box, enabled }) => ({ head: [center(box)], value: Report.quoted(read), facts: enabled ? [] : ['disabled'] })),
-            ...(frame.barcodes ?? []).map(({ payload, symbology, frame: box }) => ({ head: [center(box)], ...(payload === undefined ? {} : { value: Report.quoted(payload) }), facts: [symbology] })),
+            ...(frame.text ?? []).map(({ text: read, frame: box, enabled }) => ({ head: Option.toArray(center(box)), value: Report.quoted(read), facts: enabled ? [] : ['disabled'] })),
+            ...(frame.barcodes ?? []).map(({ payload, symbology, frame: box }) => ({ head: Option.toArray(center(box)), ...(payload === undefined ? {} : { value: Report.quoted(payload) }), facts: [symbology] })),
+            ...(frame.tables ?? []).map((table) => ({ head: [...Option.toArray(center(table.frame)), 'table'], rows: table.rows.map(formatTableRow) })),
         ];
         const captured = Record.getSomes(Record.fromIterableWith(whole ? frame.windows : [], (number) => [`${number}`, Record.get(initial, `${number}`)]));
         const moved = Record.some(captured, (rectangle, id) => !Equal.equals(rectangle, final[id]));
@@ -134,32 +146,35 @@ const emitFrames: (
 });
 const intersects = ([[x1, y1], [w1, h1]]: typeof Element.Frame.Type, [[x2, y2], [w2, h2]]: typeof Element.Frame.Type) => x1 < x2 + w2 && x2 < x1 + w1 && y1 < y2 + h2 && y2 < y1 + h1;
 const isSparseContainer = (held: typeof Element.cases.container.Type) => held.opaque || (held.kind !== 'menuBar' && held.kind !== 'statusItem' && !held.children.some(Element.isAnyOf(['container'])) && held.children.filter(Element.isAnyOf(['control'])).length <= 2);
-const isOpaque = (state: Instance['state'], source: Capture['source'], index: Option.Option<InterfaceIndex>) => {
+const isOpaque = (state: Instance['state'], source: Capture['source'], index: Option.Option<InterfaceIndex>, watched: boolean) => {
     const listed = windows(state);
+    const described = watched || Option.isSome(index);
     if (source._tag === 'element') {
         const owner = Option.map(
             Option.flatMap(index, (held) => InterfaceIndex.get(held, source.ref)),
             ({ containers }) => Array.lastNonEmpty(containers),
         );
-        const undescribed = Option.match(
-            Option.flatMapNullishOr(owner, ({ window }) => window),
-            {
-                onNone: () => listed.some(({ presented, container }) => presented && container === undefined),
-                onSome: (at) => listed.some(({ number, container }) => number === at && container === undefined),
-            },
-        );
+        const undescribed =
+            described &&
+            Option.match(
+                Option.flatMapNullishOr(owner, ({ window }) => window),
+                {
+                    onNone: () => listed.some(({ presented, container }) => presented && container === undefined),
+                    onSome: (at) => listed.some(({ number, container }) => number === at && container === undefined),
+                },
+            );
         return undescribed || Option.exists(owner, isSparseContainer);
     }
     const targeted = source._tag === 'windows' ? listed.filter(({ number }) => source.numbers.includes(number)) : listed.filter(({ presented, frame }) => presented && intersects(frame, source.frame));
     const numbers = new Set(targeted.map(Struct.get('number')));
-    const undescribed = targeted.some(({ container }) => container === undefined);
+    const undescribed = described && targeted.some(({ container }) => container === undefined);
     const sparse = Option.exists(index, (held) => InterfaceIndex.list(held).some(({ element: node }) => node._tag === 'container' && node.window !== undefined && numbers.has(node.window) && isSparseContainer(node)));
     return undescribed || sparse;
 };
-const capture = Effect.fnUntraced(function* (snapshot: Pick<Instance, 'instance' | 'state' | 'name' | 'identifier'>, source: Capture['source'], mode: (instance: Instance['instance'], state: Instance['state'], source: Capture['source']) => Effect.Effect<Capture['mode'], never, Handle>, crop: readonly string[] = []) {
-    const [server, side] = yield* Effect.all([AutomationClient, Side]);
+const capture = Effect.fnUntraced(function* (snapshot: Instance, source: Capture['source'], mode: (snapshot: Instance, source: Capture['source']) => Effect.Effect<Capture['mode'], never, Handle>, crop: readonly string[] = []) {
+    const [server, side, viewed] = yield* Effect.all([AutomationClient, Side, Server.Handle.use((handle) => handle.get(FrameStore))]);
     const { instance, name = snapshot.identifier } = snapshot;
-    const asked = yield* mode(instance, snapshot.state, source);
+    const asked = yield* mode(snapshot, source);
     const { frames: read, restored } = yield* server.capture({ instance, source, longestSide: Option.some(side), mode: asked });
     const state = Option.match(Record.get(Instance.byInstance(yield* SubscriptionRef.get(server.running)), instance), { onNone: () => snapshot.state, onSome: Struct.get('state') });
     const numbers: readonly number[] = asked._tag === 'still' && source._tag === 'windows' ? source.numbers : [];
@@ -168,7 +183,7 @@ const capture = Effect.fnUntraced(function* (snapshot: Pick<Instance, 'instance'
     const subjects = source._tag === 'windows' ? unread.flatMap(({ number }) => Option.toArray(Option.map(number, (held) => (named[`${held}`] ?? [`${held}`]).join(' ')))) : crop;
     const reasons = Array.dedupe(unread.map(({ failure }) => failure.message));
     const lines: Parameters<typeof emitFrames>[0] = [
-        ...formatFrames({ instance, state, before: snapshot.state }, source, taken, crop),
+        ...formatFrames({ instance, state, before: snapshot.state, viewed }, source, taken, crop),
         ...(Array.isReadonlyArrayEmpty(unread) ? [] : [{ line: { head: Array.isReadonlyArrayEmpty(subjects) ? [] : [Report.format.list(subjects)], value: 'no image', facts: reasons, call: Target.open(name, { activate: true }) } }]),
         ...Array.fromNullishOr(restored).map(({ message }) => ({ line: { head: ['cleanup'], value: 'failed', facts: [message] } })),
     ];
@@ -192,7 +207,8 @@ const element = Effect.fnUntraced(function* (target: Effect.Success<typeof Targe
     const opened = yield* Effect.forEach(openers, ({ held }) => InterfaceIndex.read(target, { _tag: 'menu', ref: held.ref }));
     const levels: ReturnType<typeof InterfaceIndex.locate> = node.live ? node.containers.flatMap(({ kind, ref }) => (kind === 'menu' ? Option.toArray(InterfaceIndex.get(read, ref)) : [])) : node.containers.flatMap(({ locator }) => Array.take(InterfaceIndex.locate(read, locator), 1));
     const outline = yield* Effect.forEach([...levels.map((each) => Outline.render(read, { in: Option.some(each) })), ...opened.map((menu) => Outline.render(menu, { in: Option.flatMap(Array.head(menu.tree.elements), ({ ref }) => InterfaceIndex.get(menu, ref)) }))], Effect.fromResult);
-    return [...drawn.flat(), ...outline.flat().map((line): Parameters<typeof emitFrames>[0][number] => ({ line }))];
+    const closed: Parameters<typeof emitFrames>[0] = node.live ? [] : [{ line: { head: [named], value: 'not open' } }];
+    return [...closed, ...drawn.flat(), ...outline.flat().map((line): Parameters<typeof emitFrames>[0][number] => ({ line }))];
 });
 const document = Effect.fnUntraced(function* (id: string, mode: Parameters<typeof capture>[2]) {
     const { running } = yield* AutomationClient;
@@ -211,7 +227,7 @@ const document = Effect.fnUntraced(function* (id: string, mode: Parameters<typeo
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const View = {
-    run: Effect.fnUntraced(function* ({ of = 'front', id, in: within, annotations = false, text, seconds, frames: limit, into }: Tool.Parameters<typeof Tools.rendering>) {
+    run: Effect.fnUntraced(function* ({ of = 'front', id, in: within, annotations = false, text, seconds, frames: limit, into }: Tool.Parameters<typeof Tools.viewWithObject>) {
         const target = yield* Effect.cached(Target.current);
         const read = yield* Effect.cached(Effect.flatMap(target, (aim) => InterfaceIndex.read(aim)));
         const annotated = yield* Effect.when(read, Effect.succeed(annotations && of !== 'document' && of !== 'object'));
@@ -219,12 +235,12 @@ const View = {
             .flatMap(InterfaceIndex.list)
             .flatMap(({ element: held, token }) => (held._tag === 'control' ? Option.toArray(Option.all({ frame: Option.fromUndefinedOr(held.frame), label: token })) : []));
         const named = Effect.fromNullishOr(id);
-        const mode = (instance: Instance['instance'], state: Instance['state'], source: Capture['source']): Effect.Effect<Capture['mode'], never, Handle> =>
+        const mode = (snapshot: Instance, source: Capture['source']): Effect.Effect<Capture['mode'], never, Handle> =>
             seconds === undefined
-                ? Effect.map(text === undefined ? InterfaceIndex.lastOf(instance) : Effect.succeedNone, (cached): Capture['mode'] => ({
+                ? Effect.map(text === undefined ? InterfaceIndex.lastOf(snapshot.instance) : Effect.succeedNone, (cached): Capture['mode'] => ({
                       _tag: 'still',
-                      annotations: Option.exists(annotated, (held) => held.instance === instance) ? labels : [],
-                      text: text ?? isOpaque(state, source, cached),
+                      annotations: Option.exists(annotated, (held) => held.instance === snapshot.instance) ? labels : [],
+                      text: text ?? isOpaque(snapshot.state, source, cached, Schema.is(Instance.Watched)(snapshot)),
                   }))
                 : Effect.succeed({ _tag: 'recording', keyFrameLimit: limit, duration: Duration.seconds(seconds), ...(into === undefined ? {} : { movie: into }) });
         const drawn: Parameters<typeof emitFrames>[0] = yield* Match.value(of).pipe(

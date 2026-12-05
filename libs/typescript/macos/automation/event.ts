@@ -33,16 +33,6 @@ const Event = Object.assign(
         changed: { read: ApplicationFailure.read(InstanceEvent) },
         observed: { instance: Instance.fields.instance, identifier: Schema.optionalKey(Schema.String), language: Schema.String, observation: Element.Observation },
         session: { read: ApplicationFailure.read(Schema.Struct({ onConsole: Schema.Boolean, locked: Schema.Boolean, asleep: Schema.Boolean, secureInput: Schema.Boolean })) },
-        pressure: {
-            read: ApplicationFailure.read(
-                Schema.Struct({
-                    memory: Schema.Union([Schema.Literals(['normal', 'warning', 'critical']), Schema.TemplateLiteral([Schema.Int])]),
-                    thermal: Schema.Union([Schema.Literals(['nominal', 'moderate', 'heavy', 'trapping', 'sleeping']), Schema.TemplateLiteral([Schema.Int])]),
-                    advisory: ApplicationFailure.read(Schema.Record(Schema.String, Schema.Union([Schema.Literals(['bad', 'ok', 'great']), Schema.TemplateLiteral([Schema.Int])]))),
-                    lowPowerMode: Schema.Boolean,
-                }),
-            ),
-        },
     }),
     { InstanceEvent },
 );

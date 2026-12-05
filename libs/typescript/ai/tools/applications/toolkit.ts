@@ -4,11 +4,11 @@ import { Server } from '@rasm/mcp/server';
 import { Context, Effect, Layer, Option } from 'effect';
 import { Toolkit } from 'effect/ai';
 import { Act } from '#/act';
-import { Applications } from '#/applications';
 import { Diagnostics } from '#/diagnostics';
 import { ExecuteScript } from '#/execute-script';
 import { Inspect } from '#/inspect';
 import { InterfaceIndex } from '#/interface-index';
+import { Applications } from '#/lifecycle';
 import { Notices } from '#/notices';
 import { Target } from '#/target';
 import { Tools } from '#/tools';
@@ -29,7 +29,7 @@ const bind = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) =>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const tools = Toolkit.make(Tools.applications, Tools.view, Tools.inspect, Tools.act, Tools.execute_script, Tools.diagnostics);
-const rendering = Toolkit.make(Tools.applications, Tools.rendering, Tools.inspect, Tools.act, Tools.execute_script, Tools.diagnostics);
+const rendering = Toolkit.make(Tools.applications, Tools.viewWithObject, Tools.inspect, Tools.act, Tools.execute_script, Tools.diagnostics);
 const handlers = Effect.all({
     applications: bind(Applications.run),
     view: bind(View.run),

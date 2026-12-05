@@ -136,11 +136,10 @@ const onResult =
         });
 
 const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof AutomationRpcs, RpcClientError.RpcClientError>, connections: SubscriptionRef.SubscriptionRef<number>) {
-    const [listings, snapshots, sessionRef, pressureRef, changes, observations] = yield* Effect.all([
+    const [listings, snapshots, sessionRef, changes, observations] = yield* Effect.all([
         firstRef<typeof Installation.Listing.Type>(),
         firstRef<Result.Result.Success<typeof Event.cases.instances.Type.read>>(),
         SubscriptionRef.make(Option.none<Result.Result.Success<typeof Event.cases.session.Type.read>>()),
-        SubscriptionRef.make(Option.none<Result.Result.Success<typeof Event.cases.pressure.Type.read>>()),
         PubSub.unbounded<typeof Event.InstanceEvent.Type>(),
         PubSub.unbounded<typeof Event.cases.observed.Type>(),
     ]);
@@ -151,7 +150,6 @@ const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Aut
         changed: onResult('event', (event) => Effect.asVoid(PubSub.publish(changes, event))),
         observed: (report) => Effect.asVoid(PubSub.publish(observations, report)),
         session: onResult('session', (value) => SubscriptionRef.set(sessionRef, Option.some(value))),
-        pressure: onResult('pressure', (value) => SubscriptionRef.set(pressureRef, Option.some(value))),
     });
     const subscription = client.subscribe().pipe(Stream.catchIf(Predicate.mapInput(Predicate.not(Schema.is(Socket.SocketOpenError)), Struct.get('reason')), (error) => Stream.fromEffectDrain(Effect.logWarning('server connection ended, resubscribing', error))));
     const pushing = yield* connected.pipe(
@@ -189,7 +187,6 @@ const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Aut
         changes: Stream.fromPubSub(changes),
         observations: Stream.fromPubSub(observations),
         session: SubscriptionRef.get(sessionRef),
-        pressure: SubscriptionRef.get(pressureRef),
         connected,
         ended,
     };

@@ -6,7 +6,7 @@ import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { Server } from '@rasm/mcp/server';
-import { Context, Duration, Effect, Schema, SchemaTransformation, Struct } from 'effect';
+import { Array, Context, Duration, Effect, Schema, SchemaGetter, SchemaTransformation, Struct } from 'effect';
 import { Tool } from 'effect/ai';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -18,7 +18,12 @@ const LIMIT = 50;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const At = Schema.NonEmptyString.annotate({ description: 'Reference (@a12) or label path (File > Export)' });
-const Position = Schema.Union([At, Action.Input.fields.pointer]);
+const Sample = Schema.Array(Schema.Finite)
+    .check(Schema.isMinLength(2), Schema.isMaxLength(5))
+    .pipe(Schema.refine(Schema.is(Action.Input.fields.pointer), { expected: '[x, y], [x, y, pressure], or [x, y, pressure, tiltX, tiltY]' }));
+const Key = Schema.Union([Schema.String, Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 }))]).pipe(Schema.decodeTo(Element.Shortcut.fields.key, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.passthrough() }));
+const HoldModifiers = Schema.Array(Element.Modifier).check(Schema.isMinLength(1)).pipe(Schema.refine(Array.isReadonlyArrayNonEmpty));
+const Position = Schema.Union([At, Sample]);
 const seconds = (description: string) =>
     Schema.optionalKey(Schema.Finite.annotate({ description }).pipe(Schema.decodeTo(Action.Step.cases.hold.fields.hold, SchemaTransformation.transform({ decode: (given: number) => Duration.toMillis(Duration.seconds(given)), encode: (millis: number) => Duration.toSeconds(Duration.millis(millis)) }))));
 const timing = {
@@ -28,46 +33,55 @@ const timing = {
     count: Action.Timing.count.annotate({ description: 'Presses, 2 a double click' }),
     edge: Action.Timing.edge.annotate({ description: 'Posts that edge alone' }),
 };
+const untagged = <Tag extends string, Wire extends Schema.Struct<Schema.Struct.Fields>, Target extends Schema.Struct<Schema.Struct.Fields>>(tag: Tag, wire: Wire, target: Target) =>
+    wire.pipe(
+        Schema.decodeTo(Schema.toType(target), {
+            decode: SchemaGetter.transform((fields: Wire['Type']) => ({ _tag: tag, ...fields })),
+            encode: SchemaGetter.transform((fields: Target['Type']) => Struct.omit(fields as Record<string, unknown>, ['_tag']) as Wire['Type']),
+        }),
+    );
+const keyFields = Action.Step.cases.key.fields;
+const pointerFields = Action.Step.cases.pointer.fields;
+const pressFields = Action.Step.cases.press.fields;
 const bodies = {
-    key: Action.Step.cases.key.mapFields(
-        (fields) => ({
-            ...Struct.omit(fields, ['from']),
-            _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
-            key: fields.key.annotate({ description: 'Character, key name, or virtual key code' }),
-            text: fields.text.annotate({ description: 'Typed in place of key' }),
+    key: untagged(
+        'key',
+        Schema.Struct({
+            key: Schema.optionalKey(Key).annotate({ description: 'Character, key name (return, tab, escape, left, f1-f19, ...), or virtual key code' }),
+            text: keyFields.text.annotate({ description: 'Typed in place of key' }),
+            modifiers: keyFields.modifiers,
             at: Schema.optionalKey(At.annotate({ description: 'Element typed into, key window when absent' })),
             ...timing,
         }),
-        { unsafePreserveChecks: true },
+        Action.Step.cases.key.mapFields((fields) => ({ ...Struct.omit(fields, ['from']), at: Schema.optionalKey(At) }), { unsafePreserveChecks: true }),
     ),
-    pointer: Action.Step.cases.pointer.mapFields(
-        (fields) => ({
-            ...Struct.omit(fields, ['from', 'windows']),
-            _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
+    pointer: untagged(
+        'pointer',
+        Schema.Struct({
             pointer: Position.annotate({ description: 'Element, or window image pixel [x, y, pen pressure, tilt x, tilt y]' }),
-            path: Schema.optionalKey(Schema.Array(Position).annotate({ description: 'Positions moved through after pointer' })),
-            button: fields.button.annotate({ description: 'left when absent, none hovers' }),
-            by: fields.by.annotate({ description: 'Scroll distance [horizontal, vertical]' }),
-            unit: fields.unit.annotate({ description: 'pixel when absent' }),
+            path: Position.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Positions moved through after pointer' }),
+            button: pointerFields.button.annotate({ description: 'left when absent, none hovers' }),
+            by: pointerFields.by.annotate({ description: 'Scroll distance [horizontal, vertical]' }),
+            unit: pointerFields.unit.annotate({ description: 'pixel when absent' }),
+            modifiers: pointerFields.modifiers,
             ...timing,
             in: Schema.optionalKey(At.annotate({ description: 'Window of the pixels, among several viewed' })),
         }),
-        { unsafePreserveChecks: true },
+        Action.Step.cases.pointer.mapFields((fields) => ({ ...Struct.omit(fields, ['from', 'windows']), pointer: Position, path: Position.pipe(Schema.Array, Schema.optionalKey), in: Schema.optionalKey(At) }), { unsafePreserveChecks: true }),
     ),
-    press: Action.Step.cases.press.mapFields(
-        (fields) => ({
-            ...Struct.omit(fields, ['from']),
-            _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
+    press: untagged(
+        'press',
+        Schema.Struct({
             at: At,
-            action: fields.action.annotate({ description: 'Accessibility action inspect prints, press when absent' }),
-            to: fields.to.annotate({ description: 'Value set, dates in ISO 8601, choices by option label, window frames as [[x, y], [width, height]]; text on the clipboard reference copies it' }),
-            range: fields.range.annotate({ description: 'Text selected, or replaced by to, as [location, length] or itself' }),
+            action: pressFields.action.annotate({ description: 'Accessibility action inspect prints, press when absent' }),
+            to: pressFields.to.annotate({ description: 'Value set, dates in ISO 8601, choices by option label, window frames as [[x, y], [width, height]]; text on the clipboard reference copies it' }),
+            range: pressFields.range.annotate({ description: 'Text selected, or replaced by to, as [location, length] or itself' }),
         }),
-        { unsafePreserveChecks: true },
+        Action.Step.cases.press.mapFields((fields) => ({ ...Struct.omit(fields, ['from']), at: At }), { unsafePreserveChecks: true }),
     ),
-    hold: Action.Step.cases.hold.mapFields((fields) => ({ _tag: Schema.tagDefaultOmit(fields._tag.schema.literal), modifiers: fields.modifiers, hold: timing.hold.schema })),
+    hold: untagged('hold', Schema.Struct({ modifiers: HoldModifiers, hold: timing.hold.schema }), Action.Step.cases.hold),
 };
-const Step = Schema.Union([bodies.key, bodies.pointer, bodies.press, bodies.hold]).pipe(Schema.toTaggedUnion('_tag'));
+const Step = Schema.Union([bodies.key, bodies.pointer, bodies.press, bodies.hold]);
 const Shown = Schema.Literals(['front', 'all', 'document', 'object']);
 const Clipboard = Schema.Literal('clipboard');
 const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Shown) => {
@@ -177,7 +191,7 @@ const diagnostics = Tool.make('diagnostics', {
     failure: Schema.ErrorInstance(),
     dependencies: [Server.Handle],
 }).annotate(Tool.Readonly, true);
-const Tools = { applications, view, rendering: view.setParameters(parameters(Shown)), inspect, act, execute_script: executeScript, diagnostics, Clipboard, frames: FRAMES, rows: ROWS } as const;
+const Tools = { applications, view, viewWithObject: view.setParameters(parameters(Shown)), inspect, act, execute_script: executeScript, diagnostics, Clipboard, frames: FRAMES, rows: ROWS } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

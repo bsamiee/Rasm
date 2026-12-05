@@ -37,7 +37,7 @@ interface InterfaceIndex {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SEPARATOR = ' > ';
-const REFERENCE = /^@\p{L}(?<ref>\p{Nd}+)$/u;
+const REFERENCE = /^@[a-z](?<ref>[0-9]+)$/u;
 const APPLICATION = Element.ReadScope.cases.application.make({});
 const FILL_LIMIT = 200;
 
@@ -60,7 +60,7 @@ const label = (text: string | undefined) =>
         Option.filter(String.isNonEmpty),
     );
 const trace = (above: readonly string[], name: Option.Option<string>) => ({ above, name, path: Option.map(Option.liftPredicate([...above, ...Option.toArray(name)], Array.isReadonlyArrayNonEmpty), Array.join(SEPARATOR)) });
-const parse = (at: string) => Option.map(Option.fromNullishOr(REFERENCE.exec(at)?.groups?.['ref']), Number);
+const parse = (at: string) => Option.filter(Option.map(Option.fromNullishOr(REFERENCE.exec(at)?.groups?.['ref']), Number), Number.isSafeInteger);
 const measure = (values: readonly number[], by: string) => values.map((each) => Report.format.count(each)).join(by);
 const refer = (kind: string, ref: typeof Element.Ref.Type) => `@${kind.charAt(0)}${ref}`;
 const formatValue =

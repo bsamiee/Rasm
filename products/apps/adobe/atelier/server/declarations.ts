@@ -44,21 +44,20 @@ const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffe
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
         const [{ entries: rows }, server, { cache }, scope] = yield* Effect.all([ApplicationCatalog, Server, Cli, Effect.scope]);
-        const opened = yield* Effect.cached(Scope.provide(TypeScriptDeclarations.open(join(import.meta.dirname, 'node_modules'), Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea)), scope));
-        const compiled = yield* Effect.all(Record.map(CHECKED, (row) => Effect.cached(Effect.flatMap(opened, (reader) => reader.load(Struct.omit(row, ['product']))))));
-        const illustrator = yield* Effect.cachedWithTTL(
-            Effect.flatMap(readInstalledOmv, (text) => readDeclarations(text, cache('ExtendScript', 'declarations'))),
-            (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+        const opened = yield* cacheSuccess(Scope.provide(TypeScriptDeclarations.open(join(import.meta.dirname, 'node_modules'), Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea)), scope));
+        const compiled = yield* Effect.all(Record.map(CHECKED, (row) => cacheSuccess(Effect.flatMap(opened, (reader) => reader.load(Struct.omit(row, ['product']))))));
+        const illustrator = yield* cacheSuccess(Effect.flatMap(readInstalledOmv, (text) => readDeclarations(text, cache('ExtendScript', 'declarations'))));
+        const mediaencoder = yield* cacheSuccess(
+            Effect.gen(function* () {
+                const { url } = yield* Effect.fromOption(
+                    Array.findFirst(yield* rows, (row) => row.product === UxpManifest.hosts.ame.product),
+                    () => new Cause.NoSuchElementError(`No installed application with product code ${UxpManifest.hosts.ame.product}`),
+                );
+                return yield* readInstalledManifest(url);
+            }),
         );
-        const mediaencoder = Effect.gen(function* () {
-            const { url } = yield* Effect.fromOption(
-                Array.findFirst(yield* rows, (row) => row.product === UxpManifest.hosts.ame.product),
-                () => new Cause.NoSuchElementError(`No installed application with product code ${UxpManifest.hosts.ame.product}`),
-            );
-            return yield* readInstalledManifest(url);
-        });
-        const services = yield* Effect.context<Effect.Services<typeof illustrator | typeof mediaencoder>>();
-        const catalogs = { illustrator: Effect.provideContext(illustrator, services), ...(yield* Effect.all({ mediaencoder: Effect.cached(Effect.provideContext(mediaencoder, services)), aftereffects: Effect.cached(readDocuments(AFTEREFFECTS)) })) };
+        const aftereffects = yield* Effect.cached(readDocuments(AFTEREFFECTS));
+        const catalogs = { illustrator, mediaencoder, aftereffects };
         const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<typeof catalogs.illustrator>, Effect.Error<(typeof catalogs)[keyof typeof catalogs]>>> = { ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))), ...catalogs };
         const check = Effect.fnUntraced(function* (row: Listed, program: string, line: (at: number) => Option.Option<number>) {
             const host = Option.getOrUndefined(Record.get(PRODUCTS, row.product));
@@ -102,11 +101,18 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
             description: 'Class with fields and methods, or enumeration with members, name in any case',
             schema: Declaration,
             changes: Stream.empty,
-            completion: { host: () => Effect.succeed([...Host.literals]), name: (_, { host }) => Effect.map(Effect.forEach(Array.fromNullishOr(host), index), (indexes) => indexes.flatMap(({ classes, enumerations }) => [...classes, ...enumerations])) },
+            completion: {
+                host: () => Effect.succeed([...Host.literals]),
+                name: (_, { host }) => Effect.map(Effect.transposeOption(Option.map(Option.fromUndefinedOr(host), index)), Option.match({ onNone: Array.empty, onSome: ({ classes, enumerations }) => [...classes, ...enumerations] })),
+            },
             content: (_, host, name) => definition(host, name),
         });
     });
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const cacheSuccess = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.flatMap(Effect.context<R>(), (services) => Effect.cachedWithTTL(Effect.provideContext(effect, services), (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

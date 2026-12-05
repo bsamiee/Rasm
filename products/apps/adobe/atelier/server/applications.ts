@@ -14,7 +14,7 @@ import { readShortcuts as photoshopShortcuts } from '@rasm/photoshop/workspace/s
 import { findUxpLogs } from '@rasm/uxp/logs';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, HashMap, Layer, Option, Predicate, Record } from 'effect';
+import { Array, Cache, Cause, Config, Context, Duration, Effect, Exit, FileSystem, HashMap, Layer, Option, Predicate, Record } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
 
@@ -45,9 +45,15 @@ const SHORTCUTS: Record.ReadonlyRecord<
 class Applications extends Context.Service<Applications>()('@rasm/atelier/applications', {
     make: Effect.gen(function* () {
         const [catalog, files] = yield* Effect.all([ApplicationCatalog, FileSystem.FileSystem]);
-        const declared = yield* Cache.makeWith(read, { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
+        const readByKey = Effect.fnUntraced(function* (key: string) {
+            const [href = ''] = key.split('\0');
+            const bundles = yield* catalog.byBundle;
+            const listed = yield* Effect.fromOption(Record.get(bundles, href), () => new Cause.NoSuchElementError(`application ${href}: not listed`));
+            return yield* read(listed);
+        });
+        const declared = yield* Cache.makeWith(readByKey, { capacity: 64, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
         return {
-            toolbar: (row: Listed) => Cache.get(declared, row),
+            toolbar: (row: Listed) => Cache.get(declared, `${row.url.href}\0${Option.getOrElse(row.build, () => Option.getOrElse(row.version, () => ''))}`),
             logs: (row: Listed) => Effect.provideService(findUxpLogs(row), FileSystem.FileSystem, files),
             route: Effect.fnUntraced(function* <P extends { readonly application: UxpPeer['application'] }>(peers: Array.NonEmptyReadonlyArray<P>) {
                 const [handle, known] = yield* Effect.all([Server.Handle.current, catalog.byBundle]);

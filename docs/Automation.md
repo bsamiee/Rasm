@@ -47,7 +47,7 @@ One tool call:
 5. `Automation` reads or drives the application and replies
 6. Tool turns the reply into text and images for the agent
 
-Swift also pushes a stream the Node server keeps current: installed applications, running instances, application events, interface observations, login session, and system pressure.
+Swift also pushes a stream the Node server keeps current: installed applications, running instances, application events, interface observations, and login session. Node reads host memory, thermal, and system load pressure directly through `@rasm/darwin/host`.
 
 ## [03]-[SWIFT_LIBRARIES]
 
@@ -55,36 +55,40 @@ Swift also pushes a stream the Node server keeps current: installed applications
 
 | [INDEX] | [FOLDER]                   | [HOLDS]                                                                                     |
 | :-----: | :------------------------- | :------------------------------------------------------------------------------------------ |
-|  [01]   | `Automation/Accessibility` | Accessibility reads, action steps, one session per running instance                         |
-|  [02]   | `Automation/Input`         | Keystrokes from the active keyboard layout, Unicode text, pointer paths, and event delivery |
-|  [03]   | `Automation/Interface`     | Interface tree, locators, pointer placement, `InterfaceSnapshot` records                    |
-|  [04]   | `Automation/ScreenCapture` | Screenshots, recordings, and Vision text recognition (`RecognizedText`)                     |
-|  [05]   | `Automation/WindowServer`  | Window changes and hangs of every application, `ForegroundGrant` holds                      |
-|  [06]   | `Automation/Workspace`     | Installations, running instances, launches, events, pasteboard, search                      |
-|  [07]   | `AutomationServer`         | Entry point (`EntryPoint.swift`) and request table (`AutomationRequest.swift`)              |
-|  [08]   | `AppleEvents`              | Apple Events, scripting dictionaries, Automation consent                                    |
-|  [09]   | `Launchd`                  | Launch agent registration, program identity, grant requests                                 |
-|  [10]   | `Privacy`                  | Privacy grants (Accessibility, Screen Recording, Post Event)                                |
-|  [11]   | `SPI`                      | Private declarations, one submodule per exporting image, SkyLight and TCC linked            |
+|  [01]   | `Automation/Accessibility` | Accessibility element bridging and attribute value decoding                                 |
+|  [02]   | `Automation/Actions`       | Action step decoding, route planning, execution, and read-back verification                 |
+|  [03]   | `Automation/Input`         | Keystrokes from the active keyboard layout, Unicode text, pointer paths, and event delivery |
+|  [04]   | `Automation/Interface`     | Interface tree, locators, pointer placement, `InterfaceSnapshot` records                    |
+|  [05]   | `Automation/ScreenCapture` | Screenshots, recordings, and Vision text, barcode, and table recognition                    |
+|  [06]   | `Automation/Session`       | One session per running instance, registry, quit flows, launches, events, and pasteboard    |
+|  [07]   | `Automation/WindowServer`  | Window changes and hangs of every application, `ForegroundGrant` holds                      |
+|  [08]   | `AutomationServer`         | Entry point (`EntryPoint.swift`) and request table (`AutomationRequest.swift`)              |
+|  [09]   | `AppleEvents`              | Apple Events, scripting dictionaries, Automation consent                                    |
+|  [10]   | `Applications`             | Installations, running instances, launches, pasteboard, and update checks                   |
+|  [11]   | `CodeSigning`              | Static and running code signature inspection and requirement checks                         |
+|  [12]   | `Keychain`                 | Keychain item queries and storage                                                           |
+|  [13]   | `Launchd`                  | In-process XPC launchd domain management, service registration, and program identity        |
+|  [14]   | `Privacy`                  | Privacy grants (Accessibility, Screen Recording, Post Event)                                |
+|  [15]   | `SPI`                      | Private declarations, one submodule per exporting image, SkyLight and TCC linked            |
 
 Key files:
-- `Automation/Accessibility/ApplicationSession.swift` watches one running instance: its windows, dialogs, controls, status, and exit, and sends each change as an event (`SessionQuit.swift` handles quit flows)
-- `Automation/Accessibility/SessionRegistry.swift` holds every session, watches crash and hang report folders for all of them, and builds the pushed state of all running applications
-- `Automation/Accessibility/ActionStep.swift` executes action steps and read-back verification against a target instance
+- `Automation/Session/ApplicationSession.swift` watches one running instance: its windows, dialogs, controls, status, and exit, and sends each change as an event (`SessionQuit.swift` handles quit flows)
+- `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders for all of them, and builds the pushed state of all running applications
+- `Automation/Actions/ActionStep.swift`, `ActionPlanner.swift`, and `ActionRunner.swift` decode, plan, execute, and verify action steps against a target instance
 - `Automation/Interface/InterfaceTree.swift` reads Accessibility containers, controls, and options into the wire tree
-- `Automation/Workspace/InstanceEvent.swift` lists every event a session can send
-- `Automation/WindowServer/WindowServer.swift` reports window creation, closing, moves, order, and hangs for every application on screen
+- `Automation/Session/InstanceEvent.swift` lists every event a session can send
+- `Automation/WindowServer/WindowConnection.swift` reports window creation, closing, moves, order, and hangs for every application on screen
 
 ## [04]-[TYPESCRIPT_LIBRARIES]
 
 TypeScript holds the protocol and the tools:
 
-| [INDEX] | [PACKAGE]                 | [FOLDER]                                | [HOLDS]                                                     |
-| :-----: | :------------------------ | :-------------------------------------- | :---------------------------------------------------------- |
-|  [01]   | `@rasm/macos-automation`  | `libs/typescript/macos/automation`      | Swift client, wire shapes, catalog, map, and descriptions   |
-|  [02]   | `@rasm/darwin`            | `libs/typescript/macos/darwin`          | Core Foundation values, launchd job, and telemetry counters |
-|  [03]   | `@rasm/mcp`               | `libs/typescript/ai/protocol/mcp`       | MCP server: handles, notices, early answers, stored state   |
-|  [04]   | `@rasm/application-tools` | `libs/typescript/ai/tools/applications` | Six application tools (listed below)                        |
+| [INDEX] | [PACKAGE]                 | [FOLDER]                                | [HOLDS]                                                   |
+| :-----: | :------------------------ | :-------------------------------------- | :-------------------------------------------------------- |
+|  [01]   | `@rasm/macos-automation`  | `libs/typescript/macos/automation`      | Swift client, wire shapes, catalog, map, and descriptions |
+|  [02]   | `@rasm/darwin`            | `libs/typescript/macos/darwin`          | Core Foundation, launchd, log, host, keychain, processes  |
+|  [03]   | `@rasm/mcp`               | `libs/typescript/ai/protocol/mcp`       | MCP server: handles, notices, early answers, stored state |
+|  [04]   | `@rasm/application-tools` | `libs/typescript/ai/tools/applications` | Six application tools (listed below)                      |
 
 Key files in `libs/typescript/macos/automation`:
 - `client.ts` lists every request the Swift server answers and keeps the pushed state
@@ -105,7 +109,7 @@ Key files in `libs/typescript/ai/protocol/mcp`:
 - `config.ts` (`McpConfig`) reads `.mcp.json` server entries and resolves configured server URLs
 
 Key files in `libs/typescript/ai/tools/applications`:
-- `applications.ts`, `view.ts`, `inspect.ts`, `act.ts`, `execute-script.ts`, `diagnostics.ts` hold one tool each
+- `lifecycle.ts`, `view.ts`, `inspect.ts`, `act.ts`, `execute-script.ts`, `diagnostics.ts` hold one tool each
 - `target.ts` holds each handle's target and attached applications, and one watch per attached running instance
 - `notices.ts` turns application events into notices for each handle
 - `interface-index.ts` and `outline.ts` name controls (`@a12`) and print interfaces as text

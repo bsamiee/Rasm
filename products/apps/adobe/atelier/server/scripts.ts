@@ -56,7 +56,7 @@ const reline = (line: (at: number) => Option.Option<number>) => (error: HostErro
 
 const scripts = Effect.fnUntraced(function* (links: { readonly peers: Effect.Effect<readonly EvaluationPeer[]>; readonly changes: Stream.Stream<readonly EvaluationPeer[]> }, identifier: string) {
     const [server, declarations, platform] = yield* Effect.all([AutomationClient, Declarations, Effect.map(Effect.context<FileSystem.FileSystem | Path.Path>(), Context.pick(FileSystem.FileSystem, Path.Path))]);
-    const dictionaries = yield* Cache.makeWith(({ url }: Listed) => server.dictionary({ url }), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
+    const dictionaries = yield* Cache.makeWith((href: string) => server.dictionary({ url: new URL(href) }), { capacity: 128, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
     const route = Effect.fnUntraced(function* (row: Listed) {
         const app = Array.findFirst(Struct.keys(UxpManifest.hosts), (key) => UxpManifest.hosts[key].product === row.product);
         const listed = yield* Effect.updateContext(Effect.transposeOption(Option.map(app, UxpPackage.listInstalled)), (current: Context.Context<never>) => Context.merge(platform, current));
@@ -64,7 +64,7 @@ const scripts = Effect.fnUntraced(function* (links: { readonly peers: Effect.Eff
             .filter(({ pluginId, status }) => pluginId.startsWith(`${identifier}.`) && status === 'enabled')
             .some(({ hostMinVersion }) => hostMinVersion !== undefined && Option.exists(row.version, Order.isGreaterThanOrEqualTo(ProductRegistry.VersionOrder)(hostMinVersion)));
         const uxp = Record.get(UXP, row.product);
-        const stated = yield* Effect.when(Cache.get(dictionaries, row), Effect.succeed(Option.isSome(uxp) || !plugged));
+        const stated = yield* Effect.when(Cache.get(dictionaries, row.url.href), Effect.succeed(Option.isSome(uxp) || !plugged));
         const command = Option.flatMap(stated, ({ script }) => script);
         const parameters = Option.toArray(command).flatMap(Struct.get('parameters'));
         const commands = Option.toArray(stated).flatMap(({ command: entries }) => entries.map(Struct.get('name')));

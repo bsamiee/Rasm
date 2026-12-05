@@ -44,7 +44,7 @@ const Inspect = {
             onSome: (fiber) => (shouldWait ? Fiber.join(fiber) : Effect.as(Fiber.interrupt(fiber), Option.none())),
         });
         const waited = Option.isSome(next) && shouldWait;
-        const read = waited ? yield* InterfaceIndex.read(target) : first;
+        const read = Option.isSome(event) ? yield* InterfaceIndex.read(target) : first;
         const idle = Option.fromUndefinedOr(wait).pipe(
             Option.filter(() => waited && Option.isNone(event)),
             Option.map((seconds) => `no change in ${Report.format.duration(Duration.seconds(seconds))}`),
@@ -136,12 +136,17 @@ const Inspect = {
                 UndefinedOr.match(left, { onUndefined: () => rows.length >= asked.count, onDefined: (count) => count > 0 }),
             );
         });
+        const tokenOf = (ref: number) =>
+            Option.getOrElse(
+                Option.flatMap(InterfaceIndex.get(shown, ref), ({ token }) => token),
+                () => InterfaceIndex.refer('action', ref),
+            );
         const answer = Array.findFirst(InterfaceIndex.list(shown), ({ element }) => (element._tag === 'container' && element.prompting ? Option.some(element) : Option.none())).pipe(
             Option.flatMap((held) =>
                 Option.map(Option.fromUndefinedOr(held.default ?? held.cancel), (ref) => ({
                     head: [InterfaceIndex.refer(held.kind, held.ref)],
                     facts: Struct.keys(Struct.pick(held, ['prompting'])),
-                    call: Report.toolCall(Tools.act, { steps: [{ at: InterfaceIndex.refer('action', ref) }] }),
+                    call: Report.toolCall(Tools.act, { steps: [{ at: tokenOf(ref) }] }),
                     pinned: true,
                 })),
             ),

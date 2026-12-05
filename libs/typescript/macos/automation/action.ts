@@ -7,15 +7,22 @@ import { ApplicationFailure } from '#/failure';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PLANE = 2_147_483_647;
-const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const REPLY_DEADLINE_MS = 120_000;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Milliseconds = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const Milliseconds = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: REPLY_DEADLINE_MS }));
 const Pressure = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const Tilt = Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 }));
 const Sample = Schema.Union([Schema.Tuple([Schema.Finite, Schema.Finite]), Schema.Tuple([Schema.Finite, Schema.Finite, Pressure]), Schema.Tuple([Schema.Finite, Schema.Finite, Pressure, Tilt, Tilt])]);
 const isSample = Schema.is(Sample);
+const paced = Schema.makeFilter(
+    ({ hold = 0, count = 1, every, jitter = 0 }: { readonly hold?: number; readonly count?: number; readonly every?: number; readonly jitter?: number }) => {
+        const run = (every ?? 0) * Math.min(Math.max(count - 1, 0), REPLY_DEADLINE_MS) + hold;
+        return run <= REPLY_DEADLINE_MS && (every === undefined ? jitter === 0 : every >= hold + jitter);
+    },
+    { expected: 'run within 120 s, jitter only with every, every at least hold plus jitter' },
+);
 const pointed = Schema.makeFilter(
     ({ pointer, path = [], button, by, count = 1 }: { readonly pointer?: unknown; readonly path?: readonly unknown[]; readonly button?: string; readonly by?: readonly [number, number]; readonly count?: number }) => {
         const points = [pointer, ...path].filter(isSample);
@@ -28,7 +35,7 @@ const pointed = Schema.makeFilter(
 );
 const timing = {
     hold: Schema.optionalKey(Milliseconds),
-    count: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+    count: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: REPLY_DEADLINE_MS }))),
     every: Schema.optionalKey(Milliseconds),
     jitter: Schema.optionalKey(Milliseconds),
     edge: Schema.optionalKey(Schema.Literals(['down', 'up'])),
@@ -42,7 +49,7 @@ const input = <Position extends Schema.Top>(position: Position) =>
         unit: Schema.optionalKey(Schema.Literals(['pixel', 'line'])),
         modifiers: Element.Shortcut.fields.modifiers,
         ...timing,
-    }).check(pointed);
+    }).check(pointed, paced);
 const Kind = Schema.Literals(['source', 'accessibility', 'process', 'window', 'focused', 'system']);
 const Route = Object.assign(Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, process: { receiver: Schema.optionalKey(Schema.Int) }, window: { number: Element.WindowNumber }, focused: { number: Element.WindowNumber }, system: {} }), { Kind });
 const from = Schema.optionalKey(Kind.pick(['accessibility', 'process', 'window', 'focused', 'system']));
@@ -55,9 +62,10 @@ const Step = Schema.Union([
         ...timing,
         from,
     }).check(
+        paced,
         Schema.makeFilter(
             ({ key, text, modifiers = [], hold, edge }: { readonly key?: unknown; readonly text?: string; readonly modifiers?: readonly (typeof Element.Modifier.Type)[]; readonly hold?: number; readonly edge?: string }) =>
-                (key !== undefined) !== (text !== undefined) && (text === undefined || Iterator.from(GRAPHEMES.segment(text)).take(2).toArray().length === 1 || ((hold ?? 0) === 0 && edge === undefined && !modifiers.some((modifier) => modifier === 'command' || modifier === 'control'))),
+                (key !== undefined) !== (text !== undefined) && (text === undefined || Element.isSingleGrapheme(text) || ((hold ?? 0) === 0 && edge === undefined && !modifiers.some((modifier) => modifier === 'command' || modifier === 'control'))),
             { expected: 'key or text; multi-character text cannot use hold, edge, command, or control' },
         ),
     ),
@@ -68,7 +76,11 @@ const Step = Schema.Union([
         to: Schema.optionalKey(Schema.Union([Element.Value, Element.Frame])),
         range: Schema.optionalKey(Schema.Union([Schema.Tuple([Schema.Natural, Schema.Natural]), Schema.String])),
         from,
-    }).check(Schema.makeFilter(({ to, range }) => range === undefined || to === undefined || Predicate.isString(to), { expected: 'to as text beside range' })),
+    }).check(
+        Schema.makeFilter(({ action, to, range }) => action !== 'AXRaise' && (range === undefined || to === undefined || Predicate.isString(to)), {
+            expected: 'action other than AXRaise, and to as text beside range',
+        }),
+    ),
     Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Element.Modifier), hold: Milliseconds }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
 const StepOutcome = Schema.Struct({
