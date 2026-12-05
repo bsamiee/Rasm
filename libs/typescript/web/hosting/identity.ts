@@ -55,7 +55,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/identity',
             const routes = Layer.mergeAll(HttpRouter.add('*', Session.paths.signin, redirectBack), HttpRouter.add('*', Session.paths.signout, noStore(HttpServerResponse.redirect(logout))));
             return { read: resolveUser(read), allowed: normalized, routes };
         }
-        if (Predicate.hasProperty(import.meta, 'env') && Predicate.hasProperty(import.meta.env, 'DEV') && import.meta.env.DEV) {
+        if (Predicate.hasProperty(import.meta.env, 'DEV') && Object.is(import.meta.env.DEV, true)) {
             const readCookie = HttpServerRequest.schemaCookies(DevelopmentCookie).pipe(Effect.map(Struct.get(DEVELOPMENT.cookie)));
             const routes = Layer.mergeAll(
                 HttpRouter.add('GET', Session.paths.signin, noStore(HttpServerResponse.html(DEVELOPMENT.page))),
@@ -84,11 +84,10 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/identity',
     static readonly user = Identity.use(({ read }) => read);
     static readonly session: Effect.Effect<typeof Session.Type, HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Effect.gen(function* () {
         const { read, allowed } = yield* Identity;
-        const signed = yield* read;
-        if (Option.isNone(signed)) {
-            return 'signedOut';
-        }
-        return Option.exists(signed.value.email, (email) => allowed.has(String.toLowerCase(email))) ? 'allowed' : 'signedIn';
+        return Option.match(yield* read, {
+            onNone: (): typeof Session.Type => 'signedOut',
+            onSome: ({ email }): typeof Session.Type => (Option.exists(email, (value) => allowed.has(String.toLowerCase(value))) ? 'allowed' : 'signedIn'),
+        });
     }).pipe(Effect.withSpan('Identity.session'));
     static readonly env = Effect.fnUntraced(function* (access: typeof Access.Encoded, allowed?: readonly string[]) {
         const decoded = yield* Schema.decodeEffect(Access)(access);

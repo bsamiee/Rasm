@@ -4,30 +4,6 @@ import { Array, Record } from 'effect';
 import { CorePaths } from 'miniflare';
 import { WebApp } from '#/app';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const buildWorkerEnv = (app: WebApp, name: string, existing: WorkerConfig['env']) => ({
-    ...(Record.some(app.env, WebApp.Binding.$is('bucket')) && {
-        AWS_ENDPOINT_URL_S3: bindings.text(CorePaths.R2_S3),
-        AWS_REGION: bindings.text('auto'),
-        AWS_ACCESS_KEY_ID: bindings.text(name),
-        AWS_SECRET_ACCESS_KEY: bindings.text(name),
-    }),
-    ...existing,
-    ...Record.map(app.env, (binding, variable) =>
-        WebApp.Binding.$match(binding, {
-            sqlite: () => bindings.d1({ name: app.resource('production', variable) }),
-            postgres: () => bindings.hyperdrive({ id: app.resource('production', variable) }),
-            bucket: () => bindings.r2({ name: app.resource('production', variable), dev: { experimentalS3Credentials: { accessKeyId: name, secretAccessKey: name } } }),
-            secret: () => bindings.secret(),
-            text: ({ value }) => bindings.text(value),
-            json: ({ value }) => bindings.json(value),
-        }),
-    ),
-    ASSETS: bindings.assets(),
-    [WebApp.bundle.mode]: bindings.text('production' satisfies keyof typeof WebApp.modes),
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const cloudflareConfig =
@@ -43,7 +19,27 @@ const cloudflareConfig =
                 ...worker,
                 name,
                 compatibilityFlags,
-                env: buildWorkerEnv(app, name, loaded.worker.env),
+                env: {
+                    ...(Record.some(app.env, WebApp.Binding.$is('bucket')) && {
+                        AWS_ENDPOINT_URL_S3: bindings.text(CorePaths.R2_S3),
+                        AWS_REGION: bindings.text('auto'),
+                        AWS_ACCESS_KEY_ID: bindings.text(name),
+                        AWS_SECRET_ACCESS_KEY: bindings.text(name),
+                    }),
+                    ...loaded.worker.env,
+                    ...Record.map(app.env, (binding, variable) =>
+                        WebApp.Binding.$match(binding, {
+                            sqlite: () => bindings.d1({ name: app.resource('production', variable) }),
+                            postgres: () => bindings.hyperdrive({ id: app.resource('production', variable) }),
+                            bucket: () => bindings.r2({ name: app.resource('production', variable), dev: { experimentalS3Credentials: { accessKeyId: name, secretAccessKey: name } } }),
+                            secret: () => bindings.secret(),
+                            text: ({ value }) => bindings.text(value),
+                            json: ({ value }) => bindings.json(value),
+                        }),
+                    ),
+                    ASSETS: bindings.assets(),
+                    [WebApp.bundle.mode]: bindings.text('production' satisfies keyof typeof WebApp.modes),
+                },
             },
         };
     };

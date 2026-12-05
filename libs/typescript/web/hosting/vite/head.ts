@@ -8,7 +8,7 @@ import { minimal2023Preset } from '@vite-pwa/assets-generator/presets/minimal-20
 import { formatRgb, oklch, rgb } from 'culori';
 import { Array, Cause, Deferred, Duration, Effect, Exit, FileSystem, Filter, Function, Match, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { type ChildNode, list, parse } from 'postcss';
-import { type Connect, type DevEnvironment, type HtmlTagDescriptor, normalizePath, type Plugin, type ResolvedConfig, type Rolldown } from 'vite';
+import { type DevEnvironment, type HtmlTagDescriptor, normalizePath, type Plugin, type ResolvedConfig, type Rolldown } from 'vite';
 import type { WebAppManifest } from 'web-app-manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -57,12 +57,12 @@ const collectDeclarations = (nodes: readonly ChildNode[], scope?: typeof Scheme.
     );
 const resolveColor = (declared: ReadonlyMap<string, string>, scheme: typeof Scheme.Type, value: string, seen: ReadonlySet<string> = new Set()): Option.Option<string> => {
     const token = value.trim();
-    const matched = CSS_CALL.exec(token)?.groups;
-    if (matched?.['call'] === undefined || matched['parameters'] === undefined) {
+    const { call, parameters } = CSS_CALL.exec(token)?.groups ?? {};
+    if (call === undefined || parameters === undefined) {
         return Option.some(token);
     }
-    const args = list.comma(matched['parameters']);
-    if (String.toLowerCase(matched['call']) === 'var') {
+    const args = list.comma(parameters);
+    if (call.toLowerCase() === 'var') {
         const [name, fallback] = args;
         return Option.fromUndefinedOr(name).pipe(
             Option.filter((key) => !seen.has(key)),
@@ -121,30 +121,6 @@ const buildHeadAssets = Effect.fnUntraced(function* ({ root, base }: ResolvedCon
     const serialized = yield* Effect.orDie(Schema.encodeEffect(WebManifest)({ short_name: manifest.name, display: 'standalone', start_url: base, theme_color: chrome, background_color: chrome, ...manifest, ...generateManifestIconsEntry('object', generated) }));
     return { assets: { ...icons, [href]: { name: WEB_MANIFEST, mimeType: 'application/manifest+json', source: Buffer.from(serialized) } }, tags: [...links, headTag('link', { rel: 'manifest', href }), ...themed] };
 }, Effect.provide(layer));
-const serveDevAsset =
-    <E>(built: Effect.Effect<Effect.Success<ReturnType<typeof buildHeadAssets>>, E>): Connect.NextHandleFunction =>
-    (request, response, next) => {
-        if ((request.method !== 'GET' && request.method !== 'HEAD') || request.url === undefined) {
-            next();
-            return;
-        }
-        const [pathname] = String.split(request.url, '?');
-        const headOnly = request.method === 'HEAD';
-        const served = Effect.map(built, ({ assets }) => Record.get(assets, pathname));
-        Effect.runFork(
-            Effect.matchCause(served, {
-                onFailure: (cause) => next(Cause.squash(cause)),
-                onSuccess: Option.match({
-                    onNone: () => next(),
-                    onSome: ({ mimeType, source }) =>
-                        response
-                            .setHeader('Content-Type', mimeType)
-                            .setHeader('Cache-Control', 'no-cache')
-                            .end(headOnly ? undefined : source),
-                }),
-            }),
-        );
-    };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -175,7 +151,28 @@ const head = (options: HeadOptions): Plugin => {
         },
         configureServer: ({ config: resolved, middlewares, watcher }) => {
             watcher.add(watched(resolved.root));
-            middlewares.use(serveDevAsset(built));
+            middlewares.use((request, response, next) => {
+                if ((request.method !== 'GET' && request.method !== 'HEAD') || request.url === undefined) {
+                    next();
+                    return;
+                }
+                const [pathname] = String.split(request.url, '?');
+                const headOnly = request.method === 'HEAD';
+                const served = Effect.map(built, ({ assets }) => Record.get(assets, pathname));
+                Effect.runFork(
+                    Effect.matchCause(served, {
+                        onFailure: (cause) => next(Cause.squash(cause)),
+                        onSuccess: Option.match({
+                            onNone: () => next(),
+                            onSome: ({ mimeType, source }) =>
+                                response
+                                    .setHeader('Content-Type', mimeType)
+                                    .setHeader('Cache-Control', 'no-cache')
+                                    .end(headOnly ? undefined : source),
+                        }),
+                    }),
+                );
+            });
         },
         hotUpdate(this: { readonly environment: DevEnvironment }, { file, modules }) {
             const [iconPath, stylesheetPath] = watched(this.environment.config.root);

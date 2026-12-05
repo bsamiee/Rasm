@@ -27,14 +27,19 @@ const runtime: Parameters<typeof mount>[1] = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err>(app: WebApp<E>, routes: Parameters<typeof mount<E, A, Err>>[2]) => {
-    const root = join(process.argv[1] === undefined ? process.cwd() : dirname(process.argv[1]), 'assets');
-    const env = ConfigProvider.fromEnv();
-    const application = Layer.mergeAll(
-        Layer.unwrap(Effect.map(HttpStaticServer.make({ root }), (files) => mount(app, runtime, routes, { fetch: HttpEffect.toWebHandler(files) }))),
-        HttpRouter.add('GET', WebApp.bundle.readiness, HttpServerResponse.empty()).pipe(Layer.provide(HttpRouter.disableLogger)),
-        HttpRouter.add('GET', '/index.html', HttpServerResponse.redirect('/', { status: HttpStatus.fromLiteral('PermanentRedirect') })),
-        HttpStaticServer.layer({ root, index: undefined }),
+    const application = Layer.unwrap(
+        Effect.gen(function* () {
+            const root = join(process.argv[1] === undefined ? process.cwd() : dirname(process.argv[1]), 'assets');
+            const [templateFiles, publicFiles] = yield* Effect.all([HttpStaticServer.make({ root }), HttpStaticServer.make({ root, index: undefined })]);
+            return Layer.mergeAll(
+                mount(app, runtime, routes, { fetch: HttpEffect.toWebHandler(templateFiles) }),
+                HttpRouter.add('GET', WebApp.bundle.readiness, HttpServerResponse.empty()).pipe(Layer.provide(HttpRouter.disableLogger)),
+                HttpRouter.add('GET', '/index.html', HttpServerResponse.redirect('/', { status: HttpStatus.fromLiteral('PermanentRedirect') })),
+                HttpRouter.add('GET', '/*', publicFiles),
+            );
+        }),
     );
+    const env = ConfigProvider.fromEnv();
     const telemetry = NodeTelemetry.layerFromConfig({ resource: { serviceName: app.name }, target: 'stderr' }).pipe(Layer.provide(ConfigProvider.layer(env.pipe(ConfigProvider.nested(app.name), ConfigProvider.constantCase, ConfigProvider.orElse(env)))), Layer.provide(fileSystem));
     return HttpRouter.serve(application).pipe(Layer.provide([HttpMiddleware.layerTracerDisabledForUrls([WebApp.bundle.readiness]), layerConfig(createServer, { port: Config.Port('PORT') })]), Layer.provide(telemetry), Layer.launch);
 };

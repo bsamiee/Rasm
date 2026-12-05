@@ -8,24 +8,21 @@ import { WebApp } from '#/app';
 
 const MOUNT = '/data';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const resolveMachineBinding = (app: WebApp, mode: keyof typeof WebApp.modes, binding: WebApp['env'][string], variable: string) =>
-    WebApp.Binding.$match(binding, {
-        sqlite: () => Effect.succeedSome(join(MOUNT, variable, 'database.sqlite')),
-        bucket: () => Effect.succeedSome(app.resource(mode, variable)),
-        postgres: () => Effect.asSome(Config.Redacted(variable)),
-        secret: () => Effect.asSome(Config.Redacted(variable)),
-        text: () => Effect.succeedNone,
-        json: () => Effect.succeedNone,
-    });
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const deployMachine = Effect.fn('deployMachine')(function* ({ app, mode, port, bundle }: { readonly app: WebApp; readonly mode: keyof typeof WebApp.modes; readonly port: number; readonly bundle: string }) {
     const { kept } = WebApp.modes[mode];
     const variables = yield* Effect.all(
-        Record.map(app.env, (binding, variable) => resolveMachineBinding(app, mode, binding, variable)),
+        Record.map(app.env, (binding, variable) =>
+            WebApp.Binding.$match(binding, {
+                sqlite: () => Effect.succeedSome(join(MOUNT, variable, 'database.sqlite')),
+                bucket: () => Effect.succeedSome(app.resource(mode, variable)),
+                postgres: () => Effect.asSome(Config.Redacted(variable)),
+                secret: () => Effect.asSome(Config.Redacted(variable)),
+                text: () => Effect.succeedNone,
+                json: () => Effect.succeedNone,
+            }),
+        ),
         { concurrency: 'unbounded' },
     );
     const volumes = Record.collect(Record.filter(app.env, WebApp.Binding.$is('sqlite')), (variable) => ({ name: app.resource(mode, variable), target: join(MOUNT, variable), kept }));
@@ -38,7 +35,7 @@ const deployMachine = Effect.fn('deployMachine')(function* ({ app, mode, port, b
             context: { location: bundle },
         },
         healthcheck: ['CMD', 'node', '--input-type=module', '--eval', `const response = await fetch('http://127.0.0.1:${port}${WebApp.bundle.readiness}'); if (response.status !== ${HttpStatus.fromLiteral('NoContent')}) throw new Error('HTTP ' + response.status);`],
-        env: Record.set(Record.getSomes<string, string | Redacted.Redacted<string>>(variables), 'PORT', `${port}`),
+        env: Record.set(Record.getSomes<string, string | Redacted.Redacted>(variables), 'PORT', `${port}`),
         volumes,
         buckets: Record.mapEntries(Record.filter(app.env, WebApp.Binding.$is('bucket')), ({ abort, expire, cors }, variable) => [app.resource(mode, variable), { kept, abort, expire: expire[mode], cors }]),
     };

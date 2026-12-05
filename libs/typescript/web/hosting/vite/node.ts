@@ -2,7 +2,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeFileSystem';
 import { Cause, Effect, FileSystem, Function, Option } from 'effect';
-import { type Plugin, searchForWorkspaceRoot, type UserConfig, type ViteBuilder } from 'vite';
+import { type Plugin, searchForWorkspaceRoot, type UserConfig } from 'vite';
 import { WebApp } from '#/app';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -16,16 +16,6 @@ const copyClientAssets = Effect.fnUntraced(function* (source: string, targetOutD
     const fs = yield* FileSystem.FileSystem;
     yield* fs.copy(source, join(targetOutDir, 'assets'), { overwrite: true });
 }, Effect.provide(layer));
-const buildNodeEnvironment = Effect.fnUntraced(function* (builder: ViteBuilder, entry: string) {
-    const target = yield* Effect.fromOption(Option.fromNullishOr(builder.environments[WebApp.bundle.environment]), () => new Cause.NoSuchElementError(`${WebApp.bundle.environment} environment missing for ${entry}`));
-    if (!target.isBuilt) {
-        yield* Effect.tryPromise({ try: () => builder.build(target), catch: (cause) => new Cause.UnknownError(cause, `${WebApp.bundle.environment} environment of ${entry}`) });
-    }
-    const { client } = builder.environments;
-    if (client !== undefined && client.isBuilt && client.config.build.write) {
-        yield* copyClientAssets(resolve(client.config.root, client.config.build.outDir), resolve(target.config.root, target.config.build.outDir));
-    }
-});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -72,7 +62,19 @@ const nodeBundle = (entry: string): Plugin => ({
     },
     buildApp: {
         order: 'post',
-        handler: (builder) => Effect.runPromise(buildNodeEnvironment(builder, entry)),
+        handler: (builder) =>
+            Effect.runPromise(
+                Effect.gen(function* () {
+                    const target = yield* Effect.fromOption(Option.fromNullishOr(builder.environments[WebApp.bundle.environment]), () => new Cause.NoSuchElementError(`${WebApp.bundle.environment} environment missing for ${entry}`));
+                    if (!target.isBuilt) {
+                        yield* Effect.tryPromise({ try: () => builder.build(target), catch: (cause) => new Cause.UnknownError(cause, `${WebApp.bundle.environment} environment of ${entry}`) });
+                    }
+                    const { client } = builder.environments;
+                    if (client !== undefined && client.isBuilt && client.config.build.write) {
+                        yield* copyClientAssets(resolve(client.config.root, client.config.build.outDir), resolve(target.config.root, target.config.build.outDir));
+                    }
+                }),
+            ),
     },
     closeBundle: {
         order: 'post',

@@ -47,8 +47,6 @@ interface DeployContext {
     readonly bindings: (hosts: Output<readonly string[]>) => Record.ReadonlyRecord<string, Omit<types.input.WorkerVersionBinding, 'name'>>;
     readonly options: CustomResourceOptions;
 }
-type ManifestModuleType = NonNullable<BuildOutputWorker['config']['manifest']>['modules'][string]['type'];
-type BucketBinding = Data.TaggedEnum.Value<WebApp['env'][string], 'bucket'>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -62,15 +60,16 @@ const CONTENT = {
     sourcemap: 'application/source-map',
     python: 'text/x-python',
     'python-requirement': 'text/x-python-requirement',
-} as const satisfies Record<ManifestModuleType, string>;
+} as const satisfies Record<NonNullable<BuildOutputWorker['config']['manifest']>['modules'][string]['type'], string>;
 const UNNAMED: ReadonlySet<string> = new Set(['assets', 'ai', 'browser', 'images', 'media', 'version-metadata']);
 const MAX_CORS_AGE = Duration.days(1);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const toCronSchedule = (cron: string) => ({ cron });
 const buildAgeCondition = (age: Duration.Duration) => {
     if (!Duration.isFinite(age) || !Duration.isPositive(age)) {
-        return Effect.fail(new Cause.IllegalArgumentError('R2 lifecycle duration must be a finite positive duration'));
+        return new Cause.IllegalArgumentError('R2 lifecycle duration must be a finite positive duration');
     }
     return Effect.succeed({ condition: { type: 'Age', maxAge: Math.ceil(Duration.toSeconds(age)) } });
 };
@@ -172,7 +171,7 @@ const deployWorker = Effect.fnUntraced(function* ({ accountId, root, mode, quali
         { ...options, dependsOn: [...Object.values(stores.d1), ...Object.values(stores.r2), ...Object.values(stores.queue)] },
     );
     const applied = { ...options, dependsOn: [version] };
-    const cron = Array.isArrayNonEmpty(schedules) ? [new WorkersCronTrigger(name, { accountId, scriptName: worker.name, schedules: schedules.map(({ schedule }) => ({ cron: schedule })) }, applied)] : [];
+    const cron = Array.isArrayNonEmpty(schedules) ? [new WorkersCronTrigger(name, { accountId, scriptName: worker.name, schedules: schedules.map(({ schedule }) => toCronSchedule(schedule)) }, applied)] : [];
     const consumed = consumers.flatMap(({ name: queue, deadLetterQueue, maxBatchSize, maxBatchTimeout, maxConcurrency, ...settings }) => {
         const target = stores.queue[queue];
         if (target === undefined) {
@@ -196,13 +195,7 @@ const deployWorker = Effect.fnUntraced(function* ({ accountId, root, mode, quali
                           className,
                           scriptName: worker.name,
                           workflowName: qualifyName(entry.name),
-                          schedules: UndefinedOr.map(
-                              entry.schedules,
-                              flow(
-                                  Array.ensure,
-                                  Array.map((schedule) => ({ cron: schedule })),
-                              ),
-                          ),
+                          schedules: UndefinedOr.map(entry.schedules, flow(Array.ensure, Array.map(toCronSchedule))),
                           ...Struct.pick(entry, ['limits', 'concurrency', 'defaultRetention', 'jurisdiction']),
                       },
                       applied,
@@ -273,7 +266,7 @@ const buildAccessBindings = (accountId: string, name: string, addresses: readonl
 const configureBucket = Effect.fnUntraced(function* (
     { accountId, token, app, mode, options }: { readonly accountId: string; readonly token: Redacted.Redacted<string>; readonly app: WebApp; readonly mode: keyof typeof WebApp.modes; readonly options: CustomResourceOptions },
     variable: string,
-    { abort, expire, infrequentAccess, cors }: BucketBinding,
+    { abort, expire, infrequentAccess, cors }: Data.TaggedEnum.Value<WebApp['env'][string], 'bucket'>,
     bucket: R2Bucket,
 ) {
     const { kept } = WebApp.modes[mode];
@@ -284,21 +277,27 @@ const configureBucket = Effect.fnUntraced(function* (
     const rules = [{ id: 'abort', enabled: true, conditions: { prefix: '' }, abortMultipartUploadsTransition: abortTransition }, ...expireRules, ...infrequentRules];
     const allowed = yield* Effect.forEach(cors, ({ origins, methods, headers, exposed, age }) => {
         if (!Duration.isFinite(age) || Duration.isNegative(age) || !Duration.isLessThanOrEqualTo(age, MAX_CORS_AGE)) {
-            return Effect.fail(new Cause.IllegalArgumentError(`R2 CORS maxAgeSeconds for ${store} must be between 0 and ${Duration.toSeconds(MAX_CORS_AGE)} seconds`));
+            return new Cause.IllegalArgumentError(`R2 CORS maxAgeSeconds for ${store} must be between 0 and ${Duration.toSeconds(MAX_CORS_AGE)} seconds`);
         }
         return Effect.succeed({ allowed: { origins: [...origins], methods: [...methods], headers: [...headers] }, exposeHeaders: [...exposed], maxAgeSeconds: Math.ceil(Duration.toSeconds(age)) });
     });
-    const apiToken = Redacted.value(token);
-    const jurisdictionEnv = bucket.jurisdiction.apply((value) => (value === 'default' ? '' : value));
-    const emptying = {
-        delete: fileURLToPath(import.meta.resolve('#/deploy/empty-bucket')),
-        interpreter: [process.execPath],
-        environment: { CLOUDFLARE_ACCOUNT_ID: accountId, CLOUDFLARE_API_TOKEN: secret(apiToken), BUCKET: bucket.name, JURISDICTION: jurisdictionEnv },
-    };
     return [
         new R2BucketLifecycle(store, { accountId, bucketName: bucket.name, jurisdiction: bucket.jurisdiction, rules }, options),
         ...(Array.isArrayNonEmpty(allowed) ? [new R2BucketCors(store, { accountId, bucketName: bucket.name, jurisdiction: bucket.jurisdiction, rules: allowed }, options)] : []),
-        ...(kept ? [] : [new local.Command(`${store}-objects`, emptying)]),
+        ...(kept
+            ? []
+            : [
+                  new local.Command(`${store}-objects`, {
+                      delete: fileURLToPath(import.meta.resolve('#/deploy/empty-bucket')),
+                      interpreter: [process.execPath],
+                      environment: {
+                          CLOUDFLARE_ACCOUNT_ID: accountId,
+                          CLOUDFLARE_API_TOKEN: token.pipe(Redacted.value, (value) => secret(value)),
+                          BUCKET: bucket.name,
+                          JURISDICTION: bucket.jurisdiction.apply((value) => (value === 'default' ? '' : value)),
+                      },
+                  }),
+              ]),
     ];
 });
 const createStores = (
@@ -350,10 +349,10 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, mode, r
     const declaredBuckets = Record.toEntries(Record.filter(app.env, WebApp.Binding.$is('bucket')));
     const [resolvedBuckets, missingBuckets] = Array.partition(declaredBuckets, ([variable, binding]) => {
         const stated = app.resource('production', variable);
-        return Record.get(stores.r2, stated).pipe(
-            Result.fromOption(() => `${stated} (${variable})`),
-            Result.map((bucket) => [variable, binding, bucket] as const),
-        );
+        return Option.match(Record.get(stores.r2, stated), {
+            onNone: () => Result.fail(`${stated} (${variable})`),
+            onSome: (bucket) => Result.succeed([variable, binding, bucket] as const),
+        });
     });
     if (Array.isArrayNonEmpty(missingBuckets)) {
         return yield* new Cause.NoSuchElementError(`Build Output of ${root} binds no buckets ${missingBuckets.join(', ')} of ${app.name}`);

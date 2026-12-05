@@ -52,18 +52,6 @@ const waitUntil = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A,
     pending?.add(task);
     execution.waitUntil(task);
 });
-const invokeFetch = Effect.fnUntraced(function* (request: Request) {
-    const handle = yield* FetchHandler;
-    const invocation = yield* Effect.context<Execution>();
-    const pending = Context.getOrUndefined(invocation, Pending);
-    const response = yield* Effect.promise(() => handle(request, invocation));
-    if (response.body === null || pending === undefined) {
-        return response;
-    }
-    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-    pending.add(response.body.pipeTo(writable).catch(Function.constVoid));
-    return new Response(readable, response);
-});
 const fetchHandler = <A, E, HE = never, HGE = never>(
     routes: Layer.Layer<A, E, HttpRouter.HttpRouter | HttpRouter.Request<'Requires', Execution> | HttpRouter.Request<'GlobalRequires', Execution> | HttpRouter.Request<'Error', HE> | HttpRouter.Request<'GlobalError', HGE>>,
 ): Kind<never, FetchHandler, HttpRouter.Request.Without<E>> => ({
@@ -72,7 +60,18 @@ const fetchHandler = <A, E, HE = never, HGE = never>(
         FetchHandler,
         Effect.map(HttpRouter.toHttpEffect(routes), (http) => (request, invocation) => HttpEffect.toWebHandlerWith<Execution, HttpServerRequest.HttpServerRequest | Scope.Scope | Execution>(invocation)(http)(request)),
     ),
-    run: invokeFetch,
+    run: Effect.fnUntraced(function* (request: Request) {
+        const handle = yield* FetchHandler;
+        const invocation = yield* Effect.context<Execution>();
+        const pending = Context.getOrUndefined(invocation, Pending);
+        const response = yield* Effect.promise(() => handle(request, invocation));
+        if (response.body === null || pending === undefined) {
+            return response;
+        }
+        const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+        pending.add(response.body.pipeTo(writable).catch(Function.constVoid));
+        return new Response(readable, response);
+    }),
 });
 const scheduledHandler = <E, R>(job: (controller: ScheduledController) => Effect.Effect<unknown, E, R | Execution | Scope.Scope>): Kind<R, never, never, E> => ({
     event: 'scheduled',
@@ -89,25 +88,29 @@ const scheduledHandler = <E, R>(job: (controller: ScheduledController) => Effect
             Effect.asVoid,
         ),
 });
-const processMessage = <S extends Schema.Top, E, R>(body: S, queue: string, work: (body: S['Type'], delivery: Pick<Message, 'id' | 'attempts' | 'timestamp'>) => Effect.Effect<unknown, E, R | Execution | Scope.Scope>, message: Message) =>
-    Schema.decodeUnknownEffect(body)(message.body).pipe(
-        Effect.flatMap((decoded) => Effect.scoped(work(decoded, message))),
-        Effect.tapCause(Effect.logError),
-        Effect.withSpan(`process ${queue}`, {
-            kind: 'consumer',
-            attributes: {
-                [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
-                [ATTR_MESSAGING_DESTINATION_NAME]: queue,
-                [ATTR_MESSAGING_MESSAGE_ID]: message.id,
-                'cloudflare.queue.attempts': message.attempts,
-            },
-        }),
-        Effect.matchCause({ onFailure: () => message.retry(), onSuccess: () => message.ack() }),
-    );
 const queueHandler = <S extends Schema.Top, E, R>(body: S, work: (body: S['Type'], delivery: Pick<Message, 'id' | 'attempts' | 'timestamp'>) => Effect.Effect<unknown, E, R | Execution | Scope.Scope>): Kind<R | S['DecodingServices']> => ({
     event: 'queue',
     layer: Layer.empty,
-    run: (batch) => Effect.forEach(batch.messages, (message) => processMessage(body, batch.queue, work, message), { concurrency: 'unbounded', discard: true }),
+    run: (batch) =>
+        Effect.forEach(
+            batch.messages,
+            (message) =>
+                Schema.decodeUnknownEffect(body)(message.body).pipe(
+                    Effect.flatMap((decoded) => Effect.scoped(work(decoded, message))),
+                    Effect.tapCause(Effect.logError),
+                    Effect.withSpan(`process ${batch.queue}`, {
+                        kind: 'consumer',
+                        attributes: {
+                            [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
+                            [ATTR_MESSAGING_DESTINATION_NAME]: batch.queue,
+                            [ATTR_MESSAGING_MESSAGE_ID]: message.id,
+                            'cloudflare.queue.attempts': message.attempts,
+                        },
+                    }),
+                    Effect.matchCause({ onFailure: () => message.retry(), onSuccess: () => message.ack() }),
+                ),
+            { concurrency: 'unbounded', discard: true },
+        ),
 });
 const attachKind = <R, A, E1, E2, Err>(built: Effect.Effect<Context.Context<R | A>, E1>, kind: Kind<R, A, E2, Err>): ExportedHandler<Cloudflare.Env> =>
     Match.value(kind).pipe(
@@ -118,15 +121,6 @@ const attachKind = <R, A, E1, E2, Err>(built: Effect.Effect<Context.Context<R | 
             queue: ({ run }) => ({ queue: (batch, _, execution) => Effect.runPromiseWith(schedulerContext)(runInvocation(built, execution, run(batch))) }),
         }),
     );
-const openIsolate = Effect.fnUntraced(function* <R, E>(isolate: Layer.Layer<R, E>) {
-    const scope = yield* Scope.make();
-    const exit = yield* Effect.exit(Layer.buildWithScope(isolate, scope));
-    if (Exit.isFailure(exit)) {
-        yield* Scope.close(scope, exit);
-    }
-    return yield* exit;
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const isolateLayer = Layer.merge(
@@ -135,7 +129,19 @@ const isolateLayer = Layer.merge(
 );
 const createWorker = <R, E, K, Err, const A extends readonly unknown[]>(provided: Layer.Layer<R, E>, ...kinds: { readonly [I in keyof A]: Kind<R, A[I], K, Err> }) => {
     const isolate = Layer.provideMerge(Layer.mergeAll(Layer.empty, ...kinds.map((kind) => kind.layer)), Layer.provideMerge(provided, isolateLayer));
-    const built = Effect.runSync(Effect.cachedWithTTL(openIsolate(isolate), (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)));
+    const built = Effect.runSync(
+        Effect.cachedWithTTL(
+            Effect.gen(function* () {
+                const scope = yield* Scope.make();
+                const exit = yield* Effect.exit(Layer.buildWithScope(isolate, scope));
+                if (Exit.isFailure(exit)) {
+                    yield* Scope.close(scope, exit);
+                }
+                return yield* exit;
+            }),
+            (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+        ),
+    );
     return kinds.reduce<ExportedHandler<Cloudflare.Env>>((handlers, kind) => Object.assign(handlers, attachKind(built, kind)), {});
 };
 
