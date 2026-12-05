@@ -14,7 +14,10 @@ type SqliteBunConfig = Omit<SqliteClient.SqliteClientConfig, keyof Engine['Servi
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const acquire = ({ extensions, ...config }: SqliteBunConfig, names: Engine['Service']['names']) => {
-    const client = SqliteClient.make({ ...config, ...names }).pipe(Effect.tap((opened) => (extensions === undefined ? Effect.void : Effect.forEach(extensions, opened.loadExtension, { discard: true }))));
+    const client = SqliteClient.make({ ...config, ...names }).pipe(
+        Effect.tap((opened) => opened`PRAGMA foreign_keys = ON`),
+        Effect.tap((opened) => (extensions === undefined ? Effect.void : Effect.forEach(extensions, opened.loadExtension, { discard: true }))),
+    );
     if (config.filename === ':memory:' || config.filename === '' || config.filename.startsWith('file:') || config.readonly === true || config.create === false) {
         return client;
     }

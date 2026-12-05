@@ -43,9 +43,9 @@ const acquire = (config: PgliteConfig, names: Engine['Service']['names']) =>
 
 const Pglite = {
     layer: (config: PgliteConfig = {}, names: Engine['Service']['names'] = Engine.names.snake) =>
-        Engine.provide(PgliteClient.PgliteClient, acquire(config, names), postgresDialect(names, { doSelect: false, batchAtomic: false })),
+        Engine.provide(PgliteClient.PgliteClient, acquire(config, names), postgresDialect(names, { doSelect: false, batchAtomic: false, singleConnection: true })),
     layerConfig: (config: Config.Wrap<PgliteConfig>, names: Engine['Service']['names'] = Engine.names.snake) =>
-        Engine.provideConfig(PgliteClient.PgliteClient, config, (settings) => acquire(settings, names), postgresDialect(names, { doSelect: false, batchAtomic: false })),
+        Engine.provideConfig(PgliteClient.PgliteClient, config, (settings) => acquire(settings, names), postgresDialect(names, { doSelect: false, batchAtomic: false, singleConnection: true })),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

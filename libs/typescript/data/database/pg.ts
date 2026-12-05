@@ -65,9 +65,9 @@ const pgClientConfig = (names: Engine['Service']['names']) => ({ ...names, trans
 const Pg = {
     layer: <R = never>(config: PgConfig<R>, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(PgClient.PgClient, PgClient.make({ ...config, ...pgClientConfig(names) }), postgresDialect(names)),
     layerConfig: <R = never>(config: Config.Wrap<PgConfig<R>>, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provideConfig(PgClient.PgClient, config, (settings) => PgClient.make({ ...settings, ...pgClientConfig(names) }), postgresDialect(names)),
-    layerClient: <R = never>(config: PgSingleConfig<R>, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(PgClient.PgClient, PgClient.makeClient({ ...config, ...pgClientConfig(names) }), postgresDialect(names)),
+    layerClient: <R = never>(config: PgSingleConfig<R>, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(PgClient.PgClient, PgClient.makeClient({ ...config, ...pgClientConfig(names) }), postgresDialect(names, { singleConnection: true })),
     layerClientConfig: <R = never>(config: Config.Wrap<PgSingleConfig<R>>, names: Engine['Service']['names'] = Engine.names.snake) =>
-        Engine.provideConfig(PgClient.PgClient, config, (settings) => PgClient.makeClient({ ...settings, ...pgClientConfig(names) }), postgresDialect(names)),
+        Engine.provideConfig(PgClient.PgClient, config, (settings) => PgClient.makeClient({ ...settings, ...pgClientConfig(names) }), postgresDialect(names, { singleConnection: true })),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

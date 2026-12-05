@@ -15,6 +15,7 @@ import { Table } from '#/table';
 interface PostgresDialectOptions {
     readonly doSelect?: boolean;
     readonly batchAtomic?: boolean;
+    readonly singleConnection?: boolean;
 }
 interface ColumnStorage {
     readonly type: string;
@@ -221,6 +222,17 @@ const formatStamps = (sql: SqlClient.SqlClient, table: Statement.Fragment, colum
 const acquireAdvisoryLock = (sql: SqlClient.SqlClient, connection: SqlConnection.Connection) =>
     Effect.acquireRelease(Effect.repeat(connection.executeUnprepared(...sql`SELECT 1 WHERE pg_try_advisory_lock(hashtextextended(current_schema(), 0))`.compile(true), undefined), { until: Array.isReadonlyArrayNonEmpty, schedule: lockSchedule }), () =>
         ignoreConnectionError(connection.executeUnprepared(...sql`SELECT pg_advisory_unlock(hashtextextended(current_schema(), 0))`.compile(true), undefined)),
+    );
+const exclusivePooled: NonNullable<Engine['Service']['exclusive']> = (sql, effect) => Effect.scoped(Effect.flatMap(sql.reserve, (connection) => Effect.andThen(acquireAdvisoryLock(sql, connection), effect)));
+const exclusiveSingle: NonNullable<Engine['Service']['exclusive']> = (sql, effect) =>
+    Effect.scoped(
+        Effect.andThen(
+            Effect.acquireRelease(
+                Effect.repeat(sql`SELECT 1 WHERE pg_try_advisory_lock(hashtextextended(current_schema(), 0))`, { until: Array.isReadonlyArrayNonEmpty, schedule: lockSchedule }),
+                () => ignoreConnectionError(sql`SELECT pg_advisory_unlock(hashtextextended(current_schema(), 0))`),
+            ),
+            effect,
+        ),
     );
 const runConcurrently = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, session: readonly { readonly name: string; readonly value: string }[], steps: Array.NonEmptyReadonlyArray<{ readonly statement: Statement.Statement<object>; readonly observed: readonly Statement.Statement<object>[] }>) {
     const names = session.map(Struct.get('name'));
@@ -603,7 +615,6 @@ const pgDdl: Omit<Engine['Service'], 'names' | 'plan'> = {
     },
     role: (sql) => Effect.map(readRole(undefined).pipe(Effect.provideService(SqlClient.SqlClient, sql)), Struct.get('role')),
     transactional: true,
-    exclusive: (sql, effect) => Effect.scoped(Effect.flatMap(sql.reserve, (connection) => Effect.andThen(acquireAdvisoryLock(sql, connection), effect))),
 };
 const planPg: Engine['Service']['plan'] = Effect.fnUntraced(
     function* (sql: SqlClient.SqlClient, catalog: Catalog, runtime: Option.Option<string>) {
@@ -655,6 +666,7 @@ const postgresDialect = (names: Engine['Service']['names'], options: PostgresDia
             ...pgDdl,
             names,
             plan: planPg,
+            exclusive: options.singleConnection === true ? exclusiveSingle : exclusivePooled,
             rows: {
                 ...pgRows,
                 ...(options.batchAtomic === false ? {} : { batchAtomic: true }),
