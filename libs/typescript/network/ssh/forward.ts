@@ -1,4 +1,4 @@
-import { Schema, Struct } from 'effect';
+import { Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,9 +16,9 @@ const ForwardSchema = Schema.TaggedUnion({
     Dynamic: { bind: ExplicitHostPort },
 });
 const accept = <S extends Schema.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: S) => Schema.Union([schema, Schema.toType(schema)]);
-const decodeLocal = Schema.decodeEffect(ForwardSchema.cases.Local.mapFields(Struct.evolve({ bind: accept, connect: accept })));
-const decodeRemote = Schema.decodeEffect(ForwardSchema.cases.Remote.mapFields(Struct.evolve({ bind: accept, connect: accept })));
-const decodeDynamic = Schema.decodeEffect(ForwardSchema.cases.Dynamic.mapFields(Struct.evolve({ bind: accept })));
+const decodeLocal = Schema.decodeEffect(ForwardSchema.cases.Local.mapFields(({ _tag, bind, connect }) => ({ _tag, bind: accept(bind), connect: accept(connect) })));
+const decodeRemote = Schema.decodeEffect(ForwardSchema.cases.Remote.mapFields(({ _tag, bind, connect }) => ({ _tag, bind: accept(bind), connect: accept(connect) })));
+const decodeDynamic = Schema.decodeEffect(ForwardSchema.cases.Dynamic.mapFields(({ _tag, bind }) => ({ _tag, bind: accept(bind) })));
 const Forward = Object.assign(ForwardSchema, {
     local: (bind: EndpointInput, connect: EndpointInput) => decodeLocal({ _tag: 'Local', bind, connect }),
     remote: (bind: EndpointInput, connect: EndpointInput) => decodeRemote({ _tag: 'Remote', bind, connect }),

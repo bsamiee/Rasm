@@ -172,7 +172,7 @@ const decodeReply = ([frame, rest]: readonly [Uint8Array, Uint8Array]) =>
         yield* MuxReply.$is('Proxy')(parsed) || rest.length === 0 ? Result.void : Result.fail(`${code} trailing ${rest.length}`);
         return [parsed, rest] as const;
     });
-const acquireScoped = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R | Scope.Scope>) {
+const acquireScoped = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R | Scope.Scope>): Effect.fn.Return<A, E, R | Scope.Scope> {
     const scope = Scope.forkUnsafe(yield* Effect.scope);
     return yield* Scope.provide(effect, scope).pipe(Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))));
 });
@@ -325,6 +325,8 @@ const reserveWindow = (windowBytes: TxRef.TxRef<Result.Result<number, SshError>>
             return size;
         }),
     );
+const sendWindowedSlice = (windowBytes: TxRef.TxRef<Result.Result<number, SshError>>, packet: number, bytes: Uint8Array, start: number, sendSlice: (slice: Uint8Array) => Effect.Effect<void, SshError>) =>
+    Effect.uninterruptibleMask((restore) => Effect.tap(restore(reserveWindow(windowBytes, bytes.length - start, packet)), (size) => sendSlice(bytes.subarray(start, start + size))));
 const openChannel = Effect.fnUntraced(function* (control: string, subject: string, kind: string, fields: readonly Field[], ignoreExtended?: boolean) {
     const unreachable = SshError.of({ _tag: 'Unreachable' }, subject);
     const { reply, rest, pull, writer } = yield* connect(control, subject, Duration.infinity, mux.request.proxy);
@@ -357,20 +359,18 @@ const openChannel = Effect.fnUntraced(function* (control: string, subject: strin
     const sendChannel = (type: number, ...body: readonly Field[]) =>
         Ref.get(state).pipe(
             Effect.flatMap(({ closeSent }) => (closeSent ? SshError.of({ _tag: 'Protocol', detail: 'channel closed' }, subject)() : send(type, ...body))),
-            frameLock.withPermits(1),
+            frameLock.withPermit,
         );
     const failChannel = (error: SshError) =>
-        Ref.modify(state, (current) => [current.pendingReplies, { ...current, failure: Option.isNone(current.failure) ? Option.some(error) : current.failure, pendingReplies: [] }]).pipe(
-            Effect.flatMap((waiters) =>
-                Effect.all([Deferred.fail(confirmOpen, error), Queue.fail(data, error), Queue.fail(extended, error), Deferred.fail(status, error), TxRef.set(windowBytes, Result.fail(error)), Effect.forEach(waiters, (waiter) => Deferred.fail(waiter, error), { discard: true })], { discard: true }),
-            ),
+        Ref.modify(state, (current) => [current.pendingReplies, { ...current, failure: Option.orElseSome(current.failure, Function.constant(error)), pendingReplies: [] }]).pipe(
+            Effect.flatMap((waiters) => Effect.all([Deferred.fail(confirmOpen, error), Queue.fail(data, error), Queue.fail(extended, error), Deferred.fail(status, error), TxRef.set(windowBytes, Result.fail(error)), Effect.forEach(waiters, Deferred.fail(error), { discard: true })], { discard: true })),
         );
     const closeOutputs = Effect.all([Ref.update(state, (current) => ({ ...current, remoteClosed: true })), Queue.end(data), Queue.end(extended)], { discard: true });
     const sendCloseFor = (remote: number) =>
         Ref.modify(state, (current) => (current.closeSent ? ([false, current] as const) : ([true, { ...current, closeSent: true }] as const))).pipe(
             Effect.flatMap((shouldSend) => (shouldSend ? Effect.ignore(send(ssh.message.close, remote)) : Effect.void)),
             Effect.uninterruptible,
-            frameLock.withPermits(1),
+            frameLock.withPermit,
         );
     const requireOpen = Effect.flatMap(
         Deferred.poll(confirmOpen),
@@ -429,6 +429,8 @@ const openChannel = Effect.fnUntraced(function* (control: string, subject: strin
         Stream.takeUntil(Predicate.or(ChannelMessage.$is('Close'), ChannelMessage.$is('OpenFailure'))),
         Stream.runForEach(dispatch),
         Effect.catch((error) => failChannel(Socket.isSocketError(error) ? unreachable(error) : error)),
+        Effect.tapDefect(() => failChannel(unreachable())),
+        Effect.tapCause(Effect.logError),
         Effect.forkScoped,
     );
     yield* send(ssh.message.open, kind, 0, ssh.window, ssh.packet, ...fields);
@@ -436,23 +438,25 @@ const openChannel = Effect.fnUntraced(function* (control: string, subject: strin
     const sendClose = sendCloseFor(remote);
     yield* Effect.addFinalizer(() => sendClose);
     const credit = ({ length }: Uint8Array) => creditBytes(remote, length);
-    const transmitFrom = (bytes: Uint8Array, offset: number): Effect.Effect<void, SshError> =>
-        offset < bytes.length
-            ? Effect.uninterruptibleMask((restore) => Effect.tap(restore(reserveWindow(windowBytes, bytes.length - offset, packet)), (size) => sendChannel(ssh.message.data, remote, bytes.subarray(offset, offset + size)))).pipe(Effect.flatMap((size) => transmitFrom(bytes, offset + size)))
-            : Effect.void;
-    const transmitChunk = (bytes: Uint8Array) =>
-        Ref.get(state).pipe(
-            Effect.filterOrFail(
-                ({ eofSent }) => !eofSent,
-                () => SshError.of({ _tag: 'Protocol', detail: 'write after eof' }, subject)(),
-            ),
-            Effect.andThen(transmitFrom(bytes, 0)),
-        );
+    const sendDataSlice = (slice: Uint8Array) => sendChannel(ssh.message.data, remote, slice);
+    const abortMidFrame = () => Effect.andThen(sendClose, failChannel(SshError.of({ _tag: 'Protocol', detail: 'interrupted mid-frame' }, subject)()));
+    const transmitChunk = Effect.fnUntraced(function* (bytes: Uint8Array) {
+        const { eofSent } = yield* Ref.get(state);
+        if (eofSent) {
+            return yield* SshError.of({ _tag: 'Protocol', detail: 'write after eof' }, subject)();
+        }
+        let offset = 0;
+        while (offset < bytes.length) {
+            const sendNext = sendWindowedSlice(windowBytes, packet, bytes, offset, sendDataSlice);
+            const size = yield* offset > 0 ? Effect.onInterrupt(sendNext, abortMidFrame) : sendNext;
+            offset += size;
+        }
+    });
     const eof = Ref.modify(state, (current) => (current.closeSent || current.eofSent ? ([false, current] as const) : ([true, { ...current, eofSent: true }] as const))).pipe(
         Effect.flatMap((shouldSend) => (shouldSend ? send(ssh.message.eof, remote) : Effect.void)),
         Effect.uninterruptible,
-        frameLock.withPermits(1),
-        writeLock.withPermits(1),
+        frameLock.withPermit,
+        writeLock.withPermit,
     );
     const queueRequest = (name: string, replyWaiter: Deferred.Deferred<boolean, SshError>, body: readonly Field[]) =>
         Ref.modify(state, (current) => {
@@ -463,20 +467,18 @@ const openChannel = Effect.fnUntraced(function* (control: string, subject: strin
                 return [Option.some(SshError.of({ _tag: 'Protocol', detail: 'channel closed' }, subject)()), current];
             }
             return [Option.none<SshError>(), { ...current, pendingReplies: [...current.pendingReplies, replyWaiter] }];
-        }).pipe(Effect.flatMap(Option.match({ onNone: () => send(ssh.message.request, remote, name, true, ...body), onSome: Effect.fail })), Effect.onError(Function.constant(Ref.update(state, (current) => ({ ...current, pendingReplies: removeEntry(current.pendingReplies, replyWaiter) })))), frameLock.withPermits(1));
+        }).pipe(Effect.flatMap(Option.match({ onNone: () => send(ssh.message.request, remote, name, true, ...body), onSome: Function.identity })), Effect.onError(Function.constant(Ref.update(state, (current) => ({ ...current, pendingReplies: removeEntry(current.pendingReplies, replyWaiter) })))), frameLock.withPermit);
     const requestReply = (name: string, detail: string, ...body: readonly Field[]) => {
         const replyWaiter = Deferred.makeUnsafe<boolean, SshError>();
-        return requestLock
-            .withPermits(1)(Effect.uninterruptibleMask((restore) => queueRequest(name, replyWaiter, body).pipe(Effect.andThen(restore(Deferred.await(replyWaiter))))))
-            .pipe(
-                Effect.filterOrFail(Function.identity, () => SshError.of({ _tag: 'Refused', detail }, subject)()),
-                Effect.asVoid,
-            );
+        return requestLock.withPermit(Effect.uninterruptibleMask((restore) => queueRequest(name, replyWaiter, body).pipe(Effect.andThen(restore(Deferred.await(replyWaiter)))))).pipe(
+            Effect.filterOrFail(Function.identity, () => SshError.of({ _tag: 'Refused', detail }, subject)()),
+            Effect.asVoid,
+        );
     };
     return {
         requestReply,
-        transmit: (bytes: Uint8Array) => writeLock.withPermits(1)(transmitChunk(bytes)),
-        transmitAll: (chunks: readonly Uint8Array[]) => writeLock.withPermits(1)(Effect.forEach(chunks, transmitChunk, { discard: true })),
+        transmit: (bytes: Uint8Array) => writeLock.withPermit(transmitChunk(bytes)),
+        transmitAll: (chunks: readonly Uint8Array[]) => writeLock.withPermit(Effect.forEach(chunks, transmitChunk, { discard: true })),
         status,
         eof,
         close: sendClose,
@@ -540,11 +542,13 @@ const buildSessionHandle = Effect.fnUntraced(function* <E, R>(channel: Effect.Su
 
 const Mux = {
     scoped: acquireScoped,
+    withTimeout,
+    readLengthBytes,
     check: Effect.fn('Mux.check')((control: string, subject: string, timeout: Duration.Input = Duration.infinity) =>
         controlReply(control, subject, timeout, mux.request.alive).pipe(
             Effect.filterOrFail(MuxReply.$is('Alive'), (reply) => reject(subject, reply)),
             Effect.map(({ pid }) => Option.some(pid)),
-            Effect.catchReason('SshError', 'Unreachable', Function.constant(Effect.succeedNone)),
+            Effect.catchReason('SshError', 'Unreachable', Function.constant(Effect.succeed(Option.none<number>()))),
         ),
     ),
     terminate: Effect.fn('Mux.terminate')((control: string, subject: string, timeout: Duration.Input = Duration.infinity) =>
@@ -561,7 +565,7 @@ const Mux = {
     ),
     forward: Effect.fn('Mux.forward')(function* (control: string, subject: string, forward: Forward, timeout: Duration.Input = Duration.infinity) {
         const reply = yield* controlReply(control, subject, timeout, mux.request.open, encodeForward(forward));
-        if (Forward.isAnyOf(['Remote'])(forward) && Address.isHostPort(forward.bind) && forward.bind.port === 0) {
+        if (Forward.guards.Remote(forward) && Address.isHostPort(forward.bind) && forward.bind.port === 0) {
             if (!MuxReply.$is('RemotePort')(reply)) {
                 return yield* reject(subject, reply);
             }
@@ -626,7 +630,7 @@ const Mux = {
             if (!Socket.isCloseEvent(chunk)) {
                 return Effect.mapError(channel.transmit(encodeChunk(chunk)), writeSocketError);
             }
-            return Effect.mapError(chunk.code > 1000 ? Effect.andThen(channel.eof, channel.close) : channel.eof, writeSocketError);
+            return Effect.mapError(chunk.code > 1000 ? Effect.ensuring(channel.eof, channel.close) : channel.eof, writeSocketError);
         };
         const writeAll = (chunks: Array.NonEmptyReadonlyArray<Uint8Array | string>) => Effect.mapError(channel.transmitAll(chunks.map(encodeChunk)), writeSocketError);
         const reader = Effect.flatMap(Stream.toPull(channel.stdout), (pull) => makeScopedReader(Effect.mapError(pull, readSocketError)));

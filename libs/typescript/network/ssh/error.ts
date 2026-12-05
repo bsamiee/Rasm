@@ -1,5 +1,12 @@
-import { Array, Cause, ErrorReporter, Filter, Function, type LogLevel, Match, PlatformError, Record, Result, Schema, String } from 'effect';
+import { Array, Cause, ErrorReporter, Filter, Function, type LogLevel, Match, PlatformError, Record, Result, Schema, String, Struct } from 'effect';
 import { Socket } from 'effect/socket';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface CodeOf extends Struct.Lambda {
+    <const T extends { readonly code: number }>(self: T): T['code'];
+    readonly '~lambda.out': this['~lambda.in'] extends { readonly code: infer C } ? C : never;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -49,7 +56,10 @@ class SshError extends Schema.TaggedError<SshError, { readonly brand: unique sym
 }) {
     // --- [CONSTANTS]
 
-    static readonly sftpStatus = Record.map(sftpStatuses, ({ code }) => code);
+    static readonly sftpStatus = Struct.map(
+        sftpStatuses,
+        Struct.lambda<CodeOf>(({ code }) => code),
+    );
 
     // --- [CONSTRUCTORS]
 

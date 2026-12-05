@@ -49,7 +49,16 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('commands'
             const [{ ssh }, { dial }, folder] = yield* Effect.all([sshd.client, sshd.port, fs.makeTempDirectoryScoped()]);
             const [host, spec] = yield* Effect.all([sshd.hostFor('silent', dial), Schema.decodeEffect(Forward)({ _tag: 'Local', bind: path.join(folder, 'bound'), connect: '127.0.0.1:22' })]);
             yield* fs.writeFileString(path.join(folder, 'data'), 'data');
-            const calls = { run: classify(ssh.run(host, ['true'])), sent: classify(ssh.run(host, ['true'], { env: { SENT: 'sent' } })), copy: classify(ssh.copy(host, 'upload', path.join(folder, 'data'), '/tmp/data')), forward: classify(ssh.forward(host, spec)) };
+            const calls = {
+                run: classify(ssh.run(host, ['true'])),
+                sent: classify(ssh.run(host, ['true'], { env: { SENT: 'sent' } })),
+                copy: ssh.sftp(host).pipe(
+                    Effect.flatMap((session) => session.upload(path.join(folder, 'data'), '/tmp/data')),
+                    Effect.scoped,
+                    classify,
+                ),
+                forward: classify(ssh.forward(host, spec)),
+            };
             assert.strictEqual(yield* calls[call], 'Unreachable');
         }),
     );
@@ -75,7 +84,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('commands'
             yield* fs.makeDirectory(path.join(source, 'subdir'), { recursive: true });
             yield* Effect.all([fs.writeFile(path.join(source, 'copy'), files.top), fs.writeFile(path.join(source, 'subdir', 'copy'), files.nested)]);
             yield* Effect.all([fs.symlink(path.join(source, 'copy'), path.join(source, 'copy-sym')), fs.symlink(path.join(source, 'subdir'), path.join(source, 'subdir-sym'))]);
-            yield* ssh.copy(host, 'upload', source, `${made}/up`);
+            yield* Effect.scoped(Effect.flatMap(ssh.sftp(host), (session) => session.upload(source, `${made}/up`)));
             const up = yield* ssh.run(host, ['sh', '-c', `cd ${made}/up && find . -type f | sort | xargs sha256sum`]);
             assert.deepStrictEqual(up.trim().split('\n'), [`${digests.top}  ./copy`, `${digests.top}  ./copy-sym`, `${digests.nested}  ./subdir-sym/copy`, `${digests.nested}  ./subdir/copy`]);
         }),

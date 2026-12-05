@@ -72,6 +72,10 @@ class Host extends Schema.Class<Host, { readonly brand: unique symbol }>('Host')
     compression: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
     shell: Schema.Literals(['posix', 'powershell']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('posix'))),
 }) {
+    // --- [CONSTANTS]
+
+    static readonly configToken = ConfigToken;
+
     // --- [CONSTRUCTORS]
 
     static readonly fromConfigText = Effect.fn('Host.fromConfigText')(function* (alias: string, options: ConfigOptions & { readonly text: string }) {
@@ -113,7 +117,7 @@ class Host extends Schema.Class<Host, { readonly brand: unique symbol }>('Host')
         return path.join(folder, this.name, 'control');
     }
 
-    configFiles(path: Path.Path, folder: string) {
+    configFiles(path: Path.Path, folder: string): Result.Result<Record.ReadonlyRecord<string, string>, Cause.IllegalArgumentError> {
         const config = this.configPath(path, folder);
         const control = this.controlPath(path, folder);
         const hops = Route.matchOrElse(this.route, { Jump: ({ hops: routeHops }) => routeHops }, () => []);
@@ -223,7 +227,7 @@ class Host extends Schema.Class<Host, { readonly brand: unique symbol }>('Host')
 
     // --- [COMMANDS]
 
-    masterCommands(path: Path.Path, folder: string) {
+    masterCommands(path: Path.Path, folder: string): Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<string>> {
         const config = this.configPath(path, folder);
         const preferred = Route.matchOrElse(this.route, { Direct: ({ preferred: candidates }) => candidates }, () => []);
         return Array.append(
@@ -232,7 +236,7 @@ class Host extends Schema.Class<Host, { readonly brand: unique symbol }>('Host')
         );
     }
 
-    command(path: Path.Path, folder: string, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, sendEnv: readonly string[] = []) {
+    command(path: Path.Path, folder: string, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, sendEnv: readonly string[] = []): Result.Result<Array.NonEmptyReadonlyArray<string>, CommandLine.CommandLineError> {
         const flags = Array.isReadonlyArrayNonEmpty(sendEnv) ? ['-S', 'none', ...sendEnv.flatMap((name) => ['-o', `SendEnv=${name}`])] : [];
         return Result.map(CommandLine.join(words, { format: this.shell }), (line) => Array.make('ssh', '-F', this.configPath(path, folder), ...flags, '--', this.name, line));
     }
@@ -360,7 +364,7 @@ const resolveHops = (config: SSHConfig, specs: readonly string[], home: string, 
             const rawNested = index === 0 ? computed['proxyjump']?.[0] : undefined;
             const nested = rawNested !== undefined && rawNested.toLowerCase() !== 'none' ? yield* resolveHops(config, rawNested.split(','), home, defaultUser, nextSeen) : [];
             const { endpoint: entry } = buildEndpointFromComputed(target, computed, home, defaultUser, undefined, { user, port });
-            return { hops: [...acc.hops, ...nested, entry], seen: nextSeen };
+            return { hops: [...acc.hops, ...nested, entry], seen: nested.reduce((set, hop) => HashSet.add(set, hop.name.toLowerCase()), nextSeen) };
         }),
     ).pipe(Effect.map(({ hops }) => hops));
 

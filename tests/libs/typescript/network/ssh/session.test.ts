@@ -120,7 +120,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
     );
 
     methods.effect(
-        'supports KnownHosts, AcceptNew TOFU preservation, ProxyCommand route, Forward helpers, and host facade',
+        'supports KnownHosts, AcceptNew TOFU preservation, ProxyCommand route, and Forward helpers',
         Effect.fnUntraced(function* () {
             const [sshd, fs, path] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path]);
             const [{ ssh }, dir] = yield* Effect.all([sshd.client, fs.makeTempDirectoryScoped()]);
@@ -128,8 +128,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
             const hostEntry = `[${sshd.served.dial.host}]:${sshd.served.dial.port} ${sshd.trusted}\n`;
             yield* fs.writeFileString(knownPath, hostEntry);
             const knownHost = yield* sshd.hostFor('known-trust', { trust: { _tag: 'KnownHosts', files: [knownPath] } });
-            const boundKnown = ssh.host(knownHost);
-            assert.strictEqual((yield* boundKnown.run(['echo', 'known-ok'])).trim(), 'known-ok');
+            assert.strictEqual((yield* ssh.run(knownHost, ['echo', 'known-ok'])).trim(), 'known-ok');
             const tofuHost = yield* sshd.hostFor('tofu-trust', { trust: { _tag: 'AcceptNew' } });
             assert.strictEqual((yield* ssh.run(tofuHost, ['echo', 'tofu-1'])).trim(), 'tofu-1');
             yield* ssh.configure(tofuHost);

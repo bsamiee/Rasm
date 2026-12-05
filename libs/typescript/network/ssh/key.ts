@@ -157,6 +157,7 @@ const decodeLegacySignature = UndefinedOr.liftThrowable((signature: Uint8Array, 
     const binding = AlgorithmRegistry.get(algo);
     return { binding, decoded: binding.decodeSignature({ signature }) };
 });
+const decodeTimestamp = (seconds: bigint) => (seconds === maxUint64 ? Effect.succeed(Option.none<DateTime.Utc>()) : Effect.fromOption(DateTime.make(Number(seconds) * 1000), keyError(`certificate timestamp out of range: ${seconds}`)).pipe(Effect.asSome));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -174,9 +175,7 @@ const SshKey = {
     }),
     parseCertificate: Effect.fn('SshKey.parseCertificate')(function* (certificate: string) {
         const parsed = yield* Effect.fromResult(parseCertificateString(certificate));
-        const [validAfter, validBefore] = yield* Effect.forEach([parsed.validAfter, parsed.validBefore] as const, (seconds) =>
-            seconds === maxUint64 ? Effect.succeed(Option.none<DateTime.Utc>()) : Effect.fromOption(DateTime.make(Number(seconds) * 1000), keyError(`certificate timestamp out of range: ${seconds}`)).pipe(Effect.asSome),
-        );
+        const [validAfter, validBefore] = yield* Effect.all([decodeTimestamp(parsed.validAfter), decodeTimestamp(parsed.validBefore)]);
         return {
             type: parsed.type,
             keyId: parsed.keyId,
@@ -322,7 +321,7 @@ const SshKey = {
         const args = Array.make('ssh-keyscan', '-q', ...Option.match(port, { onNone: () => [], onSome: (value) => ['-p', `${value}`] }), ...(types.length > 0 ? ['-t', types.join(',')] : []), ...Option.match(seconds, { onNone: () => [], onSome: (value) => ['-T', `${value}`] }), '--', Address.formatHost(target));
         const { stdout, stderr } = yield* run(args, { within: Option.getOrUndefined(timeout) }).pipe(
             Effect.catchTags({
-                ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: exit.stderr.trim() }, host)(exit),
+                ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: exit.stderr }, host)(exit),
                 TimeoutError: SshError.of({ _tag: 'Unreachable' }, host),
             }),
         );
