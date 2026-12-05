@@ -101,7 +101,7 @@ const nest: Calibration['kern'] = ({ text, preceding, following, left, right, si
     const [placedLeft, placedRight] = side === 'right' ? [bounded, right] : [left, bounded];
     const reach = Math.round(rise * left.bandsPerEm);
     const fits = Array.filterMap(Array.range(-reach, reach), (lift) => {
-        const gaps = [...Profile.gaps(placedLeft, placedRight, { following: side, rise: lift }).values()];
+        const gaps = [...Profile.measureGaps(placedLeft, placedRight, { following: side, rise: lift }).values()];
         return Array.isArrayNonEmpty(gaps) ? Result.succeed({ gap: Array.min(gaps, Order.Number), rise: lift / left.bandsPerEm }) : Result.failVoid;
     });
     return Option.liftPredicate(fits, Array.isArrayNonEmpty).pipe(

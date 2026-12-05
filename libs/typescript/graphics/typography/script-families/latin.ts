@@ -77,16 +77,8 @@ const sidebearings = (offsets: readonly { readonly first: string; readonly secon
 // --- [CALIBRATION]
 
 const calibrate = (face: Face): Calibration => {
-    const outlines = new Map<number, ReturnType<typeof Profile.outline>>();
     const profiles = new Map<string, Profile>();
-    const profile = (text: string, scale = 1) =>
-        profiles.getOrInsertComputed(`${scale}\t${text}`, () =>
-            Profile.of(ShapedText.of(face, ShapedText.Run.make({ text })), (glyph) => outlines.getOrInsertComputed(glyph, () => Profile.outline(face.font.glyphToJson(glyph))), {
-                unitsPerEm: face.unitsPerEm,
-                scale,
-                slant: Math.tan((face.metrics.italicAngle * Math.PI) / 180),
-            }),
-        );
+    const profile = (text: string, scale = 1) => profiles.getOrInsertComputed(`${scale}\t${text}`, () => Profile.of(ShapedText.of(face, ShapedText.Run.make({ text })), face, { scale }));
     const extent = (text: string) => Option.map(Option.liftPredicate([...profile(text).left.keys()], Array.isArrayNonEmpty), (bands) => [Array.min(bands, Order.Number) / face.unitsPerEm, Array.max(bands, Order.Number) / face.unitsPerEm] as const);
     const height = Record.map(CASES, ({ height: letter, metric }) => Option.orElse(face.metrics[metric], () => face.height(letter.codePointAt(0) ?? 0)));
     const zones = Record.map(CASES, ({ round }, kind): Option.Option<Zone> => Option.map(height[kind], (top) => Option.match(extent(round), { onNone: () => [0, top] as const, onSome: ([bottom, peak]) => [Math.min(0, bottom), Math.max(top, peak)] as const })));
@@ -158,7 +150,7 @@ const calibrate = (face: Face): Calibration => {
             return { depth: refined, ...fitted, residual: Math.sqrt(fitted.error) };
         },
     });
-    const floor = Math.min(0, ...kerned.map(([first, second]) => Math.min(...Profile.gaps(profile(first), profile(second), { following: 'right', rise: 0 }).values()) + readStated(first, second)));
+    const floor = Math.min(0, ...kerned.map(([first, second]) => Math.min(...Profile.measureGaps(profile(first), profile(second), { following: 'right', rise: 0 }).values()) + readStated(first, second)));
     return {
         fit: Option.some({ pairs: kerned.length, residual }),
         kern: ({ text, preceding, following, left, right, side, stated: own, scale: ratio }) => {
@@ -168,7 +160,7 @@ const calibrate = (face: Face): Calibration => {
             return Option.filter(zones[kind], () => LETTER.test(`${leading}${trailing}`) && own === 0 && !face.monospace).pipe(
                 Option.flatMap((zone) => Option.all([measureModel(leading, trailing, zone, scales), spacing(left, right, zone), sidebearing[kind](leading, trailing, scales)])),
                 Option.map(([target, actual, sides]) => {
-                    const touching = Math.min(...Profile.gaps(left, right, { following: side, rise: 0 }).values());
+                    const touching = Math.min(...Profile.measureGaps(left, right, { following: side, rise: 0 }).values());
                     const kerning = Math.min(0, Math.max(scale * (target(depth) + sides - actual(depth, 0)), floor - touching));
                     return { kerning: Math.abs(kerning) < residual ? 0 : kerning, rise: 0 };
                 }),

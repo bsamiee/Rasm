@@ -1,4 +1,4 @@
-import { Array, Equal, Function, flow, Match, Number, Option, Order, Predicate, Record, Struct } from 'effect';
+import { Array, Equal, Function, flow, Match, Number, Option, Order, Predicate, Record, Struct, Tuple } from 'effect';
 import { Feature } from 'harfbuzzjs';
 import type { JoiningGroup } from 'icu';
 import type { Measured } from '#/composition/justification';
@@ -28,8 +28,8 @@ const SAFE_TO_INSERT = new WeakMap<ShapedText, Map<number, boolean>>();
 const tatweelAdvance = (face: Face) => Array.findFirst([...Option.getOrElse(Record.get(face.extenders, 'arab'), Array.empty<number>).map((glyph) => face.em(face.font.glyphHAdvance(glyph))), ...Option.toArray(face.advance(TATWEEL))], Number.isGreaterThan(0));
 const nuqtaWidth = (face: Face) => {
     const widths = Option.map(face.glyph(BEH), (glyph) =>
-        Profile.outline(face.font.glyphToJson(glyph))
-            .map((contour) => contour.flat().map(Struct.get('x')))
+        Profile.traceOutline(face.font, glyph)
+            .map((contour) => contour.map(Tuple.get(0)))
             .map((xs) => Math.max(...xs) - Math.min(...xs))
             .filter(Number.isGreaterThan(0)),
     );

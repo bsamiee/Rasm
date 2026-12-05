@@ -64,7 +64,6 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     readonly #bidi = new Map<typeof Direction.Type | undefined, Bidi>();
     readonly #offsets = new Map<number, readonly number[]>();
     readonly #visuals = new Map<Bidi, { readonly order: readonly number[]; readonly position: ReadonlyMap<number, number>; readonly nearest: Record<'left' | 'right', readonly Option.Option<{ readonly at: number; readonly unit: Placed }>[]> }>();
-    readonly #outlines = new Map<Face, Map<number, ReturnType<typeof Profile.outline>>>();
     readonly #profiles = new Map<string, Profile>();
     readonly #calibrations = new Map<Face, Map<typeof ScriptFamily.Type, Calibration>>();
     readonly #kernings = new Map<string, ReturnType<typeof ShapedText.measureKerning>>();
@@ -214,16 +213,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
         return kerning(Span.make({ start: locate(preceding.run, preceding.span.start), end: locate(preceding.run, preceding.span.end) }), Span.make({ start: locate(following.run, following.span.start), end: locate(following.run, following.span.end) }));
     }
     profile(unit: Placed, bandsPerEm: number, scale: number) {
-        const { face } = unit;
-        const outlines = this.#outlines.getOrInsertComputed(face, () => new Map());
-        return this.#profiles.getOrInsertComputed(`${unit.run} ${unit.span.start} ${unit.span.end} ${bandsPerEm} ${scale}`, () =>
-            Profile.of(this.shape(unit.run, unit.span, unit.level), (glyph) => outlines.getOrInsertComputed(glyph, () => Profile.outline(face.font.glyphToJson(glyph))), {
-                unitsPerEm: face.unitsPerEm,
-                bandsPerEm,
-                scale,
-                slant: Math.tan((face.metrics.italicAngle * Math.PI) / 180),
-            }),
-        );
+        return this.#profiles.getOrInsertComputed(`${unit.run} ${unit.span.start} ${unit.span.end} ${bandsPerEm} ${scale}`, () => Profile.of(this.shape(unit.run, unit.span, unit.level), unit.face, { bandsPerEm, scale }));
     }
     shape(index: number, span: Span, level: number) {
         const { span: within, face, settings } = Array.getUnsafe(this.runs, index);

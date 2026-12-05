@@ -60,6 +60,7 @@
         "@noble/hashes": "catalog:",
         "@rasm/format": "workspace:*",
         "@rasm/search": "workspace:*",
+        "flo-bezier3": "catalog:",
         "fontkit": "catalog:",
         "harfbuzzjs": "catalog:",
         "icu": "catalog:"
