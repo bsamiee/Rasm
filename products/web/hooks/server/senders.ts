@@ -1,35 +1,31 @@
 import { Tailscale } from '@rasm/webhooks/providers/tailscale';
 import { Receiver } from '@rasm/webhooks/receiver';
-import { Array, Config, Effect, Function, Record, Schema } from 'effect';
+import { Config, Effect, Record, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeTailscale = Schema.encodeEffect(Tailscale.Batch);
-const isTailscaleWarning = Tailscale.Event.isAnyOf(['KeyExpiry', 'Policy']);
-const logTailscale = ({ id, event: events }: { readonly id: string; readonly event: typeof Tailscale.Batch.Type }) =>
-    encodeTailscale(events).pipe(
-        Effect.orDie,
-        Effect.map(
-            Array.zipWith(events, ({ data, ...fields }, event) =>
-                Effect.annotateLogs(
-                    (isTailscaleWarning(event) ? Effect.logWarning : Effect.logInfo)('Webhook event'),
-                    Record.mapKeys<string, unknown, string>({ ...fields, ...data }, (field) => `tailscale.${field}`),
-                ),
-            ),
-        ),
-        Effect.flatMap(Effect.forEach(Function.identity, { discard: true })),
-        Effect.annotateLogs({ 'webhook.sender': 'tailscale', 'webhook.id': id }),
-        Effect.withSpan('tailscale delivery'),
-    );
+const encodeTailscaleEvent = Schema.encodeEffect(Tailscale.payload.value);
+const isTailscaleWarning = Tailscale.payload.value.isAnyOf(['KeyExpiry', 'Policy', 'Misconfiguration']);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const routes = Receiver.router([
-    Receiver.mount(Tailscale.endpoint, {
+    Receiver.mount(Tailscale, {
         path: '/tailscale',
-        secrets: Config.map(Config.Redacted('TAILSCALE_WEBHOOK_SECRET'), Array.of),
+        secrets: Config.all([Config.Redacted('TAILSCALE_WEBHOOK_SECRET')]),
         queue: { name: 'tailscale' },
-        handle: logTailscale,
+        handle: ({ id, event: events }) =>
+            Effect.forEach(
+                events,
+                Effect.fnUntraced(function* (event) {
+                    const { data, ...fields } = yield* Effect.orDie(encodeTailscaleEvent(event));
+                    yield* Effect.annotateLogs(
+                        (isTailscaleWarning(event) ? Effect.logWarning : Effect.logInfo)('Webhook event'),
+                        Record.mapKeys<string, unknown, string>({ ...data, ...fields }, (field) => `tailscale.${field}`),
+                    );
+                }),
+                { discard: true },
+            ).pipe(Effect.annotateLogs({ 'webhook.sender': 'tailscale', 'webhook.id': id }), Effect.withSpan('tailscale delivery')),
     }),
 ]);
 
