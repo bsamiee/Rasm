@@ -1,5 +1,5 @@
 import { Effect, type Option, Schema } from 'effect';
-import type { Measured } from '#/composition/justification';
+import type { Justification } from '#/composition/justification';
 import type { Kerning } from '#/composition/kerning';
 import type { TypographyError } from '#/font/error';
 import type { Face } from '#/font/face';
@@ -16,13 +16,13 @@ import type { TextStyle } from '#/style/text';
 interface Mechanism {
     readonly capacity: number;
     readonly continuous: boolean;
-    readonly take: (measured: Measured, amount: number) => Measured;
+    readonly take: (justification: Justification, amount: number) => Justification;
 }
 interface JustificationBehavior {
     readonly mechanism: string;
-    readonly prepare: (measured: Measured) => Measured;
+    readonly prepare: (justification: Justification) => Justification;
     readonly ranks: (style: TextStyle) => readonly number[];
-    readonly mechanisms: (measured: Measured, rank: number) => readonly Mechanism[];
+    readonly mechanisms: (justification: Justification, rank: number) => readonly Mechanism[];
 }
 interface Unit {
     readonly span: Span;

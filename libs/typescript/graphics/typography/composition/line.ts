@@ -1,35 +1,45 @@
-import { Array, Function, Option, Record, Result, Schema, Struct } from 'effect';
-import { distribute, finish, lineWidth, MECHANISMS, type Measured, prepare, ranks, SPACINGS, type Styled } from '#/composition/justification';
+import { Array, Function, Option, Result, Schema, Struct } from 'effect';
+import { Justification } from '#/composition/justification';
+import type { Face } from '#/font/face';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Bidi } from '#/shaping/bidi';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Span } from '#/shaping/span';
 import { Direction } from '#/style/direction';
+import { TextStyle } from '#/style/text';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Styled {
+    readonly face: Face;
+    readonly run: typeof ShapedText.Run.Type;
+    readonly settings: TextStyle;
+}
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const ALIGNMENT_OFFSET = { start: 0, center: 0.5, end: 1, justified: 0 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')({
-    runs: Schema.NonEmptyArray(Schema.Struct({ shaped: ShapedText, ratios: Schema.Struct(Struct.Record(SPACINGS, Schema.Finite)), level: Schema.Int })),
+    runs: Schema.NonEmptyArray(Schema.Struct({ shaped: ShapedText, ratios: Schema.Struct(Struct.Record(Struct.keys(TextStyle.fields.spacing.schema.fields), Schema.Finite)), level: Schema.Int })),
     direction: Direction,
     ...Struct.Record(['offset', 'slack'], Schema.Finite),
     addedWidths: Schema.Record(Schema.String, Schema.Finite),
 }) {
-    static readonly natural = (runs: Array.NonEmptyReadonlyArray<Styled>) => lineWidth(Array.map(itemize(runs).items, ({ item }) => prepare(item)));
+    static readonly natural = (runs: Array.NonEmptyReadonlyArray<Styled>) => Justification.measureWidth(Array.map(itemize(runs).items, Struct.get('item')));
     static readonly of = (runs: Array.NonEmptyReadonlyArray<Styled>, width: number, last = false): Line => {
         const { text, direction, items } = itemize(runs);
         const alignment = Array.headNonEmpty(runs).settings.resolveLineAlignment({ last, single: Span.words(text).length <= 1 });
-        const aligned = { start: 0, center: 0.5, end: 1, justified: 0 }[alignment];
-        const unjustified = Array.map(items, ({ item }) => prepare(item));
-        const justifying = alignment === 'justified' || width < lineWidth(unjustified);
-        const distributed = justifying ? ranks(unjustified).reduce<Array.NonEmptyReadonlyArray<Measured>>((line, rank) => distribute(line, rank, width), unjustified) : unjustified;
-        const finished = Array.map(distributed, finish);
-        const slack = width - Math.sumPrecise(finished.map(({ shaped }) => shaped.advance));
+        const { runs: justified, addedWidths } = Justification.justify(Array.map(items, Struct.get('item')), width, alignment === 'justified');
+        const slack = width - Math.sumPrecise(justified.map(({ shaped }) => shaped.advance));
         return Line.make({
-            runs: Array.zipWith(finished, items, ({ shaped, ratios }, { level }) => ({ shaped, ratios, level })),
+            runs: Array.zipWith(justified, items, (run, { level }) => ({ ...run, level })),
             direction,
-            offset: slack * Direction.toLeftFraction(direction, aligned),
+            offset: slack * Direction.toLeftFraction(direction, ALIGNMENT_OFFSET[alignment]),
             slack,
-            addedWidths: Record.map(Struct.Record(MECHANISMS, 0), (_, mechanism) => Math.sumPrecise(finished.map(({ added }) => added[mechanism] ?? 0))),
+            addedWidths,
         });
     };
 
