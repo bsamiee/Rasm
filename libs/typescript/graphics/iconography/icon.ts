@@ -1,15 +1,18 @@
-import { Array, Effect, FileSystem, Match, Order, Path, Schema } from 'effect';
+import { Array, Effect, FileSystem, Function, Order, Path, Schema } from 'effect';
 import { IconographyError } from '#/error';
 import { Master } from '#/master';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BY_WIDTH = Order.mapInput(Order.Number, ({ size }: Master) => size.width);
-const CANONICAL = Order.combineAll([BY_WIDTH, Order.mapInput(Order.Number, ({ size }: Master) => size.height), Order.mapInput(Order.String, ({ digest }: Master) => digest)]);
-const INVALID_STEM = /[/\\\0]/u;
-const isMaster = Schema.is(Master);
+const CANONICAL = Order.Struct({
+    size: Order.Struct({ width: Order.Number, height: Order.Number }),
+    digest: Order.String,
+});
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+const isMaster = Schema.is(Master);
+const decodeStem = Schema.decodeOption(Schema.Trim.check(Schema.isPattern(/^[^/\\\0]+$/u)));
 
 class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')({
     masters: Schema.NonEmptyArray(Master).check(Schema.makeFilter((masters) => Array.window(masters, 2).every(([left, right]) => CANONICAL(left, right) <= 0), { expected: 'masters in canonical ascending size order' })),
@@ -21,18 +24,19 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
     static readonly fromFiles = (...filePaths: Array.NonEmptyReadonlyArray<string>) => Effect.forEach(filePaths, Master.fromFile, { concurrency: 'unbounded' }).pipe(Effect.map((loaded) => Icon.of(...loaded)));
 
     static readonly fromDirectory = Effect.fn('Icon.fromDirectory')(function* (directory: string, stem: string) {
-        const name = stem.trim();
-        if (name.length === 0 || INVALID_STEM.test(name)) {
-            return yield* IconographyError.of({ _tag: 'Unsupported', detail: 'invalid stem' }, directory)();
-        }
+        const name = yield* Effect.fromOption(decodeStem(stem), IconographyError.of({ _tag: 'Unsupported', detail: 'invalid stem' }, directory));
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const pattern = new RegExp(String.raw`^${RegExp.escape(name)}(?:-\d+)?\.svg$`, 'u');
-        const entries = (yield* fs.readDirectoryEntries(directory)).filter((entry) => pattern.test(entry.name));
-        const files = yield* Effect.filter(entries, isSvgFile(fs, path, directory));
-        if (!Array.isReadonlyArrayNonEmpty(files)) {
-            return yield* IconographyError.of({ _tag: 'Unreadable', detail: `no ${name} svg master` }, directory)();
-        }
-        return yield* Icon.fromFiles(...Array.map(files, ({ name: file }) => path.join(directory, file)));
+        const candidates = (yield* fs.readDirectory(directory)).filter((file) => pattern.test(file)).map((file) => path.join(directory, file));
+        const files = yield* Effect.filter(
+            candidates,
+            Effect.fnUntraced(function* (file: string) {
+                const info = yield* fs.stat(file).pipe(Effect.catchReason('PlatformError', 'NotFound', Function.constant(Effect.undefined)));
+                return info?.type === 'File';
+            }),
+            { concurrency: 'unbounded' },
+        );
+        return Array.isArrayNonEmpty(files) ? yield* Icon.fromFiles(...files) : yield* IconographyError.of({ _tag: 'Unreadable', detail: `no ${name} svg master` }, directory)();
     });
 
     // --- [ACCESSORS]
@@ -53,35 +57,15 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
         if (targetWidth === undefined || targetWidth === Number.POSITIVE_INFINITY) {
             return this.largest;
         }
-        if (!Number.isFinite(targetWidth) || targetWidth <= 0) {
-            return this.smallest;
-        }
         const fitting = this.masters.filter(({ size: { width } }) => width <= targetWidth);
-        return Array.isReadonlyArrayNonEmpty(fitting)
+        return Array.isArrayNonEmpty(fitting)
             ? Array.max(
                   fitting,
-                  Order.combine(
-                      Order.mapInput(Order.Number, ({ size: { width } }) => Math.floor(targetWidth / width) * width),
-                      BY_WIDTH,
-                  ),
+                  Order.mapInput(Order.Tuple([Order.Number, Order.Number]), ({ size: { width } }) => [Math.floor(targetWidth / width) * width, width] as const),
               )
             : this.smallest;
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isSvgFile = (fs: FileSystem.FileSystem, path: Path.Path, directory: string) => (entry: FileSystem.DirectoryEntry) =>
-    Match.value(entry.type).pipe(
-        Match.when('File', () => Effect.succeed(true)),
-        Match.whenOr('SymbolicLink', 'Unknown', () =>
-            fs.stat(path.join(directory, entry.name)).pipe(
-                Effect.map(({ type }) => type === 'File'),
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
-            ),
-        ),
-        Match.orElse(() => Effect.succeed(false)),
-    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
