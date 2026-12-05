@@ -1,7 +1,7 @@
 {
     "name": "@rasm/database",
     "version": "0.1.0",
-    "description": "SQLite, D1, Durable Objects, PostgreSQL, and ClickHouse databases reconciled to their declared schemas",
+    "description": "SQLite, D1, Durable Objects, libSQL, PostgreSQL, PGlite, and ClickHouse databases reconciled to their declared schemas",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -25,9 +25,13 @@
         "./table": "./table.ts",
         "./clickhouse": "./clickhouse.ts",
         "./d1": "./d1.ts",
+        "./libsql": "./libsql.ts",
         "./pg": "./pg.ts",
+        "./pglite": "./pglite.ts",
+        "./sqlite-bun": "./sqlite-bun.ts",
         "./sqlite-do": "./sqlite-do.ts",
         "./sqlite-node": "./sqlite-node.ts",
+        "./sqlite-wasm": "./sqlite-wasm.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -42,9 +46,13 @@
             "./table": "./dist/table.js",
             "./clickhouse": "./dist/clickhouse.js",
             "./d1": "./dist/d1.js",
+            "./libsql": "./dist/libsql.js",
             "./pg": "./dist/pg.js",
+            "./pglite": "./dist/pglite.js",
+            "./sqlite-bun": "./dist/sqlite-bun.js",
             "./sqlite-do": "./dist/sqlite-do.js",
             "./sqlite-node": "./dist/sqlite-node.js",
+            "./sqlite-wasm": "./dist/sqlite-wasm.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -58,18 +66,29 @@
     "devDependencies": {
         "@effect/sql-clickhouse": "catalog:",
         "@effect/sql-d1": "catalog:",
+        "@effect/sql-libsql": "catalog:",
         "@effect/sql-pg": "catalog:",
+        "@effect/sql-pglite": "catalog:",
+        "@effect/sql-sqlite-bun": "catalog:",
         "@effect/sql-sqlite-do": "catalog:",
         "@effect/sql-sqlite-node": "catalog:",
+        "@effect/sql-sqlite-wasm": "catalog:",
+        "@effect/wa-sqlite": "catalog:",
+        "@electric-sql/pglite": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
         "@effect/sql-clickhouse": "catalog:peers",
         "@effect/sql-d1": "catalog:peers",
+        "@effect/sql-libsql": "catalog:peers",
         "@effect/sql-pg": "catalog:peers",
+        "@effect/sql-pglite": "catalog:peers",
+        "@effect/sql-sqlite-bun": "catalog:peers",
         "@effect/sql-sqlite-do": "catalog:peers",
         "@effect/sql-sqlite-node": "catalog:peers",
+        "@effect/sql-sqlite-wasm": "catalog:peers",
+        "@electric-sql/pglite": "catalog:peers",
         "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
@@ -79,13 +98,28 @@
         "@effect/sql-d1": {
             "optional": true
         },
+        "@effect/sql-libsql": {
+            "optional": true
+        },
         "@effect/sql-pg": {
+            "optional": true
+        },
+        "@effect/sql-pglite": {
+            "optional": true
+        },
+        "@effect/sql-sqlite-bun": {
             "optional": true
         },
         "@effect/sql-sqlite-do": {
             "optional": true
         },
         "@effect/sql-sqlite-node": {
+            "optional": true
+        },
+        "@effect/sql-sqlite-wasm": {
+            "optional": true
+        },
+        "@electric-sql/pglite": {
             "optional": true
         }
     },
