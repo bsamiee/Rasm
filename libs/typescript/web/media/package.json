@@ -22,10 +22,10 @@
     "exports": {
         "./error": "./error.ts",
         "./inspection": "./inspection.ts",
-        "./uploader": "./uploader.ts",
         "./pdf-document": "./pdf-document.ts",
         "./pdf-viewer": "./pdf-viewer.tsx",
         "./rendition": "./rendition.ts",
+        "./uploader": "./uploader.ts",
         "./vite": "./vite.ts",
         "./zoom-viewer": "./zoom-viewer.tsx",
         "./package.json": "./package.json"
@@ -38,10 +38,10 @@
         "exports": {
             "./error": "./dist/error.js",
             "./inspection": "./dist/inspection.js",
-            "./uploader": "./dist/uploader.js",
             "./pdf-document": "./dist/pdf-document.js",
             "./pdf-viewer": "./dist/pdf-viewer.js",
             "./rendition": "./dist/rendition.js",
+            "./uploader": "./dist/uploader.js",
             "./vite": "./dist/vite.js",
             "./zoom-viewer": "./dist/zoom-viewer.js",
             "./package.json": "./package.json"

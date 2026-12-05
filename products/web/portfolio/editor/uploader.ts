@@ -2,7 +2,7 @@ import { MediaError } from '@rasm/media/error';
 import { Uploader } from '@rasm/media/uploader';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import AwsS3 from '@uppy/aws-s3';
-import Uppy, { type Body, type Meta, type UppyEventMap, type UppyFile } from '@uppy/core';
+import Uppy, { type Body, type Meta, type UppyFile } from '@uppy/core';
 import { Array, ByteSize, Data, Effect, Equivalence, Function, Layer, Match, Optic, Record, Result, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
@@ -21,7 +21,6 @@ interface UploadMeta extends Meta {
     readonly destination: Destination;
     readonly prepared?: { readonly asset: Composition['items'][number]['asset']; readonly compositions: readonly Composition[]; readonly attempt: string; readonly key: string };
 }
-type UploadFailure = Parameters<UppyEventMap<UploadMeta, Body>['upload-error']>[1];
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -31,30 +30,26 @@ const signed = Effect.fn('signed')(function* (request: unknown) {
     const client = yield* HttpApiClient.make(Api);
     return yield* client.assets.sign({ payload: yield* Schema.decodeUnknownEffect(ObjectStorage.Request)(request) });
 }, Effect.provide(FetchHttpClient.layer));
-const media = new Uploader<UploadMeta, Body>(
-    (get) => {
-        const uploader: Uppy<UploadMeta, Body> = new Uppy<UploadMeta, Body>({
-            restrictions: { maxFileSize: ByteSize.toNumberUnsafe(uploadLimit), allowedFileTypes: [...Asset.mediaTypes] },
-            onBeforeFileAdded: (file, queued) => {
-                const target = get.registry.get(nextDestination);
-                if (Destination.$is('Hero')(target) && Object.values(queued).some((item) => Destination.$is('Hero')(item.meta.destination) && item.progress.uploadComplete !== true)) {
-                    uploader.info('Finish or remove queued hero file first', 'info');
-                    return false;
-                }
-                return { ...file, meta: { ...file.meta, destination: target } };
-            },
-        }).use(AwsS3<UploadMeta, Body>, { shouldUseMultipart: true, limit: 3, generateObjectKey: (file: UppyFile<UploadMeta, Body>) => file.meta.prepared?.key ?? file.id, signRequest: (request) => Effect.runPromise(signed(request)) });
-        uploader.on('complete', () => get.registry.refresh(recoveryRequest));
-        uploader.on('file-removed', (file) => {
-            if (file.meta.prepared !== undefined && file.progress.uploadComplete !== true) {
-                get.registry.refresh(recoveryRequest);
+const uppy = Uploader((get) => {
+    const uploader: Uppy<UploadMeta, Body> = new Uppy<UploadMeta, Body>({
+        restrictions: { maxFileSize: ByteSize.toNumberUnsafe(uploadLimit), allowedFileTypes: [...Asset.mediaTypes] },
+        onBeforeFileAdded: (file, queued) => {
+            const target = get.registry.get(nextDestination);
+            if (Destination.$is('Hero')(target) && Object.values(queued).some((item) => Destination.$is('Hero')(item.meta.destination) && item.progress.uploadComplete !== true)) {
+                uploader.info('Finish or remove queued hero file first', 'info');
+                return false;
             }
-        });
-        return uploader;
-    },
-    { keepAlive: true },
-);
-const uppy = media.atom;
+            return { ...file, meta: { ...file.meta, destination: target } };
+        },
+    }).use(AwsS3<UploadMeta, Body>, { shouldUseMultipart: true, limit: 3, generateObjectKey: (file: UppyFile<UploadMeta, Body>) => file.meta.prepared?.key ?? file.id, signRequest: (request) => Effect.runPromise(signed(request)) });
+    uploader.on('complete', () => get.registry.refresh(recoveryRequest));
+    uploader.on('file-removed', (file) => {
+        if (file.meta.prepared !== undefined && file.progress.uploadComplete !== true) {
+            get.registry.refresh(recoveryRequest);
+        }
+    });
+    return uploader;
+}).pipe(Atom.keepAlive);
 const unreadableMessage = Match.type<string>().pipe(
     Match.when(Match.is(...PdfAsset.fields.mime.literals), () => 'Browser cannot read PDF. Remove it and add new export'),
     Match.when(Match.is(...VideoAsset.fields.mime.literals), () => 'Browser cannot play video. Remove it and add H.264 MP4 or VP9 WebM export'),
@@ -87,7 +82,7 @@ const prepare = Effect.fnUntraced(
         return { prepared: { asset, compositions, attempt, key: attempt } };
     },
     (effect, { type }) =>
-        Effect.mapError(effect, (error): UploadFailure => ({
+        Effect.mapError(effect, (error) => ({
             name: error._tag,
             message: Match.valueTags(error, {
                 MediaError: ({ reason }) =>
@@ -123,12 +118,12 @@ const placed = Effect.fnUntraced(
             }),
         );
     },
-    Effect.mapError((error): UploadFailure => ({ name: error._tag, message: Match.valueTags(error, { ...refused, NoSuchElementError: () => 'File lost its prepared details. Remove it and add it again', SchemaError: () => 'Server answered in an unknown form. Retry' }) })),
+    Effect.mapError((error) => ({ name: error._tag, message: Match.valueTags(error, { ...refused, NoSuchElementError: () => 'File lost its prepared details. Remove it and add it again', SchemaError: () => 'Server answered in an unknown form. Retry' }) })),
 );
 const preprocessing = PortfolioClient.runtime
     .atom((get) => Uploader.process(get(uppy), { prepare: { run: prepare, message: 'Reading file' }, finish: { run: placed, message: 'Saving file' } }, { concurrency: 2 }).pipe(Effect.provide(Layer.merge(SecureRandom.layerWebCrypto, FetchHttpClient.layer))))
     .pipe(Atom.keepAlive);
-const queue = media.select(Struct.get('files'));
+const queue = Uploader.select(uppy, Struct.get('files'));
 const pendingUploads = Atom.make((get) => Array.filterMap(Object.values(get(queue)), (file) => (file.progress.uploadComplete === true ? Result.failVoid : Result.succeed(file.meta.destination)))).pipe(Atom.withEquality(Equivalence.Array(Equivalence.strictEqual<Destination>())));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
