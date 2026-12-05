@@ -50,6 +50,7 @@
     "devDependencies": {
         "@effect/opentelemetry": "catalog:",
         "@opentelemetry/api": "catalog:",
+        "@opentelemetry/api-config": "catalog:",
         "@opentelemetry/browser-api": "catalog:",
         "@opentelemetry/browser-instrumentation": "catalog:",
         "@opentelemetry/browser-sdk": "catalog:",
@@ -61,6 +62,7 @@
         "@opentelemetry/instrumentation": "catalog:",
         "@opentelemetry/instrumentation-runtime-node": "catalog:",
         "@opentelemetry/propagator-env-carrier": "catalog:",
+        "@opentelemetry/sdk-config": "catalog:",
         "@opentelemetry/sdk-logs": "catalog:",
         "@opentelemetry/sdk-metrics": "catalog:",
         "@opentelemetry/sdk-node": "catalog:",
@@ -73,6 +75,7 @@
     "peerDependencies": {
         "@effect/opentelemetry": "catalog:peers",
         "@opentelemetry/api": "catalog:peers",
+        "@opentelemetry/api-config": "catalog:peers",
         "@opentelemetry/browser-api": "catalog:peers",
         "@opentelemetry/browser-instrumentation": "catalog:peers",
         "@opentelemetry/browser-sdk": "catalog:peers",
@@ -84,6 +87,7 @@
         "@opentelemetry/instrumentation": "catalog:peers",
         "@opentelemetry/instrumentation-runtime-node": "catalog:peers",
         "@opentelemetry/propagator-env-carrier": "catalog:peers",
+        "@opentelemetry/sdk-config": "catalog:peers",
         "@opentelemetry/sdk-logs": "catalog:peers",
         "@opentelemetry/sdk-metrics": "catalog:peers",
         "@opentelemetry/sdk-node": "catalog:peers",
@@ -94,6 +98,9 @@
     },
     "peerDependenciesMeta": {
         "@effect/opentelemetry": {
+            "optional": true
+        },
+        "@opentelemetry/api-config": {
             "optional": true
         },
         "@opentelemetry/browser-api": {
@@ -127,6 +134,9 @@
             "optional": true
         },
         "@opentelemetry/propagator-env-carrier": {
+            "optional": true
+        },
+        "@opentelemetry/sdk-config": {
             "optional": true
         },
         "@opentelemetry/sdk-logs": {

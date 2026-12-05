@@ -167,6 +167,7 @@ catalog:
 
     '@effect/opentelemetry': 4.2.0
     '@opentelemetry/api': 1.10.0
+    '@opentelemetry/api-config': 0.302.0
     '@opentelemetry/api-logs': 0.223.2 # Severity numbers `@effect/opentelemetry` imports, `@opentelemetry/api` holds every other log type
     '@opentelemetry/baggage-span-processor': 0.6.1
     '@opentelemetry/browser-api': 0.3.0
@@ -201,6 +202,7 @@ catalog:
     '@opentelemetry/resource-detector-container': 0.9.1
     '@opentelemetry/resource-detector-gcp': 0.60.0
     '@opentelemetry/resources': 3.1.2
+    '@opentelemetry/sdk-config': 0.302.0
     '@opentelemetry/sdk-logs': 3.1.2
     '@opentelemetry/sdk-metrics': 3.1.2
     '@opentelemetry/sdk-node': 0.302.0 # Providers, exporters, propagators, and resource detectors built from `OTEL_*` variables
@@ -288,13 +290,17 @@ catalog:
     '@clickhouse/client-web': 1.25.0 # ClickHouse HTTP client over `fetch` for browsers and Workers
     '@effect/sql-clickhouse': 4.2.0
     '@effect/sql-d1': 4.2.0
+    '@effect/sql-libsql': 4.2.0
     '@effect/sql-pg': 4.2.0
+    '@effect/sql-pglite': 4.2.0
     '@effect/sql-sqlite-bun': 4.2.0
     '@effect/sql-sqlite-do': 4.2.0
     '@effect/sql-sqlite-node': 4.2.0
     '@effect/sql-sqlite-wasm': 4.2.0
+    '@effect/wa-sqlite': 0.1.2
     '@electric-sql/d2mini': 0.1.8
     '@electric-sql/d2ts': 0.1.8
+    '@electric-sql/pglite': 0.5.17
     '@pgsql/traverse': 18.8.15
     '@pgsql/types': 18.0.0
     idb-keyval: 6.3.0
@@ -622,13 +628,19 @@ catalogs:
         '@effect/platform-node': ^4.2.0
         '@effect/sql-clickhouse': ^4.2.0
         '@effect/sql-d1': ^4.2.0
+        '@effect/sql-libsql': ^4.2.0
         '@effect/sql-pg': ^4.2.0
+        '@effect/sql-pglite': ^4.2.0
+        '@effect/sql-sqlite-bun': ^4.2.0
         '@effect/sql-sqlite-do': ^4.2.0
         '@effect/sql-sqlite-node': ^4.2.0
+        '@effect/sql-sqlite-wasm': ^4.2.0
+        '@electric-sql/pglite': ^0.5.17
         '@google-cloud/storage': ^9.0.0
         '@nx/devkit': '>=24.1.0-0'
         '@nx/web': '>=24.1.0-0' # Nx resolves the executor from the workspace's own `@nx/web`, released in step with its `nx`
         '@opentelemetry/api': ^1.10.0
+        '@opentelemetry/api-config': ^0.302.0
         '@opentelemetry/api-logs': '>=0.203.0 <0.300.0'
         '@opentelemetry/browser-api': ^0.3.0
         '@opentelemetry/browser-instrumentation': ^0.13.0
@@ -644,6 +656,7 @@ catalogs:
         '@opentelemetry/instrumentation-runtime-node': ^0.39.0
         '@opentelemetry/propagator-env-carrier': ^0.302.0
         '@opentelemetry/resources': ^3.0.0
+        '@opentelemetry/sdk-config': ^0.302.0
         '@opentelemetry/sdk-logs': ^3.0.0
         '@opentelemetry/sdk-metrics': ^3.0.0
         '@opentelemetry/sdk-node': ^0.302.0
@@ -664,6 +677,7 @@ catalogs:
         culori: ^4.0.0
         effect: ^4.2.0
         env-paths: ^4.0.0
+        lightningcss: ^1.33.0
         miniflare: ^5.0.0-0
         nx: '>=24.1.0-0'
         pdfjs-dist: ^6.0.0

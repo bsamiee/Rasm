@@ -1,4 +1,4 @@
-import { Array, ByteSize, Context, Effect, FileSystem, Function, Layer, Option, type PlatformError, pipe, Record, Result, Schema, SchemaTransformation, Tuple } from 'effect';
+import { Array, ByteSize, Context, Effect, FileSystem, Function, Layer, Option, type PlatformError, Record, Result, Schema, SchemaTransformation, Tuple } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -20,6 +20,8 @@ const UnsignedKibibytes = UnsignedBigInt.pipe(
         }),
     ),
 );
+const TrafficColumns = [UnsignedBytes, UnsignedNumber, UnsignedNumber, UnsignedNumber] as const;
+const IgnoredColumns = [UnsignedDigits, UnsignedDigits, UnsignedDigits, UnsignedDigits] as const;
 const ProcMemInfo = Schema.Struct({
     total: UnsignedKibibytes,
     available: UnsignedKibibytes,
@@ -39,7 +41,7 @@ const ProcDiskIo = Schema.Struct({
     read: UnsignedBytes,
     write: UnsignedBytes,
 }).pipe(Schema.encodeKeys({ read: 'read_bytes', write: 'write_bytes' }));
-const ProcNetRow = Schema.Tuple([UnsignedBytes, UnsignedNumber, UnsignedNumber, UnsignedNumber, UnsignedDigits, UnsignedDigits, UnsignedDigits, UnsignedDigits, UnsignedBytes, UnsignedNumber, UnsignedNumber, UnsignedNumber, UnsignedDigits, UnsignedDigits, UnsignedDigits, UnsignedDigits]);
+const ProcNetRow = Schema.Tuple([...TrafficColumns, ...IgnoredColumns, ...TrafficColumns, ...IgnoredColumns]);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -54,7 +56,7 @@ class OsCounters extends Context.Service<
     static readonly linux = Layer.effect(
         OsCounters,
         Effect.map(FileSystem.FileSystem, (files) => ({
-            interfaces: readLinuxInterfaces(files),
+            interfaces: ignoreMissing(files.readFileString('/proc/net/dev')).pipe(Effect.map(Option.match({ onNone: Array.empty, onSome: parseProcNetDev }))),
             memory: readLinuxMemory(files),
             process: readLinuxProcess(files),
         })),
@@ -63,17 +65,17 @@ class OsCounters extends Context.Service<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const asOptionalProc = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>) => effect.pipe(Effect.asSome, Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }));
+const ignoreMissing = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>) => effect.pipe(Effect.asSome, Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }));
 
 const parseProcFields = (pattern: RegExp) => (content: string) =>
-    pipe(
-        content.split('\n'),
-        Array.filterMap((line) => {
+    Record.fromEntries(
+        Array.filterMap(content.split('\n'), (line) => {
             const groups = pattern.exec(line)?.groups;
             return groups?.['key'] !== undefined && groups['value'] !== undefined ? Result.succeed(Tuple.make(groups['key'], groups['value'])) : Result.failVoid;
         }),
-        Record.fromEntries,
     );
+
+const readProcFields = <A>(files: FileSystem.FileSystem, path: string, pattern: RegExp, schema: Schema.Decoder<A>) => ignoreMissing(files.readFileString(path)).pipe(Effect.map(Option.map(parseProcFields(pattern))), Effect.map(Option.flatMap(Schema.decodeUnknownOption(schema))));
 
 const parseProcNetDev = (table: string) =>
     Array.filterMap(table.split('\n'), (line) => {
@@ -101,43 +103,20 @@ const parseProcNetDev = (table: string) =>
         );
     });
 
-const readLinuxInterfaces = (files: FileSystem.FileSystem) => asOptionalProc(files.readFileString('/proc/net/dev')).pipe(Effect.map(Option.match({ onNone: Array.empty, onSome: parseProcNetDev })));
-
 const readLinuxMemory = Effect.fnUntraced(function* (files: FileSystem.FileSystem) {
-    const [meminfo, vmstat] = yield* Effect.all([asOptionalProc(files.readFileString('/proc/meminfo')), asOptionalProc(files.readFileString('/proc/vmstat'))], { concurrency: 'unbounded' });
-    const used = meminfo.pipe(
-        Option.map(parseProcFields(COLON_FIELD)),
-        Option.flatMap(Schema.decodeUnknownOption(ProcMemInfo)),
-        Option.map(({ total, available }) => ByteSize.subtract(total, available).pipe(Option.getOrElse(Function.constant(ByteSize.zero)))),
-    );
-    const paging = vmstat.pipe(Option.map(parseProcFields(SPACE_FIELD)), Option.flatMap(Schema.decodeUnknownOption(ProcVmStat)));
+    const [mem, paging] = yield* Effect.all([readProcFields(files, '/proc/meminfo', COLON_FIELD, ProcMemInfo), readProcFields(files, '/proc/vmstat', SPACE_FIELD, ProcVmStat)], { concurrency: 'unbounded' });
     return {
-        ...used.pipe(
-            Option.map((value) => ({ used: value })),
-            Option.getOrUndefined,
-        ),
-        ...paging.pipe(
-            Option.map((value) => ({ paging: value })),
-            Option.getOrUndefined,
-        ),
+        ...(Option.isSome(mem) ? { used: Option.getOrElse(ByteSize.subtract(mem.value.total, mem.value.available), Function.constant(ByteSize.zero)) } : undefined),
+        ...(Option.isSome(paging) ? { paging: paging.value } : undefined),
     };
 });
 
 const readLinuxProcess = Effect.fnUntraced(function* (files: FileSystem.FileSystem) {
-    const [status, io, entries] = yield* Effect.all([asOptionalProc(files.readFileString('/proc/self/status')), asOptionalProc(files.readFileString('/proc/self/io')), asOptionalProc(files.readDirectory('/proc/self/fd'))], { concurrency: 'unbounded' });
-    const statusFields = status.pipe(Option.map(parseProcFields(COLON_FIELD)), Option.flatMap(Schema.decodeUnknownOption(ProcStatus)));
-    const descriptors = Option.map(entries, (items) => Math.max(0, items.length - 1));
-    const disk = io.pipe(Option.map(parseProcFields(COLON_FIELD)), Option.flatMap(Schema.decodeUnknownOption(ProcDiskIo)));
+    const [status, disk, entries] = yield* Effect.all([readProcFields(files, '/proc/self/status', COLON_FIELD, ProcStatus), readProcFields(files, '/proc/self/io', COLON_FIELD, ProcDiskIo), ignoreMissing(files.readDirectory('/proc/self/fd'))], { concurrency: 'unbounded' });
     return {
-        ...Option.getOrUndefined(statusFields),
-        ...descriptors.pipe(
-            Option.map((value) => ({ descriptors: value })),
-            Option.getOrUndefined,
-        ),
-        ...disk.pipe(
-            Option.map((value) => ({ disk: value })),
-            Option.getOrUndefined,
-        ),
+        ...Option.getOrUndefined(status),
+        ...(Option.isSome(entries) ? { descriptors: Math.max(0, entries.value.length - 1) } : undefined),
+        ...(Option.isSome(disk) ? { disk: disk.value } : undefined),
     };
 });
 

@@ -1,4 +1,4 @@
-import { Array, Config, Effect, Function, Layer, Logger, type LogLevel, Metric, Option, Record, References, Schema, SchemaTransformation, type Scope, Struct } from 'effect';
+import { Array, Config, Effect, Formatter, Function, Layer, Logger, type LogLevel, Metric, Option, type Record, Schema, SchemaTransformation, type Scope, Struct } from 'effect';
 import { Otlp, OtlpSerialization } from 'effect/observability';
 import { LogFilter } from '#/log-filter';
 import { LogRecord } from '#/log-record';
@@ -53,10 +53,9 @@ const readSignalEnabled = Effect.fnUntraced(function* (signal: 'LOGS' | 'METRICS
     );
 });
 
-const applyLocal = <A, E, R>(exporter: Layer.Layer<A, E, R>, resource: Parameters<typeof LogRecord.json>[0], { level, filter, sinks }: Pick<LocalOptions, 'level' | 'filter' | 'sinks'>) => {
-    const sinkLayer = LogRecord.layer(sinks ?? [Logger.withLeveledConsole(LogRecord.json(resource))]);
-    const telemetry = Layer.provideMerge(exporter, sinkLayer);
-    return level === undefined && (filter === undefined || Record.isEmptyRecord(filter)) ? telemetry : Layer.provideMerge(LogFilter.layer(level ?? References.MinimumLogLevel.defaultValue(), filter ?? {}), telemetry);
+const applyLocal = <A, E, R>(exporter: Layer.Layer<A, E, R>, resource: Parameters<typeof LogRecord.make>[0], { level, filter, sinks }: Pick<LocalOptions, 'level' | 'filter' | 'sinks'>) => {
+    const sinkLayer = LogRecord.layer(sinks ?? [Logger.withLeveledConsole(Logger.map(LogRecord.make(resource), Formatter.formatJson))]);
+    return Layer.provideMerge(LogFilter.layer({ level, scopes: filter }), Layer.provideMerge(exporter, sinkLayer));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -23,7 +23,7 @@ import type { SessionIdGenerator, SessionProvider, SessionStore } from '@opentel
 import type { TracesSdk } from '@opentelemetry/browser-sdk/traces';
 import type { LogRecordProcessor } from '@opentelemetry/sdk-logs';
 import type { SpanProcessor } from '@opentelemetry/sdk-trace';
-import { Array, Cause, Context, Duration, Effect, Function, Layer, Logger, type LogLevel, Metric, MutableRef, Option, Predicate, Record, References, Result, type Scope, Semaphore, Struct } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Function, Layer, Logger, type LogLevel, Metric, MutableRef, Option, Predicate, type Record, Result, type Scope, Semaphore, Struct } from 'effect';
 import { LogFilter } from '#/log-filter';
 import { LogRecord } from '#/log-record';
 
@@ -145,7 +145,7 @@ class BrowserTelemetry extends Context.Service<
     static readonly layer = (options: BrowserOptions): Layer.Layer<BrowserTelemetry> => {
         const sinks = LogRecord.layer(options.sinks ?? [Logger.consolePrettyBrowser()]);
         const telemetry = Layer.provideMerge(buildBrowserSdkLayer(options), sinks);
-        return options.level === undefined && (options.filter === undefined || Record.isEmptyRecord(options.filter)) ? telemetry : Layer.provideMerge(LogFilter.layer(options.level ?? References.MinimumLogLevel.defaultValue(), options.filter ?? {}), telemetry);
+        return Layer.provideMerge(LogFilter.layer({ level: options.level, scopes: options.filter }), telemetry);
     };
 }
 

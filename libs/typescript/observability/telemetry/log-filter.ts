@@ -1,16 +1,11 @@
-import { Array, Context, Effect, Iterable, Layer, Logger, LogLevel, MutableRef, Option, Predicate, Record, References, Schema, SchemaGetter, SchemaTransformation, String, Tracer } from 'effect';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface FilterRules {
-    readonly level: LogLevel.LogLevel;
-    readonly scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>;
-}
+import { Array, Context, Effect, Layer, Logger, LogLevel, MutableRef, Option, Predicate, Record, References, Schema, SchemaGetter, SchemaTransformation, String, Tracer } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Token = Schema.Trim.pipe(Schema.decode(SchemaTransformation.toLowerCase()));
-const Level = Token.pipe(Schema.decodeTo(Schema.Literals(['all', 'trace', 'debug', 'info', 'notice', 'warn', 'warning', 'error', 'fatal', 'critical', 'none']).transform(['All', 'Trace', 'Debug', 'Info', 'Info', 'Warn', 'Warn', 'Error', 'Fatal', 'Fatal', 'None'])));
+const Level = Schema.Trim.pipe(
+    Schema.decode(SchemaTransformation.toLowerCase()),
+    Schema.decodeTo(Schema.Literals(['all', 'trace', 'debug', 'info', 'notice', 'warn', 'warning', 'error', 'fatal', 'critical', 'none']).transform(['All', 'Trace', 'Debug', 'Info', 'Info', 'Warn', 'Warn', 'Error', 'Fatal', 'Fatal', 'None'])),
+);
 const ScopeName = Schema.Trim.check(Schema.isNonEmpty(), Schema.isPattern(/^[^=,]+$/u));
 const Scope = Schema.String.pipe(
     Schema.decodeTo(Schema.Array(Schema.String), {
@@ -19,17 +14,20 @@ const Scope = Schema.String.pipe(
     }),
     Schema.decodeTo(Schema.Tuple([ScopeName, Level])),
 );
-const Scopes = Schema.String.pipe(
-    Schema.decodeTo(Schema.Array(Schema.String), {
-        decode: SchemaGetter.split().pipe(SchemaGetter.map((entries) => entries.map(String.trim).filter(String.isNonEmpty))),
-        encode: SchemaGetter.transform((entries) => entries.join(',')),
-    }),
-    Schema.decodeTo(Schema.Array(Scope)),
+const ScopeEntries = Schema.Array(Scope).pipe(
     Schema.decodeTo(Schema.Record(Schema.String, Schema.Literals(LogLevel.values)), {
         decode: SchemaGetter.transform(Record.fromEntries),
         encode: SchemaGetter.transform(Record.toEntries),
     }),
 );
+const ScopeList = Schema.String.pipe(
+    Schema.decodeTo(Schema.Array(Schema.String), {
+        decode: SchemaGetter.split().pipe(SchemaGetter.map((entries) => entries.map(String.trim).filter(String.isNonEmpty))),
+        encode: SchemaGetter.transform((entries) => entries.join(',')),
+    }),
+    Schema.decodeTo(ScopeEntries),
+);
+const Scopes = Schema.Union([ScopeList, ScopeEntries, Schema.Record(ScopeName, Level)]);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -43,25 +41,36 @@ class LogFilter extends Context.Service<
         readonly update: (rules: { readonly level?: LogLevel.LogLevel | undefined; readonly scopes?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined }) => Effect.Effect<void>;
     }
 >()('@rasm/telemetry/log-filter/LogFilter') {
+    // --- [SCHEMAS]
+
     static readonly Level = Level;
-    static readonly Scope = Scope;
     static readonly Scopes = Scopes;
-    static readonly layer = (level: LogLevel.LogLevel, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel> = {}, options?: { readonly enforceFloor?: boolean | undefined }): Layer.Layer<never> => {
+
+    // --- [LAYERS]
+
+    static readonly layer = (options?: { readonly level?: LogLevel.LogLevel | undefined; readonly scopes?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined; readonly enforceFloor?: boolean | undefined }): Layer.Layer<never> => {
+        const scopes = options?.scopes ?? {};
         const hasScopes = !Record.isEmptyRecord(scopes);
         if (!hasScopes && options?.enforceFloor !== true) {
-            return Layer.succeed(References.MinimumLogLevel, level);
+            return options?.level === undefined ? Layer.empty : Layer.succeed(References.MinimumLogLevel, options.level);
         }
-        const snapshot = hasScopes ? { ...scopes } : undefined;
-        const allow = snapshot === undefined ? (entry: Logger.Options<unknown>) => LogLevel.isGreaterThanOrEqualTo(entry.logLevel, level) : (entry: Logger.Options<unknown>) => LogLevel.isGreaterThanOrEqualTo(entry.logLevel, resolveEntryFloor(entry, level, snapshot));
-        const threshold = snapshot === undefined ? level : Array.min([level, ...Record.values(snapshot)], LogLevel.Order);
-        return Layer.merge(
-            Layer.succeed(References.MinimumLogLevel, threshold),
-            Logger.CurrentLoggers.pipe(
-                Effect.map((loggers) => filterLoggers(loggers, allow)),
-                Layer.effect(Logger.CurrentLoggers),
-            ),
+        return Layer.unwrap(
+            Effect.gen(function* () {
+                const level = options?.level ?? (yield* References.MinimumLogLevel);
+                const snapshot = hasScopes ? { ...scopes } : {};
+                const threshold = hasScopes ? Array.min([level, ...Record.values(snapshot)], LogLevel.Order) : level;
+                const loggers = yield* Logger.CurrentLoggers;
+                return Layer.merge(
+                    Layer.succeed(References.MinimumLogLevel, threshold),
+                    Layer.succeed(
+                        Logger.CurrentLoggers,
+                        filterLoggers(loggers, (entry) => allowsEntry(entry, level, snapshot)),
+                    ),
+                );
+            }),
         );
     };
+
     static readonly reloadable = Effect.fnUntraced(function* (
         options: {
             readonly level?: LogLevel.LogLevel | undefined;
@@ -69,58 +78,71 @@ class LogFilter extends Context.Service<
             readonly floor?: LogLevel.LogLevel | undefined;
         } = {},
     ) {
-        const state = MutableRef.make<FilterRules>({ level: options.level ?? References.MinimumLogLevel.defaultValue(), scopes: { ...options.scopes } });
+        const level = options.level ?? (yield* References.MinimumLogLevel);
+        const state = MutableRef.make<{ readonly level: LogLevel.LogLevel; readonly scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel> }>({ level, scopes: { ...options.scopes } });
         const loggers = yield* Logger.CurrentLoggers;
-        const allow = (entry: Logger.Options<unknown>) => {
-            const rules = MutableRef.get(state);
-            return LogLevel.isGreaterThanOrEqualTo(entry.logLevel, Record.isEmptyRecord(rules.scopes) ? rules.level : resolveEntryFloor(entry, rules.level, rules.scopes));
+        const update: LogFilter['Service']['update'] = (rules) => {
+            const nextScopes = rules.scopes === undefined ? undefined : { ...rules.scopes };
+            return Effect.sync(() => {
+                const current = MutableRef.get(state);
+                MutableRef.set(state, { level: rules.level ?? current.level, scopes: nextScopes ?? current.scopes });
+            });
         };
-        return Layer.mergeAll(Layer.succeed(LogFilter, makeFilterService(state)), Layer.succeed(References.MinimumLogLevel, options.floor ?? 'All'), Layer.succeed(Logger.CurrentLoggers, filterLoggers(loggers, allow)));
+        const service: LogFilter['Service'] = {
+            level: Effect.sync(() => MutableRef.get(state).level),
+            scopes: Effect.sync(() => ({ ...MutableRef.get(state).scopes })),
+            setLevel: (next) => update({ level: next }),
+            setScopes: (next) => update({ scopes: next }),
+            update,
+        };
+        return Layer.mergeAll(
+            Layer.succeed(LogFilter, service),
+            Layer.succeed(References.MinimumLogLevel, options.floor ?? 'All'),
+            Layer.succeed(
+                Logger.CurrentLoggers,
+                filterLoggers(loggers, (entry) => {
+                    const rules = MutableRef.get(state);
+                    return allowsEntry(entry, rules.level, rules.scopes);
+                }),
+            ),
+        );
     }, Layer.unwrap);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const matchScope = (name: string, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>): Option.Option<LogLevel.LogLevel> => {
-    if (name === '') {
+    const matched = name === '' ? Option.none<LogLevel.LogLevel>() : Record.get(scopes, name);
+    if (Option.isSome(matched)) {
+        return matched;
+    }
+    const dot = name.lastIndexOf('.');
+    return dot <= 0 ? Option.none() : matchScope(name.slice(0, dot), scopes);
+};
+
+const matchSpan = (span: Tracer.AnySpan | undefined, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>): Option.Option<LogLevel.LogLevel> => {
+    if (span?._tag !== 'Span') {
         return Option.none();
     }
-    return Record.get(scopes, name).pipe(
-        Option.orElse(() => {
-            const dot = name.lastIndexOf('.');
-            return dot <= 0 ? Option.none() : matchScope(name.slice(0, dot), scopes);
-        }),
-    );
+    const matched = matchScope(span.name, scopes);
+    return Option.isSome(matched) ? matched : matchSpan(Option.getOrUndefined(span.parent), scopes);
 };
 
-const matchSpan = (span: Tracer.AnySpan | undefined, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>): Option.Option<LogLevel.LogLevel> => (span?._tag === 'Span' ? matchScope(span.name, scopes).pipe(Option.orElse(() => matchSpan(Option.getOrUndefined(span.parent), scopes))) : Option.none());
-
-const resolveEntryFloor = (entry: Logger.Options<unknown>, minimum: LogLevel.LogLevel, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>): LogLevel.LogLevel =>
-    Record.get(entry.fiber.getRef(References.CurrentLogAnnotations), 'scope').pipe(
-        Option.filter(Predicate.isString),
-        Option.flatMap((name) => matchScope(name, scopes)),
-        Option.orElse(() => matchSpan(Context.getOrUndefined(entry.fiber.context, Tracer.ParentSpan), scopes)),
-        Option.getOrElse(() => minimum),
-    );
-
-const filterLoggers = (loggers: ReadonlySet<Logger.Logger<unknown, unknown>>, allow: (entry: Logger.Options<unknown>) => boolean) => new Set(Iterable.map(loggers, (logger) => Logger.make((entry: Logger.Options<unknown>): unknown => (allow(entry) ? logger.log(entry) : undefined))));
-
-const makeFilterService = (state: MutableRef.MutableRef<FilterRules>): LogFilter['Service'] => {
-    const update: LogFilter['Service']['update'] = (rules) => {
-        const scopes = rules.scopes === undefined ? undefined : { ...rules.scopes };
-        return Effect.sync(() => {
-            const current = MutableRef.get(state);
-            MutableRef.set(state, { level: rules.level ?? current.level, scopes: scopes ?? current.scopes });
-        });
-    };
-    return {
-        level: Effect.sync(() => MutableRef.get(state).level),
-        scopes: Effect.sync(() => ({ ...MutableRef.get(state).scopes })),
-        setLevel: (level) => update({ level }),
-        setScopes: (scopes) => update({ scopes }),
-        update,
-    };
+const allowsEntry = (entry: Logger.Options<unknown>, minimum: LogLevel.LogLevel, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>): boolean => {
+    const floor = Record.isEmptyRecord(scopes)
+        ? minimum
+        : Record.get(entry.fiber.getRef(References.CurrentLogAnnotations), 'scope').pipe(
+              Option.filter(Predicate.isString),
+              Option.flatMap((name) => matchScope(name, scopes)),
+              Option.orElse(() => matchSpan(Context.getOrUndefined(entry.fiber.context, Tracer.ParentSpan), scopes)),
+              Option.getOrElse(() => minimum),
+          );
+    return LogLevel.isGreaterThanOrEqualTo(entry.logLevel, floor);
 };
+
+const filterLogger = (allow: (entry: Logger.Options<unknown>) => boolean) => (logger: Logger.Logger<unknown, unknown>) => Logger.make((entry: Logger.Options<unknown>): unknown => (allow(entry) ? logger.log(entry) : undefined));
+
+const filterLoggers = (loggers: ReadonlySet<Logger.Logger<unknown, unknown>>, allow: (entry: Logger.Options<unknown>) => boolean) => new Set(loggers.values().map(filterLogger(allow)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

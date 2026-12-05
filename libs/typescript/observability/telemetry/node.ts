@@ -10,7 +10,7 @@ import type { IMetricReader, MetricProducer, PushMetricExporter } from '@opentel
 import type { StartSdkFromConfigOptions, StartSdkFromEnvOptions } from '@opentelemetry/sdk-node';
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
 import { ATTR_PROCESS_PID } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, Cause, Config, Context, Duration, Effect, Equal, Exit, Formatter, Function, Layer, Logger, LogLevel, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaGetter, SchemaTransformation, type Scope, String, Struct } from 'effect';
+import { Array, Cause, Config, Context, Duration, Effect, Equal, Exit, Formatter, Function, Layer, Logger, LogLevel, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaTransformation, type Scope, String, Struct } from 'effect';
 import { HttpTraceContext } from 'effect/http';
 import envPaths from 'env-paths';
 import { LogFilter } from '#/log-filter';
@@ -29,7 +29,7 @@ interface NodeOptions {
     readonly resource: Parameters<typeof configToAttributes>[0];
     readonly level?: LogLevel.LogLevel | undefined;
     readonly filter?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined;
-    readonly file?: { readonly path: string; readonly rotation?: RotatingFile | undefined } | undefined;
+    readonly file?: { readonly path: string; readonly rotation?: Parameters<typeof RotatingFile.toLogger>[2] | undefined } | undefined;
     readonly sinks?: readonly Sink[] | undefined;
     readonly metrics?: false | Parameters<typeof NodeMetrics.layer>[0] | undefined;
     readonly sdk?: StartSdkFromEnvOptions | undefined;
@@ -39,7 +39,7 @@ interface NodeOptions {
 interface NodeConfigOptions extends Omit<NodeOptions, 'file'> {
     readonly target: 'file' | 'stderr';
     readonly file?: string | undefined;
-    readonly rotation?: RotatingFile | undefined;
+    readonly rotation?: Parameters<typeof RotatingFile.toLogger>[2] | undefined;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -85,16 +85,6 @@ const PositiveInt = Schema.Trim.pipe(Schema.decodeTo(Schema.FiniteFromString.che
 const Port = PositiveInt.check(Schema.isLessThanOrEqualTo(65_535));
 const Target = Token.pipe(Schema.decodeTo(Schema.Literals(['file', 'stderr'])));
 const MetricProtocol = Schema.Literals(Struct.keys(METRIC_EXPORTERS));
-const FilterConfig = Schema.Union([
-    LogFilter.Scopes,
-    Schema.Array(LogFilter.Scope).pipe(
-        Schema.decodeTo(Schema.Record(Schema.String, Schema.Literals(LogLevel.values)), {
-            decode: SchemaGetter.transform(Record.fromEntries),
-            encode: SchemaGetter.transform(Record.toEntries),
-        }),
-    ),
-    Schema.Record(Schema.Trim.check(Schema.isNonEmpty(), Schema.isPattern(/^[^=,]+$/u)), LogFilter.Level),
-]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -590,7 +580,9 @@ const processHooksLayer = (path?: string) =>
 const systemAndFilterLayer = Effect.fnUntraced(function* (record: ReturnType<typeof LogRecord.make>, serviceName: string, level: LogLevel.LogLevel, filter: Record.ReadonlyRecord<string, LogLevel.LogLevel>) {
     const service = yield* Effect.serviceOption(SystemLog);
     const write = Option.isSome(service) ? yield* Effect.option(Effect.tapError(service.value.open(serviceName), (error) => Effect.logWarning('system log unavailable', Cause.fail(error)))) : Option.none();
-    return Option.isSome(write) ? Layer.merge(Logger.layer([makeSystemLogger(record, serviceName, write.value)], { mergeWithExisting: true }), Layer.succeed(References.MinimumLogLevel, 'Trace')).pipe(Layer.provideMerge(LogFilter.layer(level, filter, { enforceFloor: true }))) : LogFilter.layer(level, filter);
+    return Option.isSome(write)
+        ? Layer.merge(Logger.layer([makeSystemLogger(record, serviceName, write.value)], { mergeWithExisting: true }), Layer.succeed(References.MinimumLogLevel, 'Trace')).pipe(Layer.provideMerge(LogFilter.layer({ level, scopes: filter, enforceFloor: true })))
+        : LogFilter.layer({ level, scopes: filter });
 }, Layer.unwrap);
 
 const layer = (options: NodeOptions): Layer.Layer<never> => {
@@ -599,7 +591,7 @@ const layer = (options: NodeOptions): Layer.Layer<never> => {
     const filter = options.filter ?? {};
     const record = LogRecord.make({ ...resource, attributes: { [ATTR_PROCESS_PID]: process.pid, ...resource.attributes } });
     const json = Logger.map(record, Formatter.formatJson);
-    const defaultSinks: readonly Sink[] = file === undefined ? [Logger.withConsoleError(json)] : [(file.rotation ?? RotatingFile.make({})).toLogger(json, file.path), ...(process.stderr.isTTY ? [makeTtyMirror()] : [])];
+    const defaultSinks: readonly Sink[] = file === undefined ? [Logger.withConsoleError(json)] : [RotatingFile.toLogger(json, file.path, file.rotation), ...(process.stderr.isTTY ? [makeTtyMirror()] : [])];
     const sinks = options.sinks ?? defaultSinks;
     return processHooksLayer(file?.path).pipe(Layer.provideMerge(systemAndFilterLayer(record, resource.serviceName, level, filter)), Layer.provideMerge(nodeSdkLayer(options)), Layer.provideMerge([LogRecord.layer(sinks), Layer.succeed(Logger.LogToStderr, true), envContextLayer]));
 };
@@ -609,7 +601,7 @@ const layerFromConfig = Effect.fnUntraced(function* (options: NodeConfigOptions)
     const results = yield* Effect.all(
         {
             level: readLogSetting('level', Config.schema(LogFilter.Level)),
-            filter: readLogSetting('filter', Config.schema(FilterConfig)),
+            filter: readLogSetting('filter', Config.schema(LogFilter.Scopes)),
             target: readLogSetting('target', Config.schema(Target)),
             size: readLogSetting('size', Config.schema(RotatingFile.Size)),
             age: readLogSetting('age', Config.schema(RotatingFile.Age)),
@@ -623,12 +615,12 @@ const layerFromConfig = Effect.fnUntraced(function* (options: NodeConfigOptions)
     const resolvedRotation =
         Option.isNone(sizeOption) && Option.isNone(ageOption) && Option.isNone(backupsOption)
             ? rotation
-            : RotatingFile.make({
-                  ...(rotation === undefined ? undefined : Struct.pick(rotation, Struct.keys(RotatingFile.fields))),
-                  ...Option.getOrUndefined(Option.map(sizeOption, (size) => ({ size }))),
-                  ...Option.getOrUndefined(Option.map(ageOption, (age) => ({ age }))),
-                  ...Option.getOrUndefined(Option.map(backupsOption, (backups) => ({ backups }))),
-              });
+            : {
+                  ...rotation,
+                  ...(Option.isSome(sizeOption) ? { size: sizeOption.value } : undefined),
+                  ...(Option.isSome(ageOption) ? { age: ageOption.value } : undefined),
+                  ...(Option.isSome(backupsOption) ? { backups: backupsOption.value } : undefined),
+              };
     const resolvedTarget = Option.getOrElse(readOption(results.target), Function.constant(target));
     const base = layer({
         resource,
