@@ -150,7 +150,7 @@ class HttpSignature<Alg extends Algorithm = Algorithm, CD extends ContentDigestA
             }
             const extra = Headers.fromInput({
                 ...(idHeader === undefined ? {} : { [idHeader]: input.id }),
-                ...(contentDigest === undefined || digestFn === undefined ? {} : { 'content-digest': serializeDictionary({ [contentDigest]: yield* digestFn(input.body) }) }),
+                ...(contentDigest === undefined || digestFn === undefined ? {} : { 'content-digest': serializeDictionary({ [contentDigest]: new Uint8Array(yield* digestFn(input.body)) }) }),
             });
             const descriptor = toDescriptor(input.method, input.url, Headers.merge(input.headers, extra));
             const signedFields = yield* Effect.forEach(keys, (key, index) =>
