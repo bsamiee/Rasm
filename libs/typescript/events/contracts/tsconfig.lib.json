@@ -1,0 +1,9 @@
+{
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "types": ["node"]
+    },
+    "include": ["**/*"],
+    "exclude": ["dist", "error.ts", "wire.ts"],
+    "references": [{ "path": "./tsconfig.browser.json" }]
+}

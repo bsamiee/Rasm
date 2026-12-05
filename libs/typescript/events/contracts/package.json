@@ -1,0 +1,76 @@
+{
+    "name": "@rasm/event-contracts",
+    "version": "0.1.0",
+    "description": "Event schema contracts, Confluent and Apicurio wire framing, Schema Registry client, and JSON, Protobuf, and Avro Effect codecs",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/events/contracts"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./error": "./error.ts",
+        "./wire": "./wire.ts",
+        "./registry": "./registry.ts",
+        "./json": "./json.ts",
+        "./protobuf": "./protobuf.ts",
+        "./avro": "./avro.ts",
+        "./rules": "./rules.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./error": "./dist/error.js",
+            "./wire": "./dist/wire.js",
+            "./registry": "./dist/registry.js",
+            "./json": "./dist/json.js",
+            "./protobuf": "./dist/protobuf.js",
+            "./avro": "./dist/avro.js",
+            "./rules": "./dist/rules.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@confluentinc/schemaregistry": "catalog:"
+    },
+    "devDependencies": {
+        "@bufbuild/protobuf": "catalog:",
+        "@bufbuild/protovalidate": "catalog:",
+        "@types/node": "catalog:",
+        "avsc": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "@bufbuild/protobuf": "catalog:peers",
+        "@bufbuild/protovalidate": "catalog:peers",
+        "avsc": "catalog:peers",
+        "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@bufbuild/protobuf": {
+            "optional": true
+        },
+        "@bufbuild/protovalidate": {
+            "optional": true
+        },
+        "avsc": {
+            "optional": true
+        }
+    },
+    "engines": {
+        "node": ">=27"
+    }
+}
