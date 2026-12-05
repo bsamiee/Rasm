@@ -18,15 +18,16 @@ declare global {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const element = <K extends keyof HTMLElementTagNameMap>(tag: K, fields: Partial<HTMLElementTagNameMap[K]>, ...children: readonly HTMLElement[]): HTMLElementTagNameMap[K] => {
+const element = <K extends keyof HTMLElementTagNameMap>(tag: K, fields: Partial<HTMLElementTagNameMap[K]> = {}, ...children: readonly HTMLElement[]): HTMLElementTagNameMap[K] => {
     const node = document.createElement(tag);
     node.append(...children);
     return Object.assign(node, fields);
 };
 const picker = <A>(label: string, options: readonly (readonly [string, A])[]) => {
     const values = Array.map(options, ([, value]) => value);
-    const selection = MutableRef.make(0);
-    const children = Record.collect({ label: element('sp-label', { textContent: label }), options: element('sp-menu', {}, ...Array.map(options, ([textContent]) => element('sp-menu-item', { textContent }))) }, (slot, child) => {
+    const selection = MutableRef.make(options.length > 0 ? 0 : -1);
+    const items = Array.map(options, ([textContent]) => element('sp-menu-item', { textContent }));
+    const children = Record.collect({ label: element('sp-label', { textContent: label }), options: element('sp-menu', {}, ...items) }, (slot, child) => {
         child.setAttribute('slot', slot);
         return child;
     });
@@ -35,12 +36,15 @@ const picker = <A>(label: string, options: readonly (readonly [string, A])[]) =>
         element: control,
         read: () => Array.get(values, control.selectedIndex),
         select: (value: A) => Object.assign(control, { selectedIndex: MutableRef.setAndGet(selection, values.findIndex(Equal.equals(value))) }),
-        onChange: (work: () => void) =>
-            control.addEventListener('change', () => {
+        onChange: (work: () => void) => {
+            const listener = () => {
                 if (MutableRef.getAndSet(selection, control.selectedIndex) !== control.selectedIndex) {
                     work();
                 }
-            }),
+            };
+            control.addEventListener('change', listener);
+            return () => control.removeEventListener('change', listener);
+        },
     };
 };
 

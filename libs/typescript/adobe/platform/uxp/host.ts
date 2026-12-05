@@ -18,7 +18,6 @@ const BUNDLE = /(?<=\.app)(?:\/.*)?$|(?<=[^/])$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Thrown = Schema.Struct({ message: Schema.Unknown });
 const ImageSize = Schema.Struct({ width: Schema.Int, height: Schema.Int });
 const GlobalRequire = Schema.Struct({ require: HostObject.Callable });
 const HostInfo = Schema.Struct({ applicationPath: Schema.NonEmptyString });
@@ -41,20 +40,23 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
 
     static readonly layer = (modules: UxpHost['Service']) =>
         Layer.mergeAll(
-            Effect.map(Clock.Clock, (base) => {
-                const nanos = {
-                    currentTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(base.currentTimeMillisUnsafe()),
-                    monotonicTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(performance.now()),
-                };
-                return {
-                    ...nanos,
-                    currentTimeMillisUnsafe: base.currentTimeMillisUnsafe.bind(base),
-                    currentTimeMillis: base.currentTimeMillis,
-                    sleep: base.sleep.bind(base),
-                    currentTimeNanos: Effect.sync(nanos.currentTimeNanosUnsafe),
-                    monotonicTimeNanos: Effect.sync(nanos.monotonicTimeNanosUnsafe),
-                };
-            }).pipe(Layer.effect(Clock.Clock)),
+            Layer.effect(
+                Clock.Clock,
+                Effect.map(Clock.Clock, (base) => {
+                    const nanos = {
+                        currentTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(base.currentTimeMillisUnsafe()),
+                        monotonicTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(performance.now()),
+                    };
+                    return {
+                        ...nanos,
+                        currentTimeMillisUnsafe: base.currentTimeMillisUnsafe.bind(base),
+                        currentTimeMillis: base.currentTimeMillis,
+                        sleep: base.sleep.bind(base),
+                        currentTimeNanos: Effect.sync(nanos.currentTimeNanosUnsafe),
+                        monotonicTimeNanos: Effect.sync(nanos.monotonicTimeNanosUnsafe),
+                    };
+                }),
+            ),
             Layer.succeed(UxpHost)(modules),
             Layer.succeed(Logger.LogToStderr)(true),
             Path.layer,
@@ -63,30 +65,35 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
 
     // --- [OPERATIONS]
 
-    static readonly require = <S extends Schema.Top>(module: string, schema: S) => {
+    static readonly require = Effect.fnUntraced(function* <S extends Schema.Top>(module: string, schema: S) {
         const refusal = HostError.refused(`require('${module}')`);
-        return Effect.suspend(() => Schema.decodeUnknownEffect(GlobalRequire)(globalThis)).pipe(
-            Effect.mapError(refusal),
-            Effect.flatMap(({ require: loader }) => Effect.try({ try: (): unknown => loader(module), catch: refusal })),
-            Effect.flatMap(Schema.decodeUnknownEffect(schema)),
-        );
-    };
+        const { require: loader } = yield* Schema.decodeUnknownEffect(GlobalRequire)(globalThis).pipe(Effect.mapError(refusal));
+        const loaded = yield* Effect.try({ try: (): unknown => loader(module), catch: refusal });
+        return yield* Schema.decodeUnknownEffect(schema)(loaded);
+    });
     static readonly listen = <Args extends readonly unknown[]>(subject: string, { add, remove }: Record.ReadonlyRecord<'add' | 'remove', (listener: (...args: Args) => void) => unknown>) =>
-        Stream.callback<Args, HostError>((queue) => {
-            const refusal = HostError.refused(subject);
-            const listener = (...args: Args): void => {
-                Queue.offerUnsafe(queue, args);
-            };
-            return Effect.acquireRelease(Effect.tryPromise({ try: () => Promise.resolve(add(listener)), catch: refusal }), () => Effect.orDie(Effect.tryPromise({ try: () => Promise.resolve(remove(listener)), catch: refusal })));
-        });
-    static readonly application = UxpHost.use(({ uxp: modules }) => Schema.decodeUnknownEffect(HostInfo)(modules.host)).pipe(Effect.flatMap(({ applicationPath }) => Path.Path.use((path) => path.toFileUrl(`${applicationPath}/`))));
-    static readonly exists = (path: string) =>
-        UxpHost.use(({ fs }) =>
-            Effect.try({ try: () => fs.lstatSync(path), catch: HostError.refused(`stat of ${path}`) }).pipe(
-                Effect.as(true),
-                Effect.catchIf((error) => isMissing(error.cause), Function.constant(Effect.succeed(false))),
-            ),
+        Stream.callback<Args, HostError>(
+            Effect.fnUntraced(function* (queue) {
+                const refusal = HostError.refused(subject);
+                const listener = (...args: Args): void => {
+                    Queue.offerUnsafe(queue, args);
+                };
+                const invoke = (action: typeof add) => Effect.tryPromise({ try: () => Promise.resolve(action(listener)), catch: refusal });
+                yield* Effect.acquireRelease(invoke(add), () => Effect.orDie(invoke(remove)));
+            }),
         );
+    static readonly application = Effect.gen(function* () {
+        const [{ uxp: modules }, path] = yield* Effect.all([UxpHost, Path.Path]);
+        const { applicationPath } = yield* Schema.decodeUnknownEffect(HostInfo)(modules.host);
+        return yield* path.toFileUrl(`${applicationPath}/`);
+    });
+    static readonly exists = Effect.fnUntraced(function* (path: string) {
+        const { fs: files } = yield* UxpHost;
+        return yield* Effect.try({ try: () => files.lstatSync(path), catch: HostError.refused(`stat of ${path}`) }).pipe(
+            Effect.as(true),
+            Effect.catchIf(({ cause }) => isMissing(cause), () => Effect.succeed(false)),
+        );
+    });
     static readonly evaluate = Effect.fnUntraced(function* (scope: Record.ReadonlyRecord<string, unknown>, code: string) {
         const url = `body-${yield* Clock.currentTimeNanos}-${yield* Random.nextIntBetween(0, Number.MAX_SAFE_INTEGER)}.js`;
         const lines = new WeakMap<object, number | undefined>();
@@ -101,7 +108,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
         );
         const toHostError = (cause: unknown): HostError => {
             const line = Predicate.hasProperty(cause, 'stack') && Predicate.isString(cause.stack) ? Option.fromUndefinedOr(lines.get(cause)) : Option.none();
-            return HostError.thrown(Inspectable.toStringUnknown(Option.match(Schema.decodeUnknownOption(Thrown)(cause), { onNone: () => cause, onSome: Struct.get('message') }), 0), line)(cause);
+            return HostError.thrown(Inspectable.toStringUnknown(Predicate.hasProperty(cause, 'message') ? cause.message : cause, 0), line)(cause);
         };
         const body = yield* Effect.try({
             try: (): unknown => new globalThis.Function(`{ ${Record.keys(scope).join(', ')} }`, 'return eval(arguments[1])')(scope, `${code}\n//# sourceURL=${url}`),
@@ -113,18 +120,15 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
         };
     });
     static readonly execute = Effect.fnUntraced(function* <E = never, R = never>(containment: Containment, code: string, step: (call: Effect.Effect<unknown, HostError>) => Effect.Effect<unknown, HostError | E, R> = Function.identity) {
-        const { run, settle } = yield* UxpHost.evaluate(
-            {
-                resolve: flow(
-                    Schema.decodeEffect(Specifier.FromString),
-                    Effect.flatMap((specifier) => containment.resolve(specifier)),
-                    Effect.runSync,
-                ),
-            },
-            code,
+        const resolve = flow(
+            Schema.decodeEffect(Specifier.FromString),
+            Effect.flatMap((specifier) => containment.resolve(specifier)),
+            Effect.runSync,
         );
+        const describe = (object: object) => Option.getOrUndefined(Option.flatMap(containment.reference(object), Schema.encodeOption(Specifier.Reference)));
+        const { run, settle } = yield* UxpHost.evaluate({ resolve }, code);
         const result = yield* settle(yield* step(run));
-        return Option.fromUndefinedOr(yield* Effect.try({ try: () => encode(result, { describe: (object) => Option.getOrUndefined(Option.flatMap(containment.reference(object), Schema.encodeOption(Specifier.Reference))) }), catch: HostError.refused('result') }));
+        return Option.fromUndefinedOr(yield* Effect.try({ try: () => encode(result, { describe }), catch: HostError.refused('result') }));
     }, Effect.scoped);
     static readonly renderFile = Effect.fnUntraced(function* <E, R>(write: (file: File) => Effect.Effect<void, E, R>) {
         const { uxp: host, fs: files } = yield* UxpHost;
@@ -139,12 +143,15 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
         return { image, ...(yield* Schema.decodeEffect(ImageSize)(size)) };
     }, Effect.scoped);
     static readonly restore = (target: object, snapshot: Record.ReadonlyRecord<string, unknown>) => Effect.validate(Record.toEntries(snapshot), ([key, value]) => Effect.try({ try: () => Object.assign(target, { [key]: value }), catch: HostError.refused(`restore of ${key}`) }), { discard: true }).pipe(Effect.orDie);
-    static readonly preserve = <T extends object>(target: T, replacements: Partial<T>, keys: readonly string[] = Struct.keys(replacements)) => {
-        const refusal = HostError.refused(`preferences ${keys.join(', ')}`);
-        return Effect.acquireRelease(Effect.try({ try: () => Record.fromIterableWith(keys, (key): readonly [string, unknown] => [key, Reflect.get(target, key)]), catch: refusal }), (snapshot) => UxpHost.restore(target, snapshot)).pipe(
-            Effect.tap(Effect.try({ try: () => Object.assign(target, replacements), catch: refusal })),
+    static readonly preserve = Effect.fnUntraced(function* <T extends object>(target: T, replacements: Partial<T>, keys: readonly string[] = Struct.keys(replacements)) {
+        const refusal = HostError.refused(`properties ${keys.join(', ')}`);
+        const snapshot = yield* Effect.acquireRelease(
+            Effect.try({ try: () => Record.fromIterableWith(keys, (key): readonly [string, unknown] => [key, Reflect.get(target, key)]), catch: refusal }),
+            (saved) => UxpHost.restore(target, saved),
         );
-    };
+        yield* Effect.try({ try: () => Object.assign(target, replacements), catch: refusal });
+        return snapshot;
+    });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
