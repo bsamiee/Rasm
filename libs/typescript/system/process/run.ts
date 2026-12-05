@@ -32,13 +32,13 @@ const applyDefaults = (command: ChildProcess.Command, bounded: boolean, root: bo
               ...(!bounded && command.options.detached === undefined ? { detached: false } : {}),
               ...(bounded && command.options.forceKillAfter === undefined ? { forceKillAfter: Duration.millis(100) } : {}),
           })
-        : ChildProcess.pipeTo(applyDefaults(command.left, bounded, root), applyDefaults(command.right, bounded, false), command.options);
+        : ChildProcess.pipeTo(applyDefaults(command.left, bounded, root), applyDefaults(command.right, bounded, ChildProcess.parseFdName(command.options.to ?? 'stdin') !== undefined), command.options);
 
 const makeRunner = <A>(spanName: string, readStdout: (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) => Effect.Effect<A, PlatformError.PlatformError>, toFailureStdout: (stdout: A) => string): Runner<A> =>
     Effect.fn(spanName)(function* (target: readonly [program: string, ...args: readonly CommandLine.Word[]] | ChildProcess.Command, options?: ChildProcess.CommandOptions & { readonly within?: Duration.Input | undefined }) {
         const { within = Duration.infinity, ...commandOptions } = options ?? {};
         const deadline = Duration.fromInputUnsafe(within);
-        const bounded = Duration.isFinite(deadline);
+        const bounded = Duration.isLessThan(deadline, Duration.infinity);
         const base = ChildProcess.isCommand(target) ? target : ChildProcess.make(target[0], target.slice(1), { ...commandOptions, extendEnv: commandOptions.extendEnv ?? true });
         const command = formatCommand(base);
         const handle = yield* spawn(applyDefaults(base, bounded, true));

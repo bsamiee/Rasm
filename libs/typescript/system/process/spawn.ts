@@ -12,12 +12,14 @@ interface Spawn {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const hasExternalAncestor = (span: Tracer.AnySpan): boolean => span._tag === 'ExternalSpan' || Option.exists(span.parent, hasExternalAncestor);
+
 const traceEnv = Effect.fnUntraced(function* () {
     const [tracer, enabled, disabled, parent, baggage] = yield* Effect.all([Tracer.Tracer, References.TracerEnabled, Tracer.DisablePropagation, Effect.serviceOption(Tracer.ParentSpan), HttpTraceContext.CurrentBaggage]);
     if (!enabled || disabled) {
         return Record.empty<string, string>();
     }
-    const span = Option.filter(parent, (current) => !Context.get(current.annotations, Tracer.DisablePropagation) && (current._tag === 'ExternalSpan' || tracer !== Tracer.nativeTracer || Option.isSome(current.parent)));
+    const span = Option.filter(parent, (current) => !Context.get(current.annotations, Tracer.DisablePropagation) && (tracer !== Tracer.nativeTracer || hasExternalAncestor(current)));
     const carried = HttpTraceContext.baggageToHeader(baggage);
     return {
         ...Option.getOrUndefined(Option.map(span, ({ traceId, spanId, sampled }) => ({ TRACEPARENT: `00-${traceId.padStart(32, '0')}-${spanId}-${sampled ? '01' : '00'}` }))),

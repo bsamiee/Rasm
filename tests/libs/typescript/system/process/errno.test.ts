@@ -23,6 +23,7 @@ describe(classifyErrno, () => {
         { code: 'ETIMEDOUT', expected: 'TimedOut' },
         { code: 'EAGAIN', expected: 'WouldBlock' },
         { code: 'EWOULDBLOCK', expected: 'WouldBlock' },
+        { code: 'enoent', expected: 'Unknown' },
         { code: 'ENOSPC', expected: 'Unknown' },
         { code: '', expected: 'Unknown' },
         { code: undefined, expected: 'Unknown' },
