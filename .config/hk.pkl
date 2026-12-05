@@ -25,6 +25,29 @@ steps {
     diagnostic_format = "gcc"
   }
   ["check-symlinks"] = Builtins.check_symlinks
+  ["automation-diagnostics"] {
+    glob =
+      List(
+        "libs/swift/macos/**/*.swift",
+        "libs/typescript/{macos,ai/tools/applications,adobe/applications,adobe/platform}/**/*.{ts,tsx,mts,cts}",
+        "products/{macos/rasad,apps/adobe}/**/*.{swift,ts,tsx,mts,cts}",
+        "tests/libs/swift/macos/**/*.swift",
+        "tests/libs/typescript/{macos,adobe}/**/*.{ts,tsx,mts,cts}",
+      )
+    check = new CommandSpec {
+      command =
+        #"""
+        set -- {{files}}
+        newline='
+        '
+        for file do
+          case "$file" in *"$newline"*) printf 'Nx cannot check a path containing a newline: %s\n' "$file" >&2; exit 1 ;; esac
+        done
+        printf '%s\n' "$@" | env -u NO_COLOR FORCE_COLOR=0 pnpm nx affected -t check--tsc check--oxlint check--xcodebuild --stdin --outputStyle=static-failures-only
+        """#
+      effect = "write"
+    }
+  }
   local function everyFile(step: String): Step = new Step {
     depends = step
     check = new CommandSpec {

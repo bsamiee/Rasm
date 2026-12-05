@@ -90,7 +90,7 @@ const relate = (workspaceRoot: string, packages: readonly ReturnType<typeof desc
     return {
         packageAt: (at: string) => Array.fromNullishOr(placed.get(resolve(workspaceRoot, at))),
         edges: Array.dedupeWith(edges, (left, right) => left.source === right.source && left.target === right.target),
-        inputs: (local: (typeof packages)[number], products?: readonly string[]) => reach([local, ...(products === undefined ? local.targets : findProductTargets(local, products))]).flatMap((node) => node.inputs),
+        members: (local: (typeof packages)[number], products?: readonly string[]) => reach([local, ...(products === undefined ? local.targets : findProductTargets(local, products))]),
         reach,
     };
 };
@@ -198,7 +198,11 @@ const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, options: { o
     const nested = Array.cartesian(folders, manifests).filter(([{ file, at }, inner]) => inner !== file && ancestorDirectories(inner).includes(at));
     yield* Effect.forEach(nested, ([{ file }, inner]) => Effect.logWarning(`${inner}: compiled into a target of ${file}, exclude or move it`), { discard: true });
     const related = relate(workspaceRoot, packages);
-    return { ...related, parts: packages.flatMap((local) => packageParts(local, related.inputs(local), related.reach, outputPath)) };
+    const parts = packages.flatMap((local) => {
+        const packageInputs = related.members(local).flatMap(({ inputs }) => inputs);
+        return packageParts(local, packageInputs, related.reach, outputPath);
+    });
+    return { ...related, parts };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

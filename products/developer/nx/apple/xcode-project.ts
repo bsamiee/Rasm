@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { machine } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
@@ -99,11 +100,14 @@ const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, m
     return found.map((container) => {
         const { path, schemes } = container;
         const listing = extname(path) === '.xcworkspace';
+        const included = listing ? found.filter((other) => container.projects.includes(other.path)) : [];
         const packaging = Array.dedupe(schemes.filter((scheme) => listing && scheme.containers.some(isPackage)).map(Struct.get('name')));
         const held = found.filter((other) => building(other.path) === path).flatMap(Struct.get('schemes'));
         return {
             ...container,
             inputs: [...container.inputs, ...Option.toArray(xcconfig).map((at) => relative(workspaceRoot, at))],
+            projects: Array.union(container.projects, included.flatMap(Struct.get('projects'))),
+            buildFiles: Array.union(container.buildFiles, included.flatMap(Struct.get('buildFiles'))),
             schemes: schemes.filter((scheme) => scheme.containers.length > 0),
             packages: schemes
                 .flatMap(Struct.get('containers'))
@@ -118,7 +122,7 @@ const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, m
     });
 });
 
-const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, container: Container, { packageAt, inputs }: Effect.Success<ReturnType<typeof swiftPackages>>) => {
+const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, container: Container, { packageAt, members }: Effect.Success<ReturnType<typeof swiftPackages>>) => {
     const { path, schemes, projects, products, file, root, name, built, located } = container;
     const workspace = extname(built) === '.xcworkspace';
     const released = extname(path) === '.xcodeproj';
@@ -128,7 +132,8 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
     const destination = ['-destination', `platform=macOS,arch=${machine()},variant=macos`];
     const generic = ['-destination', 'generic/platform=macOS'];
     const invoke = (action: string, scheme: string, ...extra: readonly string[]) => ['xcodebuild', action, ...flags, '-onlyUsePackageVersionsFromResolvedFile', '-scheme', scheme, ...extra];
-    const packages = projects.flatMap((at) => packageAt(at).map((local) => ({ ...local, at, read: inputs(local, products[at]) })));
+    const packages = projects.flatMap((at) => packageAt(at).map((local) => ({ ...Struct.pick(local, ['folder', 'name']), members: members(local, products[at]) })));
+    const packageMembers = packages.flatMap(Struct.get('members'));
     const seed = packages.map(({ folder }) => join(folder, 'Package.resolved')).at(0);
     const configured = Record.fromIterableWith(container.configurations, (configuration) => [configuration, ['-configuration', configuration]] as const);
     const launches = Array.dedupe(schemes.flatMap(({ launch }) => Array.fromNullishOr(launch)));
@@ -156,14 +161,16 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
     });
     const results = (count: number) => (outputPath === undefined ? {} : { outputs: Array.makeBy(count, (index) => `{options.results.${index}}`) });
     const paths = [...container.inputs, lock, ...Array.fromNullishOr(seed), ...(workspace ? [join(built, 'contents.xcworkspacedata')] : [])];
-    const buildFiles = container.buildFiles.filter(isContainedRelativePath).flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]);
+    const buildFiles = container.buildFiles.filter(isContainedRelativePath);
     const read = [
         '{projectRoot}/**/*',
         ...paths.filter(isContainedRelativePath).map((at) => join('{workspaceRoot}', escapeGlob(at))),
-        ...packages.flatMap(Struct.get('read')),
-        ...buildFiles.flatMap((output) => [join('{workspaceRoot}', output), { dependentTasksOutputFiles: output }]),
+        ...packageMembers.flatMap(Struct.get('inputs')),
+        ...buildFiles.flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]).flatMap((output) => [join('{workspaceRoot}', output), { dependentTasksOutputFiles: output }]),
         { runtime: 'xcodebuild -version' },
     ];
+    const swiftSources = Array.dedupe([root, ...buildFiles, ...packageMembers.map((member) => ('at' in member ? member.at : member.file))]);
+    const hk = '.config/hk.pkl';
     const ran = { executor: 'run', cache: true, parallelism: false, inputs: read, ...(schemes.some((scheme) => scheme.containers.every(isPackage)) && { syncGenerators: Struct.keys(generated.generators).map((generator) => `${plugin.name}:${generator}`) }) };
     const targets: Record<string, TargetConfiguration> = {
         ...(schemes.length > 0 && {
@@ -175,7 +182,17 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
                 ...launched,
                 metadata: { description: 'Builds each shared scheme for the architecture of this Mac alone', help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } },
             },
-            'check--xcodebuild': { executor: 'nx:noop', dependsOn: ['build--xcodebuild'], inputs: read, metadata: { help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } } },
+            'check--xcodebuild': {
+                dependsOn: ['build--xcodebuild'],
+                ...(existsSync(join(workspaceRoot, hk))
+                    ? {
+                          executor: 'run',
+                          inputs: [...read, ...[hk, '.config/swiftlint.yml', '.config/swift-format.json'].map((at) => join('{workspaceRoot}', at))],
+                          options: { runs: [['hk', 'check', '--no-stage', '--step', 'swiftlint', '--step', 'swift-format', '--', ...swiftSources]] },
+                          metadata: { description: 'Builds each shared scheme and checks its Swift sources', help: { command: 'hk check --help', example: {} } },
+                      }
+                    : { executor: 'nx:noop', inputs: read, metadata: { help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } } }),
+            },
             'upgrade--xcodebuild': {
                 executor: `${nx.name}:upgrade`,
                 inputs: read,
