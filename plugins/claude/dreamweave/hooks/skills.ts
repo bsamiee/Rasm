@@ -1,6 +1,6 @@
-import type { Mod } from '@rasm/claude-code/mod';
+import { Mod } from '@rasm/claude-code/mod';
 import { Skills } from '@rasm/claude-code/skills';
-import { Array, Effect, Option, type PlatformError } from 'effect';
+import { Array, Effect, Option } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -41,13 +41,11 @@ const restore = (text: string) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const skills: Mod<Skills, never, PlatformError.PlatformError> = {
-    ...Skills.mod,
+const skills = Mod.combine(Skills.mod, {
     hooks: {
-        ...Skills.mod.hooks,
         'prompt.attachment': (e, next) => (e.type === 'invoked_skills' ? Effect.flatMap(next(e), ({ text }) => Effect.map(text === null ? Effect.succeed(null) : restore(text), (shown) => ({ text: shown }))) : next(e)),
     },
-};
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

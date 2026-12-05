@@ -1,15 +1,14 @@
 import { Report } from '@rasm/agent-report';
 import { Bash } from '@rasm/claude-code/bash';
 import { Engine } from '@rasm/claude-code/engine';
-import { host, reply, Tool } from '@rasm/claude-code/mod';
+import { mount } from '@rasm/claude-code/mount';
 import { ProcessTree } from '@rasm/process/tree';
 import { Shell } from '@rasm/shell/shell';
 import type { AgentReportResult, Frozen, On, SessionMessage, ToolCallInput, ToolCallResult, TurnStepInput } from 'claude-code';
-import { Array, ByteSize, Cache, type Cause, Channel, Config, Context, Data, DateTime, Duration, Effect, Equal, Exit, Fiber, FileSystem, Layer, Match, Option, Path, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
+import { Array, ByteSize, Cache, Channel, Config, Context, Data, DateTime, Duration, Effect, Equal, Exit, Fiber, FileSystem, Layer, Match, Option, Path, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Fault = Effect.Error<ReturnType<typeof execute>> | Effect.Error<ReturnType<typeof launch>> | Cause.UnknownError;
 type Ending = Data.TaggedEnum<{ Exited: { readonly code: number; readonly stderr: Option.Option<string> }; Failed: { readonly reason: string }; Limit: object; Quiet: { readonly sample: Effect.Success<ReturnType<typeof sample>> } }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -248,14 +247,14 @@ const closeRecord = Effect.fnUntraced(function* (agent: string) {
 const layer = Runner.layer.pipe(Layer.provideMerge(Bash.layer));
 
 function register(on: On) {
-    host<Layer.Success<typeof layer>, Layer.Error<typeof layer>, Fault>(on, {
+    mount(on, {
         layer,
         hooks: {
             'turn.step': (e, next) =>
                 Channel.unwrap(
                     Effect.flatMap(
                         Runner.use(({ runner }) => runner(Option.fromUndefinedOr(e.agentId))),
-                        Option.match({ onNone: () => Effect.succeed(next(e)), onSome: (agent) => Effect.map(answer(e, agent), (said) => reply(e, said)) }),
+                        Option.match({ onNone: () => Effect.succeed(next(e)), onSome: (agent) => Effect.map(answer(e, agent), next.reply) }),
                     ),
                 ),
             'agent.report': (e, next) =>
@@ -272,14 +271,16 @@ function register(on: On) {
             'tool.check': (e, next) => Effect.flatMap(Runner, ({ runner, tool }) => (e.tool === tool ? Effect.flatMap(runner(Option.fromUndefinedOr(e.agentId)), (held) => (Option.isSome(held) ? Effect.succeed({ decision: 'allow' as const }) : next(e))) : next(e))),
         },
         tools: {
-            run: Tool(Run, {
+            run: {
+                input: Run,
                 description: `Runs one outside agent command (codex exec, agy -p, any CLI agent) as a background agent and returns its agent id at once. The agent reports exit, time, model, each file the run wrote with its fields, and a failed run's last stderr line. A run ends at its limit, after ${Report.format.duration(QUIET.after)} with no CPU use and no write to its open files, or at TaskStop with the agent id`,
                 isDeferred: true,
-                run: Effect.fnUntraced(function* (input: typeof Run.Type, e: Frozen<ToolCallInput>) {
-                    const held = yield* Runner.use(({ runner }) => runner(Option.fromUndefinedOr(e.agentId)));
-                    return yield* Option.match(held, { onNone: () => launch(input, e), onSome: (id) => Effect.map(execute(input, id), (result): ToolCallResult => ({ result })) });
-                }),
-            }),
+                run: (input, e) =>
+                    Effect.flatMap(
+                        Runner.use(({ runner }) => runner(Option.fromUndefinedOr(e.agentId))),
+                        Option.match({ onNone: () => launch(input, e), onSome: (id) => Effect.map(execute(input, id), (result): ToolCallResult => ({ result })) }),
+                    ),
+            },
         },
         agents: {
             run: {

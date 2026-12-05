@@ -1,4 +1,5 @@
-import { type Element, host } from '@rasm/claude-code/mod';
+import type { Element } from '@rasm/claude-code/element';
+import { mount } from '@rasm/claude-code/mount';
 import type { On } from 'claude-code';
 import { Context, Data, Effect, Layer, Record, Stream, SubscriptionRef } from 'effect';
 
@@ -36,7 +37,7 @@ const pairs = (source: string) =>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function register(on: On) {
-    host(on, {
+    mount(on, {
         layer: Calls.layer,
         hooks: {
             'turn.start': (e, next) =>

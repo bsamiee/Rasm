@@ -3,9 +3,8 @@ import { Policy } from '@rasm/agent-policy/policy';
 import { Report } from '@rasm/agent-report';
 import { Shell } from '@rasm/shell/shell';
 import type { Frozen, NextBudget, ToolCallInput, ToolCallResult } from 'claude-code';
-import { Cause, Effect, HashMap, type Layer, Match, type PlatformError, Option, Path, Predicate, Record, Schema, SchemaGetter, Struct, SubscriptionRef } from 'effect';
+import { Cause, Effect, HashMap, type Layer, Match, Option, Path, Predicate, Record, Schema, SchemaGetter, Struct, SubscriptionRef } from 'effect';
 import { Engine } from '#/engine';
-import type { Proceed } from '#/host/dispatch';
 import type { Mod } from '#/mod';
 import { Bash } from '#/session/bash';
 import { Ledger } from '#/session/ledger';
@@ -13,6 +12,7 @@ import { Ledger } from '#/session/ledger';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Finding = ReturnType<typeof Policy.Decision.Allow>['notes'][number];
+type Proceed = Parameters<NonNullable<NonNullable<Mod['hooks']>['tool.call']>>[1];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -68,7 +68,7 @@ const monitor = Effect.fnUntraced(function* (e: Frozen<ToolCallInput>, command: 
         Match.orElse(({ text }) => ({ result: { stdout: text ?? '', stderr: '', interrupted: false } })),
     );
 });
-const judge = Effect.fnUntraced(function* (policy: Policy, e: Frozen<ToolCallInput>, next: Proceed<'tool.call'>, action: Action) {
+const judge = Effect.fnUntraced(function* (policy: Policy, e: Frozen<ToolCallInput>, next: Proceed, action: Action) {
     const decision = yield* decide(policy, action, Option.some(next.budget));
     const result: ToolCallResult = yield* Policy.Decision.$match(decision, {
         Deny: ({ reasons }) => Effect.succeed<ToolCallResult>({ deny: new Report({ rows: [{ head: ['call refused'], facts: ['none of it ran'] }, ...reasons.map(line)] }).render() }),
@@ -115,13 +115,13 @@ const trace = Effect.fnUntraced(function* (action: typeof Action.cases.Shell.Typ
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function enforce(policy: Policy): Mod<Layer.Success<typeof Bash.layer>, Layer.Error<typeof Bash.layer>, PlatformError.PlatformError> {
+function enforce(policy: Policy): Mod<Layer.Success<typeof Bash.layer>> {
     return {
         layer: Bash.layer,
         hooks: {
             'session.end': (ended, proceed) => Effect.andThen(policy.clear(), proceed(ended)),
             'session.compact': (compacted, proceed) => Effect.tap(proceed(compacted), ({ messages }) => Effect.when(policy.forget(Option.fromUndefinedOr(compacted.agentId)), Effect.succeed(messages !== undefined && compacted.trigger !== 'precompute'))),
-            'tool.call': Effect.fnUntraced(function* (called: Frozen<ToolCallInput>, proceed: Proceed<'tool.call'>) {
+            'tool.call': Effect.fnUntraced(function* (called: Frozen<ToolCallInput>, proceed: Proceed) {
                 const action = Schema.decodeUnknownOption(ToolCall)(called);
                 const shell = Option.filter(action, Action.guards.Shell);
                 const ran = Option.match(action, { onNone: () => proceed(called), onSome: (held) => judge(policy, called, proceed, held) }).pipe(Effect.flatMap((answered) => inspect(policy, called, proceed.budget, answered)));

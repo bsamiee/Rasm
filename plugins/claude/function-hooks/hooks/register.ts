@@ -1,6 +1,6 @@
 import { Policy } from '@rasm/agent-policy/policy';
 import { enforce } from '@rasm/claude-code/enforcement';
-import { host } from '@rasm/claude-code/mod';
+import { mount } from '@rasm/claude-code/mount';
 import type { On } from 'claude-code';
 import { ghidra } from '#/rules/ghidra';
 import { programs } from '#/rules/programs';
@@ -11,7 +11,7 @@ import { waits } from '#/rules/waits';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function register(on: On) {
-    host(on, enforce(new Policy(programs, search, waits, tasks, ghidra)));
+    mount(on, enforce(new Policy(programs, search, waits, tasks, ghidra)));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

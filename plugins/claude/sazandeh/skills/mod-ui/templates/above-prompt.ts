@@ -1,9 +1,9 @@
 import type { Element } from '@rasm/claude-code/element';
 import { Ledger, type Use } from '@rasm/claude-code/ledger';
-import { host } from '@rasm/claude-code/mod';
+import { mount } from '@rasm/claude-code/mount';
 import { Ui } from '@rasm/claude-code/ui';
 import type { On } from 'claude-code';
-import { Array, DateTime, Effect, HashMap, Layer, Option, Order, Stream, SubscriptionRef } from 'effect';
+import { Array, DateTime, Effect, HashMap, Option, Order, Stream, SubscriptionRef } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -27,8 +27,7 @@ const line = (use: Use): Element => ({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function register(on: On) {
-    host(on, {
-        layer: Layer.empty,
+    mount(on, {
         hooks: {
             'tool.call': (e, next) => Ledger.use((ledger) => ledger.track(e, Option.none(), next(e))),
         },

@@ -1,153 +1,236 @@
-import type { Args, Chunk, EngineInterface, Frozen, On, PaneOpenArgs, RenderComponent, RenderElement, RenderInput, RenderPropsOf, ThemeScene, ToolCallResult, ToolSpec, TurnStepInput, TurnStepResult, UiPointerInput } from 'claude-code';
-import { Array, Channel, Effect, HashSet, Layer, MutableRef, Option, type PlatformError, Record, Ref, Schema, type Stream, Struct, SubscriptionRef } from 'effect';
-import { Tool as AiTool } from 'effect/ai';
-import { SecureRandom } from 'effect/crypto';
-import type { Element } from '#/element';
-import { blockOnce, type Proceed, route, settle, stream, type StreamHook } from '#/host/dispatch';
-import { drawBand, type Instance, type Provided, recover, registerHooks, serve, start, type Table } from '#/host/register';
+import type { Args, Chunk, EngineInterface, EventResult, Frozen, Next, StreamNext, ToolCallResult, ToolSpec, TurnStepResult } from 'claude-code';
+import { Array, Cause, Channel, Effect, Formatter, Layer, Option, PlatformError, Predicate, Record, type Schema } from 'effect';
+import type { Engine } from '#/engine';
+import type { makePlatform } from '#/host/platform';
+import type { makeUi } from '#/host/ui';
+import type { Ledger } from '#/session/ledger';
+import type { Ui } from '#/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Row<C extends RenderComponent, S, R, F> = (e: Frozen<RenderInput<C>>, state: S, next: (rewrite?: Partial<Frozen<RenderPropsOf[C]>>) => Effect.Effect<RenderElement, PlatformError.PlatformError>) => Effect.Effect<Element<R> | RenderElement, F | PlatformError.PlatformError, R>;
-type Render<S, R, F> = { readonly [C in Exclude<RenderComponent, 'Backdrop' | 'Pane'>]?: Row<C, S, R, F> } & {
-    readonly state: Stream.Stream<S, F, R>;
-    readonly Backdrop?: Record.ReadonlyRecord<ThemeScene['scene'], { readonly draw: Row<'Backdrop', S, R, F>; readonly pointer?: (e: Frozen<UiPointerInput>, state: S) => Effect.Effect<unknown, F, R> }>;
-    readonly Pane?: Record.ReadonlyRecord<PaneOpenArgs['id'], Omit<PaneOpenArgs, 'id'> & { readonly draw: Row<'Pane', S, R, F>; readonly closes?: Effect.Effect<boolean, F, R> }>;
-};
-interface Mod<A, E, F, S = never> {
-    readonly layer: Layer.Layer<A, E, Provided>;
-    readonly hooks: Pick<Table<A | Provided, F>, keyof ReturnType<typeof registerHooks>> & { readonly 'turn.step'?: StreamHook<'turn.step', A | Provided, F> };
-    readonly tools?: Record.ReadonlyRecord<string, Tool<A | Provided, F>>;
-    readonly agents?: Record.ReadonlyRecord<string, Agent>;
-    readonly band?: { readonly press: (key: string) => Effect.Effect<unknown, F, A | Provided> };
-    readonly render?: Render<S, A | Provided, F>;
+type Provided = Layer.Success<ReturnType<typeof makePlatform>> | Engine | Ui | Ledger;
+type Failure = Error | { readonly _tag: string };
+type Meta = 'budget' | 'signal' | 'origin';
+type HookEventName =
+    | 'session.start'
+    | 'session.end'
+    | 'session.compact'
+    | 'session.receive'
+    | 'session.stop'
+    | 'session.attach'
+    | 'session.detach'
+    | 'session.state'
+    | 'plugin.register'
+    | 'turn.start'
+    | 'turn.complete'
+    | 'agent.register'
+    | 'agent.offer'
+    | 'agent.spawn'
+    | 'agent.report'
+    | 'tool.describe'
+    | 'tool.offer'
+    | 'tool.check'
+    | 'tool.judge'
+    | 'tool.call'
+    | 'prompt.submit'
+    | 'prompt.section'
+    | 'prompt.context'
+    | 'prompt.attachment'
+    | 'prompt.edit'
+    | 'prompt.change'
+    | 'prompt.compose'
+    | 'prompt.fill'
+    | 'prompt.paint'
+    | 'prompt.suggest'
+    | 'skill.prompt'
+    | 'ui.press'
+    | 'ui.input'
+    | 'ui.select'
+    | 'ui.focus'
+    | 'ui.scroll'
+    | 'ui.tip'
+    | 'ui.offer'
+    | 'ui.message'
+    | 'ui.fault'
+    | 'classic.Stop'
+    | 'classic.SubagentStop'
+    | 'classic.Notification'
+    | 'classic.StopFailure'
+    | 'classic.PostCompact';
+type Proceed<N extends HookEventName | 'tool.run'> = ((input: Frozen<Args<N>>) => Effect.Effect<EventResult<N>, PlatformError.PlatformError>) & Pick<Next<N>, Meta>;
+type Hook<N extends HookEventName, R> = (e: Frozen<Args<N>>, next: Proceed<N>) => Effect.Effect<EventResult<N>, Failure, R>;
+type TurnStepNext = ((input: Frozen<Args<'turn.step'>>) => Channel.Channel<Chunk<'turn.step'>, Cause.UnknownError, EventResult<'turn.step'>>) &
+    Pick<StreamNext<'turn.step'>, Meta> & {
+        readonly reply: (result: Pick<TurnStepResult, 'answer' | 'toolUses'>) => Channel.Channel<Chunk<'turn.step'>, never, TurnStepResult>;
+    };
+type TurnStepHook<R> = (e: Frozen<Args<'turn.step'>>, next: TurnStepNext) => Channel.Channel<Chunk<'turn.step'>, Failure, EventResult<'turn.step'>, unknown, unknown, unknown, R>;
+type HookTable<R> = { readonly [N in HookEventName]?: Hook<N, R> | undefined } & { readonly 'turn.step'?: TurnStepHook<R> | undefined };
+interface ToolDefinition<D extends Schema.Decoder<unknown, R>, R> extends Omit<ToolSpec, 'name' | 'inputSchema'> {
+    readonly input: D;
+    run(input: NoInfer<D>['Type'], e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>): Effect.Effect<ToolCallResult, Failure, R>;
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-interface Tool<R, F> extends Omit<ToolSpec, 'name'> {
-    readonly run: (e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>) => Effect.Effect<ToolCallResult, F | Schema.SchemaError | PlatformError.PlatformError, R>;
-}
-interface Agent extends Omit<Parameters<EngineInterface['agent']['register']>[0], 'name'> {
+interface AgentDefinition extends Omit<Parameters<EngineInterface['agent']['register']>[0], 'name'> {
     readonly isOffered: boolean;
 }
-
-const Tool = <S extends Schema.Decoder<unknown>, R, F>(
-    input: S,
-    { run, ...spec }: Omit<ToolSpec, 'name' | 'inputSchema'> & { readonly run: (input: S['Type'], e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>) => Effect.Effect<ToolCallResult, F | PlatformError.PlatformError, R> },
-): Tool<R | S['DecodingServices'], F> => {
-    const decode = Schema.decodeUnknownEffect(input);
-    return { ...spec, inputSchema: AiTool.getJsonSchemaFromSchema(input), run: (e, next) => Effect.flatMap(decode(e), (decoded) => run(decoded, e, next)) };
+type ToolsFor<A> = Record.ReadonlyRecord<string, Schema.Decoder<unknown, NoInfer<A> | Provided>>;
+interface Mod<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>> {
+    readonly layer?: Layer.Layer<A, Failure, Provided>;
+    readonly hooks?: HookTable<NoInfer<A> | Provided>;
+    readonly tools?: { readonly [K in keyof T]: ToolDefinition<T[K], NoInfer<A> | Provided> };
+    readonly agents?: Record.ReadonlyRecord<string, AgentDefinition>;
+    readonly band?: Pick<NonNullable<Parameters<typeof makeUi<never, NoInfer<A> | Provided>>[1]['band']>, 'press'>;
+    readonly render?: Parameters<typeof makeUi<S, NoInfer<A> | Provided>>[1]['render'];
+}
+type FirstMod<A, Extra, S, T extends ToolsFor<A | Extra>> = Omit<Mod<NoInfer<A> | NoInfer<Extra>, S, T>, 'layer'> & {
+    readonly layer?: Layer.Layer<A, Failure, Provided>;
 };
+type ExtraMod<R, B = never, T extends ToolsFor<R | B> = ToolsFor<R | B>> = Omit<Mod<NoInfer<R> | NoInfer<B>, never, T>, 'band' | 'render' | 'layer'> & {
+    readonly layer?: Layer.Layer<B, Failure, Provided>;
+    readonly band?: never;
+    readonly render?: never;
+};
+type CombinedMod<A, S> = Omit<Mod<A, S>, 'layer' | 'hooks'> & {
+    readonly layer: Layer.Layer<A, Failure, Provided>;
+    readonly hooks: Required<HookTable<NoInfer<A> | Provided>>;
+};
+type LayerInput = Layer.Layer<never, Failure, Provided>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const reply = (e: Frozen<TurnStepInput>, { answer, toolUses }: Pick<TurnStepResult, 'answer' | 'toolUses'>) => {
-    const text = answer === '' ? [] : [{ kind: 'text', index: 0, text: answer } as const];
-    const stopReason = Array.isReadonlyArrayNonEmpty(toolUses) ? 'tool_use' : 'end_turn';
-    return Channel.fromIterable<Chunk<'turn.step'>, TurnStepResult>({
-        *[Symbol.iterator]() {
-            yield* text;
-            yield* toolUses.flatMap(
-                ({ name, input }, at) =>
-                    [
-                        { kind: 'tool', index: text.length + at, id: `toolu_${SecureRandom.uuidV7Unsafe().replaceAll('-', '')}`, name },
-                        { kind: 'input', index: text.length + at, json: JSON.stringify(input) },
-                    ] as const,
-            );
-            yield { kind: 'stop', stopReason, usage: null } as const;
-            return { turnId: e.turnId, index: e.index, answer, toolUses, stopReason, usage: null };
-        },
-    });
-};
+const attachNextMeta = <F extends object>(fn: F, next: Pick<Next, Meta>) => Object.defineProperty(Object.assign(fn, { budget: next.budget, signal: next.signal, origin: next.origin }), 'budget', { get: () => next.budget });
+const toPlatformError = (method: HookEventName) => (failure: Failure) => (PlatformError.isPlatformError(failure) ? failure : PlatformError.systemError({ _tag: 'Unknown', module: 'hook', method, description: Formatter.format(failure), cause: failure }));
+const toUnknownError = (error: Failure) => (Cause.isUnknownError(error) ? error : new Cause.UnknownError(error, 'turn.step hook failed'));
+const chainHook =
+    <N extends HookEventName, R>(name: N, outer: Hook<N, R>, inner: Hook<N, R>): Hook<N, R> =>
+    (e, next) =>
+        Effect.flatMap(Effect.context<R>(), (context) => {
+            const onward: Proceed<N> = attachNextMeta((input: Frozen<Args<N>>) => inner(input, next).pipe(Effect.provideContext(context), Effect.mapError(toPlatformError(name))), next);
+            return outer(e, onward);
+        });
+const chainTurnStep =
+    <R>(outer: TurnStepHook<R>, inner: TurnStepHook<R>): TurnStepHook<R> =>
+    (e, next) =>
+        Channel.unwrap(
+            Effect.map(Effect.context<R>(), (context) => {
+                const onward: TurnStepNext = Object.assign(
+                    attachNextMeta((input: Frozen<Args<'turn.step'>>) => inner(input, next).pipe(Channel.provideContext(context), Channel.mapError(toUnknownError)), next),
+                    { reply: next.reply },
+                );
+                return outer(e, onward);
+            }),
+        );
+const mergeEvent = <N extends HookEventName, R>(tables: readonly { readonly [K in N]?: Hook<K, R> | undefined }[], name: N): Hook<N, R> | undefined =>
+    Option.getOrUndefined(
+        Array.reduce(
+            Array.filter(
+                tables.map((table) => table[name]),
+                Predicate.isNotUndefined,
+            ),
+            Option.none<Hook<N, R>>(),
+            (acc, hook) => Option.some(Option.match(acc, { onNone: () => hook, onSome: (outer) => chainHook(name, outer, hook) })),
+        ),
+    );
+const mergeTurnStep = <R>(tables: readonly HookTable<R>[]): TurnStepHook<R> | undefined =>
+    Option.getOrUndefined(
+        Array.reduce(
+            Array.filter(
+                tables.map((table) => table['turn.step']),
+                Predicate.isNotUndefined,
+            ),
+            Option.none<TurnStepHook<R>>(),
+            (acc, hook) => Option.some(Option.match(acc, { onNone: () => hook, onSome: (outer) => chainTurnStep(outer, hook) })),
+        ),
+    );
+const mergeHooks = <R>(tables: readonly HookTable<R>[]): Required<HookTable<R>> => ({
+    'session.start': mergeEvent(tables, 'session.start'),
+    'session.end': mergeEvent(tables, 'session.end'),
+    'session.compact': mergeEvent(tables, 'session.compact'),
+    'session.receive': mergeEvent(tables, 'session.receive'),
+    'session.stop': mergeEvent(tables, 'session.stop'),
+    'session.attach': mergeEvent(tables, 'session.attach'),
+    'session.detach': mergeEvent(tables, 'session.detach'),
+    'session.state': mergeEvent(tables, 'session.state'),
+    'plugin.register': mergeEvent(tables, 'plugin.register'),
+    'turn.start': mergeEvent(tables, 'turn.start'),
+    'turn.complete': mergeEvent(tables, 'turn.complete'),
+    'turn.step': mergeTurnStep(tables),
+    'agent.register': mergeEvent(tables, 'agent.register'),
+    'agent.offer': mergeEvent(tables, 'agent.offer'),
+    'agent.spawn': mergeEvent(tables, 'agent.spawn'),
+    'agent.report': mergeEvent(tables, 'agent.report'),
+    'tool.describe': mergeEvent(tables, 'tool.describe'),
+    'tool.offer': mergeEvent(tables, 'tool.offer'),
+    'tool.check': mergeEvent(tables, 'tool.check'),
+    'tool.judge': mergeEvent(tables, 'tool.judge'),
+    'tool.call': mergeEvent(tables, 'tool.call'),
+    'prompt.submit': mergeEvent(tables, 'prompt.submit'),
+    'prompt.section': mergeEvent(tables, 'prompt.section'),
+    'prompt.context': mergeEvent(tables, 'prompt.context'),
+    'prompt.attachment': mergeEvent(tables, 'prompt.attachment'),
+    'prompt.edit': mergeEvent(tables, 'prompt.edit'),
+    'prompt.change': mergeEvent(tables, 'prompt.change'),
+    'prompt.compose': mergeEvent(tables, 'prompt.compose'),
+    'prompt.fill': mergeEvent(tables, 'prompt.fill'),
+    'prompt.paint': mergeEvent(tables, 'prompt.paint'),
+    'prompt.suggest': mergeEvent(tables, 'prompt.suggest'),
+    'skill.prompt': mergeEvent(tables, 'skill.prompt'),
+    'ui.press': mergeEvent(tables, 'ui.press'),
+    'ui.input': mergeEvent(tables, 'ui.input'),
+    'ui.select': mergeEvent(tables, 'ui.select'),
+    'ui.focus': mergeEvent(tables, 'ui.focus'),
+    'ui.scroll': mergeEvent(tables, 'ui.scroll'),
+    'ui.tip': mergeEvent(tables, 'ui.tip'),
+    'ui.offer': mergeEvent(tables, 'ui.offer'),
+    'ui.message': mergeEvent(tables, 'ui.message'),
+    'ui.fault': mergeEvent(tables, 'ui.fault'),
+    'classic.Stop': mergeEvent(tables, 'classic.Stop'),
+    'classic.SubagentStop': mergeEvent(tables, 'classic.SubagentStop'),
+    'classic.Notification': mergeEvent(tables, 'classic.Notification'),
+    'classic.StopFailure': mergeEvent(tables, 'classic.StopFailure'),
+    'classic.PostCompact': mergeEvent(tables, 'classic.PostCompact'),
+});
+
+function combine<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>>(first: Mod<A, S, T>): CombinedMod<A, S>;
+function combine<A = never, B = never, S = never, T extends ToolsFor<A | B> = ToolsFor<A | B>, T2 extends ToolsFor<A | B> = ToolsFor<A | B>>(first: FirstMod<A, B, S, T>, second: ExtraMod<A, B, T2>): CombinedMod<A | B, S>;
+function combine<A = never, B = never, C = never, S = never, T extends ToolsFor<A | B | C> = ToolsFor<A | B | C>, T2 extends ToolsFor<A | B | C> = ToolsFor<A | B | C>, T3 extends ToolsFor<A | B | C> = ToolsFor<A | B | C>>(
+    first: FirstMod<A, B | C, S, T>,
+    second: ExtraMod<A | C, B, T2>,
+    third: ExtraMod<A | B, C, T3>,
+): CombinedMod<A | B | C, S>;
+function combine<A = never, B = never, C = never, D = never, S = never, T extends ToolsFor<A | B | C | D> = ToolsFor<A | B | C | D>, T2 extends ToolsFor<A | B | C | D> = ToolsFor<A | B | C | D>, T3 extends ToolsFor<A | B | C | D> = ToolsFor<A | B | C | D>, T4 extends ToolsFor<A | B | C | D> = ToolsFor<A | B | C | D>>(
+    first: FirstMod<A, B | C | D, S, T>,
+    second: ExtraMod<A | C | D, B, T2>,
+    third: ExtraMod<A | B | D, C, T3>,
+    fourth: ExtraMod<A | B | C, D, T4>,
+): CombinedMod<A | B | C | D, S>;
+function combine<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput = Layer.Layer<never>, S = never>(
+    first: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L },
+    ...rest: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2; readonly band?: never; readonly render?: never })[]
+): CombinedMod<Layer.Success<L | L2>, S>;
+function combine<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput = Layer.Layer<never>, S = never>(
+    first: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L },
+    ...rest: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2; readonly band?: never; readonly render?: never })[]
+): CombinedMod<Layer.Success<L | L2>, S> {
+    const tailLayers = rest.map((item): L2 | Layer.Layer<never> => item.layer ?? Layer.empty);
+    const layer = Layer.mergeAll(first.layer ?? Layer.empty, ...tailLayers);
+    const hookTables: readonly HookTable<Layer.Success<L | L2> | Provided>[] = Array.filter([first.hooks, ...rest.map((item) => item.hooks)], Predicate.isNotUndefined);
+    const hooks = mergeHooks(hookTables);
+    const tools: Record.ReadonlyRecord<string, ToolDefinition<Schema.Decoder<unknown, Layer.Success<L | L2> | Provided>, Layer.Success<L | L2> | Provided>> = Record.fromEntries([first.tools, ...rest.map((item) => item.tools)].flatMap((declared) => (declared === undefined ? [] : Record.toEntries(declared))));
+    const agents = Record.fromEntries([first.agents, ...rest.map((item) => item.agents)].flatMap((declared) => (declared === undefined ? [] : Record.toEntries(declared))));
+    return {
+        layer,
+        hooks,
+        ...(Record.isEmptyReadonlyRecord(tools) ? {} : { tools }),
+        ...(Record.isEmptyReadonlyRecord(agents) ? {} : { agents }),
+        ...(first.band === undefined ? {} : { band: first.band }),
+        ...(first.render === undefined ? {} : { render: first.render }),
+    };
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function host<A, E, F extends Error | { readonly _tag: string }, S = never, const M extends readonly Pick<Mod<never, Error, F>, 'layer'>[] = []>(on: On, mod: Mod<A, E, F, S>, ...mods: M & { readonly [K in keyof M]: Omit<Mod<Layer.Success<M[K]['layer']>, Layer.Error<M[K]['layer']>, F>, 'band' | 'render'> }) {
-    const all: readonly Omit<Mod<A | Layer.Success<M[number]['layer']>, unknown, F, S>, 'layer'>[] = [mod, ...mods];
-    const blocked: Parameters<typeof blockOnce>[1] = Ref.makeUnsafe(HashSet.empty());
-    const instance: Instance<A | Layer.Success<M[number]['layer']>, E | Layer.Error<M[number]['layer']>, F, S> = {
-        layer: Layer.mergeAll(mod.layer, ...mods.map((each): M[number]['layer'] => each.layer)),
-        tables: [
-            {
-                'session.start': (e, next) => next(e),
-                'session.end': (e, next) =>
-                    Effect.ensuring(next(e), Effect.all([SubscriptionRef.set(instance.turns, HashSet.empty()), Ref.set(blocked, HashSet.empty()), Effect.suspend(() => Option.match(MutableRef.getAndSet(instance.live, Option.none()), { onNone: () => Effect.void, onSome: ({ runtime }) => runtime.disposeEffect }))])),
-                'session.compact': (e, next) =>
-                    Effect.tap(next(e), (result) => {
-                        const active = MutableRef.get(instance.live);
-                        return Option.isSome(active) && e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined ? active.value.ui.compact : Effect.void;
-                    }),
-                'turn.start': (e, next) => Effect.andThen(SubscriptionRef.update(instance.turns, HashSet.add(Option.fromUndefinedOr(e.agentId))), next(e)),
-                'turn.complete': (e, next) => Effect.andThen(SubscriptionRef.update(instance.turns, HashSet.remove(Option.fromUndefinedOr(e.agentId))), next(e)),
-            },
-            ...all.map(({ hooks }) => Struct.evolve(hooks, { 'classic.Stop': (hook) => hook && blockOnce(hook, blocked), 'classic.SubagentStop': (hook) => hook && blockOnce(hook, blocked) })),
-        ],
-        tools: Record.fromEntries(all.flatMap(({ tools = {} }) => Record.toEntries(tools))),
-        agents: Record.fromEntries(all.flatMap(({ agents = {} }) => Record.toEntries(agents))),
-        live: MutableRef.make(Option.none()),
-        turns: HashSet.empty<Option.Option<string>>().pipe(SubscriptionRef.make, Effect.runSync),
-        observedTheme: Ref.makeUnsafe<Instance<A, E, F, S>['observedTheme'] extends Ref.Ref<infer T> ? T : never>([0, Option.none()]),
-        render: Option.fromUndefinedOr(mod.render),
-        band: Option.map(Option.fromUndefinedOr(mod.band), (pressed) => ({ ...pressed, rows: Ref.makeUnsafe({}) })),
-    };
-    const { matchers, hooks: bodies } = route(instance.tools, instance.agents);
-    registerHooks(on, instance);
-    on('theme.*', ($, e, next) => {
-        const { plugin } = next.origin;
-        return plugin === $.plugin.name
-            ? next(e)
-            : next(e).then((answer) =>
-                  answer.deny === undefined
-                      ? Effect.runSync(
-                            Effect.as(
-                                Ref.update(instance.observedTheme, ([rev]) => [rev + 1, next.is('theme.set', e) ? Option.some({ plugin, attributes: e }) : Option.none()] as const),
-                                answer,
-                            ),
-                        )
-                      : answer,
-              );
-    }).catch(recover);
-    all.flatMap(({ hooks }) => Option.toArray(Option.fromUndefinedOr(hooks['turn.step']))).forEach((step) => {
-        // @effect-diagnostics-next-line asyncFunction:off
-        on('turn.step', async function* ($, e, next) {
-            return yield* stream(e, next, step, start($, instance).runtime);
-        });
-    });
-    if (!Record.isEmptyReadonlyRecord(instance.tools)) {
-        on('tool.run', matchers['tool.run'], ($, e, next) => serve($, instance, e, next, [bodies])).catch(($, e, next) => (next.called ? recover($, e, next) : { deny: `${e.tool} hook failed: ${next.error.kind}` }));
-    }
-    if (!Record.isEmptyReadonlyRecord(instance.agents)) {
-        on('agent.offer', matchers['agent.offer'], ($, e, next) => serve($, instance, e, next, [bodies])).catch(($, e, next) => (next.called ? recover($, e, next) : { isOffered: false }));
-    }
-    if (Option.isSome(instance.render)) {
-        on('ui.render', { component: Struct.keys(Struct.omit(instance.render.value, ['state'])) }, ($, e, next) => {
-            const active = start($, instance);
-            return settle(active.runtime, active.ui.draw($.ui.resolve(e), e, next), next.signal);
-        }).catch(recover);
-    }
-    if (Option.exists(instance.render, (table) => table.Backdrop !== undefined)) {
-        on('ui.pointer', (_, e, next) => {
-            const active = MutableRef.get(instance.live);
-            return Option.isNone(active) ? next(e) : settle(active.value.runtime, active.value.ui.pointer(e, next), next.signal);
-        }).catch(recover);
-    }
-    const paneRows = Option.flatMapNullishOr(instance.render, Struct.get('Pane'));
-    if (Option.isSome(paneRows)) {
-        on('ui.close', ($, e, next) => {
-            if (paneRows.value[e.id]?.closes === undefined) {
-                return next(e);
-            }
-            const active = start($, instance);
-            return settle(active.runtime, active.ui.closePane(e, next), next.signal);
-        }).catch(recover);
-    }
-    if (Option.isSome(instance.band)) {
-        on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => drawBand($, instance, e, next)).catch(recover);
-    }
-}
+const Mod = { combine } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export type { Element } from '#/element';
-export { type Agent, host, type Mod, type Render, reply, type Row, Tool };
+export { Mod };

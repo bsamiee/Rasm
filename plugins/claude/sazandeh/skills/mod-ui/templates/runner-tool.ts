@@ -1,5 +1,6 @@
+import type { Element } from '@rasm/claude-code/element';
 import { Engine } from '@rasm/claude-code/engine';
-import { type Element, host, Tool } from '@rasm/claude-code/mod';
+import { mount } from '@rasm/claude-code/mount';
 import type { AgentReportInput, On } from 'claude-code';
 import { Context, Effect, Layer, Option, Record, Schema, Stream, SubscriptionRef } from 'effect';
 
@@ -41,7 +42,7 @@ const launch = Effect.fnUntraced(function* (question: string, call: string, loop
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function register(on: On) {
-    host(on, {
+    mount(on, {
         layer: Runs.layer,
         hooks: {
             'tool.check': (e, next) =>
@@ -60,11 +61,12 @@ function register(on: On) {
                 ),
         },
         tools: {
-            [NAMES.tool]: Tool(Survey, {
+            [NAMES.tool]: {
+                input: Survey,
                 description: 'Starts a read-only agent that answers a question from files of the working directory, returns its agent id at once, and reports to this loop when it ends',
                 isDeferred: false,
                 run: ({ question }, e) => Effect.catchNoSuchElement(launch(question, e.tool_use_id, Option.fromUndefinedOr(e.agentId))).pipe(Effect.map(Option.getOrElse(() => ({ deny: `${NAMES.tool}: refused, agent type ${NAMES.agent} is not registered` })))),
-            }),
+            },
         },
         agents: {
             [NAMES.agent]: {

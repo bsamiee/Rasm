@@ -1,5 +1,5 @@
 import type { Args, Frozen } from 'claude-code';
-import { Array, Context, Data, Effect, FileSystem, Formatter, Glob, HashMap, HashSet, Layer, Option, Path, type PlatformError, Predicate, Record, Ref, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import { Array, Context, Data, Effect, FileSystem, Formatter, Glob, HashMap, HashSet, Layer, Option, Path, Predicate, Record, Ref, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { KeyValueStore } from 'effect/persistence';
 import type { Mod } from '#/mod';
@@ -112,7 +112,7 @@ class Skills extends Context.Service<
             Effect.catchCause((cause) => Effect.logWarning('skills unread', cause).pipe(Effect.annotateLogs({ plugin: e.name, root: e.root }))),
             Effect.when(Path.Path.useSync((path) => path.isAbsolute(e.root))),
         );
-    static readonly mod: Mod<Skills, never, PlatformError.PlatformError> = {
+    static readonly mod: Mod<Skills> = {
         layer: Layer.effect(
             Skills,
             KeyValueStore.KeyValueStore.useSync((store) => ({

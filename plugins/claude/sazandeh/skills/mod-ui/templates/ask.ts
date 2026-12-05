@@ -1,5 +1,5 @@
 import type { Element } from '@rasm/claude-code/element';
-import { host } from '@rasm/claude-code/mod';
+import { mount } from '@rasm/claude-code/mount';
 import { Ui } from '@rasm/claude-code/ui';
 import type { On } from 'claude-code';
 import { Context, Duration, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from 'effect';
@@ -54,7 +54,7 @@ const decide = (url: string) =>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function register(on: On) {
-    host(on, {
+    mount(on, {
         layer: Asking.layer,
         hooks: {
             'tool.call': (e, next) =>

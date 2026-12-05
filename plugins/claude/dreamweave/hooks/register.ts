@@ -3,11 +3,11 @@ import { Policy } from '@rasm/agent-policy/policy';
 import { Report } from '@rasm/agent-report';
 import { enforce } from '@rasm/claude-code/enforcement';
 import { Engine } from '@rasm/claude-code/engine';
-import { host } from '@rasm/claude-code/mod';
+import { mount } from '@rasm/claude-code/mount';
 import { run } from '@rasm/process/run';
 import type { Invocation } from '@rasm/shell/invocation';
 import type { On } from 'claude-code';
-import { Array, Duration, Effect, Equal, FileSystem, Glob, HashSet, Layer, Match, Option, Path, Predicate, Record, Ref, Schema, Semaphore } from 'effect';
+import { Array, Duration, Effect, Equal, FileSystem, Glob, HashSet, Match, Option, Path, Predicate, Record, Ref, Schema, Semaphore } from 'effect';
 import { skills } from '#/hooks/skills';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -128,10 +128,9 @@ function register(on: On) {
     const [memories, read, lock] = [Ref.makeUnsafe<readonly Memory[]>([]), Ref.makeUnsafe<Opened>(HashSet.empty()), Semaphore.makeUnsafe(1)];
     const queued = Semaphore.withPermit(lock);
     const refreshed = (root: string) => Effect.tap(queued(regenerate(root, memories)), () => Engine.use((engine) => engine.invalidate('prompt.context')));
-    host(
+    mount(
         on,
         {
-            layer: Layer.empty,
             hooks: {
                 'prompt.section': (e, next) =>
                     e.name === 'memory'
@@ -175,21 +174,19 @@ function register(on: On) {
                     yield* Engine.use((engine) => engine.deliver(Engine.Delivery.Note({ text: report, agent: Option.none() })));
                     return answer;
                 }),
+                'classic.PostCompact': (e, next) =>
+                    Effect.andThen(
+                        Ref.update(
+                            read,
+                            HashSet.filter((entry) => !Equal.equals(entry.agent, Option.fromUndefinedOr(e.agent_id))),
+                        ),
+                        next(e),
+                    ),
             },
         },
         skills,
         enforce(triggers(told(memories, read))),
     );
-    on('classic.PostCompact', (_, e, next) => {
-        const agent = Option.fromUndefinedOr(e.agent_id);
-        Effect.runSync(
-            Ref.update(
-                read,
-                HashSet.filter((entry) => !Equal.equals(entry.agent, agent)),
-            ),
-        );
-        return next(e);
-    });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

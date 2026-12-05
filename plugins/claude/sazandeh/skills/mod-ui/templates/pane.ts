@@ -1,5 +1,5 @@
 import type { Element } from '@rasm/claude-code/element';
-import { host } from '@rasm/claude-code/mod';
+import { mount } from '@rasm/claude-code/mount';
 import { Ui } from '@rasm/claude-code/ui';
 import type { On, RenderPropsOf } from 'claude-code';
 import { Context, Data, Duration, Effect, Layer, Option, Predicate, Record, Stream, SubscriptionRef } from 'effect';
@@ -101,7 +101,7 @@ const form = (held: Held): Drawn => ({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function register(on: On) {
-    host(on, {
+    mount(on, {
         layer: Calls.layer,
         hooks: {
             'tool.call': (e, next) => {

@@ -1,8 +1,8 @@
 import { Engine } from '@rasm/claude-code/engine';
-import { host } from '@rasm/claude-code/mod';
+import { mount } from '@rasm/claude-code/mount';
 import { HandlesApi } from '@rasm/mcp/handles';
 import type { On, ToolMcpServer } from 'claude-code';
-import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Function, HashMap, HashSet, Layer, Option, type PlatformError, Record, Ref, Result, Stream, Struct, SynchronizedRef } from 'effect';
+import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Function, HashMap, HashSet, Layer, Option, Record, Ref, Result, Stream, Struct, SynchronizedRef } from 'effect';
 import { HttpClient, HttpClientError, HttpClientRequest, HttpStatus } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
 import { Host, NetAddress } from 'effect/net';
@@ -148,7 +148,7 @@ const owns =
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function register(on: On) {
-    host<Bindings, never, PlatformError.PlatformError | HttpClientError.HttpClientError>(on, {
+    mount(on, {
         layer: Bindings.layer,
         hooks: {
             'agent.report': (e, next) =>

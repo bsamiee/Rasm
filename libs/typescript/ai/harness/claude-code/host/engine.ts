@@ -1,9 +1,10 @@
 import type { AgentCallArgs, AgentInfo, AgentStatus, EngineInterface, InvalidatableEventName, NotifyOptions, SessionMessage, ToastOptions, ToolSpec } from 'claude-code';
 import { Array, ByteSize, type Data, Effect, Equivalence, Exit, Formatter, Function, HashSet, Match, Option, PlatformError, Record, Ref, Result, Semaphore, Struct, SubscriptionRef } from 'effect';
 import { call } from '#/host/call';
-import type { Agent } from '#/mod';
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+type AgentSpec = Omit<Parameters<EngineInterface['agent']['register']>[0], 'name'> & { readonly isOffered: boolean };
 
 type Delivery = Data.TaggedEnum<{
     Toast: { readonly text: Option.Option<string>; readonly options?: ToastOptions };
@@ -40,7 +41,7 @@ function makeEngine(
     turns: SubscriptionRef.SubscriptionRef<HashSet.HashSet<Option.Option<string>>>,
     band: Option.Option<Ref.Ref<Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string>>>>,
     tools: Record.ReadonlyRecord<string, Omit<ToolSpec, 'name'>>,
-    agents: Record.ReadonlyRecord<string, Agent>,
+    agents: Record.ReadonlyRecord<string, AgentSpec>,
 ) {
     const bandPermits = Semaphore.makeUnsafe(1);
     const notifyPermits = Semaphore.makeUnsafe(1);
@@ -143,7 +144,7 @@ function makeEngine(
         turns: SubscriptionRef.changes(turns),
     };
     const registerTool = (name: string, spec: Omit<ToolSpec, 'name'>) => $.tool.register({ ...spec, name });
-    const registerAgent = (name: string, { isOffered: _isOffered, ...spec }: Agent) => $.agent.register({ ...spec, name });
+    const registerAgent = (name: string, { isOffered: _isOffered, ...spec }: AgentSpec) => $.agent.register({ ...spec, name });
     return Effect.gen(function* () {
         if (Option.isSome(band)) {
             const rows = band.value;
