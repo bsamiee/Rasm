@@ -86,9 +86,8 @@ extension Pasteboard {
     init?(_ name: NSPasteboard.Name, since changeCount: Int, writer process: pid_t, selectionBefore: String? = nil) async throws(ApplicationFailure) {
         guard NSPasteboard(name: name).changeCount != changeCount else { return nil }
         let read = try await Pasteboard(name, reading: true)
-        let current: Int = NSPasteboard(name: name).changeCount
         let written: (server: ProcessInstance, changeCount: Int)? = Self.writes.withLock { writes in writes[name] }
-        let own: Bool = written.map { (write: (server: ProcessInstance, changeCount: Int)) -> Bool in !write.server.hasExited && write.changeCount == current } ?? false
+        let own: Bool = written.map { (write: (server: ProcessInstance, changeCount: Int)) -> Bool in !write.server.hasExited && write.changeCount == read.changeCount } ?? false
         let selected = { () throws(ApplicationFailure) -> String? in
             do throws(ApplicationFailure) {
                 return try AXUIElementCreateApplication(process).elements(.focusedUIElement).first?.value(.selectedText)?.text
@@ -112,52 +111,84 @@ extension Pasteboard {
 
     package init(_ name: NSPasteboard.Name, reading: Bool) async throws(ApplicationFailure) {
         let board = NSPasteboard(name: name)
-        var changeCount: Int = board.changeCount
-        let accessBehavior: NSPasteboard.AccessBehavior = board.accessBehavior
-        if let last = Self.reads.withLock({ reads in reads[name] }), !last.server.hasExited, last.reading == reading, last.read.changeCount == changeCount, last.read.accessBehavior == accessBehavior {
+        let initialCount: Int = board.changeCount
+        let initialBehavior: NSPasteboard.AccessBehavior = board.accessBehavior
+        if let last = Self.reads.withLock({ reads in reads[name] }), !last.server.hasExited, last.reading == reading, last.read.changeCount == initialCount,
+            last.read.accessBehavior == initialBehavior
+        {
             self = last.read
             return
         }
         let server: ProcessInstance? = try Self.server(of: name)
-        var types: [NSPasteboard.PasteboardType] = board.types ?? []
-        var concealed: Bool = !concealing.isDisjoint(with: types)
         let patterns: Set<__NSPasteboardDetectionPattern> = [
             .__probableWebURL, .__probableWebSearch, .__number, .__link, .__phoneNumber, .__emailAddress, .__postalAddress, .__calendarEvent, .__shipmentTrackingNumber, .__flightNumber,
             .__moneyAmount,
         ]
         let metadata: Set<PartialKeyPath<NSPasteboard.DetectedMetadata>> = [\.contentType]
-        let detected: (patterns: Set<__NSPasteboardDetectionPattern>, contentType: UTType?)
-        do {
-            let found: Set<__NSPasteboardDetectionPattern> = try await concealed ? [] : board.__detectPatterns(forPatterns: patterns)
-            let file: UTType? = try await concealed || !types.contains(.fileURL) ? nil : board.detectedMetadata(for: metadata).contentType
-            detected = (found, file)
-        } catch let error as CocoaError where error.code.rawValue == NSPasteboardContentsNotAvailableError {
-            detected = ([], nil)
-        } catch {
-            throw ApplicationFailure(subject: "pasteboard \(name.rawValue)", reason: .foundation(error as NSError))
-        }
-        let currentCount: Int = board.changeCount
-        if currentCount != changeCount {
-            changeCount = currentCount
-            types = board.types ?? []
-            concealed = !concealing.isDisjoint(with: types)
-        }
-        let content: Content? =
-            switch (concealed, reading && types.contains(.string), accessBehavior) {
-                case (true, _, _): .concealed
-                case (false, false, _): nil
-                case (false, true, .alwaysAllow): board.string(forType: .string).map(Content.text(value:))
-                case (false, true, _): .withheld
+        let maxAttempts = 3
+        for _ in 0..<maxAttempts {
+            let changeCount: Int = board.changeCount
+            let accessBehavior: NSPasteboard.AccessBehavior = board.accessBehavior
+            if let last = Self.reads.withLock({ reads in reads[name] }), !last.server.hasExited, last.reading == reading, last.read.changeCount == changeCount,
+                last.read.accessBehavior == accessBehavior
+            {
+                self = last.read
+                return
             }
+            let types: [NSPasteboard.PasteboardType] = board.types ?? []
+            let concealed: Bool = !concealing.isDisjoint(with: types)
+            let detected: (patterns: Set<__NSPasteboardDetectionPattern>, contentType: UTType?)
+            do {
+                let found: Set<__NSPasteboardDetectionPattern> = try await concealed ? [] : board.__detectPatterns(forPatterns: patterns)
+                let file: UTType? = try await concealed || !types.contains(.fileURL) ? nil : board.detectedMetadata(for: metadata).contentType
+                detected = (found, file)
+            } catch let error as CocoaError where error.code.rawValue == NSPasteboardContentsNotAvailableError {
+                detected = ([], nil)
+            } catch {
+                throw ApplicationFailure(subject: "pasteboard \(name.rawValue)", reason: .foundation(error as NSError))
+            }
+            let content: Content? = Self.readContent(from: board, types: types, concealed: concealed, reading: reading, accessBehavior: accessBehavior)
+            if board.changeCount == changeCount, board.accessBehavior == accessBehavior {
+                self.init(
+                    locator: Self.locator(of: name),
+                    changeCount: changeCount,
+                    types: types.map(\.rawValue),
+                    accessBehavior: accessBehavior,
+                    detectedPatterns: concealed ? [] : detected.patterns.map(\.rawValue).sorted(),
+                    contentType: concealed ? nil : detected.contentType?.identifier,
+                    content: content,
+                )
+                Self.reads.withLock { reads in reads[name] = server.map { server in (server, reading, self) } }
+                return
+            }
+        }
+        let finalCount: Int = board.changeCount
+        let finalBehavior: NSPasteboard.AccessBehavior = board.accessBehavior
+        let finalTypes: [NSPasteboard.PasteboardType] = board.types ?? []
+        let finalConcealed: Bool = !concealing.isDisjoint(with: finalTypes)
         self.init(
             locator: Self.locator(of: name),
-            changeCount: changeCount,
-            types: types.map(\.rawValue),
-            accessBehavior: accessBehavior,
-            detectedPatterns: concealed ? [] : detected.patterns.map(\.rawValue).sorted(),
-            contentType: concealed ? nil : detected.contentType?.identifier,
-            content: content,
+            changeCount: finalCount,
+            types: finalTypes.map(\.rawValue),
+            accessBehavior: finalBehavior,
+            detectedPatterns: [],
+            contentType: nil,
+            content: Self.readContent(from: board, types: finalTypes, concealed: finalConcealed, reading: reading, accessBehavior: finalBehavior),
         )
-        Self.reads.withLock { reads in reads[name] = server.map { server in (server, reading, self) } }
+    }
+
+    private static func readContent(
+        from board: NSPasteboard,
+        types: [NSPasteboard.PasteboardType],
+        concealed: Bool,
+        reading: Bool,
+        accessBehavior: NSPasteboard.AccessBehavior,
+    ) -> Content? {
+        switch (concealed, reading && types.contains(.string), accessBehavior) {
+            case (true, _, _): .concealed
+            case (false, false, _): nil
+            case (false, true, .alwaysAllow): board.string(forType: .string).map(Content.text(value:))
+            case (false, true, _): .withheld
+        }
     }
 }

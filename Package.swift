@@ -143,7 +143,7 @@ let modules: [Target] = [
         name: "Automation",
         dependencies: [
             "AppleEvents", "Applications", "CodeSigning", "Concurrency", "Diagnostics", "Encoding", "Files", "Host", "Privacy", "Processes", "SPI", "Telemetry",
-            .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "Logging", package: "swift-log"),
             .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "Subprocess", package: "swift-subprocess"),
@@ -154,7 +154,7 @@ let modules: [Target] = [
     .target(
         name: "AutomationServer",
         dependencies: [
-            "AppleEvents", "Applications", "Automation", "CodeSigning", "Diagnostics", "Encoding", "Host", "Launchd", "Privacy", "Processes", "RPC", "Telemetry",
+            "AppleEvents", "Applications", "Automation", "Diagnostics", "Encoding", "Host", "Launchd", "Privacy", "Processes", "RPC", "Telemetry",
             .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
             .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
             .product(name: "Tracing", package: "swift-distributed-tracing"), .product(name: "UnixSignals", package: "swift-service-lifecycle"),

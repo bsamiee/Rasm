@@ -114,10 +114,12 @@ package enum Recording {
                 let frame: Self = shown[index]
                 let changed: CGRect? = index == shown.startIndex ? nil : frame.changed
                 let shot: Capture = frame.screenshot
-                let scale = CGAffineTransform(scaleX: CGFloat(shot.image.width) / shot.frame.width, y: CGFloat(shot.image.height) / shot.frame.height)
-                let whole = CGRect(x: 0, y: 0, width: shot.image.width, height: shot.image.height)
                 let cropped: Capture? = (index < shown.endIndex - 1 ? changed : nil).flatMap { change in
+                    guard shot.image.width > 0, shot.image.height > 0, shot.frame.width > 0, shot.frame.height > 0 else { return nil }
+                    let scale = CGAffineTransform(scaleX: CGFloat(shot.image.width) / shot.frame.width, y: CGFloat(shot.image.height) / shot.frame.height)
+                    let whole = CGRect(x: 0, y: 0, width: shot.image.width, height: shot.image.height)
                     let pixels: CGRect = change.offsetBy(dx: -shot.frame.minX, dy: -shot.frame.minY).applying(scale).integral.intersection(whole)
+                    guard !pixels.isNull, !pixels.isEmpty else { return nil }
                     return shot.image.cropping(to: pixels).map { image in
                         let area: CGRect = pixels.applying(scale.inverted()).offsetBy(dx: shot.frame.minX, dy: shot.frame.minY)
                         return Capture(image: image, frame: area, windows: shot.windows, backingStore: shot.backingStore, document: shot.document, activation: shot.activation, recognized: nil)
@@ -153,6 +155,12 @@ final class CaptureStreamDelegate: NSObject, SCStreamOutput, SCStreamDelegate, S
 
     func finish() { broadcast.finish() }
 
+    func close() {
+        broadcast.finish()
+        first.continuation.finish()
+        outcomes.continuation.finish()
+    }
+
     // --- [DELEGATE]
 
     func stream(_: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of _: SCStreamOutputType) {
@@ -162,7 +170,7 @@ final class CaptureStreamDelegate: NSObject, SCStreamOutput, SCStreamDelegate, S
         let scale: CGFloat? = info?[.scaleFactor] as? CGFloat
         let shrink: CGFloat? = info?[.contentScale] as? CGFloat
         let placing: CGAffineTransform? =
-            if let content, let scale, let shrink {
+            if let content, let scale, let shrink, scale > 0, shrink > 0 {
                 CGAffineTransform(translationX: area.minX - content.minX / shrink, y: area.minY - content.minY / shrink).scaledBy(x: 1 / (scale * shrink), y: 1 / (scale * shrink))
             } else {
                 nil
@@ -187,23 +195,35 @@ final class CaptureStreamDelegate: NSObject, SCStreamOutput, SCStreamDelegate, S
             return
         }
         let displayed = info?[.displayTime] as? UInt64
-        let elapsed: CMTime? = displayed.map { displayed in CMClock.hostTimeClock.time - CMClock.convertSystemUnitsToHostTime(displayed) }
-        let timestamp = Date(timeIntervalSinceNow: -(elapsed?.seconds ?? 0))
+        let elapsed: TimeInterval =
+            displayed
+            .map { displayed in (CMClock.hostTimeClock.time - CMClock.convertSystemUnitsToHostTime(displayed)).seconds }
+            .flatMap { seconds in seconds.isFinite ? seconds : nil } ?? 0
+        let timestamp = Date(timeIntervalSinceNow: -elapsed)
         let frame = Frame(status: status, at: timestamp, dirty: dirty, image: image)
-        if image != nil { first.continuation.yield(.success(frame)) }
+        if image != nil {
+            first.continuation.yield(.success(frame))
+            first.continuation.finish()
+        }
         broadcast.yield(frame)
     }
 
     func stream(_: SCStream, didStopWithError error: any Error) { fail(.foundation(error as NSError)) }
 
-    func recordingOutputDidFinishRecording(_: SCRecordingOutput) { outcomes.continuation.yield(.success(())) }
+    func recordingOutputDidFinishRecording(_: SCRecordingOutput) {
+        outcomes.continuation.yield(.success(()))
+        outcomes.continuation.finish()
+    }
 
     func recordingOutput(_: SCRecordingOutput, didFailWithError error: any Error) { fail(.foundation(error as NSError)) }
 
     private func fail(_ reason: ApplicationFailure.Reason) {
         let failure = ApplicationFailure(subject: subject, reason: reason)
         first.continuation.yield(.failure(failure))
+        first.continuation.finish()
         outcomes.continuation.yield(.failure(failure))
+        outcomes.continuation.finish()
+        broadcast.finish()
     }
 }
 
@@ -237,6 +257,7 @@ extension ApplicationSession {
             let (windows, display): ([SCWindow], SCDisplay) =
                 switch joint.content {
                     case .composite(_, let windows, let displays) where displays.count == 1: (windows, displays[0])
+                    case .composite(_, _, let displays) where displays.isEmpty: throw unshown
                     case .composite, .displays: throw ApplicationFailure(subject: subject, reason: .spansDisplays)
                     case .region, .backingStore: throw unshown
                 }
@@ -247,6 +268,7 @@ extension ApplicationSession {
             let others: [SCRunningApplication] = content.applications.filter { running in running.processID != application.processID }
             let filter = SCContentFilter(display: display, excludingApplications: others, exceptingWindows: [])
             let shown: CGRect = joint.frame.intersection(display.frame)
+            guard !shown.isEmpty else { throw unshown }
             let size: (width: Int, height: Int) = CapturePlan(content: joint.content, frame: shown, subject: joint.subject).fit(at: CGFloat(filter.pointPixelScale), longestSide: longestSide)
             let configuration = SCStreamConfiguration()
             configuration.showsCursor = false
@@ -272,9 +294,24 @@ extension ApplicationSession {
             let activity = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated], reason: subject)
             defer { ProcessInfo.processInfo.endActivity(activity) }
             let sampleQueue = DispatchQueue(label: "\(CaptureStreamDelegate.self).samples", qos: .userInitiated)
+            var streamOutputAdded = false
+            var recordingOutputAdded = false
+            defer {
+                if recordingOutputAdded, let recorder {
+                    do { try stream.removeRecordingOutput(recorder) } catch {}
+                }
+                if streamOutputAdded {
+                    do { try stream.removeStreamOutput(output, type: .screen) } catch {}
+                }
+                output.close()
+            }
             do {
                 try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: sampleQueue)
-                _ = try recorder.map(stream.addRecordingOutput)
+                streamOutputAdded = true
+                if let recorder {
+                    try stream.addRecordingOutput(recorder)
+                    recordingOutputAdded = true
+                }
             } catch {
                 throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
             }

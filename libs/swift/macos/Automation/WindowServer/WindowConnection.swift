@@ -120,15 +120,12 @@ final class WindowServerConnection: Sendable {
         var requested: Result<Void, ApplicationFailure> = .success(())
         var subscribers: [UUID: Subscriber] = [:]
 
-        mutating func request(_ listed: Result<[CGWindowID: pid_t], ApplicationFailure>, on connection: SLSConnectionID) {
-            let answered: Result<Void, ApplicationFailure> = listed.flatMap { (listed: [CGWindowID: pid_t]) -> Result<Void, ApplicationFailure> in
-                let windows: [CGWindowID] = Array(listed.keys)
-                let answer: CGError = unsafe SLSRequestNotificationsForWindows(connection, windows, Int32(windows.count))
-                return answer == .success ? .success(()) : .failure(ApplicationFailure(subject: "window notifications", reason: .windowServer(answer)))
+        mutating func recordRequest(_ answered: Result<Void, ApplicationFailure>) -> (failure: ApplicationFailure, targets: [AsyncStream<Result<Notice, ApplicationFailure>>.Continuation])? {
+            guard case .success = exchange(&requested, with: answered), case .failure(let failure) = answered else { return nil }
+            let targets: [AsyncStream<Result<Notice, ApplicationFailure>>.Continuation] = subscribers.values.compactMap { subscriber in
+                subscriber.notifications.isDisjoint(with: WindowNotification.windowed) ? nil : subscriber.continuation
             }
-            if case .success(let updated) = listed { owners = updated }
-            guard case .success = exchange(&requested, with: answered), case .failure(let failure) = answered else { return }
-            for subscriber in subscribers.values where !subscriber.notifications.isDisjoint(with: WindowNotification.windowed) { subscriber.continuation.yield(.failure(failure)) }
+            return (failure, targets)
         }
     }
 
@@ -141,7 +138,8 @@ final class WindowServerConnection: Sendable {
         static let notify: SLSConnectionNotifyProc = { code, data, length, context, _ in
             guard let notification = SLSWindowNotification(rawValue: code).flatMap({ type in WindowNotification.byWire[type] }), let context = unsafe context else { return }
             let state: State = unsafe Unmanaged<State>.fromOpaque(context).takeUnretainedValue()
-            let payload: RawSpan = unsafe UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : length).bytes
+            let count: Int = unsafe data == nil || length < 0 ? 0 : length
+            let payload: RawSpan = unsafe UnsafeRawBufferPointer(start: data, count: count).bytes
             let fields: Result<(window: CGWindowID?, owner: pid_t?, space: UInt64?), ApplicationFailure> = notification.fields(of: payload)
             let read: (window: CGWindowID?, owner: pid_t?, space: UInt64?)? = if case .success(let read) = fields { read } else { nil }
             let owner: pid_t? = read?.owner ?? read?.window.flatMap { window in state.owner(of: window, after: notification) }
@@ -171,7 +169,7 @@ final class WindowServerConnection: Sendable {
 
         let connection: SLSConnectionID
         let runLoopSource: Mutex<RunLoopSource?>
-        let registered: Mutex<[SLSWindowNotification]>
+        let registered: Mutex<(wires: [SLSWindowNotification], closed: Bool)>
         let held: Mutex<Held> = Mutex(Held())
 
         init() throws(ApplicationFailure) {
@@ -183,30 +181,35 @@ final class WindowServerConnection: Sendable {
             let listened: CGError = unsafe SLSGetEventPort(connection, &port)
             var context = unsafe CFMachPortContext(version: 0, info: UnsafeMutableRawPointer(bitPattern: Int(connection)), retain: nil, release: nil, copyDescription: nil)
             let created: CFMachPort? = unsafe listened == .success ? CFMachPortCreateWithPort(nil, port, Self.drain, &context, nil) : nil
-            let attached: RunLoopSource? = created.flatMap { created in RunLoopSource(port: created) }
-            guard let attached else {
-                if let created {
-                    CFMachPortInvalidate(created)
-                } else if port != mach_port_t(MACH_PORT_NULL) {
+            guard let created else {
+                if port != mach_port_t(MACH_PORT_NULL) {
                     _ = unsafe mach_port_deallocate(mach_task_self_, port)
                 }
                 let failure = ApplicationFailure(subject: subject, reason: listened == .success ? .refused : .windowServer(listened))
                 throw Self.release(connection).map { unreleased in ApplicationFailure(subject: subject, reason: .attempts([failure, unreleased])) } ?? failure
             }
             self.connection = connection
-            runLoopSource = Mutex(attached)
-            registered = Mutex([])
+            runLoopSource = Mutex(nil)
+            registered = Mutex(([], false))
             var installed: [SLSWindowNotification] = []
             for wire in WindowNotification.byWire.keys {
                 let answer: CGError = unsafe SLSRegisterConnectionNotifyProc(connection, Self.notify, wire.rawValue, Unmanaged.passUnretained(self).toOpaque())
                 if answer != .success {
-                    registered.withLock { list in list = installed }
+                    registered.withLock { state in state.wires = installed }
+                    CFMachPortInvalidate(created)
                     let failure = ApplicationFailure(subject: subject, reason: .windowServer(answer))
                     throw close().map { unreleased in ApplicationFailure(subject: subject, reason: .attempts([failure, unreleased])) } ?? failure
                 }
                 installed.append(wire)
             }
-            registered.withLock { list in list = installed }
+            registered.withLock { state in state.wires = installed }
+            guard let attached = RunLoopSource(port: created) else {
+                CFMachPortInvalidate(created)
+                let failure = ApplicationFailure(subject: subject, reason: .refused)
+                throw close().map { unreleased in ApplicationFailure(subject: subject, reason: .attempts([failure, unreleased])) } ?? failure
+            }
+            var pending: RunLoopSource? = attached
+            runLoopSource.withLock { held in held = pending.take() }
         }
 
         private static func release(_ connection: SLSConnectionID) -> ApplicationFailure? {
@@ -215,7 +218,12 @@ final class WindowServerConnection: Sendable {
         }
 
         func close() -> ApplicationFailure? {
-            let wires: [SLSWindowNotification] = registered.withLock { list in exchange(&list, with: []) }
+            let wires: [SLSWindowNotification]? = registered.withLock { state in
+                guard !state.closed else { return nil }
+                state.closed = true
+                return exchange(&state.wires, with: [])
+            }
+            guard let wires else { return nil }
             for wire in wires {
                 _ = unsafe SLSRemoveConnectionNotifyProc(connection, Self.notify, wire.rawValue, Unmanaged.passUnretained(self).toOpaque())
             }
@@ -223,15 +231,34 @@ final class WindowServerConnection: Sendable {
             return Self.release(connection)
         }
 
+        func requestWindowNotifications(for windows: [CGWindowID]) -> Result<Void, ApplicationFailure> {
+            guard !windows.isEmpty else { return .success(()) }
+            let answer: CGError = unsafe SLSRequestNotificationsForWindows(connection, windows, Int32(windows.count))
+            return answer == .success ? .success(()) : .failure(ApplicationFailure(subject: "window notifications", reason: .windowServer(answer)))
+        }
+
         func owner(of window: CGWindowID, after notification: WindowNotification) -> pid_t? {
             let unknown: Bool = notification == .created && held.withLock { held in held.owners[window] == nil }
-            let created: Result<[(CGWindowID, pid_t)], ApplicationFailure>? =
-                unknown ? Result { () throws(ApplicationFailure) in try InstanceState.Window.listed(.optionIncludingWindow, relativeTo: window).map { row in (row.number, row.owner) } } : nil
-            return held.withLock { (held: inout Held) -> pid_t? in
-                if let created {
-                    let owners: Result<[CGWindowID: pid_t], ApplicationFailure> = created.map { rows in held.owners.merging(rows) { _, listed in listed } }
-                    held.request(owners, on: connection)
+            if unknown {
+                let created: Result<[(CGWindowID, pid_t)], ApplicationFailure> = Result { () throws(ApplicationFailure) in
+                    try InstanceState.Window.listed(.optionIncludingWindow, relativeTo: window).map { row in (row.number, row.owner) }
                 }
+                let windows: Result<[CGWindowID], ApplicationFailure> = held.withLock { held in
+                    switch created {
+                        case .success(let rows):
+                            held.owners.merge(rows) { _, listed in listed }
+                            return .success(Array(held.owners.keys))
+                        case .failure(let failure):
+                            return .failure(failure)
+                    }
+                }
+                let answered: Result<Void, ApplicationFailure> = windows.flatMap { ids in requestWindowNotifications(for: ids) }
+                let notify = held.withLock { held in held.recordRequest(answered) }
+                if let notify {
+                    for target in notify.targets { target.yield(.failure(notify.failure)) }
+                }
+            }
+            return held.withLock { (held: inout Held) -> pid_t? in
                 if notification == .destroyed {
                     let removed = held.owners.removeValue(forKey: window)
                     if let removed, !held.owners.values.contains(removed) { held.responsible.removeValue(forKey: removed) }
@@ -259,7 +286,9 @@ final class WindowServerConnection: Sendable {
     }
 
     deinit {
-        let ending: [AsyncStream<Result<Notice, ApplicationFailure>>.Continuation] = state.held.withLock { held in held.subscribers.values.map(\.continuation) }
+        let ending: [AsyncStream<Result<Notice, ApplicationFailure>>.Continuation] = state.held.withLock { held in
+            exchange(&held.subscribers, with: [:]).values.map(\.continuation)
+        }
         for subscriber in ending { subscriber.finish() }
         DispatchQueue.main.async { [state] in
             if let unreleased = state.close() { Self.logger.error("window server connection release failed", error: unreleased) }
@@ -282,16 +311,39 @@ final class WindowServerConnection: Sendable {
                 }
                 return true
             }
-        let listed: Result<[CGWindowID: pid_t], ApplicationFailure>? =
-            needsList ? Result { () throws(ApplicationFailure) in Dictionary(try InstanceState.Window.listed(.optionAll).map { row in (row.number, row.owner) }) { first, _ in first } } : nil
-        state.held.withLock { held in
-            if let listed {
-                held.responsible.removeAll()
-                held.request(listed, on: state.connection)
+        let refreshed: (listed: Result<[CGWindowID: pid_t], ApplicationFailure>, answered: Result<Void, ApplicationFailure>)? =
+            if needsList {
+                {
+                    let listed: Result<[CGWindowID: pid_t], ApplicationFailure> = Result { () throws(ApplicationFailure) in
+                        Dictionary(try InstanceState.Window.listed(.optionAll).map { row in (row.number, row.owner) }) { first, _ in first }
+                    }
+                    let answered: Result<Void, ApplicationFailure> = listed.flatMap { owners in state.requestWindowNotifications(for: Array(owners.keys)) }
+                    return (listed, answered)
+                }()
+            } else {
+                nil
             }
-            held.subscribers[id] = Subscriber(notifications: notifications, owner: owner, continuation: continuation)
-            if windowed, case .failure(let failure) = held.requested { continuation.yield(.failure(failure)) }
+        let deliveries:
+            (
+                broadcast: (failure: ApplicationFailure, targets: [AsyncStream<Result<Notice, ApplicationFailure>>.Continuation])?,
+                initialFailure: ApplicationFailure?
+            ) = state.held.withLock { held in
+                let broadcast: (failure: ApplicationFailure, targets: [AsyncStream<Result<Notice, ApplicationFailure>>.Continuation])?
+                if let refreshed {
+                    held.responsible.removeAll()
+                    if case .success(let updated) = refreshed.listed { held.owners = updated }
+                    broadcast = held.recordRequest(refreshed.answered)
+                } else {
+                    broadcast = nil
+                }
+                held.subscribers[id] = Subscriber(notifications: notifications, owner: owner, continuation: continuation)
+                let initialFailure: ApplicationFailure? = if windowed, case .failure(let failure) = held.requested { failure } else { nil }
+                return (broadcast, initialFailure)
+            }
+        if let broadcast = deliveries.broadcast {
+            for target in broadcast.targets { target.yield(.failure(broadcast.failure)) }
         }
+        if let failure = deliveries.initialFailure { continuation.yield(.failure(failure)) }
         return stream
     }
 

@@ -547,7 +547,7 @@ extension ApplicationSession {
                 }
             }
             var (previous, shown, opened, stopped): (AsyncStream<Message>?, [CGWindowID], [[CGWindowID]], ApplicationFailure?) = try (nil, popUps(), [], nil)
-            for (index, step) in steps.enumerated() where stopped == nil && outcomes.last.map({ outcome in outcome[case: \.success].map { delivery in delivery.proof != .exit } == true }) ?? true {
+            for (index, step) in steps.enumerated() {
                 stepping(index)
                 let events = await messages()
                 var ran = await executeStep(step, held, generator)
@@ -560,11 +560,12 @@ extension ApplicationSession {
                     } else {
                         nil
                     }
-                switch reopened {
-                    case .success(true):
-                        ran = await executeStep(step, held, generator)
-                    case .failure(let failure): stopped = failure
-                    case .success(false), .none: break
+                if case .failure(let failure) = reopened {
+                    stopped = failure
+                    break
+                }
+                if case .success(true) = reopened {
+                    ran = await executeStep(step, held, generator)
                 }
                 let outcome: Result<ActionStep.StepOutcome, ApplicationFailure>
                 switch ran {
@@ -582,10 +583,17 @@ extension ApplicationSession {
                         case (_, true): .exit
                         case (false, false): nil
                     }
-                outcomes.append(
+                let recorded: Result<ActionStep.StepOutcome, ApplicationFailure> =
                     ended.map { (proof: ActionStep.StepOutcome.Proof) -> Result<ActionStep.StepOutcome, ApplicationFailure> in .success(ActionStep.StepOutcome(proof: proof)) } ?? outcome
-                )
-                let after: [CGWindowID] = try popUps()
+                outcomes.append(recorded)
+                guard case .success(let delivery) = recorded, delivery.proof != .exit else { break }
+                let after: [CGWindowID]
+                do throws(ApplicationFailure) {
+                    after = try popUps()
+                } catch {
+                    stopped = error
+                    break
+                }
                 let added: [CGWindowID] = after.filter { number in !shown.contains(number) }
                 (previous, shown, opened) = (events, after, opened + [added])
             }
@@ -666,7 +674,12 @@ extension ApplicationSession {
         try LoginSession.require("acting")
         let pid = instance.process.pid
         let changeCount: Int = NSPasteboard.general.changeCount
-        let selectionBefore: String? = (try? AXUIElementCreateApplication(pid).elements(.focusedUIElement).first?.value(.selectedText)?.text)
+        let selectionBefore: String?
+        do throws(ApplicationFailure) {
+            selectionBefore = try AXUIElementCreateApplication(pid).elements(.focusedUIElement).first?.value(.selectedText)?.text
+        } catch  where error.reason.is(\.notOpen) || error.reason.is(\.unanswered) || error.reason == .accessibility(.notImplemented) {
+            selectionBefore = nil
+        }
         let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(ApplicationFailure) in
             try await ForegroundGrant.shared.holding(
                 excluding: { application in application.processIdentifier == pid },

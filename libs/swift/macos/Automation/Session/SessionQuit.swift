@@ -47,6 +47,7 @@ extension ApplicationSession {
                 case (.saving, false, true), (.discarding, false, true): (nil, mode.saveOptions)
             }
         let (readiness, ready) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        defer { ready.finish() }
         let refusals = readiness.prefix(1).compactMap { [instance] () async -> ApplicationFailure? in
             let event = { (eventClass: AEEventClass, eventID: AEEventID, parameters: [AEKeyword: NSAppleEventDescriptor]) -> NSAppleEventDescriptor in
                 let built = NSAppleEventDescriptor(
@@ -102,7 +103,7 @@ extension ApplicationSession {
             var sent: Bool = false
             var prompted: Bool = false
             for await element in merge(
-                await messages().map { message -> Result<Message, ApplicationFailure>? in .success(message) },
+                chain(await messages().map { message -> Result<Message, ApplicationFailure>? in .success(message) }, [Result<Message, ApplicationFailure>?.none].async),
                 refusals.map { refusal -> Result<Message, ApplicationFailure>? in .failure(refusal) },
                 AsyncTimerSequence(interval: deadline, clock: clock).prefix(1).map { _ in Result<Message, ApplicationFailure>?.none },
             ) {
@@ -128,6 +129,7 @@ extension ApplicationSession {
                     case (_, _, false):
                         sent = true
                         ready.yield()
+                        ready.finish()
                         await mark(quitSent: true)
                     case (_, _, true): continue
                 }

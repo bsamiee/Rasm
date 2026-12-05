@@ -1,6 +1,7 @@
 import AppKit
 @unsafe @preconcurrency import ApplicationServices
 import CasePathsCore
+import Concurrency
 import Foundation
 import Processes
 import SPI.HIServices
@@ -21,6 +22,7 @@ final class AXNotificationObserver: Sendable {
 
         let observer: AXObserver
         let handler: Mutex<Handler?>
+        private let runLoopSource: RunLoopSource
 
         init(process: pid_t, handler: @escaping Handler) throws(ApplicationFailure) {
             var created: AXObserver?
@@ -30,6 +32,7 @@ final class AXNotificationObserver: Sendable {
             }
             observer = created
             self.handler = Mutex(handler)
+            runLoopSource = RunLoopSource(source: AXObserverGetRunLoopSource(created))
         }
     }
 
@@ -37,14 +40,10 @@ final class AXNotificationObserver: Sendable {
 
     init(process: pid_t, handler: @escaping Handler) throws(ApplicationFailure) {
         state = try State(process: process, handler: handler)
-        let mainLoop = CFRunLoopGetMain()
-        CFRunLoopAddSource(mainLoop, AXObserverGetRunLoopSource(state.observer), .commonModes)
-        CFRunLoopWakeUp(mainLoop)
     }
 
     deinit {
         state.handler.withLock { held in held = nil }
-        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(state.observer), .commonModes)
         let retained = state
         DispatchQueue.main.async { _ = retained }
     }
@@ -83,7 +82,7 @@ extension AXUIElement {
         get throws(ApplicationFailure) {
             var window: CGWindowID = kCGNullWindowID
             let answer: AXError = unsafe _AXUIElementGetWindow(self, &window)
-            return try answered(answer, window, reading: NSAccessibility.Attribute.window.rawValue)
+            return try answered(answer, window == kCGNullWindowID ? nil : window, reading: NSAccessibility.Attribute.window.rawValue)
         }
     }
 
@@ -211,7 +210,7 @@ extension AXUIElement {
             id: id,
             values: read.values,
             actions: performable.actions,
-            window: try windowRead == .success ? resolveWindow(drawing: drawing) : nil,
+            window: try windowRead == .success && drawing != kCGNullWindowID ? resolveWindow(drawing: drawing) : nil,
             descriptions: described.descriptions,
             settable: settableRead == .success ? writable.boolValue : nil,
             rows: rowsRead == .success ? count : nil,

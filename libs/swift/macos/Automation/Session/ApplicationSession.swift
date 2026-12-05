@@ -2,7 +2,6 @@ import AppKit
 package import AppleEvents
 @unsafe @preconcurrency import ApplicationServices
 import Applications
-import AsyncAlgorithms
 import CasePaths
 import CasePathsCore
 import Concurrency
@@ -76,14 +75,14 @@ package actor ApplicationSession {
     private var observer: Result<AXNotificationObserver, ApplicationFailure>?
     private let updates: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let pendingNotifications: Mutex<[AXUIElement: Set<NSAccessibility.Notification>]> = Mutex([:])
-    private let noticed: Mutex<(announced: [(text: String, priority: InstanceEvent.Change.Priority?)], waiting: [NSAccessibility.Notification: [UUID: AsyncStream<Void>.Continuation]])> = Mutex(
+    private let noticed: Mutex<(announced: [(text: String, priority: InstanceEvent.Change.Priority?)], waiting: [NSAccessibility.Notification: [UUID: AsyncStream<Void>.Continuation]]?)> = Mutex(
         ([], [:])
     )
     private let subscribers: Mutex<[UUID: AsyncStream<Message>.Continuation]?> = Mutex([:])
-    private let processing: Mutex<[UUID: AsyncStream<Processed>.Continuation]> = Mutex([:])
+    private let processing: Mutex<[UUID: AsyncStream<Processed>.Continuation]?> = Mutex([:])
     private let windowUpdates: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     private var deferredNotifications: [AXUIElement: Set<NSAccessibility.Notification>] = [:]
-    private var closed: Bool = false
+    var closed: Bool = false
     private var reordered: Bool = false
     private var lowered: Set<CGWindowID> = []
     private var stepWindows: Set<CGWindowID> = []
@@ -169,7 +168,7 @@ package actor ApplicationSession {
                 guard let self else { return }
                 let processed: Bool = processedNotifications.values.contains(name)
                 if processed, let report = Processed(name, fields: fields, from: own) {
-                    for span in processing.withLock({ held in Array(held.values) }) { span.yield(report) }
+                    for span in processing.withLock({ held in Array((held ?? [:]).values) }) { span.yield(report) }
                 }
                 guard !processed else { return }
                 let named: [AXUIElement] = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements]
@@ -183,10 +182,11 @@ package actor ApplicationSession {
                         pending[changed, default: []].insert(name)
                     }
                 }
-                noticed.withLock { noticed in
+                let waiters: [AsyncStream<Void>.Continuation] = noticed.withLock { noticed in
                     noticed.announced += announcement.map { text in [(text, priority)] } ?? []
-                    for waiter in noticed.waiting[name, default: [:]].values { waiter.yield() }
+                    return Array((noticed.waiting?[name] ?? [:]).values)
                 }
+                for waiter in waiters { waiter.yield() }
                 updates.continuation.yield()
             }
         }
@@ -226,7 +226,7 @@ package actor ApplicationSession {
             let read = applicationElement.attributes(Array(processedNotifications.keys))
             supported = read.answer == .success ? Set(processedNotifications.filter { attribute, _ in read.values[attribute]?.bool == true }.values) : nil
         }
-        let spanning: Bool = processing.withLock { held in !held.isEmpty }
+        let spanning: Bool = processing.withLock { held in held?.isEmpty == false }
         let unwanted: Set<NSAccessibility.Notification> = Set(processedNotifications.values).subtracting(supported ?? []).union(spanning ? [] : [.mainThreadIdle])
         let wanted: Set<NSAccessibility.Notification> = mode == .active ? Set(notifications).subtracting(unwanted) : passiveNotifications
         let added: [(notification: NSAccessibility.Notification, answer: AXError)] =
@@ -355,15 +355,20 @@ package actor ApplicationSession {
 
     private func note(_ notice: Result<WindowServerConnection.Notice, ApplicationFailure>) {
         guard !closed else { return }
-        switch notice[case: \.success]?.notification {
-            case .appUnresponsive, .appResponsive: update()
-            case .created, .destroyed, .shown, .hidden:
-                windowsChanged = true
-                windowUpdates.continuation.yield()
-                updates.continuation.yield()
-            case let notification:
-                reordered = reordered || notification == .reordered
-                windowUpdates.continuation.yield()
+        switch notice {
+            case .failure(let failure):
+                send(.failure(failure))
+            case .success(let received):
+                switch received.notification {
+                    case .appUnresponsive, .appResponsive: update()
+                    case .created, .destroyed, .shown, .hidden:
+                        windowsChanged = true
+                        windowUpdates.continuation.yield()
+                        updates.continuation.yield()
+                    case let notification:
+                        reordered = reordered || notification == .reordered
+                        windowUpdates.continuation.yield()
+                }
         }
     }
 
@@ -458,6 +463,7 @@ package actor ApplicationSession {
 
     private func close() async {
         closed = true
+        for waiter in exchange(&steps.waiting, with: []) { waiter.resume() }
         if !instance.process.hasExited { relinquish() }
         observer = nil
         observations = []
@@ -470,9 +476,9 @@ package actor ApplicationSession {
         }
         let ending: [UUID: AsyncStream<Message>.Continuation] = subscribers.withLock { held in held.take() } ?? [:]
         for subscriber in ending.values { subscriber.finish() }
-        let waiting: [NSAccessibility.Notification: [UUID: AsyncStream<Void>.Continuation]] = noticed.withLock { noticed in exchange(&noticed.waiting, with: [:]) }
+        let waiting: [NSAccessibility.Notification: [UUID: AsyncStream<Void>.Continuation]] = noticed.withLock { noticed in noticed.waiting.take() } ?? [:]
         for waiter in waiting.values.flatMap(\.values) { waiter.finish() }
-        let spans: [UUID: AsyncStream<Processed>.Continuation] = processing.withLock { held in exchange(&held, with: [:]) }
+        let spans: [UUID: AsyncStream<Processed>.Continuation] = processing.withLock { held in held.take() } ?? [:]
         for span in spans.values { span.finish() }
         let running: [Task<Void, Never>] = exchange(&tasks, with: []) + [exchange(&sampling, with: nil)?.task].compactMap(\.self)
         for task in running { task.cancel() }
@@ -530,7 +536,7 @@ package actor ApplicationSession {
                 continuation.yield(.event(InstanceEvent(instance: instance.process, sequence: sequence, at: .now, change: prompting)))
             }
         }
-        continuation.onTermination = { _ in self.subscribers.withLock { held in held?[id] = nil } }
+        continuation.onTermination = { [weak self] _ in self?.subscribers.withLock { held in held?[id] = nil } }
         let listening: Bool = subscribers.withLock { held in
             held?[id] = continuation
             return held != nil
@@ -544,20 +550,33 @@ package actor ApplicationSession {
     nonisolated func notices(of name: NSAccessibility.Notification) -> AsyncStream<Void> {
         let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let id = UUID()
-        continuation.onTermination = { _ in self.noticed.withLock { noticed in noticed.waiting[name]?[id] = nil } }
-        noticed.withLock { noticed in noticed.waiting[name, default: [:]][id] = continuation }
+        continuation.onTermination = { [weak self] _ in self?.noticed.withLock { noticed in noticed.waiting?[name]?[id] = nil } }
+        let listening: Bool = noticed.withLock { noticed in
+            guard noticed.waiting != nil else { return false }
+            noticed.waiting?[name, default: [:]][id] = continuation
+            return true
+        }
+        if !listening { continuation.finish() }
         return stream
     }
 
     func processed() -> (reports: AsyncStream<Processed>, idling: Bool)? {
-        guard case .success = observer, answered.contains(.eventProcessed) else { return nil }
+        guard !closed, case .success = observer, answered.contains(.eventProcessed) else { return nil }
         let (reports, continuation) = AsyncStream<Processed>.makeStream()
         let id = UUID()
-        continuation.onTermination = { [updates] _ in
-            self.processing.withLock { held in held[id] = nil }
+        continuation.onTermination = { [weak self, updates] _ in
+            self?.processing.withLock { held in held?[id] = nil }
             updates.continuation.yield()
         }
-        processing.withLock { held in held[id] = continuation }
+        let listening: Bool = processing.withLock { held in
+            guard held != nil else { return false }
+            held?[id] = continuation
+            return true
+        }
+        if !listening {
+            continuation.finish()
+            return nil
+        }
         register()
         return (reports, answered.contains(.mainThreadIdle))
     }
@@ -588,9 +607,8 @@ package actor ApplicationSession {
     package var current: InstanceState { state }
 
     func send(_ message: Message) {
-        subscribers.withLock { held in
-            for subscriber in (held ?? [:]).values { subscriber.yield(message) }
-        }
+        let targets: [AsyncStream<Message>.Continuation] = subscribers.withLock { held in Array((held ?? [:]).values) }
+        for subscriber in targets { subscriber.yield(message) }
     }
 
     func emit(_ change: InstanceEvent.Change) {
@@ -719,7 +737,7 @@ package actor ApplicationSession {
         let changed: [AXUIElement: Element] = Dictionary(
             uniqueKeysWithValues: try marked.map { (entry: [AXUIElement: Set<NSAccessibility.Notification>].Element) throws(ApplicationFailure) -> (AXUIElement, Element)? in
                 guard entry.value.contains(.valueChanged), entry.value.isDisjoint(with: invalidating) else { return nil }
-                return try (entry.key, read(entry.key).element)
+                return try readAvailable(entry.key).map { element in (entry.key, element) }
             }.compactMap(\.self)
         )
         let scrollBars: [AXUIElement: Element] = changed.filter { entry in entry.value.role == .scrollBar }
@@ -746,7 +764,7 @@ package actor ApplicationSession {
         let touched: Set<Int> = Set(
             try rewalked.keys.map { (element: AXUIElement) throws(ApplicationFailure) -> Int? in
                 guard let rooted = table[element].flatMap({ id in owners[id] }).flatMap({ ref in root(of: locators[ref]) }) else {
-                    return try read(element).element.values[.topLevelUIElement]?.element
+                    return try readAvailable(element)?.values[.topLevelUIElement]?.element
                 }
                 return rooted
             }.compactMap(\.self)

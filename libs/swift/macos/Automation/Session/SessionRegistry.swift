@@ -22,7 +22,7 @@ package actor SessionRegistry {
 
     private var held: [ProcessInstance: ApplicationSession] = [:]
     private var reporting: Task<Void, Never>?
-    private let followers: Mutex<[UUID: AsyncStream<ApplicationSession>.Continuation]> = Mutex([:])
+    private let followers: Mutex<[UUID: AsyncStream<ApplicationSession>.Continuation]?> = Mutex([:])
     private let windowServer: Result<WindowServerConnection, ApplicationFailure>
     private let staleTableRemoval: ApplicationFailure?
 
@@ -84,9 +84,8 @@ package actor SessionRegistry {
         if reporting == nil { reporting = Task { await self.report() } }
         let windowed: Set<WindowNotification> = Set(WindowNotification.allCases).subtracting([.secureInputEnabled, .secureInputDisabled])
         await started.start(windows: notices(of: windowed, from: instance.process.pid)) { await self.remove(instance.process, started) }
-        followers.withLock { following in
-            for follower in following.values { follower.yield(started) }
-        }
+        let targets: [AsyncStream<ApplicationSession>.Continuation] = followers.withLock { following in Array((following ?? [:]).values) }
+        for follower in targets { follower.yield(started) }
         return started
     }
 
@@ -95,11 +94,15 @@ package actor SessionRegistry {
     }
 
     package func finish() async {
-        reporting?.cancel()
+        let reportTask = exchange(&reporting, with: nil)
+        reportTask?.cancel()
+        let ending: [UUID: AsyncStream<ApplicationSession>.Continuation] = followers.withLock { following in following.take() } ?? [:]
+        for follower in ending.values { follower.finish() }
         let active: [ApplicationSession] = Array(held.values)
         await withDiscardingTaskGroup { group in
             for session in active { group.addTask(name: session.instance.application.name) { await session.finish() } }
         }
+        await reportTask?.value
     }
 
     package func release(_ process: ProcessInstance) async {
@@ -112,9 +115,16 @@ package actor SessionRegistry {
     private func sessions() -> AsyncStream<ApplicationSession> {
         let (stream, continuation) = AsyncStream<ApplicationSession>.makeStream()
         let id = UUID()
-        continuation.onTermination = { _ in self.followers.withLock { following in following[id] = nil } }
-        followers.withLock { following in following[id] = continuation }
-        for session in held.values { continuation.yield(session) }
+        continuation.onTermination = { [weak self] _ in self?.followers.withLock { following in following?[id] = nil } }
+        let listening: Bool = followers.withLock { following in
+            following?[id] = continuation
+            return following != nil
+        }
+        if listening {
+            for session in held.values { continuation.yield(session) }
+        } else {
+            continuation.finish()
+        }
         return stream
     }
 
@@ -261,6 +271,7 @@ package actor SessionRegistry {
         let (recounts, recount) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (relists, relist) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (geometryEvents, geometryEvent) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let (noticeFailures, noticeFailure) = AsyncStream<ApplicationFailure>.makeStream()
         let observations: [NSKeyValueObservation] = [
             NSWorkspace.shared.observe(\.runningApplications, options: [.initial]) { _, _ in recount.yield() },
             NSWorkspace.shared.observe(\.frontmostApplication) { _, _ in relist.yield() },
@@ -268,11 +279,15 @@ package actor SessionRegistry {
         let windowed = notices(of: Self.structuralNotifications.union(Self.geometryNotifications))
         let relisting = Task {
             for await notice in windowed {
-                guard case .success(let received) = notice else { continue }
-                if Self.geometryNotifications.contains(received.notification) {
-                    geometryEvent.yield()
-                } else {
-                    relist.yield()
+                switch notice {
+                    case .failure(let failure):
+                        noticeFailure.yield(failure)
+                    case .success(let received):
+                        if Self.geometryNotifications.contains(received.notification) {
+                            geometryEvent.yield()
+                        } else {
+                            relist.yield()
+                        }
                 }
             }
         }
@@ -295,7 +310,7 @@ package actor SessionRegistry {
         let refused: [ApplicationFailure] = hosts.compactMap { host in host[case: \.failure] } + [bars[case: \.failure], staleTableRemoval].compactMap(\.self)
         let refusals = refused.map(Result<Bool, ApplicationFailure>.failure).async
         let recounted = chain(refusals, recounts.map { () -> Result<Bool, ApplicationFailure> in .success(true) })
-        let triggers = merge(recounted, relists.map { () -> Result<Bool, ApplicationFailure> in .success(false) })
+        let triggers = merge(recounted, relists.map { () -> Result<Bool, ApplicationFailure> in .success(false) }, noticeFailures.map(Result<Bool, ApplicationFailure>.failure))
         let counted: (counts: Result<[pid_t: Int], ApplicationFailure>, change: Change) = (.success([:]), .listed(.success([:])))
         let listed = triggers.reductions(into: counted) { held, trigger in
             guard case .success(let recount) = trigger else {
@@ -359,6 +374,7 @@ package actor SessionRegistry {
                 recount.finish()
                 relist.finish()
                 geometryEvent.finish()
+                noticeFailure.finish()
                 for observation in observations { observation.invalidate() }
                 extendLifetime(activeObservers)
                 delivery.finish()

@@ -153,7 +153,8 @@ struct CapturePlan: Sendable {
     var backingStore: Bool { if case .backingStore = content { true } else { false } }
 
     func fit(at scale: CGFloat, longestSide: Capture.LongestSide?) -> (width: Int, height: Int) {
-        let factor: CGFloat = scale * min(1, longestSide.map { limit in CGFloat(limit.rawValue) / (max(frame.width, frame.height) * scale) } ?? 1)
+        let longest: CGFloat = max(frame.width, frame.height) * scale
+        let factor: CGFloat = scale * min(1, longestSide.flatMap { limit in longest > 0 ? CGFloat(limit.rawValue) / longest : nil } ?? 1)
         return (max(1, Int((frame.width * factor).rounded())), max(1, Int((frame.height * factor).rounded())))
     }
 
@@ -225,11 +226,15 @@ struct CapturePlan: Sendable {
             unsafe rendering.render(output, toBitmap: &alpha, rowBytes: MemoryLayout<UInt8>.size, bounds: output.extent, format: .A8, colorSpace: nil)
             guard alpha > 0 else { throw ApplicationFailure(subject: "\(row)", reason: .noBackingStore) }
         }
+        guard stored.width > 0, stored.height > 0, row.frame.width > 0, row.frame.height > 0 else {
+            throw ApplicationFailure(subject: "\(row)", reason: .noBackingStore)
+        }
         let scale: (x: CGFloat, y: CGFloat) = (CGFloat(stored.width) / row.frame.width, CGFloat(stored.height) / row.frame.height)
         let size: (width: Int, height: Int) = fit(at: scale.x, longestSide: longestSide)
         if frame == row.frame, size.width == stored.width, size.height == stored.height { return stored }
         let source = CIImage(cgImage: stored)
         let area = CGRect(x: (frame.minX - row.frame.minX) * scale.x, y: (row.frame.maxY - frame.maxY) * scale.y, width: frame.width * scale.x, height: frame.height * scale.y)
+        guard area.width > 0, area.height > 0 else { throw ApplicationFailure(subject: subject, reason: .absent) }
         let placed: CIImage = source.transformed(
             by: CGAffineTransform(scaleX: CGFloat(size.width) / area.width, y: CGFloat(size.height) / area.height).translatedBy(x: -area.minX, y: -area.minY),
             highQualityDownsample: true,
@@ -241,6 +246,7 @@ struct CapturePlan: Sendable {
     }
 
     private func captureParts(_ parts: [(filter: SCContentFilter, frame: CGRect)], longestSide: Capture.LongestSide?, subject: String) async throws(ApplicationFailure) -> CGImage {
+        guard !parts.isEmpty, frame.width > 0, frame.height > 0 else { throw ApplicationFailure(subject: subject, reason: .absent) }
         let density: Float = parts.map(\.filter.pointPixelScale).max() ?? 1
         let size: (width: Int, height: Int) = fit(at: CGFloat(density), longestSide: longestSide)
         let across: CGFloat = CGFloat(size.width) / frame.width
@@ -473,33 +479,27 @@ extension ApplicationSession {
         guard !windows.isEmpty else { return [:] }
         if let missing = Permission.screenCapture.missing { throw ApplicationFailure(subject: "screenshot", reason: .privacy(missing)) }
         let plans = try await capturePlan(.windows(numbers: windows), showing: []).plans
-        var shots: [(window: CGWindowID, image: CGImage, frame: CGRect)] = []
-        for (window, plan) in zip(windows, plans) {
-            do throws(ApplicationFailure) {
-                let planned = try plan.get()
-                let image = try await planned.capture(longestSide: nil)
-                shots.append((window, image, planned.frame))
-            } catch  where error.reason.is(\.absent) || error.reason.is(\.noBackingStore) {
-                continue
-            }
-        }
-        guard !shots.isEmpty else { return [:] }
         let targetLanguage = await language
-        return try await withTaskGroup(of: (CGWindowID, Result<[RecognizedText], ApplicationFailure>).self) { group -> Result<[CGWindowID: [RecognizedText]], ApplicationFailure> in
-            for shot in shots {
+        return try await withTaskGroup(of: (CGWindowID, Result<[RecognizedText]?, ApplicationFailure>).self) { group -> Result<[CGWindowID: [RecognizedText]], ApplicationFailure> in
+            for (window, plan) in zip(windows, plans) {
                 group.addTask {
-                    (
-                        shot.window,
-                        await Result { () async throws(ApplicationFailure) in
-                            try await Recognition.recognize(in: shot.image, frame: shot.frame, language: targetLanguage, labels: labels, includeBarcodes: false, markTrailing: true).text
-                        },
-                    )
+                    let recognized = await Result { () async throws(ApplicationFailure) -> [RecognizedText]? in
+                        do throws(ApplicationFailure) {
+                            let planned = try plan.get()
+                            let image = try await planned.capture(longestSide: nil)
+                            return try await Recognition.recognize(in: image, frame: planned.frame, language: targetLanguage, labels: labels, includeBarcodes: false, markTrailing: true).text
+                        } catch  where error.reason.is(\.absent) || error.reason.is(\.noBackingStore) {
+                            return nil
+                        }
+                    }
+                    return (window, recognized)
                 }
             }
             var found: [CGWindowID: [RecognizedText]] = [:]
             for await (window, result) in group {
                 switch result {
-                    case .success(let lines): found[window] = lines
+                    case .success(let lines?): found[window] = lines
+                    case .success(nil): continue
                     case .failure(let failure):
                         group.cancelAll()
                         return .failure(failure)

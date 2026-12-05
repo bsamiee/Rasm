@@ -1,5 +1,4 @@
 import AppKit
-import AsyncAlgorithms
 import Carbon.HIToolbox
 import Concurrency
 @unsafe @preconcurrency import CoreFoundation
@@ -10,7 +9,6 @@ import Privacy
 import Processes
 import SPI.SkyLight
 import Synchronization
-import System
 import Telemetry
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -69,38 +67,43 @@ private final class SessionEventTap: Sendable {
     }
 
     let stateID: Int64
-    let continuation: AsyncStream<Result<Int64, ApplicationFailure>>.Continuation
+    let events: AsyncStream<Result<Int64, ApplicationFailure>>
+    private let continuation: AsyncStream<Result<Int64, ApplicationFailure>>.Continuation
     private let runLoopSource: Mutex<RunLoopSource?> = Mutex(nil)
-
-    private init(stateID: Int64, continuation: AsyncStream<Result<Int64, ApplicationFailure>>.Continuation) {
-        (self.stateID, self.continuation) = (stateID, continuation)
-    }
+    private let closing = Atomic<Bool>(false)
 
     @MainActor
-    static func events(of types: Set<CGEventType>, from stateID: Int64) throws(ApplicationFailure) -> AsyncStream<Result<Int64, ApplicationFailure>> {
+    init(types: Set<CGEventType>, from stateID: Int64) throws(ApplicationFailure) {
         let (events, continuation) = AsyncStream<Result<Int64, ApplicationFailure>>.makeStream()
-        let tap = SessionEventTap(stateID: stateID, continuation: continuation)
+        self.stateID = stateID
+        self.events = events
+        self.continuation = continuation
         let mask: CGEventMask = types.reduce(0) { mask, type in mask | CGEventMask(1) << type.rawValue }
         let port: CFMachPort? = unsafe CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .listenOnly,
             eventsOfInterest: mask,
-            callback: report,
-            userInfo: Unmanaged.passUnretained(tap).toOpaque(),
+            callback: Self.report,
+            userInfo: Unmanaged.passUnretained(self).toOpaque(),
         )
         guard let port, let source = RunLoopSource(port: port) else {
             if let port { CFMachPortInvalidate(port) }
+            continuation.finish()
             throw ApplicationFailure(subject: "session event tap", reason: .refused)
         }
         var pending: RunLoopSource? = source
-        tap.runLoopSource.withLock { held in held = pending.take() }
-        continuation.onTermination = { _ in
+        runLoopSource.withLock { held in held = pending.take() }
+        continuation.onTermination = { [weak self] _ in self?.invalidate() }
+    }
+
+    func invalidate() {
+        continuation.finish()
+        if closing.exchange(true, ordering: .acquiringAndReleasing) == false {
             DispatchQueue.main.async {
-                _ = tap.runLoopSource.withLock { held in held.take() }
+                _ = self.runLoopSource.withLock { held in held.take() }
             }
         }
-        return events
     }
 }
 
@@ -149,12 +152,13 @@ extension InputRoute {
             }
         let stateID = Int64(source.sourceStateID.rawValue)
         let releaseKinds = Self.releaseTypes.intersection(types)
-        let sessionReleases: AsyncStream<Result<Int64, ApplicationFailure>>? =
+        let sessionTap: SessionEventTap? =
             if tapped, !releaseKinds.isEmpty {
-                try await SessionEventTap.events(of: releaseKinds, from: stateID)
+                try await SessionEventTap(types: releaseKinds, from: stateID)
             } else {
                 nil
             }
+        defer { sessionTap?.invalidate() }
         let edges = Self.classifyEdges(in: timeline)
         let releasing: Bool = !edges.isEmpty && edges.allSatisfy { edge in edge?.down == false }
         guard !Task.isCancelled || releasing else { throw cancelled }
@@ -184,7 +188,7 @@ extension InputRoute {
         let restoration = await finishDelivery(
             activation: target.activation,
             receiver: target.receiver,
-            sessionReleases: sessionReleases,
+            sessionReleases: sessionTap?.events,
             postedRelease: dispatched.postedRelease,
             pointer: pointer,
             clock: clock,

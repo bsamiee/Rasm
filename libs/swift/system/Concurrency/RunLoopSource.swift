@@ -11,6 +11,7 @@
     private init(_ source: CFRunLoopSource, port: CFMachPort?, runLoop: CFRunLoop, mode: CFRunLoopMode) {
         (self.source, self.port, self.runLoop, self.mode) = (source, port, runLoop, mode)
         CFRunLoopAddSource(runLoop, source, mode)
+        CFRunLoopWakeUp(runLoop)
     }
 
     package init?(port: CFMachPort, order: CFIndex = 0, runLoop: CFRunLoop = CFRunLoopGetMain(), mode: CFRunLoopMode = .commonModes) {

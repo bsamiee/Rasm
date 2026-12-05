@@ -43,6 +43,15 @@ extension ApplicationSession {
         return (answer, shown)
     }
 
+    func readAvailable(_ element: AXUIElement) throws(ApplicationFailure) -> Element? {
+        let (answer, read) = try read(element)
+        switch answer {
+            case .success: return read
+            case .cannotComplete, .apiDisabled: throw element.failure(answer, reading: "attributes")
+            default: return nil
+        }
+    }
+
     func application() throws(ApplicationFailure) -> Element {
         let (answer, app) = try read(applicationElement)
         guard answer == .success else { throw applicationElement.failure(answer, reading: NSAccessibility.Attribute.windows.rawValue) }
@@ -237,7 +246,8 @@ extension ApplicationSession {
     // --- [INTERFACE]
 
     package func interface(_ scope: InterfaceTree.ReadScope, known: InterfaceTree.CachedContainers? = nil) async throws(ApplicationFailure) -> InterfaceTree {
-        while !Self.stepping, steps.running > 0 { await withCheckedContinuation { waiter in steps.waiting.append(waiter) } }
+        while !closed, !Self.stepping, steps.running > 0 { await withCheckedContinuation { waiter in steps.waiting.append(waiter) } }
+        guard !closed else { throw ApplicationFailure(subject: instance.application.name, reason: .system(.noSuchProcess)) }
         setActive()
         update()
         return try await tree(scope, known: try shifted() ? nil : known)
@@ -273,7 +283,7 @@ extension ApplicationSession {
                 var seen: Set<AXUIElement> = []
                 var current: AXUIElement? = element
                 while let active = current, active != applicationElement, ancestors.count < maxLineageDepth, seen.insert(active).inserted {
-                    let node: Element = try read(active).element
+                    guard let node = try readAvailable(active) else { break }
                     ancestors.append(node)
                     current = node.values[.parent]?.element.flatMap { id in handles[id] }
                 }
@@ -319,7 +329,9 @@ extension ApplicationSession {
 
     private func level(of ref: Int) throws(ApplicationFailure) -> InterfaceTree {
         guard let item = located[ref].flatMap({ id in handles[id] }), let opener = controls[ref], let opens = opener.control.opens else { throw stale(ref) }
-        let children: [Int] = try read(item).element.values[.children]?.elements ?? []
+        let (answer, itemElement) = try read(item)
+        guard answer == .success else { throw item.failure(answer, reading: "attributes") }
+        let children: [Int] = itemElement.values[.children]?.elements ?? []
         let held: [Int] = try children.filter { (child: Int) throws(ApplicationFailure) -> Bool in
             let role: NSAccessibility.Role? = try handles[child]?.role
             return role == .menu
@@ -348,7 +360,7 @@ extension ApplicationSession {
     // --- [MENUS]
 
     func track(_ menu: AXUIElement, openedBy control: Control? = nil) throws(ApplicationFailure) {
-        let head: Element = try read(menu).element
+        guard let head = try readAvailable(menu) else { return }
         guard head.role == .menu, let frame = head.frame, !frame.isEmpty else { return }
         let row: InstanceState.Window? = rows.filter { row in row.onScreen && row.layer == CGWindowLevelForKey(.popUpMenuWindow) && row.frame.contains(frame) }
             .min { first, second in first.frame.width * first.frame.height < second.frame.width * second.frame.height }
@@ -464,7 +476,8 @@ extension ApplicationSession {
         let native: Bool = bars.contains { bar in bar.kind == .menuBar && opener.locator.steps.starts(with: bar.locator.steps) }
         guard !extra || opening != nil || opener.ref != ref else { return nil }
         let element: AXUIElement = try await resolve(opener.ref)
-        let shown: Element = try read(element).element
+        let (answer, shown) = try read(element)
+        guard answer == .success else { throw element.failure(answer, reading: "attributes") }
         let anchored: [Container] = open.values.filter { (held: Container) -> Bool in
             held.kind == .menu ? held.locator.steps.dropLast().elementsEqual(opener.locator.steps) : openedBy[held.ref]?.control.ref == opener.ref
         }
@@ -521,6 +534,7 @@ extension ApplicationSession {
     private func opening(of opener: Control, after existing: Set<Int>, windows: Set<CGWindowID>, collapsed: Bool) throws(ApplicationFailure) -> Opening? {
         guard let element = located[opener.ref].flatMap({ id in handles[id] }) else { return nil }
         let (answer, shown) = try read(element)
+        if answer == .apiDisabled { throw element.failure(answer, reading: "attributes") }
         guard answer == .success else { return nil }
         let children = Set(shown.children)
         let linked = Set(shown.values[.linkedUIElements]?.elements ?? [])

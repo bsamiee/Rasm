@@ -153,7 +153,16 @@ extension Input {
             refresh = .zero
         }
         let dragMinimum: Int = isDrag && hold == .zero && travel > 0 ? min(12, max(3, Int((travel / 24).rounded(.up)))) : 0
-        let paced: Int = moving ? max(contact.is(\.wheel) ? 1 : max(walked.count, dragMinimum), Int(min(hold / refresh, travel.rounded()))) : 0
+        let heldSteps: Int =
+            if refresh > .zero {
+                {
+                    let raw = min(hold / refresh, travel.rounded())
+                    return raw.isFinite && raw > 0 ? Int(min(raw, Double(Int.max))) : 0
+                }()
+            } else {
+                0
+            }
+        let paced: Int = moving ? max(contact.is(\.wheel) ? 1 : max(walked.count, dragMinimum), heldSteps) : 0
         let span: Duration = max(hold, refresh * paced)
         let dragSettle: Duration = isDrag ? refresh : .zero
         let pressDuration: Duration = span + dragSettle
@@ -241,7 +250,8 @@ extension Input {
     }
 
     private func wheelTimeline(by: SIMD2<Double>, unit: CGScrollEventUnit, timing: Timing, held: CGEventFlags) throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] {
-        let reached: [SIMD2<Double>] = (0...timing.paced).map { index in (by * Double(index) / Double(timing.paced)).rounded(.toNearestOrAwayFromZero) }
+        let steps: Int = max(timing.paced, 1)
+        let reached: [SIMD2<Double>] = (0...steps).map { index in (by * Double(index) / Double(steps)).rounded(.toNearestOrAwayFromZero) }
         let moments: [(offset: Duration, share: SIMD2<Double>, phase: CGScrollPhase)] = timing.presses.flatMap { press -> [(offset: Duration, share: SIMD2<Double>, phase: CGScrollPhase)] in
             let ended: [(offset: Duration, share: SIMD2<Double>, phase: CGScrollPhase)] = unit == .pixel && press.edges.contains(.up) ? [(press.start + timing.span, .zero, .ended)] : []
             return zip(reached.dropFirst(), reached).enumerated().map { index, pair in

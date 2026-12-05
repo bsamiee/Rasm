@@ -7,6 +7,7 @@ import OrderedCollections
 import SPI.AppKit
 import SPI.LaunchServices
 import SPI.SkyLight
+import Synchronization
 import System
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -32,10 +33,13 @@ package actor ForegroundGrant {
             let wanted: OrderedDictionary<UInt64, ProcessSerialNumber> = OrderedDictionary((holders + running).map { serial in (serial.number, serial) }) { first, _ in first }
             let removed: OrderedDictionary<UInt64, ProcessSerialNumber> = listed.filter { number, _ in wanted[number] == nil }
             let added: OrderedDictionary<UInt64, ProcessSerialNumber> = wanted.filter { number, _ in listed[number] == nil }
-            try ForegroundGrant.add(added.values.elements, to: journal)
-            listed.merge(added) { kept, _ in kept }
-            listed.removeAll { number, _ in removed[number] != nil }
-            try ForegroundGrant.remove(removed.values.elements).removed.get()
+            let addedResult = ForegroundGrant.add(added.values.elements, to: journal)
+            for serial in addedResult.added { listed[serial.number] = serial }
+            try addedResult.result.get()
+            let removal = ForegroundGrant.remove(removed.values.elements)
+            let keptNumbers: Set<UInt64> = Set(removal.kept.map(\.number))
+            listed.removeAll { number, _ in removed[number] != nil && !keptNumbers.contains(number) }
+            try removal.removed.get()
         }
     }
 
@@ -43,8 +47,9 @@ package actor ForegroundGrant {
     private static let path: String = URL.temporaryDirectory.appending(component: String(reflecting: ForegroundGrant.self)).path(percentEncoded: false)
 
     private let queue = DispatchSerialQueue(label: String(reflecting: ForegroundGrant.self))
+    private let waiters: Mutex<OrderedDictionary<UUID, AsyncStream<Void>.Continuation>> = Mutex([:])
     private var journal: FileHandle?
-    private var waiting: Int = 0
+    private var locking: Bool = false
     private var held: Held?
 
     private init() {}
@@ -74,25 +79,55 @@ package actor ForegroundGrant {
 
     private func acquire(excluding target: @escaping @Sendable (NSRunningApplication) -> Bool) async throws(ApplicationFailure) -> UUID {
         let id = UUID()
-        let journal: FileHandle = if let journal = self.journal { journal } else { try Self.open([]) }
-        self.journal = journal
-        waiting += 1
-        let descriptor = FileDescriptor(rawValue: journal.fileDescriptor)
-        let locked: Result<Void, ApplicationFailure> = await Result { () async throws(ApplicationFailure) in
-            do throws(Errno) { try await descriptor.lock(.exclusive) } catch {
-                throw ApplicationFailure(subject: Self.path, reason: error == .canceled ? .cancelled : .system(error))
-            }
+        while locking {
+            try await waitForTurn()
         }
-        waiting -= 1
-        do throws(ApplicationFailure) {
-            try locked.get()
-            if held == nil {
-                try Self.clear(journal)
+        if Task.isCancelled {
+            wakeWaiters()
+            throw ApplicationFailure(subject: Self.path, reason: .cancelled)
+        }
+        if held == nil {
+            locking = true
+            let opened: FileHandle
+            do throws(ApplicationFailure) {
+                opened = try Self.open([])
+            } catch {
+                locking = false
+                wakeWaiters()
+                throw error
+            }
+            let acquired: Result<Void, ApplicationFailure> = await Result { () async throws(ApplicationFailure) in
+                let descriptor = FileDescriptor(rawValue: opened.fileDescriptor)
+                do throws(Errno) {
+                    try await descriptor.lock(.exclusive)
+                } catch {
+                    throw ApplicationFailure(subject: Self.path, reason: error == .canceled ? .cancelled : .system(error))
+                }
+                guard !Task.isCancelled else { throw ApplicationFailure(subject: Self.path, reason: .cancelled) }
+                try Self.clear(opened)
                 let listed: Int = try Self.entries()
                 guard listed == 0 else { throw ApplicationFailure(subject: "permitted front list", reason: .frontListHeld(entries: listed)) }
-                held = startHeld()
             }
-            held?.holds[id] = (target, [])
+            locking = false
+            switch acquired {
+                case .success:
+                    journal = opened
+                    held = startHeld()
+                    wakeWaiters()
+                case .failure(let failure):
+                    let closed: Result<Void, ApplicationFailure> = Result { () throws(ApplicationFailure) in
+                        do { try opened.close() } catch { throw ApplicationFailure(subject: Self.path, cause: error) }
+                    }
+                    wakeWaiters()
+                    if case .failure(let unclosed) = closed {
+                        throw ApplicationFailure(subject: "permitted front list", reason: .attempts([failure, unclosed]))
+                    }
+                    throw failure
+            }
+        }
+        guard let journal else { throw ApplicationFailure(subject: Self.path, reason: .refused) }
+        held?.holds[id] = (target, [])
+        do throws(ApplicationFailure) {
             try held?.sync(journal)
         } catch {
             if case .failure(let unreleased) = release(id) {
@@ -101,6 +136,33 @@ package actor ForegroundGrant {
             throw error
         }
         return id
+    }
+
+    private func waitForTurn() async throws(ApplicationFailure) {
+        let id = UUID()
+        let (turns, turn) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        turn.onTermination = { [weak self] _ in
+            _ = self?.waiters.withLock { waiters in waiters.removeValue(forKey: id) }
+        }
+        waiters.withLock { waiters in waiters[id] = turn }
+        let woken: Void? = await turns.first { _ in true }
+        if woken == nil {
+            if !locking { wakeWaiters() }
+            throw ApplicationFailure(subject: Self.path, reason: .cancelled)
+        }
+    }
+
+    private func wakeWaiters() {
+        if held != nil {
+            let pending = waiters.withLock { waiters in exchange(&waiters, with: [:]) }
+            for waiter in pending.values {
+                waiter.yield()
+                waiter.finish()
+            }
+        } else if let waiter = waiters.withLock({ waiters in waiters.keys.first.flatMap { key in waiters.removeValue(forKey: key) } }) {
+            waiter.yield()
+            waiter.finish()
+        }
     }
 
     private func releaseOutcome(_ id: UUID) -> ApplicationFailure? {
@@ -128,14 +190,14 @@ package actor ForegroundGrant {
 
     private func recordLaunch(application: NSRunningApplication, serial: ProcessSerialNumber) {
         guard var joining = held, let journal, joining.permits(application), joining.listed[serial.number] == nil else { return }
-        let added: Result<Void, ApplicationFailure> = Result { () throws(ApplicationFailure) in try Self.add([serial], to: journal) }
-        if case .success = added { joining.listed[serial.number] = serial }
-        joining.joined = joining.joined.flatMap { _ in added }
+        let outcome = Self.add([serial], to: journal)
+        for added in outcome.added { joining.listed[added.number] = added }
+        joining.joined = joining.joined.flatMap { _ in outcome.result }
         held = joining
     }
 
     private func release(_ hold: UUID) -> Result<Void, ApplicationFailure> {
-        guard var releasing = held, let journal, releasing.holds.removeValue(forKey: hold) != nil else { return settle() }
+        guard var releasing = held, let journal, releasing.holds.removeValue(forKey: hold) != nil else { return .success(()) }
         guard releasing.holds.isEmpty else {
             let synced: Result<Void, ApplicationFailure> = Result { () throws(ApplicationFailure) in try releasing.sync(journal) }
             held = releasing
@@ -149,7 +211,7 @@ package actor ForegroundGrant {
     }
 
     private func settle() -> Result<Void, ApplicationFailure> {
-        guard held == nil, waiting == 0, let closing = exchange(&journal, with: nil) else { return .success(()) }
+        guard held == nil, let closing = exchange(&journal, with: nil) else { return .success(()) }
         return Result { () throws(ApplicationFailure) in
             do { try closing.close() } catch { throw ApplicationFailure(subject: Self.path, cause: error) }
         }
@@ -176,15 +238,27 @@ package actor ForegroundGrant {
         }
     }
 
-    private static func add(_ serials: [ProcessSerialNumber], to journal: FileHandle) throws(ApplicationFailure) {
-        try append(serials, to: journal)
+    private static func add(_ serials: [ProcessSerialNumber], to journal: FileHandle) -> (added: [ProcessSerialNumber], result: Result<Void, ApplicationFailure>) {
+        guard !serials.isEmpty else { return ([], .success(())) }
+        do throws(ApplicationFailure) {
+            try append(serials, to: journal)
+        } catch {
+            return ([], .failure(error))
+        }
+        var added: [ProcessSerialNumber] = []
+        added.reserveCapacity(serials.count)
         for var serial in serials {
             let answer: CGError = unsafe SLPSAddToPermittedFrontPSNList(&serial)
-            guard answer == .success else { throw ApplicationFailure(subject: "permitted front add of serial \(serial.number)", reason: .windowServer(answer)) }
+            guard answer == .success else {
+                return (added, .failure(ApplicationFailure(subject: "permitted front add of serial \(serial.number)", reason: .windowServer(answer))))
+            }
+            added.append(serial)
         }
+        return (added, .success(()))
     }
 
     private static func remove(_ serials: [ProcessSerialNumber]) -> (kept: [ProcessSerialNumber], removed: Result<Void, ApplicationFailure>) {
+        guard !serials.isEmpty else { return ([], .success(())) }
         let refusals: [(serial: ProcessSerialNumber, answer: CGError)] = serials.compactMap { serial in
             var removing: ProcessSerialNumber = serial
             let answer: CGError = unsafe SLPSRemoveFromPermittedFrontPSNList(&removing)
@@ -198,6 +272,7 @@ package actor ForegroundGrant {
     }
 
     private static func append(_ serials: [ProcessSerialNumber], to journal: FileHandle) throws(ApplicationFailure) {
+        guard !serials.isEmpty else { return }
         let stride: Int = MemoryLayout<ProcessSerialNumber>.stride
         let highOffset: Int = MemoryLayout<ProcessSerialNumber>.offset(of: \.highLongOfPSN) ?? 0
         let lowOffset: Int = MemoryLayout<ProcessSerialNumber>.offset(of: \.lowLongOfPSN) ?? MemoryLayout<UInt32>.size

@@ -11,6 +11,8 @@ import SPI.HIServices
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 private let maxStepIterations: Int = 256
+private let maxHostDepth: Int = 16
+private let maxMenuDepth: Int = 64
 private let frameTolerance: CGFloat = 1
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -36,7 +38,10 @@ extension ActionStep {
         let entered: AXUIElement? = try first.flatMap { (first: AXUIElement) throws(ApplicationFailure) -> AXUIElement? in try first.actualProcess == process ? nil : within(first) }
         var under: AXUIElement? = entered ?? first
         var host: AXUIElement? = entered ?? first
-        while let held = host {
+        var seenHosts: Set<AXUIElement> = host.map { [$0] } ?? []
+        var hostDepth: Int = 0
+        while let held = host, hostDepth < maxHostDepth {
+            hostDepth += 1
             let served: [AXUIElement] = try held.elements(.children).filter { child in child.actualProcess != held.actualProcess }
             var deeper: AXUIElement?
             for child in served where try child.frame?.contains(point) == true {
@@ -44,7 +49,7 @@ extension ActionStep {
                 break
             }
             under = deeper ?? under
-            host = deeper.flatMap { deeper in deeper.actualProcess == held.actualProcess ? nil : deeper }
+            host = deeper.flatMap { deeper in deeper.actualProcess != held.actualProcess && seenHosts.insert(deeper).inserted ? deeper : nil }
         }
         let drawing: CGWindowID? = try under?.drawingWindow
         let presenting: CGWindowID? = try first?.window
@@ -167,17 +172,10 @@ extension ActionStep {
             : element.process.map(AXUIElementCreateApplication).flatMap { (application: AXUIElement) throws(ApplicationFailure) -> AXUIElement? in
                 try application.value(.enhancedUserInterface)?.bool == true ? application : nil
             }
-        var restored = false
         if let enhanced { AXUIElementSetAttributeValue(enhanced, NSAccessibility.Attribute.enhancedUserInterface.rawValue as CFString, false as NSNumber) }
-        defer {
-            if let enhanced, !restored {
-                AXUIElementSetAttributeValue(enhanced, NSAccessibility.Attribute.enhancedUserInterface.rawValue as CFString, true as NSNumber)
-            }
-        }
         let writes: [(attribute: NSAccessibility.Attribute, value: AXValue)] = [(.size, extent), (.position, position), (.size, extent)]
         let answer: AXError? = writes.lazy.map { attribute, value in AXUIElementSetAttributeValue(element, attribute.rawValue as CFString, value) }.first { answer in answer != .success }
         if let enhanced {
-            restored = true
             AXUIElementSetAttributeValue(enhanced, NSAccessibility.Attribute.enhancedUserInterface.rawValue as CFString, true as NSNumber)
             if try enhanced.value(.enhancedUserInterface)?.bool != true {
                 throw ApplicationFailure(subject: "\(NSAccessibility.Attribute.enhancedUserInterface.rawValue) of \(enhanced.name)", reason: .readBack(.bool(false)))
@@ -602,7 +600,7 @@ extension ActionStep {
                 var pending: [AXUIElement] = try row.elements(.children).reversed()
                 var seen: Set<AXUIElement> = [row]
                 var label: Control.Label? = placed.rowLabel(over: [], in: [:])
-                while label == nil, let next = pending.popLast() {
+                while label == nil, seen.count < maxStepIterations, let next = pending.popLast() {
                     guard seen.insert(next).inserted else { continue }
                     label = try next.element().element.rowLabel(over: [], in: [:])
                     pending += try next.elements(.children).reversed()
@@ -720,14 +718,18 @@ extension AttributeValue.Scalar {
 
 extension AXUIElement {
     fileprivate func menus() throws(ApplicationFailure) -> [AXUIElement] {
-        Array(
-            try elements(.children).map { child throws(ApplicationFailure) -> [AXUIElement] in
-                switch try child.role {
-                    case .some(.menu), .some(.list): [child]
-                    case .some(.scrollArea): try child.menus()
-                    case .some, .none: []
-                }
-            }.joined()
-        )
+        var result: [AXUIElement] = []
+        var seen: Set<AXUIElement> = [self]
+        var stack: [(element: AXUIElement, depth: Int)] = try elements(.children).reversed().map { child in (child, 1) }
+        while let current = stack.popLast() {
+            guard current.depth <= maxMenuDepth, seen.insert(current.element).inserted else { continue }
+            switch try current.element.role {
+                case .some(.menu), .some(.list): result.append(current.element)
+                case .some(.scrollArea):
+                    stack.append(contentsOf: try current.element.elements(.children).reversed().map { child in (child, current.depth + 1) })
+                case .some, .none: break
+            }
+        }
+        return result
     }
 }

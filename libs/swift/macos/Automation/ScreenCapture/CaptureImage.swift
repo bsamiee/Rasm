@@ -28,6 +28,7 @@ extension CGImage {
     }
 
     func scaled(longestSide: Capture.LongestSide) throws(ApplicationFailure) -> CGImage {
+        guard width > 0, height > 0 else { throw ApplicationFailure(subject: "scale \(width)x\(height)", reason: .absent) }
         let longest = max(width, height)
         guard longest > longestSide.rawValue else { return self }
         let factor = CGFloat(longestSide.rawValue) / CGFloat(longest)
@@ -45,6 +46,7 @@ extension CGImage {
     }
 
     func draw(_ annotations: [Capture.Annotation], in area: CGRect) throws(ApplicationFailure) -> CGImage {
+        guard width > 0, height > 0, area.width > 0, area.height > 0 else { return self }
         let meeting: [Capture.Annotation] = annotations.filter { annotation in annotation.frame.intersects(area) }
         guard !meeting.isEmpty else { return self }
         let subject = "annotations \(width)x\(height)"
@@ -109,8 +111,9 @@ extension CGImage {
         guard first.width == width, first.height == height, second.width == width, second.height == height else { return true }
         guard width > 0, height > 0 else { return false }
         if bitsPerPixel == 32, bitsPerComponent == 8,
-            first.bitsPerPixel == 32, first.bitsPerComponent == 8, first.bitmapInfo == bitmapInfo,
-            second.bitsPerPixel == 32, second.bitsPerComponent == 8, second.bitmapInfo == bitmapInfo,
+            first.bitsPerPixel == 32, first.bitsPerComponent == 8, first.bitmapInfo == bitmapInfo, first.colorSpace == colorSpace,
+            second.bitsPerPixel == 32, second.bitsPerComponent == 8, second.bitmapInfo == bitmapInfo, second.colorSpace == colorSpace,
+            let mask = Self.pixelMask(for: bitmapInfo),
             let firstData = first.dataProvider?.data,
             let secondData = second.dataProvider?.data,
             let afterData = dataProvider?.data
@@ -132,26 +135,27 @@ extension CGImage {
             {
                 let vectorCount = width / 8
                 let tailStart = vectorCount * 8
+                let vecMask = SIMD8<UInt32>(repeating: mask)
                 for row in 0..<height {
                     let pA = unsafe UnsafeRawPointer(firstBase.advanced(by: row * firstStride))
                     let pB = unsafe UnsafeRawPointer(secondBase.advanced(by: row * secondStride))
                     let pC = unsafe UnsafeRawPointer(afterBase.advanced(by: row * afterStride))
                     for chunk in 0..<vectorCount {
                         let offset = chunk &* 32
-                        let vecB = unsafe pB.loadUnaligned(fromByteOffset: offset, as: SIMD8<UInt32>.self)
-                        let vecC = unsafe pC.loadUnaligned(fromByteOffset: offset, as: SIMD8<UInt32>.self)
+                        let vecB = unsafe pB.loadUnaligned(fromByteOffset: offset, as: SIMD8<UInt32>.self) & vecMask
+                        let vecC = unsafe pC.loadUnaligned(fromByteOffset: offset, as: SIMD8<UInt32>.self) & vecMask
                         let changed = vecB .!= vecC
                         if any(changed) {
-                            let vecA = unsafe pA.loadUnaligned(fromByteOffset: offset, as: SIMD8<UInt32>.self)
+                            let vecA = unsafe pA.loadUnaligned(fromByteOffset: offset, as: SIMD8<UInt32>.self) & vecMask
                             if any(changed .& (vecA .== vecB)) { return true }
                         }
                     }
                     for col in tailStart..<width {
                         let offset = col &* 4
-                        let pxB = unsafe pB.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
-                        let pxC = unsafe pC.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+                        let pxB = unsafe pB.loadUnaligned(fromByteOffset: offset, as: UInt32.self) & mask
+                        let pxC = unsafe pC.loadUnaligned(fromByteOffset: offset, as: UInt32.self) & mask
                         if pxB != pxC {
-                            let pxA = unsafe pA.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+                            let pxA = unsafe pA.loadUnaligned(fromByteOffset: offset, as: UInt32.self) & mask
                             if pxA == pxB { return true }
                         }
                     }
@@ -164,6 +168,7 @@ extension CGImage {
 
     func contrasts(in regions: [CGRect]) throws(ApplicationFailure) -> [Float] {
         guard !regions.isEmpty else { return [] }
+        guard width > 0, height > 0 else { return Array(repeating: 0, count: regions.count) }
         if bitsPerPixel == 32, bitsPerComponent == 8,
             let offsets = Self.rgbByteOffsets(for: bitmapInfo),
             let rawData = dataProvider?.data,
@@ -205,6 +210,19 @@ extension CGImage {
     }
 
     // --- [FALLBACKS]
+
+    private static func pixelMask(for info: CGBitmapInfo) -> UInt32? {
+        guard let offsets = rgbByteOffsets(for: info) else { return nil }
+        switch info.alpha {
+            case .noneSkipFirst, .noneSkipLast:
+                let unusedByte = 6 - offsets.r - offsets.g - offsets.b
+                return UInt32(littleEndian: ~(UInt32(0xFF) << (unusedByte * 8)))
+            case .premultipliedFirst, .first, .premultipliedLast, .last:
+                return UInt32.max
+            default:
+                return nil
+        }
+    }
 
     private static func rgbByteOffsets(for info: CGBitmapInfo) -> (r: Int, g: Int, b: Int)? {
         guard info.component == .integer else { return nil }

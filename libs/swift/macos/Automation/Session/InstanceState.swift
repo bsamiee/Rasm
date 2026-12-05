@@ -76,7 +76,8 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
 
 extension InstanceState.Window {
     init?(row: [String: Any]) {
-        guard let owner = row[kCGWindowOwnerPID as String] as? pid_t, let number = row[kCGWindowNumber as String] as? CGWindowID, let layer = row[kCGWindowLayer as String] as? CGWindowLevel,
+        guard let owner = row[kCGWindowOwnerPID as String] as? pid_t, let number = row[kCGWindowNumber as String] as? CGWindowID, number != kCGNullWindowID,
+            let layer = row[kCGWindowLayer as String] as? CGWindowLevel,
             let bounds = row[kCGWindowBounds as String] as? [String: Any], let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary)
         else { return nil }
         let named: String? = row[kCGWindowName as String] as? String
@@ -94,6 +95,7 @@ extension InstanceState.Window {
     }
 
     static func listed(_ option: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID) throws(ApplicationFailure) -> [Self] {
+        if option == .optionIncludingWindow, window == kCGNullWindowID { return [] }
         guard let rows = CGWindowListCopyWindowInfo(option, window) as? [[String: Any]] else { throw ApplicationFailure(subject: "window list", reason: .windowServer(.invalidConnection)) }
         return rows.compactMap(Self.init(row:))
     }
