@@ -11,6 +11,7 @@ import { Worker } from '#/worker';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Served = Layer.Services<ReturnType<Parameters<typeof mount>[2]>>;
 interface ServeOptions extends Omit<NonNullable<Parameters<typeof mount>[3]>, 'renderer' | 'draining'> {
     readonly renderer?: Omit<NonNullable<NonNullable<Parameters<typeof mount>[3]>['renderer']>, 'readTemplate'>;
     readonly worker?: {
@@ -51,7 +52,7 @@ const backgroundTasksMiddleware = HttpRouter.middleware<{ provides: Context.Serv
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err>(app: WebApp<E>, routes: Parameters<typeof mount<E, A, Err>>[2], options: ServeOptions = {}) => {
+const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A = never, Err = never>(app: WebApp<E>, routes: (bound: ReturnType<typeof mount.schema<E>>['Type']) => Layer.Layer<A, Err, Served>, options: ServeOptions = {}) => {
     const { renderer: rendererOptions, worker: workerOptions, ...mountOptions } = options;
     const runtime: Parameters<typeof mount>[1] = {
         sqlite: Effect.fnUntraced(function* (variable: string) {

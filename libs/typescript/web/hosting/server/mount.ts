@@ -38,13 +38,7 @@ type Served =
     | CryptoServices
     | Layer.Success<typeof HttpServer.layerServices>
     | HttpRouter.HttpRouter
-    | HttpRouter.Request<'Requires', Renderer>
-    | HttpRouter.Request<'Requires', Identity>
-    | HttpRouter.Request<'Requires', RequireSignedInService>
-    | HttpRouter.Request<'Requires', RequireAllowedService>
-    | HttpRouter.Request<'Requires', BackgroundTasks>
-    | HttpRouter.Request<'Requires', HttpClient.HttpClient>
-    | HttpRouter.Request<'Requires', CryptoServices>
+    | HttpRouter.Request.From<'Requires', Renderer | Identity | RequireSignedInService | RequireAllowedService | BackgroundTasks | HttpClient.HttpClient | CryptoServices>
     | HttpRouter.Request<'Error', unknown>
     | HttpRouter.Request<'GlobalError', unknown>;
 interface MountOptions<ReadinessErr = never> {
@@ -116,10 +110,17 @@ const pathnameOf = (url: string): string => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const mountApp = <const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, A = never, Err = never, RIn extends Served = never, ReadinessErr = never>(
+const boundSchema = <const E extends Record.ReadonlyRecord<string, Binding>>(env: E) =>
+    Schema.Struct(
+        Struct.map(
+            env,
+            Struct.lambda<Typed>((binding) => Bound[binding._tag]),
+        ),
+    );
+const mountApp = <const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, A = never, Err = never, ReadinessErr = never>(
     app: WebApp<E>,
     runtime: Runtime,
-    routes: (bound: Schema.Struct<{ readonly [K in keyof E]: Struct.Apply<Typed, E[K]> }>['Type']) => Layer.Layer<A, Err, RIn>,
+    routes: (bound: ReturnType<typeof boundSchema<E>>['Type']) => Layer.Layer<A, Err, Served>,
     options: MountOptions<ReadinessErr> & { readonly draining?: () => boolean } = {},
 ) => {
     const identityLayer = Identity.layer(app.access.allowedEmails, options.development === undefined ? {} : { development: options.development });
@@ -147,12 +148,7 @@ const mountApp = <const E extends Record.ReadonlyRecord<string, Binding> = Recor
         return false;
     });
     const resolved = Record.map(app.env, (binding, variable) => resolveBinding(app.name, runtime, binding, variable));
-    const typed: Schema.Decoder<Schema.Struct<{ readonly [K in keyof E]: Struct.Apply<Typed, E[K]> }>['Type']> = Schema.Struct(
-        Struct.map(
-            app.env,
-            Struct.lambda<Typed>((binding) => Bound[binding._tag]),
-        ),
-    );
+    const typed = boundSchema(app.env);
     return Effect.all(resolved, { concurrency: 'unbounded' }).pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(typed)),
         Effect.map((bound) => {
@@ -165,6 +161,8 @@ const mountApp = <const E extends Record.ReadonlyRecord<string, Binding> = Recor
 };
 
 const mount = Object.assign(mountApp, {
+    Bound,
+    schema: boundSchema,
     BackgroundTasks,
     waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.flatMap(BackgroundTasks, ({ waitUntil }) => waitUntil(effect)),
     pathnameOf,

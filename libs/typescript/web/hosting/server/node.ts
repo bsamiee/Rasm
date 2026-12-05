@@ -16,6 +16,7 @@ import { mount } from '#/server/mount';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Served = Layer.Services<ReturnType<Parameters<typeof mount>[2]>>;
 interface ServeOptions extends Omit<NonNullable<Parameters<typeof mount>[3]>, 'renderer' | 'draining'> {
     readonly assetsRoot?: string;
     readonly trustedProxies?: readonly IpNetwork.IpNetwork[];
@@ -78,7 +79,7 @@ const staticAssetRoutes = (root: string) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err>(app: WebApp<E>, routes: Parameters<typeof mount<E, A, Err>>[2], options: ServeOptions = {}) => {
+const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A = never, Err = never>(app: WebApp<E>, routes: (bound: ReturnType<typeof mount.schema<E>>['Type']) => Layer.Layer<A, Err, Served>, options: ServeOptions = {}) => {
     const { assetsRoot, trustedProxies, gracefulShutdownTimeout, renderer: rendererOptions, ...mountOptions } = options;
     const env = ConfigProvider.fromEnv();
     const draining = { value: false };
