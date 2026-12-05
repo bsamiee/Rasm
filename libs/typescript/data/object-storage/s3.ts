@@ -1,6 +1,21 @@
-import { AbortMultipartUploadCommand, CopyObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, NoSuchKey, NoSuchUpload, NotFound, paginateListObjectsV2, PutObjectCommand, S3Client, S3ServiceException } from '@aws-sdk/client-s3';
-import { Array, ByteSize, Config, DateTime, Duration, Effect, Function, Option, Redacted, type Scope, Stream } from 'effect';
-import { parseRetryAfterSeconds } from 'partial-content';
+import {
+    type $Command,
+    AbortMultipartUploadCommand,
+    CopyObjectCommand,
+    DeleteObjectCommand,
+    DeleteObjectsCommand,
+    GetObjectCommand,
+    HeadObjectCommand,
+    paginateListObjectsV2,
+    PutObjectCommand,
+    S3Client,
+    type S3ClientResolvedConfig,
+    S3ServiceException,
+    type ServiceInputTypes,
+    type ServiceOutputTypes,
+} from '@aws-sdk/client-s3';
+import { Array, ByteSize, Config, DateTime, Duration, Effect, Option, Redacted, type Scope, Stream } from 'effect';
+import { isSha256Base64, parseRetryAfterSeconds } from 'partial-content';
 import { s3Store } from 'partial-content/s3';
 import { StorageError } from '#/error';
 import { ObjectStorage } from '#/storage';
@@ -17,64 +32,89 @@ interface S3Config {
     readonly sessionToken?: Option.Option<Redacted.Redacted<string>>;
     readonly forcePathStyle?: boolean;
 }
-type Backend = Effect.Success<Parameters<typeof ObjectStorage.layer>[0]>;
-type ObjectInfo = Option.Option.Value<Effect.Success<ReturnType<ObjectStorage['Service']['head']>>>;
-type ListEntry = Stream.Success<ReturnType<ObjectStorage['Service']['list']>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DELETE_BATCH_LIMIT = 1000;
+const S3_BATCH_LIMIT = 1000;
+const ACCESS_DENIED_CODES: ReadonlySet<string> = new Set(['AccessDenied', 'AccountProblem', 'AllAccessDisabled', 'ExpiredToken', 'InvalidAccessKeyId', 'SignatureDoesNotMatch']);
+const THROTTLED_CODES: ReadonlySet<string> = new Set(['ProvisionedThroughputExceededException', 'RequestThrottled', 'RequestThrottledException', 'SlowDown', 'ThrottlingException', 'TooManyRequests', 'TooManyRequestsException']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const s3Reason = (cause: unknown): typeof StorageError.Reason.Type => {
-    const status = cause instanceof S3ServiceException ? cause.$metadata.httpStatusCode : undefined;
-    const name = Error.isError(cause) ? cause.name : undefined;
-    if (cause instanceof NotFound || cause instanceof NoSuchKey || status === 404 || name === 'NotFound' || name === 'NoSuchKey') {
+const s3Reason = ({ name, status, throttling = false, headers }: { readonly name?: string | undefined; readonly status?: number | undefined; readonly throttling?: boolean | undefined; readonly headers?: Readonly<Record<string, string>> | undefined }): typeof StorageError.Reason.Type => {
+    if (name === 'NoSuchBucket') {
+        return { _tag: 'Unavailable' };
+    }
+    if (name === 'KeyTooLongError') {
+        return { _tag: 'InvalidKey' };
+    }
+    if (status === 404 || name === 'NotFound' || name === 'NoSuchKey' || name === 'NoSuchUpload') {
         return { _tag: 'NotFound' };
     }
-    if (status === 412 || name === 'PreconditionFailed') {
+    if (status === 412 || name === 'PreconditionFailed' || name === 'ConditionalRequestConflict') {
         return { _tag: 'PreconditionFailed' };
     }
-    if (status === 401 || status === 403 || name === 'AccessDenied') {
+    if (status === 401 || status === 403 || (name !== undefined && ACCESS_DENIED_CODES.has(name))) {
         return { _tag: 'AccessDenied' };
     }
-    if (status === 429 || status === 503 || name === 'SlowDown' || name === 'TooManyRequests') {
-        const rawRetry = cause instanceof S3ServiceException ? cause.$response?.headers['retry-after'] : undefined;
+    if (status === 429 || status === 503 || throttling || (name !== undefined && THROTTLED_CODES.has(name))) {
+        const rawRetry = headers === undefined ? undefined : Object.entries(headers).find(([header]) => header.toLowerCase() === 'retry-after')?.[1];
         return { _tag: 'Throttled', retryAfter: Option.map(Option.fromUndefinedOr(parseRetryAfterSeconds(rawRetry, { allowHttpDate: true })), Duration.seconds) };
     }
     return { _tag: 'Unavailable' };
 };
 const s3Error =
     (operation: typeof StorageError.Operation.Type, key?: string) =>
-    (cause: unknown): StorageError =>
-        StorageError.of({ reason: s3Reason(cause), operation, ...(key === undefined ? {} : { key }), cause });
-const run = <A>(operation: typeof StorageError.Operation.Type, send: (abortSignal: AbortSignal) => Promise<A>, key?: string) => Effect.tryPromise({ try: send, catch: s3Error(operation, key) });
-const makeInfo = (
+    (cause: unknown): StorageError => {
+        const s3 = cause instanceof S3ServiceException ? cause : undefined;
+        return StorageError.of({
+            reason: s3Reason({
+                name: Error.isError(cause) ? cause.name : undefined,
+                status: s3?.$metadata.httpStatusCode,
+                throttling: s3?.$retryable?.throttling,
+                headers: s3?.$response?.headers,
+            }),
+            operation,
+            ...(key === undefined ? {} : { key }),
+            cause,
+        });
+    };
+const objectInfo = (
     key: string,
     data: {
-        readonly size?: number | undefined;
-        readonly contentType?: string | undefined;
-        readonly etag?: string | undefined;
-        readonly lastModified?: Date | undefined;
-        readonly contentEncoding?: string | undefined;
-        readonly digest?: string | undefined;
-        readonly metadata?: Readonly<Record<string, string>> | undefined;
+        readonly ContentLength?: number | undefined;
+        readonly Size?: number | undefined;
+        readonly ContentType?: string | undefined;
+        readonly ETag?: string | undefined;
+        readonly LastModified?: Date | undefined;
+        readonly ContentEncoding?: string | undefined;
+        readonly ChecksumSHA256?: string | undefined;
+        readonly Metadata?: Readonly<Record<string, string>> | undefined;
     },
-): ObjectInfo => ({
-    key,
-    size: ByteSize.bytes(data.size ?? 0),
-    ...(data.contentType === undefined ? {} : { contentType: data.contentType }),
-    ...(data.etag === undefined ? {} : { etag: data.etag }),
-    ...(data.lastModified === undefined ? {} : { lastModified: DateTime.fromDateUnsafe(data.lastModified) }),
-    ...(data.contentEncoding === undefined ? {} : { contentEncoding: data.contentEncoding }),
-    ...(data.digest === undefined ? {} : { digest: data.digest }),
-    ...(data.metadata === undefined ? {} : { metadata: data.metadata }),
-});
-const makeBackend: (config: S3Config) => Effect.Effect<Backend, never, Scope.Scope> = Effect.fnUntraced(function* (config: S3Config) {
-    const { bucket, endpoint, region, accessKeyId, secretAccessKey, forcePathStyle = true } = config;
-    const sessionToken = config.sessionToken ?? Option.none();
-    const publicEndpoint = config.publicEndpoint ?? Option.none();
+) => {
+    const lastModified = data.LastModified === undefined ? undefined : Option.getOrUndefined(DateTime.make(data.LastModified));
+    const digest = isSha256Base64(data.ChecksumSHA256) ? data.ChecksumSHA256 : undefined;
+    return {
+        key,
+        size: ByteSize.bytes(data.ContentLength ?? data.Size ?? 0),
+        ...(data.ContentType === undefined ? {} : { contentType: data.ContentType }),
+        ...(data.ETag === undefined ? {} : { etag: data.ETag }),
+        ...(lastModified === undefined ? {} : { lastModified }),
+        ...(data.ContentEncoding === undefined ? {} : { contentEncoding: data.ContentEncoding }),
+        ...(digest === undefined ? {} : { digest }),
+        ...(data.Metadata === undefined ? {} : { metadata: data.Metadata }),
+    };
+};
+const makeBackend: (config: S3Config) => Effect.Effect<Effect.Success<Parameters<typeof ObjectStorage.layer>[0]>, never, Scope.Scope> = Effect.fnUntraced(function* ({
+    bucket,
+    endpoint,
+    region,
+    accessKeyId,
+    secretAccessKey,
+    forcePathStyle = true,
+    publicEndpoint = Option.none(),
+    sessionToken = Option.none(),
+}: S3Config) {
     const client = yield* Effect.acquireRelease(
         Effect.sync(
             () =>
@@ -86,138 +126,138 @@ const makeBackend: (config: S3Config) => Effect.Effect<Backend, never, Scope.Sco
                     credentials: {
                         accessKeyId: Redacted.value(accessKeyId),
                         secretAccessKey: Redacted.value(secretAccessKey),
-                        ...(Option.isSome(sessionToken) ? { sessionToken: Redacted.value(sessionToken.value) } : {}),
+                        ...Option.getOrUndefined(Option.map(sessionToken, (token) => ({ sessionToken: Redacted.value(token) }))),
                     },
                 }),
         ),
         (opened) => Effect.sync(() => opened.destroy()),
     );
-    const head = (key: string): Effect.Effect<Option.Option<ObjectInfo>, StorageError> =>
-        run('head', (abortSignal) => client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }), { abortSignal }), key).pipe(
-            Effect.map((result) => Option.some(makeInfo(key, { size: result.ContentLength, contentType: result.ContentType, etag: result.ETag, lastModified: result.LastModified, contentEncoding: result.ContentEncoding, digest: result.ChecksumSHA256, metadata: result.Metadata }))),
-            Effect.catchIf(({ reason }) => reason._tag === 'NotFound', Function.constant(Effect.succeedNone)),
+    const send = <Input extends ServiceInputTypes, Output extends ServiceOutputTypes>(operation: typeof StorageError.Operation.Type, command: $Command<Input, Output, S3ClientResolvedConfig, ServiceInputTypes, ServiceOutputTypes>, key?: string) =>
+        Effect.tryPromise({ try: (abortSignal) => client.send(command, { abortSignal }), catch: s3Error(operation, key) });
+    const head = (key: string) =>
+        send('head', new HeadObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED' }), key).pipe(
+            Effect.map((result) => Option.some(objectInfo(key, result))),
+            Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
         );
-    const signing = ObjectStorage.sigV4(bucket, { endpoint, publicEndpoint, region, accessKeyId, secretAccessKey, sessionToken });
-    const backend: Backend = {
+    return {
         objects: s3Store({ client, bucket, reservedPrefix: '' }),
-        ...signing,
+        ...ObjectStorage.sigV4(bucket, { endpoint, publicEndpoint, region, accessKeyId, secretAccessKey, sessionToken }),
         head,
-        get: (key, options = {}) =>
-            run(
-                'get',
-                (abortSignal) =>
-                    client.send(
-                        new GetObjectCommand({
-                            Bucket: bucket,
-                            Key: key,
-                            ...(options.range === undefined ? {} : { Range: options.range.end === undefined ? `bytes=${options.range.start}-` : `bytes=${options.range.start}-${options.range.end}` }),
-                            ...(options.ifMatch === undefined ? {} : { IfMatch: options.ifMatch }),
-                        }),
-                        { abortSignal },
-                    ),
-                key,
-            ).pipe(
-                Effect.map((result) => {
-                    const info = makeInfo(key, { size: result.ContentLength, contentType: result.ContentType, etag: result.ETag, lastModified: result.LastModified, contentEncoding: result.ContentEncoding, digest: result.ChecksumSHA256, metadata: result.Metadata });
-                    const { Body } = result;
-                    if (Body === undefined) {
-                        return ObjectStorage.read(info, Stream.empty);
-                    }
-                    const stream = Stream.fromReadableStream<Uint8Array, StorageError>({
-                        evaluate: () => Body.transformToWebStream(),
-                        onError: s3Error('get', key),
-                    });
-                    return ObjectStorage.read(info, stream);
+        get: Effect.fnUntraced(function* (key, options = {}) {
+            const range = Option.getOrUndefined(Option.map(Option.fromUndefinedOr(options.range), ({ start, end }) => (end === undefined ? `bytes=${start}-` : `bytes=${start}-${end}`)));
+            const result = yield* send('get', new GetObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED', Range: range, IfMatch: options.ifMatch }), key);
+            const info = objectInfo(key, result.ContentRange === undefined ? result : { ...result, ChecksumSHA256: undefined });
+            if (result.Body === undefined) {
+                if ((result.ContentLength ?? 0) > 0) {
+                    return yield* StorageError.of({ reason: { _tag: 'Unavailable' }, operation: 'get', key });
+                }
+                return ObjectStorage.read(info, Stream.empty);
+            }
+            const { Body } = result;
+            return ObjectStorage.read(
+                info,
+                Stream.fromReadableStream<Uint8Array, StorageError>({
+                    evaluate: () => Body.transformToWebStream(),
+                    onError: s3Error('get', key),
                 }),
-            ),
-        put: (key, body, options = {}) =>
-            ObjectStorage.toBytes(body).pipe(
-                Effect.flatMap((bytes) =>
-                    run(
-                        'put',
-                        (abortSignal) =>
-                            client.send(
-                                new PutObjectCommand({
-                                    Bucket: bucket,
-                                    Key: key,
-                                    Body: bytes,
-                                    ...(options.contentType === undefined ? {} : { ContentType: options.contentType }),
-                                    ...(options.contentEncoding === undefined ? {} : { ContentEncoding: options.contentEncoding }),
-                                    ...(options.cacheControl === undefined ? {} : { CacheControl: options.cacheControl }),
-                                    ...(options.ifNoneMatch === undefined ? {} : { IfNoneMatch: options.ifNoneMatch }),
-                                    ...(options.ifMatch === undefined ? {} : { IfMatch: options.ifMatch }),
-                                    ...(options.metadata === undefined ? {} : { Metadata: { ...options.metadata } }),
-                                }),
-                                { abortSignal },
-                            ),
-                        key,
-                    ).pipe(Effect.map((result) => makeInfo(key, { size: bytes.byteLength, contentType: options.contentType, etag: result.ETag, contentEncoding: options.contentEncoding, digest: result.ChecksumSHA256, metadata: options.metadata }))),
-                ),
-            ),
-        delete: (key) => run('delete', (abortSignal) => client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }), { abortSignal }), key).pipe(Effect.asVoid),
+            );
+        }),
+        put: Effect.fnUntraced(function* (key, body, options = {}) {
+            const bytes = yield* ObjectStorage.toBytes(body);
+            const result = yield* send(
+                'put',
+                new PutObjectCommand({
+                    Bucket: bucket,
+                    Key: key,
+                    Body: bytes,
+                    ContentType: options.contentType,
+                    ContentEncoding: options.contentEncoding,
+                    CacheControl: options.cacheControl,
+                    IfNoneMatch: options.ifNoneMatch,
+                    IfMatch: options.ifMatch,
+                    Metadata: options.metadata === undefined ? undefined : { ...options.metadata },
+                }),
+                key,
+            );
+            return objectInfo(key, {
+                ContentLength: bytes.byteLength,
+                ContentType: options.contentType,
+                ETag: result.ETag,
+                ContentEncoding: options.contentEncoding,
+                ChecksumSHA256: result.ChecksumSHA256,
+                Metadata: options.metadata,
+            });
+        }),
+        delete: (key) => send('delete', new DeleteObjectCommand({ Bucket: bucket, Key: key }), key).pipe(Effect.asVoid),
         deleteMany: (keys) =>
             Effect.forEach(
-                Array.chunksOf(keys, DELETE_BATCH_LIMIT),
-                (chunk) => {
-                    const Objects = chunk.map((Key) => ({ Key }));
-                    return run('delete', (abortSignal) => client.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects, Quiet: true } }), { abortSignal }));
-                },
+                Array.chunksOf(
+                    keys.map((Key) => ({ Key })),
+                    S3_BATCH_LIMIT,
+                ),
+                Effect.fnUntraced(function* (Objects) {
+                    const result = yield* send('delete', new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects, Quiet: true } }));
+                    const [failed] = result.Errors ?? [];
+                    if (failed !== undefined) {
+                        return yield* StorageError.of({
+                            reason: s3Reason({ name: failed.Code }),
+                            operation: 'delete',
+                            ...(failed.Key === undefined ? {} : { key: failed.Key }),
+                            cause: result.Errors,
+                        });
+                    }
+                }),
                 { discard: true },
             ),
-        copy: (sourceKey, destinationKey, options = {}) => {
-            const copySource = [bucket, ...sourceKey.split('/')].map(encodeURIComponent).join('/');
+        copy: Effect.fnUntraced(function* (sourceKey, destinationKey, options = {}) {
             const replaceMetadata = options.contentType !== undefined || options.metadata !== undefined;
-            return run(
+            const source = replaceMetadata ? yield* send('copy', new HeadObjectCommand({ Bucket: bucket, Key: sourceKey }), sourceKey) : undefined;
+            const contentType = options.contentType ?? source?.ContentType;
+            const metadata = options.metadata === undefined ? source?.Metadata : { ...options.metadata };
+            const copySource = [bucket, ...sourceKey.split('/')]
+                .map(encodeURIComponent)
+                .join('/')
+                .replaceAll(/[!'()*]/gu, (ch) => `%${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase()}`);
+            const result = yield* send(
                 'copy',
-                (abortSignal) =>
-                    client.send(
-                        new CopyObjectCommand({
-                            Bucket: bucket,
-                            Key: destinationKey,
-                            CopySource: copySource,
-                            ...(options.ifNoneMatch === undefined ? {} : { IfNoneMatch: options.ifNoneMatch }),
-                            ...(replaceMetadata ? { MetadataDirective: 'REPLACE' as const } : {}),
-                            ...(options.contentType === undefined ? {} : { ContentType: options.contentType }),
-                            ...(options.metadata === undefined ? {} : { Metadata: { ...options.metadata } }),
-                        }),
-                        { abortSignal },
-                    ),
-                destinationKey,
-            ).pipe(
-                Effect.flatMap((result) =>
-                    head(destinationKey).pipe(
-                        Effect.map(Option.getOrElse(() => makeInfo(destinationKey, { etag: result.CopyObjectResult?.ETag, lastModified: result.CopyObjectResult?.LastModified, contentType: options.contentType }))),
-                    ),
-                ),
-            );
-        },
-        list: (options = {}) => {
-            const entries = Stream.fromAsyncIterable(
-                paginateListObjectsV2(
-                    { client, ...(options.limit === undefined ? {} : { pageSize: options.limit }) },
-                    {
-                        Bucket: bucket,
-                        ...(options.prefix === undefined ? {} : { Prefix: options.prefix }),
-                        ...(options.delimiter === undefined ? {} : { Delimiter: options.delimiter }),
-                    },
-                ),
-                s3Error('list', options.prefix),
-            ).pipe(
-                Stream.flatMap((page) => {
-                    const objects: readonly ListEntry[] = (page.Contents ?? []).flatMap((item) => (item.Key === undefined ? [] : [{ _tag: 'Object' as const, info: makeInfo(item.Key, { size: item.Size, etag: item.ETag, lastModified: item.LastModified }) }]));
-                    const prefixes: readonly ListEntry[] = (page.CommonPrefixes ?? []).flatMap((item) => (item.Prefix === undefined ? [] : [{ _tag: 'Prefix' as const, prefix: item.Prefix }]));
-                    return Stream.fromIterable([...objects, ...prefixes]);
+                new CopyObjectCommand({
+                    Bucket: bucket,
+                    Key: destinationKey,
+                    CopySource: copySource,
+                    IfNoneMatch: options.ifNoneMatch,
+                    MetadataDirective: replaceMetadata ? 'REPLACE' : undefined,
+                    ContentType: contentType,
+                    ContentEncoding: source?.ContentEncoding,
+                    CacheControl: source?.CacheControl,
+                    ContentDisposition: source?.ContentDisposition,
+                    ContentLanguage: source?.ContentLanguage,
+                    Metadata: metadata,
                 }),
+                destinationKey,
             );
-            return options.limit === undefined ? entries : Stream.take(entries, options.limit);
+            return Option.getOrElse(yield* head(destinationKey), () => objectInfo(destinationKey, { ...result.CopyObjectResult, ContentLength: source?.ContentLength, ContentType: contentType, ContentEncoding: source?.ContentEncoding, Metadata: metadata }));
+        }),
+        list: (options = {}) => {
+            const limit = options.limit === undefined ? undefined : Math.floor(options.limit);
+            if (limit !== undefined && !(limit > 0)) {
+                return Stream.empty;
+            }
+            const entries = Stream.unwrap(
+                Effect.map(Effect.abortSignal, (abortSignal) =>
+                    Stream.fromAsyncIterable(paginateListObjectsV2({ client, stopOnSameToken: true, ...(limit === undefined ? {} : { pageSize: Math.min(limit, S3_BATCH_LIMIT) }) }, { Bucket: bucket, Prefix: options.prefix, Delimiter: options.delimiter }, { abortSignal }), s3Error('list', options.prefix)),
+                ),
+            ).pipe(
+                Stream.map((page) => [...(page.Contents ?? []).flatMap((item) => (item.Key === undefined ? [] : [{ _tag: 'Object' as const, info: objectInfo(item.Key, item) }])), ...(page.CommonPrefixes ?? []).flatMap((item) => (item.Prefix === undefined ? [] : [{ _tag: 'Prefix' as const, prefix: item.Prefix }]))]),
+                Stream.flattenIterable,
+            );
+            return limit === undefined ? entries : Stream.take(entries, limit);
         },
         abortUpload: (key, UploadId) =>
-            run('abort', (abortSignal) => client.send(new AbortMultipartUploadCommand({ Bucket: bucket, Key: key, UploadId }), { abortSignal }), key).pipe(
+            send('abort', new AbortMultipartUploadCommand({ Bucket: bucket, Key: key, UploadId }), key).pipe(
                 Effect.asVoid,
-                Effect.catchIf(({ reason, cause }) => reason._tag === 'NotFound' || cause instanceof NoSuchUpload, Function.constant(Effect.void)),
+                Effect.catchReason('StorageError', 'NotFound', () => Effect.void),
             ),
     };
-    return backend;
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

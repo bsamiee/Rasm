@@ -1,4 +1,4 @@
-import { ErrorReporter, type LogLevel, Option, Record, Schema } from 'effect';
+import { Array, Duration, ErrorReporter, type LogLevel, Option, Record, Schema, String } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,16 +13,6 @@ const Reason = Schema.TaggedUnion({
     Unavailable: {},
 });
 
-const SEVERITY: Record<(typeof Reason.Type)['_tag'], LogLevel.Severity> = {
-    NotFound: 'Info',
-    PreconditionFailed: 'Info',
-    Throttled: 'Warn',
-    InvalidKey: 'Warn',
-    Unsupported: 'Warn',
-    AccessDenied: 'Error',
-    Unavailable: 'Error',
-};
-
 // --- [ERRORS] --------------------------------------------------------------------------
 
 class StorageError extends Schema.TaggedError<StorageError, { readonly brand: unique symbol }>()('StorageError', {
@@ -30,32 +20,63 @@ class StorageError extends Schema.TaggedError<StorageError, { readonly brand: un
     operation: Operation,
     key: Schema.OptionFromOptionalKey(Schema.String),
     cause: Schema.optionalKey(Schema.Defect()),
+    message: Schema.String,
 }) {
+    // --- [MODELS]
+
     static readonly Operation = Operation;
     static readonly Reason = Reason;
-    static readonly of = ({ reason, operation, key, cause }: { readonly reason: typeof Reason.Type; readonly operation: typeof Operation.Type; readonly key?: string; readonly cause?: unknown }) =>
-        StorageError.make({ reason, operation, key: Option.fromUndefinedOr(key), ...(cause === undefined ? {} : { cause }) });
 
-    override get message() {
-        const target = Option.match(this.key, { onNone: () => this.operation, onSome: (key) => `${this.operation} ${key}` });
-        return Reason.match(this.reason, {
-            NotFound: () => `${target}: object not found`,
-            PreconditionFailed: () => `${target}: precondition failed`,
-            AccessDenied: () => `${target}: access denied`,
-            Throttled: () => `${target}: storage throttled`,
-            InvalidKey: () => `${target}: invalid object key`,
-            Unsupported: ({ detail }) => `${target}: ${detail}`,
-            Unavailable: () => `${target}: storage unavailable`,
+    // --- [CONSTRUCTORS]
+
+    static readonly of = ({ reason, operation, key, cause }: { readonly reason: typeof Reason.Type; readonly operation: typeof Operation.Type; readonly key?: string | undefined; readonly cause?: unknown }) =>
+        StorageError.make({
+            reason,
+            operation,
+            key: Option.fromUndefinedOr(key),
+            ...(cause === undefined ? {} : { cause }),
+            message: [
+                operation,
+                ...Array.fromNullishOr(key),
+                String.noCase(reason._tag),
+                ...Reason.matchOrElse(
+                    reason,
+                    {
+                        Throttled: ({ retryAfter }) => Option.match(retryAfter, { onNone: Array.empty<string>, onSome: (delay) => [`retry after ${Duration.format(delay)}`] }),
+                        Unsupported: ({ detail }) => [detail],
+                    },
+                    Array.empty<string>,
+                ),
+            ]
+                .map(String.trim)
+                .filter(String.isNonEmpty)
+                .join(' '),
         });
-    }
+
+    // --- [REPORTING]
+
+    static readonly #severity = {
+        NotFound: 'Info',
+        PreconditionFailed: 'Info',
+        Throttled: 'Warn',
+        InvalidKey: 'Warn',
+        Unsupported: 'Warn',
+        AccessDenied: 'Error',
+        Unavailable: 'Error',
+    } as const satisfies Record<(typeof Reason.Type)['_tag'], LogLevel.Severity>;
+
     override get [ErrorReporter.ignore]() {
-        return this.reason._tag === 'NotFound' || this.reason._tag === 'PreconditionFailed';
+        return Reason.isAnyOf(['NotFound', 'PreconditionFailed'])(this.reason);
     }
-    override get [ErrorReporter.severity](): LogLevel.Severity {
-        return SEVERITY[this.reason._tag];
+    override get [ErrorReporter.severity]() {
+        return StorageError.#severity[this.reason._tag];
     }
     override get [ErrorReporter.attributes]() {
-        return { operation: this.operation, reason: this.reason._tag, ...Record.getSomes({ key: this.key }) };
+        return {
+            operation: this.operation,
+            reason: this.reason._tag,
+            ...Record.getSomes({ key: this.key, retryAfter: Reason.matchOrElse(this.reason, { Throttled: ({ retryAfter }) => Option.map(retryAfter, Duration.format) }, Option.none) }),
+        };
     }
 }
 

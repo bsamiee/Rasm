@@ -1,154 +1,150 @@
-import { Array, ByteSize, Config, DateTime, Effect, Option, Stream } from 'effect';
+import { Array, ByteSize, Config, DateTime, Effect, Option, Record, Stream } from 'effect';
 import { r2Store } from 'partial-content/r2';
 import { StorageError } from '#/error';
 import { ObjectStorage } from '#/storage';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type AwsSigningConfig = Effect.Success<typeof ObjectStorage.awsEnvConfig>;
 interface R2Config {
     readonly bucket: R2Bucket;
     readonly name: string;
-    readonly signing?: AwsSigningConfig;
+    readonly signing?: Effect.Success<typeof ObjectStorage.awsEnvConfig>;
 }
 type Backend = Effect.Success<Parameters<typeof ObjectStorage.layer>[0]>;
-type ObjectInfo = Option.Option.Value<Effect.Success<ReturnType<ObjectStorage['Service']['head']>>>;
-type ListEntry = Stream.Success<ReturnType<ObjectStorage['Service']['list']>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DELETE_BATCH_LIMIT = 1000;
+const MAX_KEYS = 1000;
+const ERROR_CODE = /\((?<code>\d+)\)$/u;
+const REASONS: Record.ReadonlyRecord<string, typeof StorageError.Reason.Type> = {
+    '10007': { _tag: 'NotFound' },
+    '10020': { _tag: 'InvalidKey' },
+    '10024': { _tag: 'NotFound' },
+    '10031': { _tag: 'PreconditionFailed' },
+    '10058': { _tag: 'Throttled', retryAfter: Option.none() },
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const r2Error =
+const toError =
     (operation: typeof StorageError.Operation.Type, key?: string) =>
-    (cause: unknown): StorageError =>
-        StorageError.of({ reason: { _tag: 'Unavailable' }, operation, ...(key === undefined ? {} : { key }), cause });
-const digestOf = (checksum: ArrayBuffer | undefined): string | undefined => (checksum === undefined ? undefined : new Uint8Array(checksum).toBase64());
-const r2Info = (object: R2Object): ObjectInfo => {
-    const digest = digestOf(object.checksums.sha256);
+    (cause: unknown): StorageError => {
+        const numeric = Error.isError(cause) && 'code' in cause && typeof cause.code === 'number' ? `${cause.code}` : undefined;
+        const code = numeric ?? (Error.isError(cause) ? ERROR_CODE.exec(cause.message)?.groups?.['code'] : undefined);
+        return StorageError.of({ reason: (code === undefined ? undefined : REASONS[code]) ?? { _tag: 'Unavailable' }, operation, ...(key === undefined ? {} : { key }), cause });
+    };
+const unquoteEtag = (etag: string): string => (etag.startsWith('"') && etag.endsWith('"') && etag.length >= 2 ? etag.slice(1, -1) : etag);
+const toObjectInfo = (object: R2Object) => {
+    const { sha256 } = object.checksums;
+    const size = object.range !== undefined && 'length' in object.range ? object.range.length : object.size;
     return {
         key: object.key,
-        size: ByteSize.bytes(object.size),
+        size: ByteSize.bytes(size),
         ...(object.httpMetadata?.contentType === undefined ? {} : { contentType: object.httpMetadata.contentType }),
         etag: object.httpEtag,
         lastModified: DateTime.fromDateUnsafe(object.uploaded),
         ...(object.httpMetadata?.contentEncoding === undefined ? {} : { contentEncoding: object.httpMetadata.contentEncoding }),
-        ...(digest === undefined ? {} : { digest }),
-        ...(object.customMetadata === undefined ? {} : { metadata: object.customMetadata }),
+        ...(sha256 === undefined ? {} : { digest: new Uint8Array(sha256).toBase64() }),
+        ...(object.customMetadata === undefined || Record.isEmptyRecord(object.customMetadata) ? {} : { metadata: object.customMetadata }),
     };
 };
-const hasBody = (object: R2Object): object is R2ObjectBody => 'body' in object;
-const makeBackend = (config: R2Config): Effect.Effect<Backend> => {
-    const { bucket, name, signing } = config;
-    const head: Backend['head'] = (key) => Effect.tryPromise({ try: () => bucket.head(key), catch: r2Error('head', key) }).pipe(Effect.map((found) => Option.map(Option.fromNullOr(found), r2Info)));
-    const get: Backend['get'] = (key, options = {}) =>
-        Effect.tryPromise({
+const makeBackend = ({ bucket, name, signing }: R2Config): Backend => {
+    const get: Backend['get'] = Effect.fnUntraced(function* (key, options = {}) {
+        const result = yield* Effect.tryPromise<R2Object | R2ObjectBody | null, StorageError>({
             try: () =>
                 bucket.get(key, {
                     ...(options.range === undefined ? {} : { range: options.range.end === undefined ? { offset: options.range.start } : { offset: options.range.start, length: options.range.end - options.range.start + 1 } }),
-                    ...(options.ifMatch === undefined ? {} : { onlyIf: { etagMatches: options.ifMatch } }),
+                    ...(options.ifMatch === undefined ? {} : { onlyIf: { etagMatches: unquoteEtag(options.ifMatch) } }),
                 }),
-            catch: r2Error('get', key),
-        }).pipe(
-            Effect.flatMap((result) => {
-                if (result === null) {
-                    return StorageError.of({ reason: { _tag: 'NotFound' }, operation: 'get', key });
-                }
-                if (!hasBody(result)) {
-                    return StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key });
-                }
-                const stream = Stream.fromReadableStream<Uint8Array, StorageError>({
-                    evaluate: () => result.body,
-                    onError: r2Error('get', key),
-                });
-                return Effect.succeed(ObjectStorage.read(r2Info(result), stream));
-            }),
-        );
-    const put: Backend['put'] = (key, body, options = {}) =>
-        ObjectStorage.toBytes(body).pipe(
-            Effect.flatMap((bytes) => {
-                const httpMetadata: R2HTTPMetadata = {
-                    ...(options.contentType === undefined ? {} : { contentType: options.contentType }),
-                    ...(options.contentEncoding === undefined ? {} : { contentEncoding: options.contentEncoding }),
-                    ...(options.cacheControl === undefined ? {} : { cacheControl: options.cacheControl }),
-                };
-                const onlyIf: R2Conditional | undefined =
-                    options.ifNoneMatch === undefined && options.ifMatch === undefined
-                        ? undefined
-                        : {
-                              ...(options.ifNoneMatch === undefined ? {} : { etagDoesNotMatch: options.ifNoneMatch }),
-                              ...(options.ifMatch === undefined ? {} : { etagMatches: options.ifMatch }),
-                          };
-                const putOptions: R2PutOptions = {
+            catch: toError('get', key),
+        });
+        if (result === null) {
+            return yield* StorageError.of({ reason: { _tag: 'NotFound' }, operation: 'get', key });
+        }
+        if (!('body' in result)) {
+            return yield* StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key });
+        }
+        return ObjectStorage.read(toObjectInfo(result), Stream.fromReadableStream<Uint8Array, StorageError>({ evaluate: () => result.body, onError: toError('get', key) }));
+    });
+    const put: Backend['put'] = Effect.fnUntraced(function* (key, body, options = {}) {
+        const bytes = yield* ObjectStorage.toBytes(body);
+        const httpMetadata: R2HTTPMetadata = {
+            ...(options.contentType === undefined ? {} : { contentType: options.contentType }),
+            ...(options.contentEncoding === undefined ? {} : { contentEncoding: options.contentEncoding }),
+            ...(options.cacheControl === undefined ? {} : { cacheControl: options.cacheControl }),
+        };
+        const onlyIf: R2Conditional = {
+            ...(options.ifNoneMatch === undefined ? {} : { etagDoesNotMatch: options.ifNoneMatch }),
+            ...(options.ifMatch === undefined ? {} : { etagMatches: unquoteEtag(options.ifMatch) }),
+        };
+        const stored = yield* Effect.tryPromise<R2Object | null, StorageError>({
+            try: () =>
+                bucket.put(key, bytes, {
                     ...(Object.keys(httpMetadata).length === 0 ? {} : { httpMetadata }),
                     ...(options.metadata === undefined ? {} : { customMetadata: { ...options.metadata } }),
-                };
-                return Effect.tryPromise<R2Object | null, StorageError>({
-                    try: () => (onlyIf === undefined ? bucket.put(key, bytes, putOptions) : bucket.put(key, bytes, { ...putOptions, onlyIf })),
-                    catch: r2Error('put', key),
-                });
-            }),
-            Effect.flatMap((stored) => (stored === null ? StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key }) : Effect.succeed(r2Info(stored)))),
-        );
-    const backend: Backend = {
+                    ...(Object.keys(onlyIf).length === 0 ? {} : { onlyIf }),
+                }),
+            catch: toError('put', key),
+        });
+        return stored === null ? yield* StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key }) : toObjectInfo(stored);
+    });
+    return {
         objects: r2Store({ bucket, reservedPrefix: '' }),
         ...(signing === undefined ? {} : ObjectStorage.sigV4(name, signing)),
-        head,
+        head: (key) => Effect.tryPromise({ try: () => bucket.head(key), catch: toError('head', key) }).pipe(Effect.map((found) => Option.map(Option.fromNullOr(found), toObjectInfo))),
         get,
         put,
-        delete: (key) => Effect.tryPromise({ try: () => bucket.delete(key), catch: r2Error('delete', key) }),
-        deleteMany: (keys) =>
-            Effect.forEach(
-                Array.chunksOf(keys, DELETE_BATCH_LIMIT),
-                (chunk) => Effect.tryPromise({ try: () => bucket.delete([...chunk]), catch: r2Error('delete') }),
-                { discard: true },
-            ),
-        copy: (sourceKey, destinationKey, options = {}) =>
-            get(sourceKey).pipe(
-                Effect.flatMap((source) => {
-                    const contentType = options.contentType ?? source.info.contentType;
-                    const metadata = options.metadata ?? source.info.metadata;
-                    return put(destinationKey, source.stream, {
-                        ...(contentType === undefined ? {} : { contentType }),
-                        ...(options.ifNoneMatch === undefined ? {} : { ifNoneMatch: options.ifNoneMatch }),
-                        ...(metadata === undefined ? {} : { metadata }),
-                    });
-                }),
-            ),
+        delete: (key) => Effect.tryPromise({ try: () => bucket.delete(key), catch: toError('delete', key) }),
+        deleteMany: (keys) => Effect.forEach(Array.chunksOf(keys, MAX_KEYS), (chunk) => Effect.tryPromise({ try: () => bucket.delete([...chunk]), catch: toError('delete') }), { discard: true }),
+        copy: Effect.fnUntraced(
+            function* (sourceKey, destinationKey, options = {}) {
+                const source = yield* get(sourceKey);
+                const contentType = options.contentType ?? source.info.contentType;
+                const metadata = options.metadata ?? source.info.metadata;
+                return yield* put(destinationKey, source.stream, {
+                    ...(contentType === undefined ? {} : { contentType }),
+                    ...(source.info.contentEncoding === undefined ? {} : { contentEncoding: source.info.contentEncoding }),
+                    ...(options.ifNoneMatch === undefined ? {} : { ifNoneMatch: options.ifNoneMatch }),
+                    ...(metadata === undefined ? {} : { metadata }),
+                });
+            },
+            Effect.mapError(({ reason, key, cause }) => StorageError.of({ reason, operation: 'copy', key: Option.getOrUndefined(key), cause })),
+        ),
         list: (options = {}) => {
-            const entries = Stream.paginate<string | undefined, ListEntry, StorageError>(undefined, (cursor) =>
-                Effect.tryPromise({
-                    try: () =>
-                        bucket.list({
-                            ...(options.prefix === undefined ? {} : { prefix: options.prefix }),
-                            ...(options.delimiter === undefined ? {} : { delimiter: options.delimiter }),
-                            ...(options.limit === undefined ? {} : { limit: options.limit }),
-                            ...(cursor === undefined ? {} : { cursor }),
-                        }),
-                    catch: r2Error('list', options.prefix),
-                }).pipe(
-                    Effect.map((page) => {
-                        const objects: readonly ListEntry[] = page.objects.map((object) => ({ _tag: 'Object', info: r2Info(object) }));
-                        const prefixes: readonly ListEntry[] = page.delimitedPrefixes.map((prefix) => ({ _tag: 'Prefix', prefix }));
-                        const next = page.truncated ? Option.some(page.cursor) : Option.none<string>();
-                        return [[...objects, ...prefixes], next] as const;
-                    }),
-                ),
+            if (options.limit !== undefined && options.limit <= 0) {
+                return Stream.empty;
+            }
+            const pageLimit = options.limit === undefined ? undefined : Math.min(options.limit, MAX_KEYS);
+            const entries = Stream.paginate(
+                undefined,
+                Effect.fnUntraced(function* (cursor: string | undefined) {
+                    const page = yield* Effect.tryPromise({
+                        try: () =>
+                            bucket.list({
+                                include: ['httpMetadata', 'customMetadata'],
+                                ...(options.prefix === undefined ? {} : { prefix: options.prefix }),
+                                ...(options.delimiter === undefined ? {} : { delimiter: options.delimiter }),
+                                ...(pageLimit === undefined ? {} : { limit: pageLimit }),
+                                ...(cursor === undefined ? {} : { cursor }),
+                            }),
+                        catch: toError('list', options.prefix),
+                    });
+                    const objects = page.objects.map((object) => ({ _tag: 'Object' as const, info: toObjectInfo(object) }));
+                    const prefixes = page.delimitedPrefixes.map((prefix) => ({ _tag: 'Prefix' as const, prefix }));
+                    return [[...objects, ...prefixes], page.truncated ? Option.some(page.cursor) : Option.none()] as const;
+                }),
             );
             return options.limit === undefined ? entries : Stream.take(entries, options.limit);
         },
-        abortUpload: (key, uploadId) => Effect.tryPromise({ try: () => bucket.resumeMultipartUpload(key, uploadId).abort(), catch: r2Error('abort', key) }),
+        abortUpload: (key, uploadId) => Effect.tryPromise({ try: () => bucket.resumeMultipartUpload(key, uploadId).abort(), catch: toError('abort', key) }).pipe(Effect.catchReason('StorageError', 'NotFound', () => Effect.void)),
     };
-    return Effect.succeed(backend);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const R2 = {
-    layer: (config: R2Config) => ObjectStorage.layer(makeBackend(config)),
-    layerConfig: (config: Config.Wrap<R2Config>) => ObjectStorage.layer(Config.unwrap(config).pipe(Effect.flatMap(makeBackend))),
+    layer: (config: R2Config) => ObjectStorage.layer(Effect.sync(() => makeBackend(config))),
+    layerConfig: (config: Config.Wrap<R2Config>) => ObjectStorage.layer(Config.unwrap(config).pipe(Effect.map(makeBackend))),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
