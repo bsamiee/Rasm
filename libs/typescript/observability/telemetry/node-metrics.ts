@@ -51,19 +51,16 @@ import {
     SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR,
     SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR,
 } from '@opentelemetry/semantic-conventions/incubating';
-import { ByteSize, Cause, Clock, Context, Duration, Effect, FileSystem, Function, flow, Layer, Metric, MutableRef, Option, type PlatformError, Record, Schema } from 'effect';
+import { Array, ByteSize, Cause, Clock, Context, Duration, Effect, FileSystem, Function, Layer, Metric, MutableRef, Option, type PlatformError, Record } from 'effect';
 import { OsCounters } from '#/os-counters';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface CpuSnapshot {
-    readonly at: bigint;
-    readonly cpu: NodeJS.CpuUsage;
-    readonly processors: readonly CpuInfo[];
-}
+type MetricSpec = readonly [method: 'createObservableCounter' | 'createObservableGauge' | 'createObservableUpDownCounter', name: string, description: string, unit: string, valueType: ValueType];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const SCOPES = ['fibers', 'runtime', 'process', 'system'] as const;
 const CPU_MODES = { user: CPU_MODE_VALUE_USER, nice: CPU_MODE_VALUE_NICE, sys: CPU_MODE_VALUE_SYSTEM, idle: CPU_MODE_VALUE_IDLE, irq: CPU_MODE_VALUE_INTERRUPT } as const satisfies Record<keyof CpuInfo['times'], string>;
 const PROCESS_CPU_MODES = { user: CPU_MODE_VALUE_USER, system: CPU_MODE_VALUE_SYSTEM } as const satisfies Record<keyof NodeJS.CpuUsage, string>;
 const FAULTS = { minorPageFault: SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR, majorPageFault: SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR } as const satisfies Partial<Record<keyof NodeJS.ResourceUsage, string>>;
@@ -76,50 +73,65 @@ const PAGING = {
     swapins: { [ATTR_SYSTEM_PAGING_DIRECTION]: SYSTEM_PAGING_DIRECTION_VALUE_IN, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR },
     swapouts: { [ATTR_SYSTEM_PAGING_DIRECTION]: SYSTEM_PAGING_DIRECTION_VALUE_OUT, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR },
 } as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Scope = Schema.Literals(['fibers', 'runtime', 'process', 'system']);
+const PROCESS_METRICS = {
+    cpuTime: ['createObservableCounter', METRIC_PROCESS_CPU_TIME, 'Total CPU seconds broken down by different CPU modes.', 's', ValueType.DOUBLE],
+    cpuUtilization: ['createObservableGauge', METRIC_PROCESS_CPU_UTILIZATION, 'Difference in process.cpu.time since the last measurement, divided by the elapsed time and number of CPUs available to the process.', '1', ValueType.DOUBLE],
+    memoryUsage: ['createObservableUpDownCounter', METRIC_PROCESS_MEMORY_USAGE, 'The amount of physical memory in use.', 'By', ValueType.INT],
+    memoryVirtual: ['createObservableUpDownCounter', METRIC_PROCESS_MEMORY_VIRTUAL, 'The amount of committed virtual memory.', 'By', ValueType.INT],
+    pagingFaults: ['createObservableCounter', METRIC_PROCESS_PAGING_FAULTS, 'Number of page faults the process has made.', '{fault}', ValueType.INT],
+    contextSwitches: ['createObservableCounter', METRIC_PROCESS_CONTEXT_SWITCHES, 'Number of times the process has been context switched.', '{context_switch}', ValueType.INT],
+    diskIo: ['createObservableCounter', METRIC_PROCESS_DISK_IO, 'Disk bytes transferred.', 'By', ValueType.INT],
+    threadCount: ['createObservableUpDownCounter', METRIC_PROCESS_THREAD_COUNT, 'Process threads count.', '{thread}', ValueType.INT],
+    fileDescriptors: ['createObservableUpDownCounter', METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT, 'Number of UNIX file descriptors in use by the process.', '{file_descriptor}', ValueType.INT],
+    uptime: ['createObservableGauge', METRIC_PROCESS_UPTIME, 'The time the process has been running.', 's', ValueType.DOUBLE],
+} as const satisfies Record.ReadonlyRecord<string, MetricSpec>;
+const SYSTEM_METRICS = {
+    cpuTime: ['createObservableCounter', METRIC_SYSTEM_CPU_TIME, 'Seconds each logical CPU spent on each mode.', 's', ValueType.DOUBLE],
+    cpuUtilization: ['createObservableGauge', METRIC_SYSTEM_CPU_UTILIZATION, 'For each logical CPU, the utilization is calculated as the change in cumulative CPU time (cpu.time) over a measurement interval, divided by the elapsed time.', '1', ValueType.DOUBLE],
+    memoryLimit: ['createObservableUpDownCounter', METRIC_SYSTEM_MEMORY_LIMIT, 'Total virtual memory available in the system.', 'By', ValueType.INT],
+    memoryUsage: ['createObservableUpDownCounter', METRIC_SYSTEM_MEMORY_USAGE, 'Reports memory by state.', 'By', ValueType.INT],
+    memoryUtilization: ['createObservableGauge', METRIC_SYSTEM_MEMORY_UTILIZATION, 'Fraction of memory bytes by state.', '1', ValueType.DOUBLE],
+    pagingFaults: ['createObservableCounter', METRIC_SYSTEM_PAGING_FAULTS, 'The number of page faults.', '{fault}', ValueType.INT],
+    pagingOperations: ['createObservableCounter', METRIC_SYSTEM_PAGING_OPERATIONS, 'The number of paging operations.', '{operation}', ValueType.INT],
+    networkIo: ['createObservableCounter', METRIC_SYSTEM_NETWORK_IO, 'The number of bytes transmitted and received.', 'By', ValueType.INT],
+    networkPackets: ['createObservableCounter', METRIC_SYSTEM_NETWORK_PACKET_COUNT, 'The number of packets transferred.', '{packet}', ValueType.INT],
+    networkErrors: ['createObservableCounter', METRIC_SYSTEM_NETWORK_ERRORS, 'Count of network errors detected.', '{error}', ValueType.INT],
+    networkDropped: ['createObservableCounter', METRIC_SYSTEM_NETWORK_PACKET_DROPPED, 'Count of packets that are dropped or discarded even though there was no error.', '{packet}', ValueType.INT],
+    uptime: ['createObservableGauge', METRIC_SYSTEM_UPTIME, 'The time the system has been running.', 's', ValueType.DOUBLE],
+} as const satisfies Record.ReadonlyRecord<string, MetricSpec>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const createProcessInstruments = (meter: Meter) => ({
-    cpuTime: meter.createObservableCounter(METRIC_PROCESS_CPU_TIME, { description: 'Total CPU seconds broken down by different CPU modes.', unit: 's', valueType: ValueType.DOUBLE }),
-    cpuUtilization: meter.createObservableGauge(METRIC_PROCESS_CPU_UTILIZATION, { description: 'Difference in process.cpu.time since the last measurement, divided by the elapsed time and number of CPUs available to the process.', unit: '1', valueType: ValueType.DOUBLE }),
-    memoryUsage: meter.createObservableUpDownCounter(METRIC_PROCESS_MEMORY_USAGE, { description: 'The amount of physical memory in use.', unit: 'By', valueType: ValueType.INT }),
-    memoryVirtual: meter.createObservableUpDownCounter(METRIC_PROCESS_MEMORY_VIRTUAL, { description: 'The amount of committed virtual memory.', unit: 'By', valueType: ValueType.INT }),
-    pagingFaults: meter.createObservableCounter(METRIC_PROCESS_PAGING_FAULTS, { description: 'Number of page faults the process has made.', unit: '{fault}', valueType: ValueType.INT }),
-    contextSwitches: meter.createObservableCounter(METRIC_PROCESS_CONTEXT_SWITCHES, { description: 'Number of times the process has been context switched.', unit: '{context_switch}', valueType: ValueType.INT }),
-    diskIo: meter.createObservableCounter(METRIC_PROCESS_DISK_IO, { description: 'Disk bytes transferred.', unit: 'By', valueType: ValueType.INT }),
-    threadCount: meter.createObservableUpDownCounter(METRIC_PROCESS_THREAD_COUNT, { description: 'Process threads count.', unit: '{thread}', valueType: ValueType.INT }),
-    fileDescriptors: meter.createObservableUpDownCounter(METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT, { description: 'Number of UNIX file descriptors in use by the process.', unit: '{file_descriptor}', valueType: ValueType.INT }),
-    uptime: meter.createObservableGauge(METRIC_PROCESS_UPTIME, { description: 'The time the process has been running.', unit: 's', valueType: ValueType.DOUBLE }),
-});
-
-const createSystemInstruments = (meter: Meter) => ({
-    cpuTime: meter.createObservableCounter(METRIC_SYSTEM_CPU_TIME, { description: 'Seconds each logical CPU spent on each mode.', unit: 's', valueType: ValueType.DOUBLE }),
-    cpuUtilization: meter.createObservableGauge(METRIC_SYSTEM_CPU_UTILIZATION, { description: 'For each logical CPU, the utilization is calculated as the change in cumulative CPU time (cpu.time) over a measurement interval, divided by the elapsed time.', unit: '1', valueType: ValueType.DOUBLE }),
-    memoryLimit: meter.createObservableUpDownCounter(METRIC_SYSTEM_MEMORY_LIMIT, { description: 'Total virtual memory available in the system.', unit: 'By', valueType: ValueType.INT }),
-    memoryUsage: meter.createObservableUpDownCounter(METRIC_SYSTEM_MEMORY_USAGE, { description: 'Reports memory by state.', unit: 'By', valueType: ValueType.INT }),
-    memoryUtilization: meter.createObservableGauge(METRIC_SYSTEM_MEMORY_UTILIZATION, { description: 'Fraction of memory bytes by state.', unit: '1', valueType: ValueType.DOUBLE }),
-    pagingFaults: meter.createObservableCounter(METRIC_SYSTEM_PAGING_FAULTS, { description: 'The number of page faults.', unit: '{fault}', valueType: ValueType.INT }),
-    pagingOperations: meter.createObservableCounter(METRIC_SYSTEM_PAGING_OPERATIONS, { description: 'The number of paging operations.', unit: '{operation}', valueType: ValueType.INT }),
-    networkIo: meter.createObservableCounter(METRIC_SYSTEM_NETWORK_IO, { description: 'The number of bytes transmitted and received.', unit: 'By', valueType: ValueType.INT }),
-    networkPackets: meter.createObservableCounter(METRIC_SYSTEM_NETWORK_PACKET_COUNT, { description: 'The number of packets transferred.', unit: '{packet}', valueType: ValueType.INT }),
-    networkErrors: meter.createObservableCounter(METRIC_SYSTEM_NETWORK_ERRORS, { description: 'Count of network errors detected.', unit: '{error}', valueType: ValueType.INT }),
-    networkDropped: meter.createObservableCounter(METRIC_SYSTEM_NETWORK_PACKET_DROPPED, { description: 'Count of packets that are dropped or discarded even though there was no error.', unit: '{packet}', valueType: ValueType.INT }),
-    uptime: meter.createObservableGauge(METRIC_SYSTEM_UPTIME, { description: 'The time the system has been running.', unit: 's', valueType: ValueType.DOUBLE }),
-});
+const createInstrument =
+    (meter: Meter) =>
+    ([method, name, description, unit, valueType]: MetricSpec): Observable =>
+        meter[method](name, { description, unit, valueType });
 
 const readOptionalProbe = <A>(probe: Effect.Effect<A, PlatformError.PlatformError> | undefined, name: string): Effect.Effect<Option.Option<A>> =>
     probe === undefined
         ? Effect.succeedNone
         : probe.pipe(
               Effect.asSome,
-              Effect.catch((error) => Effect.logWarning('OS counter probe failed', Cause.fail(error)).pipe(Effect.annotateLogs({ probe: name }), Effect.as(Option.none<A>()))),
+              Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('OS counter probe failed', cause).pipe(Effect.annotateLogs({ probe: name }), Effect.as(Option.none<A>())))),
           );
 
-const observeProcessMetrics = (result: BatchObservableResult, instruments: ReturnType<typeof createProcessInstruments>, current: CpuSnapshot, previous: Option.Option<CpuSnapshot>, processCounters: Option.Option<Effect.Success<NonNullable<OsCounters['Service']['process']>>>) => {
+const registerBatch = (meter: Meter, services: Context.Context<never>, signal: AbortSignal, observables: readonly Observable[], observe: (result: BatchObservableResult) => Effect.Effect<void>) => {
+    const run = Effect.runPromiseWith(services);
+    const callback = (result: BatchObservableResult) => run(observe(result), { signal });
+    const list = [...observables];
+    return Effect.acquireRelease(
+        Effect.sync(() => meter.addBatchObservableCallback(callback, list)),
+        Function.constant(Effect.sync(() => meter.removeBatchObservableCallback(callback, list))),
+    );
+};
+
+const observeProcessMetrics = (
+    result: BatchObservableResult,
+    instruments: Record.ReadonlyRecord<keyof typeof PROCESS_METRICS, Observable>,
+    current: { readonly at: bigint; readonly cpu: NodeJS.CpuUsage },
+    previous: Option.Option<{ readonly at: bigint; readonly cpu: NodeJS.CpuUsage }>,
+    processCounters: Option.Option<Effect.Success<NonNullable<OsCounters['Service']['process']>>>,
+) => {
     const elapsedSeconds = Option.isSome(previous) && current.at > previous.value.at ? Duration.toSeconds(Duration.nanos(current.at - previous.value.at)) : 0;
     const parallelism = availableParallelism();
     const usage = process.resourceUsage();
@@ -159,40 +171,30 @@ const observeProcessMetrics = (result: BatchObservableResult, instruments: Retur
     }
 };
 
-const observeLogicalCpu = (result: BatchObservableResult, instruments: ReturnType<typeof createSystemInstruments>, index: number, times: CpuInfo['times'], priorTimes: Option.Option<CpuInfo['times']>) => {
-    const modes = Record.toEntries(CPU_MODES);
-    for (const [field, mode] of modes) {
-        result.observe(instruments.cpuTime, Duration.toSeconds(Duration.millis(times[field])), { [ATTR_CPU_MODE]: mode, [ATTR_CPU_LOGICAL_NUMBER]: index });
-    }
-    if (Option.isNone(priorTimes)) {
-        return;
-    }
-    const deltas = modes.map(([field, mode]) => ({ mode, spent: Math.max(0, times[field] - priorTimes.value[field]) }));
-    const total = Math.sumPrecise(deltas.map(({ spent }) => spent));
-    if (total <= 0) {
-        return;
-    }
-    for (const { mode, spent } of deltas) {
-        result.observe(instruments.cpuUtilization, spent / total, { [ATTR_CPU_MODE]: mode, [ATTR_CPU_LOGICAL_NUMBER]: index });
-    }
-};
-
 const observeSystemMetrics = (
     result: BatchObservableResult,
-    instruments: ReturnType<typeof createSystemInstruments>,
-    current: CpuSnapshot,
-    previous: Option.Option<CpuSnapshot>,
+    instruments: Record.ReadonlyRecord<keyof typeof SYSTEM_METRICS, Observable>,
+    processors: readonly CpuInfo[],
+    previous: Option.Option<readonly CpuInfo[]>,
     memoryCounters: Option.Option<Effect.Success<NonNullable<OsCounters['Service']['memory']>>>,
     interfaceCounters: Option.Option<Effect.Success<NonNullable<OsCounters['Service']['interfaces']>>>,
 ) => {
-    for (const [index, { times }] of current.processors.entries()) {
-        observeLogicalCpu(
-            result,
-            instruments,
-            index,
-            times,
-            Option.flatMapNullishOr(previous, (snap) => snap.processors[index]?.times),
-        );
+    const cpuModes = Record.toEntries(CPU_MODES);
+    const cpuRows = processors.flatMap(({ times }, index) => {
+        const prior = Option.getOrUndefined(previous)?.[index]?.times;
+        const deltas = prior === undefined ? undefined : cpuModes.map(([field]) => Math.max(0, times[field] - prior[field]));
+        const total = deltas === undefined ? 0 : Math.sumPrecise(deltas);
+        return cpuModes.map(([field, mode], modeIndex) => ({
+            attributes: { [ATTR_CPU_MODE]: mode, [ATTR_CPU_LOGICAL_NUMBER]: index },
+            seconds: Duration.toSeconds(Duration.millis(times[field])),
+            utilization: deltas !== undefined && total > 0 ? (deltas[modeIndex] ?? 0) / total : undefined,
+        }));
+    });
+    for (const { attributes, seconds, utilization } of cpuRows) {
+        result.observe(instruments.cpuTime, seconds, attributes);
+        if (utilization !== undefined) {
+            result.observe(instruments.cpuUtilization, utilization, attributes);
+        }
     }
     const limit = totalmem();
     const used = Math.min(
@@ -218,77 +220,62 @@ const observeSystemMetrics = (
             result.observe(instruments.pagingOperations, paging.value[field], attributes);
         }
     }
-    if (Option.isNone(interfaceCounters)) {
-        return;
-    }
-    for (const { name, traffic } of interfaceCounters.value) {
-        for (const [direction, counters] of Record.toEntries(traffic)) {
-            const attributes = { [ATTR_NETWORK_INTERFACE_NAME]: name, [ATTR_NETWORK_IO_DIRECTION]: NETWORK_DIRECTIONS[direction] };
-            result.observe(instruments.networkIo, ByteSize.toUnit(counters.bytes, 'B'), attributes);
-            result.observe(instruments.networkPackets, counters.packets, attributes);
-            result.observe(instruments.networkErrors, counters.errors, attributes);
-            result.observe(instruments.networkDropped, counters.dropped, attributes);
-        }
+    const trafficRows = Option.getOrElse(interfaceCounters, Array.empty).flatMap(({ name, traffic }) => Record.collect(traffic, (direction, counters) => ({ name, direction, counters })));
+    for (const { name, direction, counters } of trafficRows) {
+        const attributes = { [ATTR_NETWORK_INTERFACE_NAME]: name, [ATTR_NETWORK_IO_DIRECTION]: NETWORK_DIRECTIONS[direction] };
+        result.observe(instruments.networkIo, ByteSize.toUnit(counters.bytes, 'B'), attributes);
+        result.observe(instruments.networkPackets, counters.packets, attributes);
+        result.observe(instruments.networkErrors, counters.errors, attributes);
+        result.observe(instruments.networkDropped, counters.dropped, attributes);
     }
 };
 
-const resolveOsCounters = Effect.fnUntraced(function* () {
-    const existing = yield* Effect.serviceOption(OsCounters);
-    if (Option.isSome(existing) || process.platform !== 'linux') {
-        return existing;
-    }
-    const files = yield* Effect.serviceOption(FileSystem.FileSystem);
-    if (Option.isNone(files)) {
-        return Option.none<OsCounters['Service']>();
-    }
-    const built = yield* OsCounters.linux.pipe(Layer.build, Effect.provideService(FileSystem.FileSystem, files.value));
-    return Option.some(Context.get(built, OsCounters));
-});
-
-const registerRuntimeInstrumentation = Effect.fnUntraced(function* (meterProvider: MeterProvider, monitoringPrecision: number | undefined) {
-    const [{ registerInstrumentations }, { RuntimeNodeInstrumentation }] = yield* Effect.all([Effect.promise(() => import('@opentelemetry/instrumentation')), Effect.promise(() => import('@opentelemetry/instrumentation-runtime-node'))], { concurrency: 'unbounded' });
-    yield* Effect.acquireRelease(
-        Effect.sync(() => registerInstrumentations({ instrumentations: [new RuntimeNodeInstrumentation(monitoringPrecision === undefined ? undefined : { monitoringPrecision })], meterProvider })),
-        (unregister) => Effect.sync(unregister),
-    );
-});
-
 const registerHostObservables = Effect.fnUntraced(function* (meterProvider: MeterProvider, collectProcess: boolean, collectSystem: boolean) {
-    const [services, counters] = yield* Effect.all([Effect.context<never>(), resolveOsCounters()]);
+    const services = yield* Effect.context<never>();
+    const existing = yield* Effect.serviceOption(OsCounters);
+    const files = Option.isNone(existing) && process.platform === 'linux' ? yield* Effect.serviceOption(FileSystem.FileSystem) : Option.none();
+    const counters = Option.isSome(files) ? Option.some(Context.get(yield* OsCounters.linux.pipe(Layer.build, Effect.provideService(FileSystem.FileSystem, files.value)), OsCounters)) : existing;
+    const service = Option.getOrUndefined(counters);
     const meter = meterProvider.getMeter('@rasm/telemetry');
-    const processInstruments = collectProcess ? createProcessInstruments(meter) : undefined;
-    const systemInstruments = collectSystem ? createSystemInstruments(meter) : undefined;
-    const observables: Observable[] = [...(processInstruments === undefined ? [] : Record.values(processInstruments)), ...(systemInstruments === undefined ? [] : Record.values(systemInstruments))];
-    const previousRef = MutableRef.make<Option.Option<CpuSnapshot>>(Option.none());
-    const observe = Effect.fnUntraced(function* (result: BatchObservableResult) {
-        const current: CpuSnapshot = {
-            at: collectProcess ? yield* Clock.monotonicTimeNanos : 0n,
-            cpu: collectProcess ? process.cpuUsage() : { user: 0, system: 0 },
-            processors: collectSystem ? cpus() : [],
-        };
-        const previous = MutableRef.getAndSet(previousRef, Option.some(current));
-        const service = Option.getOrUndefined(counters);
-        const [processData, memoryData, interfaceData] = yield* Effect.all([readOptionalProbe(collectProcess ? service?.process : undefined, 'process'), readOptionalProbe(collectSystem ? service?.memory : undefined, 'memory'), readOptionalProbe(collectSystem ? service?.interfaces : undefined, 'interfaces')], {
-            concurrency: 'unbounded',
-        });
-        if (processInstruments !== undefined) {
-            observeProcessMetrics(result, processInstruments, current, previous, processData);
-        }
-        if (systemInstruments !== undefined) {
-            observeSystemMetrics(result, systemInstruments, current, previous, memoryData, interfaceData);
-        }
-    });
-    const callback = flow(observe, Effect.runPromiseWith(services));
-    yield* Effect.acquireRelease(
-        Effect.sync(() => meter.addBatchObservableCallback(callback, observables)),
-        Function.constant(Effect.sync(() => meter.removeBatchObservableCallback(callback, observables))),
-    );
+    const signal = yield* Effect.abortSignal;
+    if (collectProcess) {
+        const instruments = Record.map(PROCESS_METRICS, createInstrument(meter));
+        const previousRef = MutableRef.make<Option.Option<{ readonly at: bigint; readonly cpu: NodeJS.CpuUsage }>>(Option.none());
+        yield* registerBatch(
+            meter,
+            services,
+            signal,
+            Record.values(instruments),
+            Effect.fnUntraced(function* (result) {
+                const current = { at: yield* Clock.monotonicTimeNanos, cpu: process.cpuUsage() };
+                const previous = MutableRef.getAndSet(previousRef, Option.some(current));
+                const processData = yield* readOptionalProbe(service?.process, 'process');
+                observeProcessMetrics(result, instruments, current, previous, processData);
+            }),
+        );
+    }
+    if (collectSystem) {
+        const instruments = Record.map(SYSTEM_METRICS, createInstrument(meter));
+        const previousRef = MutableRef.make<Option.Option<readonly CpuInfo[]>>(Option.none());
+        yield* registerBatch(
+            meter,
+            services,
+            signal,
+            Record.values(instruments),
+            Effect.fnUntraced(function* (result) {
+                const current = cpus();
+                const previous = MutableRef.getAndSet(previousRef, Option.some(current));
+                const [memoryData, interfaceData] = yield* Effect.all([readOptionalProbe(service?.memory, 'memory'), readOptionalProbe(service?.interfaces, 'interfaces')], { concurrency: 'unbounded' });
+                observeSystemMetrics(result, instruments, current, previous, memoryData, interfaceData);
+            }),
+        );
+    }
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const layer = (options?: { readonly collect?: readonly (typeof Scope.Type)[] | undefined; readonly meterProvider?: MeterProvider | undefined; readonly monitoringPrecision?: number | undefined }): Layer.Layer<never> => {
-    const selected = new Set(options?.collect ?? Scope.literals);
+const layer = (options?: { readonly collect?: readonly (typeof SCOPES)[number][] | undefined; readonly meterProvider?: MeterProvider | undefined; readonly monitoringPrecision?: number | undefined }): Layer.Layer<never> => {
+    const selected = new Set(options?.collect ?? SCOPES);
     const hasFibers = selected.has('fibers');
     const hasRuntime = selected.has('runtime');
     const hasProcess = selected.has('process');
@@ -299,7 +286,12 @@ const layer = (options?: { readonly collect?: readonly (typeof Scope.Type)[] | u
     const otel = Effect.gen(function* () {
         const meterProvider = options?.meterProvider ?? metrics.getMeterProvider();
         if (hasRuntime) {
-            yield* registerRuntimeInstrumentation(meterProvider, options?.monitoringPrecision);
+            const [{ registerInstrumentations }, { RuntimeNodeInstrumentation }] = yield* Effect.all([Effect.promise(() => import('@opentelemetry/instrumentation')), Effect.promise(() => import('@opentelemetry/instrumentation-runtime-node'))], { concurrency: 'unbounded' });
+            const precision = options?.monitoringPrecision;
+            yield* Effect.acquireRelease(
+                Effect.sync(() => registerInstrumentations({ instrumentations: [new RuntimeNodeInstrumentation({ enabled: false, ...(precision === undefined ? undefined : { monitoringPrecision: precision }) })], meterProvider })),
+                (unregister) => Effect.sync(unregister),
+            );
         }
         if (hasProcess || hasSystem) {
             yield* registerHostObservables(meterProvider, hasProcess, hasSystem);
@@ -308,7 +300,7 @@ const layer = (options?: { readonly collect?: readonly (typeof Scope.Type)[] | u
     return hasFibers ? Layer.merge(Metric.enableRuntimeMetricsLayer, otel) : otel;
 };
 
-const NodeMetrics = { Scope, layer } as const;
+const NodeMetrics = { layer } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
