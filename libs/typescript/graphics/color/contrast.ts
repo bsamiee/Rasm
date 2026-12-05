@@ -42,7 +42,10 @@ const measure = (foreground: Color, background: Color, algorithm: (typeof Algori
 const wcagLevel = (foreground: Color, background: Color, size: (typeof TextSize)['Type'] = 'normal'): (typeof WcagLevel)['Type'] => {
     const ratio = measure(foreground, background, 'wcag');
     const [aa, aaa] = size === 'large' ? [3, 4.5] : [4.5, 7];
-    return ratio >= aaa ? 'AAA' : ratio >= aa ? 'AA' : 'fail';
+    if (ratio >= aaa) {
+        return 'AAA';
+    }
+    return ratio >= aa ? 'AA' : 'fail';
 };
 
 const solve = (

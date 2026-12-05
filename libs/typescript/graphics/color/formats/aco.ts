@@ -1,5 +1,5 @@
 import { Endian, addCodecSizePrefix, getArrayCodec, getBytesCodec, getConstantCodec, getHiddenPrefixCodec, getStructCodec, getU16Codec, getU32Codec, transformCodec } from '@solana/codecs';
-import { Array as EffectArray, Bytes, Match, Number as EffectNumber, Result } from 'effect';
+import { Bytes, Match, Number as EffectNumber, Result } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/error';
 import { Palette } from '#/palette';
@@ -20,7 +20,16 @@ const UTF16_BE_DECODER = new TextDecoder('utf-16be');
 const U16_BE = getU16Codec({ endian: Endian.Big });
 const U32_BE = getU32Codec({ endian: Endian.Big });
 const Utf16UnitsBodyCodec = getArrayCodec(U16_BE, { size: 'remainder' });
-const encodeUtf16BeZ = (text: string) => new Uint8Array(Utf16UnitsBodyCodec.encode([...EffectArray.makeBy(text.length, (index) => text.charCodeAt(index)), 0]));
+const encodeUtf16BeZ = (text: string) =>
+    new Uint8Array(
+        Utf16UnitsBodyCodec.encode([
+            ...[...text].flatMap((char) => {
+                const cp = char.codePointAt(0) ?? 0;
+                return cp <= 0xff_ff ? [cp] : [0xd8_00 + ((cp - 0x01_00_00) >> 10), 0xdc_00 + ((cp - 0x01_00_00) & 0x03_ff)];
+            }),
+            0,
+        ]),
+    );
 
 const EntryCodec = getStructCodec([
     ['space', U16_BE],

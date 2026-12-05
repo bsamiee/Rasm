@@ -94,8 +94,7 @@ class IccTransform {
     static readonly create = (input: IccProfile, output: IccProfile, options?: PipelineOptions & { readonly intent?: (typeof Intent)['Type'] }): Result.Result<IccTransform, ColorError> =>
         IccTransform.#fromPlan({ _tag: 'Pair', input, output, intent: options?.intent ?? 'relative' }, { bpc: true, ...options }, `${input.name || 'input'}->${output.name || 'output'}`);
 
-    static readonly deviceLink = (profile: IccProfile, options?: { readonly bpc?: boolean; readonly buildLut?: boolean }): Result.Result<IccTransform, ColorError> =>
-        IccTransform.#fromPlan({ _tag: 'DeviceLink', profile }, { bpc: false, ...options }, profile.name || 'device-link');
+    static readonly deviceLink = (profile: IccProfile, options?: { readonly bpc?: boolean; readonly buildLut?: boolean }): Result.Result<IccTransform, ColorError> => IccTransform.#fromPlan({ _tag: 'DeviceLink', profile }, { bpc: false, ...options }, profile.name || 'device-link');
 
     static readonly proof = (
         source: IccProfile,
@@ -106,11 +105,7 @@ class IccTransform {
             readonly proofingIntent?: (typeof Intent)['Type'];
         },
     ): Result.Result<IccTransform, ColorError> =>
-        IccTransform.#fromPlan(
-            { _tag: 'Proof', source, target, display, renderingIntent: options?.renderingIntent ?? 'relative', proofingIntent: options?.proofingIntent ?? 'relative' },
-            { bpc: true, ...options },
-            `${source.name || 'source'}->${target.name || 'target'}->${display.name || 'display'}`,
-        );
+        IccTransform.#fromPlan({ _tag: 'Proof', source, target, display, renderingIntent: options?.renderingIntent ?? 'relative', proofingIntent: options?.proofingIntent ?? 'relative' }, { bpc: true, ...options }, `${source.name || 'source'}->${target.name || 'target'}->${display.name || 'display'}`);
 
     static readonly fromPortableLut = (json: string, options?: { readonly verify?: boolean }): Result.Result<IccTransform, ColorError> =>
         Result.try({
@@ -173,7 +168,10 @@ class IccTransform {
         return Result.try({
             try: () => {
                 const out = lut.success.array<Uint8ClampedArray | Uint16Array>(pixels, inputHasAlpha, outputHasAlpha, preserveAlpha);
-                return out instanceof Uint8ClampedArray || out instanceof Uint16Array ? out : is16 ? new Uint16Array(out) : new Uint8ClampedArray(out);
+                if (out instanceof Uint8ClampedArray || out instanceof Uint16Array) {
+                    return out;
+                }
+                return is16 ? new Uint16Array(out) : new Uint8ClampedArray(out);
             },
             catch: ColorError.of({ _tag: 'Transform', detail: 'buffer conversion failed' }, 'convertBuffer'),
         });
@@ -213,7 +211,7 @@ const resolveEngineProfile = (profile: IccProfile): Result.Result<jsColorEngine.
     }).pipe(
         Result.filterOrFail(
             (raw) => raw.loaded && !raw.loadError && raw.lastError.err === 0,
-            (raw) => ColorError.of({ _tag: 'Profile', detail: raw.lastError.text.trim() || 'profile is not loaded' }, profile.name)(),
+            (raw) => ColorError.of({ _tag: 'Profile', detail: raw.lastError.err !== 0 && raw.lastError.text.trim().length > 0 ? raw.lastError.text.trim() : 'profile is not loaded' }, profile.name)(),
         ),
         Result.map((raw) => {
             ENGINE_CACHE.set(profile, raw);
@@ -240,7 +238,7 @@ const buildEngineTransform = (plan: TransformPlan, dataFormat: 'device' | 'int8'
         roundOutput: dataFormat !== 'device',
         ...(plan.kind._tag !== 'DeviceLink' && plan.lutGridPoints3D !== undefined ? { lutGridPoints3D: plan.lutGridPoints3D } : {}),
     };
-    const kind = plan.kind;
+    const { kind } = plan;
     if (kind._tag === 'DeviceLink') {
         const resolved = resolveEngineProfile(kind.profile);
         return Result.isFailure(resolved) ? Result.fail(resolved.failure) : createEngineTransform(options, (transform) => transform.create(resolved.success), subject);
@@ -250,9 +248,7 @@ const buildEngineTransform = (plan: TransformPlan, dataFormat: 'device' | 'int8'
         return Result.isFailure(resolved) ? Result.fail(resolved.failure) : createEngineTransform(options, (transform) => transform.create(resolved.success[0], resolved.success[1], jsColorEngine.eIntent[kind.intent]), subject);
     }
     const resolved = Result.all([resolveEngineProfile(kind.source), resolveEngineProfile(kind.target), resolveEngineProfile(kind.display)]);
-    return Result.isFailure(resolved)
-        ? Result.fail(resolved.failure)
-        : createEngineTransform(options, (transform) => transform.createMultiStage([resolved.success[0], jsColorEngine.eIntent[kind.renderingIntent], resolved.success[1], jsColorEngine.eIntent[kind.proofingIntent], resolved.success[2]]), subject);
+    return Result.isFailure(resolved) ? Result.fail(resolved.failure) : createEngineTransform(options, (transform) => transform.createMultiStage([resolved.success[0], jsColorEngine.eIntent[kind.renderingIntent], resolved.success[1], jsColorEngine.eIntent[kind.proofingIntent], resolved.success[2]]), subject);
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

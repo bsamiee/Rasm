@@ -136,7 +136,9 @@ const decodeTopEntry = (key: string, value: unknown, rootType: string | undefine
     if (!Predicate.isReadonlyObject(value)) {
         return Result.fail(codecFail(`invalid top-level entry ${key}`, subject)());
     }
-    return Object.hasOwn(value, '$value') ? Result.map(decodeSwatchToken(key, value, rootType, subject, extensionKey), (swatch) => ({ _tag: 'swatch' as const, swatch })) : Result.map(collectGroupSwatches(value, '', rootType, subject, extensionKey), (swatches) => ({ _tag: 'group' as const, group: Palette.Group.make({ name: key, swatches }) }));
+    return Object.hasOwn(value, '$value')
+        ? Result.map(decodeSwatchToken(key, value, rootType, subject, extensionKey), (swatch) => ({ _tag: 'swatch' as const, swatch }))
+        : Result.map(collectGroupSwatches(value, '', rootType, subject, extensionKey), (swatches) => ({ _tag: 'group' as const, group: Palette.Group.make({ name: key, swatches }) }));
 };
 
 const decode = (json: string, options?: { readonly subject?: string; readonly extensionKey?: string }): Result.Result<Palette, ColorError> => {

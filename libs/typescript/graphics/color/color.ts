@@ -152,7 +152,12 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
 const sanitizeCoord = (value: number | null | undefined): number | null => (Predicate.isNumber(value) && Number.isFinite(value) ? value : null);
 
-const sanitizeAlpha = (value: number | null | undefined): number | null => (value === null ? null : Predicate.isNumber(value) && Number.isFinite(value) ? EffectNumber.clamp(value, { minimum: 0, maximum: 1 }) : 1);
+const sanitizeAlpha = (value: number | null | undefined): number | null => {
+    if (value === null) {
+        return null;
+    }
+    return Predicate.isNumber(value) && Number.isFinite(value) ? EffectNumber.clamp(value, { minimum: 0, maximum: 1 }) : 1;
+};
 
 const makeSanitized = (space: (typeof Space.Id)['Type'], coords: readonly (number | null | undefined)[], alpha: number | null | undefined): Color =>
     Color.make({
@@ -170,7 +175,12 @@ const toPlain = (color: Color): PlainColorObject => {
     };
 };
 
-const fromPlain = (plain: PlainColorObject): Color => makeSanitized(Option.getOrElse(Space.resolve(plain.space.id), () => 'srgb' as const), plain.coords, plain.alpha);
+const fromPlain = (plain: PlainColorObject): Color =>
+    makeSanitized(
+        Option.getOrElse(Space.resolve(plain.space.id), () => 'srgb' as const),
+        plain.coords,
+        plain.alpha,
+    );
 
 const parseCss = (input: string): Result.Result<Color, ColorError> => {
     Space.ensureRegistered();
