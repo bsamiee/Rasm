@@ -51,7 +51,11 @@ const unsupportedOption = (module: string, method: string, option: string) => Pl
 const revealWord = (word: CommandLine.Word) => (Redacted.isRedacted(word) ? Redacted.value(word) : word);
 const isNotFound = (error: PlatformError.PlatformError) => error.reason._tag === 'NotFound';
 const isSendableSignal = (signal: string): signal is ChildSignal['signal'] => SENDABLE_SIGNALS.has(signal);
-const toExitSignal = (signal: string | null): ChildProcess.Signal => Option.getOrElse(Option.flatMap(Option.fromNullishOr(signal), Signal.parse), () => 'SIGTERM' as const);
+const toExitSignal = (signal: string | null): ChildProcess.Signal =>
+    Option.fromNullOr(signal).pipe(
+        Option.flatMap(Signal.parse),
+        Option.getOrElse(() => 'SIGTERM' as const),
+    );
 const stripTrailingSlashes = (path: string) => {
     const trimmed = path.replace(/\/+$/u, '');
     return trimmed === '' && path !== '' ? '/' : trimmed;

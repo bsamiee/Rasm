@@ -50,18 +50,16 @@ const SIGNALS = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const SignalSchema = Schema.Literals(Struct.keys(SIGNALS));
+const Signal = Object.assign(Schema.Literals(Struct.keys(SIGNALS)), {
+    parse: (raw: string): Option.Option<Signal> => {
+        const upper = raw.trim().toUpperCase();
+        return decodeSignal(upper.startsWith('SIG') ? upper : `SIG${upper}`);
+    },
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeSignal = Schema.decodeUnknownOption(SignalSchema);
-
-const parse = (raw: string): Option.Option<Signal> => {
-    const upper = raw.trim().toUpperCase();
-    return decodeSignal(upper.startsWith('SIG') ? upper : `SIG${upper}`);
-};
-
-const Signal = Object.assign(SignalSchema, { parse });
+const decodeSignal = Schema.decodeUnknownOption(Signal);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

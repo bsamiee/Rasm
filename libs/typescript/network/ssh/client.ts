@@ -5,7 +5,7 @@ import { ExitError } from '@rasm/process/error';
 import { run } from '@rasm/process/run';
 import { Signal } from '@rasm/process/signal';
 import { spawn } from '@rasm/process/spawn';
-import { Array, Cause, Context, Data, Deferred, Duration, Effect, Equal, Exit, Fiber, FileSystem, Layer, Match, Option, Path, PlatformError, Predicate, Record, Redacted, Result, Schema, type Scope, Semaphore, Sink, Stream } from 'effect';
+import { Array, Cause, Context, Data, Deferred, Duration, Effect, Equal, Exit, Fiber, FileSystem, Layer, Match, Option, Path, pipe, PlatformError, Predicate, Record, Redacted, Result, Schema, type Scope, Semaphore, Sink, Stream, String } from 'effect';
 import { Host as Address, type NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { Socket } from 'effect/socket';
@@ -328,7 +328,14 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
 const hostTimeout = (host: Host) => Option.getOrUndefined(host.timeout);
 const annotateHost = (host: Host) => Effect.annotateCurrentSpan(ATTR_SERVER_ADDRESS, host.name);
 const decodePipeSource = Schema.decodeUnknownOption(PipeSource);
-const toProcessSignal = (sshSignal: string): ChildProcess.Signal => Option.getOrElse(Signal.parse(sshSignal.split('@')[0] ?? ''), () => 'SIGTERM' as const);
+const toProcessSignal = (sshSignal: string): ChildProcess.Signal =>
+    pipe(
+        sshSignal,
+        String.split('@'),
+        Array.headNonEmpty,
+        Signal.parse,
+        Option.getOrElse(() => 'SIGTERM' as const),
+    );
 const exitCodeFromStatus = (exitStatus: Effect.Effect<ChildProcessSpawner.ExitStatus, PlatformError.PlatformError>) =>
     Effect.flatMap(exitStatus, (status) => (status._tag === 'Exited' ? Effect.succeed(status.code) : Effect.fail(PlatformError.systemError({ _tag: 'Unknown', module: 'ChildProcessSpawner', method: 'exitCode', description: `Process interrupted due to receipt of signal: '${status.signal}'` }))));
 const validateScopedPrefix = (prefix: string) => (prefix.includes('/') || prefix.includes('\\') || prefix.includes('..') ? Effect.fail(new Cause.IllegalArgumentError(`prefix: ${prefix} must not contain path separators or '..'`)) : Schema.decodeEffect(Host.fields.user)(prefix));

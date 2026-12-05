@@ -7,7 +7,7 @@ const covers = (path: Path.Path, folder: string, file: string) => Option.isSome(
 const execute = (cwd: string) => (argv: Array.NonEmptyReadonlyArray<string>) =>
     run(argv, { cwd }).pipe(
         Effect.map(({ stdout }) => Option.some(stdout)),
-        Effect.catchTag('ExitError', () => Effect.succeed(Option.none<string>())),
+        Effect.catchTag('ExitError', () => Effect.succeedNone),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

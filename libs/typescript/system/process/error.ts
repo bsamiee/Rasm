@@ -1,18 +1,14 @@
 import { Array, Option, Schema, String } from 'effect';
 import { Signal } from '#/signal';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const ExitReason = Schema.TaggedUnion({
-    Exited: { code: Schema.Int },
-    Signaled: { signal: Signal },
-});
-
 // --- [ERRORS] --------------------------------------------------------------------------
 
 class ExitError extends Schema.TaggedError<ExitError, { readonly brand: unique symbol }>()('ExitError', {
     command: Schema.String,
-    reason: ExitReason,
+    reason: Schema.TaggedUnion({
+        Exited: { code: Schema.Int },
+        Signaled: { signal: Signal },
+    }),
     stdout: Schema.String,
     stderr: Schema.String,
     message: Schema.String,
@@ -21,7 +17,7 @@ class ExitError extends Schema.TaggedError<ExitError, { readonly brand: unique s
         ExitError.make({
             ...exited,
             message: [
-                ExitReason.match(exited.reason, {
+                ExitError.fields.reason.match(exited.reason, {
                     Exited: ({ code }) => `${exited.command} exited ${code}`,
                     Signaled: ({ signal }) => `${exited.command} killed by ${signal}`,
                 }),

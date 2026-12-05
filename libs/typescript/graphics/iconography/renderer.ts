@@ -142,11 +142,14 @@ const selectMaster = (source: Master | Icon, frame: typeof Frame.Type = INTRINSI
     return { frame, master, subject: subjectOf(master) };
 };
 
-const runTool = <A>(spawner: ChildProcessSpawner.ChildProcessSpawner['Service'], exec: (argv: readonly [string, ...(readonly string[])], options: { readonly stdin: Stream.Stream<Uint8Array> }) => Effect.Effect<{ readonly stdout: A }, unknown, ChildProcessSpawner.ChildProcessSpawner>) =>
-    Effect.fnUntraced(function* (tool: 'usvg' | 'resvg', master: Master, dpi: Option.Option<number>, args: readonly string[], input: string) {
-        const argv = [tool, '--quiet', ...Option.match(dpi, { onNone: () => [], onSome: (value) => ['--dpi', String(value)] }), ...Option.match(master.baseDir, { onNone: () => [], onSome: (dir) => ['--resources-dir', dir] }), ...args] as const;
-        return (yield* exec(argv, { stdin: Stream.make(input).pipe(Stream.encodeText) }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner), Effect.mapError(IconographyError.of({ _tag: 'Render', tool }, subjectOf(master))))).stdout;
-    });
+const runTool =
+    <A, E>(spawner: ChildProcessSpawner.ChildProcessSpawner['Service'], exec: (argv: readonly [string, ...(readonly string[])], options: { readonly stdin: Stream.Stream<Uint8Array> }) => Effect.Effect<{ readonly stdout: A }, E, ChildProcessSpawner.ChildProcessSpawner>) =>
+    (tool: 'usvg' | 'resvg', master: Master, dpi: Option.Option<number>, args: readonly string[], input: string) =>
+        exec([tool, '--quiet', ...Option.match(dpi, { onNone: () => [], onSome: (value) => ['--dpi', String(value)] }), ...Option.match(master.baseDir, { onNone: () => [], onSome: (dir) => ['--resources-dir', dir] }), ...args], { stdin: Stream.make(input).pipe(Stream.encodeText) }).pipe(
+            Effect.map(Struct.get('stdout')),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.mapError(IconographyError.of({ _tag: 'Render', tool }, subjectOf(master))),
+        );
 
 const rewriteSvg = (
     svg: string,
