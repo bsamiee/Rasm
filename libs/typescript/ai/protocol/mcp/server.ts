@@ -1,8 +1,9 @@
-import { ATTR_ERROR_TYPE, ATTR_GEN_AI_OPERATION_NAME, ATTR_GEN_AI_PROMPT_NAME, ATTR_GEN_AI_TOOL_NAME, ATTR_MCP_METHOD_NAME, ATTR_MCP_RESOURCE_URI, ERROR_TYPE_VALUE_OTHER, GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL, METRIC_MCP_SERVER_OPERATION_DURATION } from '@opentelemetry/semantic-conventions/incubating';
+import { ATTR_ERROR_TYPE, ATTR_GEN_AI_OPERATION_NAME, ATTR_GEN_AI_PROMPT_NAME, ATTR_GEN_AI_TOOL_NAME, ATTR_MCP_METHOD_NAME, ATTR_MCP_RESOURCE_URI, GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL, METRIC_MCP_SERVER_OPERATION_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { Report } from '@rasm/agent-report';
 import { Column } from '@rasm/database/column';
 import { Query } from '@rasm/search/query';
-import { Array, Boolean, Cause, Context, Data, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Function, Layer, Metric, Number, Option, Order, Predicate, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
+import { OperationMetrics } from '@rasm/telemetry/operation-metrics';
+import { Array, Boolean, Cause, Context, Data, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Function, Layer, Number, Option, Order, Predicate, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, type Tool, type Toolkit } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -144,26 +145,22 @@ class Server extends Context.Service<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const operationDuration = Metric.mapInput(
-    Metric.histogram(METRIC_MCP_SERVER_OPERATION_DURATION, {
+const operationMetrics = OperationMetrics.make({
+    duration: {
+        name: METRIC_MCP_SERVER_OPERATION_DURATION,
         description: 'Seconds',
         boundaries: [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 120, 300],
-    }),
-    Duration.toSeconds,
-);
-const failureAttributes = (exit: Exit.Exit<unknown, unknown>): Record.ReadonlyRecord<string, string> =>
-    Exit.match(exit, {
-        onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: 'tool_error' } : {}),
-        onFailure: (cause) => {
-            if (Cause.hasInterruptsOnly(cause)) {
-                return { [ATTR_ERROR_TYPE]: 'cancelled' };
-            }
-            return Option.match(Option.filter(Cause.findErrorOption(cause), isCodedError), {
-                onNone: () => ({ [ATTR_ERROR_TYPE]: ERROR_TYPE_VALUE_OTHER }),
-                onSome: ({ code }) => ({ [ATTR_ERROR_TYPE]: `${code}` }),
-            });
-        },
-    });
+    },
+    exitAttributes: (exit) =>
+        Exit.match(exit, {
+            onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: 'tool_error' } : {}),
+            onFailure: (cause) =>
+                Option.match(Option.filter(Cause.findErrorOption(cause), isCodedError), {
+                    onNone: () => OperationMetrics.failureAttributes(exit),
+                    onSome: ({ code }) => ({ [ATTR_ERROR_TYPE]: `${code}` }),
+                }),
+        }),
+});
 const operations: Readonly<Partial<Record<McpServer.MiddlewareMethod, (target: string) => Readonly<Record<string, string>>>>> = {
     'tools/call': (target) => ({ [ATTR_GEN_AI_TOOL_NAME]: target, [ATTR_GEN_AI_OPERATION_NAME]: GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL }),
     'resources/read': (target) => ({ [ATTR_MCP_RESOURCE_URI]: target }),
@@ -174,11 +171,7 @@ const handleMiddleware = McpServer.middleware<{ provides: Handle }>()((effect) =
 const metricsMiddleware = McpServer.middleware((effect, { method, target }) =>
     UndefinedOr.match(operations[method], {
         onUndefined: () => effect,
-        onDefined: Effect.fnUntraced(function* (attributing) {
-            const [duration, exit] = yield* effect.pipe(Effect.exit, Effect.timed);
-            yield* Metric.update(Metric.withAttributes(operationDuration, { [ATTR_MCP_METHOD_NAME]: method, ...attributing(target), ...failureAttributes(exit) }), duration);
-            return yield* exit;
-        }),
+        onDefined: (attributing) => operationMetrics.measure(effect, { [ATTR_MCP_METHOD_NAME]: method, ...attributing(target) }),
     }),
 );
 const rankCompletions =
