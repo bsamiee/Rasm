@@ -15,10 +15,16 @@ const Selector = Schema.TaggedUnion({
 });
 const Step = Schema.Struct({ separator: Schema.Literals(['/', '//']), kind: Schema.String, selector: Schema.optionalKey(Selector) });
 
-class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol }>('Specifier')({ steps: Schema.Array(Step), end: Step.pipe(Schema.NonEmptyArray, Schema.optionalKey) }) {
+class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol }>('Specifier')(
+    Schema.Struct({ steps: Schema.Array(Step), end: Step.pipe(Schema.NonEmptyArray, Schema.optionalKey) }).check(
+        Schema.makeFilter(({ steps, end }) => end === undefined || Array.isReadonlyArrayNonEmpty(steps), {
+            expected: 'range specifier with non-empty start steps',
+        }),
+    ),
+) {
     static readonly Selector = Selector;
     static readonly Reference = Schema.Struct({ type: Schema.String, specifier: Schema.String, name: Schema.OptionFromOptionalKey(Schema.String), valid: Schema.Boolean });
-    static readonly FromString: Schema.Codec<Specifier, string> = Schema.String.annotate({ description: 'Object specifier, / for the application' }).pipe(
+    static readonly FromString: Schema.Codec<Specifier, string> = Schema.String.annotate({ description: 'Object specifier, / for application' }).pipe(
         Schema.decodeTo(Specifier, {
             decode: SchemaGetter.transformEffect((text: string, options) => parse(text, options)),
             encode: SchemaGetter.transform((specifier) => format(specifier)),
@@ -44,7 +50,7 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
         return Option.exists(Array.last(this.steps), ({ kind }) => kind.startsWith('@'));
     }
     get name(): Option.Option<string> {
-        return Option.flatMap(this.selector, (chosen) => (Selector.guards.Key(chosen) && chosen.key === 'name' ? Option.some(`${chosen.value}`) : Option.none()));
+        return Option.flatMap(this.selector, Selector.match({ Index: () => Option.none(), Key: ({ key, value }) => (key === 'name' ? Option.some(`${value}`) : Option.none()) }));
     }
     get leaf(): string {
         return Array.map([this.steps, ...Array.fromNullishOr(this.end)], (steps) => Option.match(Array.last(steps), { onNone: () => '/', onSome: formatStep })).join(RANGE);
@@ -53,47 +59,56 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const unquote = (text: string) => text.replaceAll(ESCAPE, (_match, code: string | undefined, character: string | undefined) => (code === undefined ? (character ?? '') : String.fromCodePoint(Number.parseInt(code, 16))));
 const formatSelector = Selector.match({
     Index: ({ index }) => `[${index}]`,
     Key: ({ key, value }) => `[@${key}=${Predicate.isNumber(value) ? value : `"${value.replaceAll(QUOTE, String.raw`\$&`)}"`}]`,
 });
-const formatStep = ({ kind, selector }: typeof Step.Type): string => `${kind}${selector === undefined ? '' : formatSelector(selector)}`;
-const formatSteps = (steps: readonly (typeof Step.Type)[]): string => Array.map(steps, (step) => `${step.separator}${formatStep(step)}`).join('') || '/';
+const formatStep = ({ kind, selector }: typeof Step.Type): string => (selector === undefined ? kind : `${kind}${formatSelector(selector)}`);
+const formatSteps = (steps: readonly (typeof Step.Type)[]): string => (Array.isReadonlyArrayEmpty(steps) ? '/' : Array.map(steps, (step) => `${step.separator}${formatStep(step)}`).join(''));
 const format = ({ steps, end }: typeof Specifier.Encoded): string => (end === undefined ? formatSteps(steps) : `(${formatSteps(steps)}${RANGE}${formatSteps(end)})`);
 const parseSteps = (text: string, from: number) => {
-    const matched = Array.unfold(from, (at) => {
-        STEP.lastIndex = at;
-        const found = STEP.exec(text);
-        if (found?.groups === undefined) {
+    const matched = Array.unfold(from, (offset) => {
+        STEP.lastIndex = offset;
+        const match = STEP.exec(text);
+        if (match?.groups === undefined) {
             return Option.none();
         }
-        const { separator, kind = '', index, key, number, value = '' } = found.groups;
-        const keyed = key === undefined ? undefined : ({ _tag: 'Key', key, value: number === undefined ? unquote(value) : Number(number) } as const);
+        const { separator, kind = '', index, key, number, value = '' } = match.groups;
+        const keyed =
+            key === undefined
+                ? undefined
+                : ({
+                      _tag: 'Key',
+                      key,
+                      value: number === undefined ? value.replaceAll(ESCAPE, (_match, code: string | undefined, character: string | undefined) => (code === undefined ? (character ?? '') : String.fromCodePoint(Number.parseInt(code, 16)))) : Number(number),
+                  } as const);
         const selector = index === undefined ? keyed : ({ _tag: 'Index', index: Number(index) } as const);
         const step: typeof Step.Encoded = { separator: separator === '//' ? '//' : '/', kind, ...(selector === undefined ? {} : { selector }) };
         return Option.some([{ step, next: STEP.lastIndex }, STEP.lastIndex] as const);
     });
-    return { steps: Array.map(matched, Struct.get('step')), at: Option.match(Array.last(matched), { onNone: () => from, onSome: Struct.get('next') }) };
+    return { steps: Array.map(matched, Struct.get('step')), offset: Option.match(Array.last(matched), { onNone: () => from, onSome: Struct.get('next') }) };
 };
 const parse = (text: string, options: SchemaAST.ParseOptions): Effect.Effect<typeof Specifier.Encoded, SchemaIssue.Issue> => {
-    const invalid = () => Effect.fail(new SchemaIssue.InvalidValue({ message: `No object specifier ${text}` }, text, options));
+    const invalid = () => Effect.fail(new SchemaIssue.InvalidValue({ message: `Invalid object specifier: ${text}` }, text, options));
     if (text === '/') {
         return Effect.succeed({ steps: [] });
     }
-    const ranged = text.startsWith('(');
-    const start = parseSteps(text, ranged ? 1 : 0);
+    const isRange = text.startsWith('(');
+    if (isRange && !text.endsWith(')')) {
+        return invalid();
+    }
+    const start = parseSteps(text, isRange ? 1 : 0);
     if (Array.isReadonlyArrayEmpty(start.steps)) {
         return invalid();
     }
-    if (!ranged) {
-        return start.at === text.length ? Effect.succeed({ steps: start.steps }) : invalid();
+    if (!isRange) {
+        return start.offset === text.length ? Effect.succeed({ steps: start.steps }) : invalid();
     }
-    if (!text.startsWith(RANGE, start.at)) {
+    if (!text.startsWith(RANGE, start.offset)) {
         return invalid();
     }
-    const end = parseSteps(text, start.at + RANGE.length);
-    return end.at === text.length - 1 && text.endsWith(')') && Array.isReadonlyArrayNonEmpty(end.steps) ? Effect.succeed({ steps: start.steps, end: end.steps }) : invalid();
+    const end = parseSteps(text, start.offset + RANGE.length);
+    return end.offset === text.length - 1 && Array.isReadonlyArrayNonEmpty(end.steps) ? Effect.succeed({ steps: start.steps, end: end.steps }) : invalid();
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
