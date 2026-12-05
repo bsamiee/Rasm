@@ -1,6 +1,6 @@
-Root holds package.json, tsconfig.json, and this file alone.
-Code joins the folder naming its concept: style for settings, font for faces and their tables, shaping for runs, bidi levels, and outlines, composition for lines, kerning, columns, and verse, script-families for what one script family adds.
-Direction is set first, in style/direction.ts, and justification, kerning, and line composition work on either direction from it, as no file outside script-families names a family.
-Two script families hold behavior, latin.ts for Latin and perso-arabic/ for Arabic, Persian, and their relatives, each a row of script-families/behavior.ts, which states the contracts they fill.
-A new script family takes a row in script-families/script-family.ts and script-families/behavior.ts, and its file or folder beside latin.ts.
-UXP plugins bundle style/, font/source.ts, font/tag.ts, script-families/script-family.ts, and script-families/perso-arabic/style.ts, which import no icu, harfbuzzjs, fontkit, or node: module.
+Root holds package.json, tsconfig.json, error.ts, quran.ts, and this file.
+Text settings, direction, UTF-16 spans, and offset mapping go in text/. Faces and their tables go in font/.
+Bidi levels, glyph shaping, and outline profiles go in shaping/. Line fitting, kerning, columns, and verse go in composition/.
+Script detection and family-specific behavior go in script-families/. Each operation dispatches through its own script policy using ScriptFamily keys.
+Quran corpus selection and mark formatting belong to quran.ts and load their optional dependencies through their own entry point.
+The UXP bundle reaches text/style.ts, text/direction.ts, text/justification-rank.ts, font/source.ts, font/tag.ts, script-families/script-family.ts, and script-families/perso-arabic/style.ts. Keep ICU, HarfBuzz, fontkit, and Node builtins outside those import paths.

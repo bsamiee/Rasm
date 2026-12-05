@@ -4,5 +4,5 @@
         "types": ["node"]
     },
     "include": ["**/*"],
-    "exclude": ["dist", "sqlite-wasm.ts"]
+    "exclude": ["dist", "sqlite/wasm.ts"]
 }

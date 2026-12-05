@@ -4,5 +4,5 @@
         "types": ["node"]
     },
     "include": ["**/*"],
-    "exclude": ["dist", "r2.ts"]
+    "exclude": ["dist", "providers/r2.ts"]
 }

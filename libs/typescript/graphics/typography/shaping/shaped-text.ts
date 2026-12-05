@@ -2,8 +2,9 @@ import { Array, Effect, Function, Number, Option, Order, Record, Result, Schema,
 import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, otTagToLanguage, otTagToScript, shape } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Tag } from '#/font/tag';
-import { Span } from '#/shaping/span';
-import { TextStyle } from '#/style/text';
+import { rewriteText } from '#/text/rewrite';
+import { Span } from '#/text/span';
+import { TextStyle } from '#/text/style';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -73,12 +74,10 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
         if (Option.isNone(style.numberingSystem)) {
             return run;
         }
-        const [end, starts] = Array.mapAccum(run.text, 0, (at, character) => [at + style.formatDigits(character).length, Array.replicate(at, character.length)] as const);
-        const table = [...starts.flat(), end];
-        const offset = (at: number) => (at > run.text.length ? at : Array.getUnsafe(table, at));
+        const { text, offset } = rewriteText(run.text, (character) => style.formatDigits(character));
         return {
             ...run,
-            text: style.formatDigits(run.text),
+            text,
             item: Option.map(run.item, ({ start, end: finish }) => Span.make({ start: offset(start), end: offset(finish) })),
             features: run.features.map(({ tag, value, start, end: finish }) => new Feature(tag, value, offset(start), offset(finish))),
             kerns: run.kerns.map(({ index, length, ...row }) => ({ ...row, index: offset(index), length: offset(index + length) - offset(index) })),
@@ -212,11 +211,11 @@ const kern = (glyphs: ShapedText['glyphs'], kerns: (typeof ShapedText.Run.Type)[
         return glyphs;
     }
     const placed = glyphs.map(({ cluster }, at) => ({ cluster, at }));
-    const ordered = backward ? placed.toReversed() : placed;
+    const ordered = Array.sortWith(backward ? placed.toReversed() : placed, Struct.get('cluster'), Order.Number);
     const trailing = new Map(
         Array.window([...ordered, { cluster: item.end, at: -1 }], 2)
             .filter(([own, next]) => next.cluster > own.cluster)
-            .flatMap(([own, next]) => Array.cartesian(Array.range(own.cluster + 1, next.cluster), [own.at])),
+            .map(([own, next]) => [next.cluster, own.at] as const),
     );
     const advances = new Map(
         Array.filterMap(kerns, ({ index, kerning, stated }) => {

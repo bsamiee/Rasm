@@ -1,5 +1,5 @@
 import { Effect, Option, Schema, Struct } from 'effect';
-import { JustificationRank } from '#/style/justification-rank';
+import { JustificationRank } from '#/text/justification-rank';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,8 +20,8 @@ const Place = Schema.Struct({
     next: Schema.OptionFromOptionalKey(Next).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
 });
 const Elongated = {
-    lower: PositiveInt.annotate({ description: 'Nuqta per text-stage place, fewest per line-stage place' }),
-    upper: PositiveInt.annotate({ description: 'Most nuqta per line-stage place' }),
+    lower: PositiveInt.annotate({ description: 'Minimum nuqta per place, target at text stage' }),
+    upper: PositiveInt.annotate({ description: 'Maximum nuqta per place' }),
     fractional: Schema.Boolean.annotate({ description: 'Tatweels narrow to the exact length, whole tatweels when false' }).pipe(Schema.withConstructorDefault(Effect.succeed(false))),
     places: Schema.Array(Place)
         .annotate({ description: 'Each word elongates at its lowest-rank matching letter pair' })

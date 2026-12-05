@@ -22,7 +22,7 @@ class Member extends Data.Class<{
     static readonly of = (blob: Blob, sfnt: Font, instances: Tables['fvar']['instance'], index: number) => {
         const handle = new Face(blob, index);
         const names = Names.of(handle);
-        const axisInfos = Object.values(handle.getAxisInfos());
+        const axisInfos = Object.values(handle.getAxisInfos()).toSorted((left, right) => left.axisIndex - right.axisIndex);
         const postscriptName = names.find('postscriptName');
         const tags = axisInfos.map(Struct.get('tag'));
         return new Member({

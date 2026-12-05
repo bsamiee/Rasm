@@ -1,7 +1,7 @@
 import { LibsqlClient } from '@effect/sql-libsql';
 import { Config, Effect, Match } from 'effect';
 import { Engine } from '#/engine';
-import { sqliteDialect } from '#/sqlite';
+import { sqliteDialect } from '#/sqlite/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

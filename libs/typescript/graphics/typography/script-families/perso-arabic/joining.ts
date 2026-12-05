@@ -1,30 +1,20 @@
 import { Array, Effect, Option, Order, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { CodePointMapData8, JoiningGroup, JoiningType } from 'icu';
-import { TypographyError } from '#/font/error';
-import type { ScriptBehavior } from '#/script-families/behavior';
+import { TypographyError } from '#/error';
+import type { ScriptKerning } from '#/script-families/kerning';
+import { ArabicJoins } from '#/script-families/perso-arabic/joins';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Profile } from '#/shaping/profile';
 import { ShapedText } from '#/shaping/shaped-text';
-import { Span } from '#/shaping/span';
+import { Span } from '#/text/span';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type KerningBehavior = (typeof ScriptBehavior.byFamily)['perso-arabic']['kerning'];
-type Pair = Parameters<Effect.Success<ReturnType<KerningBehavior['calibrate']>>['kern']>[0];
-interface JoiningState {
-    readonly offset: number;
-    readonly joins: readonly Span[];
-    readonly open: Option.Option<number>;
-    readonly previous: number;
-}
+type Pair = Parameters<Effect.Success<ReturnType<ScriptKerning['calibrate']>>['kern']>[0];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LETTERS = /\p{L}/gu;
 const LONE_PUNCTUATION = /^\p{P}$/u;
-const UNJOINED = new Set([JoiningType.NonJoining, JoiningType.Transparent]);
-const JOINS_FORWARD = new Set([JoiningType.DualJoining, JoiningType.LeftJoining, JoiningType.JoinCausing]);
-const JOINS_BACKWARD = new Set([JoiningType.DualJoining, JoiningType.RightJoining, JoiningType.JoinCausing]);
 const DUAL_JOINING = Array.unfold(CodePointMapData8.createJoiningType().iterRangesForValue(JoiningType.DualJoining.toIntegerValue()), (ranges) => {
     const next = ranges.next();
     return next.done ? Option.none() : Option.some([next, ranges] as const);
@@ -54,7 +44,7 @@ const Boundary = Schema.Struct({
     top: Schema.OptionFromOptionalKey(Schema.Finite.annotate({ description: 'Height in em, face ascender when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     foot: Schema.OptionFromOptionalKey(Schema.Finite.annotate({ description: 'Height in em, face descender when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
 })
-    .annotate({ description: 'Line moved to touch preceding join from the gap side' })
+    .annotate({ description: 'Line in preceding join em, moved to touch its outline from the gap side' })
     .check(
         Schema.makeFilter(
             ({ top, foot }) => {
@@ -80,15 +70,9 @@ class Joining extends Schema.Class<Joining, { readonly brand: unique symbol }>('
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))),
     }).annotate({ description: 'Gap between Perso-Arabic joins closes to boundary of first matching row or fallback, never looser than face kerning' }),
 ) {
-    static readonly find = (text: string, word: Span) => closedJoins(Array.fromIterable(word.slice(text)).reduce<JoiningState>(joiningStep, { offset: word.start, joins: [], open: Option.none(), previous: 0 }));
-    static readonly groups = (text: string) =>
-        text
-            .matchAll(LETTERS)
-            .map(({ 0: letter, index: offset }) => ({ offset, group: JoiningGroup.forChar(letter.codePointAt(0) ?? 0) }))
-            .toArray();
-    static readonly kerning: KerningBehavior = {
+    static readonly kerning: ScriptKerning = {
         units: (text, word) =>
-            Array.window([word.start, ...Joining.find(text, word).flatMap((join) => [join.start, join.end]), word.end], 2)
+            Array.window([word.start, ...ArabicJoins.find(text, word).flatMap((join) => [join.start, join.end]), word.end], 2)
                 .map(([start, end]) => Span.make({ start, end }))
                 .filter((span, at) => at % 2 === 1 || LONE_PUNCTUATION.test(span.slice(text))),
         separators: /^[\p{Zs}\u{200C}]?$/u,
@@ -105,17 +89,17 @@ class Joining extends Schema.Class<Joining, { readonly brand: unique symbol }>('
         },
     };
 
-    kern({ text, preceding, following, left, right, side, stated }: Pair) {
+    kern({ text, preceding, following, left, right, side, stated, scale }: Pair) {
         if (LONE_PUNCTUATION.test(following.span.slice(text))) {
             return Option.none();
         }
         const named = {
-            following: new Set(Array.take(Joining.groups(text.slice(following.span.start, following.word.end)), 2).map(Struct.get('group'))),
-            preceding: new Set(Array.takeRight(Joining.groups(preceding.span.slice(text)), 1).map(Struct.get('group'))),
+            following: new Set(Array.take(ArabicJoins.groups(text.slice(following.span.start, following.word.end)), 2).map(Struct.get('group'))),
+            preceding: new Set(Array.takeRight(ArabicJoins.groups(preceding.span.slice(text)), 1).map(Struct.get('group'))),
         };
         const { boundary, correction } = Array.findFirst(this.rows, (row) => !named[row.side].isDisjointFrom(new Set(row.groups))).pipe(Option.getOrElse(() => this.fallback));
         const { ascender, descender } = preceding.face.metrics.extents.horizontal;
-        const [placedLeft, placedRight] = BOUND_PRECEDING[side](left, right, { slant: boundary.slant, top: Option.getOrElse(boundary.top, () => ascender), foot: Option.getOrElse(boundary.foot, () => descender) });
+        const [placedLeft, placedRight] = BOUND_PRECEDING[side](left, right, { slant: boundary.slant * scale, top: Option.getOrElse(boundary.top, () => ascender) * scale, foot: Option.getOrElse(boundary.foot, () => descender) * scale });
         const reach = Math.round(this.rise * left.bandsPerEm);
         const fits = Array.filterMap(Array.range(-reach, reach), (lift) => {
             const gaps = [...Profile.measureGaps(placedLeft, placedRight, { following: side, rise: lift }).values()];
@@ -127,21 +111,6 @@ class Joining extends Schema.Class<Joining, { readonly brand: unique symbol }>('
         );
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const closedJoins = ({ offset, joins: closed, open }: JoiningState): readonly Span[] => [...closed, ...Option.toArray(Option.map(open, (start) => Span.make({ start, end: offset })))];
-const joiningStep = (state: JoiningState, character: string): JoiningState => {
-    const point = character.codePointAt(0) ?? 0;
-    const type = JoiningType.forChar(point);
-    const transparent = type === JoiningType.Transparent;
-    const joining = transparent || (JOINS_FORWARD.has(JoiningType.forChar(state.previous)) && JOINS_BACKWARD.has(type));
-    return {
-        offset: state.offset + character.length,
-        ...(Option.isSome(state.open) && joining ? { joins: state.joins, open: state.open } : { joins: closedJoins(state), open: UNJOINED.has(type) ? Option.none() : Option.some(state.offset) }),
-        previous: transparent ? state.previous : point,
-    };
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

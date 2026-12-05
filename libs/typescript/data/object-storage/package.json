@@ -20,12 +20,12 @@
     "exports": {
         "./error": "./error.ts",
         "./storage": "./storage.ts",
-        "./s3": "./s3.ts",
-        "./r2": "./r2.ts",
-        "./directory": "./directory.ts",
-        "./memory": "./memory.ts",
-        "./gcs": "./gcs.ts",
-        "./azure": "./azure.ts",
+        "./s3": "./providers/s3.ts",
+        "./r2": "./providers/r2.ts",
+        "./directory": "./providers/directory.ts",
+        "./memory": "./providers/memory.ts",
+        "./gcs": "./providers/gcs.ts",
+        "./azure": "./providers/azure.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -35,12 +35,12 @@
         "exports": {
             "./error": "./dist/error.js",
             "./storage": "./dist/storage.js",
-            "./s3": "./dist/s3.js",
-            "./r2": "./dist/r2.js",
-            "./directory": "./dist/directory.js",
-            "./memory": "./dist/memory.js",
-            "./gcs": "./dist/gcs.js",
-            "./azure": "./dist/azure.js",
+            "./s3": "./dist/providers/s3.js",
+            "./r2": "./dist/providers/r2.js",
+            "./directory": "./dist/providers/directory.js",
+            "./memory": "./dist/providers/memory.js",
+            "./gcs": "./dist/providers/gcs.js",
+            "./azure": "./dist/providers/azure.js",
             "./package.json": "./package.json"
         },
         "access": "public"

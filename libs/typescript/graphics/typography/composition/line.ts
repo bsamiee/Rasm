@@ -4,9 +4,9 @@ import type { Face } from '#/font/face';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Bidi } from '#/shaping/bidi';
 import { ShapedText } from '#/shaping/shaped-text';
-import { Span } from '#/shaping/span';
-import { Direction } from '#/style/direction';
-import { TextStyle } from '#/style/text';
+import { Direction } from '#/text/direction';
+import { Span } from '#/text/span';
+import { TextStyle } from '#/text/style';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ const ALIGNMENT_OFFSET = { start: 0, center: 0.5, end: 1, justified: 0 } as cons
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')({
-    runs: Schema.NonEmptyArray(Schema.Struct({ shaped: ShapedText, ratios: Schema.Struct(Struct.Record(Struct.keys(TextStyle.fields.spacing.schema.fields), Schema.Finite)), level: Schema.Int })),
+    runs: Schema.NonEmptyArray(Schema.Struct({ shaped: ShapedText, ratios: Schema.Struct(Struct.Record(Struct.keys(TextStyle.fields.spacing.schema.fields), Schema.Finite)), level: Schema.Int })).annotate({ description: 'Shaped runs in logical order with bidi embedding levels' }),
     direction: Direction,
     ...Struct.Record(['offset', 'slack'], Schema.Finite),
     addedWidths: Schema.Record(Schema.String, Schema.Finite),
@@ -56,14 +56,17 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const itemize = (runs: Array.NonEmptyReadonlyArray<Styled>) => {
-    const [, placed] = Array.mapAccum(runs, 0, (at, styled) => {
-        const span = Option.getOrElse(styled.run.item, () => Span.of(styled.run.text));
-        return [at + span.length, { ...styled, span, line: Span.make({ start: at, end: at + span.length }) }] as const;
+    const [, placed] = Array.mapAccum(runs, 0, (at, { face, run, settings }) => {
+        const formatted = ShapedText.formatDigits(run, settings);
+        const span = Option.getOrElse(formatted.item, () => Span.of(formatted.text));
+        const line = Span.make({ start: at, end: at + span.length });
+        const resolved = Option.isSome(settings.numberingSystem) ? TextStyle.make({ ...settings, numberingSystem: Option.none() }) : settings;
+        return [line.end, { face, run: formatted, settings: resolved, span, line }] as const;
     });
     const text = placed.map(({ run, span }) => span.slice(run.text)).join('');
     const kerns = placed.flatMap(({ run, span, line }) => run.kerns.filter(({ index }) => span.contains(index)).map((row) => ({ ...row, index: row.index - span.start + line.start })));
     const overrides = Array.filterMap(placed, ({ run, line }) => Option.match(run.direction, { onNone: () => Result.failVoid, onSome: (overriding) => Result.succeed({ span: line, direction: overriding }) }));
-    const bidi = Bidi.resolve(text, Array.headNonEmpty(runs).settings.direction, overrides).resetLine(text);
+    const bidi = Bidi.resolve(text, Array.headNonEmpty(runs).settings.direction, overrides).resetLine();
     const items = Array.flatMap(placed, ({ face, run, settings, span, line }) =>
         Array.map(Array.match(bidi.splitRuns(line), { onEmpty: () => Array.of({ span: line, level: bidi.baseLevel, direction: bidi.base }), onNonEmpty: Function.identity }), ({ span: cut, level, direction }) => {
             const item = Span.make({ start: span.start + cut.start - line.start, end: span.start + cut.end - line.start });

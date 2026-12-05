@@ -1,6 +1,6 @@
-import { crc32 } from 'node:zlib';
 import { Array, Effect, Option, Order, Result, Schema, String } from 'effect';
 import { IconographyError } from '#/error';
+import { Png } from '#/formats/png';
 import { Frame } from '#/rendering/frame';
 import type { Palette } from '#/rendering/palette';
 import { Renderer } from '#/rendering/renderer';
@@ -10,95 +10,39 @@ import { Master } from '#/source/master';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DEFAULT_SIZES = [16, 32, 48] as const;
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
-const IHDR_TAG = 0x49_48_44_52;
-const IDAT_TAG = 0x49_44_41_54;
-const IEND_TAG = 0x49_45_4e_44;
-const IHDR_LENGTH = 13;
-const IHDR_END = 33;
 const HEADER_SIZE = 6;
 const ENTRY_SIZE = 16;
 const MAX_DIMENSION = 256;
 const MAX_COUNT = 0xff_ff;
-const MAX_CHUNK_LENGTH = 0x7f_ff_ff_ff;
 const MAX_UINT32 = 0xff_ff_ff_ff;
-const PNG_COLOR_SPEC: ReadonlyMap<number, { readonly channels: number; readonly depths: ReadonlySet<number> }> = new Map([
-    [0, { channels: 1, depths: new Set([1, 2, 4, 8, 16]) }],
-    [2, { channels: 3, depths: new Set([8, 16]) }],
-    [3, { channels: 1, depths: new Set([1, 2, 4, 8]) }],
-    [4, { channels: 2, depths: new Set([8, 16]) }],
-    [6, { channels: 4, depths: new Set([8, 16]) }],
-]);
 const isMaster = Schema.is(Master);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const labelOf = (subject?: string) => Option.getOrElse(Option.filter(Option.fromUndefinedOr(subject?.trim()), String.isNonEmpty), () => 'ico');
 
-const readPng = (png: Uint8Array, subject: string): Result.Result<{ readonly width: number; readonly height: number; readonly bitCount: number; readonly colorCount: number; readonly png: Uint8Array }, IconographyError> => {
-    if (png.byteLength < PNG_SIGNATURE.length) {
-        return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'truncated ico entry' }, subject)());
-    }
-    if (!PNG_SIGNATURE.every((byte, index) => png[index] === byte)) {
-        return Result.fail(IconographyError.of({ _tag: 'Unsupported', detail: 'ico entry must be png' }, subject)());
-    }
-    if (png.byteLength < IHDR_END) {
-        return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'truncated png header' }, subject)());
-    }
-    const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
-    if (view.getUint32(8, false) !== IHDR_LENGTH || view.getUint32(12, false) !== IHDR_TAG) {
-        return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'missing png ihdr chunk' }, subject)());
-    }
-    if (crc32(png.subarray(12, 29)) !== view.getUint32(29, false)) {
-        return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'corrupt png ihdr checksum' }, subject)());
-    }
-    const width = view.getUint32(16, false);
-    const height = view.getUint32(20, false);
-    const bitDepth = view.getUint8(24);
-    const colorType = view.getUint8(25);
-    const compression = view.getUint8(26);
-    const filter = view.getUint8(27);
-    const interlace = view.getUint8(28);
-    const spec = PNG_COLOR_SPEC.get(colorType);
-    if (spec === undefined || !spec.depths.has(bitDepth) || compression !== 0 || filter !== 0 || interlace > 1) {
-        return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'invalid png ihdr parameters' }, subject)());
-    }
-    if (width < 1 || width > MAX_DIMENSION || height < 1 || height > MAX_DIMENSION) {
-        return Result.fail(IconographyError.of({ _tag: 'Unsupported', detail: `ico entry ${width}x${height} outside 1..${MAX_DIMENSION}` }, subject)());
-    }
-    let offset = IHDR_END;
-    let hasIdat = false;
-    let sawIend = false;
-    while (offset + 12 <= png.byteLength) {
-        const length = view.getUint32(offset, false);
-        const tag = view.getUint32(offset + 4, false);
-        const next = offset + 12 + length;
-        if (length > MAX_CHUNK_LENGTH || next > png.byteLength) {
-            return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'truncated png chunk' }, subject)());
+const readPng = (png: Uint8Array, subject: string): Result.Result<{ readonly width: number; readonly height: number; readonly bitCount: number; readonly colorCount: number; readonly png: Uint8Array }, IconographyError> =>
+    Result.gen(function* () {
+        const { width, height, bitDepth, indexed, channels } = yield* Png.readHeader(png, 'ico', subject);
+        if (width < 1 || width > MAX_DIMENSION || height < 1 || height > MAX_DIMENSION) {
+            return yield* Result.fail(IconographyError.of({ _tag: 'Unsupported', detail: `ico entry ${width}x${height} outside 1..${MAX_DIMENSION}` }, subject)());
         }
-        if (tag === IDAT_TAG) {
-            hasIdat = true;
-        }
-        offset = next;
-        if (tag === IEND_TAG) {
-            if (length !== 0) {
-                return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'invalid png iend chunk' }, subject)());
-            }
-            sawIend = true;
-            break;
-        }
-    }
-    if (!hasIdat || !sawIend || offset !== png.byteLength) {
-        return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'incomplete png stream' }, subject)());
-    }
-    return Result.succeed({
-        width,
-        height,
-        bitCount: bitDepth * spec.channels,
-        colorCount: colorType === 3 && bitDepth < 8 ? 1 << bitDepth : 0,
-        png,
+        let hasIdat = false;
+        yield* Png.scanChunks(png, subject, {
+            inspect: ({ tag }) => {
+                hasIdat ||= tag === Png.tags.data;
+                return Result.void;
+            },
+            hasRequiredChunks: () => hasIdat,
+        });
+        return {
+            width,
+            height,
+            bitCount: bitDepth * channels,
+            colorCount: indexed && bitDepth < 8 ? 1 << bitDepth : 0,
+            png,
+        };
     });
-};
 
 const encode = Effect.fn('Ico.encode')(function* (images: readonly Uint8Array[], subject?: string) {
     const label = labelOf(subject);

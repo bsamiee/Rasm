@@ -1,7 +1,7 @@
 import { D1Client } from '@effect/sql-d1';
 import type { Config } from 'effect';
 import { Engine } from '#/engine';
-import { sqliteDialect } from '#/sqlite';
+import { sqliteDialect } from '#/sqlite/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

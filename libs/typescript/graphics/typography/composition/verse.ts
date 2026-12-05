@@ -1,6 +1,6 @@
 import { Array, Effect, flow, Schema, Struct } from 'effect';
 import { Line } from '#/composition/line';
-import { TextStyle } from '#/style/text';
+import { TextStyle } from '#/text/style';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

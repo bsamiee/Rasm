@@ -4,6 +4,6 @@
         "lib": ["esnext", "dom"],
         "types": []
     },
-    "include": ["sqlite-wasm.ts"],
+    "include": ["sqlite/wasm.ts"],
     "references": [{ "path": "./tsconfig.lib.json" }]
 }

@@ -1,7 +1,7 @@
 import { PgClient, PgTypes } from '@effect/sql-pg';
 import { type Config, DateTime, Effect, Option, Result } from 'effect';
 import { Engine } from '#/engine';
-import { postgresDialect } from '#/postgres';
+import { postgresDialect } from '#/postgres/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

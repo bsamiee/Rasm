@@ -1,8 +1,15 @@
 import { Buffer } from 'node:buffer';
-import { Array, Data, Option, Order, Struct } from 'effect';
+import { Array, Data, Option, Order, Result, Struct } from 'effect';
 import { Bidi as IcuBidi, BidiClass, type BidiInfo, CodePointMapData8 } from 'icu';
-import { Span } from '#/shaping/span';
-import type { Direction } from '#/style/direction';
+import type { Direction } from '#/text/direction';
+import { Span } from '#/text/span';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Paragraph {
+    readonly span: Span;
+    readonly level: number;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,78 +22,115 @@ const L1_CARRY = new Set([BidiClass.WhiteSpace.toIntegerValue(), BidiClass.First
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Bidi extends Data.Class<{ readonly base: typeof Direction.Type; readonly levels: readonly number[] }> {
+class Bidi extends Data.Class<{ readonly text: string; readonly levels: readonly number[]; readonly paragraphs: readonly Paragraph[] }> {
     static readonly directionOf = (level: number): typeof Direction.Type => (IcuBidi.levelIsRtl(level) ? 'RTL' : 'LTR');
     static readonly reorderVisual = (levels: readonly number[]): readonly number[] => BIDI.reorderVisual([...levels]).asSlice;
     static readonly resolve = (text: string, base: Option.Option<typeof Direction.Type>, overrides: readonly { readonly span: Span; readonly direction: typeof Direction.Type }[] = []): Bidi => {
         const defaultLevel = Option.match(base, { onNone: () => null, onSome: (given) => BASE_LEVELS[given] });
-        const [rest, pieces] = Array.mapAccum(
-            Array.sortWith(overrides, ({ span }) => span.start, Order.Number),
-            0,
-            (cursor, { span, direction }) => {
-                const start = Math.max(cursor, span.start);
-                const end = Math.max(start, span.end);
-                return [
-                    end,
-                    [
-                        { text: text.slice(cursor, start), kept: true },
-                        { text: OVERRIDES[direction], kept: false },
-                        { text: text.slice(start, end), kept: true },
-                        { text: '\u{202C}', kept: false },
-                    ],
-                ];
-            },
-        );
-        const parts = [...pieces.flat(), { text: text.slice(rest), kept: true }].filter(({ text: part }) => part.length > 0);
-        const marked = Array.isReadonlyArrayEmpty(overrides) ? text : parts.map(Struct.get('text')).join('');
+        const parts = markOverrides(text, overrides);
+        const marked = parts.map(Struct.get('text')).join('');
         const info = BIDI.forText(`${marked}\u{2029}`, defaultLevel);
-        const resolvedBase = Option.getOrElse(base, () => Bidi.directionOf(info.levelAt((info.paragraphAt(0)?.rangeEnd ?? info.size) - 1)));
-        const raw = readUnitLevels(info, marked);
-        const levels = Array.isReadonlyArrayEmpty(overrides)
-            ? raw
-            : Array.zip(
-                  raw,
-                  parts.flatMap(({ text: part, kept }) => Array.replicate(kept, part.length)),
-              )
-                  .filter(([, kept]) => kept)
-                  .map(([level]) => level);
-        return new Bidi({ base: resolvedBase, levels });
+        const units = readUnits(info, marked);
+        const original = Array.isReadonlyArrayEmpty(overrides)
+            ? units
+            : Array.filterMap(
+                  Array.zip(
+                      units,
+                      parts.flatMap(({ text: part, kept }) => Array.replicate(kept, part.length)),
+                  ),
+                  ([unit, kept]) => (kept ? Result.succeed(unit) : Result.failVoid),
+              );
+        return new Bidi({ text, levels: original.map(Struct.get('level')), paragraphs: readParagraphs(info, original) });
     };
 
+    get base() {
+        return Bidi.directionOf(this.paragraphs[0]?.level ?? BASE_LEVELS.LTR);
+    }
     get baseLevel() {
-        return BASE_LEVELS[this.base];
+        return this.paragraphs[0]?.level ?? BASE_LEVELS.LTR;
     }
     directionAt(offset: number) {
         return Bidi.directionOf(Array.getUnsafe(this.levels, offset));
     }
-    resetLine(text: string) {
-        const [, units] = Array.mapAccum(text, 0, (offset, character) => [offset + character.length, { offset, length: character.length, kind: BIDI_CLASS.get(character.codePointAt(0) ?? 0) }] as const);
-        const [, reversed] = Array.mapAccum(units.toReversed(), true, (resetting, { offset, length, kind }) => {
-            const reset = L1_RESET.has(kind) || (resetting && L1_CARRY.has(kind));
-            const level = reset ? this.baseLevel : Array.getUnsafe(this.levels, offset);
-            return [reset, Array.replicate(level, length)] as const;
+    resetLine() {
+        const levels = this.paragraphs.flatMap(({ span, level }) => {
+            const units = scalars(this.text, span);
+            const [, reversed] = Array.mapAccum(units.toReversed(), true, (resetting, { start, length, character }) => {
+                const kind = BIDI_CLASS.get(character.codePointAt(0) ?? 0);
+                const reset = L1_RESET.has(kind) || (resetting && L1_CARRY.has(kind));
+                return [reset, Array.replicate(reset ? level : Array.getUnsafe(this.levels, start), length)] as const;
+            });
+            return reversed.toReversed().flat();
         });
-        return new Bidi({ base: this.base, levels: reversed.toReversed().flat() });
+        return new Bidi({ ...this, levels });
     }
     splitRuns(span: Span) {
-        return span.length === 0
-            ? []
-            : Array.groupWith(Array.range(span.start, span.end - 1), (left, right) => Array.getUnsafe(this.levels, left) === Array.getUnsafe(this.levels, right)).map((group) => {
-                  const level = Array.getUnsafe(this.levels, Array.headNonEmpty(group));
-                  return { span: Span.make({ start: Array.headNonEmpty(group), end: Array.lastNonEmpty(group) + 1 }), level, direction: Bidi.directionOf(level) };
-              });
+        return this.paragraphs.flatMap(({ span: paragraph }) => {
+            const start = Math.max(span.start, paragraph.start);
+            const end = Math.min(span.end, paragraph.end);
+            if (start >= end) {
+                return [];
+            }
+            const [, runs] = Array.mapAccum(
+                Array.groupWith(
+                    Array.makeBy(end - start, (at) => Array.getUnsafe(this.levels, start + at)),
+                    (left, right) => left === right,
+                ),
+                start,
+                (at, group) => {
+                    const level = Array.headNonEmpty(group);
+                    const runEnd = at + group.length;
+                    return [runEnd, { span: Span.make({ start: at, end: runEnd }), level, direction: Bidi.directionOf(level) }] as const;
+                },
+            );
+            return runs;
+        });
     }
     reorderVisual() {
-        return Bidi.reorderVisual(this.levels);
+        return this.paragraphs.flatMap(({ span }) => {
+            const units = scalars(this.text, span);
+            return Bidi.reorderVisual(units.map(({ start }) => Array.getUnsafe(this.levels, start))).flatMap((at) => {
+                const { start, length } = Array.getUnsafe(units, at);
+                return Array.makeBy(length, (unit) => start + unit);
+            });
+        });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readUnitLevels = (info: BidiInfo, text: string): readonly number[] => {
-    const [, levels] = Array.mapAccum(text, 0, (byte, character) => [byte + Buffer.byteLength(character), Array.replicate(info.levelAt(byte), character.length)] as const);
-    return levels.flat();
+const markOverrides = (text: string, overrides: readonly { readonly span: Span; readonly direction: typeof Direction.Type }[]) => {
+    const [rest, pieces] = Array.mapAccum(
+        Array.sortWith(overrides, ({ span }) => span.start, Order.Number),
+        0,
+        (cursor, { span, direction }) => {
+            const start = Math.max(cursor, span.start);
+            const end = Math.max(start, span.end);
+            return [
+                end,
+                [
+                    { text: text.slice(cursor, start), kept: true },
+                    { text: OVERRIDES[direction], kept: false },
+                    { text: text.slice(start, end), kept: true },
+                    { text: '\u{202C}', kept: false },
+                ],
+            ] as const;
+        },
+    );
+    return [...pieces.flat(), { text: text.slice(rest), kept: true }].filter(({ text: part }) => part.length > 0);
 };
+const readUnits = (info: BidiInfo, marked: string) => Array.mapAccum(marked, 0, (byte, character) => [byte + Buffer.byteLength(character), Array.replicate({ byte, level: info.levelAt(byte) }, character.length)] as const)[1].flat();
+const readParagraphs = (info: BidiInfo, units: ReturnType<typeof readUnits>): readonly Paragraph[] => {
+    const native = Array.getSomes(Array.makeBy(info.paragraphCount, (at) => Option.fromNullishOr(info.paragraphAt(at))));
+    return Array.mapAccum(native, 0, (start, { rangeEnd }) => {
+        let end = start;
+        while ((units[end]?.byte ?? globalThis.Number.POSITIVE_INFINITY) < rangeEnd) {
+            end += 1;
+        }
+        return [end, { span: Span.make({ start, end }), level: info.levelAt(rangeEnd - 1) }] as const;
+    })[1];
+};
+const scalars = (text: string, span: Span) => Array.mapAccum(span.slice(text), span.start, (start, character) => [start + character.length, { start, length: character.length, character }] as const)[1];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -3,7 +3,7 @@ import { SqliteClient } from '@effect/sql-sqlite-node';
 import { type Config, Effect, FileSystem } from 'effect';
 import { SqlError } from 'effect/sql';
 import { Engine } from '#/engine';
-import { sqliteDialect } from '#/sqlite';
+import { sqliteDialect } from '#/sqlite/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

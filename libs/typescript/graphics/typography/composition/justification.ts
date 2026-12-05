@@ -2,16 +2,15 @@ import { Array, Data, Function, Number, Option, Order, Record, Result, Struct } 
 import { Feature, type Font } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
-import { ScriptBehavior } from '#/script-families/behavior';
+import { ScriptJustification } from '#/script-families/justification';
 import type { ScriptFamily } from '#/script-families/script-family';
 import { ShapedText } from '#/shaping/shaped-text';
-import { Span } from '#/shaping/span';
-import { TextStyle } from '#/style/text';
+import { Span } from '#/text/span';
+import { TextStyle } from '#/text/style';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Behavior = (typeof ScriptBehavior.byFamily)[typeof ScriptFamily.Type];
-type Mechanism = ReturnType<NonNullable<Behavior['justification']>['mechanisms']>[number];
+type Mechanism = ReturnType<ScriptJustification['mechanisms']>[number];
 interface Item {
     readonly face: Face;
     readonly run: typeof ShapedText.Run.Type;
@@ -26,7 +25,7 @@ const WORD_SPACE = /^[\u{20}\u{A0}]$/u;
 const SPACE_SEPARATOR = /^\p{Zs}$/u;
 const BY_SPAN_START = Order.mapInput(Order.Number, (span: Span) => span.start);
 const SPACINGS = Struct.keys(TextStyle.fields.spacing.schema.fields);
-const MECHANISMS = [...SPACINGS, 'alternates', ...Array.filterMap(Record.values(ScriptBehavior.byFamily), ({ justification }) => (justification === undefined ? Result.failVoid : Result.succeed(justification.mechanism)))];
+const MECHANISMS = [...SPACINGS, 'alternates', ...Array.getSomes(Record.values(ScriptJustification).map(Option.fromUndefinedOr)).map(Struct.get('mechanism'))];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -45,8 +44,8 @@ class Justification extends Data.Class<
         const order = Array.dedupe(
             unjustified
                 .flatMap((run) => {
-                    const family = Option.getOrUndefined(behaviorOf(run.scriptFamily, 'justification'));
-                    return [...Record.values(Struct.omit(run.settings.justification, ['words'])), ...Object.values(run.settings.justification.words), ...(family === undefined ? [] : family.ranks(run.settings))];
+                    const ranks = Option.match(scriptJustification(run.scriptFamily), { onNone: Array.empty, onSome: (rule) => rule.ranks(run.settings) });
+                    return [...Record.values(Struct.omit(run.settings.justification, ['words'])), ...Object.values(run.settings.justification.words), ...ranks];
                 })
                 .toSorted(Order.Number),
         );
@@ -95,15 +94,15 @@ class Justification extends Data.Class<
 
 // --- [MEASURES]
 
-const behaviorOf = <K extends keyof Behavior>(scriptFamily: Item['scriptFamily'], hook: K) => Option.flatMapNullishOr(scriptFamily, (family): Behavior[K] => ScriptBehavior.byFamily[family][hook]);
+const scriptJustification = (scriptFamily: Item['scriptFamily']) => Option.flatMapNullishOr(scriptFamily, (family) => ScriptJustification[family]);
 const alternate = (settings: TextStyle) => Option.filter(Record.get(settings.features, Layout.justificationAlternates), Number.isGreaterThan(0));
 const rescaled = (glyph: ShapedText['glyphs'][number], ratio: number): ShapedText['glyphs'][number] => ({ ...glyph, xOffset: glyph.xOffset * ratio, scale: glyph.scale * ratio, extents: Option.map(glyph.extents, (box) => ({ ...box, xBearing: box.xBearing * ratio, width: box.width * ratio })) });
 const isWordSpace = (text: string, cluster: number) => WORD_SPACE.test(text.charAt(cluster));
 const isLetter = (text: string, { class: kind, xAdvance, cluster }: ShapedText['glyphs'][number]) => kind !== 'MARK' && xAdvance !== 0 && !SPACE_SEPARATOR.test(text.charAt(cluster));
 const bases = ({ face, scriptFamily, run }: Pick<Item, 'face' | 'scriptFamily' | 'run'>, shaped: ShapedText) => {
     const { text } = shaped;
-    const joins = Option.getOrUndefined(behaviorOf(scriptFamily, 'joins'));
-    const joined = [...Span.numerals(text), ...(joins === undefined ? [] : Span.words(text).flatMap((word) => joins(text, word)))];
+    const joins = Option.match(scriptJustification(scriptFamily), { onNone: Array.empty, onSome: (rule) => rule.joins(text) });
+    const joined = [...Span.numerals(text), ...joins];
     const relevant = Option.match(run.item, { onNone: () => joined, onSome: (slice) => joined.filter((span) => span.overlaps(slice)) });
     const spans = relevant.toSorted(BY_SPAN_START);
     const placed = Array.filterMap(shaped.glyphs, (each, at) => (isLetter(text, each) ? Result.succeed({ at, cluster: each.cluster, xAdvance: each.xAdvance }) : Result.failVoid));
@@ -131,20 +130,18 @@ const widths = ({ base, settings: { spacing }, amounts }: Justification) => ({
     letter: base.slots.size * base.space * spacing.letter.desired + amounts.letter,
     glyph: base.glyph * spacing.glyph.desired + amounts.glyph,
 });
-const lineWidth = (line: Array.NonEmptyReadonlyArray<Justification>) =>
-    Math.sumPrecise(
-        line.map((justification) => {
-            const { word, letter, glyph } = widths(justification);
-            return justification.shaped.advance + word - justification.base.word + letter + glyph - justification.base.glyph;
-        }),
-    );
+const widthOf = (justification: Justification) => {
+    const { word, letter, glyph } = widths(justification);
+    return justification.shaped.advance + word - justification.base.word + letter + glyph - justification.base.glyph;
+};
+const lineWidth = (line: Array.NonEmptyReadonlyArray<Justification>) => Math.sumPrecise(line.map(widthOf));
 const prepare = (item: Item): Justification => {
     const { run, settings } = item;
     const featured = { ...run, features: Option.isSome(alternate(settings)) ? [new Feature(Layout.justificationAlternates, 0), ...run.features] : run.features };
     const formatted = ShapedText.formatDigits(featured, settings);
     const shaped = ShapedText.of(item.face, formatted, settings);
     const justification = new Justification({ ...item, run: formatted, shaped, base: bases({ ...item, run: formatted }, shaped), scales: new Map(), added: {}, amounts: { word: 0, letter: 0, glyph: 0 } });
-    return Option.match(behaviorOf(item.scriptFamily, 'justification'), { onNone: () => justification, onSome: (family) => family.prepare(justification) });
+    return Option.match(scriptJustification(item.scriptFamily), { onNone: () => justification, onSome: (rule) => rule.prepare(justification) });
 };
 
 // --- [DISTRIBUTION]
@@ -185,8 +182,7 @@ const distribute = (line: Array.NonEmptyReadonlyArray<Justification>, rank: numb
     const stretching = slack >= 0;
     const group = line
         .flatMap((justification, index) => {
-            const family = Option.getOrUndefined(behaviorOf(justification.scriptFamily, 'justification'));
-            const extra = stretching ? [...alternates(justification, rank), ...(family === undefined ? [] : family.mechanisms(justification, rank))] : [];
+            const extra = stretching ? [...alternates(justification, rank), ...Option.match(scriptJustification(justification.scriptFamily), { onNone: Array.empty, onSome: (rule) => rule.mechanisms(justification, rank) })] : [];
             const indexed: (Mechanism & { readonly index: number })[] = [];
             for (const mechanism of [...spacings(justification, rank, stretching), ...extra]) {
                 indexed.push({ ...mechanism, index });
@@ -197,7 +193,16 @@ const distribute = (line: Array.NonEmptyReadonlyArray<Justification>, rank: numb
     const total = Math.sumPrecise(group.map(Struct.get('capacity')));
     const target = Math.min(Math.abs(slack), total);
     const [continuous, discrete] = Array.partition(group, (mechanism) => (mechanism.continuous ? Result.succeed(mechanism) : Result.fail(mechanism)));
-    const placed = discrete.reduce((current, mechanism) => applied(current, mechanism, (target * mechanism.capacity) / total), line);
+    const placed = discrete.reduce((current, { index, capacity, take }) => {
+        const amount = (target * capacity) / total;
+        const prior = Array.getUnsafe(current, index);
+        const next = take(prior, amount);
+        const priorWidth = widthOf(prior);
+        const nextWidth = widthOf(next);
+        const gain = nextWidth - priorWidth;
+        const tolerance = globalThis.Number.EPSILON * (Math.abs(priorWidth) + Math.abs(nextWidth));
+        return gain > 0 && gain <= amount + tolerance ? Array.map(current, (item, at) => (at === index ? next : item)) : current;
+    }, line);
     const rest = Math.max(0, target - Math.abs(lineWidth(placed) - before));
     const shared = Math.sumPrecise(continuous.map(Struct.get('capacity')));
     return continuous.reduce((current, mechanism) => applied(current, mechanism, Math.min(mechanism.capacity, (rest * mechanism.capacity) / shared)), placed);

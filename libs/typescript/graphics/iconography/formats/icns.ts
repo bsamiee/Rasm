@@ -1,6 +1,6 @@
-import { crc32 } from 'node:zlib';
 import { Array, Effect, Option, Result, Schema, String } from 'effect';
 import { IconographyError } from '#/error';
+import { Png } from '#/formats/png';
 import { Frame } from '#/rendering/frame';
 import type { Palette } from '#/rendering/palette';
 import { Renderer } from '#/rendering/renderer';
@@ -28,30 +28,13 @@ const ICNS_MAGIC = 0x69_63_6e_73;
 const TOC_TAG = 'TOC ';
 const VERSION_TAG = 'icnV';
 const HEADER_SIZE = 8;
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
-const IHDR_TAG = 0x49_48_44_52;
-const PLTE_TAG = 0x50_4c_54_45;
-const IDAT_TAG = 0x49_44_41_54;
-const IEND_TAG = 0x49_45_4e_44;
-const IHDR_LENGTH = 13;
-const IHDR_END = 33;
-const MAX_CHUNK_LENGTH = 0x7f_ff_ff_ff;
 const MAX_UINT32 = 0xff_ff_ff_ff;
-const PNG_COLOR_DEPTHS: ReadonlyMap<number, ReadonlySet<number>> = new Map([
-    [0, new Set([1, 2, 4, 8, 16])],
-    [2, new Set([8, 16])],
-    [3, new Set([1, 2, 4, 8])],
-    [4, new Set([8, 16])],
-    [6, new Set([8, 16])],
-]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isMaster = Schema.is(Master);
 
 const isIcnsType = (value: string): value is keyof typeof OSTYPES => Object.hasOwn(OSTYPES, value);
-
-const isAsciiLetter = (byte: number) => (byte >= 0x41 && byte <= 0x5a) || (byte >= 0x61 && byte <= 0x7a);
 
 const labelOf = (subject?: string, fallback: Option.Option<string> = Option.none()) =>
     Option.fromUndefinedOr(subject?.trim()).pipe(
@@ -73,95 +56,44 @@ const formatTag = (value: unknown): string => {
 
 const readTag = (bytes: Uint8Array, offset: number) => globalThis.String.fromCodePoint(bytes[offset] ?? 0, bytes[offset + 1] ?? 0, bytes[offset + 2] ?? 0, bytes[offset + 3] ?? 0);
 
-const verifyPngHeader = (png: Uint8Array, view: DataView, expectedSize: number, subject: string): Result.Result<{ readonly colorType: number; readonly bitDepth: number }, IconographyError> => {
-    if (png.byteLength < PNG_SIGNATURE.length) {
-        return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'truncated icns entry' }, subject)());
-    }
-    if (!PNG_SIGNATURE.every((byte, index) => png[index] === byte)) {
-        return Result.fail(IconographyError.of({ _tag: 'Unsupported', detail: 'icns entry must be png' }, subject)());
-    }
-    if (png.byteLength < IHDR_END) {
-        return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'truncated png header' }, subject)());
-    }
-    if (view.getUint32(8, false) !== IHDR_LENGTH || view.getUint32(12, false) !== IHDR_TAG) {
-        return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'missing png ihdr chunk' }, subject)());
-    }
-    if (crc32(png.subarray(12, 29)) !== view.getUint32(29, false)) {
-        return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'corrupt png ihdr checksum' }, subject)());
-    }
-    const width = view.getUint32(16, false);
-    const height = view.getUint32(20, false);
-    const bitDepth = view.getUint8(24);
-    const colorType = view.getUint8(25);
-    const compression = view.getUint8(26);
-    const filter = view.getUint8(27);
-    const interlace = view.getUint8(28);
-    const depths = PNG_COLOR_DEPTHS.get(colorType);
-    if (depths === undefined || !depths.has(bitDepth) || compression !== 0 || filter !== 0 || interlace > 1) {
-        return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'invalid png ihdr parameters' }, subject)());
-    }
-    if (width !== expectedSize || height !== expectedSize) {
-        return Result.fail(IconographyError.of({ _tag: 'Unsupported', detail: `icns entry ${width}x${height} does not match ${expectedSize}x${expectedSize}` }, subject)());
-    }
-    return Result.succeed({ colorType, bitDepth });
-};
-
-const verifyPngChunks = (png: Uint8Array, view: DataView, colorType: number, bitDepth: number, subject: string): Result.Result<Uint8Array, IconographyError> => {
-    let offset = IHDR_END;
-    let idatState: 'before' | 'inside' | 'after' = 'before';
-    let idatBytes = 0;
-    let hasPlte = false;
-    let sawIend = false;
-    while (offset + 12 <= png.byteLength) {
-        const length = view.getUint32(offset, false);
-        const tag = view.getUint32(offset + 4, false);
-        const next = offset + 12 + length;
-        if (length > MAX_CHUNK_LENGTH || next > png.byteLength) {
-            return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'truncated png chunk' }, subject)());
+const verifyPng = (png: Uint8Array, expectedSize: number, subject: string): Result.Result<void, IconographyError> =>
+    Result.gen(function* () {
+        const { width, height, bitDepth, indexed } = yield* Png.readHeader(png, 'icns', subject);
+        if (width !== expectedSize || height !== expectedSize) {
+            return yield* Result.fail(IconographyError.of({ _tag: 'Unsupported', detail: `icns entry ${width}x${height} does not match ${expectedSize}x${expectedSize}` }, subject)());
         }
-        if (!png.subarray(offset + 4, offset + 8).every(isAsciiLetter)) {
-            return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'invalid png chunk type' }, subject)());
-        }
-        if (crc32(png.subarray(offset + 4, next - 4)) !== view.getUint32(next - 4, false)) {
-            return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'corrupt png chunk checksum' }, subject)());
-        }
-        if (tag === IHDR_TAG) {
-            return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'duplicate png ihdr chunk' }, subject)());
-        }
-        if (tag === PLTE_TAG) {
-            if (hasPlte || idatState !== 'before' || length === 0 || length % 3 !== 0 || (colorType === 3 && length > 3 * (1 << bitDepth))) {
-                return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'invalid png plte chunk' }, subject)());
-            }
-            hasPlte = true;
-        }
-        if (tag === IDAT_TAG) {
-            if (idatState === 'after') {
-                return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'non-contiguous png idat chunks' }, subject)());
-            }
-            idatState = 'inside';
-            idatBytes += length;
-        } else if (idatState === 'inside') {
-            idatState = 'after';
-        }
-        offset = next;
-        if (tag === IEND_TAG) {
-            if (length !== 0) {
-                return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'invalid png iend chunk' }, subject)());
-            }
-            sawIend = true;
-            break;
-        }
-    }
-    if (idatBytes === 0 || !sawIend || offset !== png.byteLength || (colorType === 3 && !hasPlte)) {
-        return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'incomplete png stream' }, subject)());
-    }
-    return Result.succeed(png);
-};
-
-const verifyPng = (png: Uint8Array, expectedSize: number, subject: string): Result.Result<Uint8Array, IconographyError> => {
-    const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
-    return Result.flatMap(verifyPngHeader(png, view, expectedSize, subject), ({ colorType, bitDepth }) => verifyPngChunks(png, view, colorType, bitDepth, subject));
-};
+        let idatState: 'before' | 'inside' | 'after' = 'before';
+        let idatBytes = 0;
+        let hasPlte = false;
+        yield* Png.scanChunks(png, subject, {
+            inspect: ({ tag, length, checkIntegrity }) => {
+                const integrity = checkIntegrity();
+                if (Result.isFailure(integrity)) {
+                    return integrity;
+                }
+                if (tag === Png.tags.header) {
+                    return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'duplicate png ihdr chunk' }, subject)());
+                }
+                if (tag === Png.tags.palette) {
+                    if (hasPlte || idatState !== 'before' || length === 0 || length % 3 !== 0 || (indexed && length > 3 * (1 << bitDepth))) {
+                        return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'invalid png plte chunk' }, subject)());
+                    }
+                    hasPlte = true;
+                }
+                if (tag === Png.tags.data) {
+                    if (idatState === 'after') {
+                        return Result.fail(IconographyError.of({ _tag: 'Unreadable', detail: 'non-contiguous png idat chunks' }, subject)());
+                    }
+                    idatState = 'inside';
+                    idatBytes += length;
+                } else if (idatState === 'inside') {
+                    idatState = 'after';
+                }
+                return Result.void;
+            },
+            hasRequiredChunks: () => idatBytes > 0 && (!indexed || hasPlte),
+        });
+    });
 
 const encode = Effect.fn('Icns.encode')(function* (entries: readonly { readonly type: keyof typeof OSTYPES; readonly png: Uint8Array }[], subject?: string) {
     const label = labelOf(subject);

@@ -1,18 +1,20 @@
 import { Array, Data, Effect, Equal, Option, Order, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Feature } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
-import { ScriptBehavior } from '#/script-families/behavior';
+import { ScriptKerning } from '#/script-families/kerning';
+import { Joining } from '#/script-families/perso-arabic/joining';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Bidi } from '#/shaping/bidi';
 import { Profile } from '#/shaping/profile';
 import { ShapedText } from '#/shaping/shaped-text';
-import { Span } from '#/shaping/span';
-import { Direction } from '#/style/direction';
-import type { TextStyle } from '#/style/text';
+import { Direction } from '#/text/direction';
+import { rewriteText } from '#/text/rewrite';
+import { Span } from '#/text/span';
+import type { TextStyle } from '#/text/style';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Calibration = Effect.Success<ReturnType<(typeof ScriptBehavior.byFamily)[typeof ScriptFamily.Type]['kerning']['calibrate']>>;
+type Calibration = Effect.Success<ReturnType<ScriptKerning['calibrate']>>;
 type Pair = Parameters<Calibration['kern']>[0];
 type Unit = Pair['preceding'];
 interface Run {
@@ -47,7 +49,9 @@ const CALIBRATIONS = new WeakMap<Face, Map<typeof ScriptFamily.Type, Calibration
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('Kerning')(ScriptBehavior.kerningFields) {
+class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('Kerning')({
+    joins: Joining.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed(Joining.make({})))),
+}) {
     kerns(text: string, runs: Array.NonEmptyReadonlyArray<Run>) {
         return Stream.suspend(() => {
             const session = new Session({ text, runs, settings: this });
@@ -65,7 +69,7 @@ class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('
 }
 class Session extends Data.Class<{ readonly text: string; readonly runs: Array.NonEmptyReadonlyArray<Run>; readonly settings: Kerning }> {
     readonly #bidi = new Map<typeof Direction.Type | undefined, Bidi>();
-    readonly #offsets = new Map<number, readonly number[]>();
+    readonly #rewrites = new Map<number, ReturnType<typeof rewriteText>>();
     readonly #visuals = new Map<Bidi, { readonly order: readonly number[]; readonly position: ReadonlyMap<number, number>; readonly nearest: Record<'left' | 'right', readonly Option.Option<{ readonly at: number; readonly unit: Placed }>[]> }>();
     readonly #profiles = new Map<string, Profile>();
     readonly #calibrations = new Map<Face, Map<typeof ScriptFamily.Type, Calibration>>();
@@ -74,27 +78,26 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     bidi(direction: TextStyle['direction']) {
         return this.#bidi.getOrInsertComputed(Option.getOrUndefined(direction), () => Bidi.resolve(this.text, direction));
     }
-    offsets(index: number) {
-        return this.#offsets.getOrInsertComputed(index, () => {
+    rewritten(index: number) {
+        return this.#rewrites.getOrInsertComputed(index, () => {
             const { span, settings } = Array.getUnsafe(this.runs, index);
-            const [end, starts] = Array.mapAccum(Array.fromIterable(span.slice(this.text)), 0, (at, character) => [at + settings.formatDigits(character).length, Array.replicate(at, character.length)] as const);
-            return [...starts.flat(), end];
+            return rewriteText(span.slice(this.text), (character) => settings.formatDigits(character));
         });
     }
     units(index: number): readonly Placed[] {
         const run = Array.getUnsafe(this.runs, index);
         const bidi = this.bidi(run.settings.direction);
-        const offsets = this.offsets(index);
+        const { offset } = this.rewritten(index);
         return bidi.splitRuns(run.span).flatMap(({ span: item, level }) => {
             const scriptFamily = ScriptFamily.of(item.slice(this.text));
             const clusters = new Set(this.shape(index, item, level).glyphs.map(Struct.get('cluster')));
             const covered = new Set(Span.numerals(this.text, item).flatMap(({ start, end }) => Array.range(start, end - 1)));
             const spans = Span.words(this.text, item).flatMap((word) => {
-                const family = Option.match(scriptFamily, { onNone: Array.empty, onSome: (each) => ScriptBehavior.byFamily[each].kerning.units(this.text, word) });
+                const family = Option.match(scriptFamily, { onNone: Array.empty, onSome: (each) => ScriptKerning[each].units(this.text, word) });
                 return Array.sortWith([...Span.numerals(this.text, word), ...family.filter(({ start }) => !covered.has(start))], Struct.get('start'), Order.Number).map((span) => ({ span, word }));
             });
             const [, grouped] = Array.mapAccum(spans, { group: 0, end: -1 }, (open, { span, word }) => {
-                const group = open.end === span.start && !clusters.has(Array.getUnsafe(offsets, span.start - run.span.start)) ? open.group : open.group + 1;
+                const group = open.end === span.start && !clusters.has(offset(span.start - run.span.start)) ? open.group : open.group + 1;
                 return [
                     { group, end: span.end },
                     { group, span, word },
@@ -195,21 +198,21 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     readStated(preceding: Placed, following: Placed) {
         const [, placed] = Array.mapAccum(Array.range(preceding.run, following.run), 0, (at, index) => {
             const { span, settings } = Array.getUnsafe(this.runs, index);
-            const offsets = this.offsets(index);
-            return [at + Array.getUnsafe(offsets, span.length), { span, settings, at, offsets }] as const;
+            const { text, offset } = this.rewritten(index);
+            return [at + text.length, { span, settings, at, text, offset }] as const;
         });
         const locate = (index: number, point: number) => {
-            const { span, at, offsets } = Array.getUnsafe(placed, index - preceding.run);
-            return at + Array.getUnsafe(offsets, point - span.start);
+            const { span, at, offset } = Array.getUnsafe(placed, index - preceding.run);
+            return at + offset(point - span.start);
         };
         const kerning = this.#kernings.getOrInsertComputed(`${preceding.item.start} ${following.item.end}`, () =>
             ShapedText.measureKerning(
                 following.face,
                 ShapedText.Run.make({
-                    text: placed.map(({ span, settings }) => settings.formatDigits(span.slice(this.text))).join(''),
+                    text: placed.map(Struct.get('text')).join(''),
                     item: Option.some(Span.make({ start: locate(preceding.run, preceding.item.start), end: locate(following.run, following.item.end) })),
                     direction: Option.some(Bidi.directionOf(following.level)),
-                    features: placed.flatMap(({ span, settings, at, offsets }) => Record.collect(settings.features, (tag, value) => new Feature(tag, value, at, at + Array.getUnsafe(offsets, span.length)))),
+                    features: placed.flatMap(({ text, settings, at }) => Record.collect(settings.features, (tag, value) => new Feature(tag, value, at, at + text.length))),
                 }),
             ),
         );
@@ -229,10 +232,10 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
 const calibrationOf = (face: Face, family: typeof ScriptFamily.Type) =>
     Option.match(Option.fromUndefinedOr(CALIBRATIONS.get(face)?.get(family)), {
         onSome: Effect.succeed,
-        onNone: () => Effect.map(ScriptBehavior.byFamily[family].kerning.calibrate(face), (held) => CALIBRATIONS.getOrInsertComputed(face, () => new Map()).getOrInsertComputed(family, () => held)),
+        onNone: () => Effect.map(ScriptKerning[family].calibrate(face), (held) => CALIBRATIONS.getOrInsertComputed(face, () => new Map()).getOrInsertComputed(family, () => held)),
     });
 const familyOf = (preceding: Placed, following: Placed, separator: string) =>
-    Option.firstSomeOf([preceding.scriptFamily, following.scriptFamily]).pipe(Option.filter((family) => ScriptBehavior.byFamily[family].kerning.separators.test(separator) && (separator.length === 0 || Equal.equals(preceding.scriptFamily, following.scriptFamily))));
+    Option.firstSomeOf([preceding.scriptFamily, following.scriptFamily]).pipe(Option.filter((family) => ScriptKerning[family].separators.test(separator) && (separator.length === 0 || Equal.equals(preceding.scriptFamily, following.scriptFamily))));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

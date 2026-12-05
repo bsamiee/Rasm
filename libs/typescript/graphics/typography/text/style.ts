@@ -2,8 +2,8 @@ import { Digits } from '@rasm/format/digits';
 import { Effect, flow, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { Tag } from '#/font/tag';
 import { ScriptFamily } from '#/script-families/script-family';
-import { Direction } from '#/style/direction';
-import { JustificationRank } from '#/style/justification-rank';
+import { Direction } from '#/text/direction';
+import { JustificationRank } from '#/text/justification-rank';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -85,7 +85,10 @@ class TextStyle extends Schema.Class<TextStyle, { readonly brand: unique symbol 
             ...style,
             ...Struct.evolve(change, {
                 leading: (leading) => ({ ...style.leading, ...leading }),
-                justification: (justification) => ({ ...style.justification, ...justification }),
+                justification: (justification = {}) => ({
+                    ...style.justification,
+                    ...Struct.evolve(justification, { words: (words) => ({ ...style.justification.words, ...words }) }),
+                }),
                 marks: (marks) => ({ ...style.marks, ...marks }),
                 features: (features) => Record.filter({ ...style.features, ...features }, Predicate.isNotNull),
                 spacing: (spacing = {}) => Record.map(style.spacing, (range, axis) => ({ ...range, ...spacing[axis] })),

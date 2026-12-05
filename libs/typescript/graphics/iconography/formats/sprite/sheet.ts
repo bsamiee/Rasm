@@ -1,7 +1,7 @@
-import { type CssNode, generate, ident, parse, walk } from 'css-tree';
 import { Array, Effect, Option, Order, Record, Schema } from 'effect';
 import { type CustomPlugin, optimize, type PluginConfig, type XastChild, type XastElement } from 'svgo';
 import { IconographyError } from '#/error';
+import { rewriteStylesheet } from '#/formats/sprite/stylesheet';
 import { Master } from '#/source/master';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -11,7 +11,6 @@ const XML_ID = /^[A-Za-z_][A-Za-z0-9._-]*$/u;
 const NAME_CHARS = /^[A-Za-z0-9._-]+$/u;
 const URL_REF = /url\(\s*(?:(?<quote>['"])#(?<quoted>[^'"]+)\k<quote>|#(?<bare>[^)\s]+))\s*\)/gu;
 const SMIL_REF = /(?<=^|[;\s])(?<id>[A-Za-z_][A-Za-z0-9._-]*)\.(?<event>begin|end)\b/gu;
-const KEYFRAMES_RULE = /^(?:-[a-z]+-)?keyframes$/iu;
 const ARIA_IDREFS = new Set(['aria-labelledby', 'aria-describedby']);
 const SMIL_ATTRS = new Set(['begin', 'end']);
 const DEFINITION_ELEMENTS = new Set(['clipPath', 'filter', 'hatch', 'linearGradient', 'marker', 'mask', 'meshGradient', 'pattern', 'radialGradient', 'solidColor']);
@@ -230,87 +229,6 @@ const rewriteUrlRefs = (value: string, idMap: ReadonlyMap<string, string>) =>
         return mapped === undefined ? match : `url(#${mapped})`;
     });
 
-const rewriteStyleCss = (css: string, symbolId: string, rootOriginalId: string | undefined, internalPrefix: string, idMap: ReadonlyMap<string, string>) => {
-    const ast = parse(css);
-    const encodedSymbolId = ident.encode(symbolId);
-    const keyframes = new Map<string, string>();
-    walk(ast, {
-        visit: 'Atrule',
-        enter: (node) => {
-            if (!KEYFRAMES_RULE.test(node.name) || node.prelude?.type !== 'AtrulePrelude') {
-                return;
-            }
-            const { first } = node.prelude.children;
-            if (first?.type === 'Identifier') {
-                const rawName = ident.decode(first.name);
-                const renamed = `${internalPrefix}${rawName}`;
-                keyframes.set(rawName, renamed);
-                Object.assign(first, { name: ident.encode(renamed) });
-            }
-        },
-    });
-    let keyframesDepth = 0;
-    walk(ast, {
-        enter: (node: CssNode) => {
-            if (node.type === 'Atrule' && KEYFRAMES_RULE.test(node.name)) {
-                keyframesDepth += 1;
-                return;
-            }
-            if (node.type === 'Url' && node.value.startsWith('#')) {
-                const mapped = idMap.get(node.value.slice(1));
-                if (mapped !== undefined) {
-                    Object.assign(node, { value: `#${mapped}` });
-                }
-                return;
-            }
-            if (node.type === 'IdSelector') {
-                const raw = ident.decode(node.name);
-                if (raw === rootOriginalId) {
-                    Object.assign(node, { name: encodedSymbolId });
-                } else {
-                    const mapped = idMap.get(raw);
-                    if (mapped !== undefined) {
-                        Object.assign(node, { name: ident.encode(mapped) });
-                    }
-                }
-                return;
-            }
-            if (node.type === 'Declaration' && keyframes.size > 0 && (node.property.toLowerCase() === 'animation' || node.property.toLowerCase() === 'animation-name')) {
-                walk(node.value, {
-                    visit: 'Identifier',
-                    enter: (token) => {
-                        const renamed = keyframes.get(ident.decode(token.name));
-                        if (renamed !== undefined) {
-                            Object.assign(token, { name: ident.encode(renamed) });
-                        }
-                    },
-                });
-                return;
-            }
-            if (node.type === 'Selector' && keyframesDepth === 0) {
-                const { first } = node.children;
-                if (first === null) {
-                    return;
-                }
-                const isRootTarget = (first.type === 'TypeSelector' && first.name.toLowerCase() === 'svg') || (first.type === 'PseudoClassSelector' && first.name.toLowerCase() === 'root');
-                if (isRootTarget) {
-                    node.children.shift();
-                    node.children.prependData({ type: 'IdSelector', name: encodedSymbolId });
-                } else if (first.type !== 'IdSelector' || first.name !== encodedSymbolId) {
-                    node.children.prependData({ type: 'Combinator', name: ' ' });
-                    node.children.prependData({ type: 'IdSelector', name: encodedSymbolId });
-                }
-            }
-        },
-        leave: (node: CssNode) => {
-            if (node.type === 'Atrule' && KEYFRAMES_RULE.test(node.name)) {
-                keyframesDepth -= 1;
-            }
-        },
-    });
-    return generate(ast);
-};
-
 const rewriteElementAttributes = (attributes: Record<string, string>, idMap: ReadonlyMap<string, string>) => {
     for (const [key, value] of Record.toEntries(attributes)) {
         if (key === 'id') {
@@ -350,7 +268,7 @@ const rewriteTree = (children: readonly XastChild[], symbolId: string, rootOrigi
         if (child.name === 'style') {
             for (const textNode of child.children) {
                 if (textNode.type === 'text' || textNode.type === 'cdata') {
-                    Object.assign(textNode, { value: rewriteStyleCss(textNode.value, symbolId, rootOriginalId, internalPrefix, idMap) });
+                    Object.assign(textNode, { value: rewriteStylesheet(textNode.value, symbolId, rootOriginalId, internalPrefix, idMap) });
                 }
             }
         } else {

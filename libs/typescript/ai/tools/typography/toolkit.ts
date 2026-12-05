@@ -36,12 +36,15 @@ const MODES = { kern: { restores: false, shapes: true }, replace: { restores: tr
 const SHAPING = Struct.omit(ShapedText.Run.fields, ['text', 'kerns']);
 const FONT = Schema.String.annotate({ description: 'Font, PostScript, or full name, or family name for its Regular or first face' });
 const TARGET = Schema.String.annotate({ description: 'Text or text container specifier' });
-const Typesetting = Schema.Struct({ target: TARGET.annotate({ description: 'Text or text container specifier, / for text defaults' }), settings: Schema.OptionFromOptionalKey(TextStyle.Partial.check(Schema.isMinProperties(1))) });
+const Typesetting: Schema.Struct<{ readonly target: typeof TARGET; readonly settings: Schema.OptionFromOptionalKey<typeof TextStyle.Partial> }> = Schema.Struct({
+    target: TARGET.annotate({ description: 'Text or text container specifier, / for text defaults' }),
+    settings: Schema.OptionFromOptionalKey(TextStyle.Partial.check(Schema.isMinProperties(1))),
+});
 const Specimen = Schema.Struct({ face: Face, shaped: Schema.OptionFromOptionalKey(Schema.Union([ShapedText, Line])), choices: Schema.Array(Face.fields.layout.Choice) });
 const Font = Schema.Struct({ facts: Schema.JsonObject, specimen: Schema.OptionFromOptionalKey(Specimen) });
 const Tools = Toolkit.make(
     Tool.make('font', {
-        description: 'Returns facts and face of an application font, and text shaped in it at em positions, one line in visual order with width',
+        description: 'Returns facts and face of an application font, and text shaped in it at em positions, one line with logical runs and bidi levels when given a width',
         parameters: Face.Instance.pipe(
             Schema.fieldsAssign({
                 text: Schema.OptionFromOptionalKey(ShapedText.Run.fields.text.annotate({ description: 'Text shaped, face alone when absent' })),

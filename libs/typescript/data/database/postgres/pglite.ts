@@ -4,7 +4,7 @@ import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { unaccent } from '@electric-sql/pglite/contrib/unaccent';
 import { Config, DateTime, Effect, Function, Option, Predicate } from 'effect';
 import { Engine } from '#/engine';
-import { postgresDialect } from '#/postgres';
+import { postgresDialect } from '#/postgres/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
