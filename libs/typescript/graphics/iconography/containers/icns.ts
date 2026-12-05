@@ -1,11 +1,11 @@
 import { addCodecSizePrefix, combineCodec, createDecoderThatConsumesEntireByteArray, Endian, fixCodecSize, getArrayCodec, getBytesCodec, getConstantCodec, getHiddenPrefixCodec, getStructCodec, getU32Codec, getUtf8Encoder, type ReadonlyUint8Array, transformCodec } from '@solana/codecs';
 import { Array, Bytes, Effect, Option, Schema, String, Struct } from 'effect';
+import { Png } from '#/containers/png';
 import { IconographyError } from '#/error';
 import { Frame } from '#/frame';
 import { Icon } from '#/icon';
 import type { Master } from '#/master';
 import type { Palette } from '#/palette';
-import { readPng } from '#/png';
 import { Renderer } from '#/renderer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -79,12 +79,8 @@ const formatTagBytes = (bytes: ReadonlyUint8Array) => Option.match(decodePrintab
 
 const formatTagValue = (value: unknown) => (typeof value === 'string' ? formatTagBytes(encodeTag.encode(value)) : globalThis.String(value));
 
-const verifyIcnsPng = Effect.fnUntraced(function* (png: Uint8Array, expectedSize: number, subject: string) {
-    const { width, height } = yield* readPng(png, 'icns', subject);
-    if (width !== expectedSize || height !== expectedSize) {
-        return yield* IconographyError.of({ _tag: 'Unsupported', detail: `icns entry ${width}x${height} does not match ${expectedSize}x${expectedSize}` }, subject)();
-    }
-});
+const verifyIcnsPng = (png: Uint8Array, expectedSize: number, subject: string) =>
+    Png.read(png, 'icns', subject, (width, height) => (width !== expectedSize || height !== expectedSize ? IconographyError.of({ _tag: 'Unsupported', detail: `icns entry ${width}x${height} does not match ${expectedSize}x${expectedSize}` }, subject)() : Effect.void));
 
 const parseToc = Effect.fnUntraced(function* (payload: ReadonlyUint8Array, hasToc: boolean, index: number, label: string) {
     if (hasToc || index !== 0 || payload.byteLength === 0) {

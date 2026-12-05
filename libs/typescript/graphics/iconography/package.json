@@ -20,13 +20,13 @@
     "exports": {
         "./error": "./error.ts",
         "./frame": "./frame.ts",
-        "./icns": "./icns.ts",
-        "./ico": "./ico.ts",
+        "./icns": "./containers/icns.ts",
+        "./ico": "./containers/ico.ts",
         "./icon": "./icon.ts",
         "./master": "./master.ts",
         "./palette": "./palette.ts",
         "./renderer": "./renderer.ts",
-        "./sprite": "./sprite.ts",
+        "./sprite": "./sprite/sheet.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -36,13 +36,13 @@
         "exports": {
             "./error": "./dist/error.js",
             "./frame": "./dist/frame.js",
-            "./icns": "./dist/icns.js",
-            "./ico": "./dist/ico.js",
+            "./icns": "./dist/containers/icns.js",
+            "./ico": "./dist/containers/ico.js",
             "./icon": "./dist/icon.js",
             "./master": "./dist/master.js",
             "./palette": "./dist/palette.js",
             "./renderer": "./dist/renderer.js",
-            "./sprite": "./dist/sprite.js",
+            "./sprite": "./dist/sprite/sheet.js",
             "./package.json": "./package.json"
         },
         "access": "public"
