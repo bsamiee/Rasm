@@ -1,5 +1,5 @@
 import type { Args, EventResult, Frozen } from 'claude-code';
-import { Array, Context, Data, Effect, FileSystem, Formatter, Glob, HashMap, HashSet, Layer, Option, Path, Predicate, Record, Ref, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import { Array, Context, Data, Effect, Exit, FileSystem, Formatter, Glob, HashMap, HashSet, Layer, Option, Path, Predicate, Record, Ref, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { KeyValueStore } from 'effect/persistence';
 import type { Mod } from '#/mod';
@@ -148,14 +148,15 @@ const recordSkillCall = (e: Frozen<Args<'tool.call'>>, answer: EventResult<'tool
 };
 const recordSkillPrompt = Effect.fnUntraced(function* (e: Frozen<Args<'skill.prompt'>>, text: string) {
     const store = yield* KeyValueStore.KeyValueStore;
-    const recordMeta = Schema.decodeEffect(Frontmatter)(e.frontmatter).pipe(
-        Effect.flatMap((read) => Ref.update(stateRef, (held) => ({ ...held, skills: Record.set(held.skills, e.skill, Skill.of(Option.fromUndefinedOr(e.path), read)) }))),
-        Effect.catchCause((cause) => Effect.logWarning('skill frontmatter unrecorded', cause).pipe(Effect.annotateLogs({ skill: e.skill }))),
-    );
     const recordText = KeyValueStore.prefix(store, TEXT_PREFIX)
         .set(e.skill, text)
         .pipe(Effect.catchCause((cause) => Effect.logWarning('skill text unrecorded', cause).pipe(Effect.annotateLogs({ skill: e.skill }))));
-    yield* Effect.all([recordMeta, recordText], { concurrency: 'unbounded', discard: true });
+    const [metaExit] = yield* Effect.all([Effect.exit(Schema.decodeEffect(Frontmatter)(e.frontmatter)), recordText], { concurrency: 'unbounded' });
+    if (Exit.isFailure(metaExit)) {
+        yield* Effect.logWarning('skill frontmatter unrecorded', metaExit.cause).pipe(Effect.annotateLogs({ skill: e.skill }));
+        return;
+    }
+    yield* Ref.update(stateRef, (held) => ({ ...held, skills: Record.set(held.skills, e.skill, Skill.of(Option.fromUndefinedOr(e.path), metaExit.value)) }));
 });
 const readOneDefinition = (fs: FileSystem.FileSystem, plugin: string, { file, name }: Found) =>
     fs.readFileString(file).pipe(

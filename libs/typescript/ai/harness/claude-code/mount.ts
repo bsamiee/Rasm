@@ -67,21 +67,22 @@ const settle = <A, E, R, X>(runtime: ManagedRuntime.ManagedRuntime<R, X>, effect
         signal.throwIfAborted();
         throw error;
     });
-const dispatch = <N extends NonStreamingEvent, R>(tables: readonly { readonly [K in N]?: Hook<K, R> | undefined }[], e: Frozen<Args<N>>, next: RawNext<N>): Effect.Effect<EventResult<N>, PlatformError.PlatformError, R> =>
-    Effect.flatMap(Effect.context<R>(), (context) => {
-        const toPlatformError = (failure: Failure) => (PlatformError.isPlatformError(failure) ? failure : PlatformError.systemError({ _tag: 'Unknown', module: 'hook', method: next.event, description: Formatter.format(failure), cause: failure }));
-        const proceed = tables.reduceRight<Proceed<N>>(
-            (onward, table) => {
-                const hook = table[next.event];
-                if (hook === undefined) {
-                    return onward;
-                }
-                return attachNextMeta((input: Frozen<Args<N>>) => hook(input, onward).pipe(Effect.provideContext(context), Effect.mapError(toPlatformError)), next);
-            },
-            attachNextMeta((input: Frozen<Args<N>>) => call(next.event, 'next', () => next(input)), next),
-        );
+const dispatch = <N extends NonStreamingEvent, R>(tables: readonly { readonly [K in N]?: Hook<K, R> | undefined }[], e: Frozen<Args<N>>, next: RawNext<N>): Effect.Effect<EventResult<N>, PlatformError.PlatformError, R> => {
+    const toPlatformError = (failure: Failure) => (PlatformError.isPlatformError(failure) ? failure : PlatformError.systemError({ _tag: 'Unknown', module: 'hook', method: next.event, description: Formatter.format(failure), cause: failure }));
+    const initial: Proceed<N> = attachNextMeta((input: Frozen<Args<N>>) => call(next.event, 'next', () => next(input)), next);
+    const active = tables.flatMap((table) => {
+        const hook = table[next.event];
+        return hook === undefined ? [] : [hook];
+    });
+    return Effect.flatMap(Effect.context<R>(), (context) => {
+        let proceed = initial;
+        for (const hook of active.toReversed()) {
+            const onward = proceed;
+            proceed = attachNextMeta((input: Frozen<Args<N>>) => hook(input, onward).pipe(Effect.provideContext(context), Effect.mapError(toPlatformError)), next);
+        }
         return proceed(e);
     });
+};
 const buildTurnStepReply = (e: Frozen<TurnStepInput>, { answer, toolUses }: Pick<TurnStepResult, 'answer' | 'toolUses'>) => {
     const text = answer === '' ? [] : [{ kind: 'text', index: 0, text: answer } as const];
     const stopReason = Array.isReadonlyArrayNonEmpty(toolUses) ? 'tool_use' : 'end_turn';
@@ -454,18 +455,17 @@ function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput 
     registerHooks(on, state);
     on('theme.*', ($, e, next) => {
         const { plugin } = next.origin;
-        return plugin === $.plugin.name
-            ? next(e)
-            : next(e).then((answer) =>
-                  answer.deny === undefined
-                      ? Effect.runSync(
-                            Effect.as(
-                                Ref.update(state.observedTheme, ([rev]) => [rev + 1, next.is('theme.set', e) ? Option.some({ plugin, attributes: e }) : Option.none()] as const),
-                                answer,
-                            ),
-                        )
-                      : answer,
-              );
+        if (plugin === $.plugin.name) {
+            return next(e);
+        }
+        const observed = next.is('theme.set', e) ? Option.some({ plugin, attributes: e }) : Option.none();
+        return next(e).then((answer) => {
+            if (answer.deny === undefined) {
+                const [rev] = Ref.getUnsafe(state.observedTheme);
+                Effect.runSync(Ref.set(state.observedTheme, [rev + 1, observed]));
+            }
+            return answer;
+        });
     }).catch(recoverHook);
     const turnStep = combined.hooks['turn.step'];
     if (turnStep !== undefined) {

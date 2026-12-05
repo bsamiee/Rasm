@@ -104,6 +104,12 @@ const joinPath = (folder: string, name: string) => {
 };
 const isUtf8 = (encoding: string | undefined) => encoding === undefined || /^utf-?8$/iu.test(encoding);
 const decodeBytesPiece = (piece: HttpStreamChunk | { readonly base64?: string; readonly text?: string }) => (piece.base64 === undefined ? ENCODER.encode(piece.text ?? '') : Uint8Array.fromBase64(piece.base64));
+const decodePage =
+    (offset: number) =>
+    ({ base64 }: { readonly base64: string }) => {
+        const piece = Uint8Array.fromBase64(base64);
+        return [[piece], piece.byteLength < CHUNK_LIMIT ? Option.none<number>() : Option.some(offset + piece.byteLength)] as const;
+    };
 const toFileInfo = ({ kind, mtimeMs, size, isLink }: FsStat, follow: boolean): FileSystem.File.Info => ({
     type: !follow && isLink ? 'SymbolicLink' : KINDS[kind],
     mtime: DateTime.make(mtimeMs).pipe(Option.map(DateTime.toDateUtc)),
@@ -261,25 +267,20 @@ function makePlatform($: EngineInterface) {
             const { base64 } = yield* readChunk(path, {});
             return Uint8Array.fromBase64(base64);
         }
-        const chunks = yield* Stream.paginate(0, (offset) =>
-            Effect.map(readChunk(path, { offset, length: CHUNK_LIMIT }), ({ base64 }) => {
-                const piece = Uint8Array.fromBase64(base64);
-                return [[piece], piece.byteLength < CHUNK_LIMIT ? Option.none<number>() : Option.some(offset + piece.byteLength)] as const;
-            }),
-        ).pipe(Stream.runCollect);
+        const chunks = yield* Stream.paginate(0, (offset) => Effect.map(readChunk(path, { offset, length: CHUNK_LIMIT }), decodePage(offset))).pipe(Stream.runCollect);
         return Bytes.concat(chunks);
     });
     const readFile = (path: string) => Effect.flatMap(stat(path), ({ kind }) => readFileBytes(path, kind));
     const statFollowed = Effect.fnUntraced(function* (path: string) {
         const info = yield* stat(path);
-        if (info.isLink && info.kind === 'other') {
-            const resolved = yield* stat(path, { resolve: true });
-            if (resolved.realPath === undefined) {
-                return yield* PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'stat', pathOrDescriptor: path });
-            }
-            return toFileInfo(resolved, true);
+        if (!info.isLink || info.kind !== 'other') {
+            return toFileInfo(info, true);
         }
-        return toFileInfo(info, true);
+        const resolved = yield* stat(path, { resolve: true });
+        if (resolved.realPath === undefined) {
+            return yield* PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'stat', pathOrDescriptor: path });
+        }
+        return toFileInfo(resolved, true);
     });
     const baseFs = FileSystem.make({
         access: (path, options) =>
