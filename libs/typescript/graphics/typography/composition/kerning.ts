@@ -133,9 +133,8 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
             Option.flatMap(({ settings, size }) => {
                 const { order, position, nearest } = this.visual(settings.direction, owners);
                 const direction = Levels.direction(Array.getUnsafe(this.levels(settings.direction), point - 1));
-                const trailing = Direction.toPhysical(direction, 'end');
                 return Option.fromUndefinedOr(position.get(point - 1)).pipe(
-                    Option.flatMap((at) => Option.all({ near: Option.flatten(Array.get(nearest[Direction.toPhysical(direction, 'start')], at)), far: Option.flatten(Array.get(nearest[trailing], trailing === 'right' ? at + 1 : at - 1)) })),
+                    Option.flatMap((at) => Option.all({ near: Option.flatten(Array.get(nearest[Direction.toPhysical(direction, 'start')], at)), far: Option.flatten(Array.get(nearest[Direction.toPhysical(direction, 'end')], Direction.step(direction, at))) })),
                     Option.filter(({ near, far }) => near.unit.span.start < point && far.unit.span.start >= point),
                     Option.flatMap(({ near, far }) => {
                         const separator = Array.sort(order.slice(Math.min(near.at, far.at) + 1, Math.max(near.at, far.at)), Order.Number)
@@ -166,7 +165,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
         });
         return Effect.map(calibration, ({ held, fresh }) => {
             const pair = this.pair(preceding, following, direction, adjacent);
-            const reach = (pair.side === 'right' ? pair.left : pair.right).advance;
+            const reach = pair[Direction.toPhysical(direction, 'start')].advance;
             const em = Array.getUnsafe(this.runs, following.run).size / size;
             const applied = preceding.run === following.run ? pair.stated : 0;
             const fitted = held.kern(pair, this.settings).pipe(
