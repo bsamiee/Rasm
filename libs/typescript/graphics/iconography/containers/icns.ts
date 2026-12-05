@@ -1,30 +1,12 @@
-import {
-    addCodecSizePrefix,
-    combineCodec,
-    createDecoderThatConsumesEntireByteArray,
-    Endian,
-    fixCodecSize,
-    getArrayCodec,
-    getArrayDecoder,
-    getBytesCodec,
-    getConstantCodec,
-    getHiddenPrefixCodec,
-    getStructCodec,
-    getStructDecoder,
-    getU32Codec,
-    getUtf8Encoder,
-    type ReadonlyUint8Array,
-    transformCodec,
-    transformDecoder,
-} from '@solana/codecs';
-import { Array, Effect, Formatter, Option, Predicate, Schema, String, Struct } from 'effect';
+import { addCodecSizePrefix, combineCodec, createDecoderThatConsumesEntireByteArray, Endian, fixCodecSize, getArrayCodec, getBytesCodec, getConstantCodec, getHiddenPrefixCodec, getStructCodec, getU32Codec, getUtf8Encoder, type ReadonlyUint8Array, transformCodec } from '@solana/codecs';
+import { Array, Cache, Effect, Formatter, Option, Predicate, Record, Result, Schema, String, Struct, pipe } from 'effect';
 import { Png } from '#/containers/png';
 import { IconographyError } from '#/error';
 import { Frame } from '#/frame';
 import { Icon } from '#/icon';
 import type { Master } from '#/master';
-import type { Palette } from '#/palette';
 import { Renderer } from '#/renderer';
+import type { Theme } from '#/theme';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -47,9 +29,12 @@ const MAX_UINT32 = 0xff_ff_ff_ff;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+type IcnsType = keyof typeof OSTYPES;
+
 const isIcnsType = Schema.is(Schema.Literals(Struct.keys(OSTYPES)));
 const FOURCC = fixCodecSize(getBytesCodec(), 4);
 const encodeTag = getUtf8Encoder();
+const TOC_TAG = encodeTag.encode('TOC ');
 const ChunkLength = transformCodec(
     getU32Codec({ endian: Endian.Big }),
     (payloadSize: number) => payloadSize + HEADER_SIZE,
@@ -66,31 +51,22 @@ const IcnsChunk = getStructCodec([
 ]);
 const RawIcnsFile = getHiddenPrefixCodec(addCodecSizePrefix(getArrayCodec(IcnsChunk, { size: 'remainder' }), ChunkLength), [getConstantCodec(Uint8Array.fromHex('69636e73'))]);
 const IcnsFile = combineCodec(RawIcnsFile, createDecoderThatConsumesEntireByteArray(RawIcnsFile));
-const TocEntries = createDecoderThatConsumesEntireByteArray(
-    transformDecoder(
-        getArrayDecoder(
-            getStructDecoder([
-                ['tag', FOURCC],
-                ['payloadSize', ChunkLength],
-            ]),
-            { size: 'remainder' },
-        ),
-        (entries) => {
-            if (entries.length === 0) {
-                throw new RangeError('empty icns toc chunk');
-            }
-            return entries;
-        },
-    ),
+const RawTocEntries = getArrayCodec(
+    getStructCodec([
+        ['tag', FOURCC],
+        ['payloadSize', ChunkLength],
+    ]),
+    { size: 'remainder' },
 );
+const TocEntries = combineCodec(RawTocEntries, createDecoderThatConsumesEntireByteArray(RawTocEntries));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const labelOf = (subject?: string, fallback: Option.Option<string> = Option.none()) => Option.getOrElse(Option.firstSomeOf([Option.filter(Option.fromUndefinedOr(subject?.trim()), String.isNonEmpty), fallback]), () => 'icns');
+const labelOf = (subject?: string, fallback: Option.Option<string> = Option.none()): string => Option.getOrElse(Option.firstSomeOf([Option.filter(Option.fromUndefinedOr(subject?.trim()), String.isNonEmpty), fallback]), () => 'icns');
 
 const decodePrintableTag = (bytes: ReadonlyUint8Array): Option.Option<string> => (bytes.length === 4 && bytes.every((byte) => byte >= 0x20 && byte <= 0x7e) ? Option.some(globalThis.String.fromCodePoint(...bytes)) : Option.none());
 
-const formatTag = (value: unknown) => {
+const formatTag = (value: unknown): string => {
     if (typeof value !== 'string' && !Predicate.isUint8Array(value)) {
         return Formatter.format(value);
     }
@@ -101,35 +77,42 @@ const formatTag = (value: unknown) => {
 const verifyIcnsPng = (png: Uint8Array, expectedSize: number, subject: string) =>
     Png.read(png, 'icns', subject, (width, height) => (width !== expectedSize || height !== expectedSize ? IconographyError.of({ _tag: 'Unsupported', detail: `icns entry ${width}x${height} does not match ${expectedSize}x${expectedSize}` }, subject)() : Effect.void));
 
-const encode = Effect.fn('Icns.encode')(function* (entries: readonly { readonly type: keyof typeof OSTYPES; readonly png: Uint8Array }[], subject?: string) {
+const requireUniqueTypes = (types: readonly IcnsType[], detailKind: 'type' | 'chunk', label: string) =>
+    pipe(
+        types,
+        Array.groupBy((type): string => type),
+        Record.findFirst((group) => group.length > 1),
+        Option.map(([duplicate]) => IconographyError.of({ _tag: 'Unsupported', detail: `duplicate icns ${detailKind} '${duplicate}'` }, label)()),
+        Effect.transposeOption,
+    );
+
+const encode = Effect.fn('Icns.encode')(function* (entries: readonly { readonly type: IcnsType; readonly png: Uint8Array }[], subject?: string) {
     const label = labelOf(subject);
     if (entries.length === 0) {
         return yield* IconographyError.of({ _tag: 'Unsupported', detail: 'icns requires at least one entry' }, label)();
     }
-    const seen = new Set<string>();
-    let total = HEADER_SIZE;
-    for (const { type, png } of entries) {
-        if (!isIcnsType(type)) {
-            return yield* IconographyError.of({ _tag: 'Unsupported', detail: `unknown icns type ${formatTag(type)}` }, label)();
-        }
-        if (seen.has(type)) {
-            return yield* IconographyError.of({ _tag: 'Unsupported', detail: `duplicate icns type '${type}'` }, label)();
-        }
-        seen.add(type);
-        const chunkLength = HEADER_SIZE + png.byteLength;
-        if (chunkLength > MAX_UINT32) {
-            return yield* IconographyError.of({ _tag: 'Unsupported', detail: `icns entry '${type}' exceeds 4 GiB limit` }, label)();
-        }
-        total += chunkLength;
+    const unknown = entries.find(({ type }) => !isIcnsType(type));
+    if (unknown !== undefined) {
+        return yield* IconographyError.of({ _tag: 'Unsupported', detail: `unknown icns type ${formatTag(unknown.type)}` }, label)();
     }
+    yield* requireUniqueTypes(
+        entries.map(({ type }) => type),
+        'type',
+        label,
+    );
+    const oversized = entries.find(({ png }) => HEADER_SIZE + png.byteLength > MAX_UINT32);
+    if (oversized !== undefined) {
+        return yield* IconographyError.of({ _tag: 'Unsupported', detail: `icns entry '${oversized.type}' exceeds 4 GiB limit` }, label)();
+    }
+    const tocSize = HEADER_SIZE + entries.length * HEADER_SIZE;
+    const total = HEADER_SIZE + tocSize + Math.sumPrecise(entries.map(({ png }) => HEADER_SIZE + png.byteLength));
     if (total > MAX_UINT32) {
         return yield* IconographyError.of({ _tag: 'Unsupported', detail: 'icns exceeds 4 GiB limit' }, label)();
     }
     yield* Effect.forEach(entries, ({ type, png }) => verifyIcnsPng(png, OSTYPES[type], label), { concurrency: 'unbounded' });
-    const chunks = entries.map(({ type, png }) => ({ tag: encodeTag.encode(type), payload: png }));
-    const output = new Uint8Array(total);
-    IcnsFile.write(chunks, output, 0);
-    return output;
+    const iconChunks = entries.map(({ type, png }) => ({ tag: encodeTag.encode(type), payload: png }));
+    const tocPayload = TocEntries.encode(iconChunks.map(({ tag, payload }) => ({ tag, payloadSize: payload.byteLength })));
+    return new Uint8Array(IcnsFile.encode([{ tag: TOC_TAG, payload: tocPayload }, ...iconChunks]));
 });
 
 const decode = Effect.fn('Icns.decode')(function* (bytes: Uint8Array, subject?: string) {
@@ -140,33 +123,24 @@ const decode = Effect.fn('Icns.decode')(function* (bytes: Uint8Array, subject?: 
     });
     const [first, ...rest] = rawChunks;
     const hasLeadingToc = first !== undefined && Option.contains(decodePrintableTag(first.tag), 'TOC ');
-    const toc = hasLeadingToc
-        ? yield* Effect.try({
-              try: () => TocEntries.decode(first.payload),
-              catch: IconographyError.of({ _tag: 'Unreadable', detail: 'invalid icns toc chunk' }, label),
-          })
-        : undefined;
-    const byType = new Map<keyof typeof OSTYPES, { readonly type: keyof typeof OSTYPES; readonly size: number; readonly png: Uint8Array }>();
-    let sawVersion = false;
-    for (const { tag, payload } of hasLeadingToc ? rest : rawChunks) {
-        const printable = Option.getOrUndefined(decodePrintableTag(tag));
-        if (printable === 'TOC ') {
-            return yield* IconographyError.of({ _tag: 'Unreadable', detail: 'invalid icns toc chunk' }, label)();
-        }
-        if (printable === 'icnV' && (sawVersion || payload.byteLength !== 4)) {
-            return yield* IconographyError.of({ _tag: 'Unreadable', detail: 'invalid icns version chunk' }, label)();
-        }
-        if (printable === 'icnV') {
-            sawVersion = true;
-        } else if (printable === undefined || !isIcnsType(printable)) {
-            return yield* IconographyError.of({ _tag: 'Unsupported', detail: `unsupported icns chunk ${formatTag(tag)}` }, label)();
-        } else if (byType.has(printable)) {
-            return yield* IconographyError.of({ _tag: 'Unsupported', detail: `duplicate icns chunk '${printable}'` }, label)();
-        } else {
-            byType.set(printable, { type: printable, size: OSTYPES[printable], png: new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength) });
-        }
+    const invalidToc = IconographyError.of({ _tag: 'Unreadable', detail: 'invalid icns toc chunk' }, label);
+    const toc = hasLeadingToc ? yield* Effect.try({ try: () => TocEntries.decode(first.payload), catch: invalidToc }).pipe(Effect.filterOrFail(Array.isArrayNonEmpty, invalidToc)) : undefined;
+    const tagged = (hasLeadingToc ? rest : rawChunks).map((chunk) => ({ ...chunk, printable: Option.getOrUndefined(decodePrintableTag(chunk.tag)) }));
+    if (tagged.some(({ printable }) => printable === 'TOC ')) {
+        return yield* invalidToc();
     }
-    const chunks = byType.values().toArray();
+    const [versions, icons] = Array.partition(tagged, (chunk) => (chunk.printable === 'icnV' ? Result.succeed(chunk) : Result.fail(chunk)));
+    if (versions.length > 1 || versions.some(({ payload }) => payload.byteLength !== 4)) {
+        return yield* IconographyError.of({ _tag: 'Unreadable', detail: 'invalid icns version chunk' }, label)();
+    }
+    const chunks = yield* Effect.forEach(icons, ({ tag, printable, payload }) =>
+        printable !== undefined && isIcnsType(printable) ? Effect.succeed({ type: printable, size: OSTYPES[printable], png: new Uint8Array(payload) }) : IconographyError.of({ _tag: 'Unsupported', detail: `unsupported icns chunk ${formatTag(tag)}` }, label)(),
+    );
+    yield* requireUniqueTypes(
+        chunks.map(({ type }) => type),
+        'chunk',
+        label,
+    );
     if (toc !== undefined && (toc.length !== chunks.length || Array.zip(toc, chunks).some(([entry, chunk]) => !Option.contains(decodePrintableTag(entry.tag), chunk.type) || entry.payloadSize !== chunk.png.byteLength))) {
         return yield* IconographyError.of({ _tag: 'Unreadable', detail: 'icns toc mismatch' }, label)();
     }
@@ -179,15 +153,19 @@ const decode = Effect.fn('Icns.decode')(function* (bytes: Uint8Array, subject?: 
 const render = Effect.fn('Icns.render')(function* (
     source: Master | Icon,
     options?: {
-        readonly types?: readonly (keyof typeof OSTYPES)[];
-        readonly palette?: Palette;
-        readonly frame?: (size: number) => typeof Frame.Type;
+        readonly types?: readonly IcnsType[];
+        readonly theme?: Theme;
+        readonly frame?: (size: number) => Frame;
         readonly dpi?: number;
         readonly subject?: string;
     },
 ) {
     const renderer = yield* Renderer;
-    const subject = labelOf(options?.subject, Icon.resolve(source).baseDir);
+    const master = Icon.resolve(source);
+    const subject = labelOf(
+        options?.subject,
+        Option.orElse(master.sourcePath, () => master.baseDir),
+    );
     const requested = options?.types ?? DEFAULT_TYPES;
     if (requested.length === 0) {
         return yield* IconographyError.of({ _tag: 'Unsupported', detail: 'icns requires at least one type' }, subject)();
@@ -197,37 +175,32 @@ const render = Effect.fn('Icns.render')(function* (
         return yield* IconographyError.of({ _tag: 'Unsupported', detail: `unknown icns type ${formatTag(invalidType)}` }, subject)();
     }
     const types = Array.dedupe(requested);
-    const uniqueSizes = Array.dedupe(types.map((type) => OSTYPES[type]));
     const customFrame = options?.frame;
-    const frames =
-        customFrame === undefined
-            ? uniqueSizes.map((size) => Frame.square(Icon.resolve(source, size), size))
-            : yield* Effect.forEach(
-                  uniqueSizes,
-                  Effect.fnUntraced(function* (size) {
-                      const frame = yield* Effect.try({
-                          try: () => customFrame(size),
-                          catch: IconographyError.of({ _tag: 'Unsupported', detail: `invalid icns frame for ${size}px` }, subject),
-                      });
-                      const target = Frame.viewport(frame, Icon.resolve(source, Option.getOrUndefined(Frame.targetWidth(frame))).size).size;
-                      const matches = options?.dpi !== undefined && Frame.isAnyOf(['Intrinsic', 'PixelGrid'])(frame) ? Frame.guards.Intrinsic(frame) || frame.width === size : Math.round(target.width) === size && Math.round(target.height) === size;
-                      return matches ? frame : yield* IconographyError.of({ _tag: 'Unsupported', detail: `icns frame does not produce ${size}x${size}` }, subject)();
-                  }),
-              );
     const renderOptions = {
-        ...(options?.palette === undefined ? {} : { palette: options.palette }),
+        ...(options?.theme === undefined ? {} : { theme: options.theme }),
         ...(options?.dpi === undefined ? {} : { dpi: options.dpi }),
     };
-    const pngs = yield* Effect.forEach(frames, (frame) => renderer.png(source, { ...renderOptions, frame }), { concurrency: 'unbounded' });
-    const bySize = new Map(Array.zip(uniqueSizes, pngs));
-    const entries = yield* Effect.forEach(
-        types,
-        Effect.fnUntraced(function* (type) {
-            const png = yield* Effect.fromNullishOr(bySize.get(OSTYPES[type])).pipe(Effect.orDie);
-            return { type, png };
-        }),
+    const renderSize = Effect.fnUntraced(function* (size: number) {
+        const frame =
+            customFrame === undefined
+                ? Frame.square(Icon.resolve(source, size), size)
+                : yield* Effect.try({
+                      try: () => customFrame(size),
+                      catch: IconographyError.of({ _tag: 'Unsupported', detail: `invalid icns frame for ${size}px` }, subject),
+                  });
+        const target = Frame.viewport(frame, Icon.resolve(source, Option.getOrUndefined(Frame.targetWidth(frame))).size).size;
+        const matches = options?.dpi !== undefined && Frame.isAnyOf(['Intrinsic', 'PixelGrid'])(frame) ? frame._tag === 'Intrinsic' || frame.width === size : Math.round(target.width) === size && Math.round(target.height) === size;
+        if (customFrame !== undefined && !matches) {
+            return yield* IconographyError.of({ _tag: 'Unsupported', detail: `icns frame does not produce ${size}x${size}` }, subject)();
+        }
+        return yield* renderer.png(source, { ...renderOptions, frame });
+    });
+    const bySize = yield* Cache.make({ capacity: types.length, lookup: renderSize });
+    const pngs = yield* Effect.forEach(types, (type) => Cache.get(bySize, OSTYPES[type]), { concurrency: 'unbounded' });
+    return yield* encode(
+        Array.zipWith(types, pngs, (type, png) => ({ type, png })),
+        subject,
     );
-    return yield* encode(entries, subject);
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/iconography",
     "version": "0.1.0",
-    "description": "SVG icon masters, optical-size families, semantic palettes, viewport framing, vector and raster rendering, ICO and ICNS containers, and SVG symbol sprites",
+    "description": "SVG icon masters, optical-size families, semantic themes, viewport framing, vector and raster rendering, ICO and ICNS containers, and SVG symbol sprites",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -24,9 +24,9 @@
         "./ico": "./containers/ico.ts",
         "./icon": "./icon.ts",
         "./master": "./master.ts",
-        "./palette": "./palette.ts",
         "./renderer": "./renderer.ts",
-        "./sprite": "./sprite/sheet.ts",
+        "./sprite": "./sprite.ts",
+        "./theme": "./theme.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -40,29 +40,28 @@
             "./ico": "./dist/containers/ico.js",
             "./icon": "./dist/icon.js",
             "./master": "./dist/master.js",
-            "./palette": "./dist/palette.js",
             "./renderer": "./dist/renderer.js",
-            "./sprite": "./dist/sprite/sheet.js",
+            "./sprite": "./dist/sprite.js",
+            "./theme": "./dist/theme.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
-        "@rasm/process": "workspace:*",
+        "@rasm/color": "workspace:*",
+        "@rasm/vector": "workspace:*",
         "@solana/codecs": "catalog:",
         "css-tree": "catalog:",
-        "sharp": "catalog:",
+        "fast-png": "catalog:",
+        "resvg-napi": "catalog:",
         "svgo": "catalog:"
     },
     "devDependencies": {
         "@types/css-tree": "catalog:",
-        "@types/culori": "catalog:",
         "@types/node": "catalog:",
-        "culori": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
-        "culori": "catalog:peers",
         "effect": "catalog:peers"
     },
     "engines": {

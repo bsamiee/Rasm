@@ -6,7 +6,13 @@
     },
     "references": [
         {
+            "path": "../../../../../libs/typescript/graphics/color"
+        },
+        {
             "path": "../../../../../libs/typescript/graphics/iconography"
+        },
+        {
+            "path": "../../../../../libs/typescript/graphics/vector"
         }
     ]
 }

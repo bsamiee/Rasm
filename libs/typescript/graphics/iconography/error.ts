@@ -1,4 +1,4 @@
-import { ErrorReporter, Function, type LogLevel, Predicate, Record, Schema, String, Struct } from 'effect';
+import { ErrorReporter, type LogLevel, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -8,7 +8,7 @@ class IconographyError extends Schema.TaggedError<IconographyError, { readonly b
     reason: Schema.TaggedUnion({
         Unreadable: { detail: Detail },
         Unsupported: { detail: Detail },
-        Render: { tool: Schema.Literals(['usvg', 'resvg', 'sharp', 'svgo']) },
+        Render: { tool: Schema.Literals(['resvg', 'svgo']) },
     }),
     subject: Schema.String,
     cause: Schema.optionalKey(Schema.Defect()),
@@ -17,7 +17,13 @@ class IconographyError extends Schema.TaggedError<IconographyError, { readonly b
     // --- [CONSTRUCTORS]
 
     static readonly of = (reason: IconographyError['reason'], subject: string) => (cause?: unknown) => {
-        const normalized = IconographyError.fields.reason.matchOrElse(reason, { Render: Function.identity }, ({ _tag, detail }) => (detail !== undefined && String.hasNonWhitespace(detail) ? { _tag, detail: detail.trim() } : { _tag }));
+        const normalized: IconographyError['reason'] =
+            reason._tag === 'Render'
+                ? reason
+                : Option.match(Option.filter(Option.fromUndefinedOr(reason.detail?.trim()), String.isNonEmpty), {
+                      onNone: () => ({ _tag: reason._tag }),
+                      onSome: (detail) => ({ _tag: reason._tag, detail }),
+                  });
         return IconographyError.make({
             reason: normalized,
             subject,
@@ -28,7 +34,7 @@ class IconographyError extends Schema.TaggedError<IconographyError, { readonly b
 
     // --- [REPORTING]
 
-    override readonly [ErrorReporter.severity]: LogLevel.Severity = IconographyError.fields.reason.isAnyOf(['Render'])(this.reason) ? 'Warn' : 'Info';
+    override readonly [ErrorReporter.severity]: LogLevel.Severity = this.reason._tag === 'Render' ? 'Warn' : 'Info';
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

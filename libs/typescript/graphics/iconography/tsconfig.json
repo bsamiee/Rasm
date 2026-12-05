@@ -5,7 +5,10 @@
     },
     "references": [
         {
-            "path": "../../system/process"
+            "path": "../color"
+        },
+        {
+            "path": "../vector"
         }
     ]
 }

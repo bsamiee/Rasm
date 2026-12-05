@@ -1,15 +1,17 @@
 {
     "name": "@rasm/test-iconography",
     "private": true,
-    "description": "@rasm/iconography suites over SVG masters, optical-size families, palettes, framing, rendering, ICO, ICNS, and sprites",
+    "description": "@rasm/iconography suites over SVG masters, optical-size families, themes, framing, rendering, ICO, ICNS, and sprites",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
+        "@rasm/color": "workspace:*",
         "@rasm/iconography": "workspace:*",
+        "@rasm/vector": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "sharp": "catalog:",
+        "fast-png": "catalog:",
         "vitest": "catalog:"
     }
 }

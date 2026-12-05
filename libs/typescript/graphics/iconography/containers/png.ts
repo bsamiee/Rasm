@@ -1,52 +1,43 @@
-import { Bytes, Effect, Record, Schema } from 'effect';
-import sharp from 'sharp';
+import { Bytes, Effect } from 'effect';
+import { decode, encode as encodePngBytes, hasPngSignature } from 'fast-png';
 import { IconographyError } from '#/error';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PNG_SIGNATURE = Uint8Array.fromHex('89504e470d0a1a0a');
+const PNG_SIGNATURE_LENGTH = 8;
 const PNG_IEND = Uint8Array.fromHex('0000000049454e44ae426082');
-const IHDR_BIT_DEPTH_OFFSET = PNG_SIGNATURE.byteLength + 4 * Uint32Array.BYTES_PER_ELEMENT;
-const COLOR_TYPE = {
-    Grayscale: 0,
-    Truecolor: 2,
-    Indexed: 3,
-    GrayscaleAlpha: 4,
-    TruecolorAlpha: 6,
-} as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const isColorType = Schema.is(Schema.Literals(Record.values(COLOR_TYPE)));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const hasSignature = (bytes: Uint8Array): boolean => hasPngSignature(bytes);
+
 const read = Effect.fnUntraced(function* (bytes: Uint8Array, container: 'ico' | 'icns', subject: string, checkDimensions: (width: number, height: number) => Effect.Effect<void, IconographyError>) {
-    if (bytes.byteLength < PNG_SIGNATURE.byteLength) {
+    if (bytes.byteLength < PNG_SIGNATURE_LENGTH) {
         return yield* IconographyError.of({ _tag: 'Unreadable', detail: `truncated ${container} entry` }, subject)();
     }
-    if (!Bytes.Equivalence(bytes.subarray(0, PNG_SIGNATURE.byteLength), PNG_SIGNATURE)) {
+    if (!hasPngSignature(bytes)) {
         return yield* IconographyError.of({ _tag: 'Unsupported', detail: `${container} entry must be png` }, subject)();
     }
     if (!Bytes.Equivalence(bytes.subarray(-PNG_IEND.byteLength), PNG_IEND)) {
         return yield* IconographyError.of({ _tag: 'Unreadable', detail: 'incomplete png stream' }, subject)();
     }
-    const fail = IconographyError.of({ _tag: 'Unreadable', detail: 'invalid png stream' }, subject);
-    const image = yield* Effect.try({ try: () => sharp(bytes, { failOn: 'error' }), catch: fail });
-    const { format, width, height } = yield* Effect.tryPromise({ try: () => image.metadata(), catch: fail });
-    const bitDepth = bytes[IHDR_BIT_DEPTH_OFFSET];
-    const colorType = bytes[IHDR_BIT_DEPTH_OFFSET + 1];
-    if (format !== 'png' || width <= 0 || height <= 0 || bitDepth === undefined || !isColorType(colorType)) {
+    const decoded = yield* Effect.try({
+        try: () => decode(bytes, { checkCrc: true }),
+        catch: IconographyError.of({ _tag: 'Unreadable', detail: 'invalid png stream' }, subject),
+    });
+    if (decoded.width <= 0 || decoded.height <= 0) {
         return yield* IconographyError.of({ _tag: 'Unreadable', detail: 'invalid png header' }, subject)();
     }
-    yield* checkDimensions(width, height);
-    yield* Effect.tryPromise({ try: () => image.raw().toBuffer(), catch: fail });
-    return { width, height, bitDepth, colorType } as const;
+    yield* checkDimensions(decoded.width, decoded.height);
+    const depth: number = decoded.depth;
+    return { width: decoded.width, height: decoded.height, depth, channels: decoded.channels, indexed: decoded.palette !== undefined } as const;
 });
+
+const encode = (width: number, height: number, rgba: Uint8Array): Uint8Array => encodePngBytes({ width, height, data: rgba, depth: 8, channels: 4 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Png = { colorType: COLOR_TYPE, read } as const;
+const Png = { hasSignature, read, encode } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

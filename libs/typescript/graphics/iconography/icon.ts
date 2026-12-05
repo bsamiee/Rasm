@@ -19,7 +19,7 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
 }) {
     // --- [CONSTRUCTORS]
 
-    static readonly of = (...masters: Array.NonEmptyReadonlyArray<Master>) => Icon.make({ masters: Array.sort(masters, CANONICAL) });
+    static readonly of = (...masters: Array.NonEmptyReadonlyArray<Master>): Icon => Icon.make({ masters: Array.sort(masters, CANONICAL) });
 
     static readonly fromFiles = (...filePaths: Array.NonEmptyReadonlyArray<string>) => Effect.forEach(filePaths, Master.fromFile, { concurrency: 'unbounded' }).pipe(Effect.map((loaded) => Icon.of(...loaded)));
 
@@ -30,13 +30,14 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
         const candidates = (yield* fs.readDirectory(directory)).filter((file) => pattern.test(file)).map((file) => path.join(directory, file));
         const files = yield* Effect.filter(
             candidates,
-            Effect.fnUntraced(function* (file: string) {
-                const info = yield* fs.stat(file).pipe(Effect.catchReason('PlatformError', 'NotFound', Function.constant(Effect.undefined)));
-                return info?.type === 'File';
-            }),
+            (file) =>
+                fs.stat(file).pipe(
+                    Effect.map(({ type }) => type === 'File'),
+                    Effect.catchReason('PlatformError', 'NotFound', Function.constant(Effect.succeed(false))),
+                ),
             { concurrency: 'unbounded' },
-        );
-        return Array.isArrayNonEmpty(files) ? yield* Icon.fromFiles(...files) : yield* IconographyError.of({ _tag: 'Unreadable', detail: `no ${name} svg master` }, directory)();
+        ).pipe(Effect.filterOrFail(Array.isArrayNonEmpty, IconographyError.of({ _tag: 'Unreadable', detail: `no ${name} svg master` }, directory)));
+        return yield* Icon.fromFiles(...files);
     });
 
     // --- [ACCESSORS]

@@ -1,24 +1,18 @@
-import { getArrayCodec, getConstantCodec, getHiddenPrefixCodec, getStructCodec, getU8Codec, getU16Codec, getU32Codec, transformCodec } from '@solana/codecs';
+import { getArrayCodec, getConstantCodec, getHiddenPrefixCodec, getI32Codec, getStructCodec, getU8Codec, getU16Codec, getU32Codec, transformCodec } from '@solana/codecs';
 import { Array, Bytes, Effect, Option, Order, Predicate, Record, Schema, String, Struct, pipe } from 'effect';
 import { Png } from '#/containers/png';
 import { IconographyError } from '#/error';
 import { Frame } from '#/frame';
 import { Icon } from '#/icon';
 import type { Master } from '#/master';
-import type { Palette } from '#/palette';
 import { Renderer } from '#/renderer';
+import type { Theme } from '#/theme';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MAX_DIMENSION = 256;
 const MAX_COUNT = 0xff_ff;
-const SAMPLES_PER_PIXEL = {
-    [Png.colorType.Grayscale]: 1,
-    [Png.colorType.Truecolor]: 3,
-    [Png.colorType.Indexed]: 1,
-    [Png.colorType.GrayscaleAlpha]: 2,
-    [Png.colorType.TruecolorAlpha]: 4,
-} as const;
+const MAX_UINT32 = 0xff_ff_ff_ff;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,15 +33,23 @@ const IcoEntry = getStructCodec([
     ['offset', getU32Codec()],
 ]);
 const IcoDirectory = getHiddenPrefixCodec(getArrayCodec(IcoEntry, { size: getU16Codec(), requireSizePrefix: true }), [getConstantCodec(Uint8Array.fromHex('00000100'))]);
+const DibHeader = getStructCodec([
+    ['headerSize', getU32Codec()],
+    ['width', getI32Codec()],
+    ['rawHeight', getI32Codec()],
+    ['planes', getU16Codec()],
+    ['bpp', getU16Codec()],
+    ['compression', getU32Codec()],
+    ['imageSize', getU32Codec()],
+    ['xPpm', getI32Codec()],
+    ['yPpm', getI32Codec()],
+    ['colorsUsed', getU32Codec()],
+    ['colorsImportant', getU32Codec()],
+]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const labelOf = (subject?: string, fallback: Option.Option<string> = Option.none()) =>
-    Option.fromUndefinedOr(subject?.trim()).pipe(
-        Option.filter(String.isNonEmpty),
-        Option.orElse(() => fallback),
-        Option.getOrElse(() => 'ico'),
-    );
+const labelOf = (subject?: string, fallback: Option.Option<string> = Option.none()): string => Option.getOrElse(Option.firstSomeOf([Option.filter(Option.fromUndefinedOr(subject?.trim()), String.isNonEmpty), fallback]), () => 'ico');
 
 const checkDimension = (subject: string, expected?: { readonly index: number; readonly width: number; readonly height: number }) => (width: number, height: number) => {
     if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
@@ -76,6 +78,57 @@ const frameWithinLimit = Frame.matchOrElse(
     ({ width }) => width <= MAX_DIMENSION,
 );
 
+const readAndAlpha = (bytes: Uint8Array, andBase: number | undefined, andStride: number, srcRow: number, x: number): number => (andBase !== undefined && ((bytes[andBase + srcRow * andStride + (x >>> 3)] ?? 0) & (0x80 >>> (x & 7))) !== 0 ? 0 : 255);
+
+const decodeBmpEntry = Effect.fnUntraced(function* (bytes: Uint8Array, subject: string, expected: { readonly index: number; readonly width: number; readonly height: number }) {
+    if (bytes.byteLength < DibHeader.fixedSize) {
+        return yield* IconographyError.of({ _tag: 'Unreadable', detail: 'truncated ico bmp entry' }, subject)();
+    }
+    const { headerSize, width, rawHeight, planes, bpp, compression, colorsUsed } = DibHeader.decode(bytes);
+    if (headerSize < DibHeader.fixedSize || planes !== 1 || compression !== 0 || (bpp !== 24 && bpp !== 32)) {
+        return yield* IconographyError.of({ _tag: 'Unsupported', detail: `unsupported ico bmp format (${bpp}bpp)` }, subject)();
+    }
+    const topDown = rawHeight < 0;
+    const height = Math.abs(rawHeight) / 2;
+    if (!Number.isInteger(height) || width <= 0 || height <= 0) {
+        return yield* IconographyError.of({ _tag: 'Unreadable', detail: 'invalid ico bmp dimensions' }, subject)();
+    }
+    yield* checkDimension(subject, expected)(width, height);
+    const bytesPerPixel = bpp >>> 3;
+    const xorBase = headerSize + colorsUsed * 4;
+    const xorStride = Math.ceil((width * bytesPerPixel) / 4) * 4;
+    const xorEnd = xorBase + xorStride * height;
+    if (xorEnd > bytes.byteLength) {
+        return yield* IconographyError.of({ _tag: 'Unreadable', detail: 'truncated ico bmp pixel data' }, subject)();
+    }
+    const andStride = Math.ceil(width / 32) * 4;
+    const andBase = xorEnd + andStride * height <= bytes.byteLength ? xorEnd : undefined;
+    const pixelCount = width * height;
+    const rgba = new Uint8Array(pixelCount * 4);
+    let hasAlpha = false;
+    for (let pixel = 0; pixel < pixelCount; pixel += 1) {
+        const x = pixel % width;
+        const y = (pixel - x) / width;
+        const srcRow = topDown ? y : height - 1 - y;
+        const src = xorBase + srcRow * xorStride + x * bytesPerPixel;
+        const dst = pixel * 4;
+        const alpha = bpp === 32 ? (bytes[src + 3] ?? 0) : readAndAlpha(bytes, andBase, andStride, srcRow, x);
+        hasAlpha ||= alpha !== 0;
+        rgba[dst] = bytes[src + 2] ?? 0;
+        rgba[dst + 1] = bytes[src + 1] ?? 0;
+        rgba[dst + 2] = bytes[src] ?? 0;
+        rgba[dst + 3] = alpha;
+    }
+    const fallbackPixels = bpp === 32 && andBase !== undefined && !hasAlpha ? pixelCount : 0;
+    for (let pixel = 0; pixel < fallbackPixels; pixel += 1) {
+        const x = pixel % width;
+        const y = (pixel - x) / width;
+        const srcRow = topDown ? y : height - 1 - y;
+        rgba[pixel * 4 + 3] = readAndAlpha(bytes, andBase, andStride, srcRow, x);
+    }
+    return { width, height, png: Png.encode(width, height, rgba) } as const;
+});
+
 const encode = Effect.fn('Ico.encode')(function* (images: readonly Uint8Array[], subject?: string) {
     const label = labelOf(subject);
     if (images.length === 0) {
@@ -92,15 +145,15 @@ const encode = Effect.fn('Ico.encode')(function* (images: readonly Uint8Array[],
         {
             width: header.width,
             height: header.height,
-            colorCount: header.colorType === Png.colorType.Indexed && header.bitDepth < 8 ? 1 << header.bitDepth : 0,
+            colorCount: header.indexed && header.depth < 8 ? 1 << header.depth : 0,
             reserved: 0,
             planes: 1,
-            bitCount: header.bitDepth * SAMPLES_PER_PIXEL[header.colorType],
+            bitCount: header.depth * header.channels,
             size: png.byteLength,
             offset,
         },
     ]);
-    if (total > 0xff_ff_ff_ff) {
+    if (total > MAX_UINT32) {
         return yield* IconographyError.of({ _tag: 'Unsupported', detail: 'ico exceeds 4 GiB limit' }, label)();
     }
     const directory = new Uint8Array(directorySize);
@@ -131,8 +184,9 @@ const decode = Effect.fn('Ico.decode')(function* (bytes: Uint8Array, subject?: s
     const entries = yield* Effect.forEach(
         rawEntries,
         ({ width, height, size, offset }, index) => {
-            const png = bytes.slice(offset, offset + size);
-            return Png.read(png, 'ico', label, checkDimension(label, { index, width, height })).pipe(Effect.as({ width, height, png }));
+            const entry = bytes.subarray(offset, offset + size);
+            const expected = { index, width, height };
+            return Png.hasSignature(entry) ? Png.read(entry, 'ico', label, checkDimension(label, expected)).pipe(Effect.as({ width, height, png: new Uint8Array(entry) })) : decodeBmpEntry(entry, label, expected);
         },
         { concurrency: 'unbounded' },
     );
@@ -144,15 +198,19 @@ const render = Effect.fn('Ico.render')(function* (
     source: Master | Icon,
     options?: {
         readonly sizes?: readonly number[];
-        readonly palette?: Palette;
-        readonly frame?: (size: number) => typeof Frame.Type;
+        readonly theme?: Theme;
+        readonly frame?: (size: number) => Frame;
         readonly dpi?: number;
         readonly subject?: string;
     },
 ) {
     const renderer = yield* Renderer;
-    const { sizes = [16, 32, 48], palette, frame: buildFrame, dpi, subject } = options ?? {};
-    const label = labelOf(subject, Icon.resolve(source).baseDir);
+    const { sizes = [16, 32, 48], theme, frame: buildFrame, dpi, subject } = options ?? {};
+    const master = Icon.resolve(source);
+    const label = labelOf(
+        subject,
+        Option.orElse(master.sourcePath, () => master.baseDir),
+    );
     if (sizes.length === 0) {
         return yield* IconographyError.of({ _tag: 'Unsupported', detail: 'ico requires at least one size' }, label)();
     }
@@ -160,12 +218,17 @@ const render = Effect.fn('Ico.render')(function* (
     if (invalidSize !== undefined) {
         return yield* IconographyError.of({ _tag: 'Unsupported', detail: `ico size ${invalidSize} must be an integer in 1..${MAX_DIMENSION}` }, label)();
     }
-    const frames = Array.dedupe(sizes).map((size) => buildFrame?.(size) ?? Frame.square(Icon.resolve(source, size), size));
+    const frames = yield* Effect.forEach(Array.dedupe(sizes), (size) =>
+        Effect.try({
+            try: () => buildFrame?.(size) ?? Frame.square(Icon.resolve(source, size), size),
+            catch: IconographyError.of({ _tag: 'Unsupported', detail: `invalid ico frame for ${size}px` }, label),
+        }),
+    );
     if (!frames.every(frameWithinLimit)) {
         return yield* IconographyError.of({ _tag: 'Unsupported', detail: `ico frame exceeds ${MAX_DIMENSION}px` }, label)();
     }
     const renderOptions = {
-        ...(palette === undefined ? {} : { palette }),
+        ...(theme === undefined ? {} : { theme }),
         ...(dpi === undefined ? {} : { dpi }),
     };
     const pngs = yield* Effect.forEach(frames, (frame) => renderer.png(source, { ...renderOptions, frame }), { concurrency: 'unbounded' });

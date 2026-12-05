@@ -10,7 +10,7 @@ Packages keep image sources as SVG masters in `icons/` at their package root:
 - `icons/` holds one flat file per glyph, named by what it stands for or by its typed key, with no raster or copy
 - Host formats no SVG states (`.ghicon`, Blender `.dat`) sit in `icons/` as their host reads them
 - `icons/mark.svg` is a product's mark, one master for its plugin, extension, package, and site icons
-- Masters draw in `currentColor`, and class `accent` marks parts each palette fills apart
+- Masters draw in `currentColor`, and class `accent` marks parts each theme fills apart
 - Libraries keep glyphs their own interface draws in their own `icons/`, and consumers reach each through its typed member
 - Host libraries keep the default mark of their host family, as `@rasm/uxp` does for Adobe plugins, and a product passes its own where it differs
 - Callers passing a master another package publishes resolve it through that package and name it as a build input
@@ -20,7 +20,7 @@ Packages keep image sources as SVG masters in `icons/` at their package root:
 Builds derive every host form from masters into build output, and no painted or raster form is tracked:
 - `resvg` rasterizes and `usvg` writes themed SVG, CLIs mise installs from `linebender/resvg` release archives
 - Build theming writes each host tone over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
-- `@rasm/iconography` loads masters (`Master`, `Icon`), themes and frames them (`Palette`, `Frame`), renders via `Renderer`, and writes `Ico`, `Icns`, and `Sprite`
+- `@rasm/iconography` loads masters (`Master`, `Icon`), themes and frames them (`Theme`, `Frame`), renders in-process via `Renderer` (`resvg-napi`), and writes `Ico`, `Icns`, and `Sprite`
 - Tones come from a host library (`UxpManifest.hosts` of `@rasm/uxp/manifest`, `Rasm.Rhino.props`), a web app's theme, or a product's own value (Chrome `config.brand`)
 - `@rasm/web-hosting/vite/site-assets` rasterizes web favicons, touch icons, and PWA icons through `@vite-pwa/assets-generator`
 - `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size, from a release archive on Windows and its crate on Linux and macOS
