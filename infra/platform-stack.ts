@@ -242,7 +242,7 @@ const bucketed = (name: string, storage: ReturnType<typeof stored>, buckets: Eff
 
 const cached = (machine: Machine, { name, kept, abort }: Data.TaggedEnum.Value<Role, 'Cache'>, storage: ReturnType<typeof stored>, tokens: Readonly<Record<'SERVICE_ACCESS_TOKEN' | 'READ_ONLY_ACCESS_TOKEN', Input<string>>>) => {
     const { port, health } = { port: 3000, health: '/health' };
-    const scoped = bucketed(name, storage, { [name]: { protect: false, abortMultipartUpload: abort, expire: { '': kept }, infrequentAccess: {}, cors: [] } });
+    const scoped = bucketed(name, storage, { [name]: { protect: false, abortMultipartUpload: abort, expire: { '': kept }, cors: [] } });
     const { address, named, labels } = machine.routed(name, port, { [`traefik.http.services.${name}.loadbalancer.healthcheck.path`]: health });
     const image = machine.imaged(
         name,
@@ -263,7 +263,7 @@ ENTRYPOINT ["/nx-cache-aws"]
 };
 
 const exposed = ({ name, kept, abort }: Data.TaggedEnum.Value<Role, 'Bucket'>, storage: ReturnType<typeof stored>, project: string, repository: string) => {
-    const { AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY } = bucketed(name, storage, { [name]: { protect: false, abortMultipartUpload: abort, expire: { '': kept }, infrequentAccess: {}, cors: [] } });
+    const { AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY } = bucketed(name, storage, { [name]: { protect: false, abortMultipartUpload: abort, expire: { '': kept }, cors: [] } });
     const variables = Record.map({ RUNS_ON_S3_BUCKET_CACHE: name, RUNS_ON_S3_BUCKET_ENDPOINT: storage.origin, RUNS_ON_S3_FORCE_PATH_STYLE: 'true', AWS_REGION: storage.region }, (value, row) => new ActionsVariable(`${name}-${row}`, { repository, variableName: row, value }).variableName);
     const secrets = Record.map({ AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY }, (value, row) => new Secret(`${name}-${row}`, { project, config: 'ci' satisfies (typeof configs)[number], name: row, value }).name);
     return { [name]: { ...variables, ...secrets } };

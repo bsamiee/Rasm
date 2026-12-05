@@ -1,4 +1,4 @@
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getOutputsForTargetAndConfiguration, type ProjectGraphProjectNode, workspaceRoot } from '@nx/devkit';
 import { all, getOrganization, getProject, secret, StackReference } from '@pulumi/pulumi';
@@ -6,8 +6,7 @@ import { WebApp } from '@rasm/web-hosting/app';
 import { deployCloudflare } from '@rasm/web-hosting/deploy/cloudflare';
 import { planContainer } from '@rasm/web-hosting/deploy/container';
 import { Identity } from '@rasm/web-hosting/identity';
-import { Array, ByteSize, Cause, ConfigProvider, Data, Effect, Option, Record, Redacted, Schema, Struct } from 'effect';
-import type { Plugin } from 'vite';
+import { Array, ByteSize, Cause, Config, ConfigProvider, Data, Effect, Option, Record, Redacted, Schema, Struct } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
 import { bucketed, hosts, local, Machine, Role } from '#/platform-stack';
 
@@ -15,91 +14,113 @@ import { bucketed, hosts, local, Machine, Role } from '#/platform-stack';
 
 type Target = Data.TaggedEnum<{
     Cloudflare: object;
-    Container: { readonly host: string };
+    Container: { readonly host: keyof typeof hosts };
 }>;
 interface Deployment {
     readonly targets: readonly Target[];
     readonly limits: { readonly cpus: number; readonly memory: ByteSize.ByteSize };
 }
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const DEFAULT_LIMITS = { cpus: 1, memory: ByteSize.mebibytes(512) } as const;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Target = Data.taggedEnum<Target>();
-const Storage = Schema.Struct(Struct.Record(['server', 'within', 'origin', 'region', 'user', 'key'], Schema.String));
+const Storage = Schema.Struct(Struct.Record(['server', 'within', 'origin', 'region', 'user', 'key'], Schema.NonEmptyString));
 
 // --- [TABLES] --------------------------------------------------------------------------
 
-const DEFAULT_LIMITS = { cpus: 1, memory: ByteSize.mebibytes(512) } as const;
 const DEPLOYMENTS: Record.ReadonlyRecord<string, Deployment> = {
     portfolio: { targets: [Target.Cloudflare()], limits: { cpus: 1, memory: ByteSize.gibibytes(1) } },
-    hooks: { targets: [], limits: { cpus: 1, memory: ByteSize.mebibytes(512) } },
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const stripResolvedHook = (plugins: Plugin[]) => {
-    plugins.splice(0, plugins.length, ...plugins.map(Struct.omit<Plugin, ['configResolved']>(['configResolved'])));
-};
-const resolveBundleRoot = Effect.fnUntraced(function* (node: ProjectGraphProjectNode, buildTargetName: string) {
+const resolveBundleRoot = Effect.fnUntraced(function* (node: ProjectGraphProjectNode) {
+    const { buildTargetName } = manifest.nx.metadata.pulumi.hosts;
     const project = node.name;
-    const [outputs, { resolveConfig }] = yield* Effect.all([
-        Effect.try({ try: () => getOutputsForTargetAndConfiguration({ project, target: buildTargetName }, {}, node), catch: (cause) => new Cause.UnknownError(cause, `${project} states no ${buildTargetName} outputs`) }),
-        Effect.tryPromise({ try: () => import('vite'), catch: (cause) => new Cause.UnknownError(cause, 'vite does not load') }),
-    ]);
-    const outDir = yield* Effect.fromOption(Array.head(outputs), () => new Cause.NoSuchElementError(`${project} ${buildTargetName} declares no output`));
-    const { root, environments } = yield* Effect.tryPromise({
-        try: () => resolveConfig({ root: join(workspaceRoot, node.data.root), logLevel: 'silent', build: { outDir: join(workspaceRoot, outDir) } }, 'build', 'production', 'production', false, undefined, stripResolvedHook),
+    const outputs = yield* Effect.try({
+        try: () => getOutputsForTargetAndConfiguration({ project, target: buildTargetName }, {}, node),
+        catch: (cause) => new Cause.UnknownError(cause, `${project} states no ${buildTargetName} outputs`),
+    });
+    const firstOutput = yield* Effect.fromOption(Array.head(outputs), () => new Cause.NoSuchElementError(`${project} ${buildTargetName} declares no output`));
+    const { resolveConfig } = yield* Effect.tryPromise({
+        try: () => import('vite'),
+        catch: (cause) => new Cause.UnknownError(cause, 'vite does not load'),
+    });
+    const { root, build, environments } = yield* Effect.tryPromise({
+        try: () =>
+            resolveConfig({ root: join(workspaceRoot, node.data.root), logLevel: 'silent' }, 'build', 'production', 'production', false, undefined, (plugins) => {
+                plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
+            }),
         catch: (cause) => new Cause.UnknownError(cause, `${project} holds no Vite config that resolves`),
     });
     const server = yield* Effect.fromOption(Record.get(environments, WebApp.bundle.environment), () => new Cause.NoSuchElementError(`${project} builds no ${WebApp.bundle.environment} environment`));
-    return resolve(root, server.build.outDir);
+    const baseOutDir = resolve(root, build.outDir);
+    const serverOutDir = resolve(root, server.build.outDir);
+    const subpath = relative(baseOutDir, serverOutDir);
+    if (subpath === '' || subpath.startsWith('..') || isAbsolute(subpath)) {
+        return serverOutDir;
+    }
+    const suffix = `${sep}${subpath}`;
+    const matched = outputs.find((entry) => entry === subpath || resolve(workspaceRoot, entry).endsWith(suffix));
+    return matched === undefined ? resolve(workspaceRoot, firstOutput, subpath) : resolve(workspaceRoot, matched);
 });
-const runContainerStack = Effect.fnUntraced(function* (app: WebApp, limits: Deployment['limits'], node: ProjectGraphProjectNode, buildTargetName: string, environment: keyof typeof WebApp.environments, host: string, owner: Option.Option<string>) {
-    const port = 8080;
-    const name = app.resourceName(environment);
-    const reference = new StackReference(`${getOrganization()}/${getProject()}/${host}`);
-    const machine = Machine.on(host, Option.some(reference.requireOutput('network')));
-    const storage = reference.requireOutput('storage').apply(Schema.decodeUnknownPromise(Storage));
-    const bundle = yield* resolveBundleRoot(node, buildTargetName);
-    const hasAccess = app.access.allowedEmails.length > 0;
-    const [projected, identityEnv] = yield* Effect.all([
-        planContainer({ app, environment, port, bundle }),
-        hasAccess ? Effect.orDie(Identity.encodeEnv({ _tag: 'ForwardAuth', ...Machine.forwarded, logout: `https://${Machine.guard}.${machine.zone}/logout` }, Option.getOrUndefined(Option.map(owner, Array.of)))) : Effect.succeed({}),
-    ]);
-    const { address, named, labels } = machine.routed(name, port, {
-        [`traefik.http.services.${name}.loadbalancer.healthcheck.path`]: projected.readiness.path,
-        ...(hasAccess ? { [`traefik.http.routers.${name}.middlewares`]: Machine.guard } : {}),
-    });
-    const serving = machine.contained(
-        name,
-        [...projected.readiness.command],
-        {
-            image: machine.imaged(name, projected.image.dockerfile, { context: projected.image.context }),
-            init: true,
-            envs: all({
-                ...Record.map(projected.env, (value) => (Redacted.isRedacted(value) ? value.pipe(Redacted.value, (raw) => secret(raw)) : value)),
-                ...(Record.isEmptyRecord(projected.buckets) ? {} : { ...bucketed(name, storage, projected.buckets), S3_PUBLIC_ENDPOINT_URL: storage.origin }),
-                ...identityEnv,
-            }).apply(Record.collect((variable, value) => `${variable}=${value}`)),
-            cpus: `${limits.cpus}`,
-            memory: Math.ceil(ByteSize.toUnit(limits.memory, 'MiB')),
-            mounts: projected.volumes.map(({ name: volume, target, protect }) => ({ type: 'volume', source: machine.kept(volume, { protect }), target })),
-            labels,
-        },
-        { dependsOn: named },
-    );
-    return { url: serving.id.apply(() => `https://${address}`) };
-});
-const buildContainerStack = (app: WebApp, limits: Deployment['limits'], node: ProjectGraphProjectNode, buildTargetName: string, environment: keyof typeof WebApp.environments, host: string, owner: Option.Option<string>, layer: ConfigProvider.ConfigProvider) => ({
+const containerStack = ({ app, limits, node, environment, host, owner }: { readonly app: WebApp; readonly limits: Deployment['limits']; readonly node: ProjectGraphProjectNode; readonly environment: keyof typeof WebApp.environments; readonly host: string; readonly owner: Option.Option<string> }) => ({
     stackName: `${app.resourceName(environment)}.${host}`,
-    program: runContainerStack(app, limits, node, buildTargetName, environment, host, owner).pipe(Effect.provide(ConfigProvider.layerAdd(layer, { asPrimary: true }))),
+    program: Effect.gen(function* () {
+        const port = 8080;
+        const name = app.resourceName(environment);
+        const bundle = yield* resolveBundleRoot(node);
+        const projected = yield* planContainer({ app, environment, port, bundle });
+        const hub = yield* Config.option(
+            Config.all({
+                DOCKERHUB_USERNAME: Config.NonEmptyString('DOCKERHUB_USERNAME'),
+                DOCKERHUB_TOKEN: Config.NonEmptyString('DOCKERHUB_TOKEN'),
+            }),
+        );
+        const reference = new StackReference(`${getOrganization()}/${getProject()}/${host}`);
+        const machine = Machine.on(host, Option.some(reference.requireOutput('network')), Option.getOrUndefined(hub));
+        const hasAccess = Array.isReadonlyArrayNonEmpty(app.access.allowedEmails);
+        const identityEnv = yield* hasAccess ? Effect.orDie(Identity.encodeEnv({ _tag: 'ForwardAuth', ...Machine.forwarded, logout: `https://${Machine.guard}.${machine.zone}/logout` }, Option.getOrUndefined(Option.map(owner, Array.of)))) : Effect.succeed({});
+        const bucketEnv = Record.isEmptyRecord(projected.buckets)
+            ? {}
+            : (() => {
+                  const storage = reference.requireOutput('storage').apply(Schema.decodeUnknownPromise(Storage));
+                  return { ...bucketed(name, storage, projected.buckets), S3_PUBLIC_ENDPOINT_URL: storage.origin };
+              })();
+        const { address, named, labels } = machine.routed(name, port, {
+            [`traefik.http.services.${name}.loadbalancer.healthcheck.path`]: projected.readiness.path,
+            ...(hasAccess ? { [`traefik.http.routers.${name}.middlewares`]: Machine.guard } : {}),
+        });
+        const serving = machine.contained(
+            name,
+            projected.readiness.command,
+            {
+                image: machine.imaged(name, projected.image.dockerfile, { context: projected.image.context }),
+                init: true,
+                envs: all({
+                    ...Record.map(projected.env, (value) => (Redacted.isRedacted(value) ? value.pipe(Redacted.value, (raw) => secret(raw)) : value)),
+                    ...bucketEnv,
+                    ...identityEnv,
+                }).apply(Record.collect((variable, value) => `${variable}=${value}`)),
+                cpus: `${limits.cpus}`,
+                memory: Math.ceil(ByteSize.toUnit(limits.memory, 'MiB')),
+                mounts: projected.volumes.map(({ name: volume, target, protect }) => ({ type: 'volume', source: machine.kept(volume, { protect }), target })),
+                labels,
+            },
+            { dependsOn: named },
+        );
+        return { url: serving.id.apply(() => `https://${address}`) };
+    }),
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const hostingStacks = Effect.fnUntraced(function* (node: ProjectGraphProjectNode, released: Option.Option<{ readonly production: boolean; readonly rows: Record.ReadonlyRecord<string, string> }>) {
-    const { config: file, buildTargetName } = manifest.nx.metadata.pulumi.hosts;
-    const config = join(node.data.root, file);
+    const config = join(node.data.root, manifest.nx.metadata.pulumi.hosts.config);
     const app = yield* Effect.tryPromise({ try: () => import(pathToFileURL(join(workspaceRoot, config)).href), catch: (cause) => new Cause.UnknownError(cause, `Cannot load ${config}`) }).pipe(
         Effect.map(Struct.get('default')),
         Effect.filterOrFail(
@@ -108,24 +129,32 @@ const hostingStacks = Effect.fnUntraced(function* (node: ProjectGraphProjectNode
         ),
     );
     const deployment = Option.getOrElse(Record.get(DEPLOYMENTS, app.name), (): Deployment => ({ targets: [], limits: DEFAULT_LIMITS }));
-    const provider = ConfigProvider.fromUnknown(Option.match(released, { onNone: () => ({}), onSome: Struct.get('rows') }));
-    const environment = Option.exists(released, Struct.get('production')) ? 'production' : 'preview';
-    if (Option.isNone(released)) {
-        return [buildContainerStack(app, deployment.limits, node, buildTargetName, environment, local.host, Option.some(local.owner), provider)];
-    }
-    const apps = Record.filter(hosts, ({ roles }) => roles.some(Role.$is('Apps')));
-    return yield* Effect.forEach(
-        deployment.targets,
-        Target.$match({
-            Cloudflare: () =>
-                Effect.succeed({
-                    stackName: `${app.resourceName(environment)}.cloudflare`,
-                    program: deployCloudflare({ app, environment, root: join(workspaceRoot, node.data.root) }).pipe(Effect.provide(ConfigProvider.layerAdd(provider, { asPrimary: true }))),
+    return yield* Option.match(released, {
+        onNone: () => Effect.succeed([containerStack({ app, limits: deployment.limits, node, environment: 'preview', host: local.host, owner: Option.some(local.owner) })]),
+        onSome: ({ production, rows }) => {
+            const environment = production ? 'production' : 'preview';
+            const configLayer = ConfigProvider.layerAdd(ConfigProvider.fromUnknown(rows), { asPrimary: true });
+            const apps = Record.filter(hosts, ({ roles }) => roles.some(Role.$is('Apps')));
+            const appHostNames = Array.match(Record.keys(apps), { onEmpty: () => 'none', onNonEmpty: (names) => names.join(', ') });
+            return Effect.forEach(
+                deployment.targets,
+                Target.$match({
+                    Cloudflare: () =>
+                        Effect.succeed({
+                            stackName: `${app.resourceName(environment)}.cloudflare`,
+                            program: deployCloudflare({ app, environment, root: join(workspaceRoot, node.data.root) }).pipe(Effect.provide(configLayer)),
+                        }),
+                    Container: ({ host }) =>
+                        Record.has(apps, host)
+                            ? Effect.succeed({
+                                  ...containerStack({ app, limits: deployment.limits, node, environment, host, owner: Option.none() }),
+                                  program: containerStack({ app, limits: deployment.limits, node, environment, host, owner: Option.none() }).program.pipe(Effect.provide(configLayer)),
+                              })
+                            : new Cause.NoSuchElementError(`${app.name} deploys to ${host}, machines with role Apps are ${appHostNames}`),
                 }),
-            Container: ({ host }) =>
-                Record.has(apps, host) ? Effect.succeed(buildContainerStack(app, deployment.limits, node, buildTargetName, environment, host, Option.none(), provider)) : Effect.fail(new Cause.NoSuchElementError(`${app.name} deploys to ${host}, machines with role Apps are ${Record.keys(apps).join(', ')}`)),
-        }),
-    );
+            );
+        },
+    });
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
