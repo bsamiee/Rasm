@@ -1,5 +1,6 @@
-import { type Element, host } from '@rasm/claude-code/mod';
-import { Answer, ask } from '@rasm/claude-code/ui';
+import type { Element } from '@rasm/claude-code/element';
+import { host } from '@rasm/claude-code/mod';
+import { Ui } from '@rasm/claude-code/ui';
 import type { On } from 'claude-code';
 import { Context, Duration, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from 'effect';
 
@@ -24,19 +25,21 @@ class Asking extends Context.Service<Asking, { readonly url: SubscriptionRef.Sub
 
 const held = (url: Option.Option<string>) => Asking.use((asking) => SubscriptionRef.set(asking.url, url));
 const decide = (url: string) =>
-    ask({
-        question: `Fetch ${url}?`,
-        header: 'Fetch',
-        options: [
-            { label: 'Fetch', description: 'Run the call as the model wrote it' },
-            { label: 'Skip', description: 'Refuse it, and the model reads the refusal' },
-        ],
-    }).pipe(
+    Ui.use((ui) =>
+        ui.ask({
+            question: `Fetch ${url}?`,
+            header: 'Fetch',
+            options: [
+                { label: 'Fetch', description: 'Run the call as the model wrote it' },
+                { label: 'Skip', description: 'Refuse it, and the model reads the refusal' },
+            ],
+        }),
+    ).pipe(
         Effect.timeoutOption(WAIT),
         Effect.map(
             Option.match({
                 onNone: () => Option.some(`no answer in ${Duration.format(WAIT)}`),
-                onSome: Answer.$match({
+                onSome: Ui.Answer.$match({
                     Picked: ({ labels }) => (labels.includes('Fetch') ? Option.none() : Option.some('person skipped it')),
                     Other: ({ text }) => Option.some(`person answered: ${text}`),
                     Noted: ({ notes }) => Option.some(`person noted: ${notes}`),

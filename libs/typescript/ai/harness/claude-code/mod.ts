@@ -1,21 +1,14 @@
-import type { Args, Chunk, ElementChildren, ElementName, Elements, EngineInterface, Frozen, On, PaneOpenArgs, RenderChildren, RenderComponent, RenderElement, RenderInput, RenderPropsOf, RenderSurface, ThemeScene, ToolCallResult, ToolSpec, TurnStepInput, TurnStepResult, UiPointerInput } from 'claude-code';
-import { Array, Channel, Effect, HashSet, Layer, MutableRef, Option, type PlatformError, PubSub, Record, Ref, Schema, type Stream, Struct, SubscriptionRef } from 'effect';
+import type { Args, Chunk, EngineInterface, Frozen, On, PaneOpenArgs, RenderComponent, RenderElement, RenderInput, RenderPropsOf, ThemeScene, ToolCallResult, ToolSpec, TurnStepInput, TurnStepResult, UiPointerInput } from 'claude-code';
+import { Array, Channel, Effect, HashSet, Layer, MutableRef, Option, type PlatformError, Record, Ref, Schema, type Stream, Struct, SubscriptionRef } from 'effect';
 import { Tool as AiTool } from 'effect/ai';
 import { SecureRandom } from 'effect/crypto';
-import { blockOnce, type Proceed, route, stream, type StreamHook } from '#/host/dispatch';
+import type { Element } from '#/element';
+import { blockOnce, type Proceed, route, settle, stream, type StreamHook } from '#/host/dispatch';
 import { drawBand, type Instance, type Provided, recover, registerHooks, serve, start, type Table } from '#/host/register';
-import { closePane, drawComponent, observe, pointer, record } from '#/host/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Props<N extends ElementName> = Parameters<{ [S in RenderSurface]: N extends keyof Elements[S] ? Elements[S][N] : never }[RenderSurface]>[0];
-type Child<R, F> = Element<R, F> | Exclude<RenderChildren, readonly RenderChildren[]>;
-type Element<R = never, F = never> = {
-    readonly [N in ElementName]: { readonly _tag: N } & {
-        readonly [K in keyof Props<N>]: K extends keyof ElementChildren ? Child<R, F> | readonly Child<R, F>[] : NonNullable<Props<N>[K]> extends (...args: infer A) => unknown ? (...args: A) => Effect.Effect<unknown, F, R> : Props<N>[K];
-    };
-}[ElementName];
-type Row<C extends RenderComponent, S, R, F> = (e: Frozen<RenderInput<C>>, state: S, next: (rewrite?: Partial<Frozen<RenderPropsOf[C]>>) => Effect.Effect<RenderElement, PlatformError.PlatformError>) => Effect.Effect<Element<R, F> | RenderElement, F | PlatformError.PlatformError, R>;
+type Row<C extends RenderComponent, S, R, F> = (e: Frozen<RenderInput<C>>, state: S, next: (rewrite?: Partial<Frozen<RenderPropsOf[C]>>) => Effect.Effect<RenderElement, PlatformError.PlatformError>) => Effect.Effect<Element<R> | RenderElement, F | PlatformError.PlatformError, R>;
 type Render<S, R, F> = { readonly [C in Exclude<RenderComponent, 'Backdrop' | 'Pane'>]?: Row<C, S, R, F> } & {
     readonly state: Stream.Stream<S, F, R>;
     readonly Backdrop?: Record.ReadonlyRecord<ThemeScene['scene'], { readonly draw: Row<'Backdrop', S, R, F>; readonly pointer?: (e: Frozen<UiPointerInput>, state: S) => Effect.Effect<unknown, F, R> }>;
@@ -70,7 +63,7 @@ const reply = (e: Frozen<TurnStepInput>, { answer, toolUses }: Pick<TurnStepResu
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function host<A, E, F, S = never, const M extends readonly Pick<Mod<never, Error, F>, 'layer'>[] = []>(on: On, mod: Mod<A, E, F, S>, ...mods: M & { readonly [K in keyof M]: Omit<Mod<Layer.Success<M[K]['layer']>, Layer.Error<M[K]['layer']>, F>, 'band' | 'render'> }) {
+function host<A, E, F extends Error | { readonly _tag: string }, S = never, const M extends readonly Pick<Mod<never, Error, F>, 'layer'>[] = []>(on: On, mod: Mod<A, E, F, S>, ...mods: M & { readonly [K in keyof M]: Omit<Mod<Layer.Success<M[K]['layer']>, Layer.Error<M[K]['layer']>, F>, 'band' | 'render'> }) {
     const all: readonly Omit<Mod<A | Layer.Success<M[number]['layer']>, unknown, F, S>, 'layer'>[] = [mod, ...mods];
     const blocked: Parameters<typeof blockOnce>[1] = Ref.makeUnsafe(HashSet.empty());
     const instance: Instance<A | Layer.Success<M[number]['layer']>, E | Layer.Error<M[number]['layer']>, F, S> = {
@@ -79,16 +72,12 @@ function host<A, E, F, S = never, const M extends readonly Pick<Mod<never, Error
             {
                 'session.start': (e, next) => next(e),
                 'session.end': (e, next) =>
-                    Effect.ensuring(
-                        next(e),
-                        Effect.all([
-                            SubscriptionRef.set(instance.turns, HashSet.empty()),
-                            SubscriptionRef.set(instance.placed, {}),
-                            Ref.set(blocked, HashSet.empty()),
-                            Effect.suspend(() => Option.match(MutableRef.getAndSet(instance.live, Option.none()), { onNone: () => Effect.void, onSome: (made) => made.disposeEffect })),
-                        ]),
-                    ),
-                'session.compact': (e, next) => Effect.tap(next(e), (result) => Effect.when(SubscriptionRef.update(instance.placed, Record.filter(Struct.get('fullscreen'))), Effect.succeed(e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined))),
+                    Effect.ensuring(next(e), Effect.all([SubscriptionRef.set(instance.turns, HashSet.empty()), Ref.set(blocked, HashSet.empty()), Effect.suspend(() => Option.match(MutableRef.getAndSet(instance.live, Option.none()), { onNone: () => Effect.void, onSome: ({ runtime }) => runtime.disposeEffect }))])),
+                'session.compact': (e, next) =>
+                    Effect.tap(next(e), (result) => {
+                        const active = MutableRef.get(instance.live);
+                        return Option.isSome(active) && e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined ? active.value.ui.compact : Effect.void;
+                    }),
                 'turn.start': (e, next) => Effect.andThen(SubscriptionRef.update(instance.turns, HashSet.add(Option.fromUndefinedOr(e.agentId))), next(e)),
                 'turn.complete': (e, next) => Effect.andThen(SubscriptionRef.update(instance.turns, HashSet.remove(Option.fromUndefinedOr(e.agentId))), next(e)),
             },
@@ -98,18 +87,31 @@ function host<A, E, F, S = never, const M extends readonly Pick<Mod<never, Error
         agents: Record.fromEntries(all.flatMap(({ agents = {} }) => Record.toEntries(agents))),
         live: MutableRef.make(Option.none()),
         turns: HashSet.empty<Option.Option<string>>().pipe(SubscriptionRef.make, Effect.runSync),
-        theme: Ref.makeUnsafe(Option.none()),
-        placed: Effect.runSync(SubscriptionRef.make({})),
-        render: Option.map(Option.fromUndefinedOr(mod.render), (table) => ({ ...table, latest: Ref.makeUnsafe(Option.none()), drawn: Effect.runSync(PubSub.unbounded<string>()) })),
+        observedTheme: Ref.makeUnsafe<Instance<A, E, F, S>['observedTheme'] extends Ref.Ref<infer T> ? T : never>([0, Option.none()]),
+        render: Option.fromUndefinedOr(mod.render),
         band: Option.map(Option.fromUndefinedOr(mod.band), (pressed) => ({ ...pressed, rows: Ref.makeUnsafe({}) })),
     };
     const { matchers, hooks: bodies } = route(instance.tools, instance.agents);
     registerHooks(on, instance);
-    on('theme.*', ($, e, next) => observe($, instance.theme, e, next)).catch(recover);
+    on('theme.*', ($, e, next) => {
+        const { plugin } = next.origin;
+        return plugin === $.plugin.name
+            ? next(e)
+            : next(e).then((answer) =>
+                  answer.deny === undefined
+                      ? Effect.runSync(
+                            Effect.as(
+                                Ref.update(instance.observedTheme, ([rev]) => [rev + 1, next.is('theme.set', e) ? Option.some({ plugin, attributes: e }) : Option.none()] as const),
+                                answer,
+                            ),
+                        )
+                      : answer,
+              );
+    }).catch(recover);
     all.flatMap(({ hooks }) => Option.toArray(Option.fromUndefinedOr(hooks['turn.step']))).forEach((step) => {
         // @effect-diagnostics-next-line asyncFunction:off
         on('turn.step', async function* ($, e, next) {
-            return yield* stream(e, next, step, start($, instance));
+            return yield* stream(e, next, step, start($, instance).runtime);
         });
     });
     if (!Record.isEmptyReadonlyRecord(instance.tools)) {
@@ -119,19 +121,26 @@ function host<A, E, F, S = never, const M extends readonly Pick<Mod<never, Error
         on('agent.offer', matchers['agent.offer'], ($, e, next) => serve($, instance, e, next, [bodies])).catch(($, e, next) => (next.called ? recover($, e, next) : { isOffered: false }));
     }
     if (Option.isSome(instance.render)) {
-        on('ui.render', { component: Struct.keys(Struct.omit(instance.render.value, ['state', 'latest', 'drawn'])) }, ($, e, next) => {
-            if (e.component === 'Placed') {
-                record($, instance.placed, e);
-            }
-            return drawComponent($, instance.render, e, next, () => start($, instance));
+        on('ui.render', { component: Struct.keys(Struct.omit(instance.render.value, ['state'])) }, ($, e, next) => {
+            const active = start($, instance);
+            return settle(active.runtime, active.ui.draw($.ui.resolve(e), e, next), next.signal);
         }).catch(recover);
     }
     if (Option.exists(instance.render, (table) => table.Backdrop !== undefined)) {
-        on('ui.pointer', ($, e, next) => pointer($, instance.render, e, next, () => start($, instance))).catch(recover);
+        on('ui.pointer', (_, e, next) => {
+            const active = MutableRef.get(instance.live);
+            return Option.isNone(active) ? next(e) : settle(active.value.runtime, active.value.ui.pointer(e, next), next.signal);
+        }).catch(recover);
     }
     const paneRows = Option.flatMapNullishOr(instance.render, Struct.get('Pane'));
     if (Option.isSome(paneRows)) {
-        on('ui.close', ($, e, next) => closePane(paneRows.value, e, next, () => start($, instance))).catch(recover);
+        on('ui.close', ($, e, next) => {
+            if (paneRows.value[e.id]?.closes === undefined) {
+                return next(e);
+            }
+            const active = start($, instance);
+            return settle(active.runtime, active.ui.closePane(e, next), next.signal);
+        }).catch(recover);
     }
     if (Option.isSome(instance.band)) {
         on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => drawBand($, instance, e, next)).catch(recover);
@@ -140,4 +149,5 @@ function host<A, E, F, S = never, const M extends readonly Pick<Mod<never, Error
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Agent, type Element, host, type Mod, type Render, reply, type Row, Tool };
+export type { Element } from '#/element';
+export { type Agent, host, type Mod, type Render, reply, type Row, Tool };

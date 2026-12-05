@@ -1,5 +1,5 @@
-import type { Args, Caught, EngineInterface, EventName, EventResult, Frozen, Next, On, RenderElement, RenderInput, StreamingEventName } from 'claude-code';
-import { Array, Effect, type FileSystem, Layer, ManagedRuntime, MutableRef, Option, type Path, type PlatformError, Predicate, Record, Ref, Struct } from 'effect';
+import type { Args, Caught, EngineInterface, EventName, EventResult, Frozen, Next, On, RenderElement, RenderInput, StreamingEventName, ThemeSetArgs } from 'claude-code';
+import { Effect, type FileSystem, Layer, ManagedRuntime, MutableRef, Option, type Path, type PlatformError, Predicate, Record, type Ref, Struct } from 'effect';
 import type { HttpClient } from 'effect/http';
 import type { KeyValueStore } from 'effect/persistence';
 import type { ChildProcessSpawner } from 'effect/process';
@@ -7,82 +7,73 @@ import { Engine } from '#/engine';
 import { dispatch, type Hook, settle } from '#/host/dispatch';
 import { makeEngine } from '#/host/engine';
 import { makePlatform } from '#/host/platform';
-import { follow, lower, type Mounted, makeDraft, makePanes, makePlaced, makeTheme } from '#/host/ui';
-import type { Agent, Mod, Tool } from '#/mod';
+import { makeUi } from '#/host/ui';
+import type { Agent, Mod, Render, Tool } from '#/mod';
 import { Ledger } from '#/session/ledger';
-import { Draft, Panes, Placed, Theme } from '#/ui';
+import { Ui } from '#/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Table<R, F> = { readonly [N in Exclude<EventName, StreamingEventName>]?: Hook<N, R, F> };
-type Provided = Engine | Ledger | Draft | Panes | Placed | Theme | FileSystem.FileSystem | HttpClient.HttpClient | KeyValueStore.KeyValueStore | ChildProcessSpawner.ChildProcessSpawner | Path.Path;
-interface Instance<A, E, F, S = never> {
+type Provided = Engine | Ledger | Ui | FileSystem.FileSystem | HttpClient.HttpClient | KeyValueStore.KeyValueStore | ChildProcessSpawner.ChildProcessSpawner | Path.Path;
+interface Live<A, E, S> {
+    readonly runtime: ManagedRuntime.ManagedRuntime<A | Provided, E | PlatformError.PlatformError>;
+    readonly ui: ReturnType<typeof makeUi<S, A | Provided>>;
+}
+interface Instance<A, E, F extends Error | { readonly _tag: string }, S = never> {
     readonly layer: Layer.Layer<A, E, Provided>;
     readonly tables: readonly Table<A | Provided, F | PlatformError.PlatformError>[];
     readonly tools: Record.ReadonlyRecord<string, Tool<A | Provided, F>>;
     readonly agents: Record.ReadonlyRecord<string, Agent>;
-    readonly live: MutableRef.MutableRef<Option.Option<ManagedRuntime.ManagedRuntime<A | Provided, E | PlatformError.PlatformError>>>;
+    readonly live: MutableRef.MutableRef<Option.Option<Live<A, E, S>>>;
     readonly turns: Parameters<typeof makeEngine>[1];
-    readonly theme: Parameters<typeof makeTheme>[1];
-    readonly placed: Parameters<typeof makePlaced>[1];
-    readonly render: Mounted<S, A | Provided, F>;
+    readonly observedTheme: Ref.Ref<readonly [revision: number, held: Option.Option<{ readonly plugin: string; readonly attributes: Frozen<ThemeSetArgs> }>]>;
+    readonly render: Option.Option<Render<S, A | Provided, F>>;
     readonly band: Option.Option<NonNullable<Mod<A, E, F, S>['band']> & { readonly rows: Option.Option.Value<Parameters<typeof makeEngine>[2]> }>;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function start<A, E, F, S>($: EngineInterface, instance: Instance<A, E, F, S>) {
+function start<A, E, F extends Error | { readonly _tag: string }, S>($: EngineInterface, instance: Instance<A, E, F, S>): Live<A, E, S> {
     return Option.getOrElse(MutableRef.get(instance.live), () => {
-        const made = follow($, instance.render).pipe(
+        const ui = makeUi($, {
+            ...(Option.isSome(instance.render) ? { render: instance.render.value } : {}),
+            ...(Option.isSome(instance.band) ? { band: instance.band.value } : {}),
+            observedTheme: instance.observedTheme,
+            run: (effect) => Option.match(MutableRef.get(instance.live), { onNone: () => start($, instance).runtime, onSome: Struct.get('runtime') }).runPromise(effect),
+        });
+        const made = ui.follow.pipe(
             Layer.provideMerge(instance.layer),
-            Layer.provideMerge(
-                Layer.mergeAll(
-                    Layer.effect(Engine, makeEngine($, instance.turns, Option.map(instance.band, Struct.get('rows')), instance.tools, instance.agents)),
-                    Ledger.layer,
-                    Layer.succeed(Draft)(makeDraft($)),
-                    Layer.succeed(Panes)(makePanes($, instance.render)),
-                    Layer.succeed(Placed)(makePlaced($, instance.placed)),
-                    Layer.succeed(Theme)(makeTheme($, instance.theme)),
-                ),
-            ),
+            Layer.provideMerge(Layer.mergeAll(Layer.effect(Engine, makeEngine($, instance.turns, Option.map(instance.band, Struct.get('rows')), instance.tools, instance.agents)), Ledger.layer, Layer.succeed(Ui)(ui.service))),
             Layer.provideMerge(makePlatform($)),
             ManagedRuntime.make,
         );
-        MutableRef.set(instance.live, Option.some(made));
+        const entry: Live<A, E, S> = { runtime: made, ui };
+        MutableRef.set(instance.live, Option.some(entry));
         made.runPromise(Effect.void).catch(() => {
-            MutableRef.compareAndSet(instance.live, Option.some(made), Option.none());
+            MutableRef.compareAndSet(instance.live, Option.some(entry), Option.none());
             return made.dispose();
         });
-        return made;
+        return entry;
     });
 }
 
-function serve<A, E, F, S, N extends Exclude<EventName, StreamingEventName>>(
+function serve<A, E, F extends Error | { readonly _tag: string }, S, N extends Exclude<EventName, StreamingEventName>>(
     $: EngineInterface,
     instance: Instance<A, E, F, S>,
     e: Frozen<Args<N>>,
     next: ((input: Frozen<Args<N>>) => Promise<EventResult<N>>) & Pick<Next<N>, 'budget' | 'event' | 'origin' | 'signal'>,
     tables: readonly { readonly [K in N]?: Hook<K, A | Provided, F | PlatformError.PlatformError> }[] = instance.tables,
 ) {
-    return settle(start($, instance), dispatch(tables, e, next), next.signal);
+    return settle(start($, instance).runtime, dispatch(tables, e, next), next.signal);
 }
 
-function drawBand<A, E, F, S>($: EngineInterface, instance: Instance<A, E, F, S>, e: Frozen<RenderInput<'AbovePrompt'>>, next: (e: Frozen<RenderInput<'AbovePrompt'>>) => Promise<RenderElement>) {
-    return Option.match(
-        instance.band.pipe(
-            Option.filter(() => !e.props.hasSurvey),
-            Option.map(({ rows, press }) =>
-                rows.pipe(
-                    Ref.getUnsafe,
-                    Record.values,
-                    Array.flatMap(Record.toEntries),
-                    Array.map(([key, label]) => ({ _tag: 'Button', key, label, onPress: () => Effect.forkDetach(Effect.catchCause(press(key), (cause) => Effect.logWarning('press failed', cause).pipe(Effect.annotateLogs({ key })))) }) as const),
-                ),
-            ),
-            Option.filter((children) => Array.isReadonlyArrayNonEmpty(children)),
-        ),
-        { onNone: () => next(e), onSome: (children) => lower($.ui.resolve(e), () => start($, instance), { _tag: 'Box', flexDirection: 'column', children }) },
-    );
+function drawBand<A, E, F extends Error | { readonly _tag: string }, S>($: EngineInterface, instance: Instance<A, E, F, S>, e: Frozen<RenderInput<'AbovePrompt'>>, next: ((e: Frozen<RenderInput<'AbovePrompt'>>) => Promise<RenderElement>) & Pick<Next, 'signal'>) {
+    const active = MutableRef.get(instance.live);
+    if (Option.isNone(active)) {
+        return next(e);
+    }
+    return settle(active.value.runtime, active.value.ui.drawBand($.ui.resolve(e), e, next), next.signal);
 }
 
 function recover<E, R>($: EngineInterface, e: E, next: ((e: E) => R) & Caught & Pick<Next, 'event' | 'signal'>) {
@@ -93,7 +84,7 @@ function recover<E, R>($: EngineInterface, e: E, next: ((e: E) => R) & Caught & 
     return next(e);
 }
 
-function registerHooks<A, E, F, S>(on: On, instance: Instance<A, E, F, S>) {
+function registerHooks<A, E, F extends Error | { readonly _tag: string }, S>(on: On, instance: Instance<A, E, F, S>) {
     const registrations = {
         'session.start': () => {
             on('session.start', ($, e, next) => serve($, instance, e, next)).catch(recover);

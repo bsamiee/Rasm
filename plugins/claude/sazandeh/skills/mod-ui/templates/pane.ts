@@ -1,12 +1,13 @@
-import { type Element, host } from '@rasm/claude-code/mod';
-import { Panes } from '@rasm/claude-code/ui';
+import type { Element } from '@rasm/claude-code/element';
+import { host } from '@rasm/claude-code/mod';
+import { Ui } from '@rasm/claude-code/ui';
 import type { On, RenderPropsOf } from 'claude-code';
-import { Context, Data, Duration, Effect, Layer, Option, type PlatformError, Predicate, Record, Stream, SubscriptionRef } from 'effect';
+import { Context, Data, Duration, Effect, Layer, Option, Predicate, Record, Stream, SubscriptionRef } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Stance = (typeof STANCES)[number];
-type Drawn = Element<Calls | Panes, PlatformError.PlatformError>;
+type Drawn = Element<Calls | Ui>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -44,8 +45,8 @@ class Calls extends Context.Service<Calls, { readonly held: SubscriptionRef.Subs
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const change = (update: (held: Held) => Held) => Calls.use(({ held }) => SubscriptionRef.update(held, update));
-const open = (id: string) => Panes.use((panes) => panes.open({ id }));
-const close = (id: string) => Panes.use((panes) => panes.close({ id }));
+const open = (id: string) => Ui.use(({ panes }) => panes.open({ id }));
+const close = (id: string) => Ui.use(({ panes }) => panes.close({ id }));
 const summary = (held: Held) => held.counts.map(([stance, calls]) => `${calls.length} ${stance}`).join(' · ');
 const band = (held: Held): Drawn => ({
     _tag: 'Box',

@@ -1,8 +1,9 @@
+import type { Element } from '@rasm/claude-code/element';
 import { Ledger, type Use } from '@rasm/claude-code/ledger';
-import { type Element, host } from '@rasm/claude-code/mod';
-import { Panes } from '@rasm/claude-code/ui';
+import { host } from '@rasm/claude-code/mod';
+import { Ui } from '@rasm/claude-code/ui';
 import type { On } from 'claude-code';
-import { Array, DateTime, Effect, HashMap, Layer, Option, Order, type PlatformError, Stream, SubscriptionRef } from 'effect';
+import { Array, DateTime, Effect, HashMap, Layer, Option, Order, Stream, SubscriptionRef } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -11,7 +12,7 @@ const BAND = 3;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const button = (use: Use): Element<Panes, PlatformError.PlatformError> => ({ _tag: 'Button', key: use.call, onPress: () => Panes.use((panes) => panes.open({ id: PANE }, { to: { key: use.call } })), children: { _tag: 'Text', wrap: 'truncate-end', children: use.tool } });
+const button = (use: Use): Element<Ui> => ({ _tag: 'Button', key: use.call, onPress: () => Ui.use(({ panes }) => panes.open({ id: PANE }, { to: { key: use.call } })), children: { _tag: 'Text', wrap: 'truncate-end', children: use.tool } });
 const line = (use: Use): Element => ({
     _tag: 'Box',
     key: use.call,
@@ -48,7 +49,7 @@ function register(on: On) {
                           _tag: 'Box',
                           flexDirection: 'row',
                           gap: 1,
-                          children: [{ _tag: 'Text', dimColor: true, children: 'running' }, ...running.slice(0, BAND).map(button), ...(running.length > BAND ? [{ _tag: 'Button', key: PANE, label: `+${running.length - BAND}`, onPress: () => Panes.use((panes) => panes.open({ id: PANE })) } as const] : [])],
+                          children: [{ _tag: 'Text', dimColor: true, children: 'running' }, ...running.slice(0, BAND).map(button), ...(running.length > BAND ? [{ _tag: 'Button', key: PANE, label: `+${running.length - BAND}`, onPress: () => Ui.use(({ panes }) => panes.open({ id: PANE })) } as const] : [])],
                       }),
             PromptHint: (_e, running, next) => (Array.isReadonlyArrayNonEmpty(running) ? next({ tail: 'ctrl+x tab reaches the running calls' }) : next()),
             Pane: {

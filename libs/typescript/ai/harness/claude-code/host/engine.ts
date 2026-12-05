@@ -1,4 +1,4 @@
-import type { AgentCallArgs, AgentInfo, AgentStatus, EngineInterface, InvalidatableEventName, NotifyOptions, SessionMessage, ToastOptions, ToolSpec, UiFocusArgs, UiScrollArgs } from 'claude-code';
+import type { AgentCallArgs, AgentInfo, AgentStatus, EngineInterface, InvalidatableEventName, NotifyOptions, SessionMessage, ToastOptions, ToolSpec } from 'claude-code';
 import { Array, ByteSize, type Data, Effect, Equivalence, Exit, Formatter, Function, HashSet, Match, Option, PlatformError, Record, Ref, Result, Semaphore, Struct, SubscriptionRef } from 'effect';
 import { call } from '#/host/call';
 import type { Agent } from '#/mod';
@@ -131,8 +131,6 @@ function makeEngine(
         deliver,
         invalidate: (event: InvalidatableEventName, loop?: Parameters<EngineInterface['ui']['invalidate']>[1]) => Effect.sync(() => $.ui.invalidate(event, loop)),
         compile: (bytes: Uint8Array) => call('wasm.compile', ByteSize.format(ByteSize.bytes(bytes.byteLength)), () => $.wasm.compile(bytes)),
-        focus: (args: UiFocusArgs) => Effect.asVoid(call('ui.focus', args.key, () => $.ui.focus(args), Struct.get('deny'))),
-        scroll: (args: UiScrollArgs) => Effect.asVoid(call('ui.scroll', args.in ?? Formatter.format(args.to), () => $.ui.scroll(args), Struct.get('deny'))),
         callTool: (args: AgentCallArgs) => call('agent.call', args.tool, (signal) => $.agent.call(args, { signal })),
         id: call('session.id', 'session', () => $.session.id()),
         cwd: call('session.cwd', 'session', () => $.session.cwd()),

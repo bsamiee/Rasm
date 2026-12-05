@@ -4,7 +4,7 @@ import { type Effect, Predicate } from 'effect';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Props<N extends ElementName> = Parameters<{ [S in RenderSurface]: N extends keyof Elements[S] ? Elements[S][N] : never }[RenderSurface]>[0];
-type Handler<T, R> = [T] extends [never] ? never : T extends (...args: infer A) => unknown ? (...args: A) => Effect.Effect<unknown, unknown, R> : T;
+type Handler<T, R> = [T] extends [never] ? never : T extends (...args: infer A) => unknown ? (...args: A) => Effect.Effect<unknown, Error | { readonly _tag: string }, R> : T;
 type Child<R> = Element<R> | Exclude<RenderChildren, readonly RenderChildren[]>;
 type Element<R = never> = {
     readonly [N in ElementName]: { readonly _tag: N } & {
