@@ -13,7 +13,7 @@
             "path": "../../data/object-storage/tsconfig.lib.json"
         },
         {
-            "path": "../../graphics/icons"
+            "path": "../../graphics/iconography"
         },
         {
             "path": "../../data/database"

@@ -1,12 +1,14 @@
 import { Buffer } from 'node:buffer';
 import { basename, resolve } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
-import { paint } from '@rasm/icons';
+import { Palette } from '@rasm/iconography/rendering/palette';
+import { Renderer } from '@rasm/iconography/rendering/renderer';
+import { Master } from '@rasm/iconography/source/master';
 import { generateManifestIconsEntry } from '@vite-pwa/assets-generator/api/generate-manifest-icons-entry';
 import { instructions } from '@vite-pwa/assets-generator/api/instructions';
 import { minimal2023Preset } from '@vite-pwa/assets-generator/presets/minimal-2023';
 import { formatRgb, oklch, rgb } from 'culori';
-import { Array, Cause, Deferred, Duration, Effect, Exit, FileSystem, Filter, Function, Match, Option, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Deferred, Duration, Effect, Exit, FileSystem, Filter, Function, Layer, Match, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { type ChildNode, list, parse } from 'postcss';
 import { type DevEnvironment, type HtmlTagDescriptor, normalizePath, type Plugin, type ResolvedConfig, type Rolldown } from 'vite';
 import type { WebAppManifest } from 'web-app-manifest';
@@ -75,52 +77,56 @@ const resolveColor = (declared: ReadonlyMap<string, string>, scheme: typeof Sche
 const manifestSizes = <A extends { readonly sizes: unknown }>(manifest: HeadOptions['manifest'], asset: A) => (manifest === undefined ? { ...asset, sizes: [] } : asset);
 const readThemeColor = (declared: Readonly<Record<typeof Scheme.Type, ReadonlyMap<string, string>>>, stylesheet: string, scheme: typeof Scheme.Type, token: string) =>
     Effect.fromOption(Option.flatMapNullishOr(resolveColor(declared[scheme], scheme, `var(${token})`), rgb), () => new Cause.NoSuchElementError(`${stylesheet} holds no ${scheme} color at ${token}`));
-const buildHeadAssets = Effect.fnUntraced(function* ({ root, base }: ResolvedConfig, { stylesheet, fill, background, icon = DEFAULT_ICON, manifest }: HeadOptions) {
-    const fs = yield* FileSystem.FileSystem;
-    const css = yield* fs.readFileString(resolve(root, stylesheet));
-    const { nodes } = yield* Effect.try({ try: () => parse(css, { from: stylesheet }), catch: (cause) => new Cause.UnknownError(cause, `stylesheet ${stylesheet}`) });
-    const [lightEntries, darkEntries] = Array.partition(collectDeclarations(nodes), ([scheme, prop, value]) => (scheme === 'light' ? Result.succeed([prop, value] as const) : Result.fail([prop, value] as const)));
-    const declared = { light: new Map(lightEntries), dark: new Map(darkEntries) } as const;
-    const [iconColor, light, dark] = yield* Effect.all([readThemeColor(declared, stylesheet, 'light', fill), readThemeColor(declared, stylesheet, 'light', background), readThemeColor(declared, stylesheet, 'dark', background)]);
-    const chrome = formatRgb(light);
-    const darkChrome = formatRgb(dark);
-    const painted = yield* paint([resolve(root, icon)], { color: iconColor });
-    const resizeOptions = { background: chrome, fit: 'contain' as const };
-    const generated = yield* Effect.tryPromise({
-        try: () =>
-            instructions({
-                imageResolver: Function.constant(Buffer.from(painted)),
-                imageName: basename(icon),
-                preset: {
-                    transparent: { ...manifestSizes(manifest, minimal2023Preset.transparent), padding: 0 },
-                    maskable: { ...manifestSizes(manifest, minimal2023Preset.maskable), resizeOptions },
-                    apple: { ...minimal2023Preset.apple, padding: 0, resizeOptions },
-                },
-                faviconPreset: '2023',
-                htmlLinks: { xhtml: false, includeId: false },
-                basePath: base,
-                resolveSvgName: Function.identity,
-            }),
-        catch: (cause) => new Cause.UnknownError(cause, `icon instructions of ${icon}`),
-    });
-    const iconEntries = { ...generated.favicon, ...generated.apple, ...generated.transparent, ...generated.maskable };
-    const icons = yield* Effect.all(
-        Record.map(iconEntries, (asset) => Effect.tryPromise({ try: asset.buffer, catch: (cause) => new Cause.UnknownError(cause, `icon ${asset.name} of ${icon}`) }).pipe(Effect.map((source) => ({ name: asset.name, mimeType: asset.mimeType, source })))),
-        { concurrency: 'unbounded' },
-    );
-    const links = Array.filterMap(Object.values({ ...generated.favicon, ...generated.apple }), ({ linkObject }) => (linkObject === undefined ? Result.failVoid : Result.succeed(headTag('link', Struct.omit(linkObject, ['id'])))));
-    const singleScheme = oklch(light).l < 0.5 ? 'only dark' : 'only light';
-    const themed =
-        chrome === darkChrome
-            ? [headTag('meta', { name: 'theme-color', content: chrome }), headTag('meta', { name: 'color-scheme', content: singleScheme })]
-            : [headTag('meta', { name: 'theme-color', content: chrome, media: '(prefers-color-scheme: light)' }), headTag('meta', { name: 'theme-color', content: darkChrome, media: '(prefers-color-scheme: dark)' }), headTag('meta', { name: 'color-scheme', content: 'light dark' })];
-    if (manifest === undefined) {
-        return { assets: icons, tags: [...links, ...themed] };
-    }
-    const href = `${base}${WEB_MANIFEST}`;
-    const serialized = yield* Effect.orDie(Schema.encodeEffect(WebManifest)({ short_name: manifest.name, display: 'standalone', start_url: base, theme_color: chrome, background_color: chrome, ...manifest, ...generateManifestIconsEntry('object', generated) }));
-    return { assets: { ...icons, [href]: { name: WEB_MANIFEST, mimeType: 'application/manifest+json', source: Buffer.from(serialized) } }, tags: [...links, headTag('link', { rel: 'manifest', href }), ...themed] };
-}, Effect.provide(layer));
+const buildHeadAssets = Effect.fnUntraced(
+    function* ({ root, base }: ResolvedConfig, { stylesheet, fill, background, icon = DEFAULT_ICON, manifest }: HeadOptions) {
+        const fs = yield* FileSystem.FileSystem;
+        const css = yield* fs.readFileString(resolve(root, stylesheet));
+        const { nodes } = yield* Effect.try({ try: () => parse(css, { from: stylesheet }), catch: (cause) => new Cause.UnknownError(cause, `stylesheet ${stylesheet}`) });
+        const [lightEntries, darkEntries] = Array.partition(collectDeclarations(nodes), ([scheme, prop, value]) => (scheme === 'light' ? Result.succeed([prop, value] as const) : Result.fail([prop, value] as const)));
+        const declared = { light: new Map(lightEntries), dark: new Map(darkEntries) } as const;
+        const [iconColor, light, dark] = yield* Effect.all([readThemeColor(declared, stylesheet, 'light', fill), readThemeColor(declared, stylesheet, 'light', background), readThemeColor(declared, stylesheet, 'dark', background)]);
+        const chrome = formatRgb(light);
+        const darkChrome = formatRgb(dark);
+        const [renderer, master, palette] = yield* Effect.all([Renderer, Master.fromFile(resolve(root, icon)), Schema.decodeEffect(Palette)({ color: iconColor })]);
+        const painted = yield* renderer.svg(master, { palette });
+        const resizeOptions = { background: chrome, fit: 'contain' as const };
+        const generated = yield* Effect.tryPromise({
+            try: () =>
+                instructions({
+                    imageResolver: Function.constant(Buffer.from(painted)),
+                    imageName: basename(icon),
+                    preset: {
+                        transparent: { ...manifestSizes(manifest, minimal2023Preset.transparent), padding: 0 },
+                        maskable: { ...manifestSizes(manifest, minimal2023Preset.maskable), resizeOptions },
+                        apple: { ...minimal2023Preset.apple, padding: 0, resizeOptions },
+                    },
+                    faviconPreset: '2023',
+                    htmlLinks: { xhtml: false, includeId: false },
+                    basePath: base,
+                    resolveSvgName: Function.identity,
+                }),
+            catch: (cause) => new Cause.UnknownError(cause, `icon instructions of ${icon}`),
+        });
+        const iconEntries = { ...generated.favicon, ...generated.apple, ...generated.transparent, ...generated.maskable };
+        const icons = yield* Effect.all(
+            Record.map(iconEntries, (asset) => Effect.tryPromise({ try: asset.buffer, catch: (cause) => new Cause.UnknownError(cause, `icon ${asset.name} of ${icon}`) }).pipe(Effect.map((source) => ({ name: asset.name, mimeType: asset.mimeType, source })))),
+            { concurrency: 'unbounded' },
+        );
+        const links = Array.filterMap(Object.values({ ...generated.favicon, ...generated.apple }), ({ linkObject }) => (linkObject === undefined ? Result.failVoid : Result.succeed(headTag('link', Struct.omit(linkObject, ['id'])))));
+        const singleScheme = oklch(light).l < 0.5 ? 'only dark' : 'only light';
+        const themed =
+            chrome === darkChrome
+                ? [headTag('meta', { name: 'theme-color', content: chrome }), headTag('meta', { name: 'color-scheme', content: singleScheme })]
+                : [headTag('meta', { name: 'theme-color', content: chrome, media: '(prefers-color-scheme: light)' }), headTag('meta', { name: 'theme-color', content: darkChrome, media: '(prefers-color-scheme: dark)' }), headTag('meta', { name: 'color-scheme', content: 'light dark' })];
+        if (manifest === undefined) {
+            return { assets: icons, tags: [...links, ...themed] };
+        }
+        const href = `${base}${WEB_MANIFEST}`;
+        const serialized = yield* Effect.orDie(Schema.encodeEffect(WebManifest)({ short_name: manifest.name, display: 'standalone', start_url: base, theme_color: chrome, background_color: chrome, ...manifest, ...generateManifestIconsEntry('object', generated) }));
+        return { assets: { ...icons, [href]: { name: WEB_MANIFEST, mimeType: 'application/manifest+json', source: Buffer.from(serialized) } }, tags: [...links, headTag('link', { rel: 'manifest', href }), ...themed] };
+    },
+    Effect.provide(Layer.provideMerge(Renderer.layer, layer)),
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
