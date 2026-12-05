@@ -37,10 +37,11 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
         );
         const readData = (data: bigint) => {
             const length = Number(native.CFDataGetLength(data));
-            return length > 0 ? ffi.toBuffer(native.CFDataGetBytePtr(data), length) : Buffer.alloc(0);
+            const bytes = length > 0 ? native.CFDataGetBytePtr(data) : 0n;
+            return bytes === 0n ? Buffer.alloc(0) : ffi.toBuffer(bytes, length);
         };
         const readNumber = (number: bigint): number | bigint => {
-            if (native.CFNumberIsFloatType(number) === 1) {
+            if (native.CFNumberIsFloatType(number) !== 0) {
                 const real = new Float64Array(1);
                 native.CFNumberGetValue(number, kCFNumberFloat64Type, real);
                 const [value = 0] = real;
@@ -80,7 +81,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
         const readers: ReadonlyMap<bigint, (ref: bigint) => Option.Option<Value>> = new Map([
             [native.CFStringGetTypeID(), (ref) => Option.some(readCFString(ref))],
             [native.CFNumberGetTypeID(), (ref) => Option.some(readNumber(ref))],
-            [native.CFBooleanGetTypeID(), (boolean) => Option.some(native.CFBooleanGetValue(boolean) === 1)],
+            [native.CFBooleanGetTypeID(), (boolean) => Option.some(native.CFBooleanGetValue(boolean) !== 0)],
             [native.CFDateGetTypeID(), (date) => DateTime.make(Math.round((native.CFDateGetAbsoluteTime(date) + epoch) * 1000))],
             [native.CFDataGetTypeID(), (ref) => Option.some(readData(ref))],
             [native.CFURLGetTypeID(), (url) => readCopied(native.CFURLCopyAbsoluteURL(url), (absolute) => Option.fromNullishOr(URL.parse(readCFString(native.CFURLGetString(absolute)))))],
@@ -163,8 +164,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                 ...Record.getSomes({ description }),
             });
         };
-        const readExecutable = (bundle: bigint): Option.Option<string> => {
-            using stack = new DisposableStack();
+        const readExecutable = (bundle: bigint, stack: DisposableStack): Option.Option<string> => {
             const executableUrl = native.CFBundleCopyExecutableURL(bundle);
             if (executableUrl === 0n) {
                 return Option.none();
@@ -189,7 +189,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                     return Option.none();
                 }
                 const adopted = stack.adopt(bundle, native.CFRelease);
-                return Option.map(readValue(native.CFBundleGetInfoDictionary(adopted)), (info) => ({ info, executable: readExecutable(adopted) }));
+                return Option.map(readValue(native.CFBundleGetInfoDictionary(adopted)), (info) => ({ info, executable: readExecutable(adopted, stack) }));
             });
         const decodePropertyList = (data: Uint8Array): Effect.Effect<Value, PlatformError.PlatformError> =>
             Effect.suspend(() => {
@@ -236,7 +236,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                 return Result.all([createString(domain, stack, 'writePreference'), createString(key, stack, 'writePreference'), encoded]).pipe(
                     Result.flatMap(([application, keyRef, held]) => {
                         native.CFPreferencesSetAppValue(keyRef, held, application);
-                        return native.CFPreferencesAppSynchronize(application) === 1 ? Result.void : Result.fail(PlatformError.systemError({ _tag: 'Unknown', module: CoreFoundation.key, method: 'writePreference', syscall: 'CFPreferencesAppSynchronize', pathOrDescriptor: `${domain} ${key}` }));
+                        return native.CFPreferencesAppSynchronize(application) === 0 ? Result.fail(PlatformError.systemError({ _tag: 'Unknown', module: CoreFoundation.key, method: 'writePreference', syscall: 'CFPreferencesAppSynchronize', pathOrDescriptor: `${domain} ${key}` })) : Result.void;
                     }),
                     Effect.fromResult,
                 );

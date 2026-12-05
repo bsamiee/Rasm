@@ -47,12 +47,20 @@ const READERS = {
 } satisfies Record.ReadonlyRecord<string, (view: DataView, offset: number) => number | bigint>;
 const DISJUNCTION = new Intl.ListFormat(undefined, { type: 'disjunction' });
 const ERRNO_NAMES: ReadonlyMap<number, string> = new Map([
-    ...Record.toEntries(constants.errno).map(([name, code]) => [code, name] as const),
     ...getSystemErrorMap()
         .entries()
+        .filter(([code]) => code < 0)
         .map(([code, [name]]) => [-code, name] as const),
+    ...Record.toEntries(constants.errno).map(([name, code]) => [code, name] as const),
 ]);
 const KERN_RETURN_NAMES: ReadonlyMap<number, keyof typeof sdk.enumerations.kern_return_t> = new Map(Record.toEntries(sdk.enumerations.kern_return_t).map(([name, value]) => [value, name] as const));
+const MACH_TAGS: ReadonlyMap<number, PlatformError.SystemErrorTag> = new Map([
+    [sdk.enumerations.kern_return_t.KERN_NO_ACCESS, 'PermissionDenied'],
+    [sdk.enumerations.kern_return_t.KERN_DENIED, 'PermissionDenied'],
+    [sdk.enumerations.kern_return_t.KERN_PROTECTION_FAILURE, 'PermissionDenied'],
+    [sdk.enumerations.kern_return_t.KERN_NOT_FOUND, 'NotFound'],
+    [sdk.enumerations.kern_return_t.KERN_OPERATION_TIMED_OUT, 'TimedOut'],
+]);
 const SECURITY_TAGS: ReadonlyMap<number, PlatformError.SystemErrorTag> = new Map([
     [sdk.constants.errSecItemNotFound, 'NotFound'],
     [sdk.constants.errSecCSStaticCodeNotFound, 'NotFound'],
@@ -98,10 +106,9 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             const message = end === -2 ? 'unknown error' : buffer.toString('utf-8', 0, end === -1 ? buffer.byteLength : end);
             return PlatformError.systemError({ _tag: classifyErrno(name), ...call, description: `${message} (${name ?? code})` });
         };
-        const { KERN_NO_ACCESS, KERN_DENIED } = sdk.enumerations.kern_return_t;
         const failMach = (call: Call, code: number) =>
             PlatformError.systemError({
-                _tag: code === KERN_NO_ACCESS || code === KERN_DENIED ? 'PermissionDenied' : 'Unknown',
+                _tag: MACH_TAGS.get(code) ?? 'Unknown',
                 ...call,
                 description: `${ffi.toString(native.mach_error_string(code)) ?? 'unknown Mach error'} (${KERN_RETURN_NAMES.get(code) ?? code})`,
             });
@@ -116,39 +123,27 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             using stack = new DisposableStack();
             const data = stack.adopt(external, native.CFRelease);
             const length = Number(native.CFDataGetLength(data));
-            return length > 0 ? ffi.toBuffer(native.CFDataGetBytePtr(data), length, false).toString('utf16le') : '';
+            const bytes = length > 0 ? native.CFDataGetBytePtr(data) : 0n;
+            return bytes === 0n ? '' : ffi.toBuffer(bytes, length, false).toString('utf16le');
         };
-        const describeCFError = (error: bigint): Option.Option<string> => {
-            if (error === 0n) {
-                return Option.none();
-            }
-            const description = native.CFErrorCopyDescription(error);
-            if (description === 0n) {
+        const readOwnedCFString = (ref: bigint): Option.Option<string> => {
+            if (ref === 0n) {
                 return Option.none();
             }
             using stack = new DisposableStack();
-            return Option.some(readCFString(stack.adopt(description, native.CFRelease)));
+            return Option.some(readCFString(stack.adopt(ref, native.CFRelease)));
         };
-        const failSecurity = (call: Call, status: number, error = 0n) => {
-            const description = Option.orElse(describeCFError(error), () => {
-                const message = native.SecCopyErrorMessageString(status, null);
-                if (message === 0n) {
-                    return Option.none();
-                }
-                using stack = new DisposableStack();
-                return Option.some(readCFString(stack.adopt(message, native.CFRelease)));
-            });
-            return PlatformError.systemError({
+        const describeCFError = (error: bigint): Option.Option<string> => (error === 0n ? Option.none() : readOwnedCFString(native.CFErrorCopyDescription(error)));
+        const failSecurity = (call: Call, status: number, error = 0n) =>
+            PlatformError.systemError({
                 _tag: SECURITY_TAGS.get(status) ?? 'Unknown',
                 ...call,
-                ...Record.getSomes({ description }),
+                ...Record.getSomes({ description: Option.orElse(describeCFError(error), () => readOwnedCFString(native.SecCopyErrorMessageString(status, null))) }),
             });
-        };
         return { ffi, native, symbols, send, readErrno, clearErrno, failPosix, failMach, failSecurity, readCFString, describeCFError };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
-    static readonly littleEndian = LITTLE_ENDIAN;
     static readonly scopedStack = Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
     static readonly minBytes = (fields: Record.ReadonlyRecord<string, Field>): number => Array.reduce(Record.values(fields), 0, (end, field) => Math.max(end, field.offset + (field.type === 'cstring' ? field.size : SCALAR_SIZES[field.type])));
     static readonly readInt32 = (buffer: Uint8Array, offset = 0): number => new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength).getInt32(offset, LITTLE_ENDIAN);
@@ -172,12 +167,9 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             );
         };
     static readonly decodeEnum = <const Name extends string, Value extends number | string>(group: Record.ReadonlyRecord<Name, Value>, value: [NoInfer<Value>] extends [number] ? number : [NoInfer<Value>] extends [string] ? string : never, call: Call): Effect.Effect<Name, PlatformError.PlatformError> =>
-        Option.match(
-            Record.findFirst(group, (member) => Object.is(member, value)),
-            {
-                onNone: () => PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `${value} matches none of ${DISJUNCTION.format(Record.keys(group))}` }),
-                onSome: ([name]) => Effect.succeed(name),
-            },
+        Record.findFirst(group, (member) => Object.is(member, value)).pipe(
+            Option.map(([name]) => name),
+            Effect.fromOption(() => PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `${value} matches none of ${DISJUNCTION.format(Record.keys(group))}` })),
         );
 }
 

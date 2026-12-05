@@ -111,7 +111,10 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
         const list: Effect.Effect<readonly ProcessSnapshot[], PlatformError.PlatformError> = Effect.suspend(() => {
             clearErrno();
             const initial = native.proc_listallpids(null, 0);
-            if (initial <= 0) {
+            if (initial < 0) {
+                return failPosix(call('list', 'proc_listallpids', 'all'));
+            }
+            if (initial === 0) {
                 const error = readErrno();
                 return error === 0 ? Effect.succeed([]) : failPosix(call('list', 'proc_listallpids', 'all'), error);
             }
@@ -120,7 +123,10 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             for (let attempt = 0; attempt < 4; attempt += 1) {
                 clearErrno();
                 listed = native.proc_listallpids(pids, pids.byteLength);
-                if (listed <= 0) {
+                if (listed < 0) {
+                    return failPosix(call('list', 'proc_listallpids', 'all'));
+                }
+                if (listed === 0) {
                     const error = readErrno();
                     if (error !== 0) {
                         return failPosix(call('list', 'proc_listallpids', 'all'), error);
@@ -153,6 +159,12 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
         const acquireCode = Effect.fnUntraced(function* (target: string | ProcessIdentity, method: string): Effect.fn.Return<bigint, PlatformError.PlatformError, Scope.Scope> {
             const stack = yield* Ffi.scopedStack;
             const held = new BigUint64Array(1);
+            const adoptLeaked = () => {
+                const [leaked = 0n] = held;
+                if (leaked !== 0n) {
+                    stack.adopt(leaked, native.CFRelease);
+                }
+            };
             if (Predicate.isString(target)) {
                 const representation = Buffer.from(target);
                 const url = native.CFURLCreateFromFileSystemRepresentation(null, representation, representation.byteLength, 0);
@@ -161,16 +173,14 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 }
                 const status = native.SecStaticCodeCreateWithPath(stack.adopt(url, native.CFRelease), 0, held);
                 if (status !== errSecSuccess) {
-                    const [leaked = 0n] = held;
-                    if (leaked !== 0n) {
-                        stack.adopt(leaked, native.CFRelease);
-                    }
+                    adoptLeaked();
                     return yield* failSecurity(call(method, 'SecStaticCodeCreateWithPath', target), status);
                 }
             } else {
                 const name = new Uint32Array(1);
                 const named = native.task_name_for_pid(task, target.pid, name);
                 if (named !== 0) {
+                    yield* verify(target, method);
                     return yield* failMach(call(method, 'task_name_for_pid', target.pid), named);
                 }
                 const [rawPort = 0] = name;
@@ -184,6 +194,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 const tokenCount = Uint32Array.of(TASK_AUDIT_TOKEN_COUNT);
                 const tokened = native.task_info(port, TASK_AUDIT_TOKEN, token, tokenCount);
                 if (tokened !== 0) {
+                    yield* verify(target, method);
                     return yield* failMach(call(method, 'task_info', target.pid), tokened);
                 }
                 const [writtenCount = 0] = tokenCount;
@@ -193,10 +204,8 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 const attributes = yield* Effect.fromResult(cf.createValue({ [sdk.strings.SecCodeCopyGuestWithAttributes.kSecGuestAttributeAudit]: new Uint8Array(token.buffer) }, stack));
                 const status = native.SecCodeCopyGuestWithAttributes(null, attributes, 0, held);
                 if (status !== errSecSuccess) {
-                    const [leaked = 0n] = held;
-                    if (leaked !== 0n) {
-                        stack.adopt(leaked, native.CFRelease);
-                    }
+                    adoptLeaked();
+                    yield* verify(target, method);
                     return yield* failSecurity(call(method, 'SecCodeCopyGuestWithAttributes', target.pid), status);
                 }
             }
@@ -217,9 +226,12 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             if (written <= 0) {
                 const error = readErrno();
                 yield* verify(process, method);
-                return yield* error === 0 ? PlatformError.systemError({ _tag: 'NotFound', ...call(method, 'proc_pidinfo', process.pid), description: `no process ${process.pid}` }) : failPosix(call(method, 'proc_pidinfo', process.pid), error);
+                if (written < 0 || error !== 0) {
+                    return yield* failPosix(call(method, 'proc_pidinfo', process.pid), error);
+                }
             }
             if (written !== info.length) {
+                yield* verify(process, method);
                 return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call(method, 'proc_pidinfo', process.pid), description: `proc_pidinfo wrote ${written} of ${info.length} bytes` });
             }
             yield* verify(process, method);
@@ -233,7 +245,9 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 const mib = Int32Array.of(CTL_KERN, KERN_PROCARGS2, process.pid);
                 const length = new BigUint64Array(1);
                 if (native.sysctl(mib, 3, null, length, null, 0n) !== 0) {
-                    return yield* failPosix(call('invocation', 'sysctl', process.pid));
+                    const error = readErrno();
+                    yield* verify(process, 'invocation');
+                    return yield* failPosix(call('invocation', 'sysctl', process.pid), error);
                 }
                 let area = Buffer.alloc(Math.max(Number(length[0] ?? 0n), 1024));
                 let filled = area;
@@ -245,6 +259,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                     }
                     const errno = readErrno();
                     if (errno !== constants.errno.ENOMEM || attempt === 3) {
+                        yield* verify(process, 'invocation');
                         return yield* failPosix(call('invocation', 'sysctl', process.pid), errno);
                     }
                     area = Buffer.alloc(Math.max(area.byteLength * 2, Number(length[0]), 1024));
@@ -280,7 +295,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                               Record.fromEntries(
                                   Array.filterMap(variables.slice(0, end).toReversed(), (variable) => {
                                       const equals = variable.indexOf('=');
-                                      return equals === -1 ? Result.failVoid : Result.succeed([variable.slice(0, equals), variable.slice(equals + 1)] as const);
+                                      return equals <= 0 ? Result.failVoid : Result.succeed([variable.slice(0, equals), variable.slice(equals + 1)] as const);
                                   }),
                               ),
                           );
@@ -298,8 +313,11 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             }),
             resourceUsage: Effect.fnUntraced(function* (process: ProcessIdentity) {
                 const usage = Buffer.alloc(rusage.size);
+                clearErrno();
                 if (native.proc_pid_rusage(process.pid, RUSAGE_INFO_V6, usage) !== 0) {
-                    return yield* failPosix(call('resourceUsage', 'proc_pid_rusage', process.pid));
+                    const error = readErrno();
+                    yield* verify(process, 'resourceUsage');
+                    return yield* failPosix(call('resourceUsage', 'proc_pid_rusage', process.pid), error);
                 }
                 yield* verify(process, 'resourceUsage');
                 const view = new DataView(usage.buffer, usage.byteOffset, usage.byteLength);
@@ -324,8 +342,8 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 const signed = yield* cf.readDictionary(adopted, sdk.strings.SecCodeCopySigningInformation, called);
                 const numbers = yield* Schema.decodeEffect(SigningNumbers)(signed);
                 const algorithm = (value: number) => Ffi.decodeEnum(SecCSDigestAlgorithm, value, called);
-                const kSecCodeInfoDigestAlgorithm = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(numbers.kSecCodeInfoDigestAlgorithm), algorithm));
-                const kSecCodeInfoDigestAlgorithms = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(numbers.kSecCodeInfoDigestAlgorithms), (values) => Effect.forEach(values, algorithm)));
+                const kSecCodeInfoDigestAlgorithm = numbers.kSecCodeInfoDigestAlgorithm === undefined ? Option.none() : Option.some(yield* algorithm(numbers.kSecCodeInfoDigestAlgorithm));
+                const kSecCodeInfoDigestAlgorithms = numbers.kSecCodeInfoDigestAlgorithms === undefined ? Option.none() : Option.some(yield* Effect.forEach(numbers.kSecCodeInfoDigestAlgorithms, algorithm));
                 return {
                     ...signed,
                     ...Option.getOrUndefined(Option.map(Option.fromUndefinedOr(numbers.kSecCodeInfoFlags), (bits) => ({ kSecCodeInfoFlags: decodeFlags(SecCodeSignatureFlags, bits) }))),
@@ -387,7 +405,13 @@ function decodeFlags<const Name extends string>(group: Record.ReadonlyRecord<Nam
         return acc | bit;
     });
     const remaining = value & ~known;
-    const unnamed = Predicate.isBigInt(bits) ? Array.unfold(remaining, (rest) => (rest === 0n ? Option.none() : Option.some([rest & -rest, rest & (rest - 1n)] as const))) : Array.unfold(remaining, (rest) => (rest === 0n ? Option.none() : Option.some([Number(rest & -rest), rest & (rest - 1n)] as const)));
+    const unnamed = Array.unfold(remaining, (rest) => {
+        if (rest === 0n) {
+            return Option.none();
+        }
+        const lowest = rest & -rest;
+        return Option.some([Predicate.isBigInt(bits) ? lowest : Number(lowest), rest & (rest - 1n)] as const);
+    });
     return [...named, ...unnamed];
 }
 const subject = (target: string | ProcessIdentity) => (Predicate.isString(target) ? target : target.pid);

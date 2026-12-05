@@ -2,7 +2,7 @@ import { closeSync } from 'node:fs';
 import { constants } from 'node:os';
 import { dirname, extname, isAbsolute, join } from 'node:path';
 import process from 'node:process';
-import { Array, Cause, ConfigProvider, Context, Duration, Effect, FileSystem, flow, Layer, Option, type PlatformError, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, flow, Layer, Option, PlatformError, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Host } from 'effect/net';
 import { CoreFoundation } from '#/core-foundation';
 import { Ffi } from '#/ffi';
@@ -51,8 +51,12 @@ class Job extends Context.Service<Job>()('@rasm/darwin/launchd/Job', {
         const [{ ffi, native, failPosix }, cf, files] = yield* Effect.all([Ffi, CoreFoundation, FileSystem.FileSystem]);
         const activateSocket = (name: string): Effect.Effect<Option.Option<readonly number[]>, PlatformError.PlatformError> =>
             Effect.suspend(() => {
-                const slots = new BigUint64Array(2);
-                const code = native.launch_activate_socket(name, slots, slots.subarray(1));
+                if (name.includes('\0')) {
+                    return PlatformError.badArgument({ module: Job.key, method: 'activateSocket', description: 'socket name contains NUL byte' });
+                }
+                const fdsPtr = new BigUint64Array(1);
+                const countPtr = new BigUint64Array(1);
+                const code = native.launch_activate_socket(name, fdsPtr, countPtr);
                 if (code === constants.errno.ESRCH) {
                     return Effect.succeedNone;
                 }
@@ -60,7 +64,8 @@ class Job extends Context.Service<Job>()('@rasm/darwin/launchd/Job', {
                     return failPosix({ module: Job.key, method: 'activateSocket', syscall: 'launch_activate_socket', pathOrDescriptor: name }, code);
                 }
                 using stack = new DisposableStack();
-                const [listed = 0n, count = 0n] = slots;
+                const [listed = 0n] = fdsPtr;
+                const [count = 0n] = countPtr;
                 const fds = listed === 0n ? 0n : stack.adopt(listed, native.free);
                 return Effect.succeedSome<readonly number[]>(fds === 0n || count === 0n ? [] : Array.fromIterable(new Int32Array(ffi.toArrayBuffer(fds, Number(count) * Int32Array.BYTES_PER_ELEMENT))));
             });
@@ -81,8 +86,11 @@ class Job extends Context.Service<Job>()('@rasm/darwin/launchd/Job', {
             );
         const declares = Effect.fnUntraced(function* ({ bundle, plist }: { readonly bundle: string; readonly plist: string }) {
             const agent = yield* files.readFile(plist).pipe(Effect.flatMap(cf.decodePropertyList), Effect.flatMap(Schema.decodeUnknownEffect(Agent)));
-            yield* Effect.fromOption(Option.firstSomeOf([agent.bundleProgram, agent.program, Option.flatMap(agent.programArguments, Array.head)]), () => new Cause.NoSuchElementError(`${plist} names no program`));
-            const installed = yield* Effect.findFirstFilter(resolveCandidates(bundle, agent), resolveRealPath);
+            const candidates = resolveCandidates(bundle, agent);
+            if (!Array.isReadonlyArrayNonEmpty(candidates)) {
+                return yield* new Cause.NoSuchElementError(`${plist} names no program`);
+            }
+            const installed = yield* Effect.findFirstFilter(candidates, resolveRealPath);
             return Option.contains(installed, execPath) ? Result.succeed({ bundle, plist, agent }) : Result.failVoid;
         });
         const job = yield* Effect.findFirstFilter(
@@ -107,11 +115,11 @@ class Job extends Context.Service<Job>()('@rasm/darwin/launchd/Job', {
         );
         const socketPaths = Array.getSomes(Array.map(socketEntries, Struct.get('path')));
         const activateAll = Effect.fnUntraced(function* (names: readonly string[]) {
-            let adopted = false;
-            const release = (fds: Option.Option<readonly number[]>) => (adopted ? Effect.void : closeDescriptors(fds));
-            const groups = yield* Effect.forEach(names, (name) => Effect.acquireRelease(activateSocket(name), release));
+            const groups = yield* Effect.forEach(names, (name) => Effect.acquireRelease(activateSocket(name), closeOnFailure));
             const flattened = Option.all(groups).pipe(Option.map(Array.flatten), Option.filter(Array.isReadonlyArrayNonEmpty<number>));
-            adopted = Option.isSome(flattened);
+            if (Option.isNone(flattened)) {
+                yield* Effect.forEach(groups, closeDescriptors, { discard: true });
+            }
             return flattened;
         }, Effect.scoped);
         const descriptors = yield* agent.sockets.pipe(Option.map(Record.keys), Option.filter(Array.isReadonlyArrayNonEmpty<string>), Option.map(activateAll), Effect.transposeOption, Effect.map(Option.flatten));
@@ -156,19 +164,15 @@ const resolveArgumentPath = (first: string): readonly string[] => {
     }
     return first.includes('/') ? [join('/', first)] : Array.map(STANDARD_PATHS, (dir) => join(dir, first));
 };
-const resolveCandidates = (bundle: string, agent: typeof Agent.Type): readonly string[] =>
-    Option.match(agent.bundleProgram, {
-        onSome: (program) => [join(bundle, program)],
-        onNone: () =>
-            Option.match(agent.program, {
-                onSome: (program) => (isAbsolute(program) ? [program] : []),
-                onNone: () =>
-                    Option.match(Option.flatMap(agent.programArguments, Array.head).pipe(Option.filter((first) => first.length > 0)), {
-                        onNone: () => [],
-                        onSome: resolveArgumentPath,
-                    }),
-            }),
-    });
+const nonEmpty = (value: Option.Option<string>) => Option.filter(value, (text) => text.length > 0);
+const resolveCandidates = (bundle: string, agent: typeof Agent.Type): readonly string[] => {
+    const bundled = nonEmpty(agent.bundleProgram);
+    if (Option.isSome(bundled)) {
+        return [join(bundle, bundled.value)];
+    }
+    const program = Option.firstSomeOf([nonEmpty(agent.program), nonEmpty(Option.flatMap(agent.programArguments, Array.head))]);
+    return Option.match(program, { onNone: () => [], onSome: resolveArgumentPath });
+};
 const closeFd = Option.liftThrowable(closeSync);
 const closeDescriptors = (fds: Option.Option<readonly number[]>) =>
     Option.match(fds, {
@@ -180,6 +184,8 @@ const closeDescriptors = (fds: Option.Option<readonly number[]>) =>
                 }
             }),
     });
+
+const closeOnFailure = (fds: Option.Option<readonly number[]>, exit: Exit.Exit<unknown, unknown>) => (Exit.isFailure(exit) ? closeDescriptors(fds) : Effect.void);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -50,18 +50,18 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                 native.dispatch_source_cancel(source);
                 native.dispatch_release(source);
             });
-        const acquirePressureSource = (bridge: string) =>
+        const acquirePressureSource = (method: string, bridge: string) =>
             Effect.acquireRelease(
                 Effect.suspend(() => {
                     const context = native.strdup(bridge);
                     if (context === 0n) {
-                        return failPosix(call('changes', 'strdup', bridge));
+                        return failPosix(call(method, 'strdup', bridge));
                     }
                     const { _dispatch_source_type_memorypressure: memoryPressureType } = symbols;
                     const source = native.dispatch_source_create(memoryPressureType, 0n, ALL_PRESSURES, native.dispatch_get_global_queue(BigInt(DISPATCH_QUEUE_PRIORITY_DEFAULT), 0n));
                     if (source === 0n) {
                         native.free(context);
-                        return PlatformError.systemError({ _tag: 'Unknown', ...call('changes', 'dispatch_source_create', bridge) });
+                        return PlatformError.systemError({ _tag: 'Unknown', ...call(method, 'dispatch_source_create', bridge) });
                     }
                     native.dispatch_set_context(source, context);
                     native.dispatch_set_finalizer_f(source, native.free.pointer);
@@ -91,7 +91,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                 const levels = yield* cf.readValue(stack.adopt(detailed, native.CFRelease)).pipe(Option.getOrUndefined, Schema.decodeUnknownEffect(Advisory));
                 return yield* Effect.all(Record.map(levels, (level, factor) => Ffi.decodeEnum(IOSystemLoadAdvisoryLevel, level, call('advisory', 'IOCopySystemLoadAdvisoryDetailed', factor))));
             }).pipe(Effect.scoped),
-            lowPowerMode: Effect.sync(() => send.isLowPowerModeEnabled(processInfo) === 1),
+            lowPowerMode: Effect.sync(() => send.isLowPowerModeEnabled(processInfo) !== 0),
             power: Effect.gen(function* () {
                 const stack = yield* Ffi.scopedStack;
                 const blob = native.IOPSCopyPowerSourcesInfo();
@@ -109,7 +109,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                 const sources = yield* Effect.forEach(descriptions, (description) => cf.readDictionary(description, IOPSGetPowerSourceDescription, call('power', 'IOPSGetPowerSourceDescription')));
                 const type = yield* Effect.fromOption(cf.readValue(native.IOPSGetProvidingPowerSourceType(blob)).pipe(Option.filter(Predicate.isString)), () => PlatformError.systemError({ _tag: 'InvalidData', ...call('power', 'IOPSGetProvidingPowerSourceType'), description: 'returned no CFString' }));
                 const rawAdapter = native.IOPSCopyExternalPowerAdapterDetails();
-                const adapter = yield* Effect.transposeOption(Option.map(rawAdapter === 0n ? Option.none() : Option.some(stack.adopt(rawAdapter, native.CFRelease)), (ref) => cf.readDictionary(ref, IOPSCopyExternalPowerAdapterDetails, call('power', 'IOPSCopyExternalPowerAdapterDetails'))));
+                const adapter = rawAdapter === 0n ? Option.none() : Option.some(yield* cf.readDictionary(stack.adopt(rawAdapter, native.CFRelease), IOPSCopyExternalPowerAdapterDetails, call('power', 'IOPSCopyExternalPowerAdapterDetails')));
                 return {
                     providing: yield* Ffi.decodeEnum(IOPSGetProvidingPowerSourceType, type, call('power', 'IOPSGetProvidingPowerSourceType')),
                     warning: yield* Ffi.decodeEnum(IOPSLowBatteryWarningLevel, native.IOPSGetBatteryWarningLevel(), call('power', 'IOPSGetBatteryWarningLevel')),
@@ -121,20 +121,20 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
         };
         const pressure = Effect.all({ memory: readers.memory, thermal: readers.thermal, advisory: readers.advisory, lowPowerMode: readers.lowPowerMode });
         const state = Effect.all(readers);
-        const observe = <A, E>(names: readonly string[], read: Effect.Effect<A, E>) =>
+        const observe = <A, E>(method: string, names: readonly string[], read: Effect.Effect<A, E>) =>
             Stream.unwrap(
                 Effect.gen(function* () {
                     const bridge = `${moduleKey()}/${yield* random.uuidV7()}`;
                     const posted = yield* notification.watch([bridge, 'com.apple.system.lowpowermode', ...names]);
-                    yield* acquirePressureSource(bridge);
+                    yield* acquirePressureSource(method, bridge);
                     return Stream.concat(
                         Stream.fromEffect(read),
                         Stream.mapEffect(posted, () => read),
                     ).pipe(Stream.changes);
                 }),
             );
-        const pressureChanges = observe([notify.kIOSystemLoadAdvisoryNotifyName, thermal], pressure);
-        const changes = observe(Record.values(notify), state);
+        const pressureChanges = observe('pressureChanges', [notify.kIOSystemLoadAdvisoryNotifyName, thermal], pressure);
+        const changes = observe('changes', Record.values(notify), state);
         return { ...readers, pressure, state, pressureChanges, changes };
     }),
 }) {

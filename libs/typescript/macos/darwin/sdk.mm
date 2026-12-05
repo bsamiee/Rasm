@@ -132,6 +132,9 @@ auto number(const Value value) -> std::string {
 auto text(const std::string_view value) -> std::string { return std::format("{:?}", value); }
 
 auto text(const CFStringRef value) -> std::string {
+    if (value == nullptr) {
+        __builtin_verbose_trap("sdk", "CFStringRef is null");
+    }
     const CFIndex length = CFStringGetLength(value);
     if (length < 0) {
         __builtin_verbose_trap("sdk", "CFStringGetLength returned a negative length");
@@ -519,7 +522,7 @@ int main() {
                     CONSTANT(kSecCodeSignatureHashSHA512))),
         GROUP(strings,
               GROUP(paths, TEXT(_PATH_STDPATH)),
-              GROUP(CFBundle, TEXT(kCFBundleIdentifierKey), TEXT(kCFBundleVersionKey), TEXT(kCFBundleNameKey), TEXT(kCFBundleExecutableKey)),
+              GROUP(CFBundle, TEXT(kCFBundleIdentifierKey)),
               GROUP(launchd,
                     TEXT(LAUNCH_JOBKEY_LABEL),
                     TEXT(LAUNCH_JOBKEY_BUNDLEPROGRAM),

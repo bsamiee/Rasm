@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { closeSync } from 'node:fs';
 import { Socket } from 'node:net';
-import { Array, Cause, Context, Effect, Function, Layer, Option, PlatformError, Queue, Stream } from 'effect';
+import { Array, Cause, Context, Effect, Function, Layer, PlatformError, Queue, Stream } from 'effect';
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
@@ -48,7 +48,7 @@ class DarwinNotification extends Context.Service<DarwinNotification>()('@rasm/da
         const readCheck = Effect.fnUntraced(function* (method: string, name: string, token: number) {
             const changed = new Int32Array(1);
             yield* invoke(method, name, native.notify_check, token, changed);
-            return changed[0] === 1;
+            return changed[0] !== 0;
         });
         const post = Effect.fnUntraced(function* (name: string) {
             const token = yield* acquireToken('post', name, native.notify_register_check, name);
@@ -79,14 +79,10 @@ class DarwinNotification extends Context.Service<DarwinNotification>()('@rasm/da
             const [held = -1] = descriptor;
             const { fd, socket } = yield* duplicateSocket(held);
             const read = call('watch', 'read', fd);
-            return streamTokens(socket, read).pipe(
-                Stream.mapEffect((token) =>
-                    Option.match(Option.fromUndefinedOr(byToken.get(token)), {
-                        onNone: () => PlatformError.systemError({ _tag: 'InvalidData', ...read, description: `token ${token} matches no watched notification` }),
-                        onSome: Effect.succeed,
-                    }),
-                ),
-            );
+            return Stream.mapEffect(streamTokens(socket, read), (token) => {
+                const name = byToken.get(token);
+                return name === undefined ? PlatformError.systemError({ _tag: 'InvalidData', ...read, description: `token ${token} matches no watched notification` }) : Effect.succeed(name);
+            });
         });
         return { post, register, watch };
     }),
@@ -145,8 +141,10 @@ const streamTokens = (socket: Socket, read: Call) =>
             Queue.failCauseUnsafe(queue, Cause.fail(PlatformError.systemError({ _tag: 'Unknown', ...read, cause })));
         };
         const onEnd = () => {
-            if (held > 0) {
-                Queue.failCauseUnsafe(queue, Cause.fail(PlatformError.systemError({ _tag: 'UnexpectedEof', ...read, description: `notification stream ended after ${held} of ${Int32Array.BYTES_PER_ELEMENT} bytes` })));
+            const trailing = held;
+            held = 0;
+            if (trailing > 0) {
+                Queue.failCauseUnsafe(queue, Cause.fail(PlatformError.systemError({ _tag: 'UnexpectedEof', ...read, description: `notification stream ended after ${trailing} of ${Int32Array.BYTES_PER_ELEMENT} bytes` })));
             } else {
                 Queue.endUnsafe(queue);
             }

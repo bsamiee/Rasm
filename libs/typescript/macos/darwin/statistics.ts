@@ -93,7 +93,7 @@ const readProcess = Effect.fnUntraced(function* ({ native, readErrno, clearErrno
     const info = Buffer.alloc(taskinfoStruct.size);
     clearErrno();
     const written = native.proc_pidinfo(process.pid, PROC_PIDTASKINFO, 0n, info, info.length);
-    if (written <= 0) {
+    if (written < 0 || (written === 0 && readErrno() !== 0)) {
         return yield* failPosix(call);
     }
     if (written !== info.length) {
@@ -106,12 +106,15 @@ const readProcess = Effect.fnUntraced(function* ({ native, readErrno, clearErrno
     }
     let held = 0;
     if (needed > 0) {
-        let capacity = Math.max(needed, fdinfoStruct.size);
+        let capacity = Math.max(needed + fdinfoStruct.size * 16, fdinfoStruct.size * 16);
         for (let attempt = 0; attempt < 4; attempt += 1) {
             const buffer = Buffer.alloc(capacity);
             clearErrno();
             held = native.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, buffer, buffer.length);
-            if (held <= 0) {
+            if (held < 0) {
+                return yield* failPosix(call);
+            }
+            if (held === 0) {
                 const error = readErrno();
                 if (error !== 0) {
                     return yield* failPosix(call, error);

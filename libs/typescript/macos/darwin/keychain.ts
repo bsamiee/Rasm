@@ -39,7 +39,7 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
                     onSuccess: (encoded) => run(encoded, stack),
                 });
             });
-        const decodeResult = (ref: bigint, keyClass: boolean) => (ref === 0n ? Option.none<Value>() : Option.map(cf.readValue(ref), (value) => decodeItem(value, keyClass)));
+        const decodeResult = (ref: bigint, keyClass: boolean | undefined) => (ref === 0n ? Option.none<Value>() : Option.map(cf.readValue(ref), (value) => decodeItem(value, keyClass)));
         return {
             copyMatching: (query: Attributes) =>
                 withEncoded(query, (encoded, stack) => {
@@ -48,7 +48,7 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
                     const [found = 0n] = result;
                     const adopted = found === 0n ? 0n : stack.adopt(found, native.CFRelease);
                     if (status === errSecSuccess) {
-                        return Effect.succeed(decodeResult(adopted, expectsKeyClass(query)));
+                        return Effect.succeed(decodeResult(adopted, classifyQuery(query)));
                     }
                     return status === errSecItemNotFound ? Effect.succeedNone : fail('copyMatching', 'SecItemCopyMatching', status);
                 }),
@@ -59,7 +59,7 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
                     const status = native.SecItemAdd(encoded, result);
                     const added = result?.[0] ?? 0n;
                     const adopted = added === 0n ? 0n : stack.adopt(added, native.CFRelease);
-                    return status === errSecSuccess ? Effect.succeed(decodeResult(adopted, expectsKeyClass(attributes))) : fail('add', 'SecItemAdd', status);
+                    return status === errSecSuccess ? Effect.succeed(decodeResult(adopted, classifyQuery(attributes))) : fail('add', 'SecItemAdd', status);
                 }),
             update: (query: Attributes, attributes: Attributes) =>
                 Effect.suspend(() => {
@@ -86,13 +86,19 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isPlainRecord = (value: Value): value is Record.ReadonlyRecord<string, Value> => Predicate.isObject(value) && Object.getPrototypeOf(value) === Object.prototype;
-const expectsKeyClass = (attributes: Attributes) => attributes.kSecClass === 'kSecClassKey' || attributes.kSecClass === 'kSecClassIdentity' || attributes.kSecClass === SEC_CLASS.values.kSecClassKey || attributes.kSecClass === SEC_CLASS.values.kSecClassIdentity;
-const isKeyItem = (value: Record.ReadonlyRecord<string, Value>, keyClass: boolean) => {
+const classifyQuery = (attributes: Attributes): boolean | undefined => {
+    const cls = attributes.kSecClass;
+    return cls === undefined ? undefined : cls === 'kSecClassKey' || cls === 'kSecClassIdentity' || cls === SEC_CLASS.values.kSecClassKey || cls === SEC_CLASS.values.kSecClassIdentity;
+};
+const isKeyItem = (value: Record.ReadonlyRecord<string, Value>, keyClass: boolean | undefined) => {
     const rawClass = value[SEC_CLASS.key];
     if (rawClass !== undefined) {
         return rawClass === SEC_CLASS.values.kSecClassKey || rawClass === SEC_CLASS.values.kSecClassIdentity;
     }
-    if (keyClass || KEY_CLASS_RAW_KEY in value) {
+    if (keyClass !== undefined) {
+        return keyClass;
+    }
+    if (KEY_CLASS_RAW_KEY in value) {
         return true;
     }
     const rawType = value[TYPE_RAW_KEY];
@@ -108,7 +114,7 @@ const encodeAttributes = (attributes: Attributes): Record.ReadonlyRecord<string,
             return Result.succeed([spec.value, Predicate.isString(held) ? (spec.encoded.get(held) ?? held) : held] as const);
         }),
     );
-const decodeItem = (value: Value, keyClass: boolean): Value => {
+const decodeItem = (value: Value, keyClass: boolean | undefined): Value => {
     if (Array.isArray<Value>(value)) {
         return Array.map(value, (element) => decodeItem(element, keyClass));
     }
