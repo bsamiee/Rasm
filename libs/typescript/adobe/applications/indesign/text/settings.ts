@@ -1,5 +1,5 @@
-import type { HostError } from '@rasm/object-model/host-error';
 import { Digits } from '@rasm/format/digits';
+import type { HostError } from '@rasm/object-model/host-error';
 import type { Unmatched } from '@rasm/search/unmatched';
 import { TextStyle } from '@rasm/typography/style/text';
 import type { CharacterDirectionOptions, DigitsTypeOptions, InDesignDOMObject, Justification, KashidasOptions, Leading, PageSideOptions, ParagraphDirectionOptions, ParagraphJustificationOptions, SingleWordJustification, Text, TextDefault } from 'adobe:indesign';
