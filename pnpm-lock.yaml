@@ -1591,28 +1591,6 @@ importers:
         specifier: 'catalog:'
         version: 4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d)
 
-  libs/typescript/graphics/icons:
-    dependencies:
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../system/process
-      image-size:
-        specifier: 'catalog:'
-        version: 2.2.0
-    devDependencies:
-      '@types/culori':
-        specifier: 'catalog:'
-        version: 4.0.1
-      '@types/node':
-        specifier: 'catalog:'
-        version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
-      culori:
-        specifier: 'catalog:'
-        version: 4.0.2
-      effect:
-        specifier: 'catalog:'
-        version: 4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d)
-
   libs/typescript/graphics/typography:
     dependencies:
       '@noble/hashes':
@@ -1884,9 +1862,9 @@ importers:
       '@rasm/database':
         specifier: workspace:*
         version: link:../../data/database
-      '@rasm/icons':
+      '@rasm/iconography':
         specifier: workspace:*
-        version: link:../../graphics/icons
+        version: link:../../graphics/iconography
       '@rasm/object-storage':
         specifier: workspace:*
         version: link:../../data/object-storage
@@ -3634,30 +3612,6 @@ importers:
       vite:
         specifier: 'catalog:'
         version: 8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
-      vitest:
-        specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))
-
-  tests/libs/typescript/graphics/icons:
-    devDependencies:
-      '@effect/platform-node':
-        specifier: 'catalog:'
-        version: 4.2.0(effect@4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d))(redis@6.3.1(@opentelemetry/api@1.10.0))
-      '@effect/vitest':
-        specifier: 'catalog:'
-        version: 4.2.0(effect@4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d))(vitest@5.1.2)
-      '@rasm/icons':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/graphics/icons
-      '@types/node':
-        specifier: 'catalog:'
-        version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
-      effect:
-        specifier: 'catalog:'
-        version: 4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d)
-      sharp:
-        specifier: 'catalog:'
-        version: 0.35.5(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))

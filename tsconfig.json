@@ -36,9 +36,6 @@
             "path": "./libs/typescript/graphics/iconography"
         },
         {
-            "path": "./libs/typescript/graphics/icons"
-        },
-        {
             "path": "./libs/typescript/web/hosting"
         },
         {
@@ -238,9 +235,6 @@
         },
         {
             "path": "./libs/typescript/developer/vite"
-        },
-        {
-            "path": "./tests/libs/typescript/graphics/icons"
         },
         {
             "path": "./tests/libs/typescript/adobe/platform/uxp"
