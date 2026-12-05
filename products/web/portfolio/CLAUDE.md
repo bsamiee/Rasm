@@ -28,8 +28,8 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 
 [CONTRACT]: `HttpApiBuilder` serves and `AtomHttpApi` calls one `Api` over `StoredPortfolio`, editor encodes resolved `Portfolio` into each payload:
 - Expected failures are `HttpApiError` variants and `Schema.TaggedError` classes with `httpApiStatus`, clients match `_tag`
-- `Owner` is an `HttpApiMiddleware.Service` accepting owner sessions over every endpoint except asset `read`
-- `Owner` refuses a request with a body when its `Sec-Fetch-Site` is not `same-origin`
+- `Session.RequireAllowed` is an `HttpApiMiddleware.Service` accepting allowed sessions over every endpoint except asset `read`
+- `Identity.requireAllowedLayer` refuses cross-origin unsafe requests via `Security.crossOriginProtection`
 - Asset `read` types its path and failures in `Api` and answers with the ranged `HttpServerResponse` from `ObjectStorage.serve`
 - Rendered page is the only `HttpRouter` route
 - Asset `begin` records an upload attempt and its object keys, `sign` presigns requests for an open attempt's keys, `complete` checks every object and publishes the asset
@@ -56,7 +56,7 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 
 ## [04]-[PAGE]
 
-[RENDER]: Worker and Node entry stream `Site` as one document through `Template.render`, its head holding the tags of built `index.html`, and browsers hydrate the same document through `hydrate`:
+[RENDER]: Worker and Node entry stream `Site` as one document through `Renderer.render`, its head holding the tags of built `index.html`, and browsers hydrate the same document through `hydrate`:
 - Served markup holds published document and session alone, drafts reach a browser through owner endpoints
 - `Site` renders `<title>` and the description `<meta>`, which React places in the document head, and `index.html` states neither
 - `site/state.ts` holds the page state as atoms: bootstrap value, editor view, preview, and the document published in this session
@@ -125,20 +125,19 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 ## [07]-[HOSTING]
 
 [DECLARATION]: `hosting.config.ts` declares the app once as a `WebApp`, and every runtime, projection, and deployment reads it:
-- `DB` is a `sqlite` store and `BUCKET` a `bucket` with its lifecycle rules and the CORS rule direct uploads need
-- `allowed` holds the addresses a sign-in accepts, `limits` the CPU count and memory of a container
-- `targets` holds `Cloudflare` alone
-- `cloudflare({ config: cloudflareConfig(hosting, config) })` in `vite.config.ts` projects the `WebApp`, adding the assets binding and `MODE`
+- `DB` is a `Sqlite` store and `BUCKET` a `Bucket` with its lifecycle rules and the CORS rule direct uploads need
+- `access.allowedEmails` holds the addresses a sign-in accepts; deployment targets and container resource limits sit in `@rasm/infra`
+- `cloudflare.config.ts` projects the `WebApp` through `cloudflareConfig` of `@rasm/web-hosting/cloudflare/config`, adding the assets binding and `APP_ENVIRONMENT`
 - `AWS_*` text bindings sign against miniflare route `CorePaths.R2_S3`, and deploy replaces them with an issued R2 token
 - Worker and Node load the same `server/main.ts`, which imports `hosting.config.ts` directly
 - `tsconfig.json` references one program per runtime: `tsconfig.app.json` browser code, `tsconfig.node.json` tool configs
 - `tsconfig.worker.json` checks `server/main.ts` under the `workerd` condition with the server-rendered views it reaches
-- `nx install @rasm/portfolio` applies stack `portfolio-disposable.local.rasm.localhost` on the local engine
-- `nx run @rasm/portfolio:deploy--pulumi --stack=portfolio-disposable.cloudflare` applies one stack, `-c release` the production stack `portfolio.cloudflare`, and no `--stack` every stack
-- `nx run @rasm/portfolio:dry-run--pulumi --stack=portfolio-disposable.cloudflare` previews one stack over the Build Output on disk, running no build and no `@rasm/infra` stack
+- `nx install @rasm/portfolio` applies stack `portfolio-preview.local.rasm.localhost` on the local engine
+- `nx run @rasm/portfolio:deploy--pulumi --stack=portfolio-preview.cloudflare` applies one stack, `-c release` the production stack `portfolio.cloudflare`, and no `--stack` every stack
+- `nx run @rasm/portfolio:dry-run--pulumi --stack=portfolio-preview.cloudflare` previews one stack over the Build Output on disk, running no build and no `@rasm/infra` stack
 - Stack `<app>.cloudflare` deploys the built Worker with every binding its Build Output states
 - Stack `<app>.cloudflare` creates each D1 database and R2 bucket a binding names, bucket lifecycle rules, and an Access application on the sign-in path
-- `--operation=destroy` on a disposable stack empties its bucket and removes every resource, reading the Build Output `build--vite` wrote
+- `--operation=destroy` on a preview stack empties its bucket and removes every resource, reading the Build Output `build--vite` wrote
 
 [SERVERS]: `server/main.ts` passes the `WebApp` and its routes to `serve` of `@rasm/web-hosting/server`, whose `workerd` condition serves the Worker and default condition the Node bundle:
 - Routes receive each binding by name: `DB` a database engine layer over D1 or Node SQLite, `BUCKET` an `ObjectStorage` layer over the R2 binding or S3
@@ -147,17 +146,17 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 - Node servers pass the app name to `NodeTelemetry.layerFromConfig`, which reads `<NAME>_LOG_{LEVEL,FILTER,TARGET,SIZE,AGE,BACKUPS}`
 - Each server exports each signal its `OTEL_<SIGNAL>_EXPORTER` variable names
 - `.storybook/main.ts` sets `viteConfigPath: null` and takes the React plugin from `@rasm/testing/storybook`, so no `vite.config.ts` plugin runs
-- `head` of `@rasm/web-hosting/vite/head` takes `icons/mark.svg` and `site/theme.css` tokens, emitting the ICO, Apple touch icon, painted SVG, `theme-color`, and `color-scheme`
-- `site/page.tsx` states the content security policy of a production build, and the page adds the storage origin to `connect-src`
-- `Template.render` adds one nonce per response to `script-src` for scripts React streams, and sets no header for a page with no policy
+- `siteAssets` of `@rasm/web-hosting/vite/site-assets` takes `icons/mark.svg` and `site/theme.css` tokens, emitting the ICO, Apple touch icon, painted SVG, `theme-color`, and `color-scheme`
+- `server/documents.ts` merges the production content security policy with the storage origin in `connect-src` via `Security.csp.merge`
+- `Renderer.render` adds one nonce per response to `script-src` for scripts React streams, and sets no header when no CSP is passed
 
 [IDENTITY]: Handlers read the signed-in user of each request through `Identity` of `@rasm/web-hosting/identity`, and browser views read `Session` of `@rasm/web-hosting/session`, which holds the session schema and sign-in and sign-out paths:
-- `ACCESS` holds one access source as JSON, source `Forwarded` reading headers a proxy sets
-- Source `Cloudflare` verifies a Cloudflare Access token from its header or `CF_Authorization` cookie
-- `vite dev` with no `ACCESS` serves a development sign-in page, and a production build with no `ACCESS` signs every request out
-- Pages are public, the access source guards `Session.paths.signin`, and owner endpoints refuse every other session
-- `Identity.session` answers `signedOut`, `signedIn`, or `allowed`, `allowed` when the verified email of the signed-in user is an `allowed` address, whatever user id the access source states
-- `ALLOWED` replaces `allowed` with a JSON list, and `nx install` sets it to the owner address of the local sign-in service
+- `ACCESS` holds one access source as JSON, source `ForwardAuth` reading headers a proxy sets
+- Source `CloudflareAccess` verifies a Cloudflare Access token from its header or `CF_Authorization` cookie
+- `vite dev` with no `ACCESS` serves a development sign-in page when enabled, and a production build with no `ACCESS` refuses to start when `access.allowedEmails` is non-empty
+- Pages are public, the access source guards `Session.paths.signIn`, and owner endpoints refuse every other session
+- `Identity.session` answers `signedOut`, `signedIn`, or `allowed`, `allowed` when the verified email of the signed-in user is in `access.allowedEmails`, whatever user id the access source states
+- `ALLOWED` replaces `access.allowedEmails` with a JSON list, and `nx install` sets it to the owner address of the local sign-in service
 - `hosting.config.ts` states the owner address, the commit author address and no secret
 
 [STORAGE]: `server/catalog.ts` declares document and asset tables as `Table` values:

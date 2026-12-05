@@ -4,7 +4,7 @@
         "composite": false,
         "types": ["node"]
     },
-    "include": ["vite.config.ts", ".storybook/main.ts"],
+    "include": ["cloudflare.config.ts", "hosting.config.ts", "vite.config.ts", ".storybook/main.ts"],
     "references": [
         {
             "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json"

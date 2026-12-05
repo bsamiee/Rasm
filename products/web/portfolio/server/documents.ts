@@ -1,7 +1,8 @@
 import { Engine } from '@rasm/database/engine';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/identity';
-import { Template } from '@rasm/web-hosting/template';
+import { Renderer } from '@rasm/web-hosting/rendering/renderer';
+import { Security } from '@rasm/web-hosting/security';
 import { Array, Effect, Function, Match, Schema, SchemaGetter } from 'effect';
 import { HttpRouter } from 'effect/http';
 import { HttpApiBuilder, HttpApiSchema } from 'effect/http-api';
@@ -15,6 +16,19 @@ import { sitePage } from '#/site/page.tsx';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const treeSegment = /\.(?<key>[^.[]+)|\[(?<index>\d+)\]/gu;
+const SITE_CSP = {
+    'default-src': ["'self'"],
+    'connect-src': ["'self'"],
+    'object-src': ["'none'"],
+    'base-uri': ["'self'"],
+    'form-action': ["'self'"],
+    'frame-ancestors': ["'none'"],
+    'script-src': ["'self'", "'wasm-unsafe-eval'"],
+    'style-src': ["'self'", "'unsafe-inline'"],
+    'img-src': ["'self'", 'data:', 'blob:'],
+    'media-src': ["'self'", 'blob:'],
+    'worker-src': ["'self'", 'blob:'],
+} as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -102,10 +116,10 @@ const page = HttpRouter.add(
     Effect.fn('page')(
         function* () {
             const [{ data: published }, session, { origin }] = yield* Effect.all([readDocument('published'), Identity.session, ObjectStorage.use(({ endpoint }) => endpoint)], { concurrency: 'unbounded' });
-            return yield* Template.render(sitePage, { published, session }, { 'connect-src': [origin] });
+            return yield* Renderer.render(sitePage, { published, session }, import.meta.env.PROD ? { csp: Security.csp.merge(SITE_CSP, { 'connect-src': [origin] }) } : {});
         },
-        Effect.catchTag('StorageError', unavailable),
-        Effect.map(Identity.noStore),
+        Effect.catchTag(['HostingError', 'StorageError'], unavailable),
+        Effect.map(Security.noStore),
     ),
 );
 

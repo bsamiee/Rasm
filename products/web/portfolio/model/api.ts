@@ -1,7 +1,7 @@
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Session } from '@rasm/web-hosting/session';
 import { Array, Option, Result, Schema, SchemaTransformation } from 'effect';
-import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiMiddleware, HttpApiSchema } from 'effect/http-api';
+import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from 'effect/http-api';
 import { Asset, AssetId, type Assets } from '#/model/asset';
 import { PortfolioData, StoredPortfolio } from '#/model/portfolio';
 
@@ -36,10 +36,6 @@ class UploadRefused extends Schema.TaggedError<UploadRefused, { readonly brand: 
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Owner extends HttpApiMiddleware.Service<Owner>()('@rasm/portfolio/model/api/Owner', { error: [HttpApiError.ForbiddenNoContent, HttpApiError.ServiceUnavailableNoContent] }) {}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const write = { headers: { 'if-match': Revision }, success: HttpApiSchema.WithHeaders(HttpApiSchema.NoContent, draftEtag), error: [PreconditionFailed, PlacementConflict] };
@@ -54,7 +50,7 @@ const Api = HttpApi.make('portfolio')
                     ...write,
                 }),
             )
-            .middleware(Owner),
+            .middleware(Session.RequireAllowed),
         HttpApiGroup.make('assets')
             .add(
                 HttpApiEndpoint.get('recovery', '/assets/recovery', { success: Schema.Array(Recovery) }),
@@ -64,7 +60,7 @@ const Api = HttpApi.make('portfolio')
                 HttpApiEndpoint.post('complete', '/assets/:id/uploads/:attempt', { params: { id: AssetId, attempt: Schema.String }, error: [UploadRefused, HttpApiError.ConflictNoContent] }),
                 HttpApiEndpoint.delete('delete', '/assets/:id', { params: { id: AssetId }, error: [HttpApiError.ConflictNoContent] }),
             )
-            .middleware(Owner)
+            .middleware(Session.RequireAllowed)
             .add(
                 HttpApiEndpoint.get('read', '/assets/:id/:width?', {
                     params: { id: AssetId, width: Schema.OptionFromOptionalKey(Schema.FiniteFromString.check(Schema.isInt())) },
@@ -78,4 +74,4 @@ const assetUrl = (id: keyof Assets['Service'], width?: number) => urls.assets.re
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Api, assetUrl, Bootstrap, Owner, PlacementConflict, PreconditionFailed, Recovery, Upload, UploadRefused };
+export { Api, assetUrl, Bootstrap, PlacementConflict, PreconditionFailed, Recovery, Upload, UploadRefused };

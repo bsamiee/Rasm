@@ -28,6 +28,7 @@ const refused = {
     UploadRefused: ({ message }: UploadRefused) => message,
     HttpClientError: () => 'Upload could not reach storage. Retry',
     Conflict: () => 'File already uploaded with other details. Remove it and add it again',
+    Unauthorized: () => 'Session ended. Sign in again and retry',
     Forbidden: () => 'Session ended. Sign in again and retry',
     ServiceUnavailable: () => 'Server could not record upload. Retry',
 } as const;

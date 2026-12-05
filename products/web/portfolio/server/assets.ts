@@ -1,5 +1,6 @@
 import { Engine } from '@rasm/database/engine';
 import { ObjectStorage } from '@rasm/object-storage/storage';
+import { Identity } from '@rasm/web-hosting/identity';
 import { Array, ByteSize, Cause, Duration, Effect, Function, Option, Record, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpApiBuilder, HttpApiError } from 'effect/http-api';
@@ -7,7 +8,6 @@ import { SqlClient, type SqlError, SqlSchema, type Statement } from 'effect/sql'
 import { Api, Recovery, UploadRefused } from '#/model/api';
 import { Asset, type Assets } from '#/model/asset';
 import { assets, generatedPaths, references, UploadAttempt, unavailable } from '#/server/catalog';
-import { OwnerAccount } from '#/server/owner';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -155,11 +155,7 @@ const finishRelease = Effect.fn('finishRelease')(
 );
 const releaseObjects = Effect.fnUntraced(function* (release: Release) {
     const [storage, objects] = yield* Effect.all([ObjectStorage, releaseUploads(release)]);
-    const [released, failures] = yield* Effect.partition(
-        objects,
-        ({ key, uploadId }) => Option.match(uploadId, { onNone: () => Effect.void, onSome: (id) => storage.abortUpload(key, id) }).pipe(Effect.andThen(storage.delete(key)), Effect.as(key)),
-        { concurrency: 'unbounded' },
-    );
+    const [released, failures] = yield* Effect.partition(objects, ({ key, uploadId }) => Option.match(uploadId, { onNone: () => Effect.void, onSome: (id) => storage.abortUpload(key, id) }).pipe(Effect.andThen(storage.delete(key)), Effect.as(key)), { concurrency: 'unbounded' });
     yield* Array.isReadonlyArrayNonEmpty(released) ? finishRelease(release.assetId, released) : Effect.void;
     return yield* Array.isReadonlyArrayNonEmpty(failures) ? Effect.andThen(Effect.logError('object delete failed', ...failures.map(Cause.fail)), HttpApiError.ServiceUnavailable.make()) : Effect.void;
 });
@@ -219,7 +215,7 @@ const read = HttpApiBuilder.handler(
     'read',
     Effect.fn('read')(function* ({ params }) {
         const [storage, { objectKey, mime, name, published }] = yield* Effect.all([ObjectStorage, readAsset(params)]);
-        yield* published ? Effect.void : Effect.catchTag(OwnerAccount.authorize, 'Forbidden', () => HttpApiError.NotFound.make());
+        yield* published ? Effect.void : Effect.catchTag(Identity.requireAllowed, ['Unauthorized', 'Forbidden'], () => HttpApiError.NotFound.make());
         return yield* storage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: `private, max-age=${Duration.toSeconds(Duration.days(1))}` }) }, { disposition: 'inline', securityHeaders: () => ({ 'X-Content-Type-Options': 'nosniff' }) });
     }),
 );

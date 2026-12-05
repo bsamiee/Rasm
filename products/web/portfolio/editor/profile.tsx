@@ -40,7 +40,7 @@ const Profile = ({ hero: heading, onChooseHero, ...state }: Pick<Atom.Success<ty
                     </PlacementFields>
                 </>
             )}
-            <a className="profile-signout" href={Session.paths.signout} target="_top">
+            <a className="profile-signout" href={Session.paths.signOut} target="_top">
                 Sign out
             </a>
         </>

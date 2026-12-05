@@ -32,6 +32,7 @@ const RequestAlert = <E extends RequestFailure>({ error, conflict, onField }: { 
             )),
             Match.tag('PreconditionFailed', ({ revision }) => <p>Draft revision {revision} saved in another tab. Edits stay here until reload replaces them or replacing keeps them</p>),
             Match.tag('UploadRefused', ({ message }) => <p>{message}</p>),
+            Match.tag('Unauthorized', () => <p>Sign in as owner to edit</p>),
             Match.tag('Forbidden', () => <p>Sign in as owner to edit</p>),
             Match.tag('NotFound', () => <p>Upload data already removed. Refresh list</p>),
             Match.tag('Conflict', () => <p>{conflict}</p>),

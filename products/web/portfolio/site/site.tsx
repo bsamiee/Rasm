@@ -71,7 +71,7 @@ const Site = () => {
                             </DialogTrigger>
                         )),
                         Match.when('signedIn', () => (
-                            <a className="quiet-link" href={Session.paths.signout} target="_top">
+                            <a className="quiet-link" href={Session.paths.signOut} target="_top">
                                 Sign out
                             </a>
                         )),
