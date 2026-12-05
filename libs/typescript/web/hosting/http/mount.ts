@@ -7,10 +7,10 @@ import { OtlpProxy, PrometheusMetrics } from 'effect/observability';
 import type { KeyValueStore } from 'effect/persistence';
 import type { SqlClient, SqlError } from 'effect/sql';
 import { WebApp } from '#/app';
+import { Identity } from '#/auth/identity';
 import { HostingError } from '#/error';
-import { Identity } from '#/identity';
+import { Security } from '#/http/security';
 import type { Renderer } from '#/rendering/renderer';
-import { Security } from '#/security';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,6 +24,7 @@ type Runtime = {
     readonly [K in 'Sqlite' | 'Bucket' | 'Postgres' as Lowercase<K>]: (variable: string) => Effect.Effect<(typeof Bound)[K]['Type'], Config.ConfigError | Schema.SchemaError>;
 } & {
     readonly kv?: (variable: string) => Effect.Effect<(typeof Bound)['Kv']['Type'], Config.ConfigError | Schema.SchemaError>;
+    readonly json?: (variable: string) => unknown;
 };
 type CryptoServices = SecureRandom.SecureRandom | Digest.Digest | Mac.Mac | Signature.Signature | Aead.Aead | Cipher.Cipher | Kdf.Kdf | KeyAgreement.KeyAgreement | KeyWrap.KeyWrap;
 type AuthProvided = Identity | Layer.Success<typeof Identity.requireSignedInLayer | typeof Identity.requireAllowedLayer>;
@@ -54,7 +55,7 @@ const Bound = {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class BackgroundTasks extends Context.Service<BackgroundTasks, { readonly waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.Effect<void> }>()('@rasm/web-hosting/server/mount/BackgroundTasks') {}
+class BackgroundTasks extends Context.Service<BackgroundTasks, { readonly waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.Effect<void> }>()('@rasm/web-hosting/http/mount/BackgroundTasks') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -82,7 +83,16 @@ const resolveBinding = (appName: string, runtime: Runtime, binding: Binding, var
         Kv: () => (runtime.kv === undefined ? HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: binding._tag }, appName)() : runtime.kv(variable)),
         Secret: () => Config.Redacted(variable),
         Text: ({ value }) => Config.String(variable).pipe(Config.withDefault(value)),
-        Json: ({ value }) => Config.schema(JsonFromString, variable).pipe(Config.withDefault(value)),
+        Json: ({ value }) => {
+            const read = runtime.json;
+            if (read === undefined) {
+                return Config.schema(JsonFromString, variable).pipe(Config.withDefault(value));
+            }
+            return Effect.sync(() => {
+                const bound = read(variable);
+                return bound === undefined ? value : bound;
+            });
+        },
     });
 const probeRoutes = <ReadinessErr>(readiness?: Effect.Effect<void, ReadinessErr>, draining?: () => boolean) => {
     const noContent = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('NoContent') });

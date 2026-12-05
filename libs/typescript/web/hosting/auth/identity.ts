@@ -3,9 +3,9 @@ import { Signature } from 'effect/crypto';
 import { FetchHttpClient, Headers, HttpClient, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
 import { HttpApiError } from 'effect/http-api';
 import { Jwks, type JoseError, Jwt } from 'effect/jose';
+import { Session } from '#/auth/session';
 import { HostingError } from '#/error';
-import { Security } from '#/security';
-import { Session } from '#/session';
+import { Security } from '#/http/security';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -55,6 +55,8 @@ const CloudflareClaims = Schema.Struct({
 const UserJson = Schema.fromJsonString(Session.User);
 const DevelopmentCookie = Schema.Struct({ [DEVELOPMENT_COOKIE]: UserJson });
 const SignInForm = Schema.Struct({ email: Schema.Trim.check(Schema.isNonEmpty()) });
+const ForwardAuthHeaders = Schema.Struct({ id: Schema.optionalKey(Schema.String), email: Schema.optionalKey(Schema.String) });
+const NamedForwardAuthHeaders = Schema.Struct({ ...ForwardAuthHeaders.fields, name: Schema.optionalKey(Schema.String) });
 const Provider = Schema.TaggedUnion({
     CloudflareAccess: { teamDomain: Origin, audience: Schema.NonEmptyString },
     ForwardAuth: { id: Header, email: Header, logout: Logout, name: Schema.optionalKey(Header) },
@@ -74,7 +76,7 @@ const ProviderJson = Schema.fromJsonString(Provider);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Identity extends Context.Service<Identity>()('@rasm/web-hosting/identity', {
+class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/identity', {
     make: Effect.fnUntraced(function* (allowedEmails: readonly string[], options?: { readonly development?: boolean }) {
         const [configured, addresses] = yield* Effect.all([Config.option(Config.schema(ProviderJson, ENV.provider)), Config.schema(Addresses, ENV.allowed).pipe(Config.withDefault(allowedEmails))]);
         const normalized = new Set(addresses.map(String.toLowerCase));
@@ -83,20 +85,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/identity',
                 CloudflareAccess: (cloudflare) => Effect.map(verifyCloudflare(cloudflare), (verify) => ({ read: verify, logout: CLOUDFLARE.logout, redactedHeaders: [CLOUDFLARE.header] as readonly string[] })),
                 ForwardAuth: ({ id, email, name, logout: signOut }) => {
                     const readForwardAuth =
-                        name === undefined
-                            ? HttpServerRequest.schemaHeaders(
-                                  Schema.Struct({
-                                      id: Schema.optionalKey(Schema.String),
-                                      email: Schema.optionalKey(Schema.String),
-                                  }).pipe(Schema.encodeKeys({ id, email })),
-                              ).pipe(Effect.map(normalizeUser))
-                            : HttpServerRequest.schemaHeaders(
-                                  Schema.Struct({
-                                      id: Schema.optionalKey(Schema.String),
-                                      email: Schema.optionalKey(Schema.String),
-                                      name: Schema.optionalKey(Schema.String),
-                                  }).pipe(Schema.encodeKeys({ id, email, name })),
-                              ).pipe(Effect.map(normalizeUser));
+                        name === undefined ? HttpServerRequest.schemaHeaders(ForwardAuthHeaders.pipe(Schema.encodeKeys({ id, email }))).pipe(Effect.map(normalizeUser)) : HttpServerRequest.schemaHeaders(NamedForwardAuthHeaders.pipe(Schema.encodeKeys({ id, email, name }))).pipe(Effect.map(normalizeUser));
                     return Effect.succeed({
                         read: readForwardAuth,
                         logout: signOut,

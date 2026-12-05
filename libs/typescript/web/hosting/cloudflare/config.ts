@@ -1,7 +1,9 @@
 import { type BindingDevOptions, bindings, type HyperdriveBindingOptions, type WorkerConfig } from 'cf/config';
-import { Array, Predicate, Record } from 'effect';
+import { Array, Predicate, Record, String } from 'effect';
 import { CorePaths } from 'miniflare';
 import { WebApp } from '#/app';
+import { WorkerAssets } from '#/cloudflare/assets';
+import { HostingError } from '#/error';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,8 +24,20 @@ const cloudflareConfig = <const E extends AppEnv, const W extends WorkerOptions<
     const compatibilityFlags = worker.compatibilityFlags !== undefined || needsRequestSignal ? Array.dedupe(needsRequestSignal ? [...baseFlags, 'enable_request_signal'] : baseFlags) : undefined;
     const devMap: Record.ReadonlyRecord<string, { readonly connectionString?: string; readonly remote?: boolean } | undefined> = devBindings ?? {};
     const hasLocalBuckets = Record.some(app.env, (binding, variable) => WebApp.Binding.$is('Bucket')(binding) && devMap[variable]?.remote !== true);
-    const workerEnv: Record.ReadonlyRecord<string, unknown> = worker.env ?? {};
-    const hasExplicitAssets = 'ASSETS' in workerEnv || Record.some(workerEnv, (entry) => Predicate.isObject(entry) && Predicate.hasProperty(entry, 'type') && entry.type === 'assets');
+    const workerEnv: NonNullable<WorkerConfig['env']> = worker.env ?? {};
+    const [explicitBinding, ...additionalBindings] = Record.keys(Record.filter(workerEnv, (entry) => entry !== false && entry?.type === 'assets'));
+    const { bindingVariable, defaultBinding } = WorkerAssets;
+    if (Object.hasOwn(app.env, bindingVariable) || Object.hasOwn(workerEnv, bindingVariable)) {
+        throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${bindingVariable}`)();
+    }
+    if (additionalBindings.length > 0) {
+        throw HostingError.of({ _tag: 'InvalidConfiguration' }, 'multiple Worker asset bindings')();
+    }
+    if (explicitBinding === undefined && worker.assets !== undefined && Predicate.isObject(workerEnv[defaultBinding])) {
+        throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${defaultBinding}`)();
+    }
+    const addAssets = explicitBinding === undefined && worker.assets !== undefined && !Object.hasOwn(workerEnv, defaultBinding);
+    const assetName = explicitBinding ?? (addAssets ? defaultBinding : undefined);
     const appBindings = Record.map(app.env, (binding, variable) => {
         const dev = devMap[variable];
         const remoteDev = dev?.remote === undefined ? {} : { dev: { remote: dev.remote } };
@@ -66,7 +80,10 @@ const cloudflareConfig = <const E extends AppEnv, const W extends WorkerOptions<
               AWS_SECRET_ACCESS_KEY: bindings.text<string>(name),
           }
         : {};
-    const assetsBinding = worker.assets !== undefined && !hasExplicitAssets ? { ASSETS: bindings.assets() } : {};
+    if (assetName !== undefined && (!String.isNonEmpty(assetName) || assetName === WebApp.environmentVariable || Object.hasOwn(app.env, assetName) || Object.hasOwn(localAws, assetName))) {
+        throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${assetName}`)();
+    }
+    const assetBindings = assetName === undefined ? { [bindingVariable]: bindings.json(null) } : { ...(addAssets ? { [defaultBinding]: bindings.assets() } : {}), [bindingVariable]: bindings.text(assetName) };
     return {
         worker: {
             ...worker,
@@ -76,7 +93,7 @@ const cloudflareConfig = <const E extends AppEnv, const W extends WorkerOptions<
                 ...localAws,
                 ...appBindings,
                 ...worker.env,
-                ...assetsBinding,
+                ...assetBindings,
                 [WebApp.environmentVariable]: bindings.text<keyof typeof WebApp.environments>('production'),
             },
         },

@@ -35,10 +35,11 @@ const CorsMaxAge = Schema.Duration.check(
         expected: 'a finite duration between 0 and 1 day',
     }),
 );
+const BucketAges = Schema.Record(Schema.String, PositiveDuration);
 const Bucket = Schema.Struct({
     abortMultipartUpload: PositiveDuration,
-    expire: Schema.optionalKey(Schema.Struct(Record.map(ENVIRONMENTS, () => Schema.optionalKey(Schema.Record(Schema.String, PositiveDuration))))),
-    infrequentAccess: Schema.optionalKey(Schema.Record(Schema.String, PositiveDuration)),
+    expire: Schema.optionalKey(Schema.Struct(Record.map(ENVIRONMENTS, () => Schema.optionalKey(BucketAges)))),
+    infrequentAccess: Schema.optionalKey(BucketAges),
     cors: Schema.Struct({
         origins: Schema.NonEmptyArray(Schema.NonEmptyString),
         methods: Schema.NonEmptyArray(Schema.Literals(['GET', 'PUT', 'POST', 'DELETE', 'HEAD'])),

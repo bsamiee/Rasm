@@ -10,8 +10,8 @@ import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse, Http
 import { NetAddress } from 'effect/net';
 import type { WebApp } from '#/app';
 import { HostingError } from '#/error';
+import { mount } from '#/http/mount';
 import { Renderer } from '#/rendering/renderer';
-import { mount } from '#/server/mount';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

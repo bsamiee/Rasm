@@ -5,8 +5,8 @@ import { type DefaultTreeAdapterTypes, defaultTreeAdapter, parse, serialize } fr
 import type { ErrorInfo } from 'react';
 import { type BootstrapScriptDescriptor, renderToReadableStream } from 'react-dom/server';
 import { HostingError } from '#/error';
+import { Security } from '#/http/security';
 import { Page } from '#/rendering/page';
-import { Security } from '#/security';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

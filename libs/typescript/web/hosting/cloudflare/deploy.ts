@@ -31,9 +31,9 @@ import { local } from '@pulumi/command';
 import { type CustomResourceOptions, invokeOutputOptionsFromResourceOptions, mergeOptions, type Output, output, secret } from '@pulumi/pulumi';
 import { Array, Config, type Context, type Data, Duration, Effect, Equal, flow, Option, Path, Predicate, Record, Redacted, Result, String, Struct, UndefinedOr } from 'effect';
 import { WebApp } from '#/app';
+import { Identity } from '#/auth/identity';
+import { Session } from '#/auth/session';
 import { HostingError } from '#/error';
-import { Identity } from '#/identity';
-import { Session } from '#/session';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -453,7 +453,12 @@ const deployWorker = Effect.fnUntraced(function* ({
     });
     const previewWorkerId = config.previewUrls === true ? worker.id : undefined;
     const provided = directory === DEFAULT_WORKER_DIRECTORY_NAME ? bindings(accessHosts, previewWorkerId) : {};
-    const remaining = Record.toEntries(config.env ?? {}).filter(([variable]) => !Record.has(provided, variable));
+    const configured = Record.toEntries(config.env ?? {});
+    const replacedAsset = configured.find(([variable, binding]) => binding.type === 'assets' && Record.has(provided, variable));
+    if (replacedAsset !== undefined) {
+        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, `${name}.env.${replacedAsset[0]}`)();
+    }
+    const remaining = configured.filter(([variable]) => !Record.has(provided, variable));
     const stated = yield* Effect.forEach(remaining, ([variable, binding]) => resolveWorkerBinding(name, config.name, qualifyName, workersByName, stores, variable, binding));
     const modules = bundleDir === undefined ? undefined : Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: CONTENT[type], contentFile: path.join(bundleDir, module) }));
     const nonWorkflowExports = Record.map(

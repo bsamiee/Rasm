@@ -1,7 +1,7 @@
 import { layer as cloudflareTracer } from '@effect/platform-cloudflare/CloudflareTracer';
 import { ATTR_FAAS_CRON, ATTR_FAAS_INVOCATION_START_TIME, ATTR_FAAS_TRIGGER, ATTR_MESSAGING_DESTINATION_NAME, ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_TYPE, FAAS_TRIGGER_VALUE_TIMER, MESSAGING_OPERATION_TYPE_VALUE_PROCESS } from '@opentelemetry/semantic-conventions/incubating';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
-import { ConfigProvider, Context, DateTime, Duration, Effect, Exit, Function, Layer, Predicate, type Record, Scheduler, Schema, Scope } from 'effect';
+import { Clock, ConfigProvider, Context, DateTime, Duration, Effect, Exit, Function, Layer, Predicate, type Record, Scheduler, Schema, Scope } from 'effect';
 import { FetchHttpClient, HttpEffect, HttpMiddleware, HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
 
@@ -24,7 +24,7 @@ interface Handlers<R, AF, EF, HE, HGE, ES, EQ, S extends Schema.Decoder<unknown,
     readonly flushTimeout?: Duration.Input;
 }
 interface InitAttempt<R, E> {
-    readonly startedAt: number;
+    readonly startedAt: bigint;
     exit?: Exit.Exit<Context.Context<R>, E>;
     scope?: Scope.Closeable;
 }
@@ -33,17 +33,17 @@ interface InitAttempt<R, E> {
 
 const syncScheduler = new Scheduler.MixedScheduler('sync');
 const INIT_POLL_MS = Duration.toMillis('20 millis');
-const INIT_STALE_MS = Duration.toMillis('15 seconds');
+const INIT_STALE_NS = Duration.toNanosUnsafe('15 seconds');
 const configProviders = new WeakMap<object, ConfigProvider.ConfigProvider>();
 const responseResolvers = new WeakMap<HttpServerRequest.HttpServerRequest, (response: Response) => void>();
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Execution extends Context.Service<Execution, ExecutionContext>()('@rasm/web-hosting/worker/Execution') {}
+class Execution extends Context.Service<Execution, ExecutionContext>()('@rasm/web-hosting/cloudflare/worker/Execution') {}
 
-class Env extends Context.Service<Env, Cloudflare.Env>()('@rasm/web-hosting/worker/Env') {}
+class Env extends Context.Service<Env, Cloudflare.Env>()('@rasm/web-hosting/cloudflare/worker/Env') {}
 
-class Pending extends Context.Service<Pending, Set<Promise<unknown>>>()('@rasm/web-hosting/worker/Pending') {}
+class Pending extends Context.Service<Pending, Set<Promise<unknown>>>()('@rasm/web-hosting/cloudflare/worker/Pending') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -110,6 +110,8 @@ const waitUntil = Effect.fnUntraced(function* <A, E, R = never>(effect: Effect.E
 });
 const telemetry = (options?: Omit<Parameters<typeof OtlpTelemetry.layerFromConfig>[0], 'runtimeMetrics'>) => OtlpTelemetry.layerFromConfig({ ...options, runtimeMetrics: false }).pipe(Layer.provideMerge(Layer.merge(cloudflareTracer, FetchHttpClient.layer)));
 const createIsolateInitializer = <R, E>(layer: Layer.Layer<R, E, Env>) => {
+    const schedulerContext = Context.make(Scheduler.Scheduler, syncScheduler);
+    const clock = Context.get(schedulerContext, Clock.Clock);
     const state: { ready?: Context.Context<R>; current?: InitAttempt<R, E> | undefined } = {};
     const waitAttempt = (attempt: InitAttempt<R, E>): Promise<Context.Context<R>> => {
         if (attempt.exit !== undefined) {
@@ -118,7 +120,7 @@ const createIsolateInitializer = <R, E>(layer: Layer.Layer<R, E, Env>) => {
         if (state.ready !== undefined) {
             return Promise.resolve(state.ready);
         }
-        if (performance.now() - attempt.startedAt >= INIT_STALE_MS) {
+        if (clock.monotonicTimeNanosUnsafe() - attempt.startedAt >= INIT_STALE_NS) {
             return Promise.reject(new Error('Isolate initialization timed out'));
         }
         return scheduler.wait(INIT_POLL_MS).then(() => waitAttempt(attempt));
@@ -127,7 +129,8 @@ const createIsolateInitializer = <R, E>(layer: Layer.Layer<R, E, Env>) => {
         if (state.ready !== undefined) {
             return Promise.resolve(state.ready);
         }
-        if (state.current !== undefined && performance.now() - state.current.startedAt < INIT_STALE_MS) {
+        const startedAt = clock.monotonicTimeNanosUnsafe();
+        if (state.current !== undefined && startedAt - state.current.startedAt < INIT_STALE_NS) {
             const active = state.current;
             return waitAttempt(active).catch(() => {
                 if (state.ready !== undefined) {
@@ -139,11 +142,10 @@ const createIsolateInitializer = <R, E>(layer: Layer.Layer<R, E, Env>) => {
                 return build(sourceEnv);
             });
         }
-        const attempt: InitAttempt<R, E> = { startedAt: performance.now() };
+        const attempt: InitAttempt<R, E> = { startedAt };
         state.current = attempt;
         const isolateBase = Layer.mergeAll(Layer.succeed(Scheduler.Scheduler, syncScheduler), Layer.succeed(Env, sourceEnv), ConfigProvider.layer(envConfigProvider(sourceEnv)));
-        const schedulerCtx = Context.make(Scheduler.Scheduler, syncScheduler);
-        return Effect.runPromiseWith(schedulerCtx)(
+        return Effect.runPromiseWith(schedulerContext)(
             Effect.gen(function* () {
                 const scope = yield* Scope.make();
                 attempt.scope = scope;
@@ -259,7 +261,7 @@ const createWorker = <R, E, AF = never, EF = never, HE = never, HGE = never, ES 
             }),
         ),
     );
-    class LocalFetch extends Context.Service<LocalFetch, (request: Request, invocation: Context.Context<R | Execution | Env>) => Promise<Response>>()('@rasm/web-hosting/worker/LocalFetch') {}
+    class LocalFetch extends Context.Service<LocalFetch, (request: Request, invocation: Context.Context<R | Execution | Env>) => Promise<Response>>()('@rasm/web-hosting/cloudflare/worker/LocalFetch') {}
     const fetchHandler =
         handlers.fetch === undefined
             ? undefined

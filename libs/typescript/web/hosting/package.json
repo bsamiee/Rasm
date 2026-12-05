@@ -21,23 +21,23 @@
     "exports": {
         "./app": "./app.ts",
         "./cloudflare/config": "./cloudflare/config.ts",
-        "./deploy/cloudflare": "./deploy/cloudflare.ts",
-        "./deploy/container": "./deploy/container.ts",
+        "./deploy/cloudflare": "./cloudflare/deploy.ts",
+        "./deploy/container": "./node/container.ts",
         "./error": "./error.ts",
-        "./identity": "./identity.ts",
+        "./identity": "./auth/identity.ts",
         "./rendering/hydrate": "./rendering/hydrate.ts",
         "./rendering/page": "./rendering/page.ts",
         "./rendering/renderer": "./rendering/renderer.ts",
-        "./security": "./security.ts",
+        "./security": "./http/security.ts",
         "./server": {
-            "workerd": "./server/workerd.ts",
-            "default": "./server/node.ts"
+            "workerd": "./cloudflare/serve.ts",
+            "default": "./node/serve.ts"
         },
-        "./server/mount": "./server/mount.ts",
-        "./session": "./session.ts",
-        "./vite/node": "./vite/node.ts",
+        "./server/mount": "./http/mount.ts",
+        "./session": "./auth/session.ts",
+        "./vite/node": "./node/bundle.ts",
         "./vite/site-assets": "./vite/site-assets.ts",
-        "./worker": "./worker.ts",
+        "./worker": "./cloudflare/worker.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -47,23 +47,23 @@
         "exports": {
             "./app": "./dist/app.js",
             "./cloudflare/config": "./dist/cloudflare/config.js",
-            "./deploy/cloudflare": "./dist/deploy/cloudflare.js",
-            "./deploy/container": "./dist/deploy/container.js",
+            "./deploy/cloudflare": "./dist/cloudflare/deploy.js",
+            "./deploy/container": "./dist/node/container.js",
             "./error": "./dist/error.js",
-            "./identity": "./dist/identity.js",
+            "./identity": "./dist/auth/identity.js",
             "./rendering/hydrate": "./dist/rendering/hydrate.js",
             "./rendering/page": "./dist/rendering/page.js",
             "./rendering/renderer": "./dist/rendering/renderer.js",
-            "./security": "./dist/security.js",
+            "./security": "./dist/http/security.js",
             "./server": {
-                "workerd": "./dist/server/workerd.js",
-                "default": "./dist/server/node.js"
+                "workerd": "./dist/cloudflare/serve.js",
+                "default": "./dist/node/serve.js"
             },
-            "./server/mount": "./dist/server/mount.js",
-            "./session": "./dist/session.js",
-            "./vite/node": "./dist/vite/node.js",
+            "./server/mount": "./dist/http/mount.js",
+            "./session": "./dist/auth/session.js",
+            "./vite/node": "./dist/node/bundle.js",
             "./vite/site-assets": "./dist/vite/site-assets.js",
-            "./worker": "./dist/worker.js",
+            "./worker": "./dist/cloudflare/worker.js",
             "./package.json": "./package.json"
         },
         "access": "public"

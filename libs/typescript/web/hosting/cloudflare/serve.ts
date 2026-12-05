@@ -3,10 +3,11 @@ import { Aead, Cipher, Digest, Kdf, KeyAgreement, KeyWrap, Mac, SecureRandom, Si
 import { FetchHttpClient, HttpRouter, HttpStatus } from 'effect/http';
 import { KeyValueStore } from 'effect/persistence';
 import { WebApp } from '#/app';
+import { WorkerAssets } from '#/cloudflare/assets';
+import { Worker } from '#/cloudflare/worker';
 import { HostingError } from '#/error';
+import { mount } from '#/http/mount';
 import { Renderer } from '#/rendering/renderer';
-import { mount } from '#/server/mount';
-import { Worker } from '#/worker';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,6 +18,7 @@ interface ServeOptions<ReadinessErr = never> extends Omit<NonNullable<Parameters
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const AssetBindingName = Schema.NullishOr(Schema.NonEmptyString);
 const WorkerBinding = {
     sqlite: Schema.declare((value): value is D1Database => Predicate.hasProperty(value, 'prepare') && Predicate.isFunction(value.prepare), { expected: 'D1Database' }),
     bucket: Schema.declare((value): value is R2Bucket => Predicate.hasProperty(value, 'head') && Predicate.isFunction(value.head), { expected: 'R2Bucket' }),
@@ -80,7 +82,8 @@ const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][strin
     const application = Layer.unwrap(
         Effect.gen(function* () {
             const env = yield* Worker.Env;
-            const readBinding = <K extends keyof typeof WorkerBinding>(kind: K, variable: string) => Schema.decodeUnknownEffect(WorkerBinding[kind])(Reflect.get(env, variable));
+            const readEnv = (variable: string): unknown => (Object.hasOwn(env, variable) ? Reflect.get(env, variable) : undefined);
+            const readBinding = <K extends keyof typeof WorkerBinding>(kind: K, variable: string) => Schema.decodeUnknownEffect(WorkerBinding[kind])(readEnv(variable));
             const runtime: Parameters<typeof mount>[1] = {
                 sqlite: Effect.fnUntraced(function* (variable) {
                     const [db, { D1 }] = yield* Effect.all([readBinding('sqlite', variable), Effect.promise(() => import('@rasm/database/d1'))]);
@@ -99,9 +102,12 @@ const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][strin
                 }),
                 postgres: (variable) => Effect.map(readBinding('postgres', variable), ({ connectionString }) => Redacted.make(connectionString)),
                 kv: (variable) => Effect.map(readBinding('kv', variable), kvStoreLayer),
+                json: readEnv,
             };
-            const rawAssets: unknown = Reflect.get(env, 'ASSETS');
-            const assets = yield* rawAssets === undefined ? Effect.undefined : Schema.decodeUnknownEffect(WorkerBinding.assets)(rawAssets);
+            const assetName = yield* Schema.decodeUnknownEffect(AssetBindingName)(readEnv(WorkerAssets.bindingVariable));
+            const assetBinding = assetName ?? WorkerAssets.defaultBinding;
+            const rawAssets = assetName === null ? undefined : readEnv(assetBinding);
+            const assets = yield* rawAssets === undefined && Predicate.isNullish(assetName) ? Effect.undefined : Schema.decodeUnknownEffect(WorkerBinding.assets)(rawAssets).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${assetBinding}`)));
             const rendererLayer =
                 assets === undefined
                     ? Renderer.layer({

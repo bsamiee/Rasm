@@ -22,13 +22,13 @@ const ReturnTo = Schema.Struct({ return_to: Schema.NonEmptyString });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class CurrentUser extends Context.Service<CurrentUser, typeof User.Type>()('@rasm/web-hosting/session/CurrentUser') {}
+class CurrentUser extends Context.Service<CurrentUser, typeof User.Type>()('@rasm/web-hosting/auth/session/CurrentUser') {}
 
-class RequireSignedIn extends HttpApiMiddleware.Service<RequireSignedIn, { provides: CurrentUser }>()('@rasm/web-hosting/session/RequireSignedIn', {
+class RequireSignedIn extends HttpApiMiddleware.Service<RequireSignedIn, { provides: CurrentUser }>()('@rasm/web-hosting/auth/session/RequireSignedIn', {
     error: authErrors,
 }) {}
 
-class RequireAllowed extends HttpApiMiddleware.Service<RequireAllowed, { provides: CurrentUser }>()('@rasm/web-hosting/session/RequireAllowed', {
+class RequireAllowed extends HttpApiMiddleware.Service<RequireAllowed, { provides: CurrentUser }>()('@rasm/web-hosting/auth/session/RequireAllowed', {
     error: authErrors,
 }) {}
 
