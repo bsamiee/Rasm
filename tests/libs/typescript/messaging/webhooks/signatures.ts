@@ -5,8 +5,9 @@ import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
 import { HttpSignature } from '@rasm/webhooks/signing/rfc9421';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
+import { TwilioSignature } from '@rasm/webhooks/signing/twilio';
 import { Bytes, Cause, DateTime, Duration, Effect, Function, Option, Record, Redacted, Schema } from 'effect';
-import { Signature } from 'effect/crypto';
+import { Mac, Signature } from 'effect/crypto';
 import { Hex } from 'effect/encoding';
 import { Headers } from 'effect/http';
 import { TestClock } from 'effect/testing';
@@ -79,6 +80,7 @@ const signatures = (crypto: Crypto) => {
 
     it.effect.each([
         { label: 'no id header', change: Headers.remove('webhook-id'), expected: 'Unsigned' },
+        { label: 'an empty id header', change: Headers.set('webhook-id', ''), expected: 'Unsigned' },
         { label: 'no timestamp header', change: Headers.remove('webhook-timestamp'), expected: 'Unsigned' },
         { label: 'an empty timestamp header', change: Headers.set('webhook-timestamp', ''), expected: 'Unsigned' },
         { label: 'an out-of-range safe integer timestamp', change: Headers.set('webhook-timestamp', '9007199254740991'), expected: 'Unsigned' },
@@ -149,6 +151,125 @@ const signatures = (crypto: Crypto) => {
         }, Effect.provide(crypto)),
     );
 
+    it.effect(
+        'signs and verifies bearer, cloudflare, cloudflareStream, doppler, gitlab, paddle, pulumi, and vercel schemes across Node and workerd',
+        Effect.fnUntraced(function* () {
+            const body = encoder.encode(standard.body);
+            const url = 'https://hooks.example.com/in?access_token=bearer-secret-token';
+            yield* Duration.seconds(standard.at).pipe(Duration.toMillis, TestClock.setTime);
+            const [bearer, cloudflare, cloudflareStream, doppler, gitlab, paddle, pulumi, vercel] = yield* Effect.all([
+                makePair(Scheme.bearer, 'bearer-secret-token'),
+                makePair(Scheme.cloudflare, 'cf-secret'),
+                makePair(Scheme.cloudflareStream, 'cf-stream-secret'),
+                makePair(Scheme.doppler, 'doppler-secret'),
+                makePair(Scheme.gitlab, 'gitlab-secret'),
+                makePair(Scheme.paddle, 'paddle-secret'),
+                makePair(Scheme.pulumi, 'pulumi-secret'),
+                makePair(Scheme.vercel, 'vercel-secret'),
+            ]);
+            const [bearerHeaders, cfHeaders, cfStreamHeaders, dopplerHeaders, gitlabHeaders, paddleHeaders, pulumiHeaders, vercelHeaders] = yield* Effect.all([
+                bearer.sender.sign(standard.id, body),
+                cloudflare.sender.sign(standard.id, body),
+                cloudflareStream.sender.sign(standard.id, body),
+                doppler.sender.sign(standard.id, body),
+                gitlab.sender.sign(standard.id, body),
+                paddle.sender.sign(standard.id, body),
+                pulumi.sender.sign(standard.id, body),
+                vercel.sender.sign(standard.id, body),
+            ]);
+            const results = yield* Effect.all([
+                outcome(bearer.receiver.verify(bearerHeaders, body)),
+                outcome(bearer.receiver.verify(Headers.fromInput({ authorization: 'bearer bearer-secret-token' }), body)),
+                outcome(bearer.receiver.verify(Headers.fromInput({ authorization: 'Bearer ' }), body)),
+                outcome(bearer.receiver.verify(Headers.empty, body, { url })),
+                outcome(bearer.receiver.verify(Headers.empty, body, { url: '/in?access_token=bearer-secret-token' })),
+                outcome(bearer.receiver.verify(Headers.empty, body, { url: 'https://hooks.example.com/in?access_token=' })),
+                outcome(bearer.receiver.verify(Headers.fromInput({ authorization: 'Bearer wrong' }), body)),
+                outcome(cloudflare.receiver.verify(cfHeaders, body)),
+                outcome(cloudflareStream.receiver.verify(cfStreamHeaders, body)),
+                outcome(doppler.receiver.verify(dopplerHeaders, body)),
+                outcome(gitlab.receiver.verify(gitlabHeaders, body)),
+                outcome(paddle.receiver.verify(paddleHeaders, body)),
+                outcome(paddle.receiver.verify(Headers.set(paddleHeaders, 'paddle-signature', Option.getOrElse(Headers.get(paddleHeaders, 'paddle-signature'), Function.constant('')).replace(';', '; ')), body)),
+                outcome(pulumi.receiver.verify(pulumiHeaders, body)),
+                outcome(vercel.receiver.verify(vercelHeaders, body)),
+                outcome(paddle.receiver.verify(paddleHeaders, encoder.encode('{"tampered":true}'))),
+            ]);
+            const sha1Key = yield* Mac.key(Mac.hmacSha1, encoder.encode('wrong-algo-secret'));
+            const wrongAlgo = yield* Effect.all([Effect.match(Scheme.standard.loadKey(sha1Key), { onSuccess: Function.constant('loaded'), onFailure: ({ _tag }) => _tag }), Effect.match(Scheme.stripe.loadKey(sha1Key), { onSuccess: Function.constant('loaded'), onFailure: ({ _tag }) => _tag })]);
+            assert.deepStrictEqual(results, ['verified', 'verified', 'Mismatch', 'verified', 'verified', 'Unsigned', 'Mismatch', 'verified', 'verified', 'verified', 'verified', 'verified', 'verified', 'verified', 'verified', 'Mismatch']);
+            assert.deepStrictEqual(wrongAlgo, ['CryptoError', 'CryptoError']);
+            assert.strictEqual(Option.getOrUndefined(Headers.get(bearerHeaders, 'authorization')), 'Bearer bearer-secret-token');
+            assert.strictEqual(Option.getOrUndefined(Headers.get(paddleHeaders, 'paddle-signature'))?.includes(';h1='), true);
+            assert.strictEqual(Option.getOrUndefined(Headers.get(dopplerHeaders, 'x-doppler-signature'))?.startsWith('sha256='), true);
+            assert.strictEqual(Option.getOrUndefined(Headers.get(cfStreamHeaders, 'webhook-signature'))?.includes(',sig1='), true);
+        }, Effect.provide(crypto)),
+    );
+
+    it.effect(
+        'signs and verifies TwilioSignature for form-urlencoded and JSON bodySHA256 across Node and workerd',
+        Effect.fnUntraced(function* () {
+            const secret = Redacted.make('twilio-auth-token');
+            const formUrl = 'https://hooks.example.com/twilio/sms';
+            const formBody = encoder.encode('To=%2B15558675310&From=%2B15017122661&Body=Hello+World');
+            const formEndpoint = Endpoint.make({ protocol: TwilioSignature.sha1, payload: Schema.String, contentType: 'application/x-www-form-urlencoded' });
+            const jsonEndpoint = Endpoint.make({ protocol: TwilioSignature.sha256, payload: Schema.Json });
+            const [formSender, formReceiver, jsonSender, jsonReceiver] = yield* Effect.all([
+                Sender.make({ endpoint: formEndpoint, secrets: [secret], destination: Destination.permissive }),
+                Receiver.make({ endpoint: formEndpoint, secrets: [secret] }),
+                Sender.make({ endpoint: jsonEndpoint, secrets: [secret], destination: Destination.permissive }),
+                Receiver.make({ endpoint: jsonEndpoint, secrets: [secret] }),
+            ]);
+            const formHeaders = yield* formSender.sign(standard.id, formBody, { method: 'POST', url: formUrl, headers: Headers.fromInput({ 'content-type': 'application/x-www-form-urlencoded; charset=utf-8' }) });
+            const loadedSha1 = yield* TwilioSignature.sha1.loadKey(secret);
+            const now = yield* DateTime.now;
+            const formVerified = yield* TwilioSignature.sha1.verifyMessage([loadedSha1], {
+                method: 'POST',
+                url: formUrl,
+                headers: Headers.set(formHeaders, 'content-type', 'application/x-www-form-urlencoded; charset=utf-8'),
+                body: formBody,
+                now,
+                tolerance,
+            });
+            const repeatedForm = encoder.encode('b=2&a=3&a=1&a=3');
+            const canonicalForm = encoder.encode('a=1&a=3&b=2');
+            const repeatedHeaders = yield* formSender.sign(standard.id, repeatedForm, { method: 'POST', url: formUrl, headers: Headers.fromInput({ 'content-type': 'application/x-www-form-urlencoded' }) });
+            const [repeatedMatch, badFormUtf8] = yield* Effect.all([
+                outcome(TwilioSignature.sha1.verifyMessage([loadedSha1], { method: 'POST', url: formUrl, headers: Headers.set(repeatedHeaders, 'content-type', 'application/x-www-form-urlencoded'), body: canonicalForm, now, tolerance })),
+                outcome(TwilioSignature.sha1.verifyMessage([loadedSha1], { method: 'POST', url: formUrl, headers: Headers.set(formHeaders, 'content-type', 'application/x-www-form-urlencoded'), body: invalidUtf8Json, now, tolerance })),
+            ]);
+            const formTampered = yield* outcome(formReceiver.verify(Headers.set(formHeaders, 'content-type', 'application/x-www-form-urlencoded'), encoder.encode('To=%2B1&Body=Tampered'), { method: 'POST', url: formUrl }));
+            const getHeaders = yield* formSender.sign(standard.id, new Uint8Array(), { method: 'GET', url: formUrl, headers: Headers.empty });
+            const getVerified = yield* outcome(TwilioSignature.sha1.verifyMessage([loadedSha1], { method: 'GET', url: formUrl, headers: getHeaders, body: new Uint8Array(), now, tolerance }));
+            const jsonBody = encoder.encode(standard.body);
+            const digestHex = 'ae858931f67887e8150d6f96c9fe03062c1df36b4464c4ddc8e002c084d5d198';
+            const jsonUrl = `https://hooks.example.com/twilio/events?bodySHA256=${digestHex}`;
+            const relativeJsonUrl = `/twilio/events?bodySHA256=${digestHex}`;
+            const duplicateDigestUrl = `${jsonUrl}&bodySHA256=${digestHex}`;
+            const [jsonHeaders, relativeHeaders] = yield* Effect.all([
+                jsonSender.sign(standard.id, jsonBody, { method: 'POST', url: jsonUrl, headers: Headers.fromInput({ 'content-type': 'application/json' }) }),
+                jsonSender.sign(standard.id, jsonBody, { method: 'POST', url: relativeJsonUrl, headers: Headers.fromInput({ 'content-type': 'application/json' }) }),
+            ]);
+            const jsonResults = yield* Effect.all([
+                outcome(jsonReceiver.verify(Headers.set(jsonHeaders, 'content-type', 'application/json'), jsonBody, { method: 'POST', url: jsonUrl })),
+                outcome(jsonReceiver.verify(Headers.set(relativeHeaders, 'content-type', 'application/json'), jsonBody, { method: 'POST', url: relativeJsonUrl })),
+                outcome(jsonReceiver.verify(Headers.set(jsonHeaders, 'content-type', 'application/json'), encoder.encode('{"other":1}'), { method: 'POST', url: jsonUrl })),
+                outcome(jsonReceiver.verify(Headers.set(jsonHeaders, 'content-type', 'application/json'), jsonBody, { method: 'POST', url: duplicateDigestUrl })),
+                outcome(jsonReceiver.verify(Headers.empty, jsonBody, { method: 'POST', url: jsonUrl })),
+            ]);
+            const sha256Key = yield* Mac.key(Mac.hmacSha256, encoder.encode('twilio-auth-token'));
+            const signRefusals = yield* Effect.all([
+                Effect.match(TwilioSignature.sha1.loadKey(sha256Key), { onSuccess: Function.constant('loaded'), onFailure: ({ _tag }) => _tag }),
+                Effect.match(jsonSender.sign(standard.id, jsonBody, { method: 'POST', url: 'https://hooks.example.com/twilio/events', headers: Headers.fromInput({ 'content-type': 'application/json' }) }), { onSuccess: Function.constant('signed'), onFailure: ({ _tag }) => _tag }),
+                Effect.match(jsonSender.sign(standard.id, encoder.encode('{"other":1}'), { method: 'POST', url: jsonUrl, headers: Headers.fromInput({ 'content-type': 'application/json' }) }), { onSuccess: Function.constant('signed'), onFailure: ({ _tag }) => _tag }),
+            ]);
+            assert.strictEqual(Option.isNone(formVerified.id), true);
+            assert.deepStrictEqual([repeatedMatch, badFormUtf8, formTampered, getVerified], ['verified', 'Mismatch', 'Mismatch', 'verified']);
+            assert.deepStrictEqual(jsonResults, ['verified', 'verified', 'Mismatch', 'Mismatch', 'Unsigned']);
+            assert.deepStrictEqual(signRefusals, ['CryptoError', 'IllegalArgumentError', 'IllegalArgumentError']);
+        }, Effect.provide(crypto)),
+    );
+
     it.live(
         'interoperates with standardwebhooks@1.4.1 for v2a asymmetric signatures and endpoint verification challenges',
         Effect.fnUntraced(function* () {
@@ -186,34 +307,45 @@ const signatures = (crypto: Crypto) => {
     );
 
     it.effect(
-        'signs and verifies RFC 9421 HttpSignature across ed25519, ecdsa-p256, and hmac-sha256 with Content-Digest on Node and workerd',
+        'signs and verifies RFC 9421 HttpSignature across ed25519, ecdsa-p256, rsa-v1_5-sha256, and hmac-sha256 with Content-Digest and staleness checks on Node and workerd',
         Effect.fnUntraced(function* () {
             const url = 'https://hooks.example.com/rfc9421';
             const body = encoder.encode(standard.body);
             yield* Duration.seconds(standard.at).pipe(Duration.toMillis, TestClock.setTime);
             const sigService = yield* Signature.Signature;
-            const [edPair, ecPair] = yield* Effect.all([sigService.generateKeyPair(Signature.ed25519), sigService.generateKeyPair(Signature.ecdsaP256)]);
+            const [edPair, ecPair, rsaPair] = yield* Effect.all([sigService.generateKeyPair(Signature.ed25519), sigService.generateKeyPair(Signature.ecdsaP256), sigService.generateKeyPair(Signature.rsaPkcs1v15Sha256)]);
             const edEndpoint = Endpoint.make({ protocol: HttpSignature.ed25519, payload: Schema.Json, tolerance });
             const ecEndpoint = Endpoint.make({ protocol: HttpSignature.ecdsaP256, payload: Schema.Json, tolerance });
+            const rsaEndpoint = Endpoint.make({ protocol: HttpSignature.rsaPkcs1v15Sha256, payload: Schema.Json, tolerance });
             const hmacEndpoint = Endpoint.make({ protocol: HttpSignature.hmacSha256, payload: Schema.Json, tolerance });
-            const [edSender, edReceiver, ecSender, ecReceiver, hmacSender, hmacReceiver] = yield* Effect.all([
+            const [edSender, edReceiver, ecSender, ecReceiver, rsaSender, rsaReceiver, hmacSender, hmacReceiver] = yield* Effect.all([
                 Sender.make({ endpoint: edEndpoint, secrets: [{ keyid: 'ed-1', key: edPair.privateKey }], destination: Destination.permissive }),
                 Receiver.make({ endpoint: edEndpoint, secrets: [{ keyid: 'ed-1', key: edPair.publicKey }] }),
                 Sender.make({ endpoint: ecEndpoint, secrets: [{ keyid: 'ec-1', key: ecPair.privateKey }], destination: Destination.permissive }),
                 Receiver.make({ endpoint: ecEndpoint, secrets: [{ keyid: 'ec-1', key: ecPair.publicKey }] }),
+                Sender.make({ endpoint: rsaEndpoint, secrets: [{ keyid: 'rsa-1', key: rsaPair.privateKey }], destination: Destination.permissive }),
+                Receiver.make({ endpoint: rsaEndpoint, secrets: [{ keyid: 'rsa-1', key: rsaPair.publicKey }] }),
                 Sender.make({ endpoint: hmacEndpoint, secrets: [{ keyid: 'hm-1', key: Redacted.make('rfc9421-shared-secret') }], destination: Destination.permissive }),
                 Receiver.make({ endpoint: hmacEndpoint, secrets: [{ keyid: 'hm-1', key: Redacted.make('rfc9421-shared-secret') }] }),
             ]);
-            const [edHeaders, ecHeaders, hmacHeaders] = yield* Effect.all([edSender.sign(standard.id, body, { method: 'POST', url }), ecSender.sign(standard.id, body, { method: 'POST', url }), hmacSender.sign(standard.id, body, { method: 'POST', url })]);
+            const [edHeaders, ecHeaders, rsaHeaders, hmacHeaders] = yield* Effect.all([
+                edSender.sign(standard.id, body, { method: 'POST', url }),
+                ecSender.sign(standard.id, body, { method: 'POST', url }),
+                rsaSender.sign(standard.id, body, { method: 'POST', url }),
+                hmacSender.sign(standard.id, body, { method: 'POST', url }),
+            ]);
             const results = yield* Effect.all([
                 outcome(edReceiver.verify(edHeaders, body, { method: 'POST', url })),
                 outcome(ecReceiver.verify(ecHeaders, body, { method: 'POST', url })),
+                outcome(rsaReceiver.verify(rsaHeaders, body, { method: 'POST', url })),
                 outcome(hmacReceiver.verify(hmacHeaders, body, { method: 'POST', url })),
                 outcome(edReceiver.verify(edHeaders, encoder.encode('{"tampered":true}'), { method: 'POST', url })),
                 outcome(edReceiver.verify(edHeaders, body, { method: 'POST', url: 'https://other.example.com/rfc9421' })),
                 outcome(edReceiver.verify(Headers.remove(edHeaders, 'signature'), body, { method: 'POST', url })),
             ]);
-            assert.deepStrictEqual(results, ['verified', 'verified', 'verified', 'Mismatch', 'Mismatch', 'Unsigned']);
+            yield* TestClock.adjust('6 minutes');
+            const stale = yield* outcome(edReceiver.verify(edHeaders, body, { method: 'POST', url }));
+            assert.deepStrictEqual([...results, stale], ['verified', 'verified', 'verified', 'verified', 'Mismatch', 'Mismatch', 'Unsigned', 'Stale']);
             assert.strictEqual(Option.isSome(Headers.get(edHeaders, 'content-digest')), true);
             assert.strictEqual(Option.isSome(Headers.get(edHeaders, 'signature-input')), true);
         }, Effect.provide(crypto)),

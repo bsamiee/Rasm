@@ -15,6 +15,7 @@
         "@rasm/webhooks": "workspace:*",
         "@types/node": "catalog:",
         "cf": "catalog:",
+        "cloudevents": "catalog:",
         "effect": "catalog:",
         "standardwebhooks": "catalog:",
         "stripe": "catalog:",

@@ -112,10 +112,11 @@ it.effect(
     Effect.fnUntraced(
         function* () {
             const { secret, at, bytes, signed } = vectors.tailscale;
-            const receiver = yield* Receiver.make({ endpoint: Tailscale.endpoint, secrets: [Redacted.make(secret)] });
+            const receiver = yield* Receiver.make({ endpoint: Tailscale, secrets: [Redacted.make(secret)] });
             yield* Duration.seconds(at).pipe(Duration.toMillis, TestClock.setTime);
             const delivery = yield* receiver.verify(Headers.fromInput({ [Scheme.tailscale.signatureHeader]: signed }), bytes);
             assert.strictEqual(delivery.event.length, 1);
+            assert.strictEqual(delivery.event[0]?._tag, 'Webhook');
         },
         Effect.provide(Layer.merge(Mac.layerWebCrypto, Digest.layerWebCrypto).pipe(Layer.provide(SecureRandom.layerWebCrypto))),
     ),
@@ -130,6 +131,8 @@ it.effect(
             'https://hooks.example.com:0/in',
             'https://./',
             'https://localhost/hook',
+            'https://local/',
+            'https://internal/',
             'https://api.internal/hook',
             'https://127.0.0.1/hook',
             'https://10.0.0.5/hook',
@@ -176,11 +179,15 @@ it.effect(
         const bytes = yield* endpoint.encode({ kind: 'created', count: 3 });
         const decoded = yield* Schema.decodeEffect(endpoint.asCodec())(bytes);
         const id = yield* endpoint.generateId();
+        const derived = endpoint.with({ idPrefix: 'custom_', tolerance: '10 minutes' });
+        const derivedId = yield* derived.generateId();
         assert.strictEqual(doc.dialect, 'draft-2020-12');
         assert.deepStrictEqual(decoded, { kind: 'created', count: 3 });
         assert.deepStrictEqual(endpoint.eventTypeOf(decoded), Option.some('created'));
         assert.strictEqual(endpoint.matchesContentType('application/json; charset=utf-8'), true);
         assert.strictEqual(endpoint.matchesContentType('text/plain'), false);
         assert.strictEqual(id.startsWith('evt_'), true);
+        assert.strictEqual(derivedId.startsWith('custom_'), true);
+        assert.strictEqual(Duration.equals(derived.tolerance, Duration.minutes(10)), true);
     }, Effect.provide(crypto)),
 );

@@ -598,6 +598,7 @@ catalog:
     '@vitest/browser-playwright': 5.1.2
     '@vitest/ui': 5.1.2
     ajv: 8.20.0 # JSON Schema validation of resolved Nx project configuration against Nx's own schema
+    cloudevents: 10.0.0 # CloudEvents v1.0 HTTP structured mode reference a webhook suite exchanges payloads with
     selenium-webdriver: 4.54.0 # W3C WebDriver client that drives a stable Firefox through `geckodriver`, which no Playwright or Vitest provider reaches
     storybook: 11.0.0-rc.3
     stripe: 23.3.0-alpha.1 # Stripe reference test header and event construction a webhook suite exchanges signatures with
