@@ -2,7 +2,6 @@ import { Buffer } from 'node:buffer';
 import { Readable } from 'node:stream';
 import { BlobSASPermissions, BlobServiceClient, type ContainerClient, isRestError, StorageOAuthScopes, type StoragePipelineOptions, StorageSharedKeyCredential } from '@azure/storage-blob';
 import { ByteSize, Config, DateTime, Duration, Effect, Match, Option, Redacted, Stream } from 'effect';
-import { parseRetryAfterSeconds } from 'partial-content';
 import { type AzureBlobDownloadResponse, azureStore } from 'partial-content/azure';
 import { StorageError } from '#/error';
 import { ObjectStorage } from '#/storage';
@@ -18,10 +17,6 @@ interface AzureConfig {
 type Backend = Effect.Success<Parameters<typeof ObjectStorage.layer>[0]>;
 type ListEntry = Stream.Success<ReturnType<Backend['list']>>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const DEFAULT_EXPIRY = Duration.minutes(15);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const azureError =
@@ -33,10 +28,11 @@ const azureError =
         const reason: typeof StorageError.Reason.Type = Match.value({ status, code }).pipe(
             Match.whenOr({ status: 404 }, { code: 'BlobNotFound' }, { code: 'ContainerNotFound' }, () => ({ _tag: 'NotFound' as const })),
             Match.whenOr({ status: 412 }, { code: 'ConditionNotMet' }, { code: 'BlobAlreadyExists' }, () => ({ _tag: 'PreconditionFailed' as const })),
+            Match.whenOr({ status: 416 }, { code: 'InvalidRange' }, () => ({ _tag: 'Unsupported' as const, detail: 'range is unsatisfiable' })),
             Match.whenOr({ status: 401 }, { status: 403 }, { code: 'AuthorizationFailure' }, { code: 'AuthorizationPermissionMismatch' }, () => ({ _tag: 'AccessDenied' as const })),
             Match.whenOr({ status: 429 }, { status: 503 }, { code: 'ServerBusy' }, { code: 'OperationTimedOut' }, () => ({
                 _tag: 'Throttled' as const,
-                retryAfter: Option.map(Option.fromUndefinedOr(parseRetryAfterSeconds(rest?.response?.headers.get('retry-after'), { allowHttpDate: true })), Duration.seconds),
+                retryAfter: ObjectStorage.retryAfter(rest?.response?.headers.get('retry-after')),
             })),
             Match.orElse(() => ({ _tag: 'Unavailable' as const })),
         );
@@ -52,15 +48,18 @@ const blobInfo = (
         readonly contentEncoding?: string | undefined;
         readonly metadata?: Readonly<Record<string, string>> | undefined;
     },
-): Option.Option.Value<Effect.Success<ReturnType<Backend['head']>>> => ({
-    key,
-    size: ByteSize.bytes(data.contentLength ?? 0),
-    ...(data.contentType === undefined ? {} : { contentType: data.contentType }),
-    ...(data.etag === undefined ? {} : { etag: data.etag }),
-    ...(data.lastModified === undefined ? {} : { lastModified: DateTime.fromDateUnsafe(data.lastModified) }),
-    ...(data.contentEncoding === undefined ? {} : { contentEncoding: data.contentEncoding }),
-    ...(data.metadata === undefined ? {} : { metadata: data.metadata }),
-});
+): Option.Option.Value<Effect.Success<ReturnType<Backend['head']>>> => {
+    const lastModified = data.lastModified === undefined ? undefined : Option.getOrUndefined(DateTime.make(data.lastModified));
+    return {
+        key,
+        size: ByteSize.bytes(data.contentLength ?? 0),
+        ...(data.contentType === undefined ? {} : { contentType: data.contentType }),
+        ...(data.etag === undefined ? {} : { etag: data.etag }),
+        ...(lastModified === undefined ? {} : { lastModified }),
+        ...(data.contentEncoding === undefined ? {} : { contentEncoding: data.contentEncoding }),
+        ...(data.metadata === undefined ? {} : { metadata: data.metadata }),
+    };
+};
 const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError> = Effect.fnUntraced(function* ({ connectionString, container, containerClient: existing, options: pipelineOptions }: AzureConfig) {
     const containerClient =
         existing ??
@@ -118,9 +117,6 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
         head,
         get: Effect.fnUntraced(function* (key, options = {}) {
             const { range } = options;
-            if (range !== undefined && (!Number.isSafeInteger(range.start) || range.start < 0 || (range.end !== undefined && (!Number.isSafeInteger(range.end) || range.end < range.start)))) {
-                return yield* StorageError.of({ reason: { _tag: 'Unavailable' }, operation: 'get', key });
-            }
             const count = range?.end === undefined ? undefined : range.end - range.start + 1;
             const response = yield* Effect.tryPromise({
                 try: (abortSignal) =>
@@ -170,10 +166,12 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
             const now = yield* DateTime.now;
             const sourceUrl =
                 credential instanceof StorageSharedKeyCredential
-                    ? yield* Effect.tryPromise({
-                          try: () => sourceClient.generateSasUrl({ permissions: BlobSASPermissions.parse('r'), expiresOn: DateTime.addDuration(now, DEFAULT_EXPIRY).pipe(DateTime.toDateUtc) }),
-                          catch: azureError('copy', sourceKey),
-                      })
+                    ? yield* Effect.flatMap(ObjectStorage.signExpiry(sourceKey), (expiry) =>
+                          Effect.tryPromise({
+                              try: () => sourceClient.generateSasUrl({ permissions: BlobSASPermissions.parse('r'), expiresOn: DateTime.addDuration(now, expiry).pipe(DateTime.toDateUtc) }),
+                              catch: azureError('copy', sourceKey),
+                          }),
+                      )
                     : sourceClient.url;
             const sourceAuthorization =
                 typeof credential === 'object' && 'getToken' in credential
@@ -195,13 +193,12 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
             });
             return Option.getOrElse(yield* head(destinationKey), () => blobInfo(destinationKey, { etag: copied.etag, lastModified: copied.lastModified, contentType: options.contentType, metadata: options.metadata }));
         }),
-        list: (options = {}) => {
-            const { delimiter, limit, prefix } = options;
-            const pageOptions = limit === undefined ? {} : { maxPageSize: Math.min(Math.floor(limit), 5000) };
-            const entries = Stream.unwrap(
+        list: ({ delimiter, limit, prefix } = {}) => {
+            const pageOptions = limit === undefined ? {} : { maxPageSize: Math.min(limit, 5000) };
+            return Stream.unwrap(
                 Effect.map(Effect.abortSignal, (abortSignal) => {
                     const listOptions = { abortSignal, includeMetadata: true, ...(prefix === undefined ? {} : { prefix }) };
-                    return delimiter === undefined || delimiter.length === 0
+                    return delimiter === undefined
                         ? Stream.fromAsyncIterable(containerClient.listBlobsFlat(listOptions).byPage(pageOptions), azureError('list', prefix)).pipe(Stream.map((page) => ({ prefixes: [], items: page.segment.blobItems })))
                         : Stream.fromAsyncIterable(containerClient.listBlobsByHierarchy(delimiter, listOptions).byPage(pageOptions), azureError('list', prefix)).pipe(Stream.map((page) => ({ prefixes: page.segment.blobPrefixes ?? [], items: page.segment.blobItems })));
                 }),
@@ -209,7 +206,6 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
                 Stream.map(({ items, prefixes }): readonly ListEntry[] => [...prefixes.map((item): ListEntry => ({ _tag: 'Prefix', prefix: item.name })), ...items.map((item): ListEntry => ({ _tag: 'Object', info: blobInfo(item.name, { ...item.properties, metadata: item.metadata }) }))]),
                 Stream.flattenIterable,
             );
-            return limit === undefined ? entries : Stream.take(entries, limit);
         },
         sign: Effect.fnUntraced(function* (target, options = {}) {
             const request = yield* ObjectStorage.Request.matchOrElse(
@@ -230,8 +226,8 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
                 },
                 () => StorageError.of({ reason: { _tag: 'Unsupported', detail: `Azure SAS signing does not support ${target._tag}` }, operation: 'sign', key: target.key }),
             );
-            const now = yield* DateTime.now;
-            const expiresOn = DateTime.addDuration(now, options.expiresIn === undefined ? DEFAULT_EXPIRY : Duration.fromInputUnsafe(options.expiresIn)).pipe(DateTime.toDateUtc);
+            const [now, duration] = yield* Effect.all([DateTime.now, ObjectStorage.signExpiry(target.key, options.expiresIn, Duration.infinity)]);
+            const expiresOn = DateTime.addDuration(now, duration).pipe(DateTime.toDateUtc);
             const url = yield* Effect.tryPromise({
                 try: () =>
                     containerClient.getBlobClient(target.key).generateSasUrl({

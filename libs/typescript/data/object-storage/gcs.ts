@@ -1,6 +1,5 @@
 import { GaxiosError, type PreconditionOptions, Storage, type StorageOptions } from '@google-cloud/storage';
-import { ByteSize, Config, DateTime, Duration, Effect, Match, Option, Predicate, Record, Schema, Stream } from 'effect';
-import { parseRetryAfterSeconds } from 'partial-content';
+import { ByteSize, Config, DateTime, Effect, Match, Option, Predicate, Record, Schema, Stream } from 'effect';
 import { gcsStore } from 'partial-content/gcs';
 import { StorageError } from '#/error';
 import { ObjectStorage } from '#/storage';
@@ -15,10 +14,6 @@ interface GcsConfig {
 }
 type Backend = Effect.Success<Parameters<typeof ObjectStorage.layer>[0]>;
 type ListEntry = Stream.Success<ReturnType<ObjectStorage['Service']['list']>>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const EXPIRY = { default: Duration.minutes(15), min: Duration.seconds(1), max: Duration.days(7) } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -45,10 +40,11 @@ const gcsError =
         const reason: typeof StorageError.Reason.Type = Match.value(code).pipe(
             Match.when(404, () => ({ _tag: 'NotFound' as const })),
             Match.when(412, () => ({ _tag: 'PreconditionFailed' as const })),
+            Match.when(416, () => ({ _tag: 'Unsupported' as const, detail: 'range is unsatisfiable' })),
             Match.whenOr(401, 403, () => ({ _tag: 'AccessDenied' as const })),
             Match.whenOr(429, 503, () => ({
                 _tag: 'Throttled' as const,
-                retryAfter: Option.map(Option.fromUndefinedOr(parseRetryAfterSeconds(cause instanceof GaxiosError ? cause.response?.headers.get('retry-after') : undefined, { allowHttpDate: true })), Duration.seconds),
+                retryAfter: ObjectStorage.retryAfter(cause instanceof GaxiosError ? cause.response?.headers.get('retry-after') : undefined),
             })),
             Match.orElse(() => ({ _tag: 'Unavailable' as const })),
         );
@@ -119,18 +115,17 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
             if (options.ifMatch !== undefined && options.ifMatch !== '*' && info.etag !== options.ifMatch) {
                 return yield* StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key });
             }
+            const range = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(options.range), (requested) => ObjectStorage.clampRange(key, requested, info.size)));
             const pinned = metadata.generation === undefined ? bucket.file(key) : bucket.file(key, { generation: metadata.generation });
-            const range = options.range === undefined ? {} : { start: options.range.start, ...(options.range.end === undefined ? {} : { end: options.range.end }) };
+            const readOptions = Option.match(range, { onNone: () => ({}), onSome: ({ start, end }) => ({ start, end }) });
+            const reported = Option.match(range, { onNone: () => info, onSome: ({ length }) => ({ ...info, size: ByteSize.bytes(length) }) });
             const onStreamError = (cause: unknown): StorageError => {
                 const error = gcsError('get', key)(cause);
                 return options.ifMatch !== undefined && metadata.generation !== undefined && error.reason._tag === 'NotFound' ? StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key, cause }) : error;
             };
-            return ObjectStorage.read(info, Stream.fromAsyncIterable<Uint8Array, StorageError>(pinned.createReadStream({ decompress: false, ...range }), onStreamError));
+            return ObjectStorage.read(reported, Stream.fromAsyncIterable<Uint8Array, StorageError>(pinned.createReadStream({ decompress: false, ...readOptions }), onStreamError));
         }),
         put: Effect.fnUntraced(function* (key, body, options = {}) {
-            if (options.ifMatch !== undefined && options.ifNoneMatch === '*') {
-                return yield* StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key });
-            }
             const current =
                 options.ifMatch === undefined ? undefined : (yield* Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: gcsError('put', key) }).pipe(Effect.catchReason('StorageError', 'NotFound', () => StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key }))))[0];
             if (options.ifMatch !== undefined && ((options.ifMatch !== '*' && current?.etag !== options.ifMatch) || current?.generation === undefined)) {
@@ -197,46 +192,38 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
                     ),
             });
         }),
-        list: (options = {}) => {
-            if (options.limit !== undefined && options.limit <= 0) {
-                return Stream.empty;
-            }
-            const entries = Stream.paginate<string | undefined, ListEntry, StorageError>(
+        list: ({ prefix, delimiter, limit } = {}) =>
+            Stream.paginate<string | undefined, ListEntry, StorageError>(
                 undefined,
                 Effect.fnUntraced(function* (pageToken) {
                     const [files, nextQuery, apiResponse] = yield* Effect.tryPromise({
                         try: () =>
                             bucket.getFiles({
                                 autoPaginate: false,
-                                ...(options.prefix === undefined ? {} : { prefix: options.prefix }),
-                                ...(options.delimiter === undefined ? {} : { delimiter: options.delimiter }),
-                                ...(options.limit === undefined ? {} : { maxResults: options.limit }),
+                                ...(prefix === undefined ? {} : { prefix }),
+                                ...(delimiter === undefined ? {} : { delimiter }),
+                                ...(limit === undefined ? {} : { maxResults: Math.min(limit, 1000) }),
                                 ...(pageToken === undefined ? {} : { pageToken }),
                             }),
-                        catch: gcsError('list', options.prefix),
+                        catch: gcsError('list', prefix),
                     });
                     const objects: readonly ListEntry[] = files.map((file) => ({ _tag: 'Object', info: fileInfo(file.name, file.metadata, config.digestMetadataKey) }));
                     const prefixes: readonly ListEntry[] = Option.match(Schema.decodeUnknownOption(ListPrefixes)(apiResponse), {
                         onNone: () => [],
-                        onSome: (body) => ('data' in body ? body.data.prefixes : body.prefixes).map((prefix) => ({ _tag: 'Prefix', prefix })),
+                        onSome: (body) => ('data' in body ? body.data.prefixes : body.prefixes).map((entry) => ({ _tag: 'Prefix', prefix: entry })),
                     });
                     const next = Option.map(Schema.decodeUnknownOption(NextPageToken)(nextQuery), ({ pageToken: token }) => token);
                     return [[...objects, ...prefixes], next] as const;
                 }),
-            );
-            return options.limit === undefined ? entries : Stream.take(entries, options.limit);
-        },
+            ),
         sign: Effect.fnUntraced(function* (target, options = {}) {
             if (target._tag !== 'GetObject' && target._tag !== 'PutObject') {
                 return yield* StorageError.of({ reason: { _tag: 'Unsupported', detail: `GCS V4 signing does not support ${target._tag}` }, operation: 'sign', key: target.key });
             }
-            const duration = options.expiresIn === undefined ? EXPIRY.default : Duration.fromInputUnsafe(options.expiresIn);
-            if (!Duration.isFinite(duration) || Duration.isGreaterThan(duration, EXPIRY.max)) {
-                return yield* StorageError.of({ reason: { _tag: 'Unsupported', detail: `GCS V4 signed URL expiry exceeds ${Duration.format(EXPIRY.max)}` }, operation: 'sign', key: target.key });
-            }
+            const duration = yield* ObjectStorage.signExpiry(target.key, options.expiresIn);
             const now = yield* DateTime.now;
             const accessibleAt = DateTime.toDateUtc(now);
-            const expires = DateTime.toDateUtc(DateTime.addDuration(now, Duration.max(duration, EXPIRY.min)));
+            const expires = DateTime.toDateUtc(DateTime.addDuration(now, duration));
             const isPut = target._tag === 'PutObject';
             const contentType = isPut ? options.contentType : undefined;
             const size = isPut ? options.size : undefined;
@@ -246,7 +233,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
             };
             const extensionHeaders: Record<string, string> = {
                 'x-goog-if-generation-match': '0',
-                ...(size === undefined ? {} : { 'content-length': `${ByteSize.toNumberUnsafe(size)}` }),
+                ...(size === undefined ? {} : { 'content-length': `${ByteSize.toBigInt(size)}` }),
             };
             const [url] = yield* Effect.tryPromise({
                 try: () =>

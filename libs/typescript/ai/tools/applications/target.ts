@@ -292,7 +292,7 @@ const ends = Effect.flatMap(Effect.all([Server.Handle.use((handle) => handle.get
 const path = (url: string | URL) =>
     Result.getOrElse(
         Result.try(() => fileURLToPath(url)),
-        () => `${url}`,
+        () => (typeof url === 'string' ? url : url.href),
     );
 const Target = Object.assign(Key, { layer: Watches.layer, Hold, current, find: attach((catalog) => catalog.find), resolve: attach((catalog) => catalog.resolve), set, hold, ends, blocking, open, path });
 

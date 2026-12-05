@@ -1,4 +1,4 @@
-import { Array, ByteSize, Config, DateTime, Effect, Option, Record, Stream } from 'effect';
+import { Array, ByteSize, Config, DateTime, Effect, Match, Option, Record, Stream } from 'effect';
 import { r2Store } from 'partial-content/r2';
 import { StorageError } from '#/error';
 import { ObjectStorage } from '#/storage';
@@ -21,6 +21,7 @@ const REASONS: Record.ReadonlyRecord<string, typeof StorageError.Reason.Type> = 
     '10020': { _tag: 'InvalidKey' },
     '10024': { _tag: 'NotFound' },
     '10031': { _tag: 'PreconditionFailed' },
+    '10039': { _tag: 'Unsupported', detail: 'range is unsatisfiable' },
     '10058': { _tag: 'Throttled', retryAfter: Option.none() },
 };
 
@@ -36,13 +37,18 @@ const toError =
 const unquoteEtag = (etag: string): string => (etag.startsWith('"') && etag.endsWith('"') && etag.length >= 2 ? etag.slice(1, -1) : etag);
 const toObjectInfo = (object: R2Object) => {
     const { sha256 } = object.checksums;
-    const size = object.range !== undefined && 'length' in object.range ? object.range.length : object.size;
+    const size = Match.value(object.range).pipe(
+        Match.when({ length: Match.number }, ({ length }) => length),
+        Match.when({ offset: Match.number }, ({ offset }) => Math.max(0, object.size - offset)),
+        Match.orElse(() => object.size),
+    );
+    const lastModified = Option.getOrUndefined(DateTime.make(object.uploaded));
     return {
         key: object.key,
         size: ByteSize.bytes(size),
         ...(object.httpMetadata?.contentType === undefined ? {} : { contentType: object.httpMetadata.contentType }),
         etag: object.httpEtag,
-        lastModified: DateTime.fromDateUnsafe(object.uploaded),
+        ...(lastModified === undefined ? {} : { lastModified }),
         ...(object.httpMetadata?.contentEncoding === undefined ? {} : { contentEncoding: object.httpMetadata.contentEncoding }),
         ...(sha256 === undefined ? {} : { digest: new Uint8Array(sha256).toBase64() }),
         ...(object.customMetadata === undefined || Record.isEmptyRecord(object.customMetadata) ? {} : { metadata: object.customMetadata }),
@@ -63,6 +69,9 @@ const makeBackend = ({ bucket, name, signing }: R2Config): Backend => {
         }
         if (!('body' in result)) {
             return yield* StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key });
+        }
+        if (options.range !== undefined) {
+            yield* ObjectStorage.clampRange(key, options.range, ByteSize.bytes(result.size)).pipe(Effect.onError(() => Effect.ignore(Effect.tryPromise({ try: () => result.body.cancel(), catch: toError('get', key) }))));
         }
         return ObjectStorage.read(toObjectInfo(result), Stream.fromReadableStream<Uint8Array, StorageError>({ evaluate: () => result.body, onError: toError('get', key) }));
     });
@@ -110,31 +119,27 @@ const makeBackend = ({ bucket, name, signing }: R2Config): Backend => {
             },
             Effect.mapError(({ reason, key, cause }) => StorageError.of({ reason, operation: 'copy', key: Option.getOrUndefined(key), cause })),
         ),
-        list: (options = {}) => {
-            if (options.limit !== undefined && options.limit <= 0) {
-                return Stream.empty;
-            }
-            const pageLimit = options.limit === undefined ? undefined : Math.min(options.limit, MAX_KEYS);
-            const entries = Stream.paginate(
+        list: ({ prefix, delimiter, limit } = {}) => {
+            const pageLimit = limit === undefined ? undefined : Math.min(limit, MAX_KEYS);
+            return Stream.paginate(
                 undefined,
                 Effect.fnUntraced(function* (cursor: string | undefined) {
                     const page = yield* Effect.tryPromise({
                         try: () =>
                             bucket.list({
                                 include: ['httpMetadata', 'customMetadata'],
-                                ...(options.prefix === undefined ? {} : { prefix: options.prefix }),
-                                ...(options.delimiter === undefined ? {} : { delimiter: options.delimiter }),
+                                ...(prefix === undefined ? {} : { prefix }),
+                                ...(delimiter === undefined ? {} : { delimiter }),
                                 ...(pageLimit === undefined ? {} : { limit: pageLimit }),
                                 ...(cursor === undefined ? {} : { cursor }),
                             }),
-                        catch: toError('list', options.prefix),
+                        catch: toError('list', prefix),
                     });
                     const objects = page.objects.map((object) => ({ _tag: 'Object' as const, info: toObjectInfo(object) }));
-                    const prefixes = page.delimitedPrefixes.map((prefix) => ({ _tag: 'Prefix' as const, prefix }));
+                    const prefixes = page.delimitedPrefixes.map((entry) => ({ _tag: 'Prefix' as const, prefix: entry }));
                     return [[...objects, ...prefixes], page.truncated ? Option.some(page.cursor) : Option.none()] as const;
                 }),
             );
-            return options.limit === undefined ? entries : Stream.take(entries, options.limit);
         },
         abortUpload: (key, uploadId) => Effect.tryPromise({ try: () => bucket.resumeMultipartUpload(key, uploadId).abort(), catch: toError('abort', key) }).pipe(Effect.catchReason('StorageError', 'NotFound', () => Effect.void)),
     };

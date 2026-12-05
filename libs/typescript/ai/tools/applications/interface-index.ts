@@ -90,7 +90,7 @@ const formatValue =
         );
 const split = (at: string) => {
     const segments = String.split(at, '>').map(String.trim).filter(String.isNonEmpty);
-    const tests = Array.dropRight(segments, 1).map(Query.containsWords);
+    const tests = Array.dropRight(segments, 1).map((segment) => Query.containsWords(segment));
     return {
         last: Option.getOrElse(Array.last(segments), () => ''),
         descends: (above: readonly string[]) => Array.isReadonlyArrayEmpty(above.reduce((left, held) => (Option.exists(Array.head(left), (test) => test(held)) ? Array.drop(left, 1) : left), tests)),

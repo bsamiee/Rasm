@@ -14,8 +14,8 @@ import {
     type ServiceInputTypes,
     type ServiceOutputTypes,
 } from '@aws-sdk/client-s3';
-import { Array, ByteSize, Config, DateTime, Duration, Effect, Option, Redacted, type Scope, Stream } from 'effect';
-import { isSha256Base64, parseRetryAfterSeconds } from 'partial-content';
+import { Array, ByteSize, Config, DateTime, Effect, Option, Redacted, type Scope, Stream } from 'effect';
+import { isSha256Base64 } from 'partial-content';
 import { s3Store } from 'partial-content/s3';
 import { StorageError } from '#/error';
 import { ObjectStorage } from '#/storage';
@@ -57,9 +57,12 @@ const s3Reason = ({ name, status, throttling = false, headers }: { readonly name
     if (status === 401 || status === 403 || (name !== undefined && ACCESS_DENIED_CODES.has(name))) {
         return { _tag: 'AccessDenied' };
     }
+    if (status === 416 || name === 'InvalidRange') {
+        return { _tag: 'Unsupported', detail: 'range is unsatisfiable' };
+    }
     if (status === 429 || status === 503 || throttling || (name !== undefined && THROTTLED_CODES.has(name))) {
         const rawRetry = headers === undefined ? undefined : Object.entries(headers).find(([header]) => header.toLowerCase() === 'retry-after')?.[1];
-        return { _tag: 'Throttled', retryAfter: Option.map(Option.fromUndefinedOr(parseRetryAfterSeconds(rawRetry, { allowHttpDate: true })), Duration.seconds) };
+        return { _tag: 'Throttled', retryAfter: ObjectStorage.retryAfter(rawRetry) };
     }
     return { _tag: 'Unavailable' };
 };
@@ -214,10 +217,7 @@ const makeBackend: (config: S3Config) => Effect.Effect<Effect.Success<Parameters
             const source = replaceMetadata ? yield* send('copy', new HeadObjectCommand({ Bucket: bucket, Key: sourceKey }), sourceKey) : undefined;
             const contentType = options.contentType ?? source?.ContentType;
             const metadata = options.metadata === undefined ? source?.Metadata : { ...options.metadata };
-            const copySource = [bucket, ...sourceKey.split('/')]
-                .map(encodeURIComponent)
-                .join('/')
-                .replaceAll(/[!'()*]/gu, (ch) => `%${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase()}`);
+            const copySource = ObjectStorage.encodePath([bucket, ...sourceKey.split('/')]);
             const result = yield* send(
                 'copy',
                 new CopyObjectCommand({
@@ -237,21 +237,15 @@ const makeBackend: (config: S3Config) => Effect.Effect<Effect.Success<Parameters
             );
             return Option.getOrElse(yield* head(destinationKey), () => objectInfo(destinationKey, { ...result.CopyObjectResult, ContentLength: source?.ContentLength, ContentType: contentType, ContentEncoding: source?.ContentEncoding, Metadata: metadata }));
         }),
-        list: (options = {}) => {
-            const limit = options.limit === undefined ? undefined : Math.floor(options.limit);
-            if (limit !== undefined && !(limit > 0)) {
-                return Stream.empty;
-            }
-            const entries = Stream.unwrap(
+        list: ({ prefix, delimiter, limit } = {}) =>
+            Stream.unwrap(
                 Effect.map(Effect.abortSignal, (abortSignal) =>
-                    Stream.fromAsyncIterable(paginateListObjectsV2({ client, stopOnSameToken: true, ...(limit === undefined ? {} : { pageSize: Math.min(limit, S3_BATCH_LIMIT) }) }, { Bucket: bucket, Prefix: options.prefix, Delimiter: options.delimiter }, { abortSignal }), s3Error('list', options.prefix)),
+                    Stream.fromAsyncIterable(paginateListObjectsV2({ client, stopOnSameToken: true, ...(limit === undefined ? {} : { pageSize: Math.min(limit, S3_BATCH_LIMIT) }) }, { Bucket: bucket, Prefix: prefix, Delimiter: delimiter }, { abortSignal }), s3Error('list', prefix)),
                 ),
             ).pipe(
                 Stream.map((page) => [...(page.Contents ?? []).flatMap((item) => (item.Key === undefined ? [] : [{ _tag: 'Object' as const, info: objectInfo(item.Key, item) }])), ...(page.CommonPrefixes ?? []).flatMap((item) => (item.Prefix === undefined ? [] : [{ _tag: 'Prefix' as const, prefix: item.Prefix }]))]),
                 Stream.flattenIterable,
-            );
-            return limit === undefined ? entries : Stream.take(entries, limit);
-        },
+            ),
         abortUpload: (key, UploadId) =>
             send('abort', new AbortMultipartUploadCommand({ Bucket: bucket, Key: key, UploadId }), key).pipe(
                 Effect.asVoid,

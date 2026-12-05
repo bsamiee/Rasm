@@ -1,4 +1,4 @@
-import { Array, ByteSize, DateTime, Effect, Option, Order, type Record, Stream } from 'effect';
+import { ByteSize, DateTime, Effect, Option, type Record, Stream } from 'effect';
 import { type MemoryObject, memoryStore } from 'partial-content/memory';
 import { StorageError } from '#/error';
 import { ObjectStorage } from '#/storage';
@@ -59,7 +59,7 @@ const Memory = {
                         DateTime.now,
                     ]);
                     const existing = entries.get(key);
-                    if ((options.ifNoneMatch === '*' && existing !== undefined) || (options.ifMatch !== undefined && existing?.info.etag !== options.ifMatch)) {
+                    if ((options.ifNoneMatch === '*' && existing !== undefined) || (options.ifMatch !== undefined && (existing === undefined || (options.ifMatch !== '*' && existing.info.etag !== options.ifMatch)))) {
                         return yield* StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key });
                     }
                     return store(key, bytes, new Uint8Array(hash).toBase64(), now, options);
@@ -68,30 +68,23 @@ const Memory = {
                 return {
                     objects: memoryStore({ objects }),
                     head: (key) => Effect.sync(() => Option.fromUndefinedOr(entries.get(key)?.info)),
-                    get: (key, options = {}) =>
-                        Effect.suspend(() => {
-                            const entry = entries.get(key);
-                            if (entry === undefined) {
-                                return StorageError.of({ reason: { _tag: 'NotFound' }, operation: 'get', key });
-                            }
-                            if (options.ifMatch !== undefined && entry.info.etag !== options.ifMatch) {
-                                return StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key });
-                            }
-                            if (options.range === undefined) {
-                                return Effect.succeed(ObjectStorage.read(entry.info, entry.bytes.byteLength === 0 ? Stream.empty : Stream.suspend(() => Stream.make(new Uint8Array(entry.bytes)))));
-                            }
-                            const { start, end } = options.range;
-                            if (!Number.isInteger(start) || start < 0 || start >= entry.bytes.byteLength || (end !== undefined && (!Number.isInteger(end) || end < start))) {
-                                return StorageError.of({ reason: { _tag: 'Unsupported', detail: `range ${start}-${end ?? ''} is unsatisfiable for ${entry.bytes.byteLength} bytes` }, operation: 'get', key });
-                            }
-                            const stop = end === undefined ? entry.bytes.byteLength : Math.min(end + 1, entry.bytes.byteLength);
-                            return Effect.succeed(
-                                ObjectStorage.read(
-                                    { ...entry.info, size: ByteSize.bytes(stop - start) },
-                                    Stream.suspend(() => Stream.make(entry.bytes.slice(start, stop))),
-                                ),
-                            );
-                        }),
+                    get: Effect.fnUntraced(function* (key, options = {}) {
+                        const entry = entries.get(key);
+                        if (entry === undefined) {
+                            return yield* StorageError.of({ reason: { _tag: 'NotFound' }, operation: 'get', key });
+                        }
+                        if (options.ifMatch !== undefined && options.ifMatch !== '*' && entry.info.etag !== options.ifMatch) {
+                            return yield* StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key });
+                        }
+                        if (options.range === undefined) {
+                            return ObjectStorage.read(entry.info, entry.bytes.byteLength === 0 ? Stream.empty : Stream.suspend(() => Stream.make(new Uint8Array(entry.bytes))));
+                        }
+                        const { start, end, length } = yield* ObjectStorage.clampRange(key, options.range, entry.info.size);
+                        return ObjectStorage.read(
+                            { ...entry.info, size: ByteSize.bytes(length) },
+                            Stream.suspend(() => Stream.make(entry.bytes.slice(start, end + 1))),
+                        );
+                    }),
                     put,
                     delete: (key) => Effect.sync(() => remove(key)),
                     deleteMany: (keys) => Effect.sync(() => keys.forEach(remove)),
@@ -110,23 +103,7 @@ const Memory = {
                             metadata: options.metadata ?? source.info.metadata,
                         });
                     }),
-                    list: (options = {}) => {
-                        const prefix = options.prefix ?? '';
-                        const delimiter = options.delimiter === undefined || options.delimiter.length === 0 ? undefined : options.delimiter;
-                        const listed = Stream.suspend(() => {
-                            const items = entries
-                                .entries()
-                                .filter(([key]) => key.startsWith(prefix))
-                                .toArray()
-                                .toSorted(([left], [right]) => Order.String(left, right))
-                                .map(([key, { info }]) => {
-                                    const cut = delimiter === undefined ? -1 : key.indexOf(delimiter, prefix.length);
-                                    return delimiter === undefined || cut === -1 ? { _tag: 'Object' as const, info } : { _tag: 'Prefix' as const, prefix: key.slice(0, cut + delimiter.length) };
-                                });
-                            return Stream.fromIterable(Array.dedupeAdjacentWith(items, (left, right) => left._tag === 'Prefix' && right._tag === 'Prefix' && left.prefix === right.prefix));
-                        });
-                        return options.limit === undefined ? listed : Stream.take(listed, options.limit);
-                    },
+                    list: (options = {}) => Stream.suspend(() => Stream.fromIterable(ObjectStorage.groupEntries(entries.values(), ({ info }) => info.key, options).map((entry) => (entry._tag === 'Prefix' ? entry : { _tag: 'Object' as const, info: entry.item.info })))),
                 } satisfies Backend;
             }),
         ),
