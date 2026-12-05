@@ -9,8 +9,8 @@ import { joiningGroups, joins } from '#/script-families/perso-arabic/joining';
 import { Kashida } from '#/script-families/perso-arabic/style';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Profile } from '#/shaping/profile';
-import { Span } from '#/shaping/segmentation';
 import { ShapedText } from '#/shaping/shaped-text';
+import { Span } from '#/shaping/span';
 import type { TextStyle } from '#/style/text';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

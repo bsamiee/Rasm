@@ -2,7 +2,7 @@ import { Array, Effect, Equal, Function, Number, Option, Order, Record, Schema, 
 import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, otTagToLanguage, otTagToScript, shape } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Tag } from '#/font/tag';
-import { Span } from '#/shaping/segmentation';
+import { Span } from '#/shaping/span';
 import { TextStyle } from '#/style/text';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -135,7 +135,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
 const position = ({ font }: Pick<Face, 'font'>, run: typeof ShapedText.Run.Type, settings: TextStyle) => {
     const converted = ShapedText.convert(run, settings);
     const { text, item, features, language, script, direction, vertical, clusterLevel, flags } = converted;
-    const span = Option.getOrElse(item, () => Span.make({ start: 0, end: text.length }));
+    const span = Option.getOrElse(item, () => Span.of(text));
     BUFFER.reset();
     BUFFER.addText(text, span.start, span.length);
     BUFFER.setClusterLevel(ClusterLevel[clusterLevel]);

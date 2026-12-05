@@ -2,8 +2,8 @@ import { Array, Function, Option, Record, Result, Schema, Struct } from 'effect'
 import { distribute, finish, lineWidth, MECHANISMS, type Measured, prepare, ranks, SPACINGS, type Styled } from '#/composition/justification';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Levels } from '#/shaping/bidi';
-import { Span } from '#/shaping/segmentation';
 import { ShapedText } from '#/shaping/shaped-text';
+import { Span } from '#/shaping/span';
 import { Direction } from '#/style/direction';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -47,7 +47,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
 
 const itemize = (runs: Array.NonEmptyReadonlyArray<Styled>) => {
     const [, placed] = Array.mapAccum(runs, 0, (at, styled) => {
-        const span = Option.getOrElse(styled.run.item, () => Span.make({ start: 0, end: styled.run.text.length }));
+        const span = Option.getOrElse(styled.run.item, () => Span.of(styled.run.text));
         return [at + span.length, { ...styled, span, line: Span.make({ start: at, end: at + span.length }) }] as const;
     });
     const text = placed.map(({ run, span }) => span.slice(run.text)).join('');

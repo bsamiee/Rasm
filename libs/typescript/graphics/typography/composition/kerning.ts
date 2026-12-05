@@ -5,8 +5,8 @@ import { behaviors, type Calibration, kerningSettings, type Pair, type Unit } fr
 import { ScriptFamily } from '#/script-families/script-family';
 import { Levels } from '#/shaping/bidi';
 import { Profile } from '#/shaping/profile';
-import { Span } from '#/shaping/segmentation';
 import { ShapedText } from '#/shaping/shaped-text';
+import { Span } from '#/shaping/span';
 import { Direction } from '#/style/direction';
 import type { TextStyle } from '#/style/text';
 

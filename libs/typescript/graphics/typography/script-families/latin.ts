@@ -2,8 +2,8 @@ import { Array, Effect, Option, Order, Record, Result, UndefinedOr } from 'effec
 import type { Face } from '#/font/face';
 import type { Calibration, KerningBehavior } from '#/script-families/behavior';
 import { Profile } from '#/shaping/profile';
-import { Span } from '#/shaping/segmentation';
 import { ShapedText } from '#/shaping/shaped-text';
+import { Span } from '#/shaping/span';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

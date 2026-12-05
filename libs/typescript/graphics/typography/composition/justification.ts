@@ -4,8 +4,8 @@ import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
 import { type Behavior, behaviors, type Mechanism } from '#/script-families/behavior';
 import type { ScriptFamily } from '#/script-families/script-family';
-import { Span } from '#/shaping/segmentation';
 import { ShapedText } from '#/shaping/shaped-text';
+import { Span } from '#/shaping/span';
 import { TextStyle } from '#/style/text';
 
 // --- [TYPES] ---------------------------------------------------------------------------

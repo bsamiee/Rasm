@@ -1,6 +1,6 @@
 import { Array, Option, Order, Struct } from 'effect';
 import { Bidi, type BidiInfo } from 'icu';
-import { Span } from '#/shaping/segmentation';
+import { Span } from '#/shaping/span';
 import type { Direction } from '#/style/direction';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

@@ -9,8 +9,8 @@ import { Face } from '@rasm/typography/font/face';
 import type { FontSource } from '@rasm/typography/font/source';
 import { drawsKashida, TATWEEL } from '@rasm/typography/script-families/perso-arabic/kashida';
 import { Quran } from '@rasm/typography/script-families/perso-arabic/quran';
-import { expandToWords, Span } from '@rasm/typography/shaping/segmentation';
 import { ShapedText } from '@rasm/typography/shaping/shaped-text';
+import { Span } from '@rasm/typography/shaping/span';
 import { TextStyle } from '@rasm/typography/style/text';
 import { Array, Cause, Context, Effect, FileSystem, Layer, MutableHashMap, Number, Option, Record, Schema, SchemaGetter, type Scope, Stream, Struct } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
@@ -113,8 +113,8 @@ const TypographyTools = {
                         const source = yield* host.source(name, characters);
                         return yield* Face.open(yield* Effect.fromOption(source, () => Unmatched.of({ subject: 'installed font', query: Option.some(name) })), instance);
                     });
-                    const openFaces = (host: Typesetter, runs: Effect.Success<ReturnType<Typesetter['runs']>>['runs'], first: number, last: number, extra: string) => {
-                        const styled = Span.styled(runs, first, last);
+                    const openFaces = (host: Typesetter, runs: Effect.Success<ReturnType<Typesetter['runs']>>['runs'], range: Span, extra: string) => {
+                        const styled = range.sliceRuns(runs);
                         const groups = styled.reduce(
                             (held, run) => MutableHashMap.modifyAt(held, Struct.pick(run, ['font', 'axes']), (group) => Option.some(Option.match(group, { onNone: () => [run], onSome: Array.append(run) }))),
                             MutableHashMap.empty<Pick<(typeof styled)[number], 'font' | 'axes'>, readonly (typeof styled)[number][]>(),
@@ -137,12 +137,12 @@ const TypographyTools = {
                             const host = yield* typesetter;
                             const selection = yield* host.runs(target);
                             const text = selection.runs.map(Struct.get('text')).join('');
-                            const [first, last] = expandToWords(text, selection.start, selection.start + selection.length);
+                            const range = Span.make({ start: selection.start, end: selection.start + selection.length }).expandToWords(text);
                             const { restores, shapes } = MODES[Option.getOrElse(mode, () => (selection.length === text.length ? 'kern' : 'replace'))];
-                            const restore = Option.liftPredicate({ index: first, length: last - first }, ({ length }) => restores && length > 0);
-                            const faces = shapes && first < last ? yield* openFaces(host, selection.runs, first, last, '') : [];
+                            const restore = Option.liftPredicate({ index: range.start, length: range.length }, ({ length }) => restores && length > 0);
+                            const faces = shapes && range.length > 0 ? yield* openFaces(host, selection.runs, range, '') : [];
                             const runs = Array.sortWith(
-                                faces.flatMap(({ face, group }) => Array.cartesian([face], group)).map(([face, { start, end, settings, pointSize }]) => ({ span: Span.make({ start, end }), face, settings, size: pointSize })),
+                                faces.flatMap(({ face, group }) => Array.cartesian([face], group)).map(([face, { span, settings, pointSize }]) => ({ span, face, settings, size: pointSize })),
                                 ({ span }) => span.start,
                                 Number.Order,
                             );
@@ -173,7 +173,7 @@ const TypographyTools = {
                             const host = yield* typesetter;
                             const elongating = Option.exists(Option.flatMapNullishOr(settings, Struct.get('kashida')), TextStyle.fields.kashida.schema.elongated);
                             const featured = Option.isSome(Option.flatMapNullishOr(settings, Struct.get('features')));
-                            const faces = elongating || featured ? yield* Effect.flatMap(host.runs(target), ({ runs, start, length }) => openFaces(host, runs, start, start + length, elongating ? String.fromCodePoint(TATWEEL) : '')) : [];
+                            const faces = elongating || featured ? yield* Effect.flatMap(host.runs(target), ({ runs, start, length }) => openFaces(host, runs, Span.make({ start, end: start + length }), elongating ? String.fromCodePoint(TATWEEL) : '')) : [];
                             const broken = elongating ? faces.filter(({ face, group }) => !drawsKashida(face, group.map(Struct.get('text')).join(''))) : [];
                             yield* Array.match(broken, {
                                 onEmpty: () => Effect.void,

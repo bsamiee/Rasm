@@ -8,7 +8,7 @@ import { JoinKerning, joinKerning, joins } from '#/script-families/perso-arabic/
 import { kashidaJustification } from '#/script-families/perso-arabic/kashida';
 import type { ScriptFamily } from '#/script-families/script-family';
 import type { Profile } from '#/shaping/profile';
-import type { Span } from '#/shaping/segmentation';
+import type { Span } from '#/shaping/span';
 import type { TextStyle } from '#/style/text';
 
 // --- [TYPES] ---------------------------------------------------------------------------
