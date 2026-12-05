@@ -1,41 +1,44 @@
 import { ATTR_ERROR_TYPE, ERROR_TYPE_VALUE_OTHER } from '@opentelemetry/semantic-conventions';
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME } from '@opentelemetry/semantic-conventions/incubating';
-import { Cause, Duration, Effect, Exit, Formatter, Metric, Option, Predicate, Result, type Schema, String } from 'effect';
+import { Cause, Duration, Effect, Exit, Formatter, Metric, Option, Predicate, Record, Result, type Schema, String } from 'effect';
 import { Host } from 'effect/net';
 import { PersistedQueue } from 'effect/persistence';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const positiveIntPattern = /^[1-9]\d*$/u;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Delivery {
-    // --- [PARSING]
+    // --- [CONSTANTS]
 
     static readonly defaultUrl = 'https://webhook.local/';
 
-    static readonly parseOriginDomain = (raw: string): Option.Option<string> => {
-        const parsed = Host.domainNameFromString(String.trim(raw));
-        return Result.isSuccess(parsed) && parsed.success !== '.' ? Option.some(Host.toRelative(parsed.success)) : Option.none();
-    };
+    // --- [VALIDATION]
 
-    static readonly parsePositiveInt = (raw: string): Option.Option<number> => {
+    static readonly #positiveIntegerPattern = /^[1-9]\d*$/u;
+
+    static readonly parseOriginDomain = (raw: string): Option.Option<string> =>
+        Result.getSuccess(Host.domainNameFromString(String.trim(raw))).pipe(
+            Option.filter((domain) => domain !== '.'),
+            Option.map(Host.toRelative),
+        );
+
+    static readonly parsePositiveInteger = (raw: string): Option.Option<number> => {
         const trimmed = String.trim(raw);
-        return positiveIntPattern.test(trimmed) ? Option.filter(Option.some(Number(trimmed)), Number.isSafeInteger) : Option.none();
+        return Delivery.#positiveIntegerPattern.test(trimmed) ? Option.liftPredicate(Number(trimmed), Number.isSafeInteger) : Option.none();
     };
 
-    static readonly positiveInteger = (name: string, value: number): Effect.Effect<number, Cause.IllegalArgumentError> => (Number.isSafeInteger(value) && value >= 1 ? Effect.succeed(value) : new Cause.IllegalArgumentError(`${name} must be an integer >= 1, received ${value}`));
+    static readonly validateOriginDomain = (name: string, raw: string): Effect.Effect<string, Cause.IllegalArgumentError> => Effect.fromOption(Delivery.parseOriginDomain(raw), () => new Cause.IllegalArgumentError(`${name} must be a valid DNS name, received "${raw}"`));
 
-    static readonly nonNegativeDuration = (name: string, input: Duration.Input | undefined, fallback: Duration.Duration): Effect.Effect<Duration.Duration, Cause.IllegalArgumentError> =>
+    static readonly validatePositiveInteger = (name: string, value: number): Effect.Effect<number, Cause.IllegalArgumentError> => (Number.isSafeInteger(value) && value >= 1 ? Effect.succeed(value) : new Cause.IllegalArgumentError(`${name} must be an integer >= 1, received ${value}`));
+
+    static readonly validateNonNegativeDuration = (name: string, input: Duration.Input | undefined, fallback: Duration.Duration): Effect.Effect<Duration.Duration, Cause.IllegalArgumentError> =>
         input === undefined
             ? Effect.succeed(fallback)
             : Duration.fromInput(input).pipe(
-                  Option.filter(Duration.isGreaterThanOrEqualTo(Duration.zero)),
+                  Option.filter(Predicate.not(Duration.isNegative)),
                   Effect.fromOption(() => new Cause.IllegalArgumentError(`${name} must be a non-negative duration, received ${Formatter.format(input)}`)),
               );
 
-    // --- [INSTANCE]
+    // --- [CONSTRUCTORS]
 
     readonly messages: Metric.Counter<number>;
     readonly duration: Metric.Histogram<Duration.Duration>;
@@ -54,6 +57,8 @@ class Delivery {
         this.#duration = Metric.withAttributes(this.duration, attributes);
     }
 
+    // --- [OPERATIONS]
+
     measure<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
         return Effect.clockWith((clock) => {
             const start = clock.monotonicTimeNanosUnsafe();
@@ -62,15 +67,14 @@ class Delivery {
                 if (Exit.isSuccess(exit)) {
                     return record;
                 }
-                const cancelled = Cause.hasInterruptsOnly(exit.cause);
-                const squashed = cancelled ? undefined : Cause.squash(exit.cause);
+                const squashed = Cause.squash(exit.cause);
                 const tag = Predicate.hasProperty(squashed, '_tag') && Predicate.isString(squashed._tag) ? squashed._tag : ERROR_TYPE_VALUE_OTHER;
-                return Effect.updateService(record, Metric.CurrentMetricAttributes, (current) => ({ ...current, [ATTR_ERROR_TYPE]: cancelled ? 'cancelled' : tag }));
+                return Effect.updateService(record, Metric.CurrentMetricAttributes, Record.set(ATTR_ERROR_TYPE, Cause.hasInterruptsOnly(exit.cause) ? 'cancelled' : tag));
             });
         }).pipe(this.#withSpan);
     }
 
-    workers<S extends Schema.Constraint, Item, E, R, EDL = never, RDL = never>(
+    startWorkers<S extends Schema.Constraint, Item, E, R, EDL = never, RDL = never>(
         schema: S,
         toItem: (value: S['Type'], id: string) => Item,
         handle: (item: Item, attempts: number) => Effect.Effect<unknown, E, R>,
@@ -78,8 +82,8 @@ class Delivery {
     ) {
         return Effect.gen({ self: this }, function* () {
             const { concurrency = 1, maxAttempts = 10, onDeadLetter, ...queueOptions } = options;
-            yield* Delivery.positiveInteger('concurrency', concurrency);
-            yield* Delivery.positiveInteger('maxAttempts', maxAttempts);
+            yield* Delivery.validatePositiveInteger('concurrency', concurrency);
+            yield* Delivery.validatePositiveInteger('maxAttempts', maxAttempts);
             const queue = yield* PersistedQueue.make({ ...queueOptions, maxAttempts, schema });
             const worker = queue
                 .take((value, { id, attempts }) => {

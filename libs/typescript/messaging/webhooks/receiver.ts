@@ -1,5 +1,5 @@
 import { METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
-import { type Array, Cause, DateTime, Duration, Effect, Function, type Layer, Option, Predicate, type Schema, type Scope, String, type Types } from 'effect';
+import { type Array, type Cause, DateTime, Duration, Effect, Function, type Layer, Option, Predicate, type Schema, type Scope, String, type Types } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { type PersistedQueue, Persistence } from 'effect/persistence';
@@ -24,32 +24,10 @@ type VerifyingProtocol<KeyInput, Key, ELoad, RLoad> = Endpoint['protocol'] & {
     verifyMessage(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, input: VerifyInput): ReturnType<Endpoint['protocol']['verifyMessage']>;
     readonly challengeResponse?: ((keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
 };
-interface VerifiedDelivery<A> {
-    readonly id: string;
-    readonly event: A;
-}
-interface DeduplicationOptions {
-    readonly storeId: string;
-    readonly ttl?: Duration.Input | undefined;
-}
-interface AbuseProtectionOptions {
-    readonly allowedOrigins: '*' | Array.NonEmptyReadonlyArray<string>;
-    readonly allowedRate?: '*' | number | undefined;
-    readonly requireOriginHeader?: boolean | undefined;
-}
 type QueueOptions<A, E, EDL, RDL> = Omit<Parameters<typeof PersistedQueue.make>[0], 'schema'> & {
     readonly concurrency?: number | undefined;
     readonly onDeadLetter?: ((delivery: VerifiedDelivery<A>, cause: Cause.Cause<Types.NoInfer<E>>, attempts: number) => Effect.Effect<unknown, EDL, RDL>) | undefined;
 };
-interface ReceiverOptions<D extends DeduplicationOptions | undefined = DeduplicationOptions | undefined, A extends AbuseProtectionOptions | undefined = AbuseProtectionOptions | undefined> {
-    readonly requireContentType?: boolean | undefined;
-    readonly deduplicate?: D;
-    readonly abuseProtection?: A;
-}
-interface DynamicSecrets<KeyInput, ESec, RSec> {
-    readonly secrets?: undefined;
-    readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>;
-}
 type MountOptions<
     Payload extends Schema.Top,
     EH,
@@ -65,6 +43,28 @@ type MountOptions<
         readonly handle: (delivery: VerifiedDelivery<Payload['Type']>, attempts: number) => Effect.Effect<unknown, EH, RH>;
         readonly queue?: Q;
     };
+interface VerifiedDelivery<A> {
+    readonly id: string;
+    readonly event: A;
+}
+interface DeduplicationOptions {
+    readonly storeId: string;
+    readonly ttl?: Duration.Input | undefined;
+}
+interface AbuseProtectionOptions {
+    readonly allowedOrigins: '*' | Array.NonEmptyReadonlyArray<string>;
+    readonly allowedRate?: '*' | number | undefined;
+    readonly requireOriginHeader?: boolean | undefined;
+}
+interface ReceiverOptions<D extends DeduplicationOptions | undefined = DeduplicationOptions | undefined, A extends AbuseProtectionOptions | undefined = AbuseProtectionOptions | undefined> {
+    readonly requireContentType?: boolean | undefined;
+    readonly deduplicate?: D;
+    readonly abuseProtection?: A;
+}
+interface DynamicSecrets<KeyInput, ESec, RSec> {
+    readonly secrets?: undefined;
+    readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>;
+}
 interface ReceiverConfig<EResolve, RResolve, EDeduplication> {
     readonly verifySignature: (headers: Headers.Headers, input: VerifyInput) => Effect.Effect<{ readonly id: Option.Option<string>; readonly queryAuth?: boolean | undefined }, EResolve | CryptoError.CryptoError | WebhookError, RResolve>;
     readonly respondChallenge: ((headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, EResolve | CryptoError.CryptoError, RResolve>) | undefined;
@@ -98,39 +98,41 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
         options: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload> } & ({ readonly secrets: Array.NonEmptyReadonlyArray<KeyInput>; readonly resolveSecrets?: undefined } | DynamicSecrets<KeyInput, ESec, RSec>),
     ): Effect.Effect<Receiver<Payload, ESec | ELoad, RSec | RLoad, Persistence.PersistenceError>, ELoad | Cause.IllegalArgumentError, RLoad | Digest.Digest | Persistence.BackingPersistence | Scope.Scope> {
         return Effect.gen(function* () {
-            const digest = yield* Digest.Digest;
             const abuse = options.abuseProtection;
-            const origins = abuse?.allowedOrigins;
-            const allowedOrigins: '*' | ReadonlySet<string> | undefined =
-                origins === undefined || origins === '*' ? origins : new Set(yield* Effect.forEach(origins, (origin) => Effect.fromOption(Delivery.parseOriginDomain(origin), () => new Cause.IllegalArgumentError(`abuseProtection.allowedOrigins must contain valid DNS names, received "${origin}"`))));
-            const rate = abuse?.allowedRate;
-            const allowedRate = rate === undefined || rate === '*' ? rate : yield* Delivery.positiveInteger('abuseProtection.allowedRate', rate);
-            const abuseProtection = allowedOrigins === undefined ? undefined : { allowedOrigins, allowedRate, requireOriginHeader: abuse?.requireOriginHeader ?? true };
+            const abuseProtection =
+                abuse === undefined
+                    ? undefined
+                    : {
+                          allowedOrigins: abuse.allowedOrigins === '*' ? abuse.allowedOrigins : new Set(yield* Effect.forEach(abuse.allowedOrigins, (origin) => Delivery.validateOriginDomain('abuseProtection.allowedOrigins', origin))),
+                          allowedRate: abuse.allowedRate === undefined || abuse.allowedRate === '*' ? abuse.allowedRate : yield* Delivery.validatePositiveInteger('abuseProtection.allowedRate', abuse.allowedRate),
+                          requireOriginHeader: abuse.requireOriginHeader ?? true,
+                      };
             const { protocol } = options.endpoint;
             const load = (secret: KeyInput) => protocol.loadKey(secret);
             const resolveKeys: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Key>, ESec | ELoad, RSec | RLoad> =
                 options.secrets === undefined ? (headers) => Effect.flatMap(options.resolveSecrets(headers), Effect.forEach(load)) : Function.constant(Effect.succeed(yield* Effect.forEach(options.secrets, load)));
             const challenge = protocol.challengeResponse;
             const { deduplicate } = options;
-            const ttl = yield* Delivery.nonNegativeDuration('deduplicate.ttl', deduplicate?.ttl, Duration.hours(24));
-            const deduplication =
-                deduplicate === undefined
-                    ? undefined
-                    : yield* Effect.flatMap(Persistence.BackingPersistence, (backing) => backing.make(deduplicate.storeId)).pipe(
-                          Effect.map((store) => ({
-                              isSeen: (id: string) => Effect.map(store.get(id), Predicate.isNotUndefined),
-                              markSeen: (id: string) => store.set(id, { seen: true }, ttl),
-                          })),
-                      );
+            const ttl = yield* Delivery.validateNonNegativeDuration('deduplicate.ttl', deduplicate?.ttl, Duration.hours(24));
+            const store = deduplicate === undefined ? undefined : yield* (yield* Persistence.BackingPersistence).make(deduplicate.storeId);
+            const deduplication = store === undefined ? undefined : { isSeen: (id: string) => Effect.map(store.get(id), Predicate.isNotUndefined), markSeen: (id: string) => store.set(id, { seen: true }, ttl) };
             return new Receiver(options.endpoint, {
                 verifySignature: (headers, input) => Effect.flatMap(resolveKeys(headers), (keys) => protocol.verifyMessage(keys, input)),
                 respondChallenge: challenge === undefined ? undefined : (headers) => Effect.flatMap(resolveKeys(headers), (keys) => challenge.call(protocol, keys, headers)),
-                digest,
+                digest: yield* Digest.Digest,
                 requireContentType: options.requireContentType ?? true,
                 deduplication,
                 abuseProtection,
             });
         });
+    }
+
+    readonly endpoint: Endpoint<Endpoint['protocol'], S>;
+    readonly #config: ReceiverConfig<EResolve, RResolve, EDeduplication>;
+
+    private constructor(endpoint: Endpoint<Endpoint['protocol'], S>, config: ReceiverConfig<EResolve, RResolve, EDeduplication>) {
+        this.endpoint = endpoint;
+        this.#config = config;
     }
 
     // --- [ROUTING]
@@ -191,18 +193,10 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
           ? Layer.Layer<never, EBuild, HttpRouter.HttpRouter | Exclude<RBuild, Scope.Scope> | HttpRouter.Request.From<'Requires', Exclude<RRoute, HttpRouter.Provided>> | HttpRouter.Request.From<'Error', ERoute>>
           : never;
     static router<ERoute, RRoute, EBuild, RBuild>(mounts: readonly Effect.Effect<HttpRouter.Route<ERoute, RRoute>, EBuild, RBuild>[], options?: Parameters<typeof HttpRouter.addAll>[1]) {
-        return HttpRouter.addAll(Effect.forEach(mounts, Function.identity), options);
+        return HttpRouter.addAll(Effect.all(mounts), options);
     }
 
-    // --- [INSTANCE]
-
-    readonly endpoint: Endpoint<Endpoint['protocol'], S>;
-    readonly #config: ReceiverConfig<EResolve, RResolve, EDeduplication>;
-
-    private constructor(endpoint: Endpoint<Endpoint['protocol'], S>, config: ReceiverConfig<EResolve, RResolve, EDeduplication>) {
-        this.endpoint = endpoint;
-        this.#config = config;
-    }
+    // --- [OPERATIONS]
 
     verify(headers: Headers.Headers, body: Uint8Array, request?: { readonly method?: string | undefined; readonly url?: string | undefined }) {
         return Effect.map(this.#verify(headers, body, request), ({ id, event }) => ({ id, event }));
@@ -215,41 +209,20 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
             if (incoming.method !== 'POST' && !(policy !== undefined && incoming.method === 'OPTIONS')) {
                 return HttpServerResponse.empty({ status: 405, headers: { allow: policy === undefined ? 'POST' : 'POST, OPTIONS' } });
             }
-            if (policy !== undefined) {
-                const rawOrigin = Headers.get(incoming.headers, 'webhook-request-origin');
-                const allowedOrigin = Option.flatMap(rawOrigin, Delivery.parseOriginDomain).pipe(
-                    Option.filter((origin) => policy.allowedOrigins === '*' || policy.allowedOrigins.has(origin)),
-                    Option.map((origin) => (policy.allowedOrigins === '*' ? '*' : origin)),
-                );
-                const mustMatch = incoming.method === 'OPTIONS' || policy.requireOriginHeader || Option.isSome(rawOrigin);
-                if (mustMatch && Option.isNone(allowedOrigin)) {
-                    return yield* WebhookError.of({ _tag: 'DisallowedOrigin', origin: rawOrigin }, 'webhook-request-origin')();
-                }
-                if (incoming.method === 'OPTIONS' && Option.isSome(allowedOrigin)) {
-                    const requestedRate = Option.flatMap(Headers.get(incoming.headers, 'webhook-request-rate'), Delivery.parsePositiveInt);
-                    const limit = policy.allowedRate;
-                    const allowedRate = limit === '*' ? '*' : `${Option.match(requestedRate, { onNone: () => limit ?? '*', onSome: (rate) => Math.min(rate, limit ?? Number.POSITIVE_INFINITY) })}`;
-                    return HttpServerResponse.empty({ status: 200, headers: { allow: 'POST, OPTIONS', 'webhook-allowed-origin': allowedOrigin.value, 'webhook-allowed-rate': allowedRate } });
-                }
+            const preflight = yield* this.#checkAbuse(incoming);
+            if (Option.isSome(preflight)) {
+                return preflight.value;
             }
-            if (respondChallenge !== undefined && Option.exists(Headers.get(incoming.headers, 'webhook-challenge'), String.isNonEmpty)) {
-                const challengeHeaders = yield* respondChallenge(incoming.headers);
-                if (Option.isSome(challengeHeaders)) {
-                    return HttpServerResponse.empty({ status: 204, headers: challengeHeaders.value });
-                }
+            const challenge = respondChallenge !== undefined && Option.exists(Headers.get(incoming.headers, 'webhook-challenge'), String.isNonEmpty) ? yield* respondChallenge(incoming.headers) : Option.none<Headers.Headers>();
+            if (Option.isSome(challenge)) {
+                return HttpServerResponse.empty({ status: 204, headers: challenge.value });
             }
-            if (requireContentType) {
-                const header = Headers.get(incoming.headers, 'content-type');
-                if (!Option.exists(header, (value) => this.endpoint.matchesContentType(value))) {
-                    return yield* WebhookError.of({ _tag: 'UnsupportedMediaType', received: header, expected: this.endpoint.contentType }, 'content-type')();
-                }
+            const contentType = Headers.get(incoming.headers, 'content-type');
+            if (requireContentType && !Option.exists(contentType, (value) => this.endpoint.matchesContentType(value))) {
+                return yield* WebhookError.of({ _tag: 'UnsupportedMediaType', received: contentType, expected: this.endpoint.contentType }, 'content-type')();
             }
-            const buffer = yield* Effect.provideService(incoming.arrayBuffer, HttpServerRequest.MaxBodySize, this.endpoint.maxBodySize);
-            const url = Option.match(HttpServerRequest.toURL(incoming.url === incoming.originalUrl ? incoming : incoming.modify({ url: incoming.originalUrl })), {
-                onSome: (parsed) => parsed.href,
-                onNone: () => incoming.originalUrl,
-            });
-            const delivery = yield* this.#verify(incoming.headers, new Uint8Array(buffer), { method: incoming.method, url });
+            const url = Option.getOrUndefined(HttpServerRequest.toURL(incoming.url === incoming.originalUrl ? incoming : incoming.modify({ url: incoming.originalUrl })))?.href ?? incoming.originalUrl;
+            const delivery = yield* this.#verify(incoming.headers, new Uint8Array(yield* Effect.provideService(incoming.arrayBuffer, HttpServerRequest.MaxBodySize, this.endpoint.maxBodySize)), { method: incoming.method, url });
             const finish = (response: HttpServerResponse.HttpServerResponse) => (delivery.queryAuth && response.status >= 200 && response.status < 300 ? HttpServerResponse.setHeader(response, 'cache-control', 'private') : response);
             const handshake = this.endpoint.handshakeOf(delivery.event);
             if (Option.isSome(handshake)) {
@@ -268,7 +241,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
 
     queue<E, R, EDL = never, RDL = never>(options: QueueOptions<S['Type'], E, EDL, RDL>, handle: (delivery: VerifiedDelivery<S['Type']>, attempts: number) => Effect.Effect<unknown, E, R>) {
         return Effect.map(
-            Receiver.#delivery.workers(this.endpoint.payload, (event, id) => ({ id, event }), handle, options),
+            Receiver.#delivery.startWorkers(this.endpoint.payload, (event, id) => ({ id, event }), handle, options),
             (persisted) =>
                 ({ id, event }: VerifiedDelivery<S['Type']>, offer?: Omit<NonNullable<Parameters<PersistedQueue.PersistedQueue<never>['offer']>[1]>, 'id'>) =>
                     persisted.offer(event, { ...offer, id }),
@@ -285,6 +258,26 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
         return Effect.map(Effect.context<Provided>(), (context) => HttpEffect.toWebHandlerWith<Provided, Effect.Services<typeof effect>, never>(context)(effect, options?.middleware));
     }
 
+    #checkAbuse(incoming: HttpServerRequest.HttpServerRequest): Effect.Effect<Option.Option<HttpServerResponse.HttpServerResponse>, WebhookError> {
+        const policy = this.#config.abuseProtection;
+        if (policy === undefined) {
+            return Effect.succeedNone;
+        }
+        const rawOrigin = Headers.get(incoming.headers, 'webhook-request-origin');
+        const parsedOrigin = Option.flatMap(rawOrigin, Delivery.parseOriginDomain);
+        const { allowedOrigins } = policy;
+        const allowedOrigin = allowedOrigins === '*' ? Option.as(parsedOrigin, '*') : Option.filter(parsedOrigin, (origin) => allowedOrigins.has(origin));
+        if ((incoming.method === 'OPTIONS' || policy.requireOriginHeader || Option.isSome(rawOrigin)) && Option.isNone(allowedOrigin)) {
+            return WebhookError.of({ _tag: 'DisallowedOrigin', origin: rawOrigin }, 'webhook-request-origin')();
+        }
+        if (incoming.method !== 'OPTIONS' || Option.isNone(allowedOrigin)) {
+            return Effect.succeedNone;
+        }
+        const limit = policy.allowedRate;
+        const allowedRate = limit === '*' ? '*' : `${Option.match(Option.flatMap(Headers.get(incoming.headers, 'webhook-request-rate'), Delivery.parsePositiveInteger), { onNone: () => limit ?? '*', onSome: (rate) => Math.min(rate, limit ?? Number.POSITIVE_INFINITY) })}`;
+        return Effect.succeedSome(HttpServerResponse.empty({ status: 200, headers: { allow: 'POST, OPTIONS', 'webhook-allowed-origin': allowedOrigin.value, 'webhook-allowed-rate': allowedRate } }));
+    }
+
     #verify(headers: Headers.Headers, body: Uint8Array, request?: { readonly method?: string | undefined; readonly url?: string | undefined }) {
         return Receiver.#delivery.measure(
             Effect.gen({ self: this }, function* () {
@@ -298,19 +291,11 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
                     tolerance: this.endpoint.tolerance,
                 });
                 const event = yield* this.endpoint.decode(body);
-                const stale = this.endpoint.timestampOf(event).pipe(
-                    Option.map((ts) => Duration.abs(DateTime.distance(now, ts))),
-                    Option.filter(Duration.isGreaterThan(this.endpoint.tolerance)),
-                );
+                const stale = this.endpoint.timestampOf(event).pipe(Option.map(DateTime.distance(now)), Option.map(Duration.abs), Option.filter(Duration.isGreaterThan(this.endpoint.tolerance)));
                 if (Option.isSome(stale)) {
                     return yield* WebhookError.of({ _tag: 'Stale', skew: stale.value }, this.endpoint.protocol.signatureHeader)();
                 }
-                const id = yield* Option.orElse(verified.id, () => this.endpoint.deliveryIdOf(event)).pipe(
-                    Option.match({
-                        onSome: Effect.succeed,
-                        onNone: () => this.#config.digest.digestHex(Digest.sha256, body),
-                    }),
-                );
+                const id = Option.getOrUndefined(verified.id) ?? Option.getOrUndefined(this.endpoint.deliveryIdOf(event)) ?? (yield* this.#config.digest.digestHex(Digest.sha256, body));
                 return { id, event, queryAuth: verified.queryAuth === true };
             }),
         );
