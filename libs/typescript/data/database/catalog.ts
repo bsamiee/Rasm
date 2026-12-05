@@ -3,12 +3,11 @@ import { SqlClient, type SqlError, type Statement } from 'effect/sql';
 import { Column } from '#/column';
 import { Engine } from '#/engine';
 import { Reconciliation } from '#/reconciliation';
-import { Table } from '#/table';
+import type { Table } from '#/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Planned = Effect.Success<ReturnType<Engine['Service']['plan']>>;
-type AfterPlan = (planned: Planned, engine: Engine['Service']) => Effect.Effect<unknown, SqlError.SqlError, SqlClient.SqlClient>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,14 +26,10 @@ class Catalog extends Data.Class<{
         });
     static readonly digest = ({ tables, retired, reader }: Catalog): Effect.Effect<string> => Reconciliation.digest(Formatter.formatJson({ tables: Array.sort(tables.map(canonicalTable), canonicalOrder), retired: Array.sort(retired, Order.String), reader }));
     static readonly plan = Effect.fn('Catalog.plan')(
-        (catalog: Catalog, runtime: Option.Option<string> = Option.none()) => converge(catalog, runtime, () => Effect.void),
+        (catalog: Catalog, runtime: Option.Option<string> = Option.none()) => converge(catalog, runtime, false),
         Effect.map(({ preamble, statements, concurrent, undeclared }) => ({ preamble: statementSql(preamble), statements: statementSql(statements), concurrent: statementSql(concurrent), undeclared }) as const),
     );
-    static readonly reconcile = Effect.fn('Catalog.reconcile')(
-        (catalog: Catalog, runtime: Option.Option<string> = Option.none()) => converge(catalog, runtime, ({ statements }, engine) => Array.match(statements, { onEmpty: () => Effect.void, onNonEmpty: engine.execute })),
-        Effect.tap(Struct.get('concurrently')),
-        Effect.map(Struct.get('undeclared')),
-    );
+    static readonly reconcile = Effect.fn('Catalog.reconcile')((catalog: Catalog, runtime: Option.Option<string> = Option.none()) => converge(catalog, runtime, true), Effect.tap(Struct.get('concurrently')), Effect.map(Struct.get('undeclared')));
     static readonly layer = <A, E, R, M = never, N = never>(catalog: Catalog, engine: Layer.Layer<A | Engine | SqlClient.SqlClient, E, R>, migrator?: Layer.Layer<SqlClient.SqlClient, M, N>) =>
         Layer.tap(engine, (services: Context.Context<Engine | SqlClient.SqlClient>) => start(catalog, services, Option.fromUndefinedOr(migrator)));
 }
@@ -65,7 +60,7 @@ const canonicalTable = ({ columns, indexes, references, search, tenant, mergeTre
     references: Array.sort(references, canonicalOrder),
     search: Option.map(search, ({ columns: searched, tokenizer }) => ({
         columns: searched.map(Struct.get('name')),
-        tokenizer: Table.Tokenizer.$match(tokenizer, { Trigram: () => ({ _tag: 'Trigram' as const }), Words: ({ configuration, filters, tokenize }) => ({ _tag: 'Words' as const, configuration, filters, tokenize }) }),
+        tokenizer,
     })),
     tenant: Option.map(tenant, ({ column, setting }) => ({ column: column.name, setting })),
     mergeTree: {
@@ -75,9 +70,9 @@ const canonicalTable = ({ columns, indexes, references, search, tenant, mergeTre
     },
     retired: { columns: Array.sort(retired.columns, Order.String), indexes: Array.sort(retired.indexes, canonicalOrder) },
 });
-const retry = (engine: Engine['Service'], steps: ReturnType<Engine['Service']['plan']>, after: AfterPlan, planned: Planned): Effect.Effect<Planned, Effect.Error<ReturnType<Engine['Service']['plan']>>, SqlClient.SqlClient> =>
+const retry = (steps: ReturnType<Engine['Service']['plan']>, apply: (planned: Planned) => Effect.Effect<unknown, SqlError.SqlError>, planned: Planned): Effect.Effect<Planned, Effect.Error<ReturnType<Engine['Service']['plan']>>> =>
     Effect.catchTag(
-        Effect.as(after(planned, engine), planned),
+        Effect.as(apply(planned), planned),
         'SqlError',
         Effect.fnUntraced(function* (error) {
             const next = yield* steps;
@@ -89,10 +84,10 @@ const retry = (engine: Engine['Service'], steps: ReturnType<Engine['Service']['p
                 Map.groupBy(remaining, Function.identity)
                     .entries()
                     .every(([sql, list]) => list.length <= (counts.get(sql)?.length ?? 0));
-            return yield* shrank ? retry(engine, steps, after, next) : error;
+            return yield* shrank ? retry(steps, apply, next) : error;
         }),
     );
-const converge = Effect.fnUntraced(function* (catalog: Catalog, runtime: Option.Option<string>, after: AfterPlan) {
+const converge = Effect.fnUntraced(function* (catalog: Catalog, runtime: Option.Option<string>, execute: boolean) {
     const [client, engine] = yield* Effect.all([SqlClient.SqlClient, Engine]);
     const stored = UndefinedOr.match(engine.names.transformQueryNames, {
         onUndefined: () => catalog,
@@ -100,8 +95,13 @@ const converge = Effect.fnUntraced(function* (catalog: Catalog, runtime: Option.
     });
     yield* Reconciliation.validate(engine, stored);
     const steps = engine.plan(client.withoutTransforms(), stored, runtime);
-    const converged = engine.transactional ? client.withTransaction(Effect.tap(steps, (planned) => after(planned, engine))) : Effect.flatMap(steps, (planned) => retry(engine, steps, after, planned));
-    return yield* engine.exclusive?.(client, converged) ?? converged;
+    if (execute) {
+        const apply = ({ statements }: Planned) => Array.match(statements, { onEmpty: () => Effect.void, onNonEmpty: (all) => engine.execute?.(all) ?? client.batch(all) });
+        const converged = engine.transactional ? client.withTransaction(Effect.tap(steps, apply)) : Effect.flatMap(steps, (planned) => retry(steps, apply, planned));
+        return yield* engine.exclusive?.(client, converged) ?? converged;
+    }
+    const planned = engine.transactional ? client.withTransaction(steps) : steps;
+    return yield* engine.exclusive?.(client, planned) ?? planned;
 });
 const start = Effect.fnUntraced(function* <M, N>(catalog: Catalog, services: Context.Context<Engine | SqlClient.SqlClient>, migrator: Option.Option<Layer.Layer<SqlClient.SqlClient, M, N>>) {
     const engine = Context.get(services, Engine);
@@ -109,11 +109,7 @@ const start = Effect.fnUntraced(function* <M, N>(catalog: Catalog, services: Con
     const undeclared = yield* Option.match(migrator, {
         onNone: () => Effect.provide(Catalog.reconcile(catalog), services),
         onSome: (layer) =>
-            Effect.fromNullishOr(engine.role).pipe(
-                Effect.mapError(() => new Cause.IllegalArgumentError(`${client.driver}: no role to migrate as`)),
-                Effect.flatMap((readRole) => readRole(client.withoutTransforms())),
-                Effect.flatMap((role) => Catalog.reconcile(catalog, Option.some(role)).pipe(Effect.provideService(Engine, engine), Effect.provide(layer))),
-            ),
+            engine.role === undefined ? Effect.fail(new Cause.IllegalArgumentError(`${client.driver}: no role to migrate as`)) : Effect.flatMap(engine.role(client.withoutTransforms()), (role) => Catalog.reconcile(catalog, Option.some(role)).pipe(Effect.provideService(Engine, engine), Effect.provide(layer))),
     });
     yield* Record.values(undeclared).some(Array.isReadonlyArrayNonEmpty<unknown>) ? Effect.annotateLogs(Effect.logInfo('undeclared database objects'), undeclared) : Effect.void;
     yield* engine.open?.(client) ?? Effect.void;

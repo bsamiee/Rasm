@@ -11,7 +11,6 @@ type SqliteNodeConfig = Omit<SqliteClient.SqliteClientConfig, keyof Engine['Serv
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const dialect = (names: Engine['Service']['names']): Engine['Service'] => ({ ...Sqlite, names, plan: Sqlite.plan([]) });
 const acquire = (config: SqliteNodeConfig, names: Engine['Service']['names']) => {
     const client = SqliteClient.make({ ...config, ...names });
     if (config.filename === ':memory:' || config.filename === '' || config.filename.startsWith('file:') || config.readonly === true) {
@@ -27,8 +26,8 @@ const acquire = (config: SqliteNodeConfig, names: Engine['Service']['names']) =>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const SqliteNode = {
-    layer: (config: SqliteNodeConfig, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(SqliteClient.SqliteClient, acquire(config, names), () => dialect(names)),
-    layerConfig: (config: Config.Wrap<SqliteNodeConfig>, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(SqliteClient.SqliteClient, Config.unwrap(config).pipe(Effect.flatMap((settings) => acquire(settings, names))), () => dialect(names)),
+    layer: (config: SqliteNodeConfig, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(SqliteClient.SqliteClient, acquire(config, names), Sqlite.dialect(names, { open: true })),
+    layerConfig: (config: Config.Wrap<SqliteNodeConfig>, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(SqliteClient.SqliteClient, Config.unwrap(config).pipe(Effect.flatMap((settings) => acquire(settings, names))), Sqlite.dialect(names, { open: true })),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

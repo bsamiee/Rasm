@@ -26,7 +26,6 @@
         "./clickhouse": "./clickhouse.ts",
         "./d1": "./d1.ts",
         "./pg": "./pg.ts",
-        "./sqlite": "./sqlite.ts",
         "./sqlite-do": "./sqlite-do.ts",
         "./sqlite-node": "./sqlite-node.ts",
         "./package.json": "./package.json"
@@ -44,7 +43,6 @@
             "./clickhouse": "./dist/clickhouse.js",
             "./d1": "./dist/d1.js",
             "./pg": "./dist/pg.js",
-            "./sqlite": "./dist/sqlite.js",
             "./sqlite-do": "./dist/sqlite-do.js",
             "./sqlite-node": "./dist/sqlite-node.js",
             "./package.json": "./package.json"

@@ -1,4 +1,4 @@
-import { Array, type Cause, Duration, Effect, Equal, Function, Graph, HashSet, Option, Order, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, type Cause, Duration, Effect, Equal, Filter, Function, Graph, HashSet, Option, Order, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { Digest } from 'effect/crypto';
 import { SqlClient, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
@@ -19,25 +19,7 @@ interface LiveTable extends LiveColumn {
     readonly references: readonly { readonly columns: Array.NonEmptyReadonlyArray<string>; readonly target: string }[];
 }
 type DdlEngine = Omit<Engine['Service'], 'names' | 'plan'>;
-interface ColumnDefinition {
-    readonly column: Column;
-    readonly type: string;
-    readonly check: Option.Option<{ readonly name: string; readonly parts: readonly string[]; readonly condition: Statement.Fragment; readonly text: Statement.Fragment }>;
-    readonly defaultSql: Option.Option<string>;
-    readonly identity: Identity;
-    readonly digest: string;
-    readonly comment: ReturnType<DdlEngine['comment']>;
-    readonly written: (held: Identity) => Statement.Fragment;
-    readonly text: Statement.Fragment;
-}
-interface TableLink {
-    readonly name: string;
-    readonly parts: readonly string[];
-    readonly columns: Array.NonEmptyReadonlyArray<string>;
-    readonly target: string;
-    readonly onDelete: Table['references'][number]['onDelete'];
-    readonly text: Statement.Fragment;
-}
+type ColumnDefinition = Effect.Success<ReturnType<typeof compileColumn>>;
 type TableIndex = ReturnType<NonNullable<DdlEngine['fulltext']>>['indexes'][number] & { readonly declared: Option.Option<Table['indexes'][number]> };
 interface CreateOptions {
     readonly target?: (name: string) => Statement.Fragment;
@@ -46,22 +28,7 @@ interface CreateOptions {
     readonly inline?: (link: { readonly name: string }) => boolean;
     readonly claimed?: { readonly identity: Identity; readonly fields: readonly { readonly definition: { readonly column: { readonly name: string } }; readonly identity: Identity }[] };
 }
-interface TableDdl {
-    readonly table: Statement.Fragment;
-    readonly staging: string;
-    readonly identity: Identity;
-    readonly definitions: readonly ColumnDefinition[];
-    readonly links: readonly TableLink[];
-    readonly indexes: readonly TableIndex[];
-    readonly virtual: Option.Option<Option.Option.Value<ReturnType<NonNullable<DdlEngine['fulltext']>>['virtual']>>;
-    readonly policy: Option.Option<ReturnType<NonNullable<DdlEngine['policy']>>>;
-    readonly comments: readonly Statement.Statement<object>[];
-    readonly create: (options?: CreateOptions) => Statement.Statement<object>;
-}
-interface CompiledTable {
-    readonly declared: Table;
-    readonly ddl: TableDdl;
-}
+type CompiledTable = Effect.Success<ReturnType<typeof compileTable>>;
 interface DiffField<C extends LiveColumn> {
     readonly definition: ColumnDefinition;
     readonly found: Option.Option<C>;
@@ -71,10 +38,10 @@ interface DiffField<C extends LiveColumn> {
     readonly metadata: Identity;
     readonly recordedDigest: Option.Option<string>;
 }
-interface TableDiff<L extends LiveTable> {
+interface MatchedTable<L extends LiveTable> {
     readonly declared: Table;
-    readonly ddl: TableDdl;
-    readonly row: Option.Option<L>;
+    readonly ddl: CompiledTable['ddl'];
+    readonly live: L;
     readonly owned: boolean;
     readonly identity: Identity;
     readonly recorded: Option.Option<Identity>;
@@ -86,33 +53,18 @@ interface TableDiff<L extends LiveTable> {
     readonly original: (name: string) => string;
     readonly added: readonly ColumnDefinition[];
     readonly required: readonly ColumnDefinition[];
-}
-interface MatchedTable<L extends LiveTable> extends TableDiff<L> {
-    readonly live: L;
     readonly prior: (parts: readonly string[]) => string;
     readonly retiredIndexes: readonly string[];
-}
-interface CreatedTable<L extends LiveTable> extends TableDiff<L> {
-    readonly deferred: readonly TableLink[];
-}
-interface ReconcilePlan {
-    readonly preamble: readonly Statement.Statement<object>[];
-    readonly statements: readonly Statement.Statement<object>[];
-    readonly concurrent: readonly Statement.Statement<object>[];
-    readonly concurrently: Effect.Effect<void, SqlError.SqlError>;
-    readonly undeclared: {
-        readonly tables: readonly string[];
-        readonly columns: readonly { readonly table: string; readonly column: string }[];
-        readonly indexes: readonly string[];
-        readonly references: readonly { readonly table: string; readonly columns: readonly string[]; readonly target: string }[];
-    };
 }
 type PlanInput<L extends LiveTable> = Readonly<Record<'preamble' | 'opening' | 'statements' | 'concurrent', readonly Statement.Statement<object>[]>> & {
     readonly concurrently: Effect.Effect<void, SqlError.SqlError>;
     readonly findings: readonly ReconcileError['findings'][number][];
     readonly replaced: readonly string[];
     readonly populated: readonly string[];
-    readonly undeclared: Pick<ReconcilePlan['undeclared'], 'indexes' | 'references'>;
+    readonly undeclared: {
+        readonly indexes: readonly string[];
+        readonly references: readonly { readonly table: string; readonly columns: readonly string[]; readonly target: string }[];
+    };
     readonly drifted: (entry: MatchedTable<L>, field: DiffField<L['columns'][number]>) => boolean;
 };
 interface TableContext {
@@ -133,38 +85,26 @@ const identifierHash = { radix: 36, base: 257, modulus: 2_147_483_647 } as const
 // --- [MODELS] --------------------------------------------------------------------------
 
 const IdentitySchema = Schema.Struct({ origin: Schema.String, generation: Schema.Int, digest: Schema.optionalKey(Schema.String.pipe(Schema.catchDecoding(() => Effect.succeedNone))) });
+const identityJson = Schema.fromJsonString(IdentitySchema);
 const isPopulated = SqlSchema.findOne({
     Request: Schema.String,
     Result: Schema.Struct({ populated: Schema.BooleanFromBit }),
     execute: (name) => SqlClient.SqlClient.use((sql) => sql`SELECT EXISTS (SELECT 1 FROM ${sql(name)}) AS populated`),
 });
 class Reconciliation<L extends LiveTable = LiveTable> {
-    static readonly Identity = Object.assign(IdentitySchema, { json: Schema.fromJsonString(IdentitySchema) } as const);
-    static readonly literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
-    static readonly identifier = (parts: readonly string[]) => {
-        const name = parts.join('_');
-        const encoded = encoder.encode(name);
-        if (encoded.length <= maxIdentifierBytes) {
-            return name;
-        }
-        const suffix = `_${encoded.reduce((hash, byte) => (hash * identifierHash.base + byte) % identifierHash.modulus, 0).toString(identifierHash.radix)}`;
-        return `${name.slice(0, encoder.encodeInto(name, new Uint8Array(maxIdentifierBytes - suffix.length)).read)}${suffix}`;
-    };
-    static readonly digest = (text: string): Effect.Effect<string> => Digest.Digest.use((service) => service.digestHex(Digest.sha256, encoder.encode(text))).pipe(Effect.provide(Digest.layerWebCrypto));
-    static readonly digestAll = <A>(items: readonly A[], serialize: (item: A) => string): Effect.Effect<readonly string[]> =>
-        Digest.Digest.use((service) => Effect.forEach(items, (item) => service.digestHex(Digest.sha256, encoder.encode(serialize(item))), { concurrency: 'unbounded' })).pipe(Effect.provide(Digest.layerWebCrypto));
+    static readonly Identity = Object.assign(IdentitySchema, { json: identityJson, decode: Schema.decodeOption(identityJson) } as const);
+    static readonly literal = (text: string) => formatLiteral(text);
+    static readonly identifier = (parts: readonly string[]) => formatIdentifier(parts);
+    static readonly digest = (text: string): Effect.Effect<string> => withDigest((hash) => hash(text));
+    static readonly digestAll = <A>(items: readonly A[], serialize: (item: A) => string): Effect.Effect<readonly string[]> => withDigest((hash) => Effect.forEach(items, Function.flow(serialize, hash), { concurrency: 'unbounded' }));
     static readonly validate = (engine: Pick<Engine['Service'], 'policy' | 'fulltext' | 'mergeTree' | 'refusals'>, catalog: Catalog) => {
         const duplicates = Record.collect(Array.groupBy(catalog.tables, Struct.get('name')), (name, group) => (group.length > 1 ? ReconcileError.unsupported(name, 'duplicateTable', group.flatMap(Struct.get('key'))) : [])).flat();
         return ReconcileError.raise([...duplicates, ...catalog.tables.flatMap((table) => validateTable(engine, table))]);
     };
-    static readonly ddl = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Catalog): Effect.Effect<readonly CompiledTable[]> =>
-        Digest.Digest.use((service) => {
-            const hash = (text: string) => service.digestHex(Digest.sha256, encoder.encode(text));
-            return Effect.forEach(catalog.tables, (declared) => compileTable(sql, engine, catalog, declared, hash), { concurrency: 'unbounded' });
-        }).pipe(Effect.provide(Digest.layerWebCrypto));
+    static readonly ddl = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Catalog): Effect.Effect<readonly CompiledTable[]> => withDigest((hash) => Effect.forEach(catalog.tables, (declared) => compileTable(sql, engine, catalog, declared, hash), { concurrency: 'unbounded' }));
     static readonly diff = <T extends LiveTable>(sql: SqlClient.SqlClient, engine: Pick<Engine['Service'], 'rename'>, catalog: Catalog, ddl: readonly CompiledTable[], observed: readonly T[]): Reconciliation<T> => new Reconciliation(sql, engine, catalog, ddl, observed);
 
-    readonly created: readonly CreatedTable<L>[];
+    readonly created: ReturnType<typeof orderCreated>;
     readonly matched: readonly MatchedTable<L>[];
     readonly removed: readonly string[];
     readonly kept: readonly L[];
@@ -181,16 +121,11 @@ class Reconciliation<L extends LiveTable = LiveTable> {
             catalog.retired,
             ddl.map((table) => ({ table, name: table.declared.name, renamedFrom: table.declared.renamedFrom, identity: table.ddl.identity })),
         );
-        const entries = located.found.map((entry) => diffTable(entry));
-        const [matchedRows, unordered] = Array.partition(entries, (entry) => (Option.isSome(entry.row) ? Result.succeed({ ...entry, live: entry.row.value }) : Result.fail(entry)));
-        const matched: readonly MatchedTable<L>[] = matchedRows.map((entry) => ({
-            ...entry,
-            prior: (parts) => Reconciliation.identifier([entry.live.name, ...parts.map(entry.original)]),
-            retiredIndexes: entry.declared.retired.indexes.map((parts) => Reconciliation.identifier([entry.live.name, ...parts])),
-        }));
+        const [matchedFound, createdFound] = Array.partition(located.found, (entry) => (Option.isSome(entry.row) ? Result.succeed({ ...entry, live: entry.row.value }) : Result.fail(entry.item.table)));
+        const matched = matchedFound.map(diffTable);
         const removed = located.retiring.map(Struct.get('name'));
-        const accountedTables = new Set([...removed, ...located.claimed.map(Struct.get('name'))]);
-        this.created = orderCreated(unordered);
+        const accountedTables = new Set(Iterator.concat(removed, located.claimed.map(Struct.get('name'))));
+        this.created = orderCreated(createdFound);
         this.matched = matched;
         this.removed = removed;
         this.kept = observed.filter(({ name }) => !accountedTables.has(name));
@@ -205,11 +140,11 @@ class Reconciliation<L extends LiveTable = LiveTable> {
         return UndefinedOr.match(this.#byLiveName.get(live), { onUndefined: () => ({ name: live, renamed: Function.identity<string> }), onDefined: ({ declared, renamed }) => ({ name: declared.name, renamed }) });
     }
 
-    plan(parts: PlanInput<L>): Effect.Effect<ReconcilePlan, ReconcileError> {
+    plan(parts: PlanInput<L>) {
         const replacedSet = new Set(parts.replaced);
         const populatedSet = new Set(parts.populated);
         const removedSet = new Set(this.removed);
-        const dropped = new Set([...this.removed, ...parts.replaced]);
+        const dropped = new Set(Iterator.concat(this.removed, parts.replaced));
         const all = [
             ...this.matched.flatMap(({ live, declared, required }) => ReconcileError.required(declared.name, populatedSet.has(live.name) ? required.map(({ column }) => column.name) : [])),
             ...this.matched.flatMap((entry) => collectRetypes(entry, parts.drifted)),
@@ -217,7 +152,7 @@ class Reconciliation<L extends LiveTable = LiveTable> {
             ...this.matched.flatMap((entry) => collectRetainedReferences(entry, removedSet)),
             ...parts.findings,
         ];
-        const planned: ReconcilePlan = {
+        const planned = {
             preamble: parts.preamble,
             statements: [
                 ...parts.opening,
@@ -236,25 +171,43 @@ class Reconciliation<L extends LiveTable = LiveTable> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const formatLiteral = (text: string) => `'${text.replaceAll("'", "''")}'`;
+const formatIdentifier = (parts: readonly string[]) => {
+    const name = parts.join('_');
+    const encoded = encoder.encode(name);
+    if (encoded.length <= maxIdentifierBytes) {
+        return name;
+    }
+    const suffix = `_${encoded.reduce((hash, byte) => (hash * identifierHash.base + byte) % identifierHash.modulus, 0).toString(identifierHash.radix)}`;
+    return `${name.slice(0, encoder.encodeInto(name, new Uint8Array(maxIdentifierBytes - suffix.length)).read)}${suffix}`;
+};
+
+const withDigest = <A>(run: (hash: (text: string) => Effect.Effect<string>) => Effect.Effect<A>): Effect.Effect<A> => Digest.Digest.use((service) => run((text) => service.digestHex(Digest.sha256, encoder.encode(text)))).pipe(Effect.provide(Digest.layerWebCrypto));
+
 // --- [VALIDATION]
 
 const validateTable = (engine: Pick<Engine['Service'], 'policy' | 'fulltext' | 'mergeTree' | 'refusals'>, table: Table) => {
     const { name: owner, key, references, columns, indexes, tenant, search, mergeTree } = table;
     const all = Object.values(columns);
-    const linked = new Set([...key, ...references.flatMap(Struct.get('columns'))]);
+    const linked = new Set(Iterator.concat(key, references.flatMap(Struct.get('columns'))));
     const whereConditions = [...indexes.flatMap(Struct.get('where')), ...all.flatMap(({ generated }) => Option.toArray(Option.filter(generated, Column.Generated.$is('Where'))).flatMap(Struct.get('where')))];
     const conditionsByColumn = Map.groupBy(whereConditions, Struct.get('column'));
-    const invalidColumns = all
-        .filter((entry) => {
-            const values = [...Option.toArray(entry.default), ...(conditionsByColumn.get(entry.name) ?? []).flatMap(({ values: listed }) => Option.getOrElse(listed, Array.empty))];
-            return entry.refusals.includes('invalid') || values.some((value) => Option.isNone(Schema.decodeOption(entry.schema)(value)));
-        })
-        .map(Struct.get('name'));
+    const invalidColumns = Array.filterMap(all, (entry) => {
+        if (entry.refusals.includes('invalid')) {
+            return Result.succeed(entry.name);
+        }
+        const values = [...Option.toArray(entry.default), ...(conditionsByColumn.get(entry.name) ?? []).flatMap(({ values: listed }) => Option.getOrElse(listed, Array.empty))];
+        if (Array.isReadonlyArrayEmpty(values)) {
+            return Result.failVoid;
+        }
+        const decode = Schema.decodeOption(entry.schema);
+        return values.some((value) => Option.isNone(decode(value))) ? Result.succeed(entry.name) : Result.failVoid;
+    });
     const duplicateNames = Record.collect(Array.groupBy(all, Struct.get('name')), (name, group) => (group.length > 1 ? [name] : [])).flat();
-    const renamedColumns = Array.filterMap(all, (entry) => Option.match(entry.renamedFrom, { onNone: () => Result.failVoid, onSome: (alias) => Result.succeed({ alias, name: entry.name }) }));
+    const renamedColumns = Array.filterMap(all, ({ name, renamedFrom }) => (Option.isSome(renamedFrom) ? Result.succeed({ alias: renamedFrom.value, name }) : Result.failVoid));
     const duplicateAliases = Record.collect(Array.groupBy(renamedColumns, Struct.get('alias')), (_, group) => (group.length > 1 ? group.map(Struct.get('name')) : [])).flat();
     const duplicateIndexes = Record.collect(
-        Array.groupBy(indexes, ({ parts }) => Reconciliation.identifier([owner, ...parts])),
+        Array.groupBy(indexes, ({ parts }) => formatIdentifier([owner, ...parts])),
         (_, group) => (group.length > 1 ? group.flatMap(({ keys }) => keys.map(Struct.get('column'))) : []),
     ).flat();
     const referenceArity = references.filter(({ columns: cols, key: targetKey }) => cols.length !== targetKey.length).flatMap(Struct.get('columns'));
@@ -289,7 +242,7 @@ const validateTable = (engine: Pick<Engine['Service'], 'policy' | 'fulltext' | '
 
 // --- [DDL]
 
-const formatDefaultConstant = ({ kind }: Column, value: string | number) => (kind === 'integer' || kind === 'real' || kind === 'boolean' ? `${value}` : Reconciliation.literal(`${value}`));
+const formatDefaultConstant = ({ kind }: Column, value: string | number) => (kind === 'integer' || kind === 'real' || kind === 'boolean' ? `${value}` : formatLiteral(`${value}`));
 const formatBound = ({ sql, engine, constant }: TableContext, entry: Column, subject: Statement.Fragment) =>
     Column.Bound.$match({
         Compare: ({ op, value, subject: measured }) => {
@@ -297,7 +250,7 @@ const formatBound = ({ sql, engine, constant }: TableContext, entry: Column, sub
             if (typeof value === 'number') {
                 return sql.join(' ', false)([target, op, `${value}`]);
             }
-            const limit = value instanceof Date ? Reconciliation.literal(value.toISOString()) : constant(entry, value.toString());
+            const limit = constant(entry, value instanceof Date ? value.toISOString() : value.toString());
             return sql.join(' ', false)([target, op, limit]);
         },
         MultipleOf: ({ divisor }) => sql.join(' ', false)([subject, '%', `${divisor}`, '= 0']),
@@ -341,7 +294,7 @@ const formatPredicate = (context: TableContext, { column: name, negated, values 
         return sql.join(' ', false)([operand, negated ? 'IS NOT NULL' : 'IS NULL']);
     }
     const formatValue = Option.match(Record.get(columnsByName, name), {
-        onNone: () => (value: string | number) => (typeof value === 'number' ? `${value}` : Reconciliation.literal(value)),
+        onNone: () => (value: string | number) => (typeof value === 'number' ? `${value}` : formatLiteral(value)),
         onSome: (column) => (value: string | number) => constant(column, value),
     });
     const membership = sql`${operand} IN (${sql.literal(values.value.map(formatValue).join(', '))})`;
@@ -352,10 +305,10 @@ const buildTableLinks = (sql: SqlClient.SqlClient, { name: owner, references }: 
     const list = (columns: readonly string[]) => sql.csv(columns.map((column) => sql`${sql(column)}`));
     return references.map(({ columns, target: parent, key: parentKey, onDelete }) => {
         const parts = [...columns, 'fkey'];
-        return { name: Reconciliation.identifier([owner, ...parts]), parts, columns, target: parent, onDelete, text: spaced(['FOREIGN KEY', sql`(${list(columns)})`, 'REFERENCES', target(parent), sql`(${list(parentKey)})`, `ON DELETE ${onDelete}`]) };
+        return { name: formatIdentifier([owner, ...parts]), parts, columns, target: parent, onDelete, text: spaced(['FOREIGN KEY', sql`(${list(columns)})`, 'REFERENCES', target(parent), sql`(${list(parentKey)})`, `ON DELETE ${onDelete}`]) };
     });
 };
-const compileColumn = (context: TableContext, entry: Column, hash: (text: string) => Effect.Effect<string>): Effect.Effect<ColumnDefinition> => {
+const compileColumn = (context: TableContext, entry: Column, hash: (text: string) => Effect.Effect<string>) => {
     const {
         sql,
         engine,
@@ -367,7 +320,7 @@ const compileColumn = (context: TableContext, entry: Column, hash: (text: string
     const name = sql`${sql(entry.name)}`;
     const generatedExpression = formatGenerated(context, entry);
     const checkParts = [entry.name, 'check'];
-    const checkName = { name: Reconciliation.identifier([owner, ...checkParts]), parts: checkParts };
+    const checkName = { name: formatIdentifier([owner, ...checkParts]), parts: checkParts };
     const check = buildCheck(context, entry, name);
     const subjectCheck = buildCheck(context, entry, sql.literal('subject'));
     const parts = [type, ...Option.toArray(generatedExpression).map((expression) => engine.generatedClause(sql, expression)), ...(entry.nullable ? [] : ['NOT NULL']), ...Option.toArray(defaultSql).map((value) => `DEFAULT ${value}`)];
@@ -400,7 +353,7 @@ const compileIndex = (context: TableContext, index: Table['indexes'][number]): T
         columnsByName,
     } = context;
     const { keys, unique, include, where, method, parts } = index;
-    const name = Reconciliation.identifier([owner, ...parts]);
+    const name = formatIdentifier([owner, ...parts]);
     const covering = engine.covering?.(sql, unique, include) ?? { keys: [], clause: [] };
     const columns = keys.map(({ column, casefold }) => {
         const opclass = Option.flatMap(Record.get(columnsByName, column), ({ kind }) => engine.opclass?.(method, kind) ?? Option.none());
@@ -411,7 +364,8 @@ const compileIndex = (context: TableContext, index: Table['indexes'][number]): T
     });
     const keyList = sql.csv([...columns.map(Struct.get('text')), ...covering.keys]);
     const filterClause = Array.isReadonlyArrayNonEmpty(where) ? [sql`WHERE ${sql.join(' AND ', false)(where.map((condition) => formatPredicate(context, condition)))}`] : [];
-    const text = (modifiers: readonly string[], on: Statement.Fragment = table) => sql`${sql.join(' ', false)(['CREATE', ...(unique ? ['UNIQUE'] : []), 'INDEX', ...modifiers, sql`${sql(name)}`, 'ON', on, ...(method === 'btree' ? [] : ['USING', method]), sql`(${keyList})`, ...covering.clause, ...filterClause])}`;
+    const text = (modifiers: readonly string[], target?: (name: string) => Statement.Fragment) =>
+        sql`${sql.join(' ', false)(['CREATE', ...(unique ? ['UNIQUE'] : []), 'INDEX', ...modifiers, sql`${sql(name)}`, 'ON', target === undefined ? table : target(owner), ...(method === 'btree' ? [] : ['USING', method]), sql`(${keyList})`, ...covering.clause, ...filterClause])}`;
     return { name, parts, extensions: Array.dedupe(columns.flatMap(Struct.get('extensions'))), configuration: Option.none(), text, declared: Option.some(index) };
 };
 const compileCreateTable = ({ sql, engine, declared }: TableContext, identity: Identity, definitions: readonly ColumnDefinition[], { target = (name: string) => sql`${sql(name)}`, elements = [], autoincrement = false, inline = Function.constTrue, claimed = { identity, fields: [] } }: CreateOptions = {}) => {
@@ -428,7 +382,7 @@ const compileCreateTable = ({ sql, engine, declared }: TableContext, identity: I
     const marked = engine.comment(sql, declared.name, claimed.identity);
     return sql`${sql.join(' ', false)([sql`CREATE TABLE ${target(declared.name)}${marked.inline ?? sql.literal('')} (${sql.csv([...columns, ...elements, primary, ...constraints])})${engine.suffix?.(sql, declared) ?? sql.literal('')}`, ...(marked.trailing ?? [])])}`;
 };
-const compileTable = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Catalog, declared: Table, hash: (text: string) => Effect.Effect<string>): Effect.Effect<CompiledTable> => {
+const compileTable = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Catalog, declared: Table, hash: (text: string) => Effect.Effect<string>) => {
     const { name: owner, search, tenant, indexes } = declared;
     const entries = Object.values(declared.columns);
     const table = sql`${sql(owner)}`;
@@ -486,12 +440,11 @@ const matchLive = <R extends LiveColumn, D extends { readonly name: string; read
         identity: Option.match(choice, { onNone: () => item.identity, onSome: ({ origin, generation }) => ({ origin, generation }) }),
         recorded: Option.flatMap(choice, Struct.get('recorded')),
     }));
-    return { found, retiring, claimed: Array.getSomes(found.map(Struct.get('row'))) };
+    return { found, retiring, claimed: Array.filterMap(found, Filter.fromPredicateOption(Struct.get('row'))) };
 };
-const diffTable = <L extends LiveTable>({ item: { table }, row, owned, identity, recorded }: { readonly item: { readonly table: CompiledTable }; readonly row: Option.Option<L>; readonly owned: boolean; readonly identity: Identity; readonly recorded: Option.Option<Identity> }): TableDiff<L> => {
-    const live: readonly L['columns'][number][] = Option.match(row, { onNone: () => [], onSome: Struct.get('columns') });
+const diffTable = <L extends LiveTable>({ item: { table }, live, owned, identity, recorded }: { readonly item: { readonly table: CompiledTable }; readonly live: L; readonly owned: boolean; readonly identity: Identity; readonly recorded: Option.Option<Identity> }): MatchedTable<L> => {
     const claimedColumns = matchLive(
-        live,
+        live.columns,
         table.declared.retired.columns,
         table.ddl.definitions.map((definition) => ({ definition, name: definition.column.name, renamedFrom: definition.column.renamedFrom, identity: definition.identity })),
     );
@@ -504,30 +457,33 @@ const diffTable = <L extends LiveTable>({ item: { table }, row, owned, identity,
         metadata: { ...fieldIdentity, digest: definition.digest },
         recordedDigest: Option.flatMapNullishOr(fieldRecorded, Struct.get('digest')),
     }));
-    const renames = Array.filterMap(fields, ({ definition, found }) => Option.match(found, { onNone: () => Result.failVoid, onSome: ({ name }) => (name === definition.column.name ? Result.failVoid : Result.succeed({ from: name, to: definition.column.name })) }));
+    const renames = Array.filterMap(fields, ({ definition, found }) => (Option.isSome(found) && found.value.name !== definition.column.name ? Result.succeed({ from: found.value.name, to: definition.column.name }) : Result.failVoid));
     const renamed = new Map(renames.map(({ from, to }) => [from, to]));
     const original = new Map(renames.map(({ from, to }) => [to, from]));
     const dropping = owned ? claimedColumns.retiring : [];
-    const accounted = new Set([...dropping.map(Struct.get('name')), ...claimedColumns.claimed.map(Struct.get('name'))]);
+    const accounted = new Set(Iterator.concat(dropping.map(Struct.get('name')), claimedColumns.claimed.map(Struct.get('name'))));
     const missing = fields.filter(({ found }) => Option.isNone(found)).map(Struct.get('definition'));
     const added = Array.sortWith(missing, ({ column }) => Option.exists(column.generated, Column.Generated.$is('Where')), Order.Boolean);
+    const originalOf = (name: string) => original.get(name) ?? name;
     return {
         ...table,
-        row,
+        live,
         owned,
         identity,
         recorded,
         fields,
         dropping,
-        retained: live.filter(({ name }) => !accounted.has(name)),
+        retained: live.columns.filter(({ name }) => !accounted.has(name)),
         renames,
         renamed: (name: string) => renamed.get(name) ?? name,
-        original: (name: string) => original.get(name) ?? name,
+        original: originalOf,
         added,
         required: added.filter(({ column }) => !column.nullable && Option.isNone(column.default) && Option.isNone(column.generated)),
+        prior: (parts) => formatIdentifier([live.name, ...parts.map(originalOf)]),
+        retiredIndexes: table.declared.retired.indexes.map((parts) => formatIdentifier([live.name, ...parts])),
     };
 };
-const orderCreated = <L extends LiveTable>(unordered: readonly TableDiff<L>[]): readonly CreatedTable<L>[] => {
+const orderCreated = (unordered: readonly CompiledTable[]): readonly (CompiledTable & { readonly deferred: readonly ReturnType<typeof buildTableLinks>[number][] })[] => {
     const positions = new Map(unordered.map(({ declared }, index) => [declared.name, index]));
     const edges = unordered.flatMap((entry, child) =>
         Array.filterMap(entry.ddl.links, (link) => {
@@ -545,9 +501,10 @@ const orderCreated = <L extends LiveTable>(unordered: readonly TableDiff<L>[]): 
     const componentOf = new Map(components.flatMap((component, group) => component.map((node) => [node, group] as const)));
     const [acyclic, cyclic] = Array.partition(edges, (edge) => (componentOf.get(edge.parent) === componentOf.get(edge.child) ? Result.fail(edge) : Result.succeed(edge)));
     const deferredByChild = Map.groupBy(cyclic, Struct.get('child'));
-    return buildGraph(acyclic)
-        .pipe(Graph.topo(), Graph.entries, Array.fromIterable)
-        .map(([index, entry]) => ({ ...entry, deferred: (deferredByChild.get(index) ?? []).map(Struct.get('link')) }));
+    const ordered = Graph.topo(buildGraph(acyclic));
+    return Iterator.from(Graph.entries(ordered))
+        .map(([index, entry]) => ({ ...entry, deferred: (deferredByChild.get(index) ?? []).map(Struct.get('link')) }))
+        .toArray();
 };
 const collectRetypes = <L extends LiveTable>(entry: MatchedTable<L>, drifted: PlanInput<L>['drifted']) => {
     if (!entry.owned) {

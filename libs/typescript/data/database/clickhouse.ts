@@ -11,20 +11,28 @@ import type { Table } from '#/table';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type ClickhouseConfig = Omit<ClickhouseClient.ClickhouseClientConfig, keyof Engine['Service']['names']>;
-type MatchedClickhouse = Reconciliation<Clickhouse['tables'][number] & { readonly references: readonly never[] }>['matched'][number];
+type MatchedClickhouse = Reconciliation<(typeof ObservedClickhouse.Type)['tables'][number] & { readonly references: readonly never[] }>['matched'][number];
 type PartSpec = Effect.Success<ReturnType<typeof compileParts>>[number];
 type Aligned = ReturnType<typeof alignTable>;
+interface ScalarCodec {
+    readonly decode?: (sql: SqlClient.SqlClient, entry: Column, text: Statement.Fragment) => Statement.Fragment;
+    readonly encode?: (client: ClickhouseClient.ClickhouseClient, sql: SqlClient.SqlClient, entry: Column, scalar: string | number) => Statement.Fragment;
+    readonly read?: (sql: SqlClient.SqlClient, entry: Column, target: Statement.Fragment) => Statement.Fragment;
+    readonly extract?: (sql: SqlClient.SqlClient, entry: Column, field: Statement.Fragment, text: Statement.Fragment, type: string) => Statement.Fragment;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const types = { text: 'String', uuid: 'UUID', json: 'String', instant: 'DateTime64(3)', integer: 'Int64', decimal: 'String', real: 'Float64', boolean: 'Bool', blob: 'String' } as const satisfies Readonly<Record<Column['kind'], string>>;
 const skips: Readonly<Partial<Record<Table['indexes'][number]['method'], string>>> = { brin: 'minmax', gin: 'bloom_filter' };
+const clickhouseMethods: Engine['Service']['methods'] = ['btree', ...Struct.keys(skips)];
 const kinds = {
     INDEX: { source: 'data_skipping_indices', stored: true, definition: "concat(expr, ' TYPE ', type_full, ' GRANULARITY ', toString(granularity))" },
     PROJECTION: { source: 'projections', stored: true, definition: "concat('(', query, ')')" },
     CONSTRAINT: { source: 'constraints', stored: false, definition: "concat(toString(type), ' ', expression)" },
 } as const;
-const bits = { narrowest: 8n, unbounded: 64n, widest: 256n } as const;
+const intWidths = [8n, 16n, 32n, 64n, 128n, 256n] as const;
+const bits = { unbounded: 64n, widest: 256n } as const;
 const edges = {
     '>': { lower: true, round: Math.floor, step: 1n },
     '>=': { lower: true, round: Math.ceil, step: 0n },
@@ -44,207 +52,108 @@ const ClickhouseTable = Schema.Struct({
     columns: Schema.Array(Schema.Struct({ name: Schema.String, identity: recorded(Reconciliation.Identity.json), comment: Schema.String, definition: Schema.String, codec: Schema.String, copied: Schema.BooleanFromBit })),
     parts: Schema.Array(Schema.Struct({ kind: Part.fields.kind, name: Schema.String, definition: Schema.String })),
 });
-class Clickhouse extends Schema.Class<Clickhouse, { readonly brand: unique symbol }>('Clickhouse')({ tables: Schema.Array(ClickhouseTable), staging: Schema.Array(Schema.String) }) {
-    // --- [DDL]
-
-    static readonly #stored: (collection: Option.Option.Value<Column['collection']>) => string = Column.Collection.$match({
-        Scalar: ({ kind }) => types[kind],
-        Array: ({ element }) => `Array(${Clickhouse.#stored(element)})`,
-        Map: ({ value }) => `Map(String, ${Clickhouse.#stored(value)})`,
-        Records: ({ members }) => `Array(Tuple(${Record.collect(members, (name, member) => [Statement.defaultEscape('"')(name), Clickhouse.#stored(member)].join(' ')).join(', ')}))`,
-    });
-    static readonly #integer = (bounds: Column['bounds']) => {
-        const [lower, upper] = pipe(
-            bounds,
-            Array.filter(Column.Bound.$is('Compare')),
-            Array.filterMap(({ op, value, subject }) => (subject === 'value' && !(value instanceof Date) ? Result.succeed({ op, value: (typeof value === 'bigint' ? value : BigInt(edges[op].round(value))) + edges[op].step }) : Result.failVoid)),
-            Array.partition(({ op, value }) => (edges[op].lower ? Result.succeed(value) : Result.fail(value))),
-        );
-        const low = Array.match(lower, { onEmpty: () => -(2n ** (bits.unbounded - 1n)), onNonEmpty: Array.max(Order.BigInt) });
-        const signed = low < 0n ? 1n : 0n;
-        const high = Array.match(upper, { onEmpty: () => 2n ** (bits.unbounded - signed) - 1n, onNonEmpty: Array.min(Order.BigInt) });
-        const widths = Array.unfold<bigint, bigint>(bits.narrowest, (size) => (size > bits.widest ? Option.none() : Option.some([size, size * 2n])));
-        const width = Array.findFirst(widths, (candidate) => low >= -signed * 2n ** (candidate - signed) && high < 2n ** (candidate - signed));
-        return `${signed === 0n ? 'UInt' : 'Int'}${Option.getOrElse(width, () => bits.widest)}`;
-    };
-    static readonly type: Engine['Service']['type'] = (entry) => {
-        const held = Match.value(entry).pipe(
-            Match.when({ collection: Option.isSome }, ({ collection }) => Clickhouse.#stored(collection.value)),
-            Match.when({ kind: 'integer' }, ({ bounds }) => Clickhouse.#integer(bounds)),
-            Match.orElse(({ kind }) => types[kind]),
-        );
-        return entry.nullable ? `Nullable(${held})` : held;
-    };
-    static readonly mergeTree = true;
-    static readonly constant: NonNullable<Engine['Service']['constant']> = (_, value) => (typeof value === 'string' ? quoted(value) : `${value}`);
-    static readonly codePoints: Engine['Service']['codePoints'] = (sql, subject) => sql`lengthUTF8(${subject})`;
-    static readonly cased: Engine['Service']['cased'] = (sql, subject, casing) => sql`${sql.literal(casing)}UTF8(toString(${subject})) = toString(${subject})`;
-    static readonly domain: Engine['Service']['domain'] = (sql, subject, kind) => (kind === 'real' ? [sql`isFinite(${subject})`] : []);
-    static readonly generatedExpression: Engine['Service']['generatedExpression'] = (sql, entry, { from, path }) => {
-        const [extract, cast] = entry.kind === 'json' ? ['JSONExtractRaw', []] : ['JSONExtract', [Clickhouse.type(entry)]];
-        return sql`${sql.literal(extract)}(${sql.csv([Statement.fragment([sql(from)]), ...[...path, ...cast].map(quoted)])})`;
-    };
-    static readonly generatedClause: Engine['Service']['generatedClause'] = (sql, expression) => sql`ALIAS (${expression})`;
-    static readonly casefold: Engine['Service']['casefold'] = (sql, name) => sql`lowerUTF8(${sql(name)})`;
-    static readonly methods: Engine['Service']['methods'] = ['btree', ...Struct.keys(skips)];
-    static readonly suffix: NonNullable<Engine['Service']['suffix']> = (sql, { mergeTree: { version, expires } }) => {
-        const settings = [...Option.toArray(version).map(() => "deduplicate_merge_projection_mode = 'rebuild'"), ...Option.toArray(expires).map(() => 'ttl_only_drop_parts = 1')];
-        const merging = Option.match(version, { onNone: () => sql.literal('MergeTree'), onSome: (column) => sql`ReplacingMergeTree(${sql(column)})` });
-        const partitioned = Option.toArray(expires).flatMap((expiry) => [sql`PARTITION BY toDate(${sql(expiry.column)})`, ttl(sql, expiry)]);
-        return sql.join(' ', false)([' ENGINE =', merging, ...partitioned, ...(Array.isReadonlyArrayNonEmpty(settings) ? ['SETTINGS', settings.join(', ')] : [])]);
-    };
-    static readonly rename: Engine['Service']['rename'] = (sql, from, to) => sql`RENAME TABLE ${sql(from)} TO ${to}`;
-    static readonly comment: Engine['Service']['comment'] = (sql, _, identity) => ({ trailing: [sql`COMMENT ${sql.literal(quoted(Formatter.formatJson(identity)))}`] });
-
-    // --- [RECONCILIATION]
-
-    static readonly refusals: Engine['Service']['refusals'] = ({ name: owner, columns, indexes, references, mergeTree: { expires, version, codecs } }) => {
-        const all = Object.values(columns);
-        const sources = Array.getSomes(all.map(({ generated }) => Option.map(Option.filter(generated, Column.Generated.$is('Path')), Struct.get('from'))));
-        const expiring = Option.map(expires, Struct.get('column'));
-        return [
-            ...ReconcileError.unsupported(owner, 'reference', references.flatMap(Struct.get('columns'))),
-            ...ReconcileError.unsupported(
-                owner,
-                'unique',
-                indexes.filter(({ unique, where, method }) => unique || Array.isReadonlyArrayNonEmpty(where) || !Clickhouse.methods.includes(method)).flatMap(({ keys }) => keys.map(Struct.get('column'))),
-            ),
-            ...ReconcileError.unsupported(owner, 'collection', all.filter(({ name, nullable, collection, default: preset }) => Option.isSome(collection) && (nullable || Option.isSome(preset) || sources.includes(name))).map(Struct.get('name'))),
-            ...ReconcileError.unsupported(
-                owner,
-                'mergeTreeColumn',
-                all.filter(({ name, kind, generated }) => (Option.contains(expiring, name) && kind !== 'instant') || (Option.contains(version, name) && kind !== 'integer' && kind !== 'instant') || (Record.has(codecs, name) && Option.isSome(generated))).map(Struct.get('name')),
-            ),
-        ];
-    };
-    static readonly execute: Engine['Service']['execute'] = (statements) =>
-        Effect.all(statements, { discard: true }).pipe(
-            Effect.provideService(ClickhouseClient.ClientMethod, 'command'),
-            Effect.updateService(ClickhouseClient.ClickhouseSettings, (settings) => ({ ...settings, alter_sync: '2', mutations_sync: '2' })),
-        );
-    static readonly transactional = false;
-    static readonly plan: Engine['Service']['plan'] = Effect.fnUntraced(
-        function* (sql: SqlClient.SqlClient, catalog: Catalog) {
-            const ddl = yield* Reconciliation.ddl(sql, Clickhouse, catalog);
-            const live = yield* observed(ddl.map(({ ddl: table }) => table.staging));
-            const resolved = Reconciliation.diff(sql, Clickhouse, catalog, ddl, live.tables.map(Struct.assign({ references: [] })));
-            const matched = yield* Effect.forEach(resolved.matched, (entry) => Effect.map(compileParts(sql, entry), (wanted) => alignTable(entry, wanted)), { concurrency: 'unbounded' });
-            const created = yield* Effect.forEach(resolved.created, (entry) => buildCreated(sql, entry), { concurrency: 'unbounded' });
-            const [replaced, kept] = Array.partition(matched, Filter.fromPredicate(Struct.get('rebuild')));
-            const changes = kept.map((entry) => alterTable(sql, entry));
-            return yield* resolved.plan({
-                findings: [],
-                replaced: replaced.map(({ live: table }) => table.name),
-                populated: yield* resolved.populated,
-                concurrently: Effect.void,
-                drifted: ({ live: table }, { definition, recordedDigest }) => Option.isSome(table.identity) && !Option.contains(recordedDigest, definition.digest),
-                preamble: [],
-                opening: changes.flatMap(Struct.get('opening')),
-                statements: [...live.staging.map((name) => sql`DROP TABLE ${sql(name)} SYNC`), ...created.flat(), ...changes.flatMap(Struct.get('statements')), ...replaced.flatMap((entry) => rebuildTable(sql, entry))],
-                concurrent: [],
-                undeclared: { indexes: matched.flatMap(({ foreign }) => foreign.filter(({ kind }) => kinds[kind].stored).map(Struct.get('name'))), references: [] },
-            });
-        },
-        (effect, sql) => Effect.provideService(effect, SqlClient.SqlClient, sql),
-    );
-
-    // --- [LAYERS]
-
-    static readonly layer = (config: ClickhouseConfig, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(ClickhouseClient.ClickhouseClient, ClickhouseClient.make({ ...config, ...names }), (client) => ({ ...Clickhouse, names, rows: makeRows(client, names) }));
-    static readonly layerConfig = (config: Config.Wrap<ClickhouseConfig>, names: Engine['Service']['names'] = Engine.names.snake) =>
-        Engine.provide(ClickhouseClient.ClickhouseClient, Config.unwrap(config).pipe(Effect.flatMap((settings) => ClickhouseClient.make({ ...settings, ...names }))), (client) => ({ ...Clickhouse, names, rows: makeRows(client, names) }));
-}
+const ObservedClickhouse = Schema.Struct({ tables: Schema.Array(ClickhouseTable), staging: Schema.Array(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ROWS]
 
 const quoted = flow(Reconciliation.literal, String.replaceAll('\\', '$&$&'));
-const baseType = (entry: Column) => Clickhouse.type({ ...entry, nullable: false });
-const decodeElement = (sql: SqlClient.SqlClient, entry: Column, text: Statement.Fragment) => {
+const storedCollection: (collection: Option.Option.Value<Column['collection']>) => string = Column.Collection.$match({
+    Scalar: ({ kind }) => types[kind],
+    Array: ({ element }) => `Array(${storedCollection(element)})`,
+    Map: ({ value }) => `Map(String, ${storedCollection(value)})`,
+    Records: ({ members }) => `Array(Tuple(${Record.collect(members, (name, member) => [Statement.defaultEscape('"')(name), storedCollection(member)].join(' ')).join(', ')}))`,
+});
+const integerType = (bounds: Column['bounds']) => {
+    const [lower, upper] = pipe(
+        bounds,
+        Array.filterMap((bound) => (bound._tag === 'Compare' && bound.subject === 'value' && !(bound.value instanceof Date) ? Result.succeed({ op: bound.op, value: (typeof bound.value === 'bigint' ? bound.value : BigInt(edges[bound.op].round(bound.value))) + edges[bound.op].step }) : Result.failVoid)),
+        Array.partition(({ op, value }) => (edges[op].lower ? Result.succeed(value) : Result.fail(value))),
+    );
+    const low = Array.match(lower, { onEmpty: () => -(2n ** (bits.unbounded - 1n)), onNonEmpty: Array.max(Order.BigInt) });
+    const signed = low < 0n ? 1n : 0n;
+    const high = Array.match(upper, { onEmpty: () => 2n ** (bits.unbounded - signed) - 1n, onNonEmpty: Array.min(Order.BigInt) });
+    const width = Array.findFirst(intWidths, (candidate) => low >= -signed * 2n ** (candidate - signed) && high < 2n ** (candidate - signed));
+    return `${signed === 0n ? 'UInt' : 'Int'}${Option.getOrElse(width, () => bits.widest)}`;
+};
+const clickhouseType: Engine['Service']['type'] = (entry) => {
+    const held = Match.value(entry).pipe(
+        Match.when({ collection: Option.isSome }, ({ collection }) => storedCollection(collection.value)),
+        Match.when({ kind: 'integer' }, ({ bounds }) => integerType(bounds)),
+        Match.orElse(({ kind }) => types[kind]),
+    );
+    return entry.nullable ? `Nullable(${held})` : held;
+};
+const baseType = (entry: Column) => clickhouseType({ ...entry, nullable: false });
+const readBytes = (sql: SqlClient.SqlClient, name: string, target: Statement.Fragment, nullable: boolean) => {
+    const inner = nullable ? sql`assumeNotNull(${target})` : target;
+    const array = sql`arrayMap(i -> reinterpretAsUInt8(substring(${inner}, i, 1)), range(1, length(${inner}) + 1))`;
+    return nullable ? sql`if(isNull(${target}), CAST(NULL, 'Variant(Array(UInt8))'), CAST(${array}, 'Variant(Array(UInt8))')) AS ${sql(name)}` : sql`${array} AS ${sql(name)}`;
+};
+const passthroughText: NonNullable<ScalarCodec['decode']> = (_, __, text) => text;
+const castText: NonNullable<ScalarCodec['extract']> = (sql, _, __, text, type) => sql`CAST(${text} AS ${sql.literal(type)})`;
+const scalarCodecs: Readonly<Partial<Record<Column['kind'], ScalarCodec>>> = {
+    text: { decode: passthroughText },
+    decimal: { decode: passthroughText },
+    json: { decode: passthroughText },
+    uuid: { extract: castText },
+    instant: {
+        decode: (sql, _, text) => sql`parseDateTime64BestEffortOrNull(${text}, 3, 'UTC')`,
+        encode: (client, sql, _, scalar) => sql`parseDateTime64BestEffort(${client.param('String', `${scalar}`)}, 3, 'UTC')`,
+        read: (sql, { name, nullable }, target) => {
+            const formatted = sql`concat(replaceOne(toString(toTimeZone(${target}, 'UTC')), ' ', 'T'), 'Z')`;
+            return nullable ? sql`if(isNull(${target}), NULL, ${formatted}) AS ${sql(name)}` : sql`${formatted} AS ${sql(name)}`;
+        },
+        extract: (sql, { nullable }, _, text) => (nullable ? sql`parseDateTime64BestEffortOrNull(${text}, 3, 'UTC')` : sql`parseDateTime64BestEffort(${text}, 3, 'UTC')`),
+    },
+    boolean: {
+        decode: (sql, _, text) => sql`toBool(toUInt8OrNull(${text}))`,
+        encode: (client, _, __, scalar) => client.param('Bool', scalar === 1),
+        read: (sql, { name }, target) => sql`toUInt8(${target}) AS ${sql(name)}`,
+        extract: (sql, { nullable }, field) => sql`toBool(JSONExtract(e.value, ${field}, ${sql.literal(quoted(nullable ? 'Nullable(UInt8)' : 'UInt8'))}))`,
+    },
+    blob: {
+        decode: (sql, _, text) => sql`unhex(${text})`,
+        encode: (client, sql, _, scalar) => sql`unhex(${client.param('String', `${scalar}`)})`,
+        read: (sql, { name, nullable }, target) => readBytes(sql, name, target, nullable),
+        extract: (sql, _, __, text) => sql`unhex(${text})`,
+    },
+};
+const decodeElement = (sql: SqlClient.SqlClient, entry: Column, text: Statement.Fragment): Statement.Fragment => {
     if (Option.isSome(entry.collection)) {
         return sql`JSONExtract(assumeNotNull(${text}), ${entry.pipe(baseType, quoted, sql.literal)})`;
     }
-    if (entry.kind === 'instant') {
-        return sql`parseDateTime64BestEffortOrNull(${text}, 3, 'UTC')`;
-    }
-    if (entry.kind === 'boolean') {
-        return sql`toBool(toUInt8OrNull(${text}))`;
-    }
-    if (entry.kind === 'blob') {
-        return sql`unhex(${text})`;
-    }
-    if (entry.kind === 'text' || entry.kind === 'decimal' || entry.kind === 'json') {
-        return text;
-    }
-    return sql`CAST(${text} AS Nullable(${sql.literal(baseType(entry))}))`;
+    return scalarCodecs[entry.kind]?.decode?.(sql, entry, text) ?? sql`CAST(${text} AS Nullable(${sql.literal(baseType(entry))}))`;
 };
-const encodeValue = (client: ClickhouseClient.ClickhouseClient, sql: SqlClient.SqlClient, entry: Column, scalar: string | number | null) => {
+const encodeValue = (client: ClickhouseClient.ClickhouseClient, sql: SqlClient.SqlClient, entry: Column, scalar: string | number | null): Statement.Fragment => {
     if (scalar === null) {
         return sql`NULL`;
     }
     if (Option.isSome(entry.collection)) {
         return sql`JSONExtract(${client.param('String', `${scalar}`)}, ${entry.pipe(baseType, quoted, sql.literal)})`;
     }
-    if (entry.kind === 'instant') {
-        return sql`parseDateTime64BestEffort(${client.param('String', `${scalar}`)}, 3, 'UTC')`;
-    }
-    if (entry.kind === 'boolean') {
-        return client.param('Bool', scalar === 1);
-    }
-    if (entry.kind === 'blob') {
-        return sql`unhex(${client.param('String', `${scalar}`)})`;
-    }
-    return client.param(baseType(entry), scalar);
+    return scalarCodecs[entry.kind]?.encode?.(client, sql, entry, scalar) ?? client.param(baseType(entry), scalar);
 };
-const readBytes = (sql: SqlClient.SqlClient, name: string, target: Statement.Fragment, nullable: boolean) => {
-    const inner = nullable ? sql`assumeNotNull(${target})` : target;
-    const array = sql`arrayMap(i -> reinterpretAsUInt8(substring(${inner}, i, 1)), range(1, length(${inner}) + 1))`;
-    return nullable ? sql`if(isNull(${target}), CAST(NULL, 'Variant(Array(UInt8))'), CAST(${array}, 'Variant(Array(UInt8))')) AS ${sql(name)}` : sql`${array} AS ${sql(name)}`;
+const readColumn = (sql: SqlClient.SqlClient, entry: Column, scope: Statement.Fragment): Statement.Fragment => {
+    const target = sql`${scope}${sql(entry.name)}`;
+    if (Option.isSome(entry.collection)) {
+        return sql`toJSONString(${target}) AS ${sql(entry.name)}`;
+    }
+    return scalarCodecs[entry.kind]?.read?.(sql, entry, target) ?? (entry.textual ? sql`toString(${target}) AS ${sql(entry.name)}` : target);
 };
-const readColumn = (sql: SqlClient.SqlClient, { name, kind, collection, nullable, textual }: Column, scope: Statement.Fragment) => {
-    const target = sql`${scope}${sql(name)}`;
-    if (Option.isSome(collection)) {
-        return sql`toJSONString(${target}) AS ${sql(name)}`;
-    }
-    if (kind === 'instant') {
-        const formatted = sql`concat(replaceOne(toString(toTimeZone(${target}, 'UTC')), ' ', 'T'), 'Z')`;
-        return nullable ? sql`if(isNull(${target}), NULL, ${formatted}) AS ${sql(name)}` : sql`${formatted} AS ${sql(name)}`;
-    }
-    if (kind === 'boolean') {
-        return sql`toUInt8(${target}) AS ${sql(name)}`;
-    }
-    if (kind === 'blob') {
-        return readBytes(sql, name, target, nullable);
-    }
-    return textual ? sql`toString(${target}) AS ${sql(name)}` : target;
-};
-const extractField = (sql: SqlClient.SqlClient, entry: Column) => {
+const extractField = (sql: SqlClient.SqlClient, entry: Column): Statement.Fragment => {
     const field = sql.literal(quoted(entry.name));
-    const type = Clickhouse.type(entry);
+    const type = clickhouseType(entry);
     const text = entry.nullable ? sql`JSONExtract(e.value, ${field}, 'Nullable(String)')` : sql`JSONExtractString(e.value, ${field})`;
     if (Option.isSome(entry.collection)) {
         return sql`JSONExtract(${text}, ${sql.literal(quoted(type))})`;
     }
-    if (entry.kind === 'blob') {
-        return sql`unhex(${text})`;
-    }
-    if (entry.kind === 'instant') {
-        return entry.nullable ? sql`parseDateTime64BestEffortOrNull(${text}, 3, 'UTC')` : sql`parseDateTime64BestEffort(${text}, 3, 'UTC')`;
-    }
-    if (entry.kind === 'boolean') {
-        return sql`toBool(JSONExtract(e.value, ${field}, ${sql.literal(quoted(entry.nullable ? 'Nullable(UInt8)' : 'UInt8'))}))`;
-    }
-    if (entry.textual || entry.kind === 'uuid') {
-        return sql`CAST(${text} AS ${sql.literal(type)})`;
-    }
-    return sql`JSONExtract(e.value, ${field}, ${sql.literal(quoted(type))})`;
+    return scalarCodecs[entry.kind]?.extract?.(sql, entry, field, text, type) ?? (entry.textual ? castText(sql, entry, field, text, type) : sql`JSONExtract(e.value, ${field}, ${sql.literal(quoted(type))})`);
 };
-const decodeHex = Schema.decodeEffect(Schema.Uint8ArrayFromHex);
-const restoreRow = (blobs: ReadonlySet<string>, rename: Engine['Service']['names']['transformResultNames'], row: Readonly<Record<string, unknown>>): Effect.Effect<SqlConnection.Row> => {
-    const renamed = (decoded: Readonly<Record<string, unknown>>): SqlConnection.Row => (rename === undefined ? decoded : Record.mapKeys(decoded, rename));
-    const hexFields = Record.filterMap(row, (value, key) => (blobs.has(key) && Predicate.isString(value) ? Result.succeed(value) : Result.failVoid));
-    return Record.isEmptyRecord(hexFields) ? Effect.succeed(renamed(row)) : Effect.map(Effect.all(Record.map(hexFields, (hex) => Effect.orDie(decodeHex(hex)))), (decoded) => renamed({ ...row, ...decoded }));
+const restoreRow = (blobs: ReadonlySet<string>, rename: Engine['Service']['names']['transformResultNames'], row: Readonly<Record<string, unknown>>): SqlConnection.Row => {
+    const decoded = blobs.size === 0 ? row : Record.map(row, (value, key) => (blobs.has(key) && Predicate.isString(value) ? Uint8Array.fromHex(value) : value));
+    return rename === undefined ? decoded : Record.mapKeys(decoded, rename);
 };
 const insertRows = (client: ClickhouseClient.ClickhouseClient, rename: Engine['Service']['names']['transformResultNames'], { sql, owner, written }: Parameters<NonNullable<NonNullable<Engine['Service']['rows']>['insert']>>[0], body: string, rawRows: readonly Readonly<Record<string, unknown>>[]) => {
     const columns = sql.csv(written.map(({ name }) => Statement.fragment([sql(name)])));
@@ -253,7 +162,7 @@ const insertRows = (client: ClickhouseClient.ClickhouseClient, rename: Engine['S
     return sql`INSERT INTO ${owner} (${columns}) SELECT ${values} FROM (SELECT arrayJoin(JSONExtractArrayRaw(${client.param('String', body)})) AS value) AS e`.pipe(
         Effect.provideService(ClickhouseClient.ClientMethod, 'command'),
         Effect.updateService(ClickhouseClient.ClickhouseSettings, (settings) => ({ ...settings, date_time_input_format: 'best_effort' as const })),
-        Effect.andThen(Effect.forEach(rawRows, (row) => restoreRow(blobs, rename, row))),
+        Effect.map(() => rawRows.map((row) => restoreRow(blobs, rename, row))),
     );
 };
 const makeRows = (client: ClickhouseClient.ClickhouseClient, names: Engine['Service']['names']): NonNullable<Engine['Service']['rows']> => ({
@@ -271,7 +180,7 @@ const makeRows = (client: ClickhouseClient.ClickhouseClient, names: Engine['Serv
 
 const observed = SqlSchema.findOne({
     Request: Schema.Array(Schema.String),
-    Result: Clickhouse,
+    Result: ObservedClickhouse,
     execute: (staging) =>
         SqlClient.SqlClient.use(
             (
@@ -287,8 +196,9 @@ const observed = SqlSchema.findOne({
 const seconds = (after: Duration.Duration) => Math.ceil(Duration.toSeconds(after));
 const ttl = (sql: SqlClient.SqlClient, { column, after }: Option.Option.Value<Table['mergeTree']['expires']>) => sql`TTL toDateTime(${sql(column)}) + INTERVAL ${sql.literal(seconds(after).toString())} SECOND`;
 const commented = (sql: SqlClient.SqlClient, name: string, identity: typeof Reconciliation.Identity.Type) => sql`COMMENT COLUMN ${sql(name)} ${sql.literal(quoted(Formatter.formatJson(identity)))}`;
+const casefoldColumn: Engine['Service']['casefold'] = (sql, name) => sql`lowerUTF8(${sql(name)})`;
 const compileIndexPart = (sql: SqlClient.SqlClient, maps: ReadonlyMap<string, Statement.Fragment>, { name, keys, include, method }: Table['indexes'][number] & { readonly name: string }) => {
-    const key = sql.csv(keys.map(({ column, casefold }) => (casefold ? Clickhouse.casefold(sql, column) : (maps.get(column) ?? sql`${sql(column)}`))));
+    const key = sql.csv(keys.map(({ column, casefold }) => (casefold ? casefoldColumn(sql, column) : (maps.get(column) ?? sql`${sql(column)}`))));
     const part = { name, columns: [...keys.map(Struct.get('column')), ...include] };
     return UndefinedOr.match(skips[method], {
         onUndefined: () => ({ ...part, kind: 'PROJECTION' as const, body: sql`(SELECT ${sql.csv(['_part_offset', ...include.map((column) => Statement.fragment([sql(column)]))])} ORDER BY ${key})` }),
@@ -301,8 +211,8 @@ const compileParts = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, { de
             .filter(({ collection }) => Option.exists(collection, Column.Collection.$is('Map')))
             .map(({ name }) => [name, sql`mapKeys(${sql(name)})`]),
     );
-    const checks = Array.getSomes(definitions.map(({ column, check }) => Option.map(check, ({ parts: label, condition }) => ({ kind: 'CONSTRAINT' as const, name: Reconciliation.identifier(label), columns: [column.name], body: sql`CHECK ifNull(${condition}, 1)` }))));
-    const accessed = Array.getSomes(indexes.map(({ parts: label, declared }) => Option.map(declared, Struct.assign({ name: Reconciliation.identifier(label) })))).map((index) => compileIndexPart(sql, maps, index));
+    const checks = Array.filterMap(definitions, ({ column, check }) => (Option.isSome(check) ? Result.succeed({ kind: 'CONSTRAINT' as const, name: Reconciliation.identifier(check.value.parts), columns: [column.name], body: sql`CHECK ifNull(${check.value.condition}, 1)` }) : Result.failVoid));
+    const accessed = Array.filterMap(indexes, ({ parts: label, declared }) => (Option.isSome(declared) ? Result.succeed(compileIndexPart(sql, maps, { ...declared.value, name: Reconciliation.identifier(label) })) : Result.failVoid));
     const all = [...checks, ...accessed];
     const digests = yield* Reconciliation.digestAll(all, ({ body }) => sql`${body}`.compile(true)[0]);
     return Array.zipWith(all, digests, (part, digest) => ({ ...part, digest }));
@@ -337,7 +247,7 @@ const staleParts = (entry: MatchedClickhouse, managed: Option.Option<TableMetada
     }
     const registered = managed.value.parts;
     const current = HashSet.fromIterable(registered);
-    const moved = new Set([...entry.dropping.map(Struct.get('name')), ...entry.renames.map(Struct.get('from'))]);
+    const moved = new Set(Iterator.concat(entry.dropping.map(Struct.get('name')), entry.renames.map(Struct.get('from'))));
     const retired = new Set(entry.declared.retired.indexes.map(Reconciliation.identifier));
     return [...registered.filter(({ columns }) => !moved.isDisjointFrom(new Set(columns))), ...wanted.filter((part) => !HashSet.has(current, Struct.pick(part, ['kind', 'name', 'digest', 'columns']))), ...entry.live.parts.filter(({ kind, name }) => kinds[kind].stored && retired.has(name))];
 };
@@ -388,6 +298,96 @@ const rebuildTable = (sql: SqlClient.SqlClient, entry: Aligned) => {
     const listed = (side: 'from' | 'to') => sql.csv(copied.map((pair) => sql`${sql(pair[side])}`));
     return [...buildTable(sql, target, entry, elements), sql`INSERT INTO ${target} (${listed('to')}) SELECT ${listed('from')} FROM ${entry.ddl.table}`, sql`EXCHANGE TABLES ${entry.ddl.table} AND ${target}`, sql`DROP TABLE ${target} SYNC`];
 };
+
+// --- [DIALECT]
+
+const clickhouseDdl: Omit<Engine['Service'], 'names' | 'plan'> = {
+    type: clickhouseType,
+    mergeTree: true,
+    constant: (_, value) => (typeof value === 'string' ? quoted(value) : `${value}`),
+    codePoints: (sql, subject) => sql`lengthUTF8(${subject})`,
+    cased: (sql, subject, casing) => sql`${sql.literal(casing)}UTF8(toString(${subject})) = toString(${subject})`,
+    domain: (sql, subject, kind) => (kind === 'real' ? [sql`isFinite(${subject})`] : []),
+    generatedExpression: (sql, entry, { from, path }) => {
+        const [extract, cast] = entry.kind === 'json' ? ['JSONExtractRaw', []] : ['JSONExtract', [clickhouseType(entry)]];
+        return sql`${sql.literal(extract)}(${sql.csv([Statement.fragment([sql(from)]), ...[...path, ...cast].map(quoted)])})`;
+    },
+    generatedClause: (sql, expression) => sql`ALIAS (${expression})`,
+    casefold: casefoldColumn,
+    methods: clickhouseMethods,
+    suffix: (sql, { mergeTree: { version, expires } }) => {
+        const settings = [...Option.toArray(version).map(() => "deduplicate_merge_projection_mode = 'rebuild'"), ...Option.toArray(expires).map(() => 'ttl_only_drop_parts = 1')];
+        const merging = Option.match(version, { onNone: () => sql.literal('MergeTree'), onSome: (column) => sql`ReplacingMergeTree(${sql(column)})` });
+        const partitioned = Option.toArray(expires).flatMap((expiry) => [sql`PARTITION BY toDate(${sql(expiry.column)})`, ttl(sql, expiry)]);
+        return sql.join(' ', false)([' ENGINE =', merging, ...partitioned, ...(Array.isReadonlyArrayNonEmpty(settings) ? ['SETTINGS', settings.join(', ')] : [])]);
+    },
+    rename: (sql, from, to) => sql`RENAME TABLE ${sql(from)} TO ${to}`,
+    comment: (sql, _, identity) => ({ trailing: [sql`COMMENT ${sql.literal(quoted(Formatter.formatJson(identity)))}`] }),
+    refusals: ({ name: owner, columns, indexes, references, mergeTree: { expires, version, codecs } }) => {
+        const all = Object.values(columns);
+        const sources = new Set(Array.filterMap(all, ({ generated }) => (Option.isSome(generated) && Column.Generated.$is('Path')(generated.value) ? Result.succeed(generated.value.from) : Result.failVoid)));
+        const expiring = Option.map(expires, Struct.get('column'));
+        return [
+            ...ReconcileError.unsupported(owner, 'reference', references.flatMap(Struct.get('columns'))),
+            ...ReconcileError.unsupported(
+                owner,
+                'unique',
+                indexes.filter(({ unique, where, method }) => unique || Array.isReadonlyArrayNonEmpty(where) || !clickhouseMethods.includes(method)).flatMap(({ keys }) => keys.map(Struct.get('column'))),
+            ),
+            ...ReconcileError.unsupported(owner, 'collection', all.filter(({ name, nullable, collection, default: preset }) => Option.isSome(collection) && (nullable || Option.isSome(preset) || sources.has(name))).map(Struct.get('name'))),
+            ...ReconcileError.unsupported(
+                owner,
+                'mergeTreeColumn',
+                all.filter(({ name, kind, generated }) => (Option.contains(expiring, name) && kind !== 'instant') || (Option.contains(version, name) && kind !== 'integer' && kind !== 'instant') || (Record.has(codecs, name) && Option.isSome(generated))).map(Struct.get('name')),
+            ),
+        ];
+    },
+    execute: (statements) =>
+        Effect.all(statements, { discard: true }).pipe(
+            Effect.provideService(ClickhouseClient.ClientMethod, 'command'),
+            Effect.updateService(ClickhouseClient.ClickhouseSettings, (settings) => ({ ...settings, alter_sync: '2', mutations_sync: '2' })),
+        ),
+    transactional: false,
+};
+const planClickhouse: Engine['Service']['plan'] = Effect.fnUntraced(
+    function* (sql: SqlClient.SqlClient, catalog: Catalog) {
+        const ddl = yield* Reconciliation.ddl(sql, clickhouseDdl, catalog);
+        const live = yield* observed(ddl.map(({ ddl: table }) => table.staging));
+        const resolved = Reconciliation.diff(sql, clickhouseDdl, catalog, ddl, live.tables.map(Struct.assign({ references: [] })));
+        const wantedParts = yield* Effect.forEach(resolved.matched, (entry) => compileParts(sql, entry), { concurrency: 'unbounded' });
+        const matched = Array.zipWith(resolved.matched, wantedParts, alignTable);
+        const created = yield* Effect.forEach(resolved.created, (entry) => buildCreated(sql, entry), { concurrency: 'unbounded' });
+        const [replaced, kept] = Array.partition(matched, Filter.fromPredicate(Struct.get('rebuild')));
+        const changes = kept.map((entry) => alterTable(sql, entry));
+        return yield* resolved.plan({
+            findings: [],
+            replaced: replaced.map(({ live: table }) => table.name),
+            populated: yield* resolved.populated,
+            concurrently: Effect.void,
+            drifted: ({ live: table }, { definition, recordedDigest }) => Option.isSome(table.identity) && !Option.contains(recordedDigest, definition.digest),
+            preamble: [],
+            opening: changes.flatMap(Struct.get('opening')),
+            statements: [...live.staging.map((name) => sql`DROP TABLE ${sql(name)} SYNC`), ...created.flat(), ...changes.flatMap(Struct.get('statements')), ...replaced.flatMap((entry) => rebuildTable(sql, entry))],
+            concurrent: [],
+            undeclared: {
+                indexes: matched
+                    .flatMap(Struct.get('foreign'))
+                    .filter(({ kind }) => kinds[kind].stored)
+                    .map(Struct.get('name')),
+                references: [],
+            },
+        });
+    },
+    (effect, sql) => Effect.provideService(effect, SqlClient.SqlClient, sql),
+);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const Clickhouse = {
+    layer: (config: ClickhouseConfig, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(ClickhouseClient.ClickhouseClient, ClickhouseClient.make({ ...config, ...names }), (client) => ({ ...clickhouseDdl, names, plan: planClickhouse, rows: makeRows(client, names) })),
+    layerConfig: (config: Config.Wrap<ClickhouseConfig>, names: Engine['Service']['names'] = Engine.names.snake) =>
+        Engine.provide(ClickhouseClient.ClickhouseClient, Config.unwrap(config).pipe(Effect.flatMap((settings) => ClickhouseClient.make({ ...settings, ...names }))), (client) => ({ ...clickhouseDdl, names, plan: planClickhouse, rows: makeRows(client, names) })),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

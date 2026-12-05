@@ -63,7 +63,9 @@ class Column extends Data.Class<{
     static readonly Generated = Data.taggedEnum<Generated>();
     static readonly Collection = Data.taggedEnum<Collection>();
     static readonly Bound = Data.taggedEnum<Column['bounds'][number]>();
-    static readonly Bytes = Schema.Union([Schema.Uint8Array, Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xff })))]).pipe(Schema.decodeTo(Schema.Uint8Array, { decode: SchemaGetter.transform((bytes) => new Uint8Array(bytes)), encode: SchemaGetter.passthroughSubtype() }));
+    static readonly Bytes = Schema.Union([Schema.Uint8Array, Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xff })))]).pipe(
+        Schema.decodeTo(Schema.Uint8Array, { decode: SchemaGetter.transform((bytes) => (Predicate.isUint8Array(bytes) ? bytes : new Uint8Array(bytes))), encode: SchemaGetter.passthroughSubtype() }),
+    );
     static readonly Uuid = Schema.String.check(Schema.isUUID(7), Schema.isLowercased());
     static readonly make = (
         name: string,
@@ -72,7 +74,7 @@ class Column extends Data.Class<{
     ) => {
         const inspected = inspectSchema(schema.ast);
         const fallback = Match.value(options.default).pipe(
-            Match.when(Predicate.isString, (value) => value),
+            Match.when(Predicate.isString, Function.identity<string>),
             Match.when(isFiniteNumber, (value) => (value === 0 ? 0 : value)),
             Match.option,
         );
@@ -125,8 +127,8 @@ const stringKind = (node: SchemaRepresentation.Representation | undefined, decod
     }
     return Match.value(decoded).pipe(
         Match.withReturnType<Kind>(),
-        Match.when(instant, () => 'instant'),
-        Match.when(decimal, () => 'decimal'),
+        Match.when(instant, Function.constant('instant')),
+        Match.when(decimal, Function.constant('decimal')),
         Match.option,
         Option.orElse(() => (checks.has(SchemaRepresentation.isUUIDReviver.id) ? Option.some<Kind>('uuid') : Option.none())),
     );
@@ -148,7 +150,7 @@ const inspectSchema = (ast: SchemaAST.AST) => {
     const literals = boolean ? [] : Option.match(Option.all(literalGroups), { onNone: () => [], onSome: (groups) => Array.dedupe(Array.flatten(groups).filter(Predicate.or(Predicate.isString, Predicate.isNumber))) });
     const numberChecksByNode = (textual ? decoded : values).filter(Predicate.isTagged('Number')).map(nodeChecks);
     const hasNumber = Array.isReadonlyArrayNonEmpty(numberChecksByNode);
-    const memberNumbers = Array.flatten(Array.getSomes(literalGroups)).filter(Predicate.isNumber);
+    const memberNumbers = literalGroups.flatMap((group) => (Option.isSome(group) ? group.value.filter(Predicate.isNumber) : []));
     const isNumeric = hasNumber || (Array.isReadonlyArrayNonEmpty(literals) && literals.every(Predicate.isNumber));
     const integer = isNumeric && numberChecksByNode.every((checks) => checks.has(SchemaRepresentation.isIntReviver.id)) && memberNumbers.every(Number.isSafeInteger);
     const blob = values.some(isUint8Array) && values.every(isBlobNode);
@@ -238,13 +240,13 @@ const readLiteralMembers = Match.type<SchemaRepresentation.Representation>().pip
     Match.tag('Enum', ({ enums }) => enums.map(Tuple.get(1))),
     Match.option,
 );
+const singleMember = <A>(fixed: readonly unknown[], items: readonly A[]): Option.Option<A> => (Array.isReadonlyArrayEmpty(fixed) && Predicate.isTupleOf(items, 1) ? Option.some(items[0]) : Option.none());
 const inspectRecords = (members: readonly SchemaRepresentation.PropertySignature[]): Option.Option<Collection> =>
-    Array.isReadonlyArrayNonEmpty(members) && members.every(({ isOptional, name }) => !isOptional && Predicate.isString(name))
+    Array.isReadonlyArrayNonEmpty(members)
         ? pipe(
-              members,
-              Record.fromIterableWith((member) => [member.name.toString(), inspectCollection(member.type)]),
+              members.map(({ isOptional, name, type }) => (!isOptional && Predicate.isString(name) ? Option.map(inspectCollection(type), (value) => [name, value] as const) : Option.none())),
               Option.all,
-              Option.map((resolved) => Column.Collection.Records({ members: resolved })),
+              Option.map((entries) => Column.Collection.Records({ members: Record.fromEntries(entries) })),
           )
         : Option.none();
 const inspectCollection: (node: SchemaRepresentation.Representation) => Option.Option<Collection> = Match.type<SchemaRepresentation.Representation>().pipe(
@@ -256,18 +258,15 @@ const inspectCollection: (node: SchemaRepresentation.Representation) => Option.O
     Match.when(instant, () => Option.some(Column.Collection.Scalar({ kind: 'instant' }))),
     Match.when(decimal, () => Option.some(Column.Collection.Scalar({ kind: 'decimal' }))),
     Match.tag('Arrays', ({ elements, rest }) => {
-        if (!Array.isReadonlyArrayEmpty(elements) || !Predicate.isTupleOf(rest, 1)) {
+        const item = singleMember(elements, rest);
+        if (Option.isNone(item)) {
             return Option.none();
         }
-        const item = Array.headNonEmpty(rest);
-        return item._tag === 'Objects' && Array.isReadonlyArrayEmpty(item.indexSignatures) ? inspectRecords(item.propertySignatures) : Option.map(inspectCollection(item), (element) => Column.Collection.Array({ element }));
+        return item.value._tag === 'Objects' && Array.isReadonlyArrayEmpty(item.value.indexSignatures) ? inspectRecords(item.value.propertySignatures) : Option.map(inspectCollection(item.value), (element) => Column.Collection.Array({ element }));
     }),
     Match.tag('Objects', ({ propertySignatures, indexSignatures }) => {
-        if (!Array.isReadonlyArrayEmpty(propertySignatures) || !Predicate.isTupleOf(indexSignatures, 1)) {
-            return Option.none();
-        }
-        const index = Array.headNonEmpty(indexSignatures);
-        return index.parameter._tag === 'String' ? Option.map(inspectCollection(index.type), (value) => Column.Collection.Map({ value })) : Option.none();
+        const index = singleMember(propertySignatures, indexSignatures);
+        return Option.isSome(index) && index.value.parameter._tag === 'String' ? Option.map(inspectCollection(index.value.type), (value) => Column.Collection.Map({ value })) : Option.none();
     }),
     Match.orElse(() => Option.none<Collection>()),
 );
