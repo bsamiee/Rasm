@@ -10,13 +10,10 @@ type AppEnv = Record.ReadonlyRecord<string, WebApp['env'][string]>;
 type DevBindings<E extends AppEnv> = {
     readonly [K in keyof E as E[K]['_tag'] extends 'Sqlite' | 'Postgres' | 'Bucket' | 'Kv' ? K : never]?: E[K]['_tag'] extends 'Postgres' ? HyperdriveBindingOptions['dev'] : BindingDevOptions;
 };
-type WorkerOptions<E extends AppEnv> = Omit<WorkerConfig, 'name'> & {
-    readonly devBindings?: DevBindings<E>;
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const cloudflareConfig = <const E extends AppEnv, const W extends WorkerOptions<E>>(app: WebApp<E>, { devBindings, ...worker }: W) => {
+const cloudflareConfig = <const E extends AppEnv, const W extends Omit<WorkerConfig, 'name'> & { readonly devBindings?: DevBindings<E> }>(app: WebApp<E>, { devBindings, ...worker }: W) => {
     const name = app.resourceName('production');
     const baseFlags: readonly string[] = worker.compatibilityFlags ?? [];
     const needsRequestSignal = worker.compatibilityDate < '2026-11-17' && !baseFlags.includes('disable_request_signal');
@@ -26,7 +23,7 @@ const cloudflareConfig = <const E extends AppEnv, const W extends WorkerOptions<
     const workerEnv: NonNullable<WorkerConfig['env']> = worker.env ?? {};
     const [explicitBinding, ...additionalBindings] = Record.keys(Record.filter(workerEnv, (entry) => entry !== false && entry?.type === 'assets'));
     const { variable: bindingVariable, binding: defaultBinding } = WebApp.workerAssets;
-    if (Object.hasOwn(app.env, bindingVariable) || Object.hasOwn(workerEnv, bindingVariable)) {
+    if (Object.hasOwn(workerEnv, bindingVariable)) {
         throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${bindingVariable}`)();
     }
     if (additionalBindings.length > 0) {
@@ -40,31 +37,12 @@ const cloudflareConfig = <const E extends AppEnv, const W extends WorkerOptions<
     const appBindings = Record.map(app.env, (binding, variable) => {
         const dev = devMap[variable];
         const remoteDev = dev?.remote === undefined ? {} : { dev: { remote: dev.remote } };
+        const hyperdriveDev = dev?.remote === undefined && dev?.connectionString === undefined ? {} : { dev: { ...(dev.remote === undefined ? {} : { remote: dev.remote }), ...(dev.connectionString === undefined ? {} : { connectionString: dev.connectionString }) } };
+        const bucketDev = dev?.remote === true ? { remote: true } : { experimentalS3Credentials: { accessKeyId: name, secretAccessKey: name }, ...(dev?.remote === undefined ? {} : { remote: dev.remote }) };
         return WebApp.Binding.$match(binding, {
             Sqlite: () => bindings.d1({ name: app.resourceName('production', variable), ...remoteDev }),
-            Postgres: () =>
-                bindings.hyperdrive({
-                    id: app.resourceName('production', variable),
-                    ...(dev === undefined || (dev.remote === undefined && dev.connectionString === undefined)
-                        ? {}
-                        : {
-                              dev: {
-                                  ...(dev.remote === undefined ? {} : { remote: dev.remote }),
-                                  ...(dev.connectionString === undefined ? {} : { connectionString: dev.connectionString }),
-                              },
-                          }),
-                }),
-            Bucket: () =>
-                bindings.r2({
-                    name: app.resourceName('production', variable),
-                    dev:
-                        dev?.remote === true
-                            ? { remote: true }
-                            : {
-                                  experimentalS3Credentials: { accessKeyId: name, secretAccessKey: name },
-                                  ...(dev?.remote === undefined ? {} : { remote: dev.remote }),
-                              },
-                }),
+            Postgres: () => bindings.hyperdrive({ id: app.resourceName('production', variable), ...hyperdriveDev }),
+            Bucket: () => bindings.r2({ name: app.resourceName('production', variable), dev: bucketDev }),
             Kv: () => bindings.kv(remoteDev),
             Secret: () => bindings.secret(),
             Text: ({ value }) => bindings.text(value),

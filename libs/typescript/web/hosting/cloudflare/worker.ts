@@ -1,9 +1,10 @@
 import { layer as cloudflareTracer } from '@effect/platform-cloudflare/CloudflareTracer';
 import { ATTR_FAAS_CRON, ATTR_FAAS_INVOCATION_START_TIME, ATTR_FAAS_TRIGGER, ATTR_MESSAGING_DESTINATION_NAME, ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_TYPE, FAAS_TRIGGER_VALUE_TIMER, MESSAGING_OPERATION_TYPE_VALUE_PROCESS } from '@opentelemetry/semantic-conventions/incubating';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
-import { Clock, ConfigProvider, Context, DateTime, Duration, Effect, Exit, Function, Layer, Predicate, type Record, Scheduler, Schema, Scope } from 'effect';
+import { Cause, Clock, ConfigProvider, Context, DateTime, Duration, Effect, Exit, Function, Layer, Option, Predicate, type Record, Scheduler, Schema, Scope, Stream } from 'effect';
 import { FetchHttpClient, HttpEffect, HttpMiddleware, HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
+import { KeyValueStore } from 'effect/persistence';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,9 +32,9 @@ interface InitAttempt<R, E> {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const syncScheduler = new Scheduler.MixedScheduler('sync');
-const INIT_POLL_MS = Duration.toMillis('20 millis');
-const INIT_STALE_NS = Duration.toNanosUnsafe('15 seconds');
+const SYNC_SCHEDULER = new Scheduler.MixedScheduler('sync');
+const INIT_POLL_MS = Duration.toMillis(Duration.millis(20));
+const INIT_STALE_NS = Duration.toNanosUnsafe(Duration.seconds(15));
 const configProviders = new WeakMap<object, ConfigProvider.ConfigProvider>();
 const responseResolvers = new WeakMap<HttpServerRequest.HttpServerRequest, (response: Response) => void>();
 
@@ -46,6 +47,8 @@ class Env extends Context.Service<Env, Cloudflare.Env>()('@rasm/web-hosting/clou
 class Pending extends Context.Service<Pending, Set<Promise<unknown>>>()('@rasm/web-hosting/cloudflare/worker/Pending') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [CONFIG]
 
 const isSecretsStore = (value: unknown): value is { readonly get: () => Promise<string> } =>
     Predicate.isObject(value) && Predicate.hasProperty(value, 'get') && Predicate.isFunction(value.get) && value.get.length === 0 && !('put' in value) && !('head' in value) && !('delete' in value) && !('list' in value) && !('idFromName' in value) && !('create' in value);
@@ -83,15 +86,43 @@ const buildEnvConfigProvider = (source: Cloudflare.Env): ConfigProvider.ConfigPr
     });
     return ConfigProvider.orElse(base, secretsProvider);
 };
-const envConfigProvider = (source: Cloudflare.Env): ConfigProvider.ConfigProvider => {
-    const cached = configProviders.get(source);
-    if (cached !== undefined) {
-        return cached;
-    }
-    const created = buildEnvConfigProvider(source);
-    configProviders.set(source, created);
-    return created;
+const envConfigProvider = (source: Cloudflare.Env): ConfigProvider.ConfigProvider => configProviders.getOrInsertComputed(source, buildEnvConfigProvider);
+
+// --- [KV]
+
+const kvError = (method: string, key?: string) => (cause: unknown) =>
+    new KeyValueStore.KeyValueStoreError({
+        method,
+        message: `KV ${method}${key === undefined ? '' : `(${key})`} failed`,
+        ...(key === undefined ? {} : { key }),
+        cause,
+    });
+const kvLayer = (kv: KVNamespace) => {
+    const listKeys = Stream.paginate<string | undefined, string, KeyValueStore.KeyValueStoreError>(undefined, (cursor) =>
+        Effect.tryPromise({
+            try: () => kv.list(cursor === undefined ? undefined : { cursor }),
+            catch: kvError('keys'),
+        }).pipe(Effect.map((page) => [page.keys.map(({ name }) => name), page.list_complete ? Option.none() : Option.some(page.cursor)] as const)),
+    ).pipe(Stream.runCollect);
+    return Layer.succeed(
+        KeyValueStore.KeyValueStore,
+        KeyValueStore.make({
+            get: (key) => Effect.tryPromise({ try: () => kv.get(key, 'text'), catch: kvError('get', key) }).pipe(Effect.map((value) => value ?? undefined)),
+            getUint8Array: (key) => Effect.tryPromise({ try: () => kv.get(key, 'arrayBuffer'), catch: kvError('getUint8Array', key) }).pipe(Effect.map((value) => (value === null ? undefined : new Uint8Array(value)))),
+            set: (key, value) => Effect.tryPromise({ try: () => kv.put(key, value), catch: kvError('set', key) }),
+            remove: (key) => Effect.tryPromise({ try: () => kv.delete(key), catch: kvError('remove', key) }),
+            keys: listKeys,
+            size: Effect.map(listKeys, (keys) => keys.length),
+            clear: Effect.flatMap(
+                listKeys,
+                Effect.forEach((key) => Effect.tryPromise({ try: () => kv.delete(key), catch: kvError('clear', key) }), { concurrency: 10, discard: true }),
+            ),
+        }),
+    );
 };
+
+// --- [LIFECYCLE]
+
 const drainPending = (pending: Set<Promise<unknown>>): Promise<void> => {
     if (pending.size === 0) {
         return Promise.resolve();
@@ -110,7 +141,7 @@ const waitUntil = Effect.fnUntraced(function* <A, E, R = never>(effect: Effect.E
 });
 const telemetry = (options?: Omit<Parameters<typeof OtlpTelemetry.layerFromConfig>[0], 'runtimeMetrics'>) => OtlpTelemetry.layerFromConfig({ ...options, runtimeMetrics: false }).pipe(Layer.provideMerge(Layer.merge(cloudflareTracer, FetchHttpClient.layer)));
 const createIsolateInitializer = <R, E>(layer: Layer.Layer<R, E, Env>) => {
-    const schedulerContext = Context.make(Scheduler.Scheduler, syncScheduler);
+    const schedulerContext = Context.make(Scheduler.Scheduler, SYNC_SCHEDULER);
     const clock = Context.get(schedulerContext, Clock.Clock);
     const state: { ready?: Context.Context<R>; current?: InitAttempt<R, E> | undefined } = {};
     const waitAttempt = (attempt: InitAttempt<R, E>): Promise<Context.Context<R>> => {
@@ -144,7 +175,7 @@ const createIsolateInitializer = <R, E>(layer: Layer.Layer<R, E, Env>) => {
         }
         const attempt: InitAttempt<R, E> = { startedAt };
         state.current = attempt;
-        const isolateBase = Layer.mergeAll(Layer.succeed(Scheduler.Scheduler, syncScheduler), Layer.succeed(Env, sourceEnv), ConfigProvider.layer(envConfigProvider(sourceEnv)));
+        const isolateBase = Layer.mergeAll(Layer.succeed(Scheduler.Scheduler, SYNC_SCHEDULER), Layer.succeed(Env, sourceEnv), ConfigProvider.layer(envConfigProvider(sourceEnv)));
         return Effect.runPromiseWith(schedulerContext)(
             Effect.gen(function* () {
                 const scope = yield* Scope.make();
@@ -244,6 +275,55 @@ const buildWebFetcher = <E, RReq>(
         return promise;
     };
 };
+const processQueueMessage = <R, EQ, S extends Schema.Decoder<unknown, R>>(
+    queueName: string,
+    decode: (input: unknown) => Effect.Effect<S['Type'], Schema.SchemaError, R>,
+    work: NonNullable<Handlers<R, never, never, never, never, never, EQ, S, never, never>['queue']>['work'],
+    onDecodeError: NonNullable<Handlers<R, never, never, never, never, never, EQ, S, never, never>['queue']>['onDecodeError'],
+) =>
+    Effect.fnUntraced(function* (message: Message) {
+        let settled = false;
+        const settle = (action: () => void) => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            action();
+        };
+        const ack = () => settle(() => message.ack());
+        const retry = (options?: QueueRetryOptions) => settle(() => message.retry(options));
+        const exit = yield* Effect.gen(function* () {
+            const decoded = yield* decode(message.body);
+            yield* Effect.scoped(work(decoded, { id: message.id, attempts: message.attempts, timestamp: message.timestamp, queue: queueName, ack, retry }));
+        }).pipe(
+            Effect.withSpan(`process ${queueName}`, {
+                kind: 'consumer',
+                attributes: {
+                    [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
+                    [ATTR_MESSAGING_DESTINATION_NAME]: queueName,
+                    [ATTR_MESSAGING_MESSAGE_ID]: message.id,
+                    'cloudflare.queue.attempts': message.attempts,
+                },
+            }),
+            Effect.exit,
+        );
+        if (Exit.isSuccess(exit)) {
+            ack();
+            return;
+        }
+        const decodeError = Cause.findErrorOption(exit.cause).pipe(Option.filter(Schema.isSchemaError));
+        if (Option.isSome(decodeError)) {
+            yield* Effect.logError(decodeError.value);
+            if (onDecodeError === undefined) {
+                ack();
+            } else {
+                yield* onDecodeError(decodeError.value, message).pipe(Effect.ignore({ log: 'Error' }));
+            }
+            return;
+        }
+        yield* Effect.logError(exit.cause);
+        retry();
+    });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -315,66 +395,7 @@ const createWorker = <R, E, AF = never, EF = never, HE = never, HGE = never, ES 
     if (handlers.queue !== undefined) {
         const { schema, work, concurrency = 4, onDecodeError } = handlers.queue;
         const decode = Schema.decodeUnknownEffect(schema);
-        exported.queue = (batch, currentEnv, execution) =>
-            runInvocation(
-                getContext,
-                currentEnv,
-                execution,
-                flushTimeout,
-                Effect.forEach(
-                    batch.messages,
-                    (message) =>
-                        Effect.gen(function* () {
-                            let settled = false;
-                            const ack = () => {
-                                if (settled) {
-                                    return;
-                                }
-                                settled = true;
-                                message.ack();
-                            };
-                            const retry = (options?: QueueRetryOptions) => {
-                                if (settled) {
-                                    return;
-                                }
-                                settled = true;
-                                message.retry(options);
-                            };
-                            const process = Effect.gen(function* () {
-                                const decoded = yield* decode(message.body);
-                                yield* Effect.scoped(work(decoded, { id: message.id, attempts: message.attempts, timestamp: message.timestamp, queue: batch.queue, ack, retry }));
-                            }).pipe(
-                                Effect.withSpan(`process ${batch.queue}`, {
-                                    kind: 'consumer',
-                                    attributes: {
-                                        [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
-                                        [ATTR_MESSAGING_DESTINATION_NAME]: batch.queue,
-                                        [ATTR_MESSAGING_MESSAGE_ID]: message.id,
-                                        'cloudflare.queue.attempts': message.attempts,
-                                    },
-                                }),
-                            );
-                            const exit = yield* Effect.exit(process);
-                            if (Exit.isSuccess(exit)) {
-                                ack();
-                                return;
-                            }
-                            const decodeError = exit.cause.reasons.find((reason) => reason._tag === 'Fail' && Schema.isSchemaError(reason.error));
-                            if (decodeError?._tag === 'Fail' && Schema.isSchemaError(decodeError.error)) {
-                                yield* Effect.logError(decodeError.error);
-                                if (onDecodeError === undefined) {
-                                    ack();
-                                } else {
-                                    yield* onDecodeError(decodeError.error, message).pipe(Effect.ignore({ log: 'Error' }));
-                                }
-                                return;
-                            }
-                            yield* Effect.logError(exit.cause);
-                            retry();
-                        }),
-                    { concurrency, discard: true },
-                ),
-            );
+        exported.queue = (batch, currentEnv, execution) => runInvocation(getContext, currentEnv, execution, flushTimeout, Effect.forEach(batch.messages, processQueueMessage(batch.queue, decode, work, onDecodeError), { concurrency, discard: true }));
     }
     if (handlers.tail !== undefined) {
         const { tail } = handlers;
@@ -392,6 +413,7 @@ const Worker = Object.assign(createWorker, {
     Env,
     waitUntil,
     telemetry,
+    kv: kvLayer,
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

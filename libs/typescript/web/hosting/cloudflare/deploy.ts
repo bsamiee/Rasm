@@ -29,7 +29,7 @@ import {
 } from '@pulumi/cloudflare';
 import { local } from '@pulumi/command';
 import { type CustomResourceOptions, invokeOutputOptionsFromResourceOptions, mergeOptions, type Output, output, secret } from '@pulumi/pulumi';
-import { Array, Config, type Context, type Data, Duration, Effect, Equal, flow, Option, Path, Predicate, Record, Redacted, Result, String, Struct, UndefinedOr } from 'effect';
+import { Array, Config, type Context, type Data, Duration, Effect, Equal, flow, Match, Option, Path, Predicate, Record, Redacted, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { WebApp } from '#/app';
 import { Identity } from '#/auth/identity';
 import { Session } from '#/auth/session';
@@ -44,12 +44,6 @@ interface Stores {
     readonly queue: Record.ReadonlyRecord<string, Queue>;
 }
 type WorkerBinding = NonNullable<BuildOutputWorker['config']['env']>[string];
-type InfraBinding = Extract<
-    WorkerBinding,
-    {
-        readonly type: 'hyperdrive' | 'vectorize' | 'analytics-engine-dataset' | 'mtls-certificate' | 'dispatch-namespace' | 'pipeline' | 'k2' | 'vpc-service' | 'vpc-network' | 'flagship';
-    }
->;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -103,7 +97,116 @@ while (job.status === 'ENQUEUED' || job.status === 'RUNNING') {
 if (job.status !== 'COMPLETED') throw new Error('R2 job ' + job.id + ' ended ' + job.status);
 `.trim();
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const PositivePort = Schema.Port.check(Schema.isGreaterThan(0));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [BINDINGS]
+
+const resolveWorkerRef = (workersByName: Record.ReadonlyRecord<string, Worker>, target: string): string | Output<string> => workersByName[target]?.name ?? target;
+const passthroughBinding = ({ type }: { readonly type: string }) => Effect.succeed<Omit<types.input.WorkerVersionBinding, 'name'>>({ type: String.kebabToSnake(type) });
+const resolveWorkerBinding = Effect.fnUntraced(function* (
+    workerName: string,
+    configuredWorkerName: string,
+    qualifyName: (configured: string) => string,
+    workersByName: Record.ReadonlyRecord<string, Worker>,
+    stores: Stores,
+    variable: string,
+    binding: WorkerBinding,
+): Effect.fn.Return<types.input.WorkerVersionBinding, Config.ConfigError | HostingError> {
+    const unsupported = () => HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: binding.type }, workerName)();
+    const resolved = yield* Match.value(binding).pipe(
+        Match.discriminators('type')({
+            text: ({ value }) => Effect.succeed({ type: 'plain_text', text: value }),
+            json: ({ value }) => Effect.succeed({ type: 'json', json: JSON.stringify(value) }),
+            secret: () => Config.Redacted(variable).pipe(Effect.map((value) => ({ type: 'secret_text', text: value.pipe(Redacted.value, (raw) => secret(raw)) }))),
+            d1: ({ id, name }) => {
+                if (id !== undefined) {
+                    return Effect.succeed({ type: 'd1', id });
+                }
+                if (name === undefined) {
+                    return unsupported();
+                }
+                return Option.match(Record.get(stores.d1, name), {
+                    onSome: (database) => Effect.succeed({ type: 'd1', id: database.id }),
+                    onNone: () => HostingError.of({ _tag: 'InvalidConfiguration' }, `${workerName}.${variable}`)(),
+                });
+            },
+            r2: ({ name, jurisdiction }) => (name === undefined ? unsupported() : Effect.succeed({ type: 'r2_bucket', bucketName: qualifyName(name), ...(jurisdiction !== undefined && jurisdiction !== 'default' ? { jurisdiction } : {}) })),
+            kv: ({ id }) => {
+                if (id !== undefined) {
+                    return Effect.succeed({ type: 'kv_namespace', namespaceId: id });
+                }
+                const provisioned = stores.kv[variable];
+                return provisioned === undefined ? HostingError.of({ _tag: 'InvalidConfiguration' }, `${workerName}.${variable}`)() : Effect.succeed({ type: 'kv_namespace', namespaceId: provisioned.id });
+            },
+            queue: ({ name }) => (name === undefined ? unsupported() : Effect.succeed({ type: 'queue', queueName: qualifyName(name) })),
+            'durable-object': ({ exportName, worker }) => Effect.succeed({ type: 'durable_object_namespace', className: exportName, scriptName: resolveWorkerRef(workersByName, worker) }),
+            workflow: ({ name, exportName, worker }) =>
+                Effect.succeed({
+                    type: 'workflow',
+                    workflowName: Record.has(workersByName, worker) ? qualifyName(name) : name,
+                    ...(worker === configuredWorkerName ? { className: exportName } : {}),
+                    scriptName: resolveWorkerRef(workersByName, worker),
+                }),
+            worker: ({ props, worker, exportName }) =>
+                props === undefined ? Effect.succeed({ type: 'service', service: resolveWorkerRef(workersByName, worker), ...(exportName === undefined ? {} : { entrypoint: exportName }) }) : HostingError.of({ _tag: 'UnsupportedConfiguration', fields: [`env.${variable}.props`] }, workerName)(),
+            hyperdrive: ({ id }) => Effect.succeed({ type: 'hyperdrive', id }),
+            vectorize: ({ name }) => Effect.succeed({ type: 'vectorize', indexName: name }),
+            'analytics-engine-dataset': ({ name }) => Effect.succeed({ type: 'analytics_engine', dataset: name }),
+            'mtls-certificate': ({ id }) => Effect.succeed({ type: 'mtls_certificate', certificateId: id }),
+            'dispatch-namespace': ({ namespace, outbound }) =>
+                Effect.succeed({
+                    type: 'dispatch_namespace',
+                    namespace,
+                    ...(outbound === undefined
+                        ? {}
+                        : {
+                              outbound: {
+                                  worker: { service: resolveWorkerRef(workersByName, outbound.worker) },
+                                  ...(outbound.parameters === undefined ? {} : { params: outbound.parameters.map((param) => ({ name: param })) }),
+                              },
+                          }),
+                }),
+            pipeline: ({ streamId }) => Effect.succeed({ type: 'pipelines', pipeline: streamId }),
+            k2: ({ id }) => Effect.succeed({ type: 'k2', stream: id }),
+            'vpc-service': ({ id }) => Effect.succeed({ type: 'vpc_service', serviceId: id }),
+            'vpc-network': (entry) => Effect.succeed('tunnelId' in entry ? { type: 'vpc_network', tunnelId: entry.tunnelId } : { type: 'vpc_network', networkId: entry.networkId }),
+            flagship: ({ id }) => (id === undefined ? unsupported() : Effect.succeed({ type: 'flagship', appId: id })),
+            'ai-search': ({ name }) => Effect.succeed({ type: 'ai_search', instanceName: name }),
+            'ai-search-namespace': ({ namespace }) => Effect.succeed({ type: 'ai_search_namespace', namespace }),
+            artifacts: ({ namespace }) => Effect.succeed({ type: 'artifacts', namespace }),
+            'secrets-store-secret': ({ storeId, secretName }) => Effect.succeed({ type: 'secrets_store_secret', storeId, secretName }),
+            'rate-limit': ({ namespace, simple }) => Effect.succeed({ type: 'ratelimit', namespaceId: namespace, simple }),
+            'send-email': ({ destinationAddress, allowedDestinationAddresses, allowedSenderAddresses }) =>
+                Effect.succeed({
+                    type: 'send_email',
+                    ...(destinationAddress === undefined ? {} : { destinationAddress }),
+                    ...(allowedDestinationAddresses === undefined ? {} : { allowedDestinationAddresses: [...allowedDestinationAddresses] }),
+                    ...(allowedSenderAddresses === undefined ? {} : { allowedSenderAddresses: [...allowedSenderAddresses] }),
+                }),
+            assets: passthroughBinding,
+            ai: passthroughBinding,
+            browser: passthroughBinding,
+            images: passthroughBinding,
+            media: passthroughBinding,
+            'version-metadata': passthroughBinding,
+            'worker-loader': passthroughBinding,
+            'agent-memory': unsupported,
+            'analytics-sql': unsupported,
+            logfwdr: unsupported,
+            'oidc-token': unsupported,
+            'realtime-kit': unsupported,
+            stream: unsupported,
+        }),
+        Match.orElse(unsupported),
+    );
+    return { ...resolved, name: variable };
+});
+
+// --- [RESOURCES]
 
 const toCronSchedule = (cron: string) => ({ cron });
 const ageCondition = (age: Duration.Duration) => ({ condition: { type: 'Age', maxAge: Math.ceil(Duration.toSeconds(age)) } });
@@ -125,6 +228,9 @@ const indexNamedUnique = <B extends { readonly name?: string | undefined }, K>(k
 const stageAssets = Effect.fnUntraced(function* (root: string, environment: keyof typeof WebApp.environments, directory: string, assetsDir: string) {
     const path = yield* Path.Path;
     const staged = path.join(root, '.cloudflare', 'staged', environment, directory);
+    if (Option.isSome(path.resolveWithin(assetsDir, staged)) || Option.isSome(path.resolveWithin(staged, assetsDir))) {
+        return yield* HostingError.of({ _tag: 'AssetStagingFailed' }, staged)();
+    }
     yield* Effect.tryPromise({
         try: () =>
             rm(staged, { recursive: true, force: true }).then(() =>
@@ -138,407 +244,6 @@ const stageAssets = Effect.fnUntraced(function* (root: string, environment: keyo
     });
     return staged;
 });
-const resolveWorkerRef = (workersByName: Record.ReadonlyRecord<string, Worker>, target: string): string | Output<string> => workersByName[target]?.name ?? target;
-const resolveStoreOrServiceBinding = (
-    workerName: string,
-    configuredWorkerName: string,
-    qualifyName: (configured: string) => string,
-    workersByName: Record.ReadonlyRecord<string, Worker>,
-    stores: Stores,
-    variable: string,
-    binding: Extract<WorkerBinding, { readonly type: 'text' | 'json' | 'secret' | 'd1' | 'r2' | 'kv' | 'queue' | 'durable-object' | 'workflow' | 'worker' }>,
-): Effect.Effect<Omit<types.input.WorkerVersionBinding, 'name'>, Config.ConfigError | HostingError> => {
-    const unsupported = () => HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: binding.type }, workerName)();
-    switch (binding.type) {
-        case 'text': {
-            return Effect.succeed({ type: 'plain_text', text: binding.value });
-        }
-        case 'json': {
-            return Effect.succeed({ type: 'json', json: JSON.stringify(binding.value) });
-        }
-        case 'secret': {
-            return Config.Redacted(variable).pipe(Effect.map((value) => ({ type: 'secret_text', text: value.pipe(Redacted.value, (raw) => secret(raw)) })));
-        }
-        case 'd1': {
-            if (binding.id !== undefined) {
-                return Effect.succeed({ type: 'd1', id: binding.id });
-            }
-            if (binding.name !== undefined) {
-                return Option.match(Record.get(stores.d1, binding.name), {
-                    onSome: (database) => Effect.succeed({ type: 'd1', id: database.id }),
-                    onNone: () => HostingError.of({ _tag: 'InvalidConfiguration' }, `${workerName}.${variable}`)(),
-                });
-            }
-            return unsupported();
-        }
-        case 'r2': {
-            return binding.name === undefined ? unsupported() : Effect.succeed({ type: 'r2_bucket', bucketName: qualifyName(binding.name), ...(binding.jurisdiction !== undefined && binding.jurisdiction !== 'default' ? { jurisdiction: binding.jurisdiction } : {}) });
-        }
-        case 'kv': {
-            if (binding.id !== undefined) {
-                return Effect.succeed({ type: 'kv_namespace', namespaceId: binding.id });
-            }
-            const provisioned = stores.kv[variable];
-            return provisioned === undefined ? HostingError.of({ _tag: 'InvalidConfiguration' }, `${workerName}.${variable}`)() : Effect.succeed({ type: 'kv_namespace', namespaceId: provisioned.id });
-        }
-        case 'queue': {
-            return binding.name === undefined ? unsupported() : Effect.succeed({ type: 'queue', queueName: qualifyName(binding.name) });
-        }
-        case 'durable-object': {
-            return Effect.succeed({
-                type: 'durable_object_namespace',
-                className: binding.exportName,
-                scriptName: resolveWorkerRef(workersByName, binding.worker),
-            });
-        }
-        case 'workflow': {
-            const isInternal = Record.has(workersByName, binding.worker);
-            const isSameScript = binding.worker === configuredWorkerName;
-            return Effect.succeed({
-                type: 'workflow',
-                workflowName: isInternal ? qualifyName(binding.name) : binding.name,
-                ...(isSameScript ? { className: binding.exportName } : {}),
-                scriptName: resolveWorkerRef(workersByName, binding.worker),
-            });
-        }
-        case 'worker': {
-            if (binding.props !== undefined) {
-                return HostingError.of({ _tag: 'UnsupportedConfiguration', fields: [`env.${variable}.props`] }, workerName)();
-            }
-            return Effect.succeed({
-                type: 'service',
-                service: resolveWorkerRef(workersByName, binding.worker),
-                ...(binding.exportName === undefined ? {} : { entrypoint: binding.exportName }),
-            });
-        }
-        default: {
-            return unsupported();
-        }
-    }
-};
-const isInfraBinding = (binding: WorkerBinding): binding is InfraBinding =>
-    binding.type === 'hyperdrive' ||
-    binding.type === 'vectorize' ||
-    binding.type === 'analytics-engine-dataset' ||
-    binding.type === 'mtls-certificate' ||
-    binding.type === 'dispatch-namespace' ||
-    binding.type === 'pipeline' ||
-    binding.type === 'k2' ||
-    binding.type === 'vpc-service' ||
-    binding.type === 'vpc-network' ||
-    binding.type === 'flagship';
-const resolveInfraBinding = (workerName: string, workersByName: Record.ReadonlyRecord<string, Worker>, variable: string, binding: InfraBinding): Effect.Effect<Omit<types.input.WorkerVersionBinding, 'name'>, HostingError> => {
-    const unsupported = () => HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: binding.type }, workerName)();
-    switch (binding.type) {
-        case 'hyperdrive': {
-            return Effect.succeed({ type: 'hyperdrive', id: binding.id });
-        }
-        case 'vectorize': {
-            return Effect.succeed({ type: 'vectorize', indexName: binding.name });
-        }
-        case 'analytics-engine-dataset': {
-            return Effect.succeed({ type: 'analytics_engine', dataset: binding.name });
-        }
-        case 'mtls-certificate': {
-            return Effect.succeed({ type: 'mtls_certificate', certificateId: binding.id });
-        }
-        case 'dispatch-namespace': {
-            return Effect.succeed({
-                type: 'dispatch_namespace',
-                namespace: binding.namespace,
-                ...(binding.outbound === undefined
-                    ? {}
-                    : {
-                          outbound: {
-                              worker: { service: resolveWorkerRef(workersByName, binding.outbound.worker) },
-                              ...(binding.outbound.parameters === undefined ? {} : { params: binding.outbound.parameters.map((param) => ({ name: param })) }),
-                          },
-                      }),
-            });
-        }
-        case 'pipeline': {
-            return Effect.succeed({ type: 'pipelines', pipeline: binding.streamId });
-        }
-        case 'k2': {
-            return Effect.succeed({ type: 'k2', stream: binding.id });
-        }
-        case 'vpc-service': {
-            return Effect.succeed({ type: 'vpc_service', serviceId: binding.id });
-        }
-        case 'flagship': {
-            return binding.id === undefined ? unsupported() : Effect.succeed({ type: 'flagship', appId: binding.id });
-        }
-        case 'vpc-network': {
-            if ('tunnelId' in binding) {
-                return Effect.succeed({ type: 'vpc_network', tunnelId: binding.tunnelId });
-            }
-            return Effect.succeed({ type: 'vpc_network', networkId: binding.networkId });
-        }
-        default: {
-            return unsupported();
-        }
-    }
-};
-const resolvePlatformBinding = (workerName: string, variable: string, binding: Exclude<WorkerBinding, InfraBinding | { readonly type: 'text' | 'json' | 'secret' | 'd1' | 'r2' | 'kv' | 'queue' | 'durable-object' | 'workflow' | 'worker' }>): Effect.Effect<Omit<types.input.WorkerVersionBinding, 'name'>, HostingError> => {
-    const unsupported = () => HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: binding.type }, workerName)();
-    switch (binding.type) {
-        case 'ai-search': {
-            return Effect.succeed({ type: 'ai_search', instanceName: binding.name });
-        }
-        case 'ai-search-namespace': {
-            return Effect.succeed({ type: 'ai_search_namespace', namespace: binding.namespace });
-        }
-        case 'artifacts': {
-            return Effect.succeed({ type: 'artifacts', namespace: binding.namespace });
-        }
-        case 'secrets-store-secret': {
-            return Effect.succeed({ type: 'secrets_store_secret', storeId: binding.storeId, secretName: binding.secretName });
-        }
-        case 'rate-limit': {
-            return Effect.succeed({ type: 'ratelimit', namespaceId: binding.namespace, simple: binding.simple });
-        }
-        case 'send-email': {
-            return Effect.succeed({
-                type: 'send_email',
-                ...(binding.destinationAddress === undefined ? {} : { destinationAddress: binding.destinationAddress }),
-                ...(binding.allowedDestinationAddresses === undefined ? {} : { allowedDestinationAddresses: [...binding.allowedDestinationAddresses] }),
-                ...(binding.allowedSenderAddresses === undefined ? {} : { allowedSenderAddresses: [...binding.allowedSenderAddresses] }),
-            });
-        }
-        case 'assets':
-        case 'ai':
-        case 'browser':
-        case 'images':
-        case 'media':
-        case 'version-metadata':
-        case 'worker-loader': {
-            return Effect.succeed({ type: String.kebabToSnake(binding.type) });
-        }
-        case 'agent-memory':
-        case 'analytics-sql':
-        case 'logfwdr':
-        case 'oidc-token':
-        case 'realtime-kit':
-        case 'stream': {
-            return unsupported();
-        }
-        default: {
-            return unsupported();
-        }
-    }
-};
-const resolveWorkerBinding = (
-    workerName: string,
-    configuredWorkerName: string,
-    qualifyName: (configured: string) => string,
-    workersByName: Record.ReadonlyRecord<string, Worker>,
-    stores: Stores,
-    variable: string,
-    binding: WorkerBinding,
-): Effect.Effect<types.input.WorkerVersionBinding, Config.ConfigError | HostingError> => {
-    const resolveFields = () => {
-        if (binding.type === 'text' || binding.type === 'json' || binding.type === 'secret' || binding.type === 'd1' || binding.type === 'r2' || binding.type === 'kv' || binding.type === 'queue' || binding.type === 'durable-object' || binding.type === 'workflow' || binding.type === 'worker') {
-            return resolveStoreOrServiceBinding(workerName, configuredWorkerName, qualifyName, workersByName, stores, variable, binding);
-        }
-        if (isInfraBinding(binding)) {
-            return resolveInfraBinding(workerName, workersByName, variable, binding);
-        }
-        return resolvePlatformBinding(workerName, variable, binding);
-    };
-    return Effect.map(resolveFields(), (resolved) => ({ ...resolved, name: variable }));
-};
-const qualifyExport = (entry: NonNullable<BuildOutputWorker['config']['exports']>[string], internalWorkers: ReadonlySet<string>, qualifyName: (configured: string) => string) => {
-    const qualify = (target: string) => (internalWorkers.has(target) ? qualifyName(target) : target);
-    if (entry.type === 'durable-object') {
-        if (entry.state === 'transferred') {
-            return { ...entry, transferredTo: qualify(entry.transferredTo) };
-        }
-        if (entry.state === 'expecting-transfer') {
-            return { ...entry, transferFrom: qualify(entry.transferFrom) };
-        }
-    }
-    return entry;
-};
-const collectWorkerTriggers = (triggers: NonNullable<BuildOutputWorker['config']['triggers']>) => {
-    const consumers: Extract<NonNullable<BuildOutputWorker['config']['triggers']>[number], { readonly type: 'queue' }>[] = [];
-    const schedules: Extract<NonNullable<BuildOutputWorker['config']['triggers']>[number], { readonly type: 'scheduled' }>[] = [];
-    const fetchTriggers: Extract<NonNullable<BuildOutputWorker['config']['triggers']>[number], { readonly type: 'fetch' }>[] = [];
-    const unsupported: string[] = [];
-    for (const trigger of triggers) {
-        if (trigger.type === 'queue') {
-            consumers.push(trigger);
-        } else if (trigger.type === 'scheduled') {
-            schedules.push(trigger);
-        } else if (trigger.type === 'fetch') {
-            fetchTriggers.push(trigger);
-        } else {
-            unsupported.push(`triggers.${trigger.type}`);
-        }
-    }
-    return { consumers, schedules, fetchTriggers, unsupported };
-};
-const unsupportedWorkerFields = (config: BuildOutputWorker['config'], unsupportedTriggers: readonly string[]): readonly string[] => {
-    const exported = config.exports ?? {};
-    const workflowEvents = Record.values(exported).some((entry) => entry.type === 'workflow' && 'events' in entry && entry.events !== undefined);
-    return [
-        ...Array.dedupe(unsupportedTriggers),
-        ...(Predicate.hasProperty(config.placement, 'hint') && config.placement.hint !== undefined ? ['placement.hint'] : []),
-        ...(config.observability?.redactQueryString === undefined ? [] : ['observability.redactQueryString']),
-        ...(workflowEvents ? ['exports.workflow.events'] : []),
-        ...(config.images === undefined ? [] : ['images']),
-        ...('experimental' in config && config.experimental !== undefined ? ['experimental'] : []),
-        ...('unsafe' in config && config.unsafe !== undefined ? ['unsafe'] : []),
-    ];
-};
-const resolveWorkersDev = (isProduction: boolean, config: BuildOutputWorker['config']): boolean | undefined => {
-    if (isProduction) {
-        return config.workersDev;
-    }
-    return (config.domains?.length ?? 0) > 0 && config.workersDev === false ? true : config.workersDev;
-};
-const deployWorker = Effect.fnUntraced(function* ({
-    accountId,
-    root,
-    environment,
-    qualifyName,
-    internalWorkers,
-    workersByName,
-    stores,
-    bindings,
-    allowedEmails,
-    options,
-    worker: { config, bundleDir, assetsDir },
-    directory,
-}: {
-    readonly accountId: string;
-    readonly root: string;
-    readonly environment: keyof typeof WebApp.environments;
-    readonly qualifyName: (configured: string) => string;
-    readonly internalWorkers: ReadonlySet<string>;
-    readonly workersByName: Record.ReadonlyRecord<string, Worker>;
-    readonly stores: Stores;
-    readonly bindings: (hosts: Output<readonly string[]>, previewWorkerId: Output<string> | undefined) => Record.ReadonlyRecord<string, Omit<types.input.WorkerVersionBinding, 'name'>>;
-    readonly allowedEmails: readonly string[];
-    readonly options: CustomResourceOptions;
-    readonly worker: BuildOutputWorker;
-    readonly directory: string;
-}) {
-    const path = yield* Path.Path;
-    const isProduction = environment === 'production';
-    const name = qualifyName(config.name);
-    const worker = workersByName[config.name];
-    if (worker === undefined) {
-        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, name)();
-    }
-    const published = yield* assetsDir === undefined ? Effect.undefined : stageAssets(root, environment, directory, assetsDir);
-    const { consumers, schedules, fetchTriggers, unsupported: unsupportedTriggers } = collectWorkerTriggers(config.triggers ?? []);
-    const unapplied = unsupportedWorkerFields(config, unsupportedTriggers);
-    if (Array.isReadonlyArrayNonEmpty(unapplied)) {
-        return yield* HostingError.of({ _tag: 'UnsupportedConfiguration', fields: unapplied }, name)();
-    }
-    const exported = config.exports ?? {};
-    const configuredDomains = (isProduction ? (config.domains ?? []) : [])
-        .map((domain) => (Predicate.isString(domain) ? { hostname: domain, production: true, previews: undefined } : { hostname: domain.hostname, production: domain.production, previews: domain.previews }))
-        .filter((domain) => domain.production || domain.previews === true);
-    const staticAccessHosts = configuredDomains.flatMap(({ hostname, production, previews }) => [...(production ? [hostname] : []), ...(previews === true ? [`*.${hostname}`] : [])]);
-    const effectiveWorkersDev = resolveWorkersDev(isProduction, config);
-    if (directory === DEFAULT_WORKER_DIRECTORY_NAME && allowedEmails.length > 0 && effectiveWorkersDev === false && config.previewUrls !== true && staticAccessHosts.length === 0) {
-        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, `${name}.access`)();
-    }
-    const domains = configuredDomains.map(({ hostname, production: prodEnabled, previews }) => new WorkersCustomDomain(hostname, { accountId, hostname, service: worker.name, enabled: prodEnabled, previewsEnabled: previews }, options));
-    const address = worker.subdomain.apply(({ enabled, url }) => (enabled && String.isNonEmpty(url) ? url : undefined));
-    const accessHosts = worker.subdomain.apply(({ enabled, url }) => {
-        const parsed = enabled && String.isNonEmpty(url) ? URL.parse(url) : null;
-        return Array.dedupe([...staticAccessHosts, ...(parsed === null ? [] : [parsed.host])]);
-    });
-    const previewWorkerId = config.previewUrls === true ? worker.id : undefined;
-    const provided = directory === DEFAULT_WORKER_DIRECTORY_NAME ? bindings(accessHosts, previewWorkerId) : {};
-    const configured = Record.toEntries(config.env ?? {});
-    const replacedAsset = configured.find(([variable, binding]) => binding.type === 'assets' && Record.has(provided, variable));
-    if (replacedAsset !== undefined) {
-        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, `${name}.env.${replacedAsset[0]}`)();
-    }
-    const remaining = configured.filter(([variable]) => !Record.has(provided, variable));
-    const stated = yield* Effect.forEach(remaining, ([variable, binding]) => resolveWorkerBinding(name, config.name, qualifyName, workersByName, stores, variable, binding));
-    const modules = bundleDir === undefined ? undefined : Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: CONTENT[type], contentFile: path.join(bundleDir, module) }));
-    const nonWorkflowExports = Record.map(
-        Record.filter(exported, (entry) => entry.type !== 'workflow'),
-        (entry) => qualifyExport(entry, internalWorkers, qualifyName),
-    );
-    const version = new WorkerVersion(
-        name,
-        {
-            accountId,
-            workerId: worker.id,
-            deploy: true,
-            compatibilityDate: config.compatibilityDate,
-            compatibilityFlags: config.compatibilityFlags,
-            limits: config.limits,
-            placement: config.placement,
-            cacheOptions: config.cache,
-            mainModule: config.manifest?.mainModule,
-            modules,
-            assets: UndefinedOr.map(published, (assets) => ({ directory: assets, config: config.assets })),
-            bindings: [...stated, ...Record.collect(provided, (variable, binding) => ({ ...binding, name: variable }))],
-            exports: Record.isEmptyRecord(nonWorkflowExports) ? undefined : nonWorkflowExports,
-        },
-        mergeOptions(options, { dependsOn: [...Record.values(stores.d1), ...Record.values(stores.r2), ...Record.values(stores.kv), ...Record.values(stores.queue)] }),
-    );
-    const applied = mergeOptions(options, { dependsOn: [version] });
-    const cron = Array.isArrayNonEmpty(schedules) ? [new WorkersCronTrigger(name, { accountId, scriptName: worker.name, schedules: schedules.map(({ schedule }) => toCronSchedule(schedule)) }, applied)] : [];
-    const invokeOpts = invokeOutputOptionsFromResourceOptions(options);
-    const routes = yield* Effect.forEach(isProduction ? fetchTriggers : [], (trigger) => {
-        if (trigger.zone === undefined) {
-            return HostingError.of({ _tag: 'UnsupportedConfiguration', fields: [`triggers.fetch(${trigger.pattern}).zone`] }, name)();
-        }
-        const { zoneId } = getZoneOutput({ filter: { name: trigger.zone, account: { id: accountId } } }, invokeOpts);
-        return Effect.succeed(new WorkersRoute(`${name}-${trigger.pattern}`, { pattern: trigger.pattern, script: worker.name, zoneId }, applied));
-    });
-    const consumed = consumers.flatMap(({ name: queue, deadLetterQueue, maxBatchSize, maxBatchTimeout, maxConcurrency, ...settings }) => {
-        const target = stores.queue[queue];
-        if (target === undefined) {
-            return [];
-        }
-        return [
-            new QueueConsumer(
-                `${name}-${queue}`,
-                {
-                    accountId,
-                    queueId: target.queueId,
-                    scriptName: worker.name,
-                    type: 'worker',
-                    deadLetterQueue: UndefinedOr.map(deadLetterQueue, qualifyName),
-                    settings: {
-                        ...Struct.pick(settings, ['maxRetries', 'retryDelay', 'visibilityTimeoutMs']),
-                        maxConcurrency,
-                        batchSize: maxBatchSize,
-                        maxWaitTimeMs: UndefinedOr.map(maxBatchTimeout, flow(Duration.seconds, Duration.toMillis)),
-                    },
-                },
-                applied,
-            ),
-        ];
-    });
-    const workflows = Array.filterMap(Record.toEntries(exported), ([className, entry]) =>
-        entry.type === 'workflow'
-            ? Result.succeed(
-                  new Workflow(
-                      qualifyName(entry.name),
-                      {
-                          accountId,
-                          className,
-                          scriptName: worker.name,
-                          workflowName: qualifyName(entry.name),
-                          schedules: UndefinedOr.map(entry.schedules, flow(Array.ensure, Array.map(toCronSchedule))),
-                          ...Struct.pick(entry, ['limits', 'concurrency', 'defaultRetention', 'jurisdiction']),
-                      },
-                      applied,
-                  ),
-              )
-            : Result.failVoid,
-    );
-    return { url: address, domains: domains.map(({ hostname }) => hostname), version: version.id, invoked: [...cron, ...routes, ...consumed, ...workflows].map(({ urn }) => urn) };
-});
 const decodeUrlPart = (value: string, label: string) =>
     Effect.try({
         try: () => decodeURIComponent(value),
@@ -546,8 +251,7 @@ const decodeUrlPart = (value: string, label: string) =>
     });
 const createHyperdriveBinding = Effect.fnUntraced(function* (app: WebApp, environment: keyof typeof WebApp.environments, accountId: string, options: CustomResourceOptions, variable: string) {
     const raw = yield* Config.Redacted(variable);
-    const parsed = yield* Effect.fromOption(Option.fromNullishOr(URL.parse(Redacted.value(raw))), () => HostingError.of({ _tag: 'InvalidConfiguration' }, variable)());
-    const { protocol, hostname, port, pathname, username, password, searchParams } = parsed;
+    const { protocol, hostname, port, pathname, username, password, searchParams } = yield* raw.pipe(Redacted.value, Schema.decodeEffect(Schema.URLFromString), Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, variable)));
     if (protocol !== 'postgres:' && protocol !== 'postgresql:') {
         return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, `${variable}.protocol`)();
     }
@@ -556,14 +260,12 @@ const createHyperdriveBinding = Effect.fnUntraced(function* (app: WebApp, enviro
     if (databaseSegment.includes('/')) {
         return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, `${variable}.database`)();
     }
-    const parsedPort = yield* port === ''
-        ? Effect.undefined
-        : Effect.filterOrFail(
-              Effect.succeed(Number(port)),
-              (numeric) => Number.isInteger(numeric) && numeric >= 1 && numeric <= 65_535,
-              () => HostingError.of({ _tag: 'InvalidConfiguration' }, `${variable}.port`)(),
-          );
-    const unsupportedParams = [...searchParams.entries()].filter(([key, value]) => !(key === 'sslmode' && value === 'require')).map(([key, value]) => `${variable}?${key}=${value}`);
+    const parsedPort = port === '' ? undefined : yield* Schema.decodeEffect(PositivePort)(Number(port)).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, `${variable}.port`)));
+    const unsupportedParams = searchParams
+        .entries()
+        .filter(([key, value]) => !(key === 'sslmode' && value === 'require'))
+        .map(([key, value]) => `${variable}?${key}=${value}`)
+        .toArray();
     if (Array.isArrayNonEmpty(unsupportedParams)) {
         return yield* HostingError.of({ _tag: 'UnsupportedConfiguration', fields: unsupportedParams }, 'Hyperdrive')();
     }
@@ -573,15 +275,7 @@ const createHyperdriveBinding = Effect.fnUntraced(function* (app: WebApp, enviro
         return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, variable)();
     }
     const store = app.resourceName(environment, variable);
-    const origin = {
-        scheme: 'postgres',
-        host,
-        port: parsedPort,
-        database,
-        user,
-        password: secret(decodedPassword),
-    };
-    return [variable, { type: 'hyperdrive', id: new HyperdriveConfig(store, { accountId, name: store, origin, mtls }, options).id }] as const;
+    return [variable, { type: 'hyperdrive', id: new HyperdriveConfig(store, { accountId, name: store, origin: { scheme: 'postgres', host, port: parsedPort, database, user, password: secret(decodedPassword) }, mtls }, options).id }] as const;
 });
 const buildSigningBindings = (accountId: string, name: string, jurisdiction: string, r2Stores: Record.ReadonlyRecord<string, R2Bucket>, qualifyName: (configured: string) => string, options: CustomResourceOptions): Record.ReadonlyRecord<string, Omit<types.input.WorkerVersionBinding, 'name'>> => {
     const writing = getAccountApiTokenPermissionGroupsListOutput({ accountId, name: encodeURIComponent(PERMISSION_GROUP_R2_WRITE), scope: 'com.cloudflare.edge.r2.bucket' }, invokeOutputOptionsFromResourceOptions(options)).results;
@@ -668,12 +362,12 @@ const configureBucket = (
         exposeHeaders: [...exposeHeaders],
         maxAgeSeconds: Math.ceil(Duration.toSeconds(maxAge)),
     }));
-    return [
-        new R2BucketLifecycle(store, { accountId, bucketName: bucket.name, jurisdiction: bucket.jurisdiction, rules }, options),
-        ...(Array.isArrayNonEmpty(allowed) ? [new R2BucketCors(store, { accountId, bucketName: bucket.name, jurisdiction: bucket.jurisdiction, rules: allowed }, options)] : []),
-        ...(!protect && token !== undefined
-            ? [
-                  new local.Command(
+    return {
+        lifecycle: new R2BucketLifecycle(store, { accountId, bucketName: bucket.name, jurisdiction: bucket.jurisdiction, rules }, options),
+        cors: Array.isArrayNonEmpty(allowed) ? new R2BucketCors(store, { accountId, bucketName: bucket.name, jurisdiction: bucket.jurisdiction, rules: allowed }, options) : undefined,
+        cleaner:
+            !protect && token !== undefined
+                ? new local.Command(
                       `${store}-objects`,
                       {
                           delete: R2_EMPTY_SCRIPT,
@@ -686,10 +380,9 @@ const configureBucket = (
                           },
                       },
                       commandOptions,
-                  ),
-              ]
-            : []),
-    ];
+                  )
+                : undefined,
+    };
 };
 const createStores = Effect.fnUntraced(function* (
     app: WebApp,
@@ -730,6 +423,214 @@ const createStores = Effect.fnUntraced(function* (
     } satisfies Stores;
 });
 
+// --- [WORKERS]
+
+const qualifyExport = (entry: NonNullable<BuildOutputWorker['config']['exports']>[string], internalWorkers: ReadonlySet<string>, qualifyName: (configured: string) => string) => {
+    const qualify = (target: string) => (internalWorkers.has(target) ? qualifyName(target) : target);
+    if (entry.type === 'durable-object') {
+        if (entry.state === 'transferred') {
+            return { ...entry, transferredTo: qualify(entry.transferredTo) };
+        }
+        if (entry.state === 'expecting-transfer') {
+            return { ...entry, transferFrom: qualify(entry.transferFrom) };
+        }
+    }
+    return entry;
+};
+const resolveWorkersDev = (isProduction: boolean, config: BuildOutputWorker['config']): boolean | undefined => {
+    if (isProduction) {
+        return config.workersDev;
+    }
+    return (config.domains?.length ?? 0) > 0 && config.workersDev === false ? true : config.workersDev;
+};
+const attachWorkerTriggers = Effect.fnUntraced(function* ({
+    accountId,
+    name,
+    worker,
+    stores,
+    qualifyName,
+    isProduction,
+    triggers,
+    exported,
+    options,
+    applied,
+}: {
+    readonly accountId: string;
+    readonly name: string;
+    readonly worker: Worker;
+    readonly stores: Stores;
+    readonly qualifyName: (configured: string) => string;
+    readonly isProduction: boolean;
+    readonly triggers: readonly NonNullable<BuildOutputWorker['config']['triggers']>[number][];
+    readonly exported: NonNullable<BuildOutputWorker['config']['exports']>;
+    readonly options: CustomResourceOptions;
+    readonly applied: CustomResourceOptions;
+}) {
+    const schedules = triggers.filter((trigger) => trigger.type === 'scheduled');
+    const cron = Array.isArrayNonEmpty(schedules) ? [new WorkersCronTrigger(name, { accountId, scriptName: worker.name, schedules: schedules.map(({ schedule }) => toCronSchedule(schedule)) }, applied)] : [];
+    const invokeOpts = invokeOutputOptionsFromResourceOptions(options);
+    const routes = yield* Effect.forEach(isProduction ? triggers.filter((trigger) => trigger.type === 'fetch') : [], (trigger) => {
+        if (trigger.zone === undefined) {
+            return HostingError.of({ _tag: 'UnsupportedConfiguration', fields: [`triggers.fetch(${trigger.pattern}).zone`] }, name)();
+        }
+        const { zoneId } = getZoneOutput({ filter: { name: trigger.zone, account: { id: accountId } } }, invokeOpts);
+        return Effect.succeed(new WorkersRoute(`${name}-${trigger.pattern}`, { pattern: trigger.pattern, script: worker.name, zoneId }, applied));
+    });
+    const consumed = Array.filterMap(
+        triggers.filter((trigger) => trigger.type === 'queue'),
+        ({ name: queue, deadLetterQueue, maxBatchSize, maxBatchTimeout, maxConcurrency, ...settings }) => {
+            const target = stores.queue[queue];
+            if (target === undefined) {
+                return Result.failVoid;
+            }
+            return Result.succeed(
+                new QueueConsumer(
+                    `${name}-${queue}`,
+                    {
+                        accountId,
+                        queueId: target.queueId,
+                        scriptName: worker.name,
+                        type: 'worker',
+                        deadLetterQueue: UndefinedOr.map(deadLetterQueue, qualifyName),
+                        settings: {
+                            ...Struct.pick(settings, ['maxRetries', 'retryDelay', 'visibilityTimeoutMs']),
+                            maxConcurrency,
+                            batchSize: maxBatchSize,
+                            maxWaitTimeMs: UndefinedOr.map(maxBatchTimeout, flow(Duration.seconds, Duration.toMillis)),
+                        },
+                    },
+                    applied,
+                ),
+            );
+        },
+    );
+    const workflows = Array.filterMap(Record.toEntries(exported), ([className, entry]) =>
+        entry.type === 'workflow'
+            ? Result.succeed(
+                  new Workflow(
+                      qualifyName(entry.name),
+                      {
+                          accountId,
+                          className,
+                          scriptName: worker.name,
+                          workflowName: qualifyName(entry.name),
+                          schedules: UndefinedOr.map(entry.schedules, flow(Array.ensure, Array.map(toCronSchedule))),
+                          ...Struct.pick(entry, ['limits', 'concurrency', 'defaultRetention', 'jurisdiction']),
+                      },
+                      applied,
+                  ),
+              )
+            : Result.failVoid,
+    );
+    return [...cron, ...routes, ...consumed, ...workflows].map(({ urn }) => urn);
+});
+const unsupportedWorkerFields = (config: BuildOutputWorker['config'], triggers: readonly NonNullable<BuildOutputWorker['config']['triggers']>[number][], exported: NonNullable<BuildOutputWorker['config']['exports']>) => {
+    const unsupportedTriggers = triggers.filter((trigger) => trigger.type !== 'queue' && trigger.type !== 'scheduled' && trigger.type !== 'fetch').map(({ type }) => `triggers.${type}`);
+    const workflowEvents = Record.values(exported).some((entry) => entry.type === 'workflow' && 'events' in entry && entry.events !== undefined);
+    return [
+        ...Array.dedupe(unsupportedTriggers),
+        ...(Predicate.hasProperty(config.placement, 'hint') && config.placement.hint !== undefined ? ['placement.hint'] : []),
+        ...(config.observability?.redactQueryString === undefined ? [] : ['observability.redactQueryString']),
+        ...(workflowEvents ? ['exports.workflow.events'] : []),
+        ...(config.images === undefined ? [] : ['images']),
+        ...('experimental' in config && config.experimental !== undefined ? ['experimental'] : []),
+        ...('unsafe' in config && config.unsafe !== undefined ? ['unsafe'] : []),
+    ];
+};
+const deployWorker = Effect.fnUntraced(function* ({
+    accountId,
+    root,
+    environment,
+    qualifyName,
+    internalWorkers,
+    workersByName,
+    stores,
+    bindings,
+    allowedEmails,
+    options,
+    worker: { config, bundleDir, assetsDir },
+    directory,
+}: {
+    readonly accountId: string;
+    readonly root: string;
+    readonly environment: keyof typeof WebApp.environments;
+    readonly qualifyName: (configured: string) => string;
+    readonly internalWorkers: ReadonlySet<string>;
+    readonly workersByName: Record.ReadonlyRecord<string, Worker>;
+    readonly stores: Stores;
+    readonly bindings: (hosts: Output<readonly string[]>, previewWorkerId: Output<string> | undefined) => Record.ReadonlyRecord<string, Omit<types.input.WorkerVersionBinding, 'name'>>;
+    readonly allowedEmails: readonly string[];
+    readonly options: CustomResourceOptions;
+    readonly worker: BuildOutputWorker;
+    readonly directory: string;
+}) {
+    const path = yield* Path.Path;
+    const isProduction = environment === 'production';
+    const name = qualifyName(config.name);
+    const worker = workersByName[config.name];
+    if (worker === undefined) {
+        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, name)();
+    }
+    const published = assetsDir === undefined ? undefined : yield* stageAssets(root, environment, directory, assetsDir);
+    const triggers = config.triggers ?? [];
+    const exported = config.exports ?? {};
+    const unapplied = unsupportedWorkerFields(config, triggers, exported);
+    if (Array.isReadonlyArrayNonEmpty(unapplied)) {
+        return yield* HostingError.of({ _tag: 'UnsupportedConfiguration', fields: unapplied }, name)();
+    }
+    const configuredDomains = (isProduction ? (config.domains ?? []) : [])
+        .map((domain) => (Predicate.isString(domain) ? { hostname: domain, production: true, previews: undefined } : { hostname: domain.hostname, production: domain.production, previews: domain.previews }))
+        .filter((domain) => domain.production || domain.previews === true);
+    const staticAccessHosts = configuredDomains.flatMap(({ hostname, production, previews }) => [...(production ? [hostname] : []), ...(previews === true ? [`*.${hostname}`] : [])]);
+    const effectiveWorkersDev = resolveWorkersDev(isProduction, config);
+    if (directory === DEFAULT_WORKER_DIRECTORY_NAME && allowedEmails.length > 0 && effectiveWorkersDev === false && config.previewUrls !== true && staticAccessHosts.length === 0) {
+        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, `${name}.access`)();
+    }
+    const domains = configuredDomains.map(({ hostname, production: prodEnabled, previews }) => new WorkersCustomDomain(hostname, { accountId, hostname, service: worker.name, enabled: prodEnabled, previewsEnabled: previews }, options));
+    const address = worker.subdomain.apply(({ enabled, url }) => (enabled && String.isNonEmpty(url) ? url : undefined));
+    const accessHosts = worker.subdomain.apply(({ enabled, url }) => {
+        const parsed = enabled && String.isNonEmpty(url) ? URL.parse(url) : null;
+        return Array.dedupe([...staticAccessHosts, ...(parsed === null ? [] : [parsed.host])]);
+    });
+    const previewWorkerId = config.previewUrls === true ? worker.id : undefined;
+    const provided = directory === DEFAULT_WORKER_DIRECTORY_NAME ? bindings(accessHosts, previewWorkerId) : {};
+    const configured = Record.toEntries(config.env ?? {});
+    const replacedAsset = configured.find(([variable, binding]) => binding.type === 'assets' && Record.has(provided, variable));
+    if (replacedAsset !== undefined) {
+        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, `${name}.env.${replacedAsset[0]}`)();
+    }
+    const stated = yield* Effect.forEach(
+        configured.filter(([variable]) => !Record.has(provided, variable)),
+        ([variable, binding]) => resolveWorkerBinding(name, config.name, qualifyName, workersByName, stores, variable, binding),
+    );
+    const modules = bundleDir === undefined ? undefined : Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: CONTENT[type], contentFile: path.join(bundleDir, module) }));
+    const nonWorkflowExports = Record.map(
+        Record.filter(exported, (entry) => entry.type !== 'workflow'),
+        (entry) => qualifyExport(entry, internalWorkers, qualifyName),
+    );
+    const version = new WorkerVersion(
+        name,
+        {
+            accountId,
+            workerId: worker.id,
+            deploy: true,
+            compatibilityDate: config.compatibilityDate,
+            compatibilityFlags: config.compatibilityFlags,
+            limits: config.limits,
+            placement: config.placement,
+            cacheOptions: config.cache,
+            mainModule: config.manifest?.mainModule,
+            modules,
+            assets: UndefinedOr.map(published, (assets) => ({ directory: assets, config: config.assets })),
+            bindings: [...stated, ...Record.collect(provided, (variable, binding) => ({ ...binding, name: variable }))],
+            exports: Record.isEmptyRecord(nonWorkflowExports) ? undefined : nonWorkflowExports,
+        },
+        mergeOptions(options, { dependsOn: [...Record.values(stores.d1), ...Record.values(stores.r2), ...Record.values(stores.kv), ...Record.values(stores.queue)] }),
+    );
+    const invoked = yield* attachWorkerTriggers({ accountId, name, worker, stores, qualifyName, isProduction, triggers, exported, options, applied: mergeOptions(options, { dependsOn: [version] }) });
+    return { url: address, domains: domains.map(({ hostname }) => hostname), version: version.id, invoked };
+});
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environment, root, provider, options: extraOptions }: { readonly app: WebApp; readonly environment: keyof typeof WebApp.environments; readonly root: string; readonly provider?: Provider; readonly options?: CustomResourceOptions }) {
@@ -740,7 +641,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
     const declaredBuckets = Record.toEntries(Record.filter(app.env, WebApp.Binding.$is('Bucket')));
     const explicitProvider = provider ?? extraOptions?.provider;
     const needsToken = explicitProvider === undefined || (!protect && declaredBuckets.length > 0);
-    const token = yield* needsToken ? Config.Redacted('CLOUDFLARE_API_TOKEN') : Effect.undefined;
+    const token = needsToken ? yield* Config.Redacted('CLOUDFLARE_API_TOKEN') : undefined;
     const qualifyName = (configured: string) => `${configured}${suffix}`;
     const resolvedProvider = explicitProvider ?? new Provider(name, token === undefined ? {} : { apiToken: Redacted.value(token) });
     const options = mergeOptions(extraOptions, { provider: resolvedProvider });
@@ -818,7 +719,9 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
             }),
         ),
     );
-    resolvedBuckets.map(([variable, binding, bucket]) => configureBucket({ accountId, token, app, environment, options, commandOptions }, variable, binding, bucket));
+    for (const [variable, binding, bucket] of resolvedBuckets) {
+        configureBucket({ accountId, token, app, environment, options, commandOptions }, variable, binding, bucket);
+    }
     return workers;
 });
 
