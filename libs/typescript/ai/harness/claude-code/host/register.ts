@@ -6,7 +6,7 @@ import type { ChildProcessSpawner } from 'effect/process';
 import { Engine, Plugin } from '#/engine';
 import { dispatch, type Hook, settle } from '#/host/dispatch';
 import { makeEngine, makePlugin } from '#/host/engine';
-import { platform } from '#/host/platform';
+import { makePlatform } from '#/host/platform';
 import { follow, lower, type Mounted, makeDraft, makePanes, makePlaced, makeTheme } from '#/host/ui';
 import type { Agent, Mod, Tool } from '#/mod';
 import { Ledger } from '#/session/ledger';
@@ -46,7 +46,7 @@ function start<A, E, F, S>($: EngineInterface, instance: Instance<A, E, F, S>) {
                     Layer.succeed(Theme)(makeTheme($, instance.theme)),
                 ),
             ),
-            Layer.provideMerge(platform($)),
+            Layer.provideMerge(makePlatform($)),
             ManagedRuntime.make,
         );
         MutableRef.set(instance.live, Option.some(made));
