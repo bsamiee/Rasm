@@ -23,14 +23,18 @@ package enum JSONValue: Codable, Hashable, Sendable {
             if container.decodeNil() {
                 .null
             } else {
-                try container.decodeIfMatching(Bool.self).map(Self.bool) ?? Self.decodeInteger(from: container).map(Self.integer)
-                    ?? container.decodeIfMatching(Double.self).map(Self.number) ?? container.decodeIfMatching(String.self).map(Self.string)
+                try container.decodeIfMatching(Bool.self).map(Self.bool) ?? Self.decodeNumber(from: container)
+                    ?? container.decodeIfMatching(String.self).map(Self.string)
                     ?? container.decodeIfMatching([Self].self).map(Self.array) ?? .object(container.decode([String: Self].self))
             }
     }
 
-    private static func decodeInteger(from container: some SingleValueDecodingContainer) throws -> Int64? {
-        do { return try container.decode(Int64.self) } catch DecodingError.typeMismatch, DecodingError.dataCorrupted { return nil }
+    private static func decodeNumber(from container: some SingleValueDecodingContainer) throws -> Self? {
+        guard let number = try container.decodeIfMatching(Double.self) else { return nil }
+        if case .success(let integer) = Result(catching: { try container.decode(Int64.self) }) {
+            return .integer(integer)
+        }
+        return .number(number)
     }
 
     package func encode(to encoder: any Encoder) throws {
