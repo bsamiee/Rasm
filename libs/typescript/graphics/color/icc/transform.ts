@@ -1,4 +1,4 @@
-import { Match, Option, Result, Schema } from 'effect';
+import { Option, Result, Schema } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import { ColorError } from '#/error';
 import type { IccProfile } from '#/icc/profile';
@@ -222,6 +222,16 @@ const resolveEngineProfile = (profile: IccProfile): Result.Result<jsColorEngine.
     );
 };
 
+const createEngineTransform = (options: jsColorEngine.TransformOptions, wire: (transform: jsColorEngine.Transform) => void, subject: string): Result.Result<jsColorEngine.Transform, ColorError> =>
+    Result.try({
+        try: () => {
+            const transform = new jsColorEngine.Transform(options);
+            wire(transform);
+            return transform;
+        },
+        catch: ColorError.of({ _tag: 'Transform', detail: 'failed to build ICC transform pipeline' }, subject),
+    });
+
 const buildEngineTransform = (plan: TransformPlan, dataFormat: 'device' | 'int8' | 'int16', buildLut: boolean, subject: string): Result.Result<jsColorEngine.Transform, ColorError> => {
     const options: jsColorEngine.TransformOptions = {
         dataFormat,
@@ -230,23 +240,19 @@ const buildEngineTransform = (plan: TransformPlan, dataFormat: 'device' | 'int8'
         roundOutput: dataFormat !== 'device',
         ...(plan.kind._tag !== 'DeviceLink' && plan.lutGridPoints3D !== undefined ? { lutGridPoints3D: plan.lutGridPoints3D } : {}),
     };
-    const build = (wire: (transform: jsColorEngine.Transform) => void) =>
-        Result.try({
-            try: () => {
-                const transform = new jsColorEngine.Transform(options);
-                wire(transform);
-                return transform;
-            },
-            catch: ColorError.of({ _tag: 'Transform', detail: 'failed to build ICC transform pipeline' }, subject),
-        });
-    return Match.valueTags(plan.kind, {
-        DeviceLink: ({ profile }) => Result.flatMap(resolveEngineProfile(profile), (raw) => build((transform) => transform.create(raw))),
-        Pair: ({ input, output, intent }) => Result.flatMap(Result.all([resolveEngineProfile(input), resolveEngineProfile(output)]), ([rawIn, rawOut]) => build((transform) => transform.create(rawIn, rawOut, jsColorEngine.eIntent[intent]))),
-        Proof: ({ source, target, display, renderingIntent, proofingIntent }) =>
-            Result.flatMap(Result.all([resolveEngineProfile(source), resolveEngineProfile(target), resolveEngineProfile(display)]), ([rawSrc, rawTgt, rawDisp]) =>
-                build((transform) => transform.createMultiStage([rawSrc, jsColorEngine.eIntent[renderingIntent], rawTgt, jsColorEngine.eIntent[proofingIntent], rawDisp])),
-            ),
-    });
+    const kind = plan.kind;
+    if (kind._tag === 'DeviceLink') {
+        const resolved = resolveEngineProfile(kind.profile);
+        return Result.isFailure(resolved) ? Result.fail(resolved.failure) : createEngineTransform(options, (transform) => transform.create(resolved.success), subject);
+    }
+    if (kind._tag === 'Pair') {
+        const resolved = Result.all([resolveEngineProfile(kind.input), resolveEngineProfile(kind.output)]);
+        return Result.isFailure(resolved) ? Result.fail(resolved.failure) : createEngineTransform(options, (transform) => transform.create(resolved.success[0], resolved.success[1], jsColorEngine.eIntent[kind.intent]), subject);
+    }
+    const resolved = Result.all([resolveEngineProfile(kind.source), resolveEngineProfile(kind.target), resolveEngineProfile(kind.display)]);
+    return Result.isFailure(resolved)
+        ? Result.fail(resolved.failure)
+        : createEngineTransform(options, (transform) => transform.createMultiStage([resolved.success[0], jsColorEngine.eIntent[kind.renderingIntent], resolved.success[1], jsColorEngine.eIntent[kind.proofingIntent], resolved.success[2]]), subject);
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
