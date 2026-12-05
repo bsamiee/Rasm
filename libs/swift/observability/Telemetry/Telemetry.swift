@@ -214,7 +214,7 @@ package enum Telemetry {
         if let endpoint = stated["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] { configuration.logs.otlpExporter.endpoint = endpoint }
         if let endpoint = stated["OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"] { configuration.metrics.otlpExporter.endpoint = endpoint }
         if let endpoint = stated["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] { configuration.traces.otlpExporter.endpoint = endpoint }
-        if let milliseconds = stated["OTEL_METRIC_EXPORT_INTERVAL"].flatMap(Int.init), milliseconds >= 0 {
+        if let milliseconds = stated["OTEL_METRIC_EXPORT_INTERVAL"].flatMap(Int.init), milliseconds > 0 {
             configuration.metrics.exportInterval = .milliseconds(milliseconds)
         }
         let exporting = configuration.logs.enabled || configuration.metrics.enabled || configuration.traces.enabled

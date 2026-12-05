@@ -52,14 +52,15 @@ package actor DictionaryCache {
     package init() {}
 
     package func dictionary(at file: URL) throws(AppleEventFailure) -> ScriptingDictionary {
-        let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        if let hit = staticFiles[file], hit.modified == modified, modified != nil { return hit.dictionary }
+        let key = file.standardizedFileURL
+        let modified = try? key.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        if let hit = staticFiles[key], hit.modified == modified, modified != nil { return hit.dictionary }
         let data: Data
-        do { data = try Data(contentsOf: file) } catch {
-            throw AppleEventFailure(subject: file.path(percentEncoded: false), reason: .foundation(error as NSError))
+        do { data = try Data(contentsOf: key) } catch {
+            throw AppleEventFailure(subject: key.path(percentEncoded: false), reason: .foundation(error as NSError))
         }
         let parsed = try ScriptingDictionary(definition: data)
-        staticFiles[file] = StaticEntry(modified: modified, dictionary: parsed)
+        staticFiles[key] = StaticEntry(modified: modified, dictionary: parsed)
         return parsed
     }
 
@@ -74,7 +75,8 @@ package actor DictionaryCache {
                 case .some, .none:
                     Task {
                         await Result { () async throws(AppleEventFailure) in
-                            try await Self.load(descriptor, running: processes.first?.pid, fallbackDefinition: fallbackDefinition)
+                            let live = processes.filter { process in !process.hasExited }.max { first, second in first.started < second.started }?.pid
+                            return try await Self.load(descriptor, running: live, fallbackDefinition: fallbackDefinition)
                         }
                     }
             }

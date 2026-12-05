@@ -1,6 +1,7 @@
 package import CasePaths
 package import Encoding
 package import Foundation
+package import Host
 package import System
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -12,6 +13,7 @@ package struct PrivacyFailure: ModuleError, Equatable {
         case unknown(responsible: String?, settings: URL)
         case restricted(settings: URL)
         case system(Errno)
+        case notify(DarwinNotification.Failure)
     }
 
     package let subject: String
@@ -24,7 +26,7 @@ package struct PrivacyFailure: ModuleError, Equatable {
     package var errorUserInfo: [String: Any] {
         switch reason {
             case .denied, .unknown, .restricted: [:]
-            case .system(let error): [NSUnderlyingErrorKey: error]
+            case .system(let error as any Error), .notify(let error as any Error): [NSUnderlyingErrorKey: error]
         }
     }
 }

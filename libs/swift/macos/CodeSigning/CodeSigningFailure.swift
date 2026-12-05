@@ -20,6 +20,7 @@ package struct CodeSigningFailure: ModuleError, Equatable {
 
     @CasePathable
     package enum Reason: Equatable, Sendable {
+        case absent
         case security(Status, NSError?)
         case constraint(ConstraintError)
         case process(ProcessFailure)
@@ -38,6 +39,18 @@ package struct CodeSigningFailure: ModuleError, Equatable {
         self.init(subject: subject, reason: .security(Status(status), error.map { failure in failure as NSError }))
     }
 
+    package init(subject: String, cfError error: CFError) {
+        let domain: CFErrorDomain? = CFErrorGetDomain(error)
+        let code: CFIndex = CFErrorGetCode(error)
+        let reason: Reason =
+            switch domain {
+                case kCFErrorDomainPOSIX: .system(Errno(rawValue: Int32(truncatingIfNeeded: code)))
+                case kCFErrorDomainOSStatus: .security(Status(OSStatus(truncatingIfNeeded: code)), error as NSError)
+                default: .foundation(error as NSError)
+            }
+        self.init(subject: subject, reason: reason)
+    }
+
     package init(subject: String, _ error: any Error) {
         self =
             switch error {
@@ -51,6 +64,8 @@ package struct CodeSigningFailure: ModuleError, Equatable {
 
     package var errorUserInfo: [String: Any] {
         switch reason {
+            case .absent:
+                [:]
             case .security(let status, let error):
                 [NSUnderlyingErrorKey: error ?? NSError(domain: NSOSStatusErrorDomain, code: Int(status.code), userInfo: [NSLocalizedDescriptionKey: status.name])]
             case .constraint(let error as any Error), .process(let error as any Error), .system(let error as any Error), .foundation(let error as any Error):

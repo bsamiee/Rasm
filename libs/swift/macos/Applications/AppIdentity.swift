@@ -50,6 +50,7 @@ package struct AppIdentity: Sendable {
     package let settings: ConfigReader
     package let stored: MutableInMemoryProvider
     package let unrecognized: UnrecognizedSettings
+    private let isMainBundle: Bool
 
     package var preferences: [AbsoluteConfigKey: ConfigValue] {
         (UserDefaults.standard.persistentDomain(forName: identifier) ?? [:]).reduce(into: [:]) { values, entry in
@@ -79,11 +80,13 @@ package struct AppIdentity: Sendable {
         self.settings = settings
         self.stored = stored
         self.unrecognized = unrecognized
+        isMainBundle = bundle == .main
         stored.setValues(preferences.mapValues(Optional.some))
     }
 
     package func store(_ value: any Sendable?, forKey key: ConfigKey) {
-        UserDefaults.standard.set(value, forKey: key.description)
+        let defaults = isMainBundle ? UserDefaults.standard : (UserDefaults(suiteName: identifier) ?? .standard)
+        defaults.set(value, forKey: key.description)
         stored.setValue(value.flatMap(Self.configValue(from:)), forKey: AbsoluteConfigKey(key))
     }
 

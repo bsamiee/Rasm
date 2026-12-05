@@ -1,7 +1,7 @@
 package import CoreGraphics
 import Foundation
 import IOKit
-import Processes
+import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -21,6 +21,13 @@ package struct Display: Equatable, Identifiable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Display {
+    private static let observers = Mutex<[UUID: AsyncStream<Void>.Continuation]>([:])
+
+    private static let reconfigurationCallback: CGDisplayReconfigurationCallBack = { _, _, _ in
+        let continuations = observers.withLock { held in Array(held.values) }
+        for continuation in continuations { continuation.yield() }
+    }
+
     init(id: CGDirectDisplayID) {
         let bounds = CGDisplayBounds(id)
         let mode = CGDisplayCopyDisplayMode(id)
@@ -46,12 +53,22 @@ extension Display {
     package static func active() throws(HostFailure) -> [Self] {
         var count: UInt32 = 0
         let sized = unsafe CGGetActiveDisplayList(0, nil, &count)
-        guard sized == .success else { throw HostFailure(subject: "CGGetActiveDisplayList", reason: .mach(ProcessFailure.Status(kernel: sized.rawValue))) }
+        guard sized == .success else { throw HostFailure(subject: "CGGetActiveDisplayList", reason: .graphics(HostFailure.GraphicsStatus(sized))) }
         guard count > 0 else { return [] }
-        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-        let listed = unsafe CGGetActiveDisplayList(count, &ids, &count)
-        guard listed == .success else { throw HostFailure(subject: "CGGetActiveDisplayList", reason: .mach(ProcessFailure.Status(kernel: listed.rawValue))) }
-        return ids.prefix(Int(count)).map(Self.init(id:))
+        var capacity = Int(count)
+        for _ in 0..<4 {
+            var ids = [CGDirectDisplayID](repeating: 0, count: capacity)
+            var written: UInt32 = 0
+            let listed = unsafe CGGetActiveDisplayList(UInt32(capacity), &ids, &written)
+            guard listed == .success else { throw HostFailure(subject: "CGGetActiveDisplayList", reason: .graphics(HostFailure.GraphicsStatus(listed))) }
+            if Int(written) < capacity { return ids.prefix(Int(written)).map(Self.init(id:)) }
+            var current: UInt32 = 0
+            let rechecked = unsafe CGGetActiveDisplayList(0, nil, &current)
+            guard rechecked == .success else { throw HostFailure(subject: "CGGetActiveDisplayList", reason: .graphics(HostFailure.GraphicsStatus(rechecked))) }
+            if current <= written { return ids.prefix(Int(written)).map(Self.init(id:)) }
+            capacity = Int(current)
+        }
+        return []
     }
 
     package static var isClamshellClosed: Bool {
@@ -61,29 +78,25 @@ extension Display {
         return (unsafe IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool) ?? false
     }
 
-    package static func changes() -> AsyncStream<Void> {
+    package static func changes() throws(HostFailure) -> AsyncStream<Void> {
         let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        final class Box: Sendable {
-            let continuation: AsyncStream<Void>.Continuation
-            init(_ continuation: AsyncStream<Void>.Continuation) { self.continuation = continuation }
+        let id = UUID()
+        let registered: CGError = observers.withLock { held in
+            let needsRegistration = held.isEmpty
+            held[id] = continuation
+            guard needsRegistration else { return .success }
+            let status = unsafe CGDisplayRegisterReconfigurationCallback(reconfigurationCallback, nil)
+            if status != .success { held[id] = nil }
+            return status
         }
-        let box = Box(continuation)
-        let retained = unsafe Unmanaged.passRetained(box).toOpaque()
-        let callback: CGDisplayReconfigurationCallBack = { _, _, userInfo in
-            guard let userInfo = unsafe userInfo else { return }
-            unsafe Unmanaged<Box>.fromOpaque(userInfo).takeUnretainedValue().continuation.yield()
+        guard registered == .success else {
+            throw HostFailure(subject: "CGDisplayRegisterReconfigurationCallback", reason: .graphics(HostFailure.GraphicsStatus(registered)))
         }
-        let registered = unsafe CGDisplayRegisterReconfigurationCallback(callback, retained)
-        if registered != .success {
-            unsafe Unmanaged<Box>.fromOpaque(retained).release()
-            continuation.finish()
-            return stream
-        }
-        let address = UInt(bitPattern: retained)
         continuation.onTermination = { _ in
-            guard let pointer = unsafe UnsafeMutableRawPointer(bitPattern: address) else { return }
-            _ = unsafe CGDisplayRemoveReconfigurationCallback(callback, pointer)
-            unsafe Unmanaged<Box>.fromOpaque(pointer).release()
+            observers.withLock { held in
+                held[id] = nil
+                if held.isEmpty { _ = unsafe CGDisplayRemoveReconfigurationCallback(reconfigurationCallback, nil) }
+            }
         }
         return stream
     }

@@ -96,7 +96,8 @@ package struct KeychainStore: Equatable, Hashable, Sendable {
     }
 
     package func save(_ data: Data, for item: Item, accessibility: Accessibility = .afterFirstUnlock, context: LAContext? = nil) throws(KeychainFailure) {
-        var add = baseQuery(for: item, context: context)
+        let query = baseQuery(for: item, context: context)
+        var add = query
         add[kSecValueData as String] = data
         if options.protection == .dataProtection { add[kSecAttrAccessible as String] = accessibility.rawValue }
         let added: OSStatus = SecItemAdd(add as CFDictionary, nil)
@@ -104,7 +105,7 @@ package struct KeychainStore: Equatable, Hashable, Sendable {
         guard added == errSecDuplicateItem else { throw KeychainFailure(subject: item.subject, status: added) }
         var updates: [String: Any] = [kSecValueData as String: data]
         if options.protection == .dataProtection { updates[kSecAttrAccessible as String] = accessibility.rawValue }
-        let updated: OSStatus = SecItemUpdate(baseQuery(for: item, context: context) as CFDictionary, updates as CFDictionary)
+        let updated: OSStatus = SecItemUpdate(query as CFDictionary, updates as CFDictionary)
         guard updated == errSecSuccess else { throw KeychainFailure(subject: item.subject, status: updated) }
     }
 

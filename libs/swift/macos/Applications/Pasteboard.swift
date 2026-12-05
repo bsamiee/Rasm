@@ -5,7 +5,7 @@ package import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct Pasteboard: Encodable, Sendable {
+package struct Pasteboard: Encodable, Equatable, Sendable {
     package enum Content: CaseTagged, Equatable, Sendable {
         case text(value: String)
         case withheld

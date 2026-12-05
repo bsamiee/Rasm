@@ -8,7 +8,7 @@ import System
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 package enum ApplicationLaunch {
-    package struct Options: Sendable {
+    package struct Options: Equatable, Hashable, Sendable {
         package var activates: Bool
         package var hides: Bool
         package var addsToRecentItems: Bool

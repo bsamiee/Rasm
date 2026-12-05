@@ -106,25 +106,30 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
 
     package var missing: PrivacyFailure? {
         let current = status
-        guard current != .granted else { return nil }
-        let url = settingsURL
-        let reason: PrivacyFailure.Reason =
-            switch (current, Self.responsibleProcess.map(ProcessInstance.name(of:))) {
-                case (.restricted, _): .restricted(settings: url)
-                case (_, .failure(let error)): .system(error)
-                case (.denied, .success(let responsible)): .denied(responsible: responsible, settings: url)
-                case (.notDetermined, .success(let responsible)), (.granted, .success(let responsible)): .unknown(responsible: responsible, settings: url)
-            }
-        return PrivacyFailure(subject: rawValue, reason: reason)
+        switch current {
+            case .granted:
+                return nil
+            case .restricted:
+                return PrivacyFailure(subject: rawValue, reason: .restricted(settings: settingsURL))
+            case .denied, .notDetermined:
+                let url = settingsURL
+                let reason: PrivacyFailure.Reason =
+                    switch Self.responsibleProcess.map(ProcessInstance.name(of:)) {
+                        case .failure(let error): .system(error)
+                        case .success(let responsible): current == .denied ? .denied(responsible: responsible, settings: url) : .unknown(responsible: responsible, settings: url)
+                    }
+                return PrivacyFailure(subject: rawValue, reason: reason)
+        }
     }
 
-    var notificationName: String? {
+    private var notificationName: String? {
         guard let service = unsafe tcc_service_singleton_for_CF_name(descriptor.service) else { return nil }
         let length = Int(unsafe tcc_authorization_changed_for_service_notification_name(service, nil, 0))
         guard length > 0 else { return nil }
         return String(unsafeUninitializedCapacity: length + 1) { buffer in
             unsafe buffer.withMemoryRebound(to: CChar.self) { characters in
-                Int(unsafe tcc_authorization_changed_for_service_notification_name(service, characters.baseAddress, characters.count))
+                let written = Int(unsafe tcc_authorization_changed_for_service_notification_name(service, characters.baseAddress, characters.count))
+                return max(0, min(written, length))
             }
         }
     }
@@ -146,15 +151,19 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
         guard let name = permission.notificationName, let wake = try? DarwinNotification(name: name).notifications() else { return false }
         let inserted = cache.withLock { state in state.watched.insert(permission).inserted }
         if inserted {
-            Task { for await _ in wake { Self.invalidate(permission) } }
+            Task { for await _ in wake { Self.invalidate([permission]) } }
         }
         return true
     }
 
-    private static func invalidate(_ permission: Self? = nil) {
+    private static func invalidate(_ permissions: [Self]? = nil) {
         cache.withLock { state in
             state.generation &+= 1
-            if let permission { state.values[permission] = nil } else { state.values.removeAll() }
+            if let permissions {
+                for permission in permissions { state.values[permission] = nil }
+            } else {
+                state.values.removeAll()
+            }
         }
     }
 
@@ -172,5 +181,43 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
             return permissions.compactMap(\.missing)
         }
         if let aggregated = AggregateError(failures) { throw aggregated }
+    }
+
+    package static func changes(of permissions: [Self]) throws(PrivacyFailure) -> AsyncStream<[Self: Status]> {
+        let names = Array(Set(permissions.compactMap(\.notificationName)))
+        let wakes: AsyncStream<Void>?
+        if names.isEmpty {
+            wakes = nil
+        } else {
+            do throws(DarwinNotification.Failure) {
+                wakes = try DarwinNotification.observe(names)
+            } catch {
+                throw PrivacyFailure(subject: String(describing: Self.self), reason: .notify(error))
+            }
+        }
+        let (stream, continuation) = AsyncStream<[Self: Status]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let snapshot: @Sendable () -> [Self: Status] = {
+            Dictionary(uniqueKeysWithValues: permissions.map { permission in (permission, permission.status) })
+        }
+        let initial = snapshot()
+        continuation.yield(initial)
+        guard let wakes else {
+            continuation.finish()
+            return stream
+        }
+        let task = Task {
+            var last = initial
+            for await _ in wakes {
+                Self.invalidate(permissions)
+                let current = snapshot()
+                if current != last {
+                    last = current
+                    continuation.yield(current)
+                }
+            }
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return stream
     }
 }

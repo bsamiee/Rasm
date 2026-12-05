@@ -43,7 +43,7 @@ package struct LaunchdService: Sendable {
     package let plistURL: URL
     package let plistData: Data
     package let plist: LaunchdPlist
-    package let executable: FilePath?
+    package let executable: FilePath
 
     package var label: String { plist.label }
     package var status: SMAppService.Status { kind.appService(plistName: plistURL.lastPathComponent).status }
@@ -87,7 +87,6 @@ extension LaunchdService {
     }
 
     package func canonicalExecutable() throws(LaunchdFailure) -> FilePath? {
-        guard let executable else { return nil }
         let url = URL(filePath: executable.string)
         do throws(Errno) {
             return try url.ifPresent { () throws(Errno) -> FilePath in try url.canonical().filePath }
@@ -116,11 +115,11 @@ extension LaunchdService {
                 case (.notRegistered, _, _, _), (.notFound, _, _, _):
                     try service.register()
                 case (.enabled, true, _, _), (.enabled, false, true, nil):
-                    Self.logger.info("service.reregister", metadata: metadata)
+                    Self.logger.info("Re-registering launchd service", metadata: metadata)
                     try await service.unregister()
                     try service.register()
                 case (.enabled, false, true, let domain?):
-                    Self.logger.info("service.kickstart", metadata: metadata)
+                    Self.logger.info("Restarting launchd service", metadata: metadata)
                     _ = try domain.kickstart(label: label, kill: true)
                 case (.enabled, false, false, _), (.requiresApproval, _, _, _):
                     break

@@ -128,7 +128,11 @@ private final class RootDomain: Sendable {
                 },
                 &notifier,
             )
-            guard connection != IO_OBJECT_NULL, let port = unsafe port else { return nil }
+            guard connection != IO_OBJECT_NULL, let port = unsafe port else {
+                if connection != IO_OBJECT_NULL { _ = IOServiceClose(connection) }
+                if let port = unsafe port { unsafe IONotificationPortDestroy(port) }
+                return nil
+            }
             unsafe IONotificationPortSetDispatchQueue(port, receiver.queue)
             rootDomain = RootDomain(connection: connection)
             changes = receiver.changes

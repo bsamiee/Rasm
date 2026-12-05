@@ -19,7 +19,7 @@ package struct UserActivity: ~Copyable, Sendable {
     }
 
     deinit {
-        _ = IOPMAssertionRelease(assertion)
+        if assertion != IOPMAssertionID(kIOPMNullAssertionID) { _ = IOPMAssertionRelease(assertion) }
     }
 
     package mutating func declare() throws(HostFailure) {

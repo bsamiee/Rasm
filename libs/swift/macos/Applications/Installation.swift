@@ -193,14 +193,12 @@ package struct Installation: Encodable, Hashable, Sendable {
     package var appIntents: [AppIntent] { get throws(ApplicationsFailure) { try intents.get() } }
 
     package static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.url == rhs.url && lhs.identifier == rhs.identifier && lhs.version == rhs.version && lhs.build == rhs.build && lhs.resources == rhs.resources && lhs.intents == rhs.intents
+        lhs.url == rhs.url && lhs.plistData == rhs.plistData && lhs.resources == rhs.resources && lhs.intents == rhs.intents
     }
 
     package func hash(into hasher: inout Hasher) {
         hasher.combine(url)
-        hasher.combine(identifier)
-        hasher.combine(version)
-        hasher.combine(build)
+        hasher.combine(plistData)
         hasher.combine(resources[case: \.success])
         hasher.combine(intents[case: \.success])
     }
@@ -343,6 +341,7 @@ extension Installation {
         let (listings, continuation) = AsyncStream<Listing>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (changes, changed) = AsyncStream<ApplicationsFailure?>.makeStream()
         let edits = Task {
+            defer { changed.finish() }
             let notices = FileEvent.events(of: directories).filter { delivery in
                 switch delivery {
                     case .success(.events(let batch, _)):
@@ -366,7 +365,7 @@ extension Installation {
             query.sortDescriptors = [NSSortDescriptor(key: NSMetadataItemDisplayNameKey, ascending: true)]
             query.operationQueue = .main
             var gathered = NotificationCenter.default.messages(of: query, for: .didFinishGathering, bufferSize: 1).makeAsyncIterator()
-            query.start()
+            guard query.start() else { return }
             defer { query.stop() }
             guard await gathered.next(isolation: #isolation) != nil else { return }
             let observation = NSWorkspace.shared.observe(\.runningApplications, options: [.old, .new]) { _, change in

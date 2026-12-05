@@ -82,7 +82,7 @@ extension CodeSignature {
         var copied: CFDictionary?
         let flags = SecCSFlags(rawValue: kSecCSSigningInformation | kSecCSContentInformation | kSecCSRequirementInformation)
         let status: OSStatus = unsafe SecCodeCopySigningInformation(code, flags, &copied)
-        guard let information = copied as? [String: Any] else { throw CodeSigningFailure(subject: executable.string, status: status) }
+        guard status == errSecSuccess, let information = copied as? [String: Any] else { throw CodeSigningFailure(subject: executable.string, status: status) }
         guard let identifier = information[kSecCodeInfoIdentifier as String] as? String,
             let rawFlags = information[kSecCodeInfoFlags as String] as? UInt32,
             let cdHashes = information[kSecCodeInfoCdHashes as String] as? [Data],
@@ -90,14 +90,15 @@ extension CodeSignature {
         else { return nil }
         var location: CFURL?
         let located: OSStatus = unsafe SecCodeCopyPath(code, [], &location)
-        guard let location else { throw CodeSigningFailure(subject: executable.string, status: located) }
+        guard located == errSecSuccess, let location else { throw CodeSigningFailure(subject: executable.string, status: located) }
         var requirement: SecRequirement?
+        var text: CFString?
         let requirementText: String? =
-            if unsafe SecCodeCopyDesignatedRequirement(code, [], &requirement) == errSecSuccess, let requirement {
-                {
-                    var text: CFString?
-                    return unsafe SecRequirementCopyString(requirement, [], &text) == errSecSuccess ? text as String? : nil
-                }()
+            if unsafe SecCodeCopyDesignatedRequirement(code, [], &requirement) == errSecSuccess,
+                let requirement,
+                unsafe SecRequirementCopyString(requirement, [], &text) == errSecSuccess
+            {
+                text as String?
             } else {
                 nil
             }
@@ -138,6 +139,27 @@ extension CodeSignature {
         return try evaluate(result, subject: executable.string)
     }
 
+    private static func staticCode(at executable: FilePath) throws(CodeSigningFailure) -> SecStaticCode {
+        var code: SecStaticCode?
+        let created: OSStatus = unsafe SecStaticCodeCreateWithPath(URL(filePath: executable.string) as CFURL, [], &code)
+        guard created == errSecSuccess, let code else { throw CodeSigningFailure(subject: executable.string, status: created) }
+        return code
+    }
+
+    private static func evaluate(_ result: ValidationResult, subject: String) throws(CodeSigningFailure) -> Bool {
+        guard result.signatureIsValid else { throw CodeSigningFailure(subject: subject, status: result.failureReason) }
+        return result.requirementMatched
+    }
+
+    private static func decodeEntitlements(_ entitlements: Any?, subject: String) throws(CodeSigningFailure) -> [String: JSONValue] {
+        guard let entitlements else { return [:] }
+        do {
+            return try PropertyListDecoder().decode([String: JSONValue].self, from: PropertyListSerialization.data(fromPropertyList: entitlements, format: .binary, options: 0))
+        } catch {
+            throw CodeSigningFailure(subject: subject, error)
+        }
+    }
+
     // --- [DYNAMIC_CODE]
 
     package static func running(of process: ProcessInstance) throws(CodeSigningFailure) -> Running {
@@ -145,16 +167,16 @@ extension CodeSignature {
         var error: Unmanaged<CFError>?
         let identifier: String? = unsafe SecTaskCopySigningIdentifier(task, &error) as String?
         let failure: CFError? = unsafe error?.takeRetainedValue()
-        if identifier == nil, let failure { throw CodeSigningFailure(subject: process.rawValue, reason: .system(Errno(rawValue: Int32(CFErrorGetCode(failure))))) }
+        if identifier == nil, let failure { throw CodeSigningFailure(subject: process.rawValue, cfError: failure) }
         return try withCode(of: process) { (running: SecCode) throws(CodeSigningFailure) -> Running in
             let code: SecStaticCode = unsafe unsafeBitCast(running, to: SecStaticCode.self)
             var copied: CFDictionary?
             let status: OSStatus = unsafe SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSDynamicInformation), &copied)
-            guard let information = copied as? [String: Any] else { throw CodeSigningFailure(subject: process.rawValue, status: status) }
-            guard let dynamic = information[kSecCodeInfoStatus as String] as? UInt32 else { preconditionFailure("Dynamic signing information of \(process.rawValue) holds no status") }
+            guard status == errSecSuccess, let information = copied as? [String: Any] else { throw CodeSigningFailure(subject: process.rawValue, status: status) }
+            guard let dynamic = information[kSecCodeInfoStatus as String] as? UInt32 else { throw CodeSigningFailure(subject: "status of \(process.rawValue)", reason: .absent) }
             var location: CFURL?
             let located: OSStatus = unsafe SecCodeCopyPath(code, [], &location)
-            guard let location else { throw CodeSigningFailure(subject: process.rawValue, status: located) }
+            guard located == errSecSuccess, let location else { throw CodeSigningFailure(subject: process.rawValue, status: located) }
             return Running(identifier: identifier, status: SecCodeStatus(rawValue: dynamic), location: location as URL)
         }
     }
@@ -195,7 +217,7 @@ extension CodeSignature {
         var error: Unmanaged<CFError>?
         let values: CFDictionary? = unsafe SecTaskCopyValuesForEntitlements(task, keys as CFArray, &error)
         let failure: CFError? = unsafe error?.takeRetainedValue()
-        if values == nil, let failure { throw CodeSigningFailure(subject: process.rawValue, reason: .system(Errno(rawValue: Int32(CFErrorGetCode(failure))))) }
+        if values == nil, let failure { throw CodeSigningFailure(subject: process.rawValue, cfError: failure) }
         return try Entitlements(values: decodeEntitlements(values, subject: process.rawValue))
     }
 
@@ -217,30 +239,18 @@ extension CodeSignature {
         return matched
     }
 
-    // --- [HELPERS]
-
-    private static func staticCode(at executable: FilePath) throws(CodeSigningFailure) -> SecStaticCode {
-        var code: SecStaticCode?
-        let created: OSStatus = unsafe SecStaticCodeCreateWithPath(URL(filePath: executable.string) as CFURL, [], &code)
-        guard let code else { throw CodeSigningFailure(subject: executable.string, status: created) }
-        return code
-    }
-
-    private static func evaluate(_ result: ValidationResult, subject: String) throws(CodeSigningFailure) -> Bool {
-        guard result.signatureIsValid else { throw CodeSigningFailure(subject: subject, status: result.failureReason) }
-        return result.requirementMatched
-    }
-
     private static func withCode<Value>(of process: ProcessInstance, _ body: (SecCode) throws(CodeSigningFailure) -> Value) throws(CodeSigningFailure) -> Value {
         guard !process.hasExited else { throw CodeSigningFailure(subject: process.rawValue, reason: .system(.noSuchProcess)) }
         var code: SecCode?
-        let found: OSStatus =
-            if process.pid == getpid() {
-                unsafe SecCodeCopySelf([], &code)
-            } else {
-                unsafe SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: process.pid] as CFDictionary, [], &code)
-            }
-        guard let code else {
+        let found: OSStatus
+        if process.pid == getpid() {
+            found = unsafe SecCodeCopySelf([], &code)
+        } else {
+            var token: audit_token_t = try auditToken(of: process)
+            let attributes = unsafe [kSecGuestAttributeAudit: Data(bytes: &token, count: MemoryLayout<audit_token_t>.size)] as CFDictionary
+            found = unsafe SecCodeCopyGuestWithAttributes(nil, attributes, [], &code)
+        }
+        guard found == errSecSuccess, let code else {
             if process.hasExited { throw CodeSigningFailure(subject: process.rawValue, reason: .system(.noSuchProcess)) }
             throw CodeSigningFailure(subject: process.rawValue, status: found)
         }
@@ -252,24 +262,19 @@ extension CodeSignature {
         }
     }
 
-    private static func securityTask(of process: ProcessInstance) throws(CodeSigningFailure) -> SecTask {
-        let token: audit_token_t
+    private static func auditToken(of process: ProcessInstance) throws(CodeSigningFailure) -> audit_token_t {
         do throws(ProcessFailure) {
-            token = try process.auditToken()
+            return try process.auditToken()
         } catch  where error.reason == .system(.noSuchProcess) {
             throw CodeSigningFailure(subject: process.rawValue, reason: .system(.noSuchProcess))
         } catch {
             throw CodeSigningFailure(subject: process.rawValue, reason: .process(error))
         }
-        guard let task = SecTaskCreateWithAuditToken(nil, token) else { throw CodeSigningFailure(subject: process.rawValue, reason: .system(.noMemory)) }
-        return task
     }
 
-    private static func decodeEntitlements(_ entitlements: Any?, subject: String) throws(CodeSigningFailure) -> [String: JSONValue] {
-        do {
-            return try PropertyListDecoder().decode([String: JSONValue].self, from: PropertyListSerialization.data(fromPropertyList: entitlements ?? [String: Any](), format: .binary, options: 0))
-        } catch {
-            throw CodeSigningFailure(subject: subject, error)
-        }
+    private static func securityTask(of process: ProcessInstance) throws(CodeSigningFailure) -> SecTask {
+        let token = try auditToken(of: process)
+        guard let task = SecTaskCreateWithAuditToken(nil, token) else { throw CodeSigningFailure(subject: process.rawValue, reason: .system(.noMemory)) }
+        return task
     }
 }

@@ -43,7 +43,7 @@ extension LoginSession {
     }
 
     package static func changes() -> some AsyncSequence<Self, Never> & Sendable {
-        changes(extraTriggers: AsyncStream<Void> { continuation in continuation.finish() })
+        changes(extraTriggers: [Void]().async)
     }
 
     package static func changes<S: AsyncSequence<Void, Never> & Sendable>(extraTriggers: S) -> some AsyncSequence<Self, Never> & Sendable {

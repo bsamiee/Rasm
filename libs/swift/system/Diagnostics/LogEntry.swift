@@ -226,11 +226,17 @@ extension LogEntry {
         let ran: (status: TerminationStatus, standardError: String)
         do {
             let result = try await Subprocess.run(log, input: .none, output: .sequence, error: .string(limit: 1 << 20)) { execution in
-                try await read(
-                    execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).dropFirst()
-                        .map { line throws -> Self in try decoder.decode(Self.self, from: Data(line.utf8)) }
-                        .mapError { error in DiagnosticFailure(subject: source.subject, error) }
-                )
+                do {
+                    try await read(
+                        execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).dropFirst()
+                            .filter { line in !line.isEmpty }
+                            .map { line throws -> Self in try decoder.decode(Self.self, from: Data(line.utf8)) }
+                            .mapError { error in DiagnosticFailure(subject: source.subject, error) }
+                    )
+                } catch {
+                    try? execution.send(signal: .terminate)
+                    throw error
+                }
                 try execution.send(signal: .terminate)
             }
             ran = (result.terminationStatus, result.standardError)

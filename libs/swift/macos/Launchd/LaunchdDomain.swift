@@ -6,7 +6,7 @@ import XPC
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct LaunchdDomain: Equatable, Hashable, Sendable {
+package struct LaunchdDomain: CustomStringConvertible, Equatable, Hashable, Sendable {
     package struct ServiceSummary: Equatable, Hashable, Sendable {
         package let label: String
         package let pid: pid_t?
@@ -69,47 +69,45 @@ extension LaunchdDomain {
 
     @discardableResult
     package func kickstart(label: String, kill: Bool = false, suspended: Bool = false, unthrottle: Bool = false) throws(LaunchdFailure) -> pid_t? {
-        let message = makeRequest(label: label)
-        if kill { unsafe xpc_dictionary_set_bool(message, "kill", true) }
-        if suspended { unsafe xpc_dictionary_set_bool(message, "suspended", true) }
-        if unthrottle { unsafe xpc_dictionary_set_bool(message, "unthrottle", true) }
-        let reply = try send(subsystem: Self.subsystemService, routine: Self.routineKickstart, message: message, subject: "\(description)/\(label)")
+        let reply = try send(subsystem: Self.subsystemService, routine: Self.routineKickstart, subject: "\(description)/\(label)", label: label) { message in
+            if kill { unsafe xpc_dictionary_set_bool(message, "kill", true) }
+            if suspended { unsafe xpc_dictionary_set_bool(message, "suspended", true) }
+            if unthrottle { unsafe xpc_dictionary_set_bool(message, "unthrottle", true) }
+        }
         let spawned = unsafe xpc_dictionary_get_int64(reply, "pid")
         return spawned > 0 ? pid_t(spawned) : nil
     }
 
     package func bootstrap(paths: [FilePath]) throws(LaunchdFailure) {
-        let message = makeRequest()
-        let array = xpc_array_create(nil, 0)
-        for path in paths { unsafe xpc_array_set_string(array, XPC_ARRAY_APPEND, path.string) }
-        unsafe xpc_dictionary_set_value(message, "paths", array)
-        unsafe xpc_dictionary_set_bool(message, "by-cli", true)
-        let reply = try send(subsystem: Self.subsystemDomain, routine: Self.routineBootstrap, message: message, subject: description)
-        let status = Int32(unsafe xpc_dictionary_get_int64(reply, "bootstrap-error"))
-        if status != 0 { throw LaunchdFailure(subject: description, xpcError: status) }
+        let reply = try send(subsystem: Self.subsystemDomain, routine: Self.routineBootstrap, subject: description) { message in
+            let array = xpc_array_create(nil, 0)
+            for path in paths { unsafe xpc_array_set_string(array, XPC_ARRAY_APPEND, path.string) }
+            unsafe xpc_dictionary_set_value(message, "paths", array)
+            unsafe xpc_dictionary_set_bool(message, "by-cli", true)
+        }
+        try Self.checkBatchReply(reply, key: "bootstrap-error", subject: description)
     }
 
     package func bootout(paths: [FilePath], wait: Bool = false) throws(LaunchdFailure) {
-        let message = makeRequest()
-        let array = xpc_array_create(nil, 0)
-        for path in paths { unsafe xpc_array_set_string(array, XPC_ARRAY_APPEND, path.string) }
-        unsafe xpc_dictionary_set_value(message, "paths", array)
-        unsafe xpc_dictionary_set_bool(message, "by-cli", true)
-        unsafe xpc_dictionary_set_bool(message, "wait", wait)
-        unsafe xpc_dictionary_set_bool(message, "no-einprogress", !wait)
-        let reply = try send(subsystem: Self.subsystemDomain, routine: Self.routineBootout, message: message, subject: description)
-        let status = Int32(unsafe xpc_dictionary_get_int64(reply, "bootout-error"))
-        if status != 0 { throw LaunchdFailure(subject: description, xpcError: status) }
+        let reply = try send(subsystem: Self.subsystemDomain, routine: Self.routineBootout, subject: description) { message in
+            let array = xpc_array_create(nil, 0)
+            for path in paths { unsafe xpc_array_set_string(array, XPC_ARRAY_APPEND, path.string) }
+            unsafe xpc_dictionary_set_value(message, "paths", array)
+            unsafe xpc_dictionary_set_bool(message, "by-cli", true)
+            unsafe xpc_dictionary_set_bool(message, "wait", wait)
+            unsafe xpc_dictionary_set_bool(message, "no-einprogress", !wait)
+        }
+        try Self.checkBatchReply(reply, key: "bootout-error", subject: description)
     }
 
     package func bootout(label: String, wait: Bool = false) throws(LaunchdFailure) {
-        let message = makeRequest(label: label)
-        unsafe xpc_dictionary_set_bool(message, "by-cli", true)
-        unsafe xpc_dictionary_set_bool(message, "wait", wait)
-        unsafe xpc_dictionary_set_bool(message, "no-einprogress", !wait)
-        let reply = try send(subsystem: Self.subsystemDomain, routine: Self.routineBootout, message: message, subject: "\(description)/\(label)")
-        let status = Int32(unsafe xpc_dictionary_get_int64(reply, "bootout-error"))
-        if status != 0 { throw LaunchdFailure(subject: "\(description)/\(label)", xpcError: status) }
+        let subject = "\(description)/\(label)"
+        let reply = try send(subsystem: Self.subsystemDomain, routine: Self.routineBootout, subject: subject, label: label) { message in
+            unsafe xpc_dictionary_set_bool(message, "by-cli", true)
+            unsafe xpc_dictionary_set_bool(message, "wait", wait)
+            unsafe xpc_dictionary_set_bool(message, "no-einprogress", !wait)
+        }
+        try Self.checkBatchReply(reply, key: "bootout-error", subject: subject)
     }
 
     package func enable(label: String) throws(LaunchdFailure) {
@@ -121,14 +119,13 @@ extension LaunchdDomain {
     }
 
     package func kill(label: String, signal: Int32) throws(LaunchdFailure) {
-        let message = makeRequest(label: label)
-        unsafe xpc_dictionary_set_int64(message, "signal", Int64(signal))
-        _ = try send(subsystem: Self.subsystemDomain, routine: Self.routineKill, message: message, subject: "\(description)/\(label)")
+        _ = try send(subsystem: Self.subsystemDomain, routine: Self.routineKill, subject: "\(description)/\(label)", label: label) { message in
+            unsafe xpc_dictionary_set_int64(message, "signal", Int64(signal))
+        }
     }
 
     package func list() throws(LaunchdFailure) -> [ServiceSummary] {
-        let message = makeRequest()
-        let reply = try send(subsystem: Self.subsystemDomain, routine: Self.routineList, message: message, subject: description)
+        let reply = try send(subsystem: Self.subsystemDomain, routine: Self.routineList, subject: description)
         guard let services = unsafe xpc_dictionary_get_value(reply, "services"), unsafe xpc_get_type(services) == XPC_TYPE_DICTIONARY else { return [] }
         var summaries: [ServiceSummary] = []
         _ = unsafe xpc_dictionary_apply(services) { key, value in
@@ -143,35 +140,52 @@ extension LaunchdDomain {
     }
 
     package func environment(_ key: String) throws(LaunchdFailure) -> String? {
-        let message = makeRequest()
-        unsafe xpc_dictionary_set_string(message, "envvar", key)
-        let reply = try send(subsystem: Self.subsystemDomain, routine: Self.routineGetEnvironment, message: message, subject: key)
+        let reply = try send(subsystem: Self.subsystemDomain, routine: Self.routineGetEnvironment, subject: key) { message in
+            unsafe xpc_dictionary_set_string(message, "envvar", key)
+        }
         return unsafe xpc_dictionary_get_string(reply, "value").map { pointer in unsafe String(cString: pointer) }
     }
 
     package func setEnvironment(_ values: [String: String?]) throws(LaunchdFailure) {
-        let message = makeRequest()
-        let envvars = xpc_dictionary_create(nil, nil, 0)
-        for (key, value) in values {
-            if let value {
-                unsafe xpc_dictionary_set_string(envvars, key, value)
-            } else {
-                unsafe xpc_dictionary_set_value(envvars, key, xpc_null_create())
+        _ = try send(subsystem: Self.subsystemDomain, routine: Self.routineSetEnvironment, subject: description) { message in
+            let envvars = xpc_dictionary_create(nil, nil, 0)
+            for (key, value) in values {
+                if let value {
+                    unsafe xpc_dictionary_set_string(envvars, key, value)
+                } else {
+                    unsafe xpc_dictionary_set_value(envvars, key, xpc_null_create())
+                }
             }
+            unsafe xpc_dictionary_set_value(message, "envvars", envvars)
         }
-        unsafe xpc_dictionary_set_value(message, "envvars", envvars)
-        _ = try send(subsystem: Self.subsystemDomain, routine: Self.routineSetEnvironment, message: message, subject: description)
     }
 
     // --- [TRANSPORT]
 
     private func setEnabled(_ enabled: Bool, label: String) throws(LaunchdFailure) {
-        let message = makeRequest()
-        let names = xpc_array_create(nil, 0)
-        unsafe xpc_array_set_string(names, XPC_ARRAY_APPEND, label)
-        unsafe xpc_dictionary_set_value(message, "names", names)
         let routine = enabled ? Self.routineEnable : Self.routineDisable
-        _ = try send(subsystem: Self.subsystemDomain, routine: routine, message: message, subject: "\(description)/\(label)")
+        _ = try send(subsystem: Self.subsystemDomain, routine: routine, subject: "\(description)/\(label)") { message in
+            let names = xpc_array_create(nil, 0)
+            unsafe xpc_array_set_string(names, XPC_ARRAY_APPEND, label)
+            unsafe xpc_dictionary_set_value(message, "names", names)
+        }
+    }
+
+    private static func checkBatchReply(_ reply: xpc_object_t, key: String, subject: String) throws(LaunchdFailure) {
+        if let errors = unsafe xpc_dictionary_get_value(reply, "errors"), unsafe xpc_get_type(errors) == XPC_TYPE_DICTIONARY {
+            var first: (path: String, code: Int32)?
+            _ = unsafe xpc_dictionary_apply(errors) { entry, value in
+                let code = Int32(truncatingIfNeeded: xpc_int64_get_value(value))
+                if code != 0 {
+                    first = (unsafe String(cString: entry), code)
+                    return false
+                }
+                return true
+            }
+            if let first { throw LaunchdFailure(subject: first.path, xpcError: first.code) }
+        }
+        let status = Int32(truncatingIfNeeded: unsafe xpc_dictionary_get_int64(reply, key))
+        if status != 0 { throw LaunchdFailure(subject: subject, xpcError: status) }
     }
 
     private static func bootstrapPort() -> mach_port_t {
@@ -180,7 +194,7 @@ extension LaunchdDomain {
         return port
     }
 
-    private func makeRequest(label: String? = nil) -> xpc_object_t {
+    private func makeRequest(port: mach_port_t, label: String?) -> xpc_object_t {
         let message = xpc_dictionary_create(nil, nil, 0)
         switch target {
             case .system:
@@ -203,8 +217,6 @@ extension LaunchdDomain {
                     unsafe xpc_dictionary_set_uint64(message, "type", 1)
                     unsafe xpc_dictionary_set_uint64(message, "handle", 0)
                 } else {
-                    let port = Self.bootstrapPort()
-                    defer { if port != mach_port_t(MACH_PORT_NULL) { _ = unsafe mach_port_deallocate(mach_task_self_, port) } }
                     unsafe xpc_dictionary_set_uint64(message, "type", 7)
                     unsafe xpc_dictionary_set_uint64(message, "handle", 0)
                     unsafe xpc_dictionary_set_mach_send(message, "domain-port", port)
@@ -215,20 +227,28 @@ extension LaunchdDomain {
         return message
     }
 
-    private func send(subsystem: UInt64, routine: UInt64, message: xpc_object_t, subject: String) throws(LaunchdFailure) -> xpc_object_t {
+    private func send(
+        subsystem: UInt64,
+        routine: UInt64,
+        subject: String,
+        label: String? = nil,
+        configure: (xpc_object_t) -> Void = { _ in },
+    ) throws(LaunchdFailure) -> xpc_object_t {
         let port = Self.bootstrapPort()
         guard port != mach_port_t(MACH_PORT_NULL) else { throw LaunchdFailure(subject: subject, reason: .pipeUnavailable) }
         defer { _ = unsafe mach_port_deallocate(mach_task_self_, port) }
         guard let pipe = xpc_pipe_create_from_port(port, 0) else {
             throw LaunchdFailure(subject: subject, reason: .pipeUnavailable)
         }
+        let message = makeRequest(port: port, label: label)
+        configure(message)
         unsafe xpc_dictionary_set_uint64(message, "subsystem", subsystem)
         unsafe xpc_dictionary_set_uint64(message, "routine", routine)
         var reply: xpc_object_t?
         let status: Int32 = unsafe _xpc_pipe_interface_routine(pipe, routine, message, &reply, 0)
         guard status == 0 else { throw LaunchdFailure(subject: subject, xpcError: status) }
         guard let reply else { throw LaunchdFailure(subject: subject, reason: .pipeUnavailable) }
-        let replyError = Int32(unsafe xpc_dictionary_get_int64(reply, "error"))
+        let replyError = Int32(truncatingIfNeeded: unsafe xpc_dictionary_get_int64(reply, "error"))
         guard replyError == 0 else { throw LaunchdFailure(subject: subject, xpcError: replyError) }
         return reply
     }

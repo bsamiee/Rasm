@@ -8,7 +8,7 @@ import launch
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct LaunchdPlist: Codable, Equatable, Sendable {
-    // --- [NESTED_TYPES]
+    // --- [TYPES]
 
     @CasePathable
     package enum ExitTimeOut: Codable, Equatable, Sendable {
@@ -31,7 +31,7 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
             switch self {
                 case .systemDefined: try container.encode(-1)
                 case .infinite: try container.encode(0)
-                case .bounded(let duration): try container.encode(Int(duration.components.seconds))
+                case .bounded(let duration): try container.encode(max(1, Int(duration.components.seconds)))
             }
         }
     }
@@ -258,7 +258,7 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         }
     }
 
-    // --- [PROPERTIES]
+    // --- [STATE]
 
     package var label: String
     package var disabled: Bool?
@@ -330,11 +330,7 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         exitTimeOut = try fields.decodeIfPresent(ExitTimeOut.self, forKey: .exitTimeOut)
         throttleInterval = try fields.decodeIfPresent(Int.self, forKey: .throttleInterval)
         startInterval = try fields.decodeIfPresent(Int.self, forKey: .startInterval)
-        if let intervals = try? fields.decodeIfPresent([CalendarInterval].self, forKey: .startCalendarInterval) {
-            startCalendarInterval = intervals
-        } else if let single = try fields.decodeIfPresent(CalendarInterval.self, forKey: .startCalendarInterval) {
-            startCalendarInterval = [single]
-        }
+        startCalendarInterval = try Self.decodeOneOrMany(CalendarInterval.self, from: fields, forKey: .startCalendarInterval)
         watchPaths = try fields.decodeIfPresent([String].self, forKey: .watchPaths)
         queueDirectories = try fields.decodeIfPresent([String].self, forKey: .queueDirectories)
         sockets = try fields.decodeIfPresent([String: Socket].self, forKey: .sockets)
@@ -346,10 +342,19 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         processType = try fields.decodeIfPresent(String.self, forKey: .processType)
         enableTransactions = try fields.decodeIfPresent(Bool.self, forKey: .enableTransactions)
         enablePressuredExit = try fields.decodeIfPresent(Bool.self, forKey: .enablePressuredExit)
-        if let list = try? fields.decodeIfPresent([String].self, forKey: .associatedBundleIdentifiers) {
-            associatedBundleIdentifiers = list
-        } else if let single = try fields.decodeIfPresent(String.self, forKey: .associatedBundleIdentifiers) {
-            associatedBundleIdentifiers = [single]
+        associatedBundleIdentifiers = try Self.decodeOneOrMany(String.self, from: fields, forKey: .associatedBundleIdentifiers)
+    }
+
+    private static func decodeOneOrMany<Element: Decodable>(
+        _: Element.Type,
+        from fields: KeyedDecodingContainer<CodingKeys>,
+        forKey key: CodingKeys,
+    ) throws -> [Element]? {
+        guard fields.contains(key), try !fields.decodeNil(forKey: key) else { return nil }
+        do {
+            return try fields.decode([Element].self, forKey: key)
+        } catch DecodingError.typeMismatch {
+            return [try fields.decode(Element.self, forKey: key)]
         }
     }
 
@@ -408,19 +413,17 @@ extension LaunchdPlist {
     }
 
     package func resolveExecutable(in bundle: URL? = nil) -> FilePath? {
-        switch (bundleProgram, program, programArguments?.first) {
-            case (let relative?, _, _):
-                bundle.map { bundle in FilePath(bundle.path(percentEncoded: false)).appending(relative) }
-            case (nil, let absolute?, _) where FilePath(absolute).isAbsolute:
-                FilePath(absolute)
-            case (nil, nil, let name?) where FilePath.Component(name) != nil:
-                _PATH_STDPATH.split(separator: ":").lazy
-                    .map { directory in FilePath(String(directory)).appending(name) }
-                    .first { path in unsafe access(path.string, X_OK) == 0 }
-            case (nil, nil, let argument?):
-                FilePath(workingDirectory ?? "/").pushing(FilePath(argument))
-            default:
-                nil
+        if let relative = bundleProgram {
+            return bundle.map { bundle in FilePath(bundle.path(percentEncoded: false)).appending(relative) }
         }
+        guard let target = program ?? programArguments?.first else { return nil }
+        let path = FilePath(target)
+        if path.isAbsolute { return path }
+        if FilePath.Component(target) != nil {
+            return _PATH_STDPATH.split(separator: ":").lazy
+                .map { directory in FilePath(String(directory)).appending(target) }
+                .first { candidate in unsafe access(candidate.string, X_OK) == 0 }
+        }
+        return FilePath(workingDirectory ?? "/").pushing(path)
     }
 }

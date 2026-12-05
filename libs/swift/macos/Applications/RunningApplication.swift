@@ -24,8 +24,8 @@ package struct RunningApplication: Hashable, Sendable {
     package var activationPolicy: NSApplication.ActivationPolicy { application.activationPolicy }
 
     package init(_ application: NSRunningApplication) throws(ApplicationsFailure) {
-        let name = application.localizedName ?? application.bundleIdentifier ?? "the application"
-        guard !application.isTerminated else { throw ApplicationsFailure(subject: name, reason: .notRunning) }
+        let name = application.localizedName ?? application.bundleIdentifier ?? "process \(application.processIdentifier)"
+        guard !application.isTerminated, application.processIdentifier > 0 else { throw ApplicationsFailure(subject: name, reason: .notRunning) }
         do throws(Errno) {
             process = try ProcessInstance(of: application.processIdentifier)
         } catch {
@@ -72,12 +72,18 @@ extension RunningApplication {
         until deadline: C.Instant,
         clock: C,
     ) async -> Bool {
+        guard application[keyPath: property] != target else { return true }
+        let remaining = clock.now.duration(to: deadline)
+        guard remaining > .zero else { return false }
         let (matched, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let observation = application.observe(property, options: [.initial, .new]) { _, change in
-            if change.newValue == target { continuation.yield(true) }
+            if change.newValue == target {
+                continuation.yield(true)
+                continuation.finish()
+            }
         }
         defer { observation.invalidate() }
-        let expired = AsyncTimerSequence(interval: clock.now.duration(to: deadline), clock: clock).prefix(1).map { _ in false }
+        let expired = AsyncTimerSequence(interval: remaining, clock: clock).prefix(1).map { _ in false }
         return await merge(matched, expired).first { _ in true } ?? false
     }
 

@@ -33,7 +33,11 @@ extension HostInfo.PerformanceLevel {
     init(level: Int32) throws(HostFailure) {
         func count(_ field: String) throws(HostFailure) -> Int { try Int(Sysctl.value("hw.perflevel\(level).\(field)", Int32())) }
         func cache(_ field: String) throws(HostFailure) -> Int? {
-            do throws(HostFailure) { return try count(field) } catch  where error.reason == .system(.invalidArgument) { return nil }
+            do throws(HostFailure) {
+                return try count(field)
+            } catch  where error.reason == .system(.invalidArgument) || error.reason == .system(.noSuchFileOrDirectory) {
+                return nil
+            }
         }
         try self.init(
             name: Sysctl.string("hw.perflevel\(level).name"),

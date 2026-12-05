@@ -187,12 +187,18 @@ extension NSRunningApplication {
         until deadline: C.Instant,
         clock: C,
     ) async -> Bool {
+        guard self[keyPath: property] != target else { return true }
+        let remaining = clock.now.duration(to: deadline)
+        guard remaining > .zero else { return false }
         let (matched, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let observation = observe(property, options: [.initial, .new]) { _, change in
-            if change.newValue == target { continuation.yield(true) }
+            if change.newValue == target {
+                continuation.yield(true)
+                continuation.finish()
+            }
         }
         defer { observation.invalidate() }
-        let expired = AsyncTimerSequence(interval: clock.now.duration(to: deadline), clock: clock).prefix(1).map { _ in false }
+        let expired = AsyncTimerSequence(interval: remaining, clock: clock).prefix(1).map { _ in false }
         return await merge(matched, expired).first { _ in true } ?? false
     }
 }

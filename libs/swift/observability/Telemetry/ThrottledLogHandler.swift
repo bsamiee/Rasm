@@ -19,11 +19,15 @@ private enum Diagnostic: Hashable, Sendable {
 package struct ThrottledLogHandler: LogHandler {
     // --- [STATE]
 
-    package var logLevel: Logger.Level = .trace
     private var handler: any LogHandler
     private let occurrences = OSAllocatedUnfairLock(initialState: [Diagnostic: Int]())
 
     package init(_ handler: any LogHandler) { self.handler = handler }
+
+    package var logLevel: Logger.Level {
+        get { handler.logLevel }
+        set { handler.logLevel = newValue }
+    }
 
     package var metadata: Logger.Metadata {
         get { handler.metadata }
@@ -46,8 +50,9 @@ package struct ThrottledLogHandler: LogHandler {
         guard handler.logLevel <= event.level else { return }
         let diagnostic = event.error.map { error in Diagnostic(error as NSError) } ?? .message(event.message.description, metadata: metadata.mapValues(\.description))
         let count = occurrences.withLock { occurrences in
-            occurrences[diagnostic, default: 0] += 1
-            return occurrences[diagnostic, default: 0]
+            let next = (occurrences[diagnostic] ?? 0) + 1
+            occurrences[diagnostic] = next
+            return next
         }
         guard count.nonzeroBitCount == 1 else { return }
         var passed = event

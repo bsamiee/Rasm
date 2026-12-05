@@ -82,8 +82,8 @@ extension PowerSources {
         guard let list = unsafe IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [AnyObject] else { throw HostFailure(subject: "IOPSCopyPowerSourcesList", reason: .absent) }
         let remaining: Duration? =
             switch IOPSGetTimeRemainingEstimate() {
-                case kIOPSTimeRemainingUnknown, kIOPSTimeRemainingUnlimited: nil
-                case let seconds: .seconds(seconds)
+                case let seconds where seconds >= 0: .seconds(seconds)
+                default: nil
             }
         let provider: Provider =
             switch unsafe IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String? {

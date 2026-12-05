@@ -1,5 +1,6 @@
 import Darwin
 package import Dispatch
+import Files
 import Foundation
 import Processes
 import Synchronization
@@ -16,7 +17,8 @@ package enum LaunchdCheckIn {
         let process: pid_t = getpid()
         let executable: FilePath
         do throws(Errno) {
-            executable = try ProcessInstance(of: process).executable()
+            let raw = try ProcessInstance(of: process).executable()
+            executable = try URL(filePath: raw.string).canonical().filePath
         } catch {
             throw LaunchdFailure(subject: String(process), reason: .system(error))
         }
@@ -38,6 +40,7 @@ package enum LaunchdCheckIn {
             let status: Int32 = unsafe launch_activate_socket(name, slot.baseAddress, &count)
             switch status {
                 case 0:
+                    guard count > 0 else { return [] }
                     defer { unsafe free(slot[0]) }
                     return unsafe UnsafeBufferPointer(start: slot[0], count: count).map(FileDescriptor.init(rawValue:))
                 case ESRCH:

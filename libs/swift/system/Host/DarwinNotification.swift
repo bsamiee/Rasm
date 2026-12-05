@@ -123,6 +123,10 @@ package struct DarwinNotification: ~Copyable, Sendable {
 
     package static func observe(_ names: [String]) throws(Failure) -> AsyncStream<Void> {
         let (wakes, delivery) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        guard !names.isEmpty else {
+            delivery.finish()
+            return wakes
+        }
         var registered: [Int32] = []
         registered.reserveCapacity(names.count)
         for name in names {
