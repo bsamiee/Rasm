@@ -1,36 +1,25 @@
-import { Array, Effect, Option, Order, Record, Schema } from 'effect';
-import { _collections, type CustomPlugin, optimize, type PluginConfig, type XastChild, type XastElement } from 'svgo';
+import { Array, Effect, Option, Order, Record, Result, Schema } from 'effect';
+import { _collections, type CustomPlugin, optimize, type XastChild, type XastElement } from 'svgo';
 import { IconographyError } from '#/error';
 import { Master } from '#/master';
 import { rewriteStylesheets } from '#/sprite/stylesheet';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Style = Parameters<typeof rewriteStylesheets>[0][number];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const URL_REF = /url\(\s*(?:(?<quote>['"])#(?<quoted>[^'"]+)\k<quote>|#(?<bare>[^)\s]+))\s*\)/gu;
 const SMIL_REF = /(?<=^|[;\s])(?<id>[A-Za-z_][A-Za-z0-9._-]*)\.(?<event>begin|end)\b/gu;
-const ARIA_IDREFS = new Set(['aria-labelledby', 'aria-describedby']);
-const SMIL_ATTRS = new Set(['begin', 'end']);
 const DEFINITION_ELEMENTS = (_collections.elemsGroups['nonRendering'] ?? new Set<string>()).union(_collections.elemsGroups['paintServer'] ?? new Set<string>()).difference(new Set(['symbol']));
 const SYMBOL_ATTRIBUTES = _collections.inheritableAttrs.union(new Set(['class', 'clip-path', 'filter', 'mask', 'opacity', 'overflow', 'preserveAspectRatio', 'style', 'xml:lang', 'xml:space'])).difference(new Set(['color-profile', 'glyph-orientation-horizontal', 'glyph-orientation-vertical', 'transform']));
-const SPRITE_SHELL = '<svg xmlns="http://www.w3.org/2000/svg"/>';
-const PRESET_DEFAULT: PluginConfig = {
-    name: 'preset-default',
-    params: { overrides: { mergeStyles: false, inlineStyles: false, minifyStyles: false, cleanupIds: false, removeUnknownsAndDefaults: { defaultAttrs: false } } },
-};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const XmlId = Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9._-]*$/u));
 const SymbolName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._-]+$/u));
 const Prefix = Schema.Union([Schema.Literal(''), XmlId]);
-const decodeXmlId = Schema.decodeUnknownOption(XmlId);
-const decodeSymbolName = Schema.decodeUnknownOption(SymbolName);
-const decodePrefix = Schema.decodeUnknownOption(Prefix);
+const decodeXmlId = Schema.decodeOption(XmlId);
+const decodeSymbolName = Schema.decodeOption(SymbolName);
+const decodePrefix = Schema.decodeOption(Prefix);
 
 class Sprite extends Schema.Class<Sprite, { readonly brand: unique symbol }>('Sprite')({
     svg: Schema.NonEmptyString,
@@ -53,31 +42,26 @@ class Sprite extends Schema.Class<Sprite, { readonly brand: unique symbol }>('Sp
                 return IconographyError.of({ _tag: 'Unsupported', detail: `invalid symbol name '${name}'` }, name)();
             }
             const symbolId = `${prefix}${name}`;
-            if (Option.isNone(decodeXmlId(symbolId))) {
-                return IconographyError.of({ _tag: 'Unsupported', detail: `invalid symbol id '${symbolId}'` }, name)();
-            }
-            return Effect.succeed({ name, symbolId, master });
+            return Option.isSome(decodeXmlId(symbolId)) ? Effect.succeed({ name, symbolId, master }) : IconographyError.of({ _tag: 'Unsupported', detail: `invalid symbol id '${symbolId}'` }, name)();
         });
-        const allSymbolIds = validated.map(({ symbolId }) => symbolId);
+        const symbolIds = validated.map(({ symbolId }) => symbolId);
         const optimizeFlag = options?.optimize === true;
-        const extracted = yield* Effect.forEach(validated, (entry, index) => extractSymbol(entry, allocateInternalPrefix(index, allSymbolIds), optimizeFlag));
-        const namespaces = yield* mergeNamespaces(extracted);
-        const defsNodes = extracted.flatMap(({ defs }) => defs);
-        const symbolNodes: readonly XastElement[] = extracted.map(({ symbolId, master, attributes, children }) => ({
-            type: 'element',
-            name: 'symbol',
-            attributes: {
-                id: symbolId,
-                viewBox: `${master.viewBox.x} ${master.viewBox.y} ${master.viewBox.width} ${master.viewBox.height}`,
-                ...attributes,
-            },
-            children,
-        }));
-        const svg = yield* assembleSprite(defsNodes, symbolNodes, namespaces);
+        const extracted = yield* Effect.forEach(validated, (entry, index) => extractSymbol(entry, index, symbolIds, optimizeFlag));
+        const namespaces = new Map<string, string>();
+        for (const [name, attr, uri] of extracted.flatMap(({ namespaces: ns }) => ns)) {
+            if (namespaces.getOrInsert(attr, uri) !== uri) {
+                return yield* IconographyError.of({ _tag: 'Unsupported', detail: `conflicting namespace '${attr}'` }, name)();
+            }
+        }
+        const svg = yield* assembleSprite(
+            extracted.flatMap(({ defs }) => defs),
+            extracted.map(({ symbol }) => symbol),
+            namespaces,
+        );
         return Sprite.make({
             svg,
             prefix,
-            symbols: Record.fromEntries(extracted.map(({ name, master }) => [name, master.viewBox] as const)),
+            symbols: Record.fromEntries(validated.map(({ name, master }) => [name, master.viewBox] as const)),
         });
     });
 
@@ -94,95 +78,40 @@ class Sprite extends Schema.Class<Sprite, { readonly brand: unique symbol }>('Sp
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [SYMBOL_EXTRACTION]
-
 const isXastElement = (child: XastChild): child is XastElement => child.type === 'element';
 
-const allocateInternalPrefix = (index: number, symbolIds: readonly string[]) => {
-    let candidate = `_s${index}_`;
-    let salt = 0;
-    while (symbolIds.some((symbolId) => symbolId.startsWith(candidate))) {
-        salt += 1;
-        candidate = `_s${index}_${salt}_`;
-    }
-    return candidate;
-};
-
-const mergeNamespaces = Effect.fnUntraced(function* (extracted: readonly { readonly name: string; readonly namespaces: readonly (readonly [string, string])[] }[]) {
-    const namespaces = new Map<string, string>();
-    for (const { name, namespaces: entries } of extracted) {
-        const conflict = entries.find(([attr, uri]) => {
-            const existing = namespaces.get(attr);
-            return existing !== undefined && existing !== uri;
-        });
-        if (conflict !== undefined) {
-            return yield* IconographyError.of({ _tag: 'Unsupported', detail: `conflicting namespace '${conflict[0]}'` }, name)();
-        }
-        for (const [attr, uri] of entries) {
-            namespaces.set(attr, uri);
-        }
-    }
-    return namespaces;
-});
-
-const stripElementPrefix = (child: XastElement, nsPrefix: string) => {
-    const localXmlns = child.attributes['xmlns'];
-    if (localXmlns !== undefined && localXmlns !== SVG_NS) {
-        return;
-    }
-    if (child.name.startsWith(nsPrefix)) {
-        Object.assign(child, { name: child.name.slice(nsPrefix.length) });
-    }
-    stripSvgPrefix(child.children, nsPrefix);
-};
+const descendants = (children: readonly XastChild[]): readonly XastElement[] => children.filter(isXastElement).flatMap((child) => [child, ...descendants(child.children)]);
 
 const stripSvgPrefix = (children: readonly XastChild[], nsPrefix: string) => {
-    for (const child of children.filter(isXastElement)) {
-        stripElementPrefix(child, nsPrefix);
+    for (const child of children.filter((node): node is XastElement => isXastElement(node) && (node.attributes['xmlns'] === undefined || node.attributes['xmlns'] === SVG_NS))) {
+        if (child.name.startsWith(nsPrefix)) {
+            child.name = child.name.slice(nsPrefix.length);
+        }
+        stripSvgPrefix(child.children, nsPrefix);
     }
 };
 
 const normalizeNamespacesPlugin: CustomPlugin = {
     name: 'normalizeNamespaces',
-    fn: (_root, _params, info) =>
-        info.multipassCount > 0
-            ? null
-            : {
-                  element: {
-                      exit: (node, parentNode) => {
-                          if (parentNode.type !== 'root' || !node.name.endsWith(':svg')) {
-                              return;
-                          }
-                          const prefix = node.name.slice(0, node.name.indexOf(':'));
-                          const nsAttr = `xmlns:${prefix}`;
-                          if (node.attributes[nsAttr] !== SVG_NS) {
-                              return;
-                          }
-                          Object.assign(node, { name: 'svg' });
-                          Reflect.deleteProperty(node.attributes, nsAttr);
-                          Object.assign(node.attributes, { xmlns: SVG_NS });
-                          stripSvgPrefix(node.children, `${prefix}:`);
-                      },
-                  },
-              },
-};
-
-const collectIds = (children: readonly XastChild[], internalPrefix: string, idMap: Map<string, string>) => {
-    for (const child of children.filter(isXastElement)) {
-        const rawId = child.attributes['id'];
-        if (rawId !== undefined && rawId.length > 0 && !idMap.has(rawId)) {
-            idMap.set(rawId, `${internalPrefix}${rawId}`);
+    fn: (root, _params, info) => {
+        if (info.multipassCount > 0) {
+            return;
         }
-        collectIds(child.children, internalPrefix, idMap);
-    }
+        const node = root.children.find(isXastElement);
+        if (node === undefined || !node.name.endsWith(':svg')) {
+            return;
+        }
+        const prefix = node.name.slice(0, -4);
+        const nsAttr = `xmlns:${prefix}`;
+        if (node.attributes[nsAttr] !== SVG_NS) {
+            return;
+        }
+        node.name = 'svg';
+        Reflect.deleteProperty(node.attributes, nsAttr);
+        node.attributes['xmlns'] = SVG_NS;
+        stripSvgPrefix(node.children, `${prefix}:`);
+    },
 };
-
-const rewriteUrlRefs = (value: string, idMap: ReadonlyMap<string, string>) =>
-    value.replaceAll(URL_REF, (match, _quote, quoted: string | undefined, bare: string | undefined) => {
-        const target = quoted ?? bare;
-        const mapped = target === undefined ? undefined : idMap.get(target);
-        return mapped === undefined ? match : `url(#${mapped})`;
-    });
 
 const rewriteAttributeValue = (key: string, value: string, idMap: ReadonlyMap<string, string>): string | undefined => {
     if (key === 'id') {
@@ -193,154 +122,152 @@ const rewriteAttributeValue = (key: string, value: string, idMap: ReadonlyMap<st
         const mapped = trimmed.startsWith('#') ? idMap.get(trimmed.slice(1)) : undefined;
         return mapped === undefined ? undefined : `#${mapped}`;
     }
-    if (ARIA_IDREFS.has(key)) {
-        return value
-            .split(/\s+/u)
-            .map((token) => idMap.get(token) ?? token)
-            .join(' ');
+    if (key === 'aria-labelledby' || key === 'aria-describedby') {
+        return value.replaceAll(/\S+/gu, (token) => idMap.get(token) ?? token);
     }
-    if (SMIL_ATTRS.has(key)) {
-        return value.replaceAll(SMIL_REF, (match, id: string | undefined, event: string | undefined) => {
-            const mapped = id === undefined ? undefined : idMap.get(id);
-            return mapped === undefined || event === undefined ? match : `${mapped}.${event}`;
+    if (key === 'begin' || key === 'end') {
+        return value.replaceAll(SMIL_REF, (match, id: string, event: string) => {
+            const mapped = idMap.get(id);
+            return mapped === undefined ? match : `${mapped}.${event}`;
         });
     }
-    return key !== 'style' && value.includes('url(') ? rewriteUrlRefs(value, idMap) : undefined;
+    return key !== 'style' && value.includes('url(')
+        ? value.replaceAll(URL_REF, (match, _quote, quoted: string | undefined, bare: string | undefined) => {
+              const mapped = idMap.get(quoted ?? bare ?? '');
+              return mapped === undefined ? match : `url(#${mapped})`;
+          })
+        : undefined;
 };
 
-const rewriteElementAttributes = (attributes: Record<string, string>, idMap: ReadonlyMap<string, string>) => {
-    for (const [key, value] of Record.toEntries(attributes)) {
-        const rewritten = rewriteAttributeValue(key, value, idMap);
-        if (rewritten !== undefined) {
-            Object.assign(attributes, { [key]: rewritten });
-        }
-    }
-};
-
-const collectStyleAttribute = (attributes: Record<string, string>, styles: Style[]) => {
-    const { style } = attributes;
-    if (style !== undefined) {
-        styles.push({
-            source: style,
-            context: 'declarationList',
-            replace: (value) => {
-                Object.assign(attributes, { style: value });
-            },
-        });
-    }
-};
-
-const rewriteTree = (children: readonly XastChild[], idMap: ReadonlyMap<string, string>, styles: Style[]) => {
-    for (const child of children.filter(isXastElement)) {
-        rewriteElementAttributes(child.attributes, idMap);
-        collectStyleAttribute(child.attributes, styles);
-        if (child.name === 'style') {
-            const text = child.children.filter((node) => node.type === 'text' || node.type === 'cdata');
-            if (Array.isArrayNonEmpty(text)) {
-                styles.push({
-                    source: text.map(({ value }) => value).join(''),
-                    context: 'stylesheet',
-                    replace: (value) => {
-                        child.children = [{ type: 'text', value }, ...child.children.filter((node) => node.type !== 'text' && node.type !== 'cdata')];
-                    },
-                });
-            }
-        } else {
-            rewriteTree(child.children, idMap, styles);
-        }
-    }
-};
-
-const partitionRoot = (node: XastElement, symbolId: string, internalPrefix: string) => {
+const partitionRoot = (node: XastElement, symbolId: string, viewBox: Master['viewBox'], internalPrefix: string) => {
+    const elements = descendants(node.children);
     const rootId = node.attributes['id'];
-    const idMap = new Map(rootId === undefined ? [] : [[rootId, symbolId]]);
-    collectIds(node.children, internalPrefix, idMap);
-    const styles: Style[] = [];
-    collectStyleAttribute(node.attributes, styles);
-    rewriteTree(node.children, idMap, styles);
-    rewriteStylesheets(styles, symbolId, internalPrefix, idMap);
-    const attributes: Record<string, string> = {};
-    const namespaces: [string, string][] = [];
-    for (const [key, value] of Record.toEntries(node.attributes)) {
-        if (key.startsWith('xmlns:')) {
-            namespaces.push([key, value]);
-        } else if (SYMBOL_ATTRIBUTES.has(key)) {
-            attributes[key] = rewriteAttributeValue(key, value, idMap) ?? value;
+    const idMap = new Map(rootId !== undefined && rootId.length > 0 ? [[rootId, symbolId]] : []);
+    for (const element of elements) {
+        const { id } = element.attributes;
+        if (id !== undefined && id.length > 0) {
+            idMap.getOrInsert(id, `${internalPrefix}${id}`);
         }
     }
-    const defs: XastChild[] = [];
-    const children: XastChild[] = [];
-    for (const child of node.children) {
+    for (const element of elements) {
+        element.attributes = Record.map(element.attributes, (value, key) => rewriteAttributeValue(key, value, idMap) ?? value);
+    }
+    const inlineStyles = Array.filterMap([node, ...elements], (element) => {
+        const { style } = element.attributes;
+        return style === undefined
+            ? Result.failVoid
+            : Result.succeed({
+                  source: style,
+                  context: 'declarationList' as const,
+                  replace: (value: string) => {
+                      Object.assign(element.attributes, { style: value });
+                  },
+              });
+    });
+    const sheetStyles = Array.filterMap(elements, (element) => {
+        if (element.name !== 'style') {
+            return Result.failVoid;
+        }
+        const [chunks, other] = Array.partition(element.children, (child) => (child.type === 'text' || child.type === 'cdata' ? Result.succeed(child.value) : Result.fail(child)));
+        return Array.isArrayNonEmpty(chunks)
+            ? Result.succeed({
+                  source: chunks.join(''),
+                  context: 'stylesheet' as const,
+                  replace: (value: string) => {
+                      Object.assign(element, { children: [{ type: 'text', value }, ...other] satisfies XastChild[] });
+                  },
+              })
+            : Result.failVoid;
+    });
+    rewriteStylesheets([...inlineStyles, ...sheetStyles], symbolId, internalPrefix, idMap);
+    const attributes = Record.filterMap(node.attributes, (value, key) => (SYMBOL_ATTRIBUTES.has(key) ? Result.succeed(rewriteAttributeValue(key, value, idMap) ?? value) : Result.failVoid));
+    const [hoisted, children] = Array.partition(node.children, (child) => {
         if (isXastElement(child) && child.name === 'defs') {
-            namespaces.push(...Record.toEntries(child.attributes).filter(([key]) => key.startsWith('xmlns:')));
-            defs.push(...child.children);
-        } else if (isXastElement(child) && DEFINITION_ELEMENTS.has(child.name)) {
-            defs.push(child);
-        } else {
-            children.push(child);
+            return Result.succeed({ defs: child.children, namespaces: Record.toEntries(child.attributes).filter(([key]) => key.startsWith('xmlns:')) });
         }
-    }
-    return { attributes, namespaces, defs, children } as const;
+        return isXastElement(child) && DEFINITION_ELEMENTS.has(child.name) ? Result.succeed({ defs: [child], namespaces: [] }) : Result.fail(child);
+    });
+    const namespaces = [...Record.toEntries(node.attributes).filter(([key]) => key.startsWith('xmlns:')), ...hoisted.flatMap(({ namespaces: ns }) => ns)];
+    const symbol: XastElement = {
+        type: 'element',
+        name: 'symbol',
+        attributes: { id: symbolId, viewBox: `${viewBox.x} ${viewBox.y} ${viewBox.width} ${viewBox.height}`, ...attributes },
+        children,
+    };
+    return { namespaces, defs: hoisted.flatMap(({ defs }) => defs), symbol };
 };
 
-const extractSymbol = ({ name, symbolId, master }: { readonly name: string; readonly symbolId: string; readonly master: Master }, internalPrefix: string, optimizeFlag: boolean) =>
-    Effect.try({
+const extractSymbol = ({ name, symbolId, master }: { readonly name: string; readonly symbolId: string; readonly master: Master }, index: number, symbolIds: readonly string[], optimizeFlag: boolean) => {
+    let internalPrefix = `_s${index}_`;
+    let salt = 0;
+    while (symbolIds.some((id) => id.startsWith(internalPrefix))) {
+        salt += 1;
+        internalPrefix = `_s${index}_${salt}_`;
+    }
+    return Effect.try({
         try: () => {
-            const state: { captured: ReturnType<typeof partitionRoot> | undefined } = { captured: undefined };
+            const captured: ReturnType<typeof partitionRoot>[] = [];
             const capture: CustomPlugin = {
                 name: 'extractSymbol',
-                fn: () => ({
-                    element: {
-                        exit: (node, parentNode) => {
-                            if (parentNode.type === 'root' && node.name === 'svg') {
-                                state.captured = partitionRoot(node, symbolId, internalPrefix);
-                            }
-                        },
-                    },
-                }),
+                fn: (root) => {
+                    const svg = root.children.find(isXastElement);
+                    if (svg?.name === 'svg') {
+                        captured.push(partitionRoot(svg, symbolId, master.viewBox, internalPrefix));
+                    }
+                },
             };
-            if (optimizeFlag) {
-                const prepared = optimize(master.source, { multipass: true, plugins: [normalizeNamespacesPlugin, PRESET_DEFAULT] }).data;
-                optimize(prepared, { plugins: [capture] });
-            } else {
-                optimize(master.source, { plugins: [normalizeNamespacesPlugin, capture] });
-            }
-            if (state.captured === undefined) {
+            const source = optimizeFlag
+                ? optimize(master.source, {
+                      multipass: true,
+                      plugins: [
+                          normalizeNamespacesPlugin,
+                          {
+                              name: 'preset-default',
+                              params: { overrides: { mergeStyles: false, inlineStyles: false, minifyStyles: false, cleanupIds: false, removeUnknownsAndDefaults: { defaultAttrs: false } } },
+                          },
+                      ],
+                  }).data
+                : master.source;
+            optimize(source, { plugins: optimizeFlag ? [capture] : [normalizeNamespacesPlugin, capture] });
+            const [result] = captured;
+            if (result === undefined) {
                 throw new Error('missing svg root element');
             }
-            return { name, symbolId, master, ...state.captured };
+            return { ...result, namespaces: result.namespaces.map(([attr, uri]) => [name, attr, uri] as const) };
         },
         catch: IconographyError.of({ _tag: 'Render', tool: 'svgo' }, name),
     });
+};
 
 const assembleSprite = (defs: readonly XastChild[], symbols: readonly XastElement[], namespaces: ReadonlyMap<string, string>) =>
     Effect.try({
-        try: () => {
-            const assemble: CustomPlugin = {
-                name: 'assembleSprite',
-                fn: () => ({
-                    element: {
-                        exit: (node, parentNode) => {
-                            if (parentNode.type !== 'root' || node.name !== 'svg') {
-                                return;
-                            }
-                            Object.assign(node.attributes, {
-                                width: '0',
-                                height: '0',
-                                'aria-hidden': 'true',
-                                style: 'position:absolute;width:0;height:0;overflow:hidden',
-                                ...Object.fromEntries(namespaces),
+        try: () =>
+            optimize('<svg/>', {
+                plugins: [
+                    {
+                        name: 'assembleSprite',
+                        fn: (root) => {
+                            Object.assign(root, {
+                                children: [
+                                    {
+                                        type: 'element',
+                                        name: 'svg',
+                                        attributes: {
+                                            xmlns: SVG_NS,
+                                            width: '0',
+                                            height: '0',
+                                            'aria-hidden': 'true',
+                                            style: 'position:absolute;width:0;height:0;overflow:hidden',
+                                            ...Object.fromEntries(namespaces),
+                                        },
+                                        children: [...(defs.length > 0 ? [{ type: 'element', name: 'defs', attributes: {}, children: [...defs] } satisfies XastElement] : []), ...symbols],
+                                    } satisfies XastElement,
+                                ],
                             });
-                            if (defs.length > 0) {
-                                node.children.push({ type: 'element', name: 'defs', attributes: {}, children: [...defs] });
-                            }
-                            node.children.push(...symbols);
                         },
                     },
-                }),
-            };
-            return optimize(SPRITE_SHELL, { plugins: [assemble] }).data;
-        },
+                ],
+            }).data,
         catch: IconographyError.of({ _tag: 'Render', tool: 'svgo' }, 'sprite'),
     });
 
