@@ -1,4 +1,4 @@
-import { Format } from '@rasm/format';
+import { Format } from '@rasm/format/format';
 import { Array, Data, Match, Number, Option, Predicate, Record, Result, Schema, SchemaGetter, String, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -17,6 +17,7 @@ interface Row {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const INDENT = '  ';
+const AMBIGUOUS = /^\s|\s$|, |: |["\n]/u;
 const BUDGET = { page: 6000, pinned: 2 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -29,6 +30,7 @@ class ToolCall extends Data.Class<{ readonly tool: string; readonly arguments: S
 class Report extends Data.Class<{ readonly rows: readonly Row[]; readonly next?: ToolCall; readonly budget?: number }> {
     static readonly page: number = BUDGET.page;
     static readonly format = new Format({ locales: 'en', useGrouping: false, listType: 'unit', durationStyle: 'narrow' });
+    static readonly quoted = (text: string) => (AMBIGUOUS.test(text) ? `"${text}"` : text);
     static readonly of = (value: unknown): Report => new Report({ rows: describe(value, Option.none()) });
     static readonly schema: Schema.Codec<Report, string> = Schema.String.pipe(Schema.decodeTo(Schema.instanceOf(Report), { decode: SchemaGetter.forbidden(() => 'report text is encode-only'), encode: SchemaGetter.transform((report) => report.render()) }));
 
@@ -77,7 +79,7 @@ const describe = (value: unknown, label: Option.Option<string>): readonly Row[] 
         Match.when(isArray, (items) => {
             const rows = items.flatMap((item) => (Predicate.isObject(item) ? describeObject(item) : describe(item, Option.none())));
             const values = rows.flatMap(({ value: text }) => Array.fromNullishOr(text));
-            return rows.every((each) => Array.isReadonlyArrayEmpty(each.head) && each.rows === undefined) ? Array.match(values, { onEmpty: Array.empty, onNonEmpty: (texts) => [{ head, value: Report.format.list(texts.map(Format.quoted)) }] }) : under(rows);
+            return rows.every((each) => Array.isReadonlyArrayEmpty(each.head) && each.rows === undefined) ? Array.match(values, { onEmpty: Array.empty, onNonEmpty: (texts) => [{ head, value: Report.format.list(texts.map(Report.quoted)) }] }) : under(rows);
         }),
         Match.when(Predicate.isObject, (held) => under(Record.collect(held, (key, each) => describe(each, Option.some(String.noCase()(key)))).flat())),
         Match.orElse((): readonly Row[] => []),
@@ -85,7 +87,7 @@ const describe = (value: unknown, label: Option.Option<string>): readonly Row[] 
 };
 const describeObject = (item: unknown): readonly Row[] => {
     const [flat, nested] = Array.partition(describe(item, Option.none()), (each) => (each.rows === undefined ? Result.succeed(each) : Result.fail(each)));
-    const named = flat.map(({ head, value }) => [...head, ...Array.fromNullishOr(value).map(Format.quoted)]);
+    const named = flat.map(({ head, value }) => [...head, ...Array.fromNullishOr(value).map(Report.quoted)]);
     return Array.match(named, {
         onEmpty: () => nested,
         onNonEmpty: (parts) => [{ head: Array.headNonEmpty(parts), facts: Array.tailNonEmpty(parts).map((part) => part.join(' ')), ...(Array.isReadonlyArrayEmpty(nested) ? {} : { rows: nested }) }],

@@ -1,5 +1,4 @@
 import { Report } from '@rasm/agent-report';
-import { Format } from '@rasm/format';
 import type { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
@@ -182,7 +181,7 @@ const route = (read: InterfaceIndex, ref: typeof Element.Ref.Type) => HashMap.ge
 const narrow = (read: InterfaceIndex, elements: readonly Element[]): InterfaceIndex => ({ ...read, tree: { ...read.tree, elements }, unvisited: HashMap.empty() });
 const intern = (instance: Instance['instance'], node: Node) =>
     node.live ? Effect.succeed(node.element.ref) : AutomationClient.use((server) => server.intern({ instance, locators: [node.element.locator] })).pipe(Effect.flatMap((refs) => Effect.fromOption(Array.head(refs), () => new Cause.NoSuchElementError(`locator ${node.element.locator}: no reference interned`))));
-const caption = (kind: Container['kind'], title: Option.Option<string>, ref: Option.Option<number>) => [...Option.toArray(Option.map(ref, (held) => refer(kind, held))), String.noCase()(kind), ...Option.toArray(Option.map(title, Format.quoted))].join(' ');
+const caption = (kind: Container['kind'], title: Option.Option<string>, ref: Option.Option<number>) => [...Option.toArray(Option.map(ref, (held) => refer(kind, held))), String.noCase()(kind), ...Option.toArray(Option.map(title, Report.quoted))].join(' ');
 const show = (read: InterfaceIndex, locator: string) =>
     Option.toArray(Record.get(walk(read).located, locator))
         .flat()
@@ -195,7 +194,7 @@ const refuse = (read: InterfaceIndex, subject: string, locator: string, known: s
 };
 const seek = (read: InterfaceIndex, at: string, recalled: Option.Option<ReturnType<typeof remember>>): Result.Result<Node, ApplicationFailure | Unmatched> => {
     const { nodes, byRef, located } = walk(read);
-    const miss = (subject: string, candidates: readonly Node[]) => Result.fail(Unmatched.of({ subject, query: Option.some(at), candidates: Array.getSomes(candidates.map(({ token, live, path }) => Option.map(token, (held) => [held, ...(live ? Option.toArray(path) : [])].map(Format.quoted).join(' ')))) }));
+    const miss = (subject: string, candidates: readonly Node[]) => Result.fail(Unmatched.of({ subject, query: Option.some(at), candidates: Array.getSomes(candidates.map(({ token, live, path }) => Option.map(token, (held) => [held, ...(live ? Option.toArray(path) : [])].map(Report.quoted).join(' ')))) }));
     return Option.match(parse(at), {
         onSome: (ref) => {
             const held = HashMap.get(byRef, ref);

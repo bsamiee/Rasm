@@ -1,4 +1,4 @@
-import { Format } from '@rasm/format';
+import { Format } from '@rasm/format/format';
 import { Array, Effect, ErrorReporter, Function, flow, type LogLevel, Option, Predicate, Schema, SchemaGetter, Struct } from 'effect';
 import { Query } from '#/query';
 

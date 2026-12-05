@@ -1,5 +1,4 @@
 import { Report } from '@rasm/agent-report';
-import { Format } from '@rasm/format';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
@@ -111,8 +110,8 @@ const formatFrames = (
             return `[${cx},${cy}]`;
         };
         const recognized: readonly ReportRow[] = [
-            ...(frame.text ?? []).map(({ text: read, frame: box, enabled }) => ({ head: [center(box)], value: Format.quoted(read), facts: enabled ? [] : ['disabled'] })),
-            ...(frame.barcodes ?? []).map(({ payload, symbology, frame: box }) => ({ head: [center(box)], ...(payload === undefined ? {} : { value: Format.quoted(payload) }), facts: [symbology] })),
+            ...(frame.text ?? []).map(({ text: read, frame: box, enabled }) => ({ head: [center(box)], value: Report.quoted(read), facts: enabled ? [] : ['disabled'] })),
+            ...(frame.barcodes ?? []).map(({ payload, symbology, frame: box }) => ({ head: [center(box)], ...(payload === undefined ? {} : { value: Report.quoted(payload) }), facts: [symbology] })),
         ];
         const captured = Record.getSomes(Record.fromIterableWith(whole ? frame.windows : [], (number) => [`${number}`, Record.get(initial, `${number}`)]));
         const moved = Record.some(captured, (rectangle, id) => !Equal.equals(rectangle, final[id]));
@@ -173,7 +172,7 @@ const capture = Effect.fnUntraced(function* (snapshot: Pick<Instance, 'instance'
         ...(Array.isReadonlyArrayEmpty(unread) ? [] : [{ line: { head: Array.isReadonlyArrayEmpty(subjects) ? [] : [Report.format.list(subjects)], value: 'no image', facts: reasons, call: Target.open(name, { activate: true }) } }]),
         ...Array.fromNullishOr(restored).map(({ message }) => ({ line: { head: ['cleanup'], value: 'failed', facts: [message] } })),
     ];
-    const movie: Parameters<typeof emitFrames>[0] = asked._tag === 'recording' ? Array.fromNullishOr(asked.movie).map((url) => ({ line: { head: ['movie'], value: Format.path(url) } })) : [];
+    const movie: Parameters<typeof emitFrames>[0] = asked._tag === 'recording' ? Array.fromNullishOr(asked.movie).map((url) => ({ line: { head: ['movie'], value: Target.path(url) } })) : [];
     return Array.isReadonlyArrayEmpty(taken) ? yield* refuse(lines.map(({ line }) => line)) : [...movie, ...lines];
 });
 const element = Effect.fnUntraced(function* (target: Effect.Success<typeof Target.current>, read: InterfaceIndex, at: string, mode: Parameters<typeof capture>[2]) {
@@ -248,7 +247,7 @@ const View = {
                     const [{ row }, render, server, side, held] = yield* Effect.all([target, Render, AutomationClient, Side, named]);
                     const { image, title } = yield* render(row, held);
                     const { png, width, height } = yield* server.scale({ image, longestSide: side });
-                    return [{ line: { head: ['object', Format.quoted(title)], facts: [InterfaceIndex.formatValue('region')({ _tag: 'size', value: Tuple.make(width, height) })] }, frame: { png } }];
+                    return [{ line: { head: ['object', Report.quoted(title)], facts: [InterfaceIndex.formatValue('region')({ _tag: 'size', value: Tuple.make(width, height) })] }, frame: { png } }];
                 }),
             ),
             Match.when(Predicate.isString, (at) => Effect.flatMap(Effect.all([target, read]), ([aim, held]) => element(aim, held, at, mode))),

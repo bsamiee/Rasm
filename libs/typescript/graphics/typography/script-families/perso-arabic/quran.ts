@@ -1,5 +1,5 @@
 import { AYAH_MARK, ayahMark, type MarkKind, Mushaf } from '@quran.ws/text';
-import { Digits } from '@rasm/search/digits';
+import { Digits } from '@rasm/format/digits';
 import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Effect, Equivalence, FileSystem, Number, Option, Order, Record, Schema, Stream, Struct } from 'effect';
 import { Csv } from 'effect/encoding';

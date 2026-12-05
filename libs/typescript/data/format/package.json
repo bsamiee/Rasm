@@ -1,7 +1,7 @@
 {
     "name": "@rasm/format",
     "version": "0.1.0",
-    "description": "Locale-aware text of counts, sizes, lists, durations, and dates through Intl",
+    "description": "Locale-aware formatting of counts, byte sizes, units, lists, durations, dates, names, and numbering systems through Intl",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -15,12 +15,14 @@
     "type": "module",
     "sideEffects": false,
     "exports": {
-        ".": "./format.ts",
+        "./format": "./format.ts",
+        "./digits": "./digits.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
         "exports": {
-            ".": "./dist/format.js",
+            "./format": "./dist/format.js",
+            "./digits": "./dist/digits.js",
             "./package.json": "./package.json"
         },
         "access": "public"

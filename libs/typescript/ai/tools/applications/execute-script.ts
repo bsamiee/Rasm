@@ -1,5 +1,4 @@
 import { Report } from '@rasm/agent-report';
-import { Format } from '@rasm/format';
 import type { Action } from '@rasm/macos-automation/action';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/tool-call';
@@ -42,7 +41,7 @@ const ExecuteScript = {
                 Option.map((value) => (Predicate.isString(value) ? value : Formatter.format(value))),
                 Option.getOrUndefined,
             ),
-            written: UndefinedOr.map(written, (read) => Result.match(read, { onFailure: ({ message }) => message, onSuccess: (urls) => urls.map(Format.path) })),
+            written: UndefinedOr.map(written, (read) => Result.match(read, { onFailure: ({ message }) => message, onSuccess: (urls) => urls.map(Target.path) })),
             cleanup: UndefinedOr.map(released, ({ message }) => message),
         });
     }, Effect.scoped),

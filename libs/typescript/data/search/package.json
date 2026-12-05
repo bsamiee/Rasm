@@ -18,7 +18,6 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./digits": "./digits.ts",
         "./query": "./query.ts",
         "./unmatched": "./unmatched.ts",
         "./package.json": "./package.json"
@@ -28,7 +27,6 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./digits": "./dist/digits.js",
             "./query": "./dist/query.js",
             "./unmatched": "./dist/unmatched.js",
             "./package.json": "./package.json"

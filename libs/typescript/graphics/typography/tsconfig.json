@@ -6,6 +6,9 @@
     },
     "references": [
         {
+            "path": "../../data/format"
+        },
+        {
             "path": "../../data/search"
         }
     ]

@@ -1,5 +1,4 @@
 import { Report } from '@rasm/agent-report';
-import { Format } from '@rasm/format';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
@@ -81,13 +80,13 @@ const route = ({ instance, changed, before, after, targets }: NoticeInput, state
     const head = ({ _tag, kind, container, title }: Extract<(typeof Event.InstanceEvent.Type)['change'], { readonly container: number }>) => [application, _tag, ...Outline.caption(kind, container, title)];
     const ask = (prompted: HashMap.HashMap.Value<TrackedInstances>['secure'][number]) => {
         const roles = Record.fromEntries(Record.collect(Record.getSomes({ default: Option.fromUndefinedOr(prompted.default), cancel: Option.fromUndefinedOr(prompted.cancel) }), (role, ref) => [`${ref}`, role] as const));
-        const answers = prompted.answers.map(({ ref, label }) => [...Array.fromNullishOr(label).map(Format.quoted), InterfaceIndex.refer('action', ref), ...Option.toArray(Record.get(roles, `${ref}`)).map((role) => `(${role})`)].join(' '));
-        const field = Array.fromNullishOr(prompted.secure).flatMap(({ ref, label }) => [['secure', InterfaceIndex.refer('text', ref), ...Array.fromNullishOr(label).map(Format.quoted)].join(' '), 'person fills field']);
+        const answers = prompted.answers.map(({ ref, label }) => [...Array.fromNullishOr(label).map(Report.quoted), InterfaceIndex.refer('action', ref), ...Option.toArray(Record.get(roles, `${ref}`)).map((role) => `(${role})`)].join(' '));
+        const field = Array.fromNullishOr(prompted.secure).flatMap(({ ref, label }) => [['secure', InterfaceIndex.refer('text', ref), ...Array.fromNullishOr(label).map(Report.quoted)].join(' '), 'person fills field']);
         const answer = Option.map(Option.fromUndefinedOr(prompted.default), (ref) => Report.toolCall(Tools.act, { steps: [{ at: InterfaceIndex.refer('action', ref) }] }));
         const read = Report.toolCall(Tools.inspect, { in: InterfaceIndex.refer(prompted.kind, prompted.container) });
         return {
             head: head(prompted),
-            ...Array.match(prompted.text, { onEmpty: () => ({}), onNonEmpty: (lines) => ({ value: Format.quoted(lines.join(' ')) }) }),
+            ...Array.match(prompted.text, { onEmpty: () => ({}), onNonEmpty: (lines) => ({ value: Report.quoted(lines.join(' ')) }) }),
             facts: [...answers, ...field, ...Array.fromNullishOr(prompted.activation).flatMap(Instance.ActivationState.matchOrElse({ foreground: ({ _tag }) => [_tag] }, Array.empty<string>))],
             ...(prompted.secure === undefined ? { call: target.targets(instance) ? Option.getOrElse(answer, () => read) : Target.open(application) } : {}),
         };
@@ -104,7 +103,7 @@ const route = ({ instance, changed, before, after, targets }: NoticeInput, state
                     opened: (opening) => (narrated && WINDOWED(opening.kind) && !stated(opening.container, sequence) ? notify(false, [{ head: head(opening) }]) : Option.none()),
                     closed: (closing) => {
                         const drives = ({ holds }: Target) => holds.some((hold) => Option.exists(named(hold.instance), (name) => name === closing.front));
-                        const fronted = Array.fromNullishOr(closing.front).flatMap((front) => [`front ${Format.quoted(front)}`, ...(Array.countBy(targets, drives) > (drives(target) ? 1 : 0) ? ['front taken by another agent'] : [])]);
+                        const fronted = Array.fromNullishOr(closing.front).flatMap((front) => [`front ${Report.quoted(front)}`, ...(Array.countBy(targets, drives) > (drives(target) ? 1 : 0) ? ['front taken by another agent'] : [])]);
                         const left = Option.match(held, { onNone: () => state, onSome: (read) => Context.add(state, InterfaceIndex.Last, Option.some(InterfaceIndex.close(read, sequence, closing.container, [`${closing._tag} ${DateTime.formatIso(at)}`, ...fronted]))) });
                         const shown = narrated && (WINDOWED(closing.kind) || closing.front !== undefined) && !stated(closing.container, sequence);
                         return notify(false, shown ? [{ head: head(closing), facts: fronted }] : [], { ...row, state: left });
@@ -121,13 +120,13 @@ const route = ({ instance, changed, before, after, targets }: NoticeInput, state
                         const facts = [...Instance.State.Status.facts(status), ...Option.toArray(lasted)];
                         return Option.isSome(stalled) === Instance.State.Status.isAnyOf(['unresponsive'])(status) ? Option.none() : notify(true, [{ head: [application, status._tag], facts }], { key: instance });
                     },
-                    announced: ({ _tag, text, priority }) => (narrated ? notify(false, [{ head: [application, _tag], value: Format.quoted(text), facts: priority === 'high' ? [`priority ${priority}`] : [] }]) : Option.none()),
-                    reported: ({ _tag, report }) => Option.flatMap(stalled, () => notify(true, [{ head: [application, _tag, report.kind], value: Format.path(report.url), facts: Array.fromNullishOr(report.event).map((cause) => `event ${cause}`) }])),
-                    sampled: ({ _tag, report }) => Option.flatMap(stalled, () => notify(true, [{ head: [application, _tag], value: Format.path(report) }])),
+                    announced: ({ _tag, text, priority }) => (narrated ? notify(false, [{ head: [application, _tag], value: Report.quoted(text), facts: priority === 'high' ? [`priority ${priority}`] : [] }]) : Option.none()),
+                    reported: ({ _tag, report }) => Option.flatMap(stalled, () => notify(true, [{ head: [application, _tag, report.kind], value: Target.path(report.url), facts: Array.fromNullishOr(report.event).map((cause) => `event ${cause}`) }])),
+                    sampled: ({ _tag, report }) => Option.flatMap(stalled, () => notify(true, [{ head: [application, _tag], value: Target.path(report) }])),
                     exited: ({ _tag, termination }) => {
                         const ended = Instance.State.Termination.match(termination, { status: ({ status }) => (status === 0 ? [] : [`status ${status}`]), signal: ({ signal }) => [`signal ${signal}`], unread: ({ failure }) => [failure.message] });
                         const pending = termination.reportPending === true;
-                        const report = Array.fromNullishOr(termination.report).map((read) => Result.match(read, { onSuccess: ({ kind, url }) => `${kind} report ${Format.path(url)}`, onFailure: ({ message }) => message }));
+                        const report = Array.fromNullishOr(termination.report).map((read) => Result.match(read, { onSuccess: ({ kind, url }) => `${kind} report ${Target.path(url)}`, onFailure: ({ message }) => message }));
                         const failed = [...ended, ...(termination.detail ?? []).map(String.noCase()), ...(pending ? ['report pending'] : []), ...report];
                         const facts = [...failed, ...(targets.some((each) => each.quitting(instance)) ? ['quit by another agent'] : [])];
                         const left = { ...row, key: instance, state: pending ? state : Context.add(state, Target, target.without([instance])) };

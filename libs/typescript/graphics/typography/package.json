@@ -58,6 +58,7 @@
     },
     "dependencies": {
         "@noble/hashes": "catalog:",
+        "@rasm/format": "workspace:*",
         "@rasm/search": "workspace:*",
         "fontkit": "catalog:",
         "harfbuzzjs": "catalog:",

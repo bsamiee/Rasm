@@ -1,5 +1,4 @@
 import { Report } from '@rasm/agent-report';
-import { Format } from '@rasm/format';
 import { Action } from '@rasm/macos-automation/action';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Capture } from '@rasm/macos-automation/capture';
@@ -46,7 +45,7 @@ const Step = Tools.act.parametersSchema.fields.steps.value;
 
 const formatJson = (value: Schema.Json): string =>
     Match.value(value).pipe(
-        Match.when(Match.string, Format.quoted),
+        Match.when(Match.string, Report.quoted),
         Match.when(Match.number, (amount) => Report.format.count(amount)),
         Match.when(
             (held: Schema.Json): held is Schema.JsonArray => Array.isArray(held),
@@ -235,7 +234,7 @@ const reportUsage = ({ usage, powerAssertions, load }: NonNullable<(typeof Actio
 ];
 const line = ({ shown, numbered, remedies: offered }: { readonly shown: InterfaceIndex; readonly numbered: boolean; readonly remedies: ReturnType<typeof remedies> }, { number, label }: { readonly number: number; readonly label: readonly string[] }, outcome: Delivered, sent: Option.Option<typeof Action.Step.Type>) => {
     const head = numbered ? [`${number}.`, ...label] : label;
-    const name = (ref: number) => Option.match(InterfaceIndex.get(shown, ref), { onNone: Array.empty<string>, onSome: (node) => [...Option.toArray(node.token), ...Option.toArray(Option.map(node.name, Format.quoted))] });
+    const name = (ref: number) => Option.match(InterfaceIndex.get(shown, ref), { onNone: Array.empty<string>, onSome: (node) => [...Option.toArray(node.token), ...Option.toArray(Option.map(node.name, Report.quoted))] });
     return Result.match(outcome, {
         onFailure: (failure) => {
             const known = Option.liftPredicate(failure, Schema.is(ApplicationFailure));
@@ -339,12 +338,12 @@ const Act = {
                 ...(answering && !unanswered ? [] : Option.toArray(Option.flatMapNullishOr(Array.last(acted), (held) => held.diagnosis)).flatMap(reportUsage)),
                 ...Array.match(faults, {
                     onEmpty: Array.empty,
-                    onNonEmpty: (held) => [{ head: ['faults'], rows: held.map(({ level, subsystem, category, composedMessage }) => ({ head: [level, subsystem, category].filter(Predicate.isNotUndefined).filter(String.isNonEmpty), value: Format.quoted(composedMessage) })) }],
+                    onNonEmpty: (held) => [{ head: ['faults'], rows: held.map(({ level, subsystem, category, composedMessage }) => ({ head: [level, subsystem, category].filter(Predicate.isNotUndefined).filter(String.isNonEmpty), value: Report.quoted(composedMessage) })) }],
                 }),
                 ...Array.getFailures(diagnosed).map(unread('faults')),
                 ...acted.flatMap(({ released }) => released).map(({ message }) => ({ head: ['cleanup'], value: 'failed', facts: [message] })),
                 ...Array.dedupe(Array.getFailures(written).map(unread('written'))),
-                ...Array.match(Array.getSuccesses(written).flat(), { onEmpty: Array.empty, onNonEmpty: (urls) => [{ head: ['written'], value: Report.format.list(urls.map((url) => Format.quoted(Format.path(url)))) }] }),
+                ...Array.match(Array.getSuccesses(written).flat(), { onEmpty: Array.empty, onNonEmpty: (urls) => [{ head: ['written'], value: Report.format.list(urls.map((url) => Report.quoted(Target.path(url)))) }] }),
                 ...clipboard.flat(),
                 ...Array.getFailures(recordings.map((each) => each.frames)).map(unread('recording')),
                 ...frames,

@@ -1,5 +1,5 @@
+import { fileURLToPath } from 'node:url';
 import { Report } from '@rasm/agent-report';
-import { Format } from '@rasm/format';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
@@ -115,7 +115,7 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
                     const target = Context.get(state, Key);
                     const ended = HashMap.filter(HashMap.union(target.seen, HashMap.fromIterable(Option.toArray(target.held).map(({ instance, bundle }) => [instance, bundle] as const))), (_, instance) => HashMap.has(left, instance));
                     const lines = Iterator.from(ended)
-                        .map(([, bundle]) => ({ head: [Option.match(Record.get(bundles, bundle), { onNone: () => Format.path(new URL(bundle)), onSome: Struct.get('name') }), Instance.State.cases.exited.fields._tag.schema.literal], facts: ['during server restart'] }))
+                        .map(([, bundle]) => ({ head: [Option.match(Record.get(bundles, bundle), { onNone: () => path(new URL(bundle)), onSome: Struct.get('name') }), Instance.State.cases.exited.fields._tag.schema.literal], facts: ['during server restart'] }))
                         .toArray();
                     return Array.isReadonlyArrayEmpty(lines) ? Option.none() : Option.some({ notice: { text: new Report({ rows: lines }).render(), push: true }, state: Context.add(state, Key, target.without(HashMap.keys(ended))) });
                 },
@@ -206,7 +206,7 @@ const reportStanding = (name: string) => (found: Option.Option<Instance>) => {
             exited: ({ _tag }) => [{ head: [name, _tag], call: open(name) }],
             failed: Array.empty<Report['rows'][number]>,
             running: ({ status, windows }) => [
-                ...windows.filter(Struct.get('prompting')).map(({ kind = 'window', title }) => ({ head: [name, 'prompting', String.noCase()(kind), ...Array.fromNullishOr(title).map(Format.quoted)] })),
+                ...windows.filter(Struct.get('prompting')).map(({ kind = 'window', title }) => ({ head: [name, 'prompting', String.noCase()(kind), ...Array.fromNullishOr(title).map(Report.quoted)] })),
                 ...Instance.State.Status.matchOrElse(status, { unresponsive: (standing) => [{ head: [name, standing._tag], facts: Instance.State.Status.facts(standing) }] }, Array.empty<Report['rows'][number]>),
             ],
         }),
@@ -289,7 +289,12 @@ const ends = Effect.flatMap(Effect.all([Server.Handle.use((handle) => handle.get
         { onNone: () => Effect.succeed(Stream.never), onSome: ({ name, instance }) => blocking(name, (rows) => Record.get(Instance.byInstance(rows), instance)) },
     ),
 );
-const Target = Object.assign(Key, { layer: Watches.layer, Hold, current, find: attach((catalog) => catalog.find), resolve: attach((catalog) => catalog.resolve), set, hold, ends, blocking, open });
+const path = (url: string | URL) =>
+    Result.getOrElse(
+        Result.try(() => fileURLToPath(url)),
+        () => `${url}`,
+    );
+const Target = Object.assign(Key, { layer: Watches.layer, Hold, current, find: attach((catalog) => catalog.find), resolve: attach((catalog) => catalog.resolve), set, hold, ends, blocking, open, path });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

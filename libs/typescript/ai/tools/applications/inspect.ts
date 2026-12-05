@@ -1,5 +1,4 @@
 import { Report } from '@rasm/agent-report';
-import { Format } from '@rasm/format';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { Event } from '@rasm/macos-automation/event';
@@ -122,7 +121,7 @@ const Inspect = {
             ...Array.fromNullishOr(cursor).map(Element.Pointer.fields.cursor.schema.match({ system: ({ name }) => `cursor ${name}`, custom: () => 'custom cursor' })),
             ...Option.toArray(others).map((named) => `seen with tools ${Report.format.list(named)}`),
             ...(draggingFrame === undefined ? [] : ['dragging']),
-            ...Array.fromNullishOr(help).map((text) => `help: ${Format.quoted(text)}`),
+            ...Array.fromNullishOr(help).map((text) => `help: ${Report.quoted(text)}`),
         ];
         const continuation = Option.gen(function* () {
             const asked = yield* page;

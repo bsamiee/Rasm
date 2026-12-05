@@ -1,5 +1,4 @@
 import { Report } from '@rasm/agent-report';
-import { Format } from '@rasm/format';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import type { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
@@ -35,7 +34,7 @@ const describeInstance = (row: Pick<Installation, 'url'>, target: Option.Option<
         failed: ({ failure }) => [unread('state', failure)],
         exited: Array.empty<string>,
     }),
-    ...(url.href === row.url.href ? [] : [`from ${Format.path(url)}`]),
+    ...(url.href === row.url.href ? [] : [`from ${Target.path(url)}`]),
     ...Option.toArray(target)
         .filter((aim) => aim.attaches({ instance, url }))
         .map((aim) => (aim.targets(instance) ? 'target' : 'attached')),
@@ -46,8 +45,8 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
     const entries = Record.values(bundles);
     const runs = target.matching(instances);
     const repeated = Record.filter(Array.groupBy(entries, Struct.get('name')), (alike) => alike.length > 1);
-    const name = (row: Pick<Installation, 'name' | 'url'>) => Format.quoted(Record.has(repeated, row.name) ? `${row.name} at ${Format.path(row.url)}` : row.name);
-    const openers = Array.zip(listings, documents).flatMap(([{ installations }, document]) => installations.map(({ url }) => ({ bundle: url.href, document: Format.quoted(Format.path(document)) })));
+    const name = (row: Pick<Installation, 'name' | 'url'>) => Report.quoted(Record.has(repeated, row.name) ? `${row.name} at ${Target.path(row.url)}` : row.name);
+    const openers = Array.zip(listings, documents).flatMap(([{ installations }, document]) => installations.map(({ url }) => ({ bundle: url.href, document: Report.quoted(Target.path(document)) })));
     const scope = Array.match(documents, {
         onEmpty: () => entries.map((row) => ({ row, opens: Array.empty<string>() })),
         onNonEmpty: () => Record.values(Record.intersection(Array.groupBy(openers, Struct.get('bundle')), bundles, (found, row) => ({ row, opens: [`opens ${Report.format.list(found.map(Struct.get('document')))}`] }))),
@@ -60,7 +59,7 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
     const top = entries.filter(({ url }) => !Array.unfold(new URL('..', url), (at) => (at.pathname === '/' ? Option.none() : Option.some([at.href, new URL('..', at)] as const))).some((href) => Record.has(bundles, href)));
     const rest = installed ? { head: ['installed'], value: Report.format.list(top.filter(({ url }) => !shown.has(url.href)).map(name)) } : { head: ['installed'], value: Report.format.count(top.length), call: Report.toolCall(Tools.applications, { installed: true }) };
     if (Array.isReadonlyArrayNonEmpty(documents) && shown.size === 0) {
-        return yield* new Cause.NoSuchElementError(new Report({ rows: [{ head: ['documents'], value: Report.format.list(documents.map((document) => Format.quoted(Format.path(document)))), facts: ['no listed opener'] }] }).render());
+        return yield* new Cause.NoSuchElementError(new Report({ rows: [{ head: ['documents'], value: Report.format.list(documents.map((document) => Report.quoted(Target.path(document)))), facts: ['no listed opener'] }] }).render());
     }
     return new Report({
         rows: [
@@ -76,7 +75,7 @@ const describe = Effect.fnUntraced(function* (given: string) {
     const identity = Record.getSomes({ product: Option.liftPredicate(row.product, (code) => code !== row.identifier), channel: row.channel, version: row.version, build: Option.filter(row.build, (build) => !Option.contains(row.version, build)) });
     const facts = Record.map<string, Option.Option<unknown>, unknown>(
         {
-            path: Option.some(Format.path(row.url)),
+            path: Option.some(Target.path(row.url)),
             activationPolicy: Option.liftPredicate(row.activationPolicy, (policy) => policy !== 'regular'),
             ...Struct.pick(row, ['scriptable', 'multipleInstancesProhibited', 'urlSchemes']),
             quarantine: Option.map(row.quarantine, Struct.evolve({ timeStamp: UndefinedOr.map(DateTime.formatIso) })),
@@ -158,7 +157,7 @@ const open = Effect.fnUntraced(function* (application: string | undefined, { doc
         verb: active ? verb : `${verb} behind`,
         facts: [
             ...Option.toArray(front).flatMap(Result.match({ onFailure: ({ message }) => [message], onSuccess: Instance.ActivationState.matchOrElse({ foreground: Array.empty<string> }, ({ _tag }) => [`activate ${_tag}`]) })),
-            ...(live.url.href === row.url.href ? [] : [`from ${Format.path(live.url)}`]),
+            ...(live.url.href === row.url.href ? [] : [`from ${Target.path(live.url)}`]),
             ...(launched.replacedOnDisk === true ? ['replaced on disk since launch'] : []),
             ...(Array.countBy(Option.getOrElse(targets, Array.empty<Target>), (each) => each.targets(live.instance)) > 1 ? ['also driven by another agent'] : []),
         ],
@@ -174,7 +173,7 @@ const close = Effect.fnUntraced(function* (application: string | undefined, { wa
     const quit = Option.match(found, { onNone: () => Record.values(Instance.running(instances)).filter(({ instance }) => HashSet.has(target.opened, instance)), onSome: Struct.get('matched') });
     if (Array.isReadonlyArrayEmpty(quit)) {
         const elsewhere = Option.flatMap(found, ({ foreign }) => Array.head(foreign));
-        const moved = Option.zipWith(chosen, elsewhere, ({ name }, { url }) => ({ head: [name, 'runs from', Format.path(url)], facts: ['not opened by you'], call: Report.toolCall(Tools.applications, { action: 'close', application: Format.path(url) }) }));
+        const moved = Option.zipWith(chosen, elsewhere, ({ name }, { url }) => ({ head: [name, 'runs from', Target.path(url)], facts: ['not opened by you'], call: Report.toolCall(Tools.applications, { action: 'close', application: Target.path(url) }) }));
         const stopped = Option.map(chosen, ({ name }) => ({ head: [name, 'not running'] }));
         const refusal = Option.getOrElse(Option.firstSomeOf<Report['rows'][number]>([moved, stopped]), () => ({ head: ['application'], value: 'required', facts: ['no opened application running'] }));
         return yield* new Cause.NoSuchElementError(new Report({ rows: [refusal] }).render());

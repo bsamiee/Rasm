@@ -1,4 +1,4 @@
-import { Format } from '@rasm/format';
+import { Format } from '@rasm/format/format';
 import { Array, Function, Option, Predicate, Result, String } from 'effect';
 import type { Sheet } from '#/model/asset';
 import type { Composition } from '#/model/placement';

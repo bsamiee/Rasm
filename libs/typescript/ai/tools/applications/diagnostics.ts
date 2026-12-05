@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { Report } from '@rasm/agent-report';
-import { Format } from '@rasm/format';
+import { Digits } from '@rasm/format/digits';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Cli } from '@rasm/mcp/cli';
 import { Server } from '@rasm/mcp/server';
@@ -12,12 +12,6 @@ import type { Tools } from '#/tools';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DIGITS: ReadonlyMap<string, string> = new Map(
-    Intl.supportedValuesOf('numberingSystem').flatMap((system) => {
-        const formatter = new Intl.NumberFormat('en', { numberingSystem: system, useGrouping: false });
-        return Array.makeBy(10, (digit) => [formatter.format(digit), `${digit}`] as const).filter(([rendered]) => /^\p{Nd}$/u.test(rendered));
-    }),
-);
 const BY_NUMERIC = Order.mapInput(BigDecimal.Order, ({ numeric }: { readonly numeric: BigDecimal.BigDecimal }) => numeric);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -30,7 +24,7 @@ const Logs = Context.Reference<(row: Effect.Success<typeof Target.current>['row'
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const parseNumeral = (value: string) => Option.map(BigDecimal.fromString([...value].map((char) => DIGITS.get(char) ?? char).join('')), (numeric) => ({ value, numeric }));
+const parseNumeral = (value: string) => Option.map(BigDecimal.fromString(Digits.fold(value)), (numeric) => ({ value, numeric }));
 const coalesce = (entries: readonly { readonly at: Option.Option<DateTime.Utc>; readonly text: string }[]): readonly Report['rows'][number][] => {
     const split = entries.map(({ at, text }) => ({ at, pieces: String.split(text, /(?<numeral>\p{Nd}+(?:\.\p{Nd}+)?)/u) }));
     const alike = Array.groupBy(split, ({ pieces }) => pieces.filter((_, index) => index % 2 === 0).join('\0'));
@@ -71,7 +65,7 @@ const Diagnostics = {
                 onSome: ({ timestamp, severity_text, scope, body, attributes = {} }) => ({
                     file,
                     at: Option.some(timestamp),
-                    text: [[severity_text, ...Array.fromNullishOr(scope), body].join(' '), ...Record.collect(attributes, (key, value) => `${key} ${Predicate.isString(value) ? Format.quoted(value) : Formatter.format(value)}`)].join(', '),
+                    text: [[severity_text, ...Array.fromNullishOr(scope), body].join(' '), ...Record.collect(attributes, (key, value) => `${key} ${Predicate.isString(value) ? Report.quoted(value) : Formatter.format(value)}`)].join(', '),
                 }),
             }),
         );
@@ -90,11 +84,11 @@ const Diagnostics = {
             },
         });
         const lines: readonly Report['rows'][number][] = [
-            ...reports.map((report) => ({ head: [report.kind, DateTime.formatIso(report.date)], value: Format.path(report.url), rows: Report.of(Struct.pick(report, ['event', 'exception', 'termination'])).rows })),
-            ...Report.of({ samples: samples.map(Format.path), unreadable }).rows,
+            ...reports.map((report) => ({ head: [report.kind, DateTime.formatIso(report.date)], value: Target.path(report.url), rows: Report.of(Struct.pick(report, ['event', 'exception', 'termination'])).rows })),
+            ...Report.of({ samples: samples.map(Target.path), unreadable }).rows,
             ...Record.collect(
                 Array.groupBy(recorded, ({ file }) => file),
-                (file, run) => ({ head: ['log'], value: Format.path(file), rows: coalesce(run) }),
+                (file, run) => ({ head: ['log'], value: Target.path(file), rows: coalesce(run) }),
             ),
             ...logged.map((stated) => ({ head: ['unified log'], ...stated })),
         ];

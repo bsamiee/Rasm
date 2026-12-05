@@ -1,4 +1,4 @@
-import { Format } from '@rasm/format';
+import { Format } from '@rasm/format/format';
 import { ByteSize } from 'effect';
 import { expect, it } from 'vitest';
 

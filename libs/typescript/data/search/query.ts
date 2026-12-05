@@ -1,6 +1,6 @@
 import UFuzzy from '@leeoniya/ufuzzy';
 import { Array, Equivalence, Struct } from 'effect';
-import { Digits } from '#/digits';
+import { Digits } from '@rasm/format/digits';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

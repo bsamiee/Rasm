@@ -1,4 +1,4 @@
-import { Digits } from '@rasm/search/digits';
+import { Digits } from '@rasm/format/digits';
 import { Effect, flow, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { Tag } from '#/font/tag';
 import { ScriptFamily } from '#/script-families/script-family';
