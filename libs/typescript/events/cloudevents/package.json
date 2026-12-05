@@ -1,0 +1,71 @@
+{
+    "name": "@rasm/cloudevents",
+    "version": "0.1.0",
+    "description": "CloudEvents 1.0 SDK over Effect 4 with typed event catalogs, extensions, JSON/Protobuf/Avro formats, HTTP/Webhook/SSE/WebSocket bindings, and OpenTelemetry propagation",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/events/cloudevents"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./error": "./error.ts",
+        "./event": "./event.ts",
+        "./extensions": "./extensions.ts",
+        "./catalog": "./catalog.ts",
+        "./format": "./format.ts",
+        "./avro": "./avro.ts",
+        "./binding": "./binding.ts",
+        "./http": "./http.ts",
+        "./websocket": "./websocket.ts",
+        "./telemetry": "./telemetry.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./error": "./dist/error.js",
+            "./event": "./dist/event.js",
+            "./extensions": "./dist/extensions.js",
+            "./catalog": "./dist/catalog.js",
+            "./format": "./dist/format.js",
+            "./avro": "./dist/avro.js",
+            "./binding": "./dist/binding.js",
+            "./http": "./dist/http.js",
+            "./websocket": "./dist/websocket.js",
+            "./telemetry": "./dist/telemetry.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@opentelemetry/semantic-conventions": "catalog:"
+    },
+    "devDependencies": {
+        "avsc": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "avsc": "catalog:peers",
+        "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "avsc": {
+            "optional": true
+        }
+    },
+    "engines": {
+        "node": ">=27"
+    }
+}
