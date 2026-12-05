@@ -21,6 +21,7 @@
         "./error": "./error.ts",
         "./formats/icns": "./formats/icns.ts",
         "./formats/ico": "./formats/ico.ts",
+        "./formats/sprite": "./formats/sprite.ts",
         "./rendering/frame": "./rendering/frame.ts",
         "./rendering/palette": "./rendering/palette.ts",
         "./rendering/renderer": "./rendering/renderer.ts",
@@ -36,6 +37,7 @@
             "./error": "./dist/error.js",
             "./formats/icns": "./dist/formats/icns.js",
             "./formats/ico": "./dist/formats/ico.js",
+            "./formats/sprite": "./dist/formats/sprite.js",
             "./rendering/frame": "./dist/rendering/frame.js",
             "./rendering/palette": "./dist/rendering/palette.js",
             "./rendering/renderer": "./dist/rendering/renderer.js",
@@ -48,10 +50,12 @@
     "dependencies": {
         "@rasm/process": "workspace:*",
         "@xmldom/xmldom": "catalog:",
+        "css-tree": "catalog:",
         "sharp": "catalog:",
         "svgo": "catalog:"
     },
     "devDependencies": {
+        "@types/css-tree": "catalog:",
         "@types/culori": "catalog:",
         "@types/node": "catalog:",
         "culori": "catalog:",
