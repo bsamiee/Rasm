@@ -5,7 +5,7 @@ import { Scheme } from '#/signing/scheme';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const epochSeconds = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.decodeTo(Schema.DateTimeUtcFromMillis, SchemaTransformation.transform({ decode: (seconds) => seconds * 1000, encode: (millis) => Math.floor(millis / 1000) })));
+const epochSeconds = Schema.Natural.pipe(Schema.decodeTo(Schema.DateTimeUtcFromMillis, SchemaTransformation.transform({ decode: (seconds) => seconds * 1000, encode: (millis) => Math.floor(millis / 1000) })));
 
 const Payload = Schema.Union([
     Schema.Struct({

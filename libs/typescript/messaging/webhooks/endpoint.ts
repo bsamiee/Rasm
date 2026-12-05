@@ -18,8 +18,8 @@ interface Protocol {
     loadKey(input: never): Effect.Effect<{ readonly canSign: boolean }, unknown, unknown>;
     signMessage(keys: Array.NonEmptyReadonlyArray<never>, input: MessageInput & { readonly id: string }): Effect.Effect<Headers.Headers, unknown>;
     verifyMessage(keys: Array.NonEmptyReadonlyArray<never>, input: MessageInput & { readonly tolerance: Duration.Duration }): Effect.Effect<{ readonly id: Option.Option<string>; readonly queryAuth?: boolean | undefined }, CryptoError.CryptoError | WebhookError>;
-    readonly challengeResponse?: ((keys: Array.NonEmptyReadonlyArray<never>, headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
-    readonly verifyChallengeKeys?: ((keys: Array.NonEmptyReadonlyArray<never>, challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError>) | undefined;
+    readonly challengeResponse?: ((this: Protocol, keys: Array.NonEmptyReadonlyArray<never>, headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
+    readonly verifyChallengeKeys?: ((this: Protocol, keys: Array.NonEmptyReadonlyArray<never>, challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError>) | undefined;
 }
 
 interface EndpointFields<P extends Protocol, S extends Schema.Top> {

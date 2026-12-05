@@ -69,7 +69,7 @@ class HttpSignature<Alg extends Algorithm = Algorithm, CD extends ContentDigestA
     static make<Alg extends Algorithm, CD extends ContentDigestAlgorithm | undefined = 'sha-256'>(options: Options<Alg, CD>): HttpSignature<Alg, CD>;
     static make(options: Options): HttpSignature {
         const expires = options.expires === undefined ? undefined : Duration.fromInputUnsafe(options.expires);
-        if (expires !== undefined && (!Duration.isFinite(expires) || Duration.isLessThan(expires, Duration.zero))) {
+        if (expires !== undefined && (!Duration.isFinite(expires) || Duration.isNegative(expires))) {
             throw new Cause.IllegalArgumentError(`expires must be a finite non-negative duration, received ${Duration.format(expires)}`);
         }
         if (options.label !== undefined && !isValidKeyStr(options.label)) {
@@ -99,6 +99,7 @@ class HttpSignature<Alg extends Algorithm = Algorithm, CD extends ContentDigestA
         const { keyid, key: material } = Predicate.hasProperty(input, 'key') ? input : { keyid: undefined, key: input };
         const algorithm: Algorithm = this.algorithm;
         const contentDigest: ContentDigestAlgorithm | undefined = this.contentDigest;
+        const resolveDigest = contentDigest === undefined ? Effect.undefined : Effect.map(Digest.Digest, (service) => (body: Uint8Array) => service.digest(digestAlgorithms[contentDigest], body));
         if (algorithm === 'hmac-sha256') {
             const resolveKey = Match.value(material).pipe(
                 Match.when(Mac.isKey, (existing) => (existing.algorithm.name === Mac.hmacSha256.name ? Effect.succeed(existing) : invalidKey('Mac', Mac.hmacSha256.name, existing.algorithm.name))),
@@ -107,8 +108,7 @@ class HttpSignature<Alg extends Algorithm = Algorithm, CD extends ContentDigestA
                 Match.orElse((jwk) => KeyFormat.decodeSecret(KeyFormat.jwk, Mac.hmacSha256, jwk)),
             );
             return Effect.gen(function* () {
-                const digest = contentDigest === undefined ? undefined : yield* Effect.map(Digest.Digest, (service) => (body: Uint8Array) => service.digest(digestAlgorithms[contentDigest], body));
-                const [mac, loaded] = yield* Effect.all([Mac.Mac, resolveKey]);
+                const [digest, mac, loaded] = yield* Effect.all([resolveDigest, Mac.Mac, resolveKey]);
                 return { keyid, algorithm, canSign: true, sign: (data: Uint8Array) => mac.sign(loaded, data), verify: (signature: Uint8Array, data: Uint8Array) => mac.verify(loaded, signature, data), digest };
             });
         }
@@ -123,8 +123,7 @@ class HttpSignature<Alg extends Algorithm = Algorithm, CD extends ContentDigestA
             Match.orElse((jwk) => (jwk.d === undefined ? KeyFormat.decodePublic(KeyFormat.jwk, spec, jwk) : KeyFormat.decodePrivate(KeyFormat.jwk, spec, jwk))),
         );
         return Effect.gen(function* () {
-            const digest = contentDigest === undefined ? undefined : yield* Effect.map(Digest.Digest, (service) => (body: Uint8Array) => service.digest(digestAlgorithms[contentDigest], body));
-            const [signer, key] = yield* Effect.all([Signature.Signature, resolveKey]);
+            const [digest, signer, key] = yield* Effect.all([resolveDigest, Signature.Signature, resolveKey]);
             const isPrivate = Signature.isPrivateKey(key);
             const publicKey = isPrivate ? yield* signer.publicKeyOf(key) : key;
             return {

@@ -2,10 +2,6 @@ import { Schema, SchemaTransformation, Struct } from 'effect';
 import { Endpoint } from '#/endpoint';
 import { Scheme } from '#/signing/scheme';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const nonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Stripe = Endpoint.make({
@@ -14,8 +10,8 @@ const Stripe = Endpoint.make({
         ...Struct.Record(['id', 'type'], Schema.NonEmptyString),
         object: Schema.Literal('event'),
         api_version: Schema.NullOr(Schema.String),
-        created: nonNegativeInt.pipe(Schema.decodeTo(Schema.DateTimeUtcFromMillis, SchemaTransformation.transform({ decode: (seconds) => seconds * 1000, encode: (millis) => Math.floor(millis / 1000) }))),
-        pending_webhooks: nonNegativeInt,
+        created: Schema.Natural.pipe(Schema.decodeTo(Schema.DateTimeUtcFromMillis, SchemaTransformation.transform({ decode: (seconds) => seconds * 1000, encode: (millis) => Math.floor(millis / 1000) }))),
+        pending_webhooks: Schema.Natural,
         data: Schema.Struct({
             object: Schema.JsonObject,
             previous_attributes: Schema.JsonObject.pipe(Schema.NullOr, Schema.optionalKey),

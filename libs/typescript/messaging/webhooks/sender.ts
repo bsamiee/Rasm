@@ -1,5 +1,5 @@
 import { METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_SENT_MESSAGES } from '@opentelemetry/semantic-conventions/incubating';
-import { type Array, Cause, DateTime, Duration, Effect, Option, Predicate, type Result, Schedule, Schema, Struct, type Types } from 'effect';
+import { type Array, Cause, Context, DateTime, Duration, Effect, Function, Option, Predicate, type Result, Schedule, Schema, Struct, type Types } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
 import { FetchHttpClient, Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
@@ -15,6 +15,7 @@ type SignInput = Parameters<Endpoint['protocol']['signMessage']>[1];
 type RateLimiterOptions = Omit<HttpClient.WithRateLimiter.Options, 'key' | 'failsWith'> & { readonly key?: HttpClient.WithRateLimiter.Options['key'] | undefined };
 type Signer<ESign> = (input: SignInput) => Effect.Effect<Headers.Headers, ESign>;
 type DeliverError<ESign, ERetry, ES, EBreaker> = ESign | ERetry | ES | EBreaker | HttpClientError.HttpClientError | Schema.SchemaError | WebhookError;
+type HasSecrets<Sub> = Sub extends unknown ? ('secrets' extends keyof Sub ? ([Sub['secrets']] extends [undefined] ? never : true) : never) : never;
 interface DeliveryInput<A> {
     readonly id?: string | undefined;
     readonly event: A;
@@ -35,7 +36,7 @@ interface SenderOptions<KeyInput, Key extends { readonly canSign: boolean }, ELo
         Endpoint['protocol'] & {
             loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
             signMessage(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, input: SignInput): Effect.Effect<Headers.Headers, ESign>;
-            readonly verifyChallengeKeys?: ((keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError>) | undefined;
+            readonly verifyChallengeKeys?: ((this: Endpoint['protocol'], keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError>) | undefined;
         },
         Payload
     >;
@@ -51,7 +52,7 @@ interface SenderConfig<KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, EBreaker> 
     readonly verifyChallenge: ((challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError>) | undefined;
     readonly retry: Schedule.Schedule<unknown, HttpClientError.HttpClientError, ERetry, RRetry> | undefined;
     readonly guard: <E, R>(http: HttpClient.HttpClient.With<E, R>, request: HttpClientRequest.HttpClientRequest) => Effect.Effect<HttpClientResponse.HttpClientResponse, E | EBreaker, R>;
-    readonly rateLimiter: RateLimiterOptions | undefined;
+    readonly limit: (http: HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign | WebhookError>) => HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign | WebhookError>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -96,7 +97,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
                 verifyChallenge: verifyChallengeKeys === undefined ? undefined : (challenge, header) => verifyChallengeKeys.call(protocol, keys, challenge, header),
                 retry,
                 guard: <E, R>(http: HttpClient.HttpClient.With<E, R>, request: HttpClientRequest.HttpClientRequest): Effect.Effect<HttpClientResponse.HttpClientResponse, E | CircuitBreaker.CircuitBreakerError, R> => (breaker === undefined ? http : HttpClient.withCircuitBreaker(http, { breaker })).execute(request),
-                rateLimiter,
+                limit: rateLimiter === undefined ? Function.identity : makeRateLimiter<ESign>(rateLimiter),
             });
         });
     }
@@ -222,9 +223,9 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         event: S['Type'],
         options?: { readonly id?: string | undefined; readonly concurrency?: number | undefined },
     ): Effect.Effect<
-        readonly { readonly subscriberId: string; readonly outcome: Result.Result<HttpClientResponse.HttpClientResponse, ([Sub['secrets']] extends [undefined] ? never : ELoad | Cause.IllegalArgumentError) | DeliverError<ESign, ERetry, never, EBreaker>> }[],
+        readonly { readonly subscriberId: string; readonly outcome: Result.Result<HttpClientResponse.HttpClientResponse, ([HasSecrets<Sub>] extends [never] ? never : ELoad | Cause.IllegalArgumentError) | DeliverError<ESign, ERetry, never, EBreaker>> }[],
         Cause.IllegalArgumentError,
-        HttpClient.HttpClient | S['EncodingServices'] | RRetry | ([Sub['secrets']] extends [undefined] ? never : RLoad)
+        HttpClient.HttpClient | S['EncodingServices'] | RRetry | ([HasSecrets<Sub>] extends [never] ? never : RLoad)
     >;
     broadcast(
         subscribers: readonly Subscriber<KeyInput>[],
@@ -286,7 +287,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
                     Effect.succeed,
                 );
                 const timed = (this.followRedirects ? HttpClient.followRedirects(perAttempt) : perAttempt).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk);
-                const limited = this.#config.rateLimiter === undefined ? timed : HttpClient.withRateLimiter(timed, { ...this.#config.rateLimiter, key: this.#config.rateLimiter.key ?? target.origin, failsWith: 'HttpClientError' });
+                const limited = this.#config.limit(timed);
                 return yield* withManualRedirect(guardedRetry === undefined ? this.#config.guard(limited, outgoing) : this.#config.guard(HttpClient.retryTransient(limited, { retryOn: 'errors-only', schedule: guardedRetry }), outgoing));
             }),
         );
@@ -294,6 +295,22 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const makeRateLimiter = <ESign>(rateLimiter: RateLimiterOptions) => {
+    class Attempt extends Context.Service<Attempt, HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign | WebhookError>>()('@rasm/webhooks/sender/Attempt') {}
+    const dispatch = HttpClient.makeWith(
+        Effect.fnUntraced(function* (requestEffect: Effect.Effect<HttpClientRequest.HttpClientRequest>) {
+            return yield* (yield* Attempt).execute(yield* requestEffect);
+        }),
+        Effect.succeed,
+    );
+    const limited = HttpClient.withRateLimiter(dispatch, {
+        ...rateLimiter,
+        key: rateLimiter.key ?? ((request) => Option.match(HttpClientRequest.toUrl(request), { onNone: () => request.url, onSome: Struct.get('origin') })),
+        failsWith: 'HttpClientError',
+    });
+    return (http: HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign | WebhookError>) => HttpClient.transformResponse(limited, Effect.provideService(Attempt, http));
+};
 
 const withManualRedirect = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.flatMap(Effect.serviceOption(FetchHttpClient.RequestInit), (init) => Effect.provideService(effect, FetchHttpClient.RequestInit, { ...Option.getOrUndefined(init), redirect: 'manual' }));
 

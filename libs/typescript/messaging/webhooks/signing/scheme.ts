@@ -1,4 +1,4 @@
-import { Array, Bytes, Cause, Data, DateTime, Duration, Effect, Function, Option, Redacted, Result, Schema, SchemaGetter, String } from 'effect';
+import { Array, Bytes, Cause, Data, DateTime, Duration, Effect, Function, Option, Predicate, Redacted, Result, Schema, SchemaGetter, String, Struct } from 'effect';
 import { CryptoError, Digest, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { Base64, type EncodingError, Hex } from 'effect/encoding';
 import { Headers } from 'effect/http';
@@ -281,42 +281,23 @@ class Scheme<out ESecret = EncodingError.EncodingError, out ESign = CryptoError.
     // --- [CHALLENGE]
 
     get challengeResponse() {
-        const label = this.challenge;
-        return label === undefined
-            ? undefined
-            : (keys: Array.NonEmptyReadonlyArray<Pick<LoadedKey<never>, 'challenge'>>, headers: Headers.Headers): Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError> => {
-                  const challenge = Option.filter(Headers.get(headers, 'webhook-challenge'), String.isNonEmpty);
-                  if (Option.isNone(challenge) || keys[0].challenge === undefined) {
-                      return Effect.succeedNone;
-                  }
-                  return Effect.map(keys[0].challenge(label, challenge.value), (value) => Option.some(Headers.fromInput({ 'webhook-challenge-response': value })));
-              };
+        return this.challenge === undefined ? undefined : respondChallenge;
     }
 
     get verifyChallengeKeys() {
-        const { challenge: label, signatureHeader } = this;
-        return label === undefined
-            ? undefined
-            : (keys: Array.NonEmptyReadonlyArray<Pick<LoadedKey<never>, 'challenge'>>, challenge: string, header: string): Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError> => {
-                  if (!String.isNonEmpty(header)) {
-                      return WebhookError.of({ _tag: 'Unsigned' }, 'webhook-challenge-response')();
-                  }
-                  const received = encoder.encode(header);
-                  return Effect.flatMap(
-                      Effect.forEach(keys, (key) => deriveChallenge(signatureHeader, key, label, challenge)),
-                      (expected) => (expected.some((candidate) => Mac.timingSafeEqual(received, encoder.encode(candidate))) ? Effect.void : WebhookError.of({ _tag: 'Mismatch' }, 'webhook-challenge-response')()),
-                  );
-              };
+        return this.challenge === undefined ? undefined : verifyChallengeWithKeys;
     }
 
     signChallenge(secret: K, challenge: string): Effect.Effect<string, ESecret | CryptoError.CryptoError | Cause.IllegalArgumentError, R | Mac.Mac> {
         const label = this.challenge;
-        return label === undefined ? unsupportedChallenge(this.signatureHeader) : Effect.flatMap(this.loadKey(secret), (loaded) => deriveChallenge(this.signatureHeader, loaded, label, challenge));
+        return label === undefined
+            ? unsupportedChallenge(this.signatureHeader)
+            : Effect.flatMap(this.loadKey(secret), (loaded): Effect.Effect<string, CryptoError.CryptoError | Cause.IllegalArgumentError> => (loaded.challenge === undefined ? missingChallenger(this.signatureHeader) : loaded.challenge(label, challenge)));
     }
 
     verifyChallenge(secrets: Array.NonEmptyReadonlyArray<K>, challenge: string, header: string): Effect.Effect<void, ESecret | CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError, R | Mac.Mac> {
         const verify = this.verifyChallengeKeys;
-        return verify === undefined ? unsupportedChallenge(this.signatureHeader) : Effect.forEach(secrets, (secret) => this.loadKey(secret)).pipe(Effect.flatMap((keys) => verify(keys, challenge, header)));
+        return verify === undefined ? unsupportedChallenge(this.signatureHeader) : Effect.forEach(secrets, (secret) => this.loadKey(secret)).pipe(Effect.flatMap((keys) => verify.call(this, keys, challenge, header)));
     }
 }
 
@@ -350,8 +331,43 @@ const decodePrefixedEd25519 = (text: string): Effect.Effect<Ed25519Key, Encoding
     );
 };
 
-const deriveChallenge = (signatureHeader: string, key: Pick<LoadedKey<never>, 'challenge'>, label: string, challenge: string): Effect.Effect<string, CryptoError.CryptoError | Cause.IllegalArgumentError> =>
-    key.challenge === undefined ? new Cause.IllegalArgumentError(`${signatureHeader}: key cannot derive endpoint verification challenge`) : key.challenge(label, challenge);
+const missingChallenger = (signatureHeader: string) => new Cause.IllegalArgumentError(`${signatureHeader}: key cannot derive endpoint verification challenge`);
+
+const respondChallenge = function (this: Pick<Scheme<never, never, never, never>, 'signatureHeader' | 'challenge'>, keys: Array.NonEmptyReadonlyArray<Pick<LoadedKey<never>, 'challenge'>>, headers: Headers.Headers): Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError> {
+    const label = this.challenge;
+    const responder = keys.find((key) => key.challenge !== undefined)?.challenge;
+    if (label === undefined || responder === undefined) {
+        return Effect.succeedNone;
+    }
+    return Option.match(Option.filter(Headers.get(headers, 'webhook-challenge'), String.isNonEmpty), {
+        onNone: () => Effect.succeedNone,
+        onSome: (challenge) => Effect.map(responder(label, challenge), (value) => Option.some(Headers.fromInput({ 'webhook-challenge-response': value }))),
+    });
+};
+
+const verifyChallengeWithKeys = function (
+    this: Pick<Scheme<never, never, never, never>, 'signatureHeader' | 'challenge'>,
+    keys: Array.NonEmptyReadonlyArray<Pick<LoadedKey<never>, 'challenge'>>,
+    challenge: string,
+    header: string,
+): Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError> {
+    const { challenge: label, signatureHeader } = this;
+    if (label === undefined) {
+        return unsupportedChallenge(signatureHeader);
+    }
+    if (!String.isNonEmpty(header)) {
+        return WebhookError.of({ _tag: 'Unsigned' }, 'webhook-challenge-response')();
+    }
+    const challengers = keys.map(Struct.get('challenge')).filter(Predicate.isNotUndefined);
+    if (!Array.isReadonlyArrayNonEmpty(challengers)) {
+        return missingChallenger(signatureHeader);
+    }
+    const received = encoder.encode(header);
+    return Effect.flatMap(
+        Effect.forEach(challengers, (derive) => derive(label, challenge)),
+        (expected) => (expected.some((candidate) => Mac.timingSafeEqual(received, encoder.encode(candidate))) ? Effect.void : WebhookError.of({ _tag: 'Mismatch' }, 'webhook-challenge-response')()),
+    );
+};
 
 const makeChallenge = (mac: Mac.Mac['Service']) => (endpointKey: Uint8Array) =>
     Effect.fnUntraced(function* (label: string, challenge: string) {

@@ -32,10 +32,9 @@ class Destination extends Data.Class<{
                     : Array.filterMap(options.allowedHosts, (entry) => {
                           const text = String.trim(entry);
                           const wildcard = text.startsWith('.');
-                          const prefix = wildcard ? '.' : '';
                           return parseHost(wildcard ? text.slice(1) : text).pipe(
                               Result.filterOrFail((host) => !wildcard || Host.isDomainName(host), Function.constVoid),
-                              Result.map((host) => (NetAddress.isScopedIpv6Literal(host) ? host : `${prefix}${canonicalHost(host)}`)),
+                              Result.map((host) => (NetAddress.isScopedIpv6Literal(host) ? host : `${wildcard ? '.' : ''}${canonicalHost(host)}`)),
                           );
                       }),
             blockedNetworks: Array.map(options.blockedNetworks ?? [], IpNetwork.fromInputUnsafe),

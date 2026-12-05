@@ -22,7 +22,7 @@ type MountRoute<Payload extends Schema.Top, EH, RH, EResolve, RResolve, D, Q> = 
 type VerifyingProtocol<KeyInput, Key, ELoad, RLoad> = Endpoint['protocol'] & {
     loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
     verifyMessage(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, input: VerifyInput): ReturnType<Endpoint['protocol']['verifyMessage']>;
-    readonly challengeResponse?: ((keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
+    readonly challengeResponse?: ((this: Endpoint['protocol'], keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
 };
 type QueueOptions<A, E, EDL, RDL> = Omit<Parameters<typeof PersistedQueue.make>[0], 'schema'> & {
     readonly concurrency?: number | undefined;
@@ -114,8 +114,9 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
             const challenge = protocol.challengeResponse;
             const { deduplicate } = options;
             const ttl = yield* Delivery.validateNonNegativeDuration('deduplicate.ttl', deduplicate?.ttl, Duration.hours(24));
+            const expires = Duration.isFinite(ttl) ? ttl : undefined;
             const store = deduplicate === undefined ? undefined : yield* (yield* Persistence.BackingPersistence).make(deduplicate.storeId);
-            const deduplication = store === undefined ? undefined : { isSeen: (id: string) => Effect.map(store.get(id), Predicate.isNotUndefined), markSeen: (id: string) => store.set(id, { seen: true }, ttl) };
+            const deduplication = store === undefined ? undefined : { isSeen: (id: string) => Effect.map(store.get(id), Predicate.isNotUndefined), markSeen: (id: string) => store.set(id, { seen: true }, expires) };
             return new Receiver(options.endpoint, {
                 verifySignature: (headers, input) => Effect.flatMap(resolveKeys(headers), (keys) => protocol.verifyMessage(keys, input)),
                 respondChallenge: challenge === undefined ? undefined : (headers) => Effect.flatMap(resolveKeys(headers), (keys) => challenge.call(protocol, keys, headers)),
@@ -267,15 +268,17 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
         const parsedOrigin = Option.flatMap(rawOrigin, Delivery.parseOriginDomain);
         const { allowedOrigins } = policy;
         const allowedOrigin = allowedOrigins === '*' ? Option.as(parsedOrigin, '*') : Option.filter(parsedOrigin, (origin) => allowedOrigins.has(origin));
-        if ((incoming.method === 'OPTIONS' || policy.requireOriginHeader || Option.isSome(rawOrigin)) && Option.isNone(allowedOrigin)) {
-            return WebhookError.of({ _tag: 'DisallowedOrigin', origin: rawOrigin }, 'webhook-request-origin')();
-        }
-        if (incoming.method !== 'OPTIONS' || Option.isNone(allowedOrigin)) {
-            return Effect.succeedNone;
-        }
-        const limit = policy.allowedRate;
-        const allowedRate = limit === '*' ? '*' : `${Option.match(Option.flatMap(Headers.get(incoming.headers, 'webhook-request-rate'), Delivery.parsePositiveInteger), { onNone: () => limit ?? '*', onSome: (rate) => Math.min(rate, limit ?? Number.POSITIVE_INFINITY) })}`;
-        return Effect.succeedSome(HttpServerResponse.empty({ status: 200, headers: { allow: 'POST, OPTIONS', 'webhook-allowed-origin': allowedOrigin.value, 'webhook-allowed-rate': allowedRate } }));
+        return Option.match(allowedOrigin, {
+            onNone: () => (incoming.method === 'OPTIONS' || policy.requireOriginHeader || Option.isSome(rawOrigin) ? WebhookError.of({ _tag: 'DisallowedOrigin', origin: rawOrigin }, 'webhook-request-origin')() : Effect.succeedNone),
+            onSome: (origin) => {
+                if (incoming.method !== 'OPTIONS') {
+                    return Effect.succeedNone;
+                }
+                const limit = policy.allowedRate;
+                const allowedRate = limit === '*' ? '*' : `${Option.match(Option.flatMap(Headers.get(incoming.headers, 'webhook-request-rate'), Delivery.parsePositiveInteger), { onNone: () => limit ?? '*', onSome: (rate) => Math.min(rate, limit ?? Number.POSITIVE_INFINITY) })}`;
+                return Effect.succeedSome(HttpServerResponse.empty({ status: 200, headers: { allow: 'POST, OPTIONS', 'webhook-allowed-origin': origin, 'webhook-allowed-rate': allowedRate } }));
+            },
+        });
     }
 
     #verify(headers: Headers.Headers, body: Uint8Array, request?: { readonly method?: string | undefined; readonly url?: string | undefined }) {
