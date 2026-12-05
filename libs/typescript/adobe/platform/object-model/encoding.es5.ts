@@ -16,31 +16,42 @@ const read = (value: object, key: string): unknown => {
         return undefined;
     }
 };
-const encodeList = (items: readonly unknown[], host: Host, seen: readonly object[]): readonly Schema.Json[] => {
-    const encoded: Schema.Json[] = [];
-    for (const item of items) {
-        encoded.push(walk(item, host, seen) ?? null);
-    }
-    return encoded;
-};
 const walk = (value: unknown, host: Host, seen: readonly object[]): Schema.Json | undefined => {
-    if ((typeof value !== 'object' && typeof value !== 'function') || value === null) {
-        return typeof value === 'number' ? (isFinite(value) ? value : null) : typeof value === 'bigint' || typeof value === 'symbol' ? String(value) : typeof value === 'string' || typeof value === 'boolean' || value === null ? value : undefined;
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+        return value;
     }
-    if (seen.some((ancestor) => ancestor === value)) {
-        throw new TypeError('Converting circular structure to JSON');
+    if (typeof value === 'number') {
+        return isFinite(value) ? value : null;
+    }
+    if (typeof value === 'bigint' || typeof value === 'symbol') {
+        return String(value);
+    }
+    if (typeof value !== 'object' && typeof value !== 'function') {
+        return undefined;
+    }
+    for (const ancestor of seen) {
+        if (ancestor === value) {
+            throw new TypeError('Converting circular structure to JSON');
+        }
     }
     const next = seen.concat([value]);
     if (Array.isArray(value)) {
-        return encodeList(value, host, next);
+        const encoded: Schema.Json[] = [];
+        for (const item of value) {
+            encoded.push(walk(item, host, next) ?? null);
+        }
+        return encoded;
     }
     const described = host.describe?.(value);
     if (described !== undefined) {
         return described;
     }
     const replaced = host.replace === undefined ? value : host.replace(value);
-    const serializer = replaced === value ? read(value, 'toJSON') : undefined;
-    const serialized: unknown = typeof serializer === 'function' ? serializer.call(value, '') : replaced;
+    if (replaced !== value) {
+        return walk(replaced, host, next);
+    }
+    const serializer = read(value, 'toJSON');
+    const serialized: unknown = typeof serializer === 'function' ? serializer.call(value, '') : value;
     if (serialized !== value) {
         return walk(serialized, host, next);
     }
