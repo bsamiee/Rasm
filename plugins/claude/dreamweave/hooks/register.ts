@@ -70,15 +70,18 @@ const Memories = Row.pipe(Schema.Array, Schema.fromJsonString);
 const real = (path: string) => FileSystem.FileSystem.use((fs) => fs.realPath(path)).pipe(Effect.orElseSucceed(() => path));
 const dirty = (root: string) =>
     run(['git', '-C', root, 'status', '--porcelain']).pipe(
-        Effect.catchTag('ExitError', Effect.succeed),
-        Effect.map(({ code, stdout }) => code !== 0 || stdout.trim() !== ''),
+        Effect.map(({ stdout }) => stdout.trim() !== ''),
+        Effect.catchTag('ExitError', () => Effect.succeed(true)),
     );
 const regenerate = Effect.fnUntraced(function* (root: string, memories: Ref.Ref<readonly Memory[]>) {
     const [engine, path] = yield* Effect.all([Engine, Path.Path]);
     const [project, session] = yield* Effect.all([engine.root, engine.id], { concurrency: 'unbounded' });
-    const { code, stdout, stderr } = yield* run(['uv', 'run', '--locked', '--script', path.join(engine.plugin.root, 'skills', 'memory', 'scripts', 'index.py'), root, project, '--table'], { env: { CLAUDE_CODE_SESSION_ID: session }, within: Duration.minutes(2) }).pipe(Effect.catchTag('ExitError', Effect.succeed));
+    const { failed, stdout, stderr } = yield* run(['uv', 'run', '--locked', '--script', path.join(engine.plugin.root, 'skills', 'memory', 'scripts', 'index.py'), root, project, '--table'], { env: { CLAUDE_CODE_SESSION_ID: session }, within: Duration.minutes(2) }).pipe(
+        Effect.map((ok) => ({ ...ok, failed: false })),
+        Effect.catchTag('ExitError', (exited) => Effect.succeed({ ...exited, failed: true })),
+    );
     yield* Option.match(Schema.decodeOption(Memories)(stdout), { onNone: () => Effect.void, onSome: (rows) => Ref.set(memories, rows.map(compiled)) });
-    return { failed: code !== 0, report: stderr.trim() };
+    return { failed, report: stderr.trim() };
 });
 
 const runs = (invocation: Invocation, { program, words, flags }: Form) => {

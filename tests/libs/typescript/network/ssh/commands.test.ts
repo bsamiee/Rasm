@@ -12,7 +12,7 @@ const digests = { top: hash('sha256', files.top), nested: hash('sha256', files.n
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const extractExit = (failed: unknown) => pipe(Option.liftPredicate(failed, Schema.is(ExitError)), Option.map(Struct.pick(['code', 'stdout', 'stderr'])));
+const extractExit = (failed: unknown) => pipe(Option.liftPredicate(failed, Schema.is(ExitError)), Option.map(Struct.pick(['reason', 'stdout', 'stderr'])));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('commands'
             const [{ ssh }, host] = yield* Effect.all([sshd.client, sshd.hostFor('printed')]);
             const sent = yield* ssh.run(host, ['sh', '-c', 'printf "[%s][%s]" "$GREETING" "$SECOND"'], { env: { GREETING: 'two words "quoted"', SECOND: 'second' } });
             const failed = yield* Effect.flip(ssh.run(host, ['sh', '-c', 'echo printed; echo refused >&2; exit 7']));
-            assert.deepStrictEqual([sent, extractExit(failed)], ['[two words "quoted"][second]', Option.some({ code: 7, stdout: 'printed\n', stderr: 'refused\n' })]);
+            assert.deepStrictEqual([sent, extractExit(failed)], ['[two words "quoted"][second]', Option.some({ reason: { _tag: 'Exited', code: 7 }, stdout: 'printed\n', stderr: 'refused\n' })]);
         }),
     );
 

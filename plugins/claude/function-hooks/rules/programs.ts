@@ -78,7 +78,9 @@ const programs = new Policy({
             const bundles = Array.getSomes(sdef.operands.map(({ word }) => word.text)).map((given) => path.resolve(cwd, given));
             const plists = yield* Effect.forEach(bundles, (bundle) => execute(cwd)(['plutil', '-convert', 'json', '-o', '-', '--', path.join(bundle, 'Contents', 'Info.plist')]));
             return Array.zip(bundles, plists)
-                .filter(([, { stdout }]) => Option.exists(Schema.decodeOption(InfoPlist)(stdout), ({ CFBundlePackageType = 'APPL', OSAScriptingDefinition, OSAScriptingDefinitionIsDynamic }) => CFBundlePackageType === 'APPL' && (OSAScriptingDefinition === undefined || OSAScriptingDefinitionIsDynamic === true)))
+                .filter(([, stdout]) =>
+                    Option.exists(Option.flatMap(stdout, Schema.decodeOption(InfoPlist)), ({ CFBundlePackageType = 'APPL', OSAScriptingDefinition, OSAScriptingDefinitionIsDynamic }) => CFBundlePackageType === 'APPL' && (OSAScriptingDefinition === undefined || OSAScriptingDefinitionIsDynamic === true)),
+                )
                 .map(([bundle]) =>
                     Policy.Verdict.Deny({
                         subject: `sdef ${bundle}`,

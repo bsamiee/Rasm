@@ -130,9 +130,9 @@ const launch = Effect.fnUntraced(function* (run: typeof Run.Type, e: Frozen<Tool
 });
 const sample = Effect.fnUntraced(function* (pid: number) {
     const tree = yield* ProcessTree.read;
-    const own = yield* Effect.fromOption(tree.get(pid));
-    const written = yield* new ProcessTree({ processes: [own] }).openWrites();
-    return { cpu: own.cpu, write: Array.head(written) };
+    const subtree = yield* Effect.fromOption(tree.subtree(pid));
+    const written = yield* subtree.openWrites();
+    return { cpu: subtree.cpu, write: Array.head(written) };
 });
 const watchQuiet = (pid: number) =>
     Stream.fromEffectSchedule(sample(pid), Schedule.spaced(QUIET.every)).pipe(

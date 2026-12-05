@@ -3,6 +3,7 @@ import { make as listen } from '@effect/platform-node/NodeSocketServer';
 import { ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
 import { ExitError } from '@rasm/process/error';
 import { run } from '@rasm/process/run';
+import { Signal } from '@rasm/process/signal';
 import { spawn } from '@rasm/process/spawn';
 import { Array, Cause, Context, Data, Deferred, Duration, Effect, Equal, Exit, Fiber, FileSystem, Layer, Match, Option, Path, PlatformError, Predicate, Record, Redacted, Result, Schema, type Scope, Semaphore, Sink, Stream } from 'effect';
 import { Host as Address, type NetAddress } from 'effect/net';
@@ -12,7 +13,7 @@ import { SshError } from '#/error';
 import type { Forward } from '#/forward';
 import { Host } from '#/host';
 import { Mux } from '#/mux';
-import { openSftp } from '#/sftp';
+import { Sftp } from '#/sftp';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,9 +25,9 @@ type RunOptions<E, R> = Readonly<{
     stdin?: Stream.Stream<Uint8Array, E, R> | undefined;
     timeout?: Duration.Input | undefined;
 }>;
-type SftpOptions = Parameters<typeof openSftp>[2];
+type SftpOptions = Parameters<typeof Sftp.open>[2];
 type MuxInfoTarget = Parameters<typeof Mux.info>[2];
-type SftpSession = Effect.Success<ReturnType<typeof openSftp>>;
+type SftpSession = Effect.Success<ReturnType<typeof Sftp.open>>;
 type SessionHandle<E = never> = Effect.Success<ReturnType<typeof Mux.exec<E, never>>>;
 type SshHostClient = Readonly<{
     host: Host;
@@ -86,52 +87,11 @@ type OutputPlan = Data.TaggedEnum<{
 const posixEnv = { SHELL: undefined };
 const shutdownTimeout = Duration.seconds(5);
 const powerShellBinPattern = /(?:^|[/\\])(?:pwsh|powershell)(?:\.exe)?$/iu;
-const processSignalNames = [
-    'SIGABRT',
-    'SIGALRM',
-    'SIGBREAK',
-    'SIGBUS',
-    'SIGCHLD',
-    'SIGCONT',
-    'SIGEMT',
-    'SIGFPE',
-    'SIGHUP',
-    'SIGILL',
-    'SIGINFO',
-    'SIGINT',
-    'SIGIO',
-    'SIGIOT',
-    'SIGKILL',
-    'SIGLOST',
-    'SIGPIPE',
-    'SIGPOLL',
-    'SIGPROF',
-    'SIGPWR',
-    'SIGQUIT',
-    'SIGSEGV',
-    'SIGSTKFLT',
-    'SIGSTOP',
-    'SIGSYS',
-    'SIGTERM',
-    'SIGTRAP',
-    'SIGTSTP',
-    'SIGTTIN',
-    'SIGTTOU',
-    'SIGUNUSED',
-    'SIGURG',
-    'SIGUSR1',
-    'SIGUSR2',
-    'SIGVTALRM',
-    'SIGWINCH',
-    'SIGXCPU',
-    'SIGXFSZ',
-] as const satisfies readonly ChildProcess.Signal[];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const StdinPlan = Data.taggedEnum<StdinPlan>();
 const OutputPlan = Data.taggedEnum<OutputPlan>();
-const ProcessSignal = Schema.Literals(processSignalNames);
 const PipeSource = Schema.Literals(['stdout', 'stderr', 'all']);
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -230,7 +190,7 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
             yield* ensureMaster(host);
             const { stdout, stderr, exit } = yield* Mux.exec(...peer(host), words, { env: options?.env, stdin: options?.stdin, format: host.shell, timeout: options?.timeout ?? hostTimeout(host) });
             const [out, err, code] = yield* Effect.all([stdout.pipe(Stream.decodeText, Stream.mkString), stderr.pipe(Stream.decodeText, Stream.mkString), exit], { concurrency: 'unbounded' });
-            return code === 0 ? out : yield* ExitError.of({ command: CommandLine.display(words, { format: host.shell }), code, stdout: out, stderr: err });
+            return code === 0 ? out : yield* ExitError.of({ command: CommandLine.display(words, { format: host.shell }), reason: { _tag: 'Exited', code }, stdout: out, stderr: err });
         }, Effect.scoped);
         const spawnLocal = Effect.fn('Ssh.spawn')(function* (host: Host, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: ChildProcess.CommandOptions) {
             const env = { ...posixEnv, ...options?.env };
@@ -241,7 +201,7 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
         });
         const copy = Effect.fn('Ssh.copy')(function* (host: Host, direction: CopyDirection, source: string, target: string, timeout?: Duration.Input) {
             const transfer = ensureMaster(host).pipe(
-                Effect.andThen(openSftp(...peer(host), { timeout: hostTimeout(host) })),
+                Effect.andThen(Sftp.open(...peer(host), { timeout: hostTimeout(host) })),
                 Effect.flatMap((session) => session[direction](source, target)),
                 Effect.scoped,
                 provideFs,
@@ -272,7 +232,7 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
         }, Mux.scoped);
         const sftp = Effect.fn('Ssh.sftp')(function* (host: Host, options?: SftpOptions) {
             yield* ensureMaster(host);
-            return yield* openSftp(...peer(host), { ...options, timeout: options?.timeout ?? hostTimeout(host) });
+            return yield* Sftp.open(...peer(host), { ...options, timeout: options?.timeout ?? hostTimeout(host) });
         });
         const fileSystem = Effect.fn('Ssh.fileSystem')(function* (host: Host, options?: SftpOptions) {
             return (yield* sftp(host, options)).toFileSystem();
@@ -367,13 +327,8 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
 
 const hostTimeout = (host: Host) => Option.getOrUndefined(host.timeout);
 const annotateHost = (host: Host) => Effect.annotateCurrentSpan(ATTR_SERVER_ADDRESS, host.name);
-const decodeProcessSignal = Schema.decodeUnknownOption(ProcessSignal);
 const decodePipeSource = Schema.decodeUnknownOption(PipeSource);
-const toProcessSignal = (sshSignal: string): ChildProcess.Signal => {
-    const [base = ''] = sshSignal.split('@');
-    const upper = base.toUpperCase();
-    return Option.getOrElse(decodeProcessSignal(upper.startsWith('SIG') ? upper : `SIG${upper}`), () => 'SIGTERM' as const);
-};
+const toProcessSignal = (sshSignal: string): ChildProcess.Signal => Option.getOrElse(Signal.parse(sshSignal.split('@')[0] ?? ''), () => 'SIGTERM' as const);
 const exitCodeFromStatus = (exitStatus: Effect.Effect<ChildProcessSpawner.ExitStatus, PlatformError.PlatformError>) =>
     Effect.flatMap(exitStatus, (status) => (status._tag === 'Exited' ? Effect.succeed(status.code) : Effect.fail(PlatformError.systemError({ _tag: 'Unknown', module: 'ChildProcessSpawner', method: 'exitCode', description: `Process interrupted due to receipt of signal: '${status.signal}'` }))));
 const validateScopedPrefix = (prefix: string) => (prefix.includes('/') || prefix.includes('\\') || prefix.includes('..') ? Effect.fail(new Cause.IllegalArgumentError(`prefix: ${prefix} must not contain path separators or '..'`)) : Schema.decodeEffect(Host.fields.user)(prefix));

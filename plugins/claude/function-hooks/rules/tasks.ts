@@ -247,11 +247,8 @@ const route = Effect.fnUntraced(function* (invocation: Invocation, graph: Graph,
 });
 const readSteps = Effect.fnUntraced(function* (root: string) {
     const path = yield* Path.Path;
-    const { stdout, code } = yield* execute(root)(['pkl', 'eval', '--format', 'json', path.join(root, '.config/hk.pkl')]);
-    return Option.match(
-        Option.filter(Schema.decodeOption(Hooks)(stdout), () => code === 0),
-        { onNone: (): Steps => ({}), onSome: ({ steps }) => steps },
-    );
+    const stdout = yield* execute(root)(['pkl', 'eval', '--format', 'json', path.join(root, '.config/hk.pkl')]);
+    return Option.match(Option.flatMap(stdout, Schema.decodeOption(Hooks)), { onNone: (): Steps => ({}), onSome: ({ steps }) => steps });
 });
 const argvOf = (mode: Steps[string]['check']): readonly string[] => (mode === null || mode === undefined || Predicate.isString(mode.command) ? [] : mode.command.argv);
 const spellingsOf = (invocation: Invocation, word: string): readonly string[] =>
@@ -282,8 +279,8 @@ const stepsRunning = (steps: Steps, invocation: Invocation, command: string) =>
         return argv === undefined ? [] : [{ step, argv, fixes: Predicate.isNotNullish(fix) }];
     });
 const plansFiles = Effect.fnUntraced(function* (step: string, mode: 'check' | 'fix', files: readonly string[], cwd: string) {
-    const { stdout } = yield* execute(cwd)(['hk', mode, '--step', step, '--plan', '--json', ...files]);
-    return Option.exists(Schema.decodeOption(Plan)(stdout), ({ steps: planned }) => planned.some(({ status, fileCount }) => status === 'included' && fileCount === files.length));
+    const stdout = yield* execute(cwd)(['hk', mode, '--step', step, '--plan', '--json', ...files]);
+    return Option.exists(Option.flatMap(stdout, Schema.decodeOption(Plan)), ({ steps: planned }) => planned.some(({ status, fileCount }) => status === 'included' && fileCount === files.length));
 });
 const routeStep = Effect.fnUntraced(function* (invocation: Invocation, steps: Steps, root: string, cwd: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
@@ -321,7 +318,7 @@ const routeStep = Effect.fnUntraced(function* (invocation: Invocation, steps: St
 const resolveCrates = Effect.fnUntraced(function* (cargo: Invocation, cwd: string) {
     const path = yield* Path.Path;
     const named = Array.getSomes(cargo.values('-p', '--package').map(({ text }) => text));
-    const metadata = Schema.decodeOption(Metadata)((yield* execute(cwd)(['cargo', 'metadata', '--no-deps', '--format-version', '1'])).stdout);
+    const metadata = Option.flatMap(yield* execute(cwd)(['cargo', 'metadata', '--no-deps', '--format-version', '1']), Schema.decodeOption(Metadata));
     const crates = Option.match(metadata, { onNone: () => [], onSome: ({ packages }) => packages.map(({ name, manifest_path }) => ({ name, folder: path.dirname(manifest_path) })) });
     const owning = Array.findFirst(
         crates.toSorted((left, right) => right.folder.length - left.folder.length),

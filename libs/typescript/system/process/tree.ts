@@ -1,29 +1,20 @@
-import { Array, Data, DateTime, Duration, Effect, FileSystem, Function, flow, Graph, Option, Order, Result, String, Struct } from 'effect';
+import { Array, Data, DateTime, Duration, Effect, FileSystem, Function, Graph, Option, Order, Result, String, Struct } from 'effect';
 import { run } from '#/run';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const psRow = /^\s*(?<pid>\d+)\s+(?<parent>\d+)\s+(?:(?<days>\d+)-)?(?:(?<hours>\d+):)?(?<minutes>\d+):(?<seconds>\d+(?:\.\d+)?)\s(?<command>.*)$/u;
+const PS_ROW = /^\s*(?<pid>\d+)\s+(?<parent>\d+)\s+(?:(?<days>\d+)-)?(?:(?<hours>\d+):)?(?<minutes>\d+):(?<seconds>\d+(?:\.\d+)?)\s(?<command>.*)$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class ProcessTree extends Data.Class<{
     readonly processes: readonly { readonly pid: number; readonly parent: number; readonly cpu: Duration.Duration; readonly command: string }[];
 }> {
-    static readonly read = Effect.map(
-        run(['ps', '-A', '-o', 'pid=,ppid=,time=,command=']),
-        ({ stdout }) =>
-            new ProcessTree({
-                processes: Array.filterMap(stdout.split('\n'), (line) =>
-                    Result.map(Result.fromNullishOr(psRow.exec(line)?.groups, Function.constVoid), ({ pid = '', parent = '', days = '0', hours = '0', minutes = '', seconds = '', command = '' }) => ({
-                        pid: Number(pid),
-                        parent: Number(parent),
-                        cpu: Duration.fromInputUnsafe({ days: Number(days), hours: Number(hours), minutes: Number(minutes), seconds: Number(seconds) }),
-                        command,
-                    })),
-                ),
-            }),
+    static readonly read = run(['ps', '-Aww', '-o', 'pid=,ppid=,time=,args='], { env: { LC_ALL: 'C' } }).pipe(
+        Effect.map(({ stdout }) => new ProcessTree({ processes: Array.filterMap(stdout.split('\n'), parseProcessLine) })),
+        Effect.withSpan('ProcessTree.read'),
     );
+
     static readonly openWrites = Effect.fn('ProcessTree.openWrites')(function* (paths: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
         const existing = yield* Effect.filter(Array.dedupe(paths), (file) => fs.exists(file), { concurrency: 'unbounded' });
@@ -61,42 +52,76 @@ class ProcessTree extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const parseProcessLine = (line: string) => {
+    const groups = PS_ROW.exec(line)?.groups;
+    if (groups === undefined) {
+        return Result.failVoid;
+    }
+    const { pid = '', parent = '', days = '0', hours = '0', minutes = '', seconds = '', command = '' } = groups;
+    return Result.succeed({
+        pid: Number(pid),
+        parent: Number(parent),
+        cpu: Duration.fromInputUnsafe({ days: Number(days), hours: Number(hours), minutes: Number(minutes), seconds: Number(seconds) }),
+        command,
+    });
+};
+
 const indexOf = Function.memoize((tree: ProcessTree) => {
     const byPid = new Map(tree.processes.map((entry) => [entry.pid, entry] as const));
     return Graph.fromSnapshot({
         type: 'directed',
         nodes: Array.sortWith(byPid.values(), Struct.get('pid'), Order.Number).map((entry) => ({ index: entry.pid, data: entry })),
-        edges: Array.filterMap(byPid.values(), ({ pid, parent }) => (parent !== pid && byPid.has(parent) ? Result.succeed({ source: parent, target: pid, data: undefined }) : Result.failVoid)).map((edge, index) => ({ index, ...edge })),
+        edges: byPid
+            .values()
+            .filter(({ pid, parent }) => parent !== pid && byPid.has(parent))
+            .map(({ pid, parent }, index) => ({ index, source: parent, target: pid, data: undefined }))
+            .toArray(),
     });
 });
+
+const parseLsof = (stdout: string) => {
+    const [, listed] = Array.mapAccum(stdout.split('\n'), Option.none<{ readonly pid: number; readonly parent: number }>(), (owner, line) => {
+        if (line === '') {
+            return [owner, Option.none()];
+        }
+        const fields = new Map(
+            line
+                .split('\0')
+                .values()
+                .filter(String.isNonEmpty)
+                .map((token) => [token.charAt(0), token.slice(1)] as const),
+        );
+        if (line.startsWith('p')) {
+            const pid = fields.get('p');
+            const parent = fields.get('R');
+            return [pid !== undefined && parent !== undefined ? Option.some({ pid: Number(pid), parent: Number(parent) }) : Option.none(), Option.none()];
+        }
+        const access = fields.get('a');
+        const path = fields.get('n');
+        const writable = (access === 'w' || access === 'u') && fields.get('t') === 'REG' && path !== undefined && String.isNonEmpty(path);
+        return [owner, writable ? Option.map(owner, (held) => ({ ...held, path })) : Option.none()];
+    });
+    return Array.dedupe(Array.getSomes(listed));
+};
+
+const statModified = (fs: FileSystem.FileSystem) => (path: string) =>
+    fs.stat(path).pipe(
+        Effect.map(({ mtime }) => (Option.isSome(mtime) ? Result.succeed([path, DateTime.fromDateUnsafe(mtime.value)] as const) : Result.failVoid)),
+        Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeed(Result.failVoid), PermissionDenied: () => Effect.succeed(Result.failVoid) }),
+    );
 
 const readOpenWrites = Option.match({
     onNone: () => Effect.succeed(Array.empty<{ readonly pid: number; readonly parent: number; readonly path: string; readonly modified: DateTime.Utc }>()),
     onSome: Effect.fnUntraced(function* (words: Array.NonEmptyReadonlyArray<string>) {
         const fs = yield* FileSystem.FileSystem;
-        const { stdout } = yield* run(['lsof', '-w', '-n', '-P', '-F', 'pRftan0', ...words]).pipe(Effect.catchTag('ExitError', (exited) => (exited.code === 1 && exited.stderr === '' ? Effect.succeed(exited) : exited)));
-        const [, listed] = Array.mapAccum(stdout.split('\n'), Option.none<{ readonly pid: number; readonly parent: number }>(), (owner, line) => {
-            const tokens = line.split('\0');
-            if (line.startsWith('p')) {
-                const pid = Option.map(Array.findFirst(tokens, String.startsWith('p')), flow(String.slice(1), Number));
-                const parent = Option.map(Array.findFirst(tokens, String.startsWith('R')), flow(String.slice(1), Number));
-                return [Option.all({ pid, parent }), Option.none()];
-            }
-            const writable = tokens.includes('aw') || tokens.includes('au');
-            const path = Option.filter(Option.map(Array.findFirst(tokens, String.startsWith('n')), String.slice(1)), String.isNonEmpty);
-            return [owner, writable && tokens.includes('tREG') ? Option.map(Option.all([owner, path]), ([held, file]) => ({ ...held, path: file })) : Option.none()];
+        const { stdout } = yield* run(['lsof', '-w', '-n', '-P', '-F', 'pRftan0', ...words]).pipe(Effect.catchReason('ExitError', 'Exited', (reason, exited) => (reason.code === 1 && exited.stderr === '' ? Effect.succeed(exited) : exited)));
+        const entries = parseLsof(stdout);
+        const stated = yield* Effect.filterMapEffect(Array.dedupe(entries.map(Struct.get('path'))), statModified(fs), { concurrency: 'unbounded' });
+        const modifiedByPath = new Map(stated);
+        const open = Array.filterMap(entries, (entry) => {
+            const modified = modifiedByPath.get(entry.path);
+            return modified === undefined ? Result.failVoid : Result.succeed({ ...entry, modified });
         });
-        const open = yield* Effect.filterMapEffect(
-            Array.dedupe(Array.getSomes(listed)),
-            (file) =>
-                fs.stat(file.path).pipe(
-                    Effect.map(({ mtime }) => Option.map(mtime, DateTime.fromDateUnsafe)),
-                    Effect.map(Result.fromOption(Function.constVoid)),
-                    Effect.map(Result.map((modified) => ({ ...file, modified }))),
-                    Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeed(Result.failVoid), PermissionDenied: () => Effect.succeed(Result.failVoid) }),
-                ),
-            { concurrency: 'unbounded' },
-        );
         return Array.sortWith(open, Struct.get('modified'), Order.flip(DateTime.Order));
     }),
 });

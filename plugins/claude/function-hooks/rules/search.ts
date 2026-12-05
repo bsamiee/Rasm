@@ -78,7 +78,7 @@ const search = new Policy({
                     const words = Option.filter(Option.all(invocation.words.filter((word) => !dropped.has(word)).map(({ text }) => text)), Array.isArrayNonEmpty);
                     const folder = Option.filter(invocation.cwd, () => batched.some(Option.isNone) && !invocation.has('-delete', '-ok', '-okdir', '-fprint', '-fprint0', '-fls'));
                     const found = yield* Effect.transposeOption(Option.map(Option.all([words, folder]), ([given, at]) => execute(at)(walker.capped(given))));
-                    const flood = Option.exists(found, ({ stdout, code }) => code === 0 && stdout.split('\n').filter(String.isNonEmpty).length > perResult);
+                    const flood = Option.exists(Option.flatten(found), (stdout) => stdout.split('\n').filter(String.isNonEmpty).length > perResult);
                     return Array.zip(clauses, batched).flatMap(([{ bound, program: spawned }, batch]) =>
                         Option.match(batch, {
                             onSome: (verdict) => [verdict],

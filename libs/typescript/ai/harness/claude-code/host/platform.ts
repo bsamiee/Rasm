@@ -1,3 +1,4 @@
+import { Signal } from '@rasm/process/signal';
 import type { Child, ChildSignal, EngineInterface, FsBytes, FsStat, FsStatOptions, HttpStreamChunk, ProcessSpawnResult } from 'claude-code';
 import { Array, Boolean, Bytes, ByteSize, Cause, Clock, ConfigProvider, DateTime, Deferred, Effect, Exit, type Fiber, FileSystem, Function, Layer, Logger, Match, Option, Path, PlatformError, Predicate, Queue, Record, Redacted, Result, Scheduler, Sink, Stream, Struct } from 'effect';
 import { Headers, HttpClient, HttpClientError, type HttpClientRequest, HttpClientResponse } from 'effect/http';
@@ -21,46 +22,6 @@ const ENCODER = new TextEncoder();
 const KINDS = { file: 'File', dir: 'Directory', other: 'Unknown' } as const satisfies Record<FsStat['kind'], FileSystem.File.Type>;
 const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
 const SENDABLE_SIGNALS: ReadonlySet<string> = new Set<ChildSignal['signal']>(['SIGTERM', 'SIGKILL', 'SIGINT', 'SIGHUP', 'SIGQUIT', 'SIGUSR1', 'SIGUSR2', 'SIGSTOP', 'SIGCONT', 'SIGWINCH']);
-const EXIT_SIGNALS: ReadonlySet<string> = new Set<ChildProcess.Signal>([
-    'SIGABRT',
-    'SIGALRM',
-    'SIGBUS',
-    'SIGCHLD',
-    'SIGCONT',
-    'SIGEMT',
-    'SIGFPE',
-    'SIGHUP',
-    'SIGILL',
-    'SIGINT',
-    'SIGIO',
-    'SIGIOT',
-    'SIGKILL',
-    'SIGPIPE',
-    'SIGPOLL',
-    'SIGPROF',
-    'SIGPWR',
-    'SIGQUIT',
-    'SIGSEGV',
-    'SIGSTKFLT',
-    'SIGSTOP',
-    'SIGSYS',
-    'SIGTERM',
-    'SIGTRAP',
-    'SIGTSTP',
-    'SIGTTIN',
-    'SIGTTOU',
-    'SIGUNUSED',
-    'SIGURG',
-    'SIGUSR1',
-    'SIGUSR2',
-    'SIGVTALRM',
-    'SIGWINCH',
-    'SIGXCPU',
-    'SIGXFSZ',
-    'SIGBREAK',
-    'SIGLOST',
-    'SIGINFO',
-]);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -90,8 +51,7 @@ const unsupportedOption = (module: string, method: string, option: string) => Pl
 const revealWord = (word: CommandLine.Word) => (Redacted.isRedacted(word) ? Redacted.value(word) : word);
 const isNotFound = (error: PlatformError.PlatformError) => error.reason._tag === 'NotFound';
 const isSendableSignal = (signal: string): signal is ChildSignal['signal'] => SENDABLE_SIGNALS.has(signal);
-const isExitSignal = (signal: string): signal is ChildProcess.Signal => EXIT_SIGNALS.has(signal);
-const toExitSignal = (signal: string | null): ChildProcess.Signal => (signal !== null && isExitSignal(signal) ? signal : 'SIGTERM');
+const toExitSignal = (signal: string | null): ChildProcess.Signal => Option.getOrElse(Option.flatMap(Option.fromNullishOr(signal), Signal.parse), () => 'SIGTERM' as const);
 const stripTrailingSlashes = (path: string) => {
     const trimmed = path.replace(/\/+$/u, '');
     return trimmed === '' && path !== '' ? '/' : trimmed;

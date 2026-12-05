@@ -113,7 +113,7 @@ const classify = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         onSuccess: () => 'reached',
         onFailure: (error) =>
             Match.value<unknown>(error).pipe(
-                Match.when(Schema.is(ExitError), ({ code }) => `Exit ${code}`),
+                Match.when(Schema.is(ExitError), ({ reason }) => (reason._tag === 'Exited' ? `Exit ${reason.code}` : `Signal ${reason.signal}`)),
                 Match.when(Schema.is(SshError), ({ reason }) => reason._tag),
                 Match.orElse(Formatter.format),
             ),

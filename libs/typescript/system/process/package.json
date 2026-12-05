@@ -1,7 +1,7 @@
 {
     "name": "@rasm/process",
     "version": "0.1.0",
-    "description": "Child processes with trace propagation, exit errors, and deadlines; process trees with CPU time and files open for write; POSIX errno classification",
+    "description": "Child processes with trace propagation, exit errors, and deadlines; POSIX signal parsing; process trees with CPU time and files open for write; POSIX errno classification",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -21,6 +21,7 @@
         "./errno": "./errno.ts",
         "./error": "./error.ts",
         "./run": "./run.ts",
+        "./signal": "./signal.ts",
         "./spawn": "./spawn.ts",
         "./tree": "./tree.ts",
         "./package.json": "./package.json"
@@ -33,6 +34,7 @@
             "./errno": "./dist/errno.js",
             "./error": "./dist/error.js",
             "./run": "./dist/run.js",
+            "./signal": "./dist/signal.js",
             "./spawn": "./dist/spawn.js",
             "./tree": "./dist/tree.js",
             "./package.json": "./package.json"

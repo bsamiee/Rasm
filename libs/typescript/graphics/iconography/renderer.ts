@@ -1,4 +1,4 @@
-import { spawn } from '@rasm/process/spawn';
+import { run } from '@rasm/process/run';
 import { formatHex } from 'culori';
 import { Cache, Context, Duration, Effect, Exit, Filter, Function, Layer, Option, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
@@ -39,8 +39,8 @@ const decodeBounds = Schema.decodeUnknownEffect(Schema.TemplateLiteralParser([Sc
 class Renderer extends Context.Service<Renderer>()('@rasm/iconography/renderer', {
     make: Effect.gen(function* () {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const execBytes = runTool(spawner, Stream.mkUint8Array);
-        const execText = runTool(spawner, readText);
+        const execBytes = runTool(spawner, run.bytes);
+        const execText = runTool(spawner, run);
         const themedCache = yield* Cache.makeWith(
             Effect.fnUntraced(function* ({ master, palette, dpi }: RenderKey) {
                 const styled = Option.isSome(palette) ? yield* rewriteSvg(master.source, subjectOf(master), { css: palette.value.toCss() }) : master.source;
@@ -142,20 +142,11 @@ const selectMaster = (source: Master | Icon, frame: typeof Frame.Type = INTRINSI
     return { frame, master, subject: subjectOf(master) };
 };
 
-const readText = <E>(stream: Stream.Stream<Uint8Array, E>) => stream.pipe(Stream.decodeText(), Stream.mkString);
-
-const runTool = <A>(spawner: ChildProcessSpawner.ChildProcessSpawner['Service'], readStdout: <E>(stream: Stream.Stream<Uint8Array, E>) => Effect.Effect<A, E>) =>
+const runTool = <A>(spawner: ChildProcessSpawner.ChildProcessSpawner['Service'], exec: (argv: readonly [string, ...(readonly string[])], options: { readonly stdin: Stream.Stream<Uint8Array> }) => Effect.Effect<{ readonly stdout: A }, unknown, ChildProcessSpawner.ChildProcessSpawner>) =>
     Effect.fnUntraced(function* (tool: 'usvg' | 'resvg', master: Master, dpi: Option.Option<number>, args: readonly string[], input: string) {
-        const fail = IconographyError.of({ _tag: 'Render', tool }, subjectOf(master));
         const argv = [tool, '--quiet', ...Option.match(dpi, { onNone: () => [], onSome: (value) => ['--dpi', String(value)] }), ...Option.match(master.baseDir, { onNone: () => [], onSome: (dir) => ['--resources-dir', dir] }), ...args] as const;
-        const handle = yield* spawn(argv, { stdin: Stream.make(input).pipe(Stream.encodeText), detached: false }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner), Effect.mapError(fail));
-        const [stdout, stderr, code] = yield* Effect.all([readStdout(handle.stdout), readText(handle.stderr), handle.exitCode], { concurrency: 'unbounded' }).pipe(Effect.mapError(fail));
-        if (code !== 0) {
-            const detail = stderr.trim();
-            return yield* fail(detail.length > 0 ? new Error(detail) : undefined);
-        }
-        return stdout;
-    }, Effect.scoped);
+        return (yield* exec(argv, { stdin: Stream.make(input).pipe(Stream.encodeText) }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner), Effect.mapError(IconographyError.of({ _tag: 'Render', tool }, subjectOf(master))))).stdout;
+    });
 
 const rewriteSvg = (
     svg: string,
