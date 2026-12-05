@@ -134,6 +134,7 @@
 
         // --- [TYPESCRIPT]
 
+        "typescript/consistent-return": "off", // `noImplicitReturns` owns the defect; flags `return yield*` in void Effect generators that `missingReturnYieldStar` requires
         "typescript/consistent-type-exports": ["error", { "fixMixedExportsWithInlineTypeSpecifier": true }],
         "typescript/consistent-type-imports": ["error", { "fixStyle": "inline-type-imports" }],
         "typescript/explicit-function-return-type": "off", // Forces declarations inference states, CLAUDE.md checker rule

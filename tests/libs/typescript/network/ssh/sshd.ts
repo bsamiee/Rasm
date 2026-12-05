@@ -6,7 +6,6 @@ import { ExitError } from '@rasm/process/error';
 import { Ssh } from '@rasm/ssh/client';
 import { SshError } from '@rasm/ssh/error';
 import { Host } from '@rasm/ssh/host';
-import { Mux } from '@rasm/ssh/mux';
 import { containers } from '@rasm/testing/containers';
 import { Array, Cause, Context, Deferred, Effect, Fiber, FileSystem, Formatter, Layer, Match, Option, Path, pipe, Queue, Record, Schema, Stream, String } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -80,11 +79,12 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
         const client = Effect.gen(function* () {
             const folder = yield* fs.makeTempDirectoryScoped();
             const ssh = yield* Ssh.make(folder);
-            const terminate = (name: string) => Mux.terminate(path.join(folder, name, 'control'), name);
-            yield* Effect.addFinalizer(() => Effect.ignore(Effect.flatMap(fs.readDirectory(folder), Effect.forEach(terminate, { concurrency: 'unbounded' }))));
-            const check = (host: Host) => ssh.status(host);
-            const stop = (host: Host) => ssh.stop(host);
-            return { ssh, folder, check, terminate, stop };
+            const closeMasters = Effect.flatMap(
+                fs.readDirectory(folder),
+                Effect.forEach((name) => Effect.ignore(spawner.exitCode(ChildProcess.make('ssh', ['-O', 'exit', '-S', path.join(folder, name, 'control'), '--', name], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }))), { concurrency: 'unbounded', discard: true }),
+            );
+            yield* Effect.addFinalizer(() => Effect.ignore(closeMasters));
+            return { ssh, folder };
         });
         return { files, trusted, signer, name: container.getHostname(), served: mappedPort(served), port, startSshd, scratch, hostFor, client };
     }),
@@ -119,7 +119,18 @@ const classify = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             ),
     });
 const readLine = (handle: ChildProcessSpawner.ChildProcessHandle, subject: string) =>
-    pipe(handle.stdout, Stream.decodeText, Stream.splitLines, Stream.runHead, Effect.flatMap(Effect.fromOption), Effect.raceFirst(Effect.flatMap(handle.exitCode, (code) => Effect.fail(new Cause.UnknownError(code, `${subject} exited ${code} before it printed a line`)))));
+    pipe(
+        handle.stdout,
+        Stream.decodeText,
+        Stream.splitLines,
+        Stream.runHead,
+        Effect.flatMap(
+            Option.match({
+                onSome: Effect.succeed,
+                onNone: () => Effect.flatMap(handle.exitCode, (code) => Effect.fail(new Cause.UnknownError(code, `${subject} exited ${code} before it printed a line`))),
+            }),
+        ),
+    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

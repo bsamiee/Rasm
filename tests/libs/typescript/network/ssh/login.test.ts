@@ -65,16 +65,16 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
         'keeps a shared connection on its dial while it lives, and chooses the dial again for each connection that starts',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
-            const [{ ssh, terminate }, { inside, dial }, answering] = yield* Effect.all([sshd.client, sshd.port, forkScope]);
+            const [{ ssh }, { inside, dial }, answering] = yield* Effect.all([sshd.client, sshd.port, forkScope]);
             const host = yield* sshd.hostFor('chosen', { route: { _tag: 'Direct', preferred: [{ ...dial, timeout: 1000 }] } });
             yield* Scope.provide(sshd.startSshd(inside), answering);
             const first = yield* ssh.run(host, listener);
             yield* Scope.close(answering, Exit.void);
             const kept = yield* ssh.run(host, listener);
-            const fallback = yield* Effect.andThen(terminate(host.name), ssh.run(host, listener));
+            const fallback = yield* Effect.andThen(ssh.terminate(host), ssh.run(host, listener));
             yield* sshd.startSshd(inside);
             const steady = yield* ssh.run(host, listener);
-            const again = yield* Effect.andThen(terminate(host.name), ssh.run(host, listener));
+            const again = yield* Effect.andThen(ssh.terminate(host), ssh.run(host, listener));
             assert.deepStrictEqual([first, kept, fallback, steady, again], [`${inside}\n`, `${inside}\n`, `${served}\n`, `${served}\n`, `${inside}\n`]);
         }),
     );

@@ -42,10 +42,10 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sharing',
         'fails the command a killed shared connection carried, and runs the concurrent calls after it over one new connection',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
-            const [{ ssh, check }, host] = yield* Effect.all([sshd.client, sshd.hostFor('killed')]);
+            const [{ ssh }, host] = yield* Effect.all([sshd.client, sshd.hostFor('killed')]);
             const running = yield* ssh.spawn(host, ['sh', '-c', 'echo "$SSH_CONNECTION"; exec cat']);
             const before = yield* readLine(running, 'the running command');
-            const pid = yield* Effect.flatMap(check(host), Effect.fromOption);
+            const pid = yield* Effect.flatMap(ssh.status(host), Effect.fromOption);
             yield* Effect.sync(() => process.kill(pid, 'SIGKILL'));
             const code = yield* running.exitCode;
             const after = yield* Effect.forEach(callers, () => ssh.run(host, connection), { concurrency: 'unbounded' });
@@ -57,11 +57,11 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sharing',
         'lets a running command finish after a stop request, and runs the next call over a new connection',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
-            const [{ ssh, stop }, host, made] = yield* Effect.all([sshd.client, sshd.hostFor('stopped'), sshd.scratch]);
+            const [{ ssh }, host, made] = yield* Effect.all([sshd.client, sshd.hostFor('stopped'), sshd.scratch]);
             yield* ssh.run(host, ['mkfifo', `${made}/ready`, `${made}/gate`]);
             const running = yield* Effect.forkScoped(ssh.run(host, ['sh', '-c', `echo "$SSH_CONNECTION" > ${made}/ready; cat ${made}/gate; echo finished`]));
             const before = yield* ssh.run(host, ['cat', `${made}/ready`]);
-            yield* stop(host);
+            yield* ssh.stop(host);
             const after = yield* ssh.run(host, ['sh', '-c', `echo released > ${made}/gate; echo "$SSH_CONNECTION"`]);
             assert.deepStrictEqual([yield* Fiber.join(running), after === before], ['released\nfinished\n', false]);
         }),
@@ -71,11 +71,11 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sharing',
         'reports a command whose shared connection an exit request ended as unreachable, and runs the next call over a new connection',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
-            const [{ ssh, terminate }, host, made] = yield* Effect.all([sshd.client, sshd.hostFor('exited'), sshd.scratch]);
+            const [{ ssh }, host, made] = yield* Effect.all([sshd.client, sshd.hostFor('exited'), sshd.scratch]);
             yield* ssh.run(host, ['mkfifo', `${made}/ready`, `${made}/gate`]);
             const running = yield* ssh.run(host, ['sh', '-c', `echo "$SSH_CONNECTION" > ${made}/ready; cat ${made}/gate`]).pipe(classify, Effect.forkScoped);
             const before = yield* ssh.run(host, ['cat', `${made}/ready`]);
-            yield* terminate(host.name);
+            yield* ssh.terminate(host);
             const outcome = yield* Fiber.join(running);
             const after = yield* ssh.run(host, ['sh', '-c', `: <> ${made}/gate; echo "$SSH_CONNECTION"`]);
             assert.deepStrictEqual([outcome, after === before], ['Unreachable', false]);

@@ -1,6 +1,7 @@
+import { Buffer } from 'node:buffer';
 import { homedir, userInfo } from 'node:os';
 import process from 'node:process';
-import { Array, Cause, Config, Duration, Effect, FileSystem, flow, Option, Path, pipe, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Config, Duration, Effect, FileSystem, flow, HashSet, Option, Path, pipe, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Host as Address } from 'effect/net';
 import { CommandLine } from 'effect/process';
 import { LineType, SSHConfig } from 'ssh-config';
@@ -9,18 +10,10 @@ import { SshKey } from '#/key';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface FromConfigBaseOptions {
+interface ConfigOptions {
     readonly home?: string | undefined;
     readonly defaultUser?: string | undefined;
     readonly trust?: typeof Trust.Encoded | undefined;
-}
-interface FromConfigTextOptions extends FromConfigBaseOptions {
-    readonly text: string;
-    readonly path?: never;
-}
-interface FromConfigFileOptions extends FromConfigBaseOptions {
-    readonly path?: string | undefined;
-    readonly text?: never;
 }
 type EndpointEncoded = typeof Endpoint.Encoded;
 
@@ -32,8 +25,7 @@ const defaultPersistMs = Duration.toMillis(Duration.minutes(5));
 const positiveIntPattern = /^[1-9]\d*$/u;
 const durationTokenPattern = /(?<amount>\d+)(?<unit>[smhdw])?/giu;
 const durationUnits: Record.ReadonlyRecord<string, number> = { s: 1, m: 60, h: 3600, d: 86_400, w: 604_800 };
-const shellMetaPattern = /[|&;<>()`$\n\r]/u;
-const encoder = new TextEncoder();
+const shellMetaPattern = /[|&;<>()`$\\\n\r]/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -78,20 +70,16 @@ class Host extends Schema.Class<Host, { readonly brand: unique symbol }>('Host')
 }) {
     // --- [CONSTRUCTORS]
 
-    static readonly fromConfigText = Effect.fn('Host.fromConfigText')(function* (alias: string, options: FromConfigTextOptions) {
+    static readonly fromConfigText = Effect.fn('Host.fromConfigText')(function* (alias: string, options: ConfigOptions & { readonly text: string }) {
         const { home, defaultUser } = yield* resolveEnvironment(alias, options);
-        const parsed = yield* parseSshConfig(options.text, alias);
-        const resolved = yield* resolveAlias(parsed, alias, home, defaultUser, options.trust);
-        return yield* Schema.decodeUnknownEffect(Host)(resolved);
+        return yield* decodeConfigText(alias, options.text, home, defaultUser, options.trust);
     });
 
-    static readonly fromConfig = Effect.fn('Host.fromConfig')(function* (alias: string, options?: FromConfigFileOptions) {
+    static readonly fromConfig = Effect.fn('Host.fromConfig')(function* (alias: string, options?: ConfigOptions & { readonly path?: string | undefined }) {
         const { home, defaultUser } = yield* resolveEnvironment(alias, options);
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const text = yield* fs.readFileString(options?.path ?? path.join(home, '.ssh', 'config'));
-        const parsed = yield* parseSshConfig(text, alias);
-        const resolved = yield* resolveAlias(parsed, alias, home, defaultUser, options?.trust);
-        return yield* Schema.decodeUnknownEffect(Host)(resolved);
+        return yield* decodeConfigText(alias, text, home, defaultUser, options?.trust);
     });
 
     // --- [FILES]
@@ -114,12 +102,18 @@ class Host extends Schema.Class<Host, { readonly brand: unique symbol }>('Host')
                 Result.mapError(() => new Cause.IllegalArgumentError(`folder: ${folder} contains disallowed characters`)),
             );
             const limit = yield* Result.fromNullishOr(sunPath[process.platform], () => new Cause.IllegalArgumentError(`platform: ${process.platform} unsupported, expected ${Struct.keys(sunPath).join(', ')}`));
-            const bytes = encoder.encode(control).byteLength;
             const maxBytes = limit - 18;
-            yield* bytes <= maxBytes ? Result.void : Result.fail(new Cause.IllegalArgumentError(`control path: ${bytes} bytes exceeds ${maxBytes}-byte limit`));
+            const controlBytes = Buffer.byteLength(control);
+            if (controlBytes > maxBytes) {
+                return yield* Result.fail(new Cause.IllegalArgumentError(`control path: ${controlBytes} bytes exceeds ${maxBytes}-byte limit`));
+            }
             const names = Array.prepend(hops, this).map(({ name }) => name.toLowerCase());
-            yield* new Set(names).size === names.length ? Result.void : Result.fail(new Cause.IllegalArgumentError(`endpoints: duplicate host name in ${names.join(', ')}`));
-            yield* Array.isReadonlyArrayNonEmpty(hops) && Result.getOrUndefined(CommandLine.quote(config)) !== config ? Result.fail(new Cause.IllegalArgumentError(`config path: ${config} requires quoting for ProxyJump`)) : Result.void;
+            if (new Set(names).size !== names.length) {
+                return yield* Result.fail(new Cause.IllegalArgumentError(`endpoints: duplicate host name in ${names.join(', ')}`));
+            }
+            if (Array.isReadonlyArrayNonEmpty(hops) && Result.getOrUndefined(CommandLine.quote(config)) !== config) {
+                return yield* Result.fail(new Cause.IllegalArgumentError(`config path: ${config} requires quoting for ProxyJump`));
+            }
             const proxyDirective = yield* Route.match(this.route, {
                 Direct: () => Result.succeed<Record.ReadonlyRecord<string, string>>({}),
                 Jump: ({ hops: routeHops }) => Result.succeed<Record.ReadonlyRecord<string, string>>({ ProxyJump: routeHops.map(({ name }) => name).join(',') }),
@@ -157,7 +151,7 @@ class Host extends Schema.Class<Host, { readonly brand: unique symbol }>('Host')
                     ),
                 )
                 .join('');
-            const needsKnownFile = endpoints.some(({ entry: { trust } }) => Trust.matchOrElse(trust, { HostKeys: () => true, Authority: () => true }, () => false));
+            const needsKnownFile = String.isNonEmpty(knownHosts);
             const configText = [
                 { ...Array.headNonEmpty(blocks), ...proxyDirective, ControlMaster: 'auto', ControlPath: [control], ControlPersist: `${Duration.toSeconds(this.persist)}` },
                 ...Array.tailNonEmpty(blocks),
@@ -191,7 +185,7 @@ class Host extends Schema.Class<Host, { readonly brand: unique symbol }>('Host')
 
     // --- [COMMANDS]
 
-    masterCommands(path: Path.Path, folder: string) {
+    masterCommands(path: Path.Path, folder: string): Array.NonEmptyArray<Array.NonEmptyArray<string>> {
         const config = this.configPath(path, folder);
         const preferred = Route.matchOrElse(this.route, { Direct: ({ preferred: candidates }) => candidates }, () => []);
         return Array.append(
@@ -200,7 +194,7 @@ class Host extends Schema.Class<Host, { readonly brand: unique symbol }>('Host')
         );
     }
 
-    command(path: Path.Path, folder: string, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, sendEnv: readonly string[] = []) {
+    command(path: Path.Path, folder: string, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, sendEnv: readonly string[] = []): Result.Result<Array.NonEmptyArray<string>, CommandLine.CommandLineError> {
         const flags = Array.isReadonlyArrayNonEmpty(sendEnv) ? ['-S', 'none', ...sendEnv.flatMap((name) => ['-o', `SendEnv=${name}`])] : [];
         return Result.map(CommandLine.join(words, { format: this.shell }), (line) => Array.make('ssh', '-F', this.configPath(path, folder), ...flags, '--', this.name, line));
     }
@@ -208,20 +202,20 @@ class Host extends Schema.Class<Host, { readonly brand: unique symbol }>('Host')
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readEnvUser = Effect.gen(function* () {
-    const value = yield* Config.String('USER');
-    return String.isNonEmpty(value) ? value : 'root';
-}).pipe(Effect.orElseSucceed(() => 'root'));
-const resolveEnvironment = Effect.fnUntraced(function* (alias: string, options?: FromConfigBaseOptions) {
+const resolveEnvironment = Effect.fnUntraced(function* (alias: string, options?: ConfigOptions) {
     const home = options?.home ?? (yield* Effect.try({ try: homedir, catch: SshError.of({ _tag: 'Protocol', detail: 'unable to resolve home directory' }, alias) }));
     if (options?.defaultUser !== undefined) {
         return { home, defaultUser: options.defaultUser };
     }
-    const osUser = yield* Effect.sync(() => Result.getOrUndefined(Result.try(() => userInfo().username)));
+    const osUser = UndefinedOr.liftThrowable(() => userInfo().username)();
     if (osUser !== undefined && String.isNonEmpty(osUser)) {
         return { home, defaultUser: osUser };
     }
-    return { home, defaultUser: yield* readEnvUser };
+    const envUser = yield* Config.option(Config.String('USER')).pipe(
+        Effect.map((value) => Option.getOrElse(Option.filter(value, String.isNonEmpty), () => 'root')),
+        Effect.orElseSucceed(() => 'root'),
+    );
+    return { home, defaultUser: envUser };
 });
 const stripCanonicalize = (config: SSHConfig): SSHConfig => {
     for (let index = config.length - 1; index >= 0; index -= 1) {
@@ -236,18 +230,18 @@ const stripCanonicalize = (config: SSHConfig): SSHConfig => {
     }
     return config;
 };
-const parseSshConfig = (text: string, alias: string) =>
-    Effect.try({
-        try: () => stripCanonicalize(SSHConfig.parse(text)),
-        catch: SshError.of({ _tag: 'Protocol', detail: 'invalid ssh config' }, alias),
-    });
+const decodeConfigText = Effect.fnUntraced(function* (alias: string, text: string, home: string, defaultUser: string, trust: typeof Trust.Encoded | undefined) {
+    const parsed = yield* Effect.try({ try: () => stripCanonicalize(SSHConfig.parse(text)), catch: SshError.of({ _tag: 'Protocol', detail: 'invalid ssh config' }, alias) });
+    const resolved = yield* resolveAlias(parsed, alias, home, defaultUser, trust);
+    return yield* Schema.decodeUnknownEffect(Host)(resolved);
+});
 const computeConfig = (config: SSHConfig, query: string | { readonly Host: string; readonly User?: string | undefined }, alias: string) =>
     Effect.try({
         try: () => {
             if (Predicate.isString(query)) {
                 return config.compute(query, { ignoreCase: true, matchExec: false });
             }
-            return query.User === undefined ? config.compute({ Host: query.Host }, { ignoreCase: true, matchExec: false }) : config.compute({ Host: query.Host, User: query.User }, { ignoreCase: true, matchExec: false });
+            return config.compute(query.User === undefined ? { Host: query.Host } : { Host: query.Host, User: query.User }, { ignoreCase: true, matchExec: false });
         },
         catch: SshError.of({ _tag: 'Protocol', detail: 'ssh config evaluation failed' }, alias),
     });
@@ -282,29 +276,29 @@ const formatTrustBlock = (trust: Host['trust'], tofu: string): Record.ReadonlyRe
         KnownHosts: ({ files }) => ({ UserKnownHostsFile: [...files], StrictHostKeyChecking: 'yes' }),
         AcceptNew: ({ knownHosts }) => ({ UserKnownHostsFile: [Option.getOrElse(knownHosts, () => tofu)], StrictHostKeyChecking: 'accept-new' }),
     });
-const expandHome = (value: string, home: string) => {
-    if (value === '~') {
-        return home;
-    }
-    return value.startsWith('~/') ? `${home}${value.slice(1)}` : value;
+const expandTokens = (value: string, tokens: { readonly home: string; readonly localUser: string; readonly remoteUser: string; readonly host: string; readonly alias: string; readonly port: number }) => {
+    const expanded = value === '~' || value.startsWith('~/') ? `${tokens.home}${value.slice(1)}` : value;
+    const table: Record.ReadonlyRecord<string, string> = { '%': '%', d: tokens.home, u: tokens.localUser, r: tokens.remoteUser, h: tokens.host, n: tokens.alias, p: `${tokens.port}` };
+    return expanded.replaceAll(/%(?<key>[%durhnp])/gu, (_, key: string) => table[key] ?? `%${key}`);
 };
-const expandTokens = (value: string, tokens: { readonly home: string; readonly localUser: string; readonly remoteUser: string; readonly host: string; readonly alias: string; readonly port: number }) =>
-    expandHome(value, tokens.home).replaceAll(/%(?<key>[%durhnp])/gu, (_, key: string) => {
-        const table: Record.ReadonlyRecord<string, string> = { '%': '%', d: tokens.home, u: tokens.localUser, r: tokens.remoteUser, h: tokens.host, n: tokens.alias, p: `${tokens.port}` };
-        return table[key] ?? `%${key}`;
-    });
+const isNone = (value: string) => value.toLowerCase() === 'none';
 const firstDirective = (computed: Record.ReadonlyRecord<string, string | string[]>, key: string): string | undefined => {
     const value = computed[key];
     return Predicate.isString(value) ? value : value?.[0];
 };
+const activeDirective = (computed: Record.ReadonlyRecord<string, string | string[]>, key: string): string | undefined => {
+    const value = firstDirective(computed, key);
+    return value !== undefined && !isNone(value) ? value : undefined;
+};
 const listDirective = (computed: Record.ReadonlyRecord<string, string | string[]>, key: string): readonly string[] => {
     const value = computed[key];
-    if (value === undefined) {
-        return [];
-    }
-    return Predicate.isString(value) ? [value] : value;
+    return value === undefined ? [] : Array.ensure(value);
 };
 const parsePositiveInt = (value: string | undefined) => (value !== undefined && positiveIntPattern.test(value) ? Number(value) : undefined);
+const parsePort = (value: string) => {
+    const port = parsePositiveInt(value);
+    return port !== undefined && port <= 65_535 ? port : undefined;
+};
 const parseOpenSshDuration = (value: string | undefined): number | undefined => {
     if (value === undefined) {
         return undefined;
@@ -313,11 +307,11 @@ const parseOpenSshDuration = (value: string | undefined): number | undefined => 
     if (!/^(?:\d+[smhdw]?)+$/iu.test(trimmed)) {
         return undefined;
     }
-    const seconds = [...trimmed.matchAll(durationTokenPattern)].reduce((total, [, amount, unit]) => total + Number(amount) * (durationUnits[(unit ?? 's').toLowerCase()] ?? 1), 0);
-    return seconds > 0 && seconds <= maxInt32 ? seconds : undefined;
+    const seconds = trimmed.matchAll(durationTokenPattern).reduce((total, [, amount, unit]) => total + Number(amount) * (durationUnits[(unit ?? 's').toLowerCase()] ?? 1), 0);
+    return seconds > 0 && seconds <= maxInt32 ? seconds * 1000 : undefined;
 };
 const sanitizeAlias = (alias: string) => {
-    if (Result.isSuccess(Schema.decodeResult(Schema.DomainNameFromString)(alias))) {
+    if (Result.isSuccess(Address.domainNameFromString(alias))) {
         return alias;
     }
     const slug = alias
@@ -326,45 +320,44 @@ const sanitizeAlias = (alias: string) => {
         .replaceAll(/^-+|-+$/gu, '');
     return `host-${String.isNonEmpty(slug) ? slug : 'target'}`;
 };
-const parseJumpSpec = (rawSpec: string): Result.Result<{ readonly user: string | undefined; readonly target: string; readonly port: number | undefined }, SshError> => {
-    const trimmed = rawSpec.trim();
-    const stripped = trimmed.toLowerCase().startsWith('ssh://') ? trimmed.slice(6) : trimmed;
-    const at = stripped.lastIndexOf('@');
-    const user = at === -1 ? undefined : stripped.slice(0, at);
-    if (user !== undefined && !String.isNonEmpty(user)) {
-        return Result.fail(SshError.of({ _tag: 'Protocol', detail: `empty user in ProxyJump ${rawSpec}` }, rawSpec)());
-    }
-    const hostPort = at === -1 ? stripped : stripped.slice(at + 1);
-    if (hostPort.startsWith('[')) {
-        const close = hostPort.indexOf(']');
-        if (close === -1) {
-            return Result.fail(SshError.of({ _tag: 'Protocol', detail: `unclosed bracket in ProxyJump ${rawSpec}` }, rawSpec)());
+const parseJumpSpec = (rawSpec: string): Result.Result<{ readonly user: string | undefined; readonly target: string; readonly port: number | undefined }, SshError> =>
+    Result.gen(function* () {
+        const fail = (detail: string) => SshError.of({ _tag: 'Protocol', detail }, rawSpec)();
+        const trimmed = rawSpec.trim();
+        const stripped = trimmed.toLowerCase().startsWith('ssh://') ? trimmed.slice(6) : trimmed;
+        const at = stripped.lastIndexOf('@');
+        const user = at === -1 ? undefined : stripped.slice(0, at);
+        if (user !== undefined && !String.isNonEmpty(user)) {
+            return yield* Result.fail(fail(`empty user in ProxyJump ${rawSpec}`));
         }
-        const host = hostPort.slice(1, close);
-        const rest = hostPort.slice(close + 1);
-        if (!String.isNonEmpty(host)) {
-            return Result.fail(SshError.of({ _tag: 'Protocol', detail: `empty host in ProxyJump ${rawSpec}` }, rawSpec)());
+        const hostPort = at === -1 ? stripped : stripped.slice(at + 1);
+        if (hostPort.startsWith('[')) {
+            const close = hostPort.indexOf(']');
+            if (close === -1) {
+                return yield* Result.fail(fail(`unclosed bracket in ProxyJump ${rawSpec}`));
+            }
+            const target = hostPort.slice(1, close);
+            const rest = hostPort.slice(close + 1);
+            if (!String.isNonEmpty(target)) {
+                return yield* Result.fail(fail(`empty host in ProxyJump ${rawSpec}`));
+            }
+            if (rest.length === 0) {
+                return { user, target, port: undefined };
+            }
+            if (!rest.startsWith(':')) {
+                return yield* Result.fail(fail(`invalid ProxyJump suffix ${rawSpec}`));
+            }
+            const port = yield* Result.fromNullishOr(parsePort(rest.slice(1)), () => fail(`invalid port in ProxyJump ${rawSpec}`));
+            return { user, target, port };
         }
-        if (rest.length === 0) {
-            return Result.succeed({ user, target: host, port: undefined });
+        const colon = hostPort.lastIndexOf(':');
+        if (colon !== -1 && hostPort.indexOf(':') === colon) {
+            const port = yield* Result.fromNullishOr(parsePort(hostPort.slice(colon + 1)), () => fail(`invalid port in ProxyJump ${rawSpec}`));
+            const target = hostPort.slice(0, colon);
+            return String.isNonEmpty(target) ? { user, target, port } : yield* Result.fail(fail(`empty host in ProxyJump ${rawSpec}`));
         }
-        if (!rest.startsWith(':')) {
-            return Result.fail(SshError.of({ _tag: 'Protocol', detail: `invalid ProxyJump suffix ${rawSpec}` }, rawSpec)());
-        }
-        const port = parsePositiveInt(rest.slice(1));
-        return port !== undefined && port <= 65_535 ? Result.succeed({ user, target: host, port }) : Result.fail(SshError.of({ _tag: 'Protocol', detail: `invalid port in ProxyJump ${rawSpec}` }, rawSpec)());
-    }
-    const colon = hostPort.lastIndexOf(':');
-    if (colon !== -1 && hostPort.indexOf(':') === colon) {
-        const port = parsePositiveInt(hostPort.slice(colon + 1));
-        if (port === undefined || port > 65_535) {
-            return Result.fail(SshError.of({ _tag: 'Protocol', detail: `invalid port in ProxyJump ${rawSpec}` }, rawSpec)());
-        }
-        const target = hostPort.slice(0, colon);
-        return String.isNonEmpty(target) ? Result.succeed({ user, target, port }) : Result.fail(SshError.of({ _tag: 'Protocol', detail: `empty host in ProxyJump ${rawSpec}` }, rawSpec)());
-    }
-    return String.isNonEmpty(hostPort) ? Result.succeed({ user, target: hostPort, port: undefined }) : Result.fail(SshError.of({ _tag: 'Protocol', detail: `empty host in ProxyJump ${rawSpec}` }, rawSpec)());
-};
+        return String.isNonEmpty(hostPort) ? { user, target: hostPort, port: undefined } : yield* Result.fail(fail(`empty host in ProxyJump ${rawSpec}`));
+    });
 const tokenizeProxyCommand = (command: string): Array.NonEmptyReadonlyArray<string> => {
     const trimmed = command.trim();
     if (shellMetaPattern.test(trimmed)) {
@@ -372,7 +365,7 @@ const tokenizeProxyCommand = (command: string): Array.NonEmptyReadonlyArray<stri
     }
     const parsed = CommandLine.template(Object.assign([trimmed], { raw: [trimmed] }));
     if (Result.isSuccess(parsed)) {
-        const words = parsed.success.filter(Predicate.isString).filter(String.isNonEmpty);
+        const words = parsed.success.filter(Predicate.isString);
         if (Array.isArrayNonEmpty(words)) {
             return words;
         }
@@ -380,7 +373,7 @@ const tokenizeProxyCommand = (command: string): Array.NonEmptyReadonlyArray<stri
     return ['sh', '-c', trimmed];
 };
 const resolveAgentSocket = (agent: string | undefined, forwardDirective: string | undefined, tokens: Parameters<typeof expandTokens>[1]): Option.Option<string> => {
-    if (agent !== undefined && agent.toLowerCase() !== 'none' && agent !== 'SSH_AUTH_SOCK') {
+    if (agent !== undefined && !isNone(agent) && agent !== 'SSH_AUTH_SOCK') {
         return Option.some(expandTokens(agent, tokens));
     }
     if (forwardDirective !== undefined && !['yes', 'no', 'ssh_auth_sock'].includes(forwardDirective.toLowerCase())) {
@@ -389,16 +382,16 @@ const resolveAgentSocket = (agent: string | undefined, forwardDirective: string 
     return Option.none();
 };
 const resolveIdentity = (computed: Record.ReadonlyRecord<string, string | string[]>, tokens: Parameters<typeof expandTokens>[1]): EndpointEncoded['identity'] => {
-    const keyFile = listDirective(computed, 'identityfile').find((entry) => entry.toLowerCase() !== 'none');
-    const certFile = listDirective(computed, 'certificatefile').find((entry) => entry.toLowerCase() !== 'none');
+    const keyFile = listDirective(computed, 'identityfile').find((entry) => !isNone(entry) && !entry.endsWith('.pub'));
+    const certFile = listDirective(computed, 'certificatefile').find(Predicate.not(isNone));
     const agent = firstDirective(computed, 'identityagent');
     const forwardDirective = firstDirective(computed, 'forwardagent');
     const forwarded = forwardDirective !== undefined && forwardDirective.toLowerCase() !== 'no';
     const agentSocket = resolveAgentSocket(agent, forwardDirective, tokens);
-    if (keyFile !== undefined && (agent === undefined || agent.toLowerCase() === 'none') && !keyFile.endsWith('.pub')) {
+    if (keyFile !== undefined && (agent === undefined || isNone(agent))) {
         return { _tag: 'Key', file: expandTokens(keyFile, tokens), ...(certFile === undefined ? {} : { certificate: expandTokens(certFile, tokens) }) };
     }
-    if (agent?.toLowerCase() === 'none') {
+    if (agent !== undefined && isNone(agent)) {
         return { _tag: 'None' };
     }
     return { _tag: 'Agent', ...Record.getSomes({ socket: agentSocket }), forwarded };
@@ -408,7 +401,7 @@ const resolveTrust = (computed: Record.ReadonlyRecord<string, string | string[]>
         return trustOverride;
     }
     const knownFiles = listDirective(computed, 'userknownhostsfile')
-        .filter((entry) => String.isNonEmpty(entry) && entry.toLowerCase() !== 'none')
+        .filter((entry) => String.isNonEmpty(entry) && !isNone(entry))
         .map((entry) => expandTokens(entry, tokens));
     const defaultKnown = `${tokens.home.replace(/\/+$/u, '')}/.ssh/known_hosts`;
     if (firstDirective(computed, 'stricthostkeychecking')?.toLowerCase() === 'accept-new') {
@@ -426,7 +419,8 @@ const buildEndpointFromComputed = (
 ): { readonly endpoint: EndpointEncoded; readonly tokens: Parameters<typeof expandTokens>[1] } => {
     const rawHost = firstDirective(computed, 'hostname') ?? alias;
     const user = overrides?.user ?? firstDirective(computed, 'user') ?? defaultUser;
-    const port = overrides?.port ?? parsePositiveInt(firstDirective(computed, 'port'));
+    const rawPort = firstDirective(computed, 'port');
+    const port = overrides?.port ?? (rawPort === undefined ? undefined : parsePort(rawPort));
     const host = expandTokens(rawHost, { home, localUser: defaultUser, remoteUser: user, host: alias, alias, port: port ?? 22 });
     const tokens = { home, localUser: defaultUser, remoteUser: user, host, alias, port: port ?? 22 };
     return {
@@ -434,29 +428,31 @@ const buildEndpointFromComputed = (
         tokens,
     };
 };
-const resolveHops = (config: SSHConfig, specs: readonly string[], home: string, defaultUser: string, visited: ReadonlySet<string>): Effect.Effect<readonly EndpointEncoded[], SshError> =>
-    Effect.forEach(specs, (rawSpec, index) =>
-        Effect.gen(function* () {
+const resolveHops = (config: SSHConfig, specs: readonly string[], home: string, defaultUser: string, visited: HashSet.HashSet<string>): Effect.Effect<readonly EndpointEncoded[], SshError> =>
+    Effect.reduce(
+        specs,
+        () => ({ hops: [] as readonly EndpointEncoded[], seen: visited }),
+        Effect.fnUntraced(function* (acc, rawSpec: string, index: number) {
             const { user, target, port } = yield* Effect.fromResult(parseJumpSpec(rawSpec));
             const key = target.toLowerCase();
-            if (visited.has(key)) {
+            if (HashSet.has(acc.seen, key)) {
                 return yield* SshError.of({ _tag: 'Protocol', detail: `ProxyJump cycle at ${target}` }, target)();
             }
-            const nextVisited = new Set([...visited, key]);
+            const nextSeen = HashSet.add(acc.seen, key);
             const computed = yield* computeConfig(config, { Host: target, User: user }, target);
-            const nestedJump = index === 0 ? firstDirective(computed, 'proxyjump') : undefined;
-            const nested = nestedJump !== undefined && nestedJump.toLowerCase() !== 'none' ? yield* resolveHops(config, nestedJump.split(','), home, defaultUser, nextVisited) : [];
+            const nestedJump = index === 0 ? activeDirective(computed, 'proxyjump') : undefined;
+            const nested = nestedJump === undefined ? [] : yield* resolveHops(config, nestedJump.split(','), home, defaultUser, nextSeen);
             const { endpoint: entry } = buildEndpointFromComputed(target, computed, home, defaultUser, undefined, { user, port });
-            return [...nested, entry];
+            return { hops: [...acc.hops, ...nested, entry], seen: nextSeen };
         }),
-    ).pipe(Effect.map(Array.flatten));
-const resolveRoute = Effect.fnUntraced(function* (config: SSHConfig, computed: Record.ReadonlyRecord<string, string | string[]>, home: string, defaultUser: string, tokens: Parameters<typeof expandTokens>[1], visited: ReadonlySet<string>) {
-    const proxyJump = firstDirective(computed, 'proxyjump');
-    if (proxyJump !== undefined && proxyJump.toLowerCase() !== 'none') {
+    ).pipe(Effect.map(({ hops }) => hops));
+const resolveRoute = Effect.fnUntraced(function* (config: SSHConfig, computed: Record.ReadonlyRecord<string, string | string[]>, home: string, defaultUser: string, tokens: Parameters<typeof expandTokens>[1], visited: HashSet.HashSet<string>) {
+    const proxyJump = activeDirective(computed, 'proxyjump');
+    if (proxyJump !== undefined) {
         return { _tag: 'Jump' as const, hops: yield* resolveHops(config, proxyJump.split(','), home, defaultUser, visited) };
     }
-    const proxyCommand = firstDirective(computed, 'proxycommand');
-    if (proxyCommand !== undefined && proxyCommand.toLowerCase() !== 'none') {
+    const proxyCommand = activeDirective(computed, 'proxycommand');
+    if (proxyCommand !== undefined) {
         return { _tag: 'ProxyCommand' as const, command: tokenizeProxyCommand(expandTokens(proxyCommand, tokens)) };
     }
     return { _tag: 'Direct' as const, preferred: [] };
@@ -464,18 +460,18 @@ const resolveRoute = Effect.fnUntraced(function* (config: SSHConfig, computed: R
 const resolveAlias = Effect.fnUntraced(function* (config: SSHConfig, alias: string, home: string, defaultUser: string, trustOverride: typeof Trust.Encoded | undefined) {
     const computed = yield* computeConfig(config, alias, alias);
     const { endpoint: base, tokens } = buildEndpointFromComputed(alias, computed, home, defaultUser, trustOverride);
-    const route = yield* resolveRoute(config, computed, home, defaultUser, tokens, new Set([alias.toLowerCase()]));
-    const persistSeconds = parseOpenSshDuration(firstDirective(computed, 'controlpersist'));
-    const timeoutSeconds = parseOpenSshDuration(firstDirective(computed, 'connecttimeout'));
+    const route = yield* resolveRoute(config, computed, home, defaultUser, tokens, HashSet.make(alias.toLowerCase()));
+    const persist = parseOpenSshDuration(firstDirective(computed, 'controlpersist'));
+    const timeout = parseOpenSshDuration(firstDirective(computed, 'connecttimeout'));
     const aliveInterval = parseOpenSshDuration(firstDirective(computed, 'serveraliveinterval'));
     const aliveCount = parsePositiveInt(firstDirective(computed, 'serveralivecountmax')) ?? 3;
     const compression = firstDirective(computed, 'compression')?.toLowerCase() === 'yes';
     return {
         ...base,
         route,
-        ...(persistSeconds === undefined ? {} : { persist: persistSeconds * 1000 }),
-        ...(timeoutSeconds === undefined ? {} : { timeout: timeoutSeconds * 1000 }),
-        ...(aliveInterval === undefined ? {} : { keepalive: { interval: aliveInterval * 1000, count: aliveCount } }),
+        ...(persist === undefined ? {} : { persist }),
+        ...(timeout === undefined ? {} : { timeout }),
+        ...(aliveInterval === undefined ? {} : { keepalive: { interval: aliveInterval, count: aliveCount } }),
         compression,
     };
 });
