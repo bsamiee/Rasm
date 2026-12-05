@@ -43,7 +43,7 @@ const serverEndpoint = Endpoint.make(ServerRpcs);
 const serverHandlers = ServerRpcs.toLayer({
     echo: ({ message }) => Effect.succeed(`echo:${message}`),
     count: ({ upTo }) => Stream.range(1, upTo),
-    fail: ({ reason }) => RpcError.of({ _tag: 'NotFound', resource: reason }, 'item')(),
+    fail: ({ reason }) => RpcError.of({ _tag: 'NotFound', resource: reason }, 'item'),
 });
 const clientHandlers = ClientRpcs.toLayer({
     ping: ({ nonce }) => Effect.succeed(`pong:${nonce}`),

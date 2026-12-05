@@ -17,7 +17,7 @@ const Item = Schema.Struct({ id: Schema.String, count: Schema.Int }).annotate({ 
 const ApiRpcs = RpcGroup.make(Rpc.make('getItem', { payload: { id: Schema.String }, success: Item, error: RpcError }).annotate(OpenRpc.Summary, 'Fetch item by ID'), Rpc.make('streamItems', { payload: { count: Schema.Int }, success: Item, error: RpcError, stream: true }), Rpc.make('ping', { success: Schema.String }));
 
 const ApiHandlers = ApiRpcs.toLayer({
-    getItem: ({ id }) => (id === 'missing' ? RpcError.of({ _tag: 'NotFound', resource: id }, 'getItem')() : Effect.succeed({ id, count: 3 })),
+    getItem: ({ id }) => (id === 'missing' ? RpcError.of({ _tag: 'NotFound', resource: id }, 'getItem') : Effect.succeed({ id, count: 3 })),
     streamItems: ({ count }) => Stream.fromIterable(Array.from({ length: count }, (_, index) => ({ id: `item-${index}`, count: index }))),
     ping: () => Effect.succeed('pong'),
 });

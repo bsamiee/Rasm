@@ -1,6 +1,10 @@
 import { assert, describe, it } from '@effect/vitest';
 import { RpcError } from '@rasm/rpc/error';
-import { Middleware } from '@rasm/rpc/middleware';
+import { auth } from '@rasm/rpc/middleware/auth';
+import { circuitBreaker } from '@rasm/rpc/middleware/circuit-breaker';
+import { Deadline } from '@rasm/rpc/middleware/deadline';
+import { RateLimit } from '@rasm/rpc/middleware/rate-limit';
+import { Telemetry } from '@rasm/rpc/middleware/telemetry';
 import { Context, Duration, Effect, Exit, Fiber, Layer, Metric, Option, Ref, Schema, Stream } from 'effect';
 import { Headers } from 'effect/http';
 import { CircuitBreaker, RateLimiter } from 'effect/persistence';
@@ -14,7 +18,7 @@ class TokenStore extends Context.Service<TokenStore, { readonly lookup: (token: 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const UserAuth = Middleware.auth(CurrentUser, '@rasm/test-rpc/UserAuth');
+const UserAuth = auth(CurrentUser, '@rasm/test-rpc/UserAuth');
 
 const SlowRpcs = RpcGroup.make(
     Rpc.make('echo', { payload: { value: Schema.String }, success: Schema.String, error: RpcError }),
@@ -32,15 +36,15 @@ describe('Middleware', () => {
         'enforces client and server deadlines for unary and streaming calls while preserving CurrentHeaders',
         Effect.fnUntraced(function* () {
             const seenHeaders = yield* Ref.make<Option.Option<string>>(Option.none());
-            const Group = SlowRpcs.middleware(Middleware.Deadline);
+            const Group = SlowRpcs.middleware(Deadline);
             const handlers = Group.toLayer({
                 echo: ({ value }, { headers }) => Ref.set(seenHeaders, Headers.get(headers, 'x-trace')).pipe(Effect.as(value)),
                 slow: ({ delayMs }) => Effect.sleep(Duration.millis(delayMs)).pipe(Effect.as('done')),
                 ticks: ({ intervalMs }) => Stream.repeatEffect(Effect.sleep(Duration.millis(intervalMs)).pipe(Effect.as(1))),
-                failUnavailable: () => RpcError.of({ _tag: 'Unavailable', detail: 'down' }, 'failUnavailable')(),
+                failUnavailable: () => RpcError.of({ _tag: 'Unavailable', detail: 'down' }, 'failUnavailable'),
             });
-            const raw = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, Middleware.Deadline.server({ max: Duration.seconds(5) })]));
-            const client = Middleware.Deadline.wrapClient(raw, Duration.millis(100));
+            const raw = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, Deadline.server({ max: Duration.seconds(5) })]));
+            const client = Deadline.wrapClient(raw, Duration.millis(100));
 
             const echoed = yield* RpcClient.withHeaders(client.echo({ value: 'ok' }), { 'x-trace': 'keep-me' });
             assert.strictEqual(echoed, 'ok');
@@ -61,9 +65,9 @@ describe('Middleware', () => {
     it.effect(
         'enforces server rate limits and maps RateLimitExceeded to RpcError(RateLimited)',
         Effect.fnUntraced(function* () {
-            const Group = RpcGroup.make(Rpc.make('ping', { success: Schema.String })).middleware(Middleware.RateLimit);
+            const Group = RpcGroup.make(Rpc.make('ping', { success: Schema.String })).middleware(RateLimit);
             const handlers = Group.toLayer({ ping: () => Effect.succeed('pong') });
-            const rateLimit = Middleware.RateLimit.server({ limit: 1, window: Duration.seconds(10), onExceeded: 'fail' }).pipe(Layer.provide(RateLimiter.layer), Layer.provide(RateLimiter.layerStoreMemory));
+            const rateLimit = RateLimit.server({ limit: 1, window: Duration.seconds(10), onExceeded: 'fail' }).pipe(Layer.provide(RateLimiter.layer), Layer.provide(RateLimiter.layerStoreMemory));
             const client = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, rateLimit]));
             assert.strictEqual(yield* client.ping(), 'pong');
             const second = yield* Effect.flip(client.ping());
@@ -80,11 +84,11 @@ describe('Middleware', () => {
                 echo: ({ value }) => Effect.succeed(value),
                 slow: () => Effect.succeed('ok'),
                 ticks: () => Stream.empty,
-                failUnavailable: () => Ref.update(calls, (count) => count + 1).pipe(Effect.andThen(RpcError.of({ _tag: 'Unavailable', detail: 'backend down', retryAfter: Duration.seconds(2) }, 'failUnavailable')())),
+                failUnavailable: () => Ref.update(calls, (count) => count + 1).pipe(Effect.andThen(RpcError.of({ _tag: 'Unavailable', detail: 'backend down', retryAfter: Duration.seconds(2) }, 'failUnavailable'))),
             });
             const raw = yield* RpcTest.makeClient(SlowRpcs).pipe(Effect.provide(handlers));
             const breakerLayer = CircuitBreaker.layer({ tripPolicy: CircuitBreaker.consecutive(2), openDuration: Duration.seconds(5) }).pipe(Layer.provide(CircuitBreaker.layerStoreMemory()));
-            const client = yield* Middleware.circuitBreaker(raw).pipe(Effect.provide(breakerLayer));
+            const client = yield* circuitBreaker(raw).pipe(Effect.provide(breakerLayer));
 
             yield* Effect.flip(client.failUnavailable());
             yield* Effect.flip(client.failUnavailable());
@@ -99,7 +103,7 @@ describe('Middleware', () => {
         'authenticates bearer tokens via Middleware.auth capturing server service dependencies',
         Effect.fnUntraced(function* () {
             const store = Layer.succeed(TokenStore)({ lookup: (token) => Effect.succeed(token === 'secret' ? Option.some('user-42') : Option.none()) });
-            const serverAuth = UserAuth.bearer((token, context) => TokenStore.use((tokens) => tokens.lookup(token)).pipe(Effect.flatMap((found) => (Option.isSome(found) ? Effect.succeed({ id: found.value }) : RpcError.of({ _tag: 'Unauthorized', detail: 'unknown token' }, context.rpc._tag)())))).pipe(
+            const serverAuth = UserAuth.bearer((token, context) => TokenStore.use((tokens) => tokens.lookup(token)).pipe(Effect.flatMap((found) => (Option.isSome(found) ? Effect.succeed({ id: found.value }) : RpcError.of({ _tag: 'Unauthorized', detail: 'unknown token' }, context.rpc._tag))))).pipe(
                 Layer.provide(store),
             );
             const handlers = AuthRpcs.toLayer({ whoami: () => CurrentUser.use((user) => Effect.succeed(user.id)) });
@@ -116,10 +120,10 @@ describe('Middleware', () => {
     it.effect(
         'records OTel server and client RPC call duration histograms',
         Effect.fnUntraced(function* () {
-            const Group = RpcGroup.make(Rpc.make('hello', { success: Schema.String })).middleware(Middleware.Telemetry);
+            const Group = RpcGroup.make(Rpc.make('hello', { success: Schema.String })).middleware(Telemetry);
             const handlers = Group.toLayer({ hello: () => Effect.succeed('world') });
-            const raw = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, Middleware.Telemetry.server]));
-            const client = Middleware.Telemetry.wrapClient(raw);
+            const raw = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, Telemetry.server]));
+            const client = Telemetry.wrapClient(raw);
             assert.strictEqual(yield* client.hello(), 'world');
             const snapshot = yield* Metric.snapshot;
             const names = new Set(snapshot.map((entry) => entry.id));

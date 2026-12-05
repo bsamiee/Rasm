@@ -234,7 +234,7 @@ describe('Peer', () => {
                 origin: ORIGIN,
                 peer: Identity,
                 key: Struct.get('name'),
-                authorize: (req) => (Option.contains(Headers.get(req.headers, 'x-token'), 'valid') ? Effect.void : RpcError.of({ _tag: 'Unauthorized', detail: 'bad token' }, PATH)()),
+                authorize: (req) => (Option.contains(Headers.get(req.headers, 'x-token'), 'valid') ? Effect.void : RpcError.of({ _tag: 'Unauthorized', detail: 'bad token' }, PATH)),
                 onConnect: (peer) =>
                     peer.client.instance().pipe(
                         Effect.flatMap((value) => Deferred.succeed(greeted, value)),

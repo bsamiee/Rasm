@@ -20,7 +20,7 @@ describe('RpcError', () => {
             ] as const;
 
             for (const entry of cases) {
-                const error = RpcError.of(entry.reason, 'rpc.call')();
+                const error = RpcError.of(entry.reason, 'rpc.call');
                 const response = yield* HttpServerRespondable.toResponse(error);
                 assert.strictEqual(error.code, entry.code);
                 assert.strictEqual(error.status, entry.status);
@@ -35,9 +35,9 @@ describe('RpcError', () => {
     it.effect(
         'sets retry-after for finite delays and omits it for infinite delays',
         Effect.fnUntraced(function* () {
-            const finite = yield* HttpServerRespondable.toResponse(RpcError.of({ _tag: 'RateLimited', retryAfter: Duration.seconds(15) }, 'ping')());
-            const infinite = yield* HttpServerRespondable.toResponse(RpcError.of({ _tag: 'RateLimited', retryAfter: Duration.infinity }, 'ping')());
-            const unavailable = yield* HttpServerRespondable.toResponse(RpcError.of({ _tag: 'Unavailable', retryAfter: Duration.seconds(4) }, 'ping')());
+            const finite = yield* HttpServerRespondable.toResponse(RpcError.of({ _tag: 'RateLimited', retryAfter: Duration.seconds(15) }, 'ping'));
+            const infinite = yield* HttpServerRespondable.toResponse(RpcError.of({ _tag: 'RateLimited', retryAfter: Duration.infinity }, 'ping'));
+            const unavailable = yield* HttpServerRespondable.toResponse(RpcError.of({ _tag: 'Unavailable', retryAfter: Duration.seconds(4) }, 'ping'));
             assert.strictEqual(finite.headers['retry-after'], '15');
             assert.strictEqual(infinite.headers['retry-after'], undefined);
             assert.strictEqual(unavailable.headers['retry-after'], '4');
@@ -48,7 +48,7 @@ describe('RpcError', () => {
         'round-trips through Schema JSON codec without leaking cause and derives OpenRPC error descriptors',
         Effect.fnUntraced(function* () {
             const codec = Schema.toCodecJson(RpcError);
-            const original = RpcError.of({ _tag: 'DeadlineExceeded', duration: Duration.millis(250) }, 'jobs.run')();
+            const original = RpcError.of({ _tag: 'DeadlineExceeded', duration: Duration.millis(250) }, 'jobs.run');
             const encoded = yield* Schema.encodeEffect(codec)(original);
             const decoded = yield* Schema.decodeEffect(codec)(encoded);
             assert.strictEqual(decoded._tag, 'RpcError');
