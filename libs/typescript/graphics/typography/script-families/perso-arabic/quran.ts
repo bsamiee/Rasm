@@ -32,11 +32,11 @@ class Ayah extends Schema.Class<Ayah, { readonly brand: unique symbol }>('Ayah')
     text: Schema.String,
     basmalah: Schema.OptionFromOptionalKey(Schema.String),
 }) {
-    forms(settings: Pick<TextStyle, 'digits'>) {
-        const mark = settings.digits(ayahMark(this.number));
+    forms(settings: Pick<TextStyle, 'formatDigits'>) {
+        const mark = settings.formatDigits(ayahMark(this.number));
         return [mark, `\u{FD3F}${mark.slice(AYAH_MARK.length)}\u{FD3E}`] as const;
     }
-    marked(separator: string, face: Pick<Face, 'draws'>, settings: Pick<TextStyle, 'digits'>): Effect.Effect<string, Unmatched> {
+    marked(separator: string, face: Pick<Face, 'draws'>, settings: Pick<TextStyle, 'formatDigits'>): Effect.Effect<string, Unmatched> {
         const forms = this.forms(settings);
         const drawn = Array.findFirst(forms, (form) => face.draws(form));
         return Effect.fromOption(drawn, () => Unmatched.of({ subject: 'ayah mark the face draws', query: Option.some(String(this.number)), candidates: forms })).pipe(Effect.map((form) => [...Option.toArray(this.basmalah), `${this.text}\u{A0}${form}`].map((line) => `${line}${separator}`).join('')));
@@ -119,7 +119,7 @@ class Quran extends Schema.Class<Quran, { readonly brand: unique symbol }>('Qura
             Surah: ({ surah, from, to }) => Effect.flatMap(quran.surah(surah), (chapter) => (Option.isNone(quran.riwayah) ? within(chapter, { from, to }) : counted(quran, 'surah', chapter.number, { from, to }))),
             Part: ({ part, number, from, to }) => counted(quran, part, number, { from, to }),
         });
-    static readonly text = <E, R>(quran: Quran, separator: string, face: (marks: string) => Effect.Effect<Pick<Face, 'draws'>, E, R>, settings: Pick<TextStyle, 'digits'>) =>
+    static readonly text = <E, R>(quran: Quran, separator: string, face: (marks: string) => Effect.Effect<Pick<Face, 'draws'>, E, R>, settings: Pick<TextStyle, 'formatDigits'>) =>
         Effect.fnUntraced(function* (selection: typeof Quran.Selection.Type) {
             const ayahs = yield* Quran.select(quran)(selection);
             const drawing = yield* face(ayahs.flatMap((ayah) => ayah.forms(settings)).join(''));

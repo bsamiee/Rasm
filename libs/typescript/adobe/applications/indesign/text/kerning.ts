@@ -7,7 +7,7 @@ import { InDesign } from '#/scripting/application';
 import { write } from '#/scripting/properties';
 import type { KerningDeltas, KernRow, Run } from '#/text/records.shared';
 import { textRange } from '#/text/runs';
-import { TextSettings, thousandths } from '#/text/settings';
+import { TextSettings } from '#/text/settings';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,8 +27,8 @@ const FORMAT = new Format({ locales: 'en' });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Deltas = Schema.Struct({ kerning: thousandths, tracking: thousandths, baselineShift: Schema.Finite, marks: TextSettings.fields.marks });
-const Kerned = Schema.Array(Schema.Struct({ index: Schema.Int, length: Schema.Int, kerning: thousandths, baselineShift: Schema.Finite }));
+const Deltas = Schema.Struct({ kerning: TextSettings.thousandths, tracking: TextSettings.thousandths, baselineShift: Schema.Finite, marks: TextSettings.fields.marks });
+const Kerned = Schema.Array(Schema.Struct({ index: Schema.Int, length: Schema.Int, kerning: TextSettings.thousandths, baselineShift: Schema.Finite }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

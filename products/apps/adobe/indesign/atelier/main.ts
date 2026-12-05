@@ -8,7 +8,7 @@ import { STYLISTIC_TAGS } from '@rasm/indesign/text/features';
 import { adjust as adjustText } from '@rasm/indesign/text/kerning';
 import type { KerningDeltas } from '@rasm/indesign/text/records';
 import { textOf } from '@rasm/indesign/text/runs';
-import { KASHIDA_WIDTHS, TextSettings, thousandths } from '@rasm/indesign/text/settings';
+import { TextSettings } from '@rasm/indesign/text/settings';
 import { workspace } from '@rasm/indesign/workspace/menus';
 import { toolbar } from '@rasm/indesign/workspace/toolbar';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
@@ -33,7 +33,7 @@ const SHORTCUT_MULTIPLE = 5;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Steps extends Schema.Opaque<Steps>()(Schema.Struct({ kerning: thousandths, baselineShift: Schema.Finite })) {}
+class Steps extends Schema.Opaque<Steps>()(Schema.Struct({ kerning: TextSettings.thousandths, baselineShift: Schema.Finite })) {}
 const isElongated = TextStyle.fields.kashida.schema.elongated;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -73,7 +73,7 @@ const panel = Effect.fnUntraced(function* (root: HTMLElement, fork: <A, X>(work:
         'Elongation',
         Array.map(Struct.keys(TextStyle.fields.kashida.schema.cases), (tag) => [tag, tag] as const),
     );
-    const width = Spectrum.picker<number>('Width', Record.toEntries(Struct.omit(KASHIDA_WIDTHS, ['None'])));
+    const width = Spectrum.picker<number>('Width', Record.toEntries(Struct.omit(TextSettings.kashidaWidths, ['None'])));
     const sets = Array.map(STYLISTIC_TAGS, (tag) => [tag, Spectrum.element('sp-checkbox', { textContent: tag })] as const);
     const buttons = Record.collect({ '←': { axis: 'horizontal', sign: -1 }, '→': { axis: 'horizontal', sign: 1 }, '↑': { axis: 'vertical', sign: 1 }, '↓': { axis: 'vertical', sign: -1 } } as const, (textContent, arrow) => [arrow, Spectrum.element('sp-action-button', { quiet: true, textContent })] as const);
     const groups = { Nudge: [mode.element, ...Array.map(buttons, ([, button]) => button)], Kashida: [elongation.element, width.element], 'Stylistic sets': Array.map(sets, ([, box]) => box) };

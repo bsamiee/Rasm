@@ -165,6 +165,8 @@ const spacing = Schema.Struct(Struct.Record(Array.flatMap(Object.values(SPACING)
     }),
 );
 class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique symbol }>('TextSettings')({ direction, numberingSystem, kashida, marks, features, spacing }) {
+    static readonly kashidaWidths = KASHIDA_WIDTHS;
+    static readonly thousandths = thousandths;
     static readonly read: (target: Placed) => Effect.Effect<TextStyle, HostError | Cause.IllegalArgumentError, InDesign> = (target) =>
         placement(target).pipe(
             Effect.flatMap((placed) => readSettings(target, placed)),
@@ -194,7 +196,7 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
 const flatten = (grouped: object): Record.ReadonlyRecord<string, unknown> => Object.fromEntries(Object.values(grouped).flatMap(Object.entries));
 const inverse = <K extends string, V>(table: Readonly<Record<K, V>>, wanted: (row: V) => boolean, actual: unknown, message: string) => Effect.fromOption(Record.findFirst(table, wanted), () => new SchemaIssue.InvalidValue({ message }, actual));
 const sides = (paragraph: Placement['paragraphDirection'], spine: (typeof SPINES)[keyof typeof SPINES]) => {
-    const toward = (edge: 'left' | 'right'): Exclude<ReturnType<TextStyle['lineAlignment']>, 'center' | 'justified'> => (edge === (paragraph === 'LTR' ? 'left' : 'right') ? 'start' : 'end');
+    const toward = (edge: 'left' | 'right'): Exclude<ReturnType<TextStyle['resolveLineAlignment']>, 'center' | 'justified'> => (edge === (paragraph === 'LTR' ? 'left' : 'right') ? 'start' : 'end');
     return { left: toward('left'), center: 'center', right: toward('right'), justified: 'justified', spine: toward(spine), fore: toward(spine === 'left' ? 'right' : 'left') } as const;
 };
 const sections = ({ pointSize, paragraphDirection, side = 'SINGLE_SIDED' }: Placement) => {
@@ -226,4 +228,4 @@ const readSettings = Effect.fnUntraced(function* (target: Placed, placed: Placem
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { KASHIDA_WIDTHS, TextSettings, thousandths };
+export { TextSettings };

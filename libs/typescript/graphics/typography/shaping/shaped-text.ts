@@ -59,10 +59,10 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
     static readonly enclosing = (boxes: readonly Record.ReadonlyRecord<'minX' | 'minY' | 'maxX' | 'maxY', number>[]) =>
         Option.map(Option.liftPredicate(boxes, Array.isReadonlyArrayNonEmpty), (enclosed) => enclosed.reduce((box, each) => ({ minX: Math.min(box.minX, each.minX), minY: Math.min(box.minY, each.minY), maxX: Math.max(box.maxX, each.maxX), maxY: Math.max(box.maxY, each.maxY) })));
     static readonly convert = (run: typeof ShapedText.Run.Type, settings: TextStyle) => {
-        const offset = (at: number) => (at > run.text.length ? at : settings.digits(run.text.slice(0, at)).length);
+        const offset = (at: number) => (at > run.text.length ? at : settings.formatDigits(run.text.slice(0, at)).length);
         return {
             ...run,
-            text: settings.digits(run.text),
+            text: settings.formatDigits(run.text),
             item: Option.map(run.item, ({ start, end }) => Span.make({ start: offset(start), end: offset(end) })),
             features: run.features.map(({ tag, value, start, end }) => new Feature(tag, value, offset(start), offset(end))),
             kerns: run.kerns.map(({ index, length, ...row }) => ({ ...row, index: offset(index), length: offset(index + length) - offset(index) })),

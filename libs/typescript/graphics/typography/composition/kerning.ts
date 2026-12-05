@@ -75,7 +75,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     offsets(index: number) {
         return this.#offsets.getOrInsertComputed(index, () => {
             const { span, settings } = Array.getUnsafe(this.runs, index);
-            const [end, starts] = Array.mapAccum(Array.fromIterable(span.slice(this.text)), 0, (at, character) => [at + settings.digits(character).length, Array.replicate(at, character.length)] as const);
+            const [end, starts] = Array.mapAccum(Array.fromIterable(span.slice(this.text)), 0, (at, character) => [at + settings.formatDigits(character).length, Array.replicate(at, character.length)] as const);
             return [...starts.flat(), end];
         });
     }
@@ -204,7 +204,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
             ShapedText.kerning(
                 following.face,
                 ShapedText.Run.make({
-                    text: placed.map(({ span, settings }) => settings.digits(span.slice(this.text))).join(''),
+                    text: placed.map(({ span, settings }) => settings.formatDigits(span.slice(this.text))).join(''),
                     item: Option.some(Span.make({ start: locate(preceding.run, preceding.item.start), end: locate(following.run, following.item.end) })),
                     direction: Option.some(Levels.direction(following.level)),
                     features: placed.flatMap(({ span, settings, at, offsets }) => Record.collect(settings.features, (tag, value) => new Feature(tag, value, at, at + Array.getUnsafe(offsets, span.length)))),
