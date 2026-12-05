@@ -609,14 +609,14 @@ catalogs:
         '@aws-sdk/client-s3': ^3.0.0
         '@cloudflare/build-output-utils': ^1.0.0-0
         '@cloudflare/vite-plugin': ^2.0.0-0
-        '@effect/opentelemetry': ^4.1.4
-        '@effect/platform-cloudflare': ^4.1.4
-        '@effect/platform-node': ^4.1.4
-        '@effect/sql-clickhouse': ^4.1.4
-        '@effect/sql-d1': ^4.1.4
-        '@effect/sql-pg': ^4.1.4
-        '@effect/sql-sqlite-do': ^4.1.4
-        '@effect/sql-sqlite-node': ^4.1.4
+        '@effect/opentelemetry': ^4.2.0
+        '@effect/platform-cloudflare': ^4.2.0
+        '@effect/platform-node': ^4.2.0
+        '@effect/sql-clickhouse': ^4.2.0
+        '@effect/sql-d1': ^4.2.0
+        '@effect/sql-pg': ^4.2.0
+        '@effect/sql-sqlite-do': ^4.2.0
+        '@effect/sql-sqlite-node': ^4.2.0
         '@nx/devkit': '>=24.1.0-0'
         '@nx/web': '>=24.1.0-0' # Nx resolves the executor from the workspace's own `@nx/web`, released in step with its `nx`
         '@opentelemetry/api': ^1.10.0
@@ -652,7 +652,7 @@ catalogs:
         cf: ^1.0.0-0
         cheerio: ^1.0.0
         culori: ^4.0.0
-        effect: ^4.1.4
+        effect: ^4.2.0
         env-paths: ^4.0.0
         miniflare: ^5.0.0-0
         nx: '>=24.1.0-0'
