@@ -64,12 +64,14 @@ nonisolated struct AntigravityReading: Sendable {
         guard !samples.isEmpty else { return nil }
         let ordered = samples.sorted { lhs, rhs in (KnownBucket.positions[lhs.id] ?? .max, lhs.id) < (KnownBucket.positions[rhs.id] ?? .max, rhs.id) }
         let windows = try AggregateError.traverse(ordered) { sample in
-            Result { () throws(AccountFailure) in
-                let label = KnownBucket(rawValue: sample.id)?.label ?? sample.id
-                guard (0...1).contains(sample.remaining) else { throw AccountFailure(subject: "\(label) remaining fraction \(sample.remaining)", reason: .outOfRange) }
-                return try RateLimitWindow(kind: .model(label), percent: 100 - sample.remaining * 100, resetsAt: sample.resetsAt)
-            }
-            .aggregated(\.self)
+            AggregateError.lift(
+                Result { () throws(AccountFailure) in
+                    let label = KnownBucket(rawValue: sample.id)?.label ?? sample.id
+                    guard (0...1).contains(sample.remaining) else { throw AccountFailure(subject: "\(label) remaining fraction \(sample.remaining)", reason: .outOfRange) }
+                    return try RateLimitWindow(kind: .model(label), percent: 100 - sample.remaining * 100, resetsAt: sample.resetsAt)
+                },
+                \.self,
+            )
         }
         .mapError { causes in AccountFailure(subject: "Antigravity usage", reason: .invalid(causes)) }
         .get()

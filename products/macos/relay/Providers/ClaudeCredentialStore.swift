@@ -98,7 +98,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         directory = secure.map { value in URL(filePath: value, directoryHint: .isDirectory) } ?? defaultDirectory
         configFile = (configured ?? home).appending(path: ".claude.json")
         directoryConfigFile = (configured ?? defaultDirectory).appending(path: ".config.json")
-        service = secure.map { value in "Claude Code-credentials-" + SHA256.hash(data: Data(value.utf8)).prefix(4).hexEncoded() } ?? "Claude Code-credentials"
+        service = secure.map { value in "Claude Code-credentials-" + Hex.encode(SHA256.hash(data: Data(value.utf8)).prefix(4)) } ?? "Claude Code-credentials"
         self.username = username
         variables = environment.filter { key, _ in ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"].contains(key) }
     }
@@ -201,12 +201,12 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     private func password(of service: String) async throws(AccountFailure) -> Data? {
         try await security(["find-generic-password", "-a", username, "-s", service, "-w"]).map { (printed: String) -> Data in
             let text = printed.hasSuffix("\n") ? printed.dropLast() : printed[...]
-            return Data(hexEncoded: text) ?? Data(text.utf8)
+            return Hex.decode(text, as: Data.self) ?? Data(text.utf8)
         }
     }
 
     private func setPassword(_ password: Data, of service: String) async throws(AccountFailure) {
-        let arguments = ["add-generic-password", "-U", "-a", username, "-s", service, "-X", password.hexEncoded()]
+        let arguments = ["add-generic-password", "-U", "-a", username, "-s", service, "-X", Hex.encode(password)]
         let line = arguments.map { argument in "\"" + argument.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\"" }.joined(separator: " ") + "\n"
         _ = if line.utf8.count <= 4032 { try await security(["-i"], input: .string(line)) } else { try await security(Arguments(arguments)) }
     }

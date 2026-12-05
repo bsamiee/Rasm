@@ -99,7 +99,7 @@ package struct FileEvent: Sendable {
 
     package static func presence(of file: URL) -> some AsyncSequence<Result<Bool, FileFailure>, Never> & Sendable {
         events(of: [file]).map { delivery in
-            delivery.flatMap { _ in Result { () throws(FileFailure) in try FileFailure.ifPresent(file) { try FilePath(file.path(percentEncoded: false)).stat(followTargetSymlink: false) } != nil } }
+            delivery.flatMap { _ in Result { () throws(FileFailure) in try FileFailure.ifPresent(file) { try file.filePath.stat(followTargetSymlink: false) } != nil } }
         }
     }
 
@@ -153,7 +153,7 @@ package struct FileEvent: Sendable {
         init(continuation: AsyncStream<Result<Delivery, FileFailure>>.Continuation, watching files: [URL], since history: History?) {
             let read = Result { () throws(FileFailure) -> [UUID?] in
                 try files.map { (file: URL) throws(FileFailure) -> UUID? in
-                    let device: dev_t? = try FileFailure.ifPresent(file) { try FilePath(file.path(percentEncoded: false)).stat().deviceID.rawValue }
+                    let device: dev_t? = try FileFailure.ifPresent(file) { try file.filePath.stat().deviceID.rawValue }
                     return device.flatMap(FSEventsCopyUUIDForDevice).map { (database: CFUUID) -> UUID in UUID(database) }
                 }
             }

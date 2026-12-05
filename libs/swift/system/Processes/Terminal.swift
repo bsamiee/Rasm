@@ -1,34 +1,36 @@
 import Darwin
 package import System
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-package struct TerminalSize: Equatable, Sendable {
-    package let rows: UInt16
-    package let columns: UInt16
-    package let pixelWidth: UInt16
-    package let pixelHeight: UInt16
-
-    package init(rows: UInt16, columns: UInt16, pixelWidth: UInt16 = 0, pixelHeight: UInt16 = 0) {
-        self.rows = rows
-        self.columns = columns
-        self.pixelWidth = pixelWidth
-        self.pixelHeight = pixelHeight
-    }
-
-    var winsize: Darwin.winsize {
-        Darwin.winsize(ws_row: rows, ws_col: columns, ws_xpixel: pixelWidth, ws_ypixel: pixelHeight)
-    }
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package struct Terminal: ~Copyable, Sendable {
+    // --- [MODELS]
+
+    package struct Size: Equatable, Sendable {
+        package let rows: UInt16
+        package let columns: UInt16
+        package let pixelWidth: UInt16
+        package let pixelHeight: UInt16
+
+        package init(rows: UInt16, columns: UInt16, pixelWidth: UInt16 = 0, pixelHeight: UInt16 = 0) {
+            self.rows = rows
+            self.columns = columns
+            self.pixelWidth = pixelWidth
+            self.pixelHeight = pixelHeight
+        }
+
+        var winsize: Darwin.winsize {
+            Darwin.winsize(ws_row: rows, ws_col: columns, ws_xpixel: pixelWidth, ws_ypixel: pixelHeight)
+        }
+    }
+
+    // --- [LIFECYCLE]
+
     package let primary: FileDescriptor
     package private(set) var secondary: FileDescriptor?
     package let name: FilePath
 
-    package init(size: TerminalSize? = nil) throws(Errno) {
+    package init(size: Size? = nil) throws(Errno) {
         var primaryFD: Int32 = -1
         var secondaryFD: Int32 = -1
         var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
@@ -56,7 +58,7 @@ package struct Terminal: ~Copyable, Sendable {
         if let secondary { _ = Darwin.close(secondary.rawValue) }
     }
 
-    package func setSize(_ size: TerminalSize) throws(Errno) {
+    package func setSize(_ size: Size) throws(Errno) {
         var windowSize = size.winsize
         guard unsafe ioctl(primary.rawValue, TIOCSWINSZ, &windowSize) == 0 else { throw Errno(rawValue: errno) }
     }

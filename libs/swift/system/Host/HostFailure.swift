@@ -15,7 +15,7 @@ package struct HostFailure: ModuleError, Equatable {
         case unparsable(String)
         case system(Errno)
         case mach(ProcessFailure.Status)
-        case notify(DarwinNotificationFailure)
+        case notify(DarwinNotification.Failure)
     }
 
     package let subject: String

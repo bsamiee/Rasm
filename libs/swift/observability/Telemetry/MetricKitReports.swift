@@ -9,7 +9,7 @@ package import ServiceLifecycle
 
 package struct MetricKitReports: Service {
     private let manager = MetricManager()
-    private let encoder = JSONEncoder.jsonLines
+    private let encoder = JSONLines.encoder
     private let logger: Logging.Logger
 
     package init(to logger: Logging.Logger) { self.logger = logger }

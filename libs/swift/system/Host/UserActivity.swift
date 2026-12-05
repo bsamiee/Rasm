@@ -34,15 +34,15 @@ package struct UserActivity: ~Copyable, Sendable {
 
     package static func changes() throws(HostFailure) -> some AsyncSequence<Result<Bool, HostFailure>, Never> & Sendable {
         let changed: AsyncStream<Void>
-        do throws(DarwinNotificationFailure) {
+        do throws(DarwinNotification.Failure) {
             changed = try DarwinNotification(name: kIOUserActivityNotifyName).notifications()
         } catch {
             throw HostFailure(subject: String(describing: Self.self), reason: .notify(error))
         }
         return chain([()].async, changed)
             .map { (_: Void) -> Result<Bool, HostFailure> in
-                Result { () throws(DarwinNotificationFailure) -> Bool in try DarwinNotification(name: kIOUserActivityNotifyName).state == UInt64(kIOUserIsActive) }
-                    .mapError { (error: DarwinNotificationFailure) -> HostFailure in HostFailure(subject: String(describing: Self.self), reason: .notify(error)) }
+                Result { () throws(DarwinNotification.Failure) -> Bool in try DarwinNotification(name: kIOUserActivityNotifyName).state == UInt64(kIOUserIsActive) }
+                    .mapError { (error: DarwinNotification.Failure) -> HostFailure in HostFailure(subject: String(describing: Self.self), reason: .notify(error)) }
             }
             .removeDuplicates()
     }

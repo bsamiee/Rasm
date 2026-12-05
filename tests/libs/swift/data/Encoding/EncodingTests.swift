@@ -1,9 +1,10 @@
 import AsyncAlgorithms
 import CustomDump
-import Encoding
 import Foundation
 import PropertyBased
 import Testing
+
+@testable import Encoding
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,19 +47,19 @@ struct HexTests {
     @Test
     func roundTrip() async {
         await propertyCheck(input: Gen<UInt8>.value().array(of: 0...64), Gen.bool) { bytes, uppercase in
-            expectNoDifference([UInt8](hexEncoded: bytes.hexEncoded(uppercase: uppercase)), bytes)
+            expectNoDifference(Hex.decode(Hex.encode(bytes, uppercase: uppercase)), bytes)
         }
     }
 
     @Test(arguments: [("", ""), ("f", "66"), ("fo", "666F"), ("foo", "666F6F"), ("foob", "666F6F62"), ("fooba", "666F6F6261"), ("foobar", "666F6F626172")] as [(String, String)])
     func matchesTheBase16Vectors(text: String, hex: String) {
-        expectNoDifference(Array(text.utf8).hexEncoded(uppercase: true), hex)
-        expectNoDifference([UInt8](hexEncoded: hex.lowercased()), Array(text.utf8))
+        expectNoDifference(Hex.encode(Array(text.utf8), uppercase: true), hex)
+        expectNoDifference(Hex.decode(hex.lowercased()), Array(text.utf8))
     }
 
     @Test(arguments: ["0", "0g", "\u{FF21}\u{FF22}"])
     func refusesNonHexText(text: String) {
-        expectNoDifference([UInt8](hexEncoded: text), nil)
+        expectNoDifference(Hex.decode(text), nil)
     }
 }
 
@@ -136,13 +137,13 @@ struct JSONLinesTests {
     @Test(arguments: [("{}\n\n[1]\n\"tail\"", ["{}", "", "[1]", "\"tail\""]), ("{}\n", ["{}"]), ("", [])] as [(String, [String?])])
     func splitsAtNewlines(text: String, expected: [String?]) async {
         var lines: [String?] = []
-        for await line in Data(text.utf8).async.jsonLines { lines.append(String(data: line, encoding: .utf8)) }
+        for await line in JSONLines.bytes(Data(text.utf8).async) { lines.append(String(data: line, encoding: .utf8)) }
         expectNoDifference(lines, expected)
     }
 
     @Test
     func writesOneSortedLineWithFractionalSecondDates() throws {
-        let line = try JSONEncoder.jsonLines.encodeLine(Stamp(path: "a/b", at: Date(timeIntervalSince1970: 0.25)))
+        let line = try JSONLines.encode(Stamp(path: "a/b", at: Date(timeIntervalSince1970: 0.25)))
         expectNoDifference(String(data: line, encoding: .utf8), "{\"at\":\"1970-01-01T00:00:00.250Z\",\"path\":\"a/b\"}\n")
     }
 }

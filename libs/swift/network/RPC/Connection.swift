@@ -2,6 +2,7 @@ import AsyncAlgorithms
 import Concurrency
 package import Encoding
 package import Foundation
+package import Subprocess
 import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -16,14 +17,17 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
         var closed: Failure?
     }
 
-    private struct Outgoing: Sendable {
+    private final class Outgoing: Sendable {
         let data: Data
         let subject: String
         let sent: AsyncStream<Result<Void, Failure>>.Continuation
 
-        static func make(data: Data, subject: String) -> (results: AsyncStream<Result<Void, Failure>>, item: Self) {
-            let (results, sent) = AsyncStream<Result<Void, Failure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
-            return (results, Self(data: data, subject: subject, sent: sent))
+        init(data: Data, subject: String, sent: AsyncStream<Result<Void, Failure>>.Continuation) {
+            (self.data, self.subject, self.sent) = (data, subject, sent)
+        }
+
+        deinit {
+            sent.finish()
         }
     }
 
@@ -31,7 +35,7 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
     private let timeout: Duration
     private let failure: @Sendable (RPCFailure) -> Failure
     private let state: Mutex<State> = Mutex(State())
-    private let encoder = JSONEncoder.jsonLines
+    private let encoder = JSONLines.encoder
     private let decoder = JSONDecoder()
 
     private init(timeout: Duration, failure: @escaping @Sendable (RPCFailure) -> Failure) {
@@ -56,6 +60,36 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
         return value
     }
 
+    package static func runProcess<Value: Sendable>(
+        _ configuration: Subprocess.Configuration,
+        timeout: Duration,
+        maxLineBytes: Int = JSONLines.defaultMaxBytes,
+        handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(RPCError) -> JSONValue,
+        failure: @escaping @Sendable (RPCFailure) -> Failure,
+        _ body: @escaping @Sendable (RPCConnection) async -> Value,
+    ) async throws(Failure) -> (status: TerminationStatus, value: Value) {
+        let result: ExecutionResult<Value, SequenceOutput, DiscardedOutput>
+        do {
+            result = try await Subprocess.run(configuration, input: .inputWriter, output: .sequence, error: .discarded) { execution in
+                let input = execution.standardInputWriter
+                let lines = JSONLines.chunks(execution.standardOutput.map { buffer in unsafe buffer.withUnsafeBytes { bytes in unsafe Data(bytes) } }, maxBytes: maxLineBytes)
+                let value = await run(
+                    reading: lines,
+                    writing: { line in _ = try await input.write(line) },
+                    timeout: timeout,
+                    handler: handler,
+                    failure: failure,
+                    body,
+                )
+                try await input.finish()
+                return value
+            }
+        } catch {
+            throw failure(RPCFailure(subject: "\(configuration.executable)", cause: error))
+        }
+        return (result.terminationStatus, result.closureResult)
+    }
+
     package var isClosed: Bool { state.withLock { state in state.closed != nil } }
 
     package func waitUntilClosed() async -> Failure {
@@ -78,7 +112,13 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
     ) async throws(Failure) -> Value {
         let (subject, id): (String, JSONValue) = (method.rawValue, .string(UUID().uuidString))
         let (replies, reply) = AsyncStream<Result<Data, Failure>>.makeStream()
-        state.withLock { state in state.calls[id] = reply }
+        if let closed = state.withLock({ state -> Failure? in
+            if let closed = state.closed { return closed }
+            state.calls[id] = reply
+            return nil
+        }) {
+            throw closed
+        }
         defer { state.withLock { state in state.calls[id] = nil } }
         try await send(Message<_, Never>(id: id, method: subject, params: params), subject: subject)
         let line: Data = try await Task.withTimeout(timeout, expired: failure(RPCFailure(subject: subject, reason: .timedOut(timeout)))) { [failure] () async throws(Failure) in
@@ -132,12 +172,10 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
         for await item in outgoing {
             if let closed = state.withLock({ state in state.closed }) {
                 item.sent.yield(.failure(closed))
-                item.sent.finish()
                 continue
             }
             let outcome = await Result { try await write(item.data) }.mapError { error in failure(RPCFailure(subject: item.subject, cause: error)) }
             item.sent.yield(outcome)
-            item.sent.finish()
         }
     }
 
@@ -182,16 +220,11 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
         do { try await send(reply, subject: request.method) } catch { finish(error) }
     }
 
-    private func enqueueWrite(_ line: Data, subject: String) async -> AsyncStream<Result<Void, Failure>> {
-        let (results, item) = Outgoing.make(data: line, subject: subject)
-        await outgoing.send(item)
-        return results
-    }
-
     private func send(_ message: Message<some Encodable & Sendable, some Encodable & Sendable>, subject: String) async throws(Failure) {
         if let closed = state.withLock({ state in state.closed }) { throw closed }
-        let line: Data = try Result { try encoder.encodeLine(message) }.mapError { error in failure(RPCFailure(subject: subject, cause: error)) }.get()
-        let results = await enqueueWrite(line, subject: subject)
+        let line: Data = try Result { try JSONLines.encode(message, using: encoder) }.mapError { error in failure(RPCFailure(subject: subject, cause: error)) }.get()
+        let (results, sent) = AsyncStream<Result<Void, Failure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        await outgoing.send(Outgoing(data: line, subject: subject, sent: sent))
         let outcome =
             await results.first { _ in true }
             ?? .failure(state.withLock { state in state.closed } ?? failure(RPCFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .closed)))

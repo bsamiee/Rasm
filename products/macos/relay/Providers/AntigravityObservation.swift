@@ -46,7 +46,7 @@ nonisolated struct AntigravityObservation: Sendable {
 
     private func registration(for identity: AccountIdentity) -> URL {
         let email = identity.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let key = SHA256.hash(data: Data(email.utf8)).hexEncoded()
+        let key = Hex.encode(SHA256.hash(data: Data(email.utf8)))
         return directory.appending(path: key, directoryHint: .isDirectory)
     }
 

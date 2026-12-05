@@ -109,7 +109,7 @@ extension PowerSources {
         let changed: AsyncStream<Void>
         let attached: AsyncStream<Void>
         let warned: AsyncStream<Void>
-        do throws(DarwinNotificationFailure) {
+        do throws(DarwinNotification.Failure) {
             changed = try DarwinNotification(name: kIOPSNotifyAnyPowerSource).notifications()
             attached = try DarwinNotification(name: kIOPSNotifyAttach).notifications()
             warned = try DarwinNotification(name: kIOPSNotifyLowBattery).notifications()

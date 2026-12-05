@@ -22,9 +22,12 @@ package struct FileFailure: ModuleError, Equatable {
     package let subject: String
     package let reason: Reason
 
+    package init(subject: String, reason: Reason) {
+        (self.subject, self.reason) = (subject, reason)
+    }
+
     package init(file: URL, reason: Reason) {
-        subject = file.path(percentEncoded: false)
-        self.reason = reason
+        self.init(subject: file.path(percentEncoded: false), reason: reason)
     }
 
     package init(file: URL, _ error: any Error) {

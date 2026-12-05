@@ -39,7 +39,7 @@ package struct SystemPressure: Encodable, Equatable, Sendable {
 extension SystemPressure {
     init() throws(HostFailure) {
         let thermal: UInt64
-        do throws(DarwinNotificationFailure) {
+        do throws(DarwinNotification.Failure) {
             thermal = try DarwinNotification(name: unsafe String(cString: kOSThermalNotificationPressureLevelName)).state
         } catch {
             throw HostFailure(subject: String(describing: Self.self), reason: .notify(error))
@@ -61,7 +61,7 @@ extension SystemPressure {
     package static func changes() throws(HostFailure) -> some AsyncSequence<Result<Self, HostFailure>, Never> & Sendable {
         let advised: AsyncStream<Void>
         let thermal: AsyncStream<Void>
-        do throws(DarwinNotificationFailure) {
+        do throws(DarwinNotification.Failure) {
             advised = try DarwinNotification(name: kIOSystemLoadAdvisoryNotifyName).notifications()
             thermal = try DarwinNotification(name: unsafe String(cString: kOSThermalNotificationPressureLevelName)).notifications()
         } catch {

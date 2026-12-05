@@ -39,7 +39,7 @@ private struct Session {
                 reading: lines,
                 writing: { line in writer.yield(try JSONDecoder().decode(JSONValue.self, from: line)) },
                 onDrop: { failure in Issue.record(failure) },
-                { (request: Request) async throws -> RPCResponse in
+                { (request: Request) async throws -> RPCServer.Response in
                     switch request {
                         case .add(let left, let right): return .value(left - right)
                         case .find(let name): throw Unmatched(subject: "application", query: name, candidates: ["Finder"])
@@ -66,7 +66,7 @@ private struct Session {
         }
     }
 
-    func send(_ message: JSONValue) throws { input.yield(try JSONEncoder().encodeLine(message)) }
+    func send(_ message: JSONValue) throws { input.yield(try JSONLines.encode(message, using: JSONEncoder())) }
 
     func call(_ id: Int, _ method: String, _ params: [String: JSONValue]) throws {
         try send(.object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "method": .string(method), "params": .object(params)]))
@@ -270,11 +270,11 @@ struct ServerTests {
         let (lines, input) = AsyncThrowingStream<Data, any Error>.makeStream()
         for id in [11, 12] {
             let call = JSONValue.object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "method": .string("add"), "params": .object(["left": .integer(2), "right": .integer(1)])])
-            input.yield(try JSONEncoder().encodeLine(call))
+            input.yield(try JSONLines.encode(call, using: JSONEncoder()))
         }
         if closing { input.finish() }
         let ended = try await #require(throws: RPCFailure.self) {
-            try await RPCServer.serve(reading: lines, writing: { _ in throw POSIXError(.EPIPE) }, onDrop: { failure in Issue.record(failure) }, { (_: Request) in RPCResponse.value(nil) })
+            try await RPCServer.serve(reading: lines, writing: { _ in throw POSIXError(.EPIPE) }, onDrop: { failure in Issue.record(failure) }, { (_: Request) in RPCServer.Response.value(nil) })
         }
         expectNoDifference(((ended.reason[case: \.transport] as (any Error)?) as? POSIXError)?.code, .EPIPE)
     }

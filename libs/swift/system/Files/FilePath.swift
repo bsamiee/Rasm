@@ -1,23 +1,9 @@
-import CoreServices
+import Darwin
 import Encoding
 package import Foundation
 import SPI.Quarantine
 import Synchronization
 package import System
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-package struct VolumeInfo: Equatable, Sendable {
-    package let fileSystemType: String
-    package let mountPoint: FilePath
-    package let device: String
-    package let flags: UInt32
-    package let blockSize: UInt32
-    package let totalBytes: UInt64
-    package let availableBytes: UInt64
-    package let isReadOnly: Bool
-    package let isLocal: Bool
-}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -40,12 +26,12 @@ private final class Copying: Sendable {
     var totals: (bytes: UInt64, files: Int) {
         get throws(FileFailure) {
             let root: Stat
-            do { root = try source.stat(followTargetSymlink: !options.contains(.noFollowSource)) } catch { throw FileFailure(file: source.url, reason: .filesystem(error as NSError)) }
+            do { root = try source.stat(followTargetSymlink: !options.contains(.noFollowSource)) } catch { throw FileFailure(file: source.url, error) }
             guard root.type == .directory, options.contains(.recursive) else { return (root.type == .regular ? UInt64(root.size) : 0, root.type == .directory ? 0 : 1) }
             let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey]
             var unread: FileFailure?
-            let entries = FileManager.default.enumerator(at: source.url, includingPropertiesForKeys: Array(keys)) { (entry: URL, error: any Error) -> Bool in
-                unread = FileFailure(file: entry, reason: .filesystem(error as NSError))
+            let entries = FileManager.default.enumerator(at: source.url, includingPropertiesForKeys: Array(keys)) { entry, error in
+                unread = FileFailure(file: entry, error)
                 return false
             }
             let urls: [URL] = (entries?.allObjects ?? []).compactMap { entry in entry as? URL }
@@ -53,7 +39,7 @@ private final class Copying: Sendable {
             do {
                 values = try urls.map { entry in try entry.resourceValues(forKeys: keys) }
             } catch {
-                throw FileFailure(file: source.url, reason: .filesystem(error as NSError))
+                throw FileFailure(file: source.url, error)
             }
             if let unread { throw unread }
             return values.reduce(into: (bytes: UInt64(0), files: 0)) { totals, entry in
@@ -81,7 +67,7 @@ private final class Copying: Sendable {
             progress.setCounts { _, total in total = measured.bytes == 0 ? nil : Int(measured.bytes) }
             return measured
         }
-        guard let state = unsafe copyfile_state_alloc() else { throw FileFailure(file: source.url, reason: .filesystem(Errno(rawValue: errno) as NSError)) }
+        guard let state = unsafe copyfile_state_alloc() else { throw FileFailure(file: source.url, Errno(rawValue: errno)) }
         let callback: Int32 = unsafe copyfile_state_set(
             state,
             UInt32(COPYFILE_STATE_STATUS_CB),
@@ -129,7 +115,7 @@ private final class Copying: Sendable {
             }
         let error = Errno(rawValue: errno)
         let freed: Int32 = unsafe copyfile_state_free(state)
-        let closing = FileFailure(file: destination.url, reason: .filesystem(Errno(rawValue: errno) as NSError))
+        let closing = FileFailure(file: destination.url, Errno(rawValue: errno))
         let recorded: FileFailure? = failure.withLock { recorded in recorded }
         let failed: FileFailure? =
             switch (copied, cancelled.load(ordering: .relaxed), recorded) {
@@ -145,97 +131,12 @@ private final class Copying: Sendable {
                 advance(to: expected.bytes)
             case (let failed?, 0): throw failed
             case (nil, _): throw closing
-            case (let failed?, _): throw FileFailure(file: source.url, reason: .filesystem(AggregateError(first: failed, remaining: [closing]) as NSError))
+            case (let failed?, _): throw FileFailure(file: source.url, AggregateError(first: failed, remaining: [closing]))
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension URL {
-    package var filePath: FilePath {
-        FilePath(self) ?? FilePath(path(percentEncoded: false))
-    }
-
-    package func ifPresent<Value, Failure: Error>(_ read: () throws(Failure) -> Value) throws(Failure) -> Value? {
-        do {
-            return try read()
-        } catch {
-            return switch error as any Error {
-                case CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile, .noSuchFileOrDirectory as Errno: nil
-                default: throw error
-            }
-        }
-    }
-
-    package func canonical() throws(Errno) -> URL {
-        guard let resolved = unsafe realpath(path(percentEncoded: false), nil) else { throw Errno(rawValue: errno) }
-        defer { unsafe free(resolved) }
-        return URL(filePath: unsafe String(cString: resolved))
-    }
-
-    package func writeAtomically(_ data: Data, permissions: FilePermissions = .ownerReadWrite) throws(FileFailure) {
-        let directory = deletingLastPathComponent()
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        } catch {
-            throw FileFailure(file: directory, reason: .filesystem(error as NSError))
-        }
-        let staging = directory.appending(component: ".\(lastPathComponent).\(UUID().uuidString).tmp")
-        let stagingPath = staging.filePath
-        do {
-            let descriptor = try FileDescriptor.open(stagingPath, .writeOnly, options: [.create, .exclusiveCreate, .closeOnExec], permissions: permissions)
-            do {
-                try descriptor.closeAfter {
-                    try descriptor.writeAll(data)
-                    guard fchmod(descriptor.rawValue, permissions.rawValue) == 0 else { throw Errno(rawValue: errno) }
-                    guard fcntl(descriptor.rawValue, F_FULLFSYNC) != -1 else { throw Errno(rawValue: errno) }
-                }
-                try stagingPath.rename(to: filePath)
-            } catch {
-                _ = unsafe unlink(stagingPath.string)
-                throw error
-            }
-        } catch {
-            throw FileFailure(file: self, reason: .filesystem(error as NSError))
-        }
-    }
-
-    package static func withTemporaryDirectory<Value>(
-        prefix: String = "rasm",
-        _ body: (URL) async throws -> Value,
-    ) async throws -> Value {
-        let directory = Self.temporaryDirectory.appending(component: "\(prefix)-\(UUID().uuidString)", directoryHint: .isDirectory)
-        do {
-            try FileManager.default.createDirectory(
-                at: directory,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: FilePermissions.ownerReadWriteExecute.rawValue],
-            )
-        } catch {
-            throw FileFailure(file: directory, reason: .filesystem(error as NSError))
-        }
-        let result = await Result { try await body(directory) }
-        let removed: Result<Void, FileFailure> = Result {
-            _ = try directory.ifPresent { try FileManager.default.removeItem(at: directory) }
-        }
-        .mapError { error in FileFailure(file: directory, error) }
-        switch (result, removed) {
-            case (.success(let value), .success): return value
-            case (.success, .failure(let cleanup)): throw cleanup
-            case (.failure(let failure), .success): throw failure
-            case (.failure(let failure), .failure(let cleanup)): throw AggregateError(first: failure, remaining: [cleanup])
-        }
-    }
-
-    package func trash() throws(FileFailure) {
-        do {
-            try unsafe FileManager.default.trashItem(at: self, resultingItemURL: nil)
-        } catch {
-            throw FileFailure(file: self, reason: .filesystem(error as NSError))
-        }
-    }
-}
 
 extension FilePath {
     // --- [OPTIONS]
@@ -301,29 +202,6 @@ extension FilePath {
         self.init(platformString: buffer)
     }
 
-    package func volumeInfo() throws(Errno) -> VolumeInfo {
-        var info = statfs()
-        let status: Int32 = unsafe withPlatformString { path in unsafe statfs(path, &info) }
-        guard status == 0 else { throw Errno(rawValue: errno) }
-        func fixedString<T>(_ tuple: T) -> String {
-            withUnsafeBytes(of: tuple) { bytes in
-                unsafe bytes.baseAddress.map { pointer in unsafe String(cString: pointer.assumingMemoryBound(to: CChar.self)) } ?? ""
-            }
-        }
-        let blockSize = UInt64(info.f_bsize)
-        return VolumeInfo(
-            fileSystemType: fixedString(info.f_fstypename),
-            mountPoint: FilePath(fixedString(info.f_mntonname)),
-            device: fixedString(info.f_mntfromname),
-            flags: info.f_flags,
-            blockSize: info.f_bsize,
-            totalBytes: info.f_blocks * blockSize,
-            availableBytes: info.f_bavail * blockSize,
-            isReadOnly: info.f_flags & UInt32(MNT_RDONLY) != 0,
-            isLocal: info.f_flags & UInt32(MNT_LOCAL) != 0,
-        )
-    }
-
     package func setFlags(_ flags: UInt32) throws(Errno) {
         let status: Int32 = unsafe withPlatformString { path in unsafe chflags(path, flags) }
         guard status == 0 else { throw Errno(rawValue: errno) }
@@ -360,83 +238,6 @@ extension FilePath {
             } onCancel: {
                 copying.cancelled.store(true, ordering: .relaxed)
             }
-        }
-    }
-}
-
-extension FileDescriptor {
-    // --- [OPTIONS]
-
-    package struct CloneOptions: OptionSet, Sendable {
-        package static let noOwnerCopy = Self(rawValue: UInt32(CLONE_NOOWNERCOPY))
-        package static let acl = Self(rawValue: UInt32(CLONE_ACL))
-        package static let noFollowAny = Self(rawValue: UInt32(CLONE_NOFOLLOW_ANY))
-        package static let resolveBeneath = Self(rawValue: UInt32(CLONE_RESOLVE_BENEATH))
-
-        package let rawValue: UInt32
-
-        package init(rawValue: UInt32) {
-            self.rawValue = rawValue
-        }
-    }
-
-    package enum Flush: Sendable {
-        case full
-        case barrier
-    }
-
-    // --- [ENTRIES]
-
-    package static func open(
-        _ path: FilePath,
-        relativeTo directory: FileDescriptor,
-        _ mode: AccessMode,
-        options: OpenOptions = OpenOptions(),
-        permissions: FilePermissions? = nil,
-        retryOnInterrupt: Bool = true,
-    ) throws(Errno) -> FileDescriptor {
-        precondition(permissions != nil || !options.contains(.create), "FileDescriptor.open: 'permissions' must not be nil when 'options' contains '.create'")
-        let descriptor: Int32 = unsafe path.withPlatformString { path in
-            unsafe openat(directory.rawValue, path, mode.rawValue | options.rawValue, permissions?.rawValue ?? 0)
-        }
-        switch (descriptor, Errno(rawValue: errno)) {
-            case (0..., _): return FileDescriptor(rawValue: descriptor)
-            case (_, .interrupted) where retryOnInterrupt: return try open(path, relativeTo: directory, mode, options: options, permissions: permissions)
-            case (_, let error): throw error
-        }
-    }
-
-    package func path() throws(Errno) -> FilePath {
-        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        guard unsafe fcntl(rawValue, F_GETPATH, &buffer) != -1 else { throw Errno(rawValue: errno) }
-        return FilePath(platformString: buffer)
-    }
-
-    // --- [TRANSFER]
-
-    package func clone(to destination: FilePath, relativeTo directory: FileDescriptor? = nil, options: CloneOptions = []) throws(Errno) {
-        let cloned: Int32 = unsafe destination.withPlatformString { path in
-            unsafe fclonefileat(rawValue, directory?.rawValue ?? AT_FDCWD, path, options.rawValue)
-        }
-        guard cloned == 0 else { throw Errno(rawValue: errno) }
-    }
-}
-
-extension Collection<FileDescriptor> {
-    package func synchronize(_ flush: FileDescriptor.Flush) throws(Errno) {
-        let command: Int32 =
-            switch flush {
-                case .full: F_FULLFSYNC
-                case .barrier: F_BARRIERFSYNC
-            }
-        let devices: [DeviceID] = try map { descriptor throws(Errno) in try descriptor.stat().deviceID }
-        let barriers: [DeviceID: FileDescriptor] = Dictionary(zip(devices, self), uniquingKeysWith: { _, last in last })
-        let issued = Set(barriers.values)
-        for descriptor in self where !issued.contains(descriptor) {
-            guard fsync(descriptor.rawValue) == 0 else { throw Errno(rawValue: errno) }
-        }
-        for descriptor in barriers.values {
-            guard fcntl(descriptor.rawValue, command) != -1 else { throw Errno(rawValue: errno) }
         }
     }
 }

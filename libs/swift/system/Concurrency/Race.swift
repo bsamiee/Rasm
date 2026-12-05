@@ -14,14 +14,7 @@ extension Task where Success == Never, Failure == Never {
         clock: some Clock<Duration> = SuspendingClock(),
         _ work: @escaping @Sendable () async throws(E) -> Value,
     ) async throws(E) -> Value {
-        try await race(work) { () async -> Result<Value, E>? in
-            do {
-                try await clock.sleep(for: timeout)
-                return .failure(expired)
-            } catch {
-                return nil
-            }
-        }
+        try await race(work) { (try? await clock.sleep(for: timeout)).map { .failure(expired) } }
     }
 
     package static func withTimeout<Value: Sendable, E: Error>(
@@ -29,17 +22,7 @@ extension Task where Success == Never, Failure == Never {
         clock: some Clock<Duration> = SuspendingClock(),
         _ work: @escaping @Sendable () async throws(E) -> Value,
     ) async throws(E) -> Value? {
-        try await race(
-            { () async throws(E) -> Value? in try await work() },
-            until: { () async -> Result<Value?, E>? in
-                do {
-                    try await clock.sleep(for: timeout)
-                    return .success(nil)
-                } catch {
-                    return nil
-                }
-            },
-        )
+        try await race({ () async throws(E) -> Value? in try await work() }, until: { (try? await clock.sleep(for: timeout)).map { .success(nil) } })
     }
 
     package static func withTimeout<Value: Sendable, E: Error>(
@@ -64,11 +47,8 @@ extension Task where Success == Never, Failure == Never {
         try await withTaskGroup(of: Result<Value, E>?.self) { group in
             group.addTask(name: "work") { await Result(catching: work) }
             group.addTask(name: "rival") { await rival() }
-            for await finished in group {
-                guard let finished else { continue }
-                group.cancelAll()
-                return finished
-            }
+            defer { group.cancelAll() }
+            for await case let finished? in group { return finished }
             preconditionFailure("Task group ended without a work outcome")
         }
         .get()

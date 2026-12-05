@@ -47,7 +47,7 @@ typedef CF_ENUM(uint32_t, SLSWindowNotification) {
     kSLSNotificationApplicationResponsive CF_SWIFT_NAME(applicationResponsive) = 751,
     kSLSNotificationSecureInputEnabled CF_SWIFT_NAME(secureInputEnabled) = 752,
     kSLSNotificationSecureInputDisabled CF_SWIFT_NAME(secureInputDisabled) = 753,
-} CF_SWIFT_NAME(SLSWindowNotification);
+};
 
 typedef int SLSConnectionID;
 typedef const struct CF_BRIDGED_TYPE(id) SLSWindowQuery* SLSWindowQueryRef;

@@ -6,14 +6,6 @@ package import Foundation
 import Logging
 package import System
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-package protocol LockFailure: Error {
-    static func lock(_ failure: FileFailure) -> Self
-    static var cancelled: Self { get }
-    func releasing(_ release: Result<Void, Self>) -> Self
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct Lockfile: Sendable {
@@ -61,7 +53,7 @@ package struct Lockfile: Sendable {
 
     private func waitForRelease<C: Clock<Duration> & Sendable>(until ends: C.Instant, clock: C) async throws(FileFailure) {
         let opened: FileHandle? = try FileFailure.ifPresent(url) {
-            try FileHandle(fileDescriptor: FileDescriptor.open(FilePath(url.path(percentEncoded: false)), .readOnly, options: [.eventOnly, .closeOnExec]).rawValue, closeOnDealloc: true)
+            try FileHandle(fileDescriptor: FileDescriptor.open(url.filePath, .readOnly, options: [.eventOnly, .closeOnExec]).rawValue, closeOnDealloc: true)
         }
         guard let watched = opened else { return }
         let held: Stat
@@ -140,7 +132,7 @@ private struct Lock: Sendable {
     }
 
     static func read(_ url: URL) throws(FileFailure) -> Stat? {
-        try FileFailure.ifPresent(url) { try FilePath(url.path(percentEncoded: false)).stat() }.map { (stat: Stat) throws(FileFailure) -> Stat in
+        try FileFailure.ifPresent(url) { try url.filePath.stat() }.map { (stat: Stat) throws(FileFailure) -> Stat in
             guard stat.type == .directory else { throw FileFailure(file: url, reason: .compromised) }
             return stat
         }
@@ -201,30 +193,5 @@ private actor Holder<Failure: LockFailure> {
             }
         }
         throw .cancelled
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension FileDescriptor {
-    package enum LockKind: Sendable {
-        case shared
-        case exclusive
-    }
-
-    package func lock(_ kind: LockKind) async throws(Errno) {
-        let operation: Int32 =
-            switch kind {
-                case .shared: LOCK_SH
-                case .exclusive: LOCK_EX
-            }
-        let watched: Int32 = fcntl(rawValue, F_DUPFD_CLOEXEC, 0)
-        guard watched != -1 else { throw Errno(rawValue: errno) }
-        for await _ in FileEvent.events(of: FileHandle(fileDescriptor: watched, closeOnDealloc: true), eventMask: .funlock) {
-            guard flock(rawValue, operation | LOCK_NB) != 0 else { return }
-            let error = Errno(rawValue: errno)
-            guard error == .wouldBlock else { throw error }
-        }
-        throw .canceled
     }
 }

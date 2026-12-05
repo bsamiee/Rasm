@@ -52,11 +52,3 @@ package enum JSONValue: Codable, Hashable, Sendable {
 
     package func decode<Value: Decodable>(_: Value.Type = Value.self) throws -> Value { try Self.decoder.decode(Value.self, from: Self.encoder.encode(self)) }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SingleValueDecodingContainer {
-    package func decodeIfMatching<Value: Decodable>(_: Value.Type) throws -> Value? {
-        do { return try decode(Value.self) } catch DecodingError.typeMismatch { return nil }
-    }
-}

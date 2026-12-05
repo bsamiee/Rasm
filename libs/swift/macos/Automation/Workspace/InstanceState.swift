@@ -18,7 +18,7 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
         enum Status: CaseTagged, Equatable, Sendable {
             case launching
             case responding
-            case unresponsive(thread: ProcessStatus)
+            case unresponsive(thread: MainThread.Status)
 
             var isIdle: Bool {
                 switch self {
@@ -153,7 +153,7 @@ extension InstanceState.Termination: Encodable {
 
     package func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        let (tag, field, value, detail): (CodingKeys, CodingKeys, any Encodable, [ExitDetail]) =
+        let (tag, field, value, detail): (CodingKeys, CodingKeys, any Encodable, [ProcessExit.Detail]) =
             switch exit {
                 case .exited(.exited(let status), let detail): (.status, .status, status, detail)
                 case .exited(.signaled(let signal), let detail): (.signal, .signal, signal, detail)

@@ -63,7 +63,7 @@ package struct JSONLogHandler: LogHandler {
     private let filter: LogFilter
     private let resource: [String: LogRecord.Attribute]
     private let trace: OTel.Configuration.LoggingMetadataProviderConfiguration
-    private let encoder = JSONEncoder.jsonLines
+    private let encoder = JSONLines.encoder
 
     package init(
         label: String,
@@ -122,7 +122,7 @@ package struct JSONLogHandler: LogHandler {
         }
         let reported = file?.failure != nil
         do {
-            let line = try encoder.encodeLine(record)
+            let line = try JSONLines.encode(record, using: encoder)
             if let file { try file.append(line, at: now) } else { try FileDescriptor.standardError.writeAll(line) }
         } catch {
             guard !reported else { return }

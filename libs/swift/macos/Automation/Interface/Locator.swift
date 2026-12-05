@@ -88,7 +88,7 @@ package struct Locator: Codable, Hashable, Sendable {
         }
     }
 
-    private static let encoder: JSONEncoder = .jsonLines
+    private static let encoder: JSONEncoder = JSONLines.encoder
 
     let steps: [Step]
 

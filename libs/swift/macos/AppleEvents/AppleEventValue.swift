@@ -251,7 +251,7 @@ extension AppleEventValue {
     private static func fileDescriptor(_ url: URL, asAlias: Bool) throws(AggregateError<AppleEventFailure>) -> NSAppleEventDescriptor {
         guard asAlias else { return NSAppleEventDescriptor(fileURL: url) }
         let path = url.path(percentEncoded: false)
-        let bookmark = try Result { try url.bookmarkData() }.aggregated { error in AppleEventFailure(subject: path, reason: .foundation(error as NSError)) }.get()
+        let bookmark = try AggregateError.lift(Result { try url.bookmarkData() }) { error in AppleEventFailure(subject: path, reason: .foundation(error as NSError)) }.get()
         guard let alias = NSAppleEventDescriptor(descriptorType: DescType(typeBookmarkData), data: bookmark)?.coerce(toDescriptorType: DescType(typeAlias)) else {
             throw unencodable("alias \(path)")
         }
@@ -324,7 +324,7 @@ extension AppleEventValue {
                     case _ where primitives.contains(.type): try Self.type(text).descriptor(as: types, in: dictionary)
                     case _ where primitives.contains(.date):
                         try NSAppleEventDescriptor(
-                            date: Result { try Date(text, strategy: .iso8601) }.aggregated { error in AppleEventFailure(subject: text, reason: .foundation(error as NSError)) }.get()
+                            date: AggregateError.lift(Result { try Date(text, strategy: .iso8601) }) { error in AppleEventFailure(subject: text, reason: .foundation(error as NSError)) }.get()
                         )
                     case .some(let url) where url.isFileURL: try Self.fileDescriptor(url, asAlias: primitives.contains(.alias))
                     case .some, .none: NSAppleEventDescriptor(string: text)
@@ -367,14 +367,15 @@ extension AppleEventValue {
                         case (.property, .text(let name)), (.property, .type(let name)):
                             ScriptingDictionary.resolve(name, in: dictionary.scope(containerClass)).map { term in NSAppleEventDescriptor(typeCode: term.code) }
                         case (.index, .text(let text)), (.relative, .text(let text)):
-                            Unmatched.single(
-                                Ordinal.allCases.filter { ordinal in ordinal.form == form && ordinal.rawValue == text },
-                                subject: "ordinal (\(form.rawValue))",
-                                query: text,
-                                candidates: Ordinal.allCases.filter { ordinal in ordinal.form == form }.map(\.rawValue),
-                                named: \.rawValue,
-                            )
-                            .aggregated { miss in AppleEventFailure(subject: text, reason: .unmatched(miss)) }
+                            AggregateError.lift(
+                                Unmatched.single(
+                                    Ordinal.allCases.filter { ordinal in ordinal.form == form && ordinal.rawValue == text },
+                                    subject: "ordinal (\(form.rawValue))",
+                                    query: text,
+                                    candidates: Ordinal.allCases.filter { ordinal in ordinal.form == form }.map(\.rawValue),
+                                    named: \.rawValue,
+                                )
+                            ) { miss in AppleEventFailure(subject: text, reason: .unmatched(miss)) }
                             .flatMap { ordinal in ordinal.key.map(Result.success) ?? .failure(Self.unencodable("ordinal \(text)")) }
                         case (.index, .number(let value)):
                             Int32(exactly: value).map { offset in .success(NSAppleEventDescriptor(int32: offset)) } ?? .failure(Self.unencodable("index \(value)"))

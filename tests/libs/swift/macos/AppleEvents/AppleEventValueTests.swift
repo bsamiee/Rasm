@@ -60,7 +60,7 @@ private let integers: [(DescType, [UInt8], Double?)] = [
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func json(_ value: AppleEventValue) throws -> String? {
-    String(bytes: try JSONEncoder.jsonLines.encode(value), encoding: .utf8)
+    String(bytes: try JSONLines.encoder.encode(value), encoding: .utf8)
 }
 
 @Suite

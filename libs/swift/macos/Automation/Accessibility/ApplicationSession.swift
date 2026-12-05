@@ -625,7 +625,7 @@ package actor ApplicationSession {
         guard inserted else { return ref }
         switch tableFile.handle {
             case .success(let handle):
-                do { try handle.write(contentsOf: JSONEncoder.jsonLines.encodeLine(locator.steps)) } catch {
+                do { try handle.write(contentsOf: JSONLines.encode(locator.steps)) } catch {
                     send(.failure(ApplicationFailure(subject: tableFile.url.path(percentEncoded: false), cause: error)))
                 }
             case .failure(let failure): send(.failure(failure))

@@ -1,29 +1,29 @@
-@unsafe @preconcurrency package import Dispatch
+@unsafe @preconcurrency import Dispatch
 import Foundation
 package import Subprocess
-package import System
+import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package enum ExitDetail: String, CaseIterable, Encodable, Sendable {
-    case memory
-    case codeSigning
-    case decryption
+package enum ProcessExit: Equatable, Sendable {
+    package enum Detail: String, CaseIterable, Encodable, Sendable {
+        case memory
+        case codeSigning
+        case decryption
 
-    private var note: Int32 {
-        switch self {
-            case .memory: NOTE_EXIT_MEMORY
-            case .codeSigning: NOTE_EXIT_CSERROR
-            case .decryption: NOTE_EXIT_DECRYPTFAIL
+        private var note: Int32 {
+            switch self {
+                case .memory: NOTE_EXIT_MEMORY
+                case .codeSigning: NOTE_EXIT_CSERROR
+                case .decryption: NOTE_EXIT_DECRYPTFAIL
+            }
         }
+
+        static func all(in data: Int32) -> [Self] { allCases.filter { detail in data & detail.note != 0 } }
     }
 
-    static func all(in data: Int32) -> [Self] { allCases.filter { (detail: Self) -> Bool in data & detail.note != 0 } }
-}
-
-package enum ProcessExit: Equatable, Sendable {
-    case exited(TerminationStatus, detail: [ExitDetail])
-    case statusWithheld(detail: [ExitDetail])
+    case exited(TerminationStatus, detail: [Detail])
+    case statusWithheld(detail: [Detail])
     case unobserved(TerminationStatus?)
 
     private static let reportingSignals: Set<TerminationStatus> = Set([SIGQUIT, SIGILL, SIGTRAP, SIGABRT, SIGEMT, SIGFPE, SIGBUS, SIGSEGV, SIGSYS].map(TerminationStatus.signaled))
@@ -39,30 +39,30 @@ package enum ProcessExit: Equatable, Sendable {
     }
 }
 
-extension ProcessInstance {
-    // --- [EVENTS]
+extension ProcessExit {
+    // --- [OBSERVATION]
 
-    package func exits() -> AsyncStream<Result<ProcessExit, Errno>> {
-        let (exits, exit) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
+    static func watch(_ process: ProcessInstance) -> AsyncStream<Result<Self, Errno>> {
+        let (exits, exit) = AsyncStream<Result<Self, Errno>>.makeStream()
         let notes: UInt32 = NOTE_EXIT | UInt32(NOTE_EXIT_DETAIL)
         let watched = Result { () throws(Errno) -> (queue: FileHandle, status: Bool) in
-            do throws(Errno) { return (try watch(notes | UInt32(NOTE_EXITSTATUS), flags: EV_ONESHOT), true) } catch  where error == .permissionDenied {
-                return (try watch(notes, flags: EV_ONESHOT), false)
+            do throws(Errno) { return (try kqueueWatch(process.pid, notes: notes | UInt32(NOTE_EXITSTATUS), flags: EV_ONESHOT), true) } catch  where error == .permissionDenied {
+                return (try kqueueWatch(process.pid, notes: notes, flags: EV_ONESHOT), false)
             }
         }
         switch watched {
             case .success(let (queue, status)):
-                if hasExited {
-                    Self.deliverExit(from: queue, status: status, to: exit)
+                if process.hasExited {
+                    deliverExit(from: queue, status: status, to: exit)
                 } else {
                     exit.onTermination = { _ in queue.readabilityHandler = nil }
-                    queue.readabilityHandler = { queue in Self.deliverExit(from: queue, status: status, to: exit) }
+                    queue.readabilityHandler = { queue in deliverExit(from: queue, status: status, to: exit) }
                 }
             case .failure(let error) where error == .noSuchProcess:
                 var info = unsafe siginfo_t()
-                let waited: Int32 = unsafe waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT)
+                let waited: Int32 = unsafe waitid(P_PID, id_t(process.pid), &info, WEXITED | WNOHANG | WNOWAIT)
                 let ended: TerminationStatus = unsafe info.si_code == CLD_EXITED ? .exited(info.si_status) : .signaled(info.si_status)
-                exit.yield(.success(.unobserved(unsafe waited == 0 && info.si_pid == pid ? ended : nil)))
+                exit.yield(.success(.unobserved(unsafe waited == 0 && info.si_pid == process.pid ? ended : nil)))
                 exit.finish()
             case .failure(let error):
                 exit.yield(.failure(error))
@@ -71,14 +71,14 @@ extension ProcessInstance {
         return exits
     }
 
-    package func events(_ mask: DispatchSource.ProcessEvent) -> AsyncStream<Result<DispatchSource.ProcessEvent, Errno>> {
+    static func events(_ mask: DispatchSource.ProcessEvent, of process: ProcessInstance) -> AsyncStream<Result<DispatchSource.ProcessEvent, Errno>> {
         let (events, event) = AsyncStream<Result<DispatchSource.ProcessEvent, Errno>>.makeStream()
-        guard !hasExited else {
+        guard !process.hasExited else {
             if mask.contains(.exit) { event.yield(.success(.exit)) }
             event.finish()
             return events
         }
-        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: mask.union(.exit))
+        let source = DispatchSource.makeProcessSource(identifier: process.pid, eventMask: mask.union(.exit))
         source.setEventHandler {
             let happened = DispatchSource.ProcessEvent(rawValue: source.data)
             let reported = happened.intersection(mask)
@@ -89,7 +89,7 @@ extension ProcessInstance {
             }
         }
         source.setRegistrationHandler {
-            if self.hasExited {
+            if process.hasExited {
                 if mask.contains(.exit) { event.yield(.success(.exit)) }
                 source.cancel()
                 event.finish()
@@ -100,11 +100,11 @@ extension ProcessInstance {
         return events
     }
 
-    private static func deliverExit(from queue: FileHandle, status: Bool, to exit: AsyncStream<Result<ProcessExit, Errno>>.Continuation) {
+    private static func deliverExit(from queue: FileHandle, status: Bool, to exit: AsyncStream<Result<Self, Errno>>.Continuation) {
         exit.yield(
-            Result { () throws(Errno) -> ProcessExit in
-                guard let event = try Self.event(from: queue) else { return .unobserved(nil) }
-                let detail: [ExitDetail] = ExitDetail.all(in: event.data)
+            Result { () throws(Errno) -> Self in
+                guard let event = try readEvent(from: queue) else { return .unobserved(nil) }
+                let detail: [Detail] = Detail.all(in: event.data)
                 let ended: TerminationStatus = event.data & _WSTOPPED == 0 ? .exited(event.data >> 8 & 0xff) : .signaled(event.data & _WSTOPPED)
                 return status ? .exited(ended, detail: detail) : .statusWithheld(detail: detail)
             }
@@ -112,7 +112,7 @@ extension ProcessInstance {
         exit.finish()
     }
 
-    private func watch(_ notes: UInt32, flags: Int32) throws(Errno) -> FileHandle {
+    private static func kqueueWatch(_ pid: pid_t, notes: UInt32, flags: Int32) throws(Errno) -> FileHandle {
         let descriptor = kqueue()
         guard descriptor >= 0 else { throw Errno(rawValue: errno) }
         let queue = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
@@ -121,7 +121,7 @@ extension ProcessInstance {
         return queue
     }
 
-    private static func event(from queue: FileHandle) throws(Errno) -> (notes: UInt, data: Int32)? {
+    private static func readEvent(from queue: FileHandle) throws(Errno) -> (notes: UInt, data: Int32)? {
         var event = unsafe kevent()
         var now = timespec()
         return switch unsafe kevent(queue.fileDescriptor, nil, 0, &event, 1, &now) {

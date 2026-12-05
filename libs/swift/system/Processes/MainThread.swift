@@ -3,18 +3,18 @@ package import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package enum ProcessStatus: String, Encodable, Sendable {
-    case running
-    case runnable
-    case throttled
-    case uninterruptible
-    case sleeping
-    case stopped
-    case traced
-}
-
 package struct MainThread: Sendable {
-    package let state: ProcessStatus
+    package enum Status: String, Encodable, Sendable {
+        case running
+        case runnable
+        case throttled
+        case uninterruptible
+        case sleeping
+        case stopped
+        case traced
+    }
+
+    package let state: Status
     let time: Duration
     let at: SuspendingClock.Instant
 }
@@ -32,7 +32,7 @@ extension MainThread {
     init(_ process: proc_bsdinfo, _ thread: proc_threadinfo, at instant: SuspendingClock.Instant) {
         let traced: Bool = process.pbi_flags & UInt32(PROC_FLAG_TRACED) != 0
         let starved: Bool = process.pbi_flags & UInt32(PROC_FLAG_PA_THROTTLE | PROC_FLAG_PA_SUSP) != 0
-        let state: ProcessStatus =
+        let state: Status =
             switch (Int32(process.pbi_status), traced, starved, thread.pth_run_state) {
                 case (SSTOP, true, _, _), (_, true, false, TH_STATE_STOPPED): .traced
                 case (SSTOP, false, _, _), (_, false, false, TH_STATE_STOPPED): .stopped
@@ -44,7 +44,7 @@ extension MainThread {
         self.init(state: state, time: .nanoseconds(thread.pth_user_time + thread.pth_system_time), at: instant)
     }
 
-    package func status(since earlier: Self) -> ProcessStatus {
+    package func status(since earlier: Self) -> Status {
         switch (state, time - earlier.time) {
             case (.running, let ran) where ran * 2 < earlier.at.duration(to: at): .runnable
             case (.sleeping, let ran) where ran > .zero: .running

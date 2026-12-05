@@ -79,10 +79,12 @@ nonisolated enum CodexProtocol {
             }
             let weekly: [RateLimitWindow] = [limits.primary, limits.secondary].compactMap(\.self).filter { window in (window.windowDurationMins ?? 0) >= 7 * 24 * 60 }
             let windows = try AggregateError.traverse(weekly) { window in
-                Result { () throws(AccountFailure) in
-                    try Relay.RateLimitWindow(kind: .weekly, percent: window.usedPercent, resetsAt: window.resetsAt.map { seconds in Date(timeIntervalSince1970: TimeInterval(seconds)) })
-                }
-                .aggregated(\.self)
+                AggregateError.lift(
+                    Result { () throws(AccountFailure) in
+                        try Relay.RateLimitWindow(kind: .weekly, percent: window.usedPercent, resetsAt: window.resetsAt.map { seconds in Date(timeIntervalSince1970: TimeInterval(seconds)) })
+                    },
+                    \.self,
+                )
             }
             .mapError { causes in AccountFailure(subject: "Codex usage", reason: .invalid(causes)) }
             .get()

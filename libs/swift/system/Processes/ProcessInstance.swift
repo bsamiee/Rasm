@@ -1,5 +1,6 @@
 import AppKit
 package import Darwin
+@unsafe @preconcurrency package import Dispatch
 import Encoding
 package import Foundation
 import MachO.dyld.utils
@@ -10,6 +11,16 @@ package import System
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct ProcessInstance: Codable, Hashable, Sendable {
+    package struct Invocation: Sendable {
+        package let arguments: [String]
+        package let environment: [Environment.Key: String]?
+    }
+
+    package struct BackgroundRequest: Equatable, Sendable {
+        package let byProcess: Bool
+        package let byOthers: Bool
+    }
+
     package let pid: pid_t
     package let started: UInt64
 }
@@ -83,23 +94,9 @@ extension ProcessInstance {
     }
 
     private static func pids(_ filter: Int32 = PROC_ALL_PIDS, of id: UInt32 = 0) throws(Errno) -> [pid_t] {
-        errno = 0
-        let capacity = proc_listpids(UInt32(filter), id, nil, 0)
-        if capacity == 0 {
-            let code = errno
-            guard code == 0 else { throw Errno(rawValue: code) }
-            return []
+        try unsafe listKernel(of: pid_t.self) { buffer, size in
+            unsafe proc_listpids(UInt32(filter), id, buffer, size)
         }
-        guard capacity > 0 else { throw Errno(rawValue: errno) }
-        var status: Int32 = 0
-        let listed = unsafe [pid_t](unsafeUninitializedCapacity: Int(capacity) / MemoryLayout<pid_t>.size) { buffer, count in
-            errno = 0
-            let written = unsafe proc_listpids(UInt32(filter), id, buffer.baseAddress, Int32(buffer.count * MemoryLayout<pid_t>.size))
-            status = written <= 0 ? errno : 0
-            count = written > 0 ? Int(written) / MemoryLayout<pid_t>.size : 0
-        }
-        guard status == 0 else { throw Errno(rawValue: status) }
-        return listed
     }
 
     static func instances(_ filter: Int32, of id: UInt32, where member: (kinfo_proc) -> Bool) throws(Errno) -> [Self] {
@@ -334,38 +331,15 @@ extension ProcessInstance {
                 return report
         }
     }
-}
 
-package struct Invocation: Sendable {
-    package let arguments: [String]
-    package let environment: [Environment.Key: String]?
-}
+    // --- [EVENTS]
 
-package struct BackgroundRequest: Equatable, Sendable {
-    package let byProcess: Bool
-    package let byOthers: Bool
-}
-
-package struct SocketPeer: Sendable {
-    package let auditToken: audit_token_t
-    package let effectivePID: pid_t
-    package let effectiveUUID: UUID
-}
-
-extension SocketPeer {
-    package init(of socket: FileDescriptor) throws(Errno) {
-        try self.init(
-            auditToken: Self.option(LOCAL_PEERTOKEN, of: socket, audit_token_t()),
-            effectivePID: Self.option(LOCAL_PEEREPID, of: socket, pid_t.zero),
-            effectiveUUID: UUID(uuid: Self.option(LOCAL_PEEREUUID, of: socket, UUID_NULL)),
-        )
+    package func exits() -> AsyncStream<Result<ProcessExit, Errno>> {
+        ProcessExit.watch(self)
     }
 
-    private static func option<Value: BitwiseCopyable>(_ name: Int32, of socket: FileDescriptor, _ empty: Value) throws(Errno) -> Value {
-        var value = empty
-        var size = socklen_t(MemoryLayout<Value>.size)
-        guard unsafe getsockopt(socket.rawValue, SOL_LOCAL, name, &value, &size) == 0 else { throw Errno(rawValue: errno) }
-        return value
+    package func events(_ mask: DispatchSource.ProcessEvent) -> AsyncStream<Result<DispatchSource.ProcessEvent, Errno>> {
+        ProcessExit.events(mask, of: self)
     }
 }
 
@@ -385,8 +359,14 @@ func information<Info: BitwiseCopyable>(of process: pid_t, _ flavor: Int32, _ em
 }
 
 func fileDescriptors(of pid: pid_t) throws(Errno) -> [proc_fdinfo] {
+    try unsafe listKernel(of: proc_fdinfo.self) { buffer, size in
+        unsafe proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer, size)
+    }
+}
+
+func listKernel<Element>(of _: Element.Type, _ query: (UnsafeMutableRawPointer?, Int32) -> Int32) throws(Errno) -> [Element] {
     errno = 0
-    let capacity = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+    let capacity = query(nil, 0)
     if capacity == 0 {
         let code = errno
         guard code == 0 else { throw Errno(rawValue: code) }
@@ -394,16 +374,16 @@ func fileDescriptors(of pid: pid_t) throws(Errno) -> [proc_fdinfo] {
     }
     guard capacity > 0 else { throw Errno(rawValue: errno) }
     var status: Int32 = 0
-    let descriptors = unsafe [proc_fdinfo](unsafeUninitializedCapacity: Int(capacity) / MemoryLayout<proc_fdinfo>.stride) { buffer, count in
+    let listed = unsafe [Element](unsafeUninitializedCapacity: Int(capacity) / MemoryLayout<Element>.stride) { buffer, count in
         errno = 0
-        let listed = unsafe proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer.baseAddress, Int32(buffer.count * MemoryLayout<proc_fdinfo>.stride))
-        if listed < 0 {
+        let written = unsafe query(buffer.baseAddress, Int32(buffer.count * MemoryLayout<Element>.stride))
+        if written <= 0 {
             status = errno
             count = 0
         } else {
-            count = Int(listed) / MemoryLayout<proc_fdinfo>.stride
+            count = Int(written) / MemoryLayout<Element>.stride
         }
     }
     guard status == 0 else { throw Errno(rawValue: status) }
-    return descriptors
+    return listed
 }

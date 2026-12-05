@@ -262,7 +262,7 @@ extension ProgramIdentity {
 
     private func crashReports(to logger: Logging.Logger) -> ClosureService {
         ClosureService {
-            let (key, now, encoder): (ConfigKey, Date, JSONEncoder) = ("crashReports.since", .now, .jsonLines)
+            let (key, now, encoder): (ConfigKey, Date, JSONEncoder) = ("crashReports.since", .now, JSONLines.encoder)
             let found = DiagnosticReport.reports(since: settings.double(forKey: key).map(Date.init(timeIntervalSince1970:)) ?? now) { report in
                 report.kind == .crash && report.isWritten(by: .main)
             }

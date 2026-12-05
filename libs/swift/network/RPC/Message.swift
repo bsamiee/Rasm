@@ -39,15 +39,3 @@ extension Message: Decodable where Payload: Decodable, Fault: Decodable {
 }
 
 extension Message: Encodable where Payload: Encodable, Fault: Encodable {}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-package struct RPCError: Error, Codable, Equatable, CustomStringConvertible {
-    package let code: Int
-    let message: String
-    let data: JSONValue?
-
-    package init(code: Int, message: String, data: JSONValue? = nil) { (self.code, self.message, self.data) = (code, message, data) }
-
-    package var description: String { "\(code) \(message)" }
-}

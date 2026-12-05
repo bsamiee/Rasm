@@ -1,0 +1,53 @@
+import Darwin
+import Foundation
+package import Subprocess
+import System
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Environment {
+    package static func loginShell(within timeout: Duration) async throws(ProcessFailure) -> [Key: String] {
+        let uid = getuid()
+        let entry: (user: String, home: String, shell: String)?
+        do throws(Errno) { entry = try account(of: uid, capacity: max(sysconf(_SC_GETPW_R_SIZE_MAX), 1)) } catch {
+            throw ProcessFailure(subject: "User database entry of uid \(uid)", reason: .system(error))
+        }
+        guard case (let user, let home, let login)? = entry else { throw ProcessFailure(subject: "User database entry of uid \(uid)", reason: .notFound) }
+        let shell = FilePath(login.isEmpty ? _PATH_BSHELL : login)
+        let marker = UUID().uuidString
+        let printed: String = try await Configuration(
+            executable: .path(shell),
+            arguments: Arguments(
+                executablePathOverride: shell.lastComponent.map { name in "-" + name.string },
+                remainingValues: ["-c", "printf %s \(marker); exec /usr/bin/env -0"],
+            ),
+            environment: .custom(["HOME": home, "LOGNAME": user, "PATH": _PATH_DEFPATH, "SHELL": shell.string, "USER": user]),
+            workingDirectory: FilePath(home),
+            platformOptions: .session(shutDownWithin: timeout),
+        )
+        .run(input: .none, output: .string(limit: sysconf(_SC_ARG_MAX)), error: .string(limit: 1 << 20), within: timeout) { _ in }
+        .standardOutput
+        guard let start = printed.firstRange(of: marker)?.upperBound else { throw ProcessFailure(subject: "Environment printed by \(shell.string)", reason: .notFound) }
+        return Dictionary(
+            printed[start...].split(separator: "\0").lazy.compactMap { variable in
+                guard let equals = variable.firstIndex(of: "="), let key = Self.Key(rawValue: String(variable[..<equals])) else { return nil }
+                return (key, String(variable[variable.index(after: equals)...]))
+            }
+        ) { first, _ in first }
+    }
+
+    private static func account(of uid: uid_t, capacity: Int) throws(Errno) -> (user: String, home: String, shell: String)? {
+        do throws(Errno) {
+            return try withUnsafeTemporaryAllocation(of: CChar.self, capacity: capacity) {
+                (buffer: UnsafeMutableBufferPointer<CChar>) throws(Errno) -> (user: String, home: String, shell: String)? in
+                var record = unsafe passwd()
+                var found: UnsafeMutablePointer<passwd>?
+                let status = unsafe getpwuid_r(uid, &record, buffer.baseAddress, buffer.count, &found)
+                guard status == 0 else { throw Errno(rawValue: status) }
+                return unsafe found == nil ? nil : (String(cString: record.pw_name), String(cString: record.pw_dir), String(cString: record.pw_shell))
+            }
+        } catch  where error == .outOfRange {
+            return try account(of: uid, capacity: capacity * 2)
+        }
+    }
+}

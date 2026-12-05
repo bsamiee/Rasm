@@ -86,9 +86,9 @@ struct ProcessInstanceTests {
             (SRUN, PROC_FLAG_TRACED, TH_STATE_RUNNING, .running),
             (SRUN, PROC_FLAG_PA_SUSP, TH_STATE_STOPPED, .throttled),
             (SSTOP, PROC_FLAG_PA_THROTTLE, TH_STATE_RUNNING, .stopped),
-        ] as [(Int32, Int32, Int32, ProcessStatus)]
+        ] as [(Int32, Int32, Int32, MainThread.Status)]
     )
-    func readsTheMainThreadStateWithStopsUnderADebuggerAndStarvationAheadOfTheThreadRunState(status: Int32, flags: Int32, run: Int32, state: ProcessStatus) {
+    func readsTheMainThreadStateWithStopsUnderADebuggerAndStarvationAheadOfTheThreadRunState(status: Int32, flags: Int32, run: Int32, state: MainThread.Status) {
         var process = proc_bsdinfo()
         (process.pbi_status, process.pbi_flags) = (UInt32(status), UInt32(flags))
         var thread = proc_threadinfo()

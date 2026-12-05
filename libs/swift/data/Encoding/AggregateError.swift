@@ -46,12 +46,8 @@ extension AggregateError {
         }
         return AggregateError(split.errors).map(Result.failure) ?? .success(split.values)
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Result {
-    package func aggregated<Next: Sendable>(_ transform: (Failure) -> Next) -> Result<Success, AggregateError<Next>> {
-        mapError { error in AggregateError(first: transform(error)) }
+    package static func lift<Success, Failure: Error>(_ result: Result<Success, Failure>, _ transform: (Failure) -> Element) -> Result<Success, Self> {
+        result.mapError { error in Self(first: transform(error)) }
     }
 }

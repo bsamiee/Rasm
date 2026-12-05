@@ -58,19 +58,17 @@ package enum IOPolicy: Hashable, Sendable {
         }
         .get()
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-package func withIOPolicy<Value, Failure: Error>(_ policy: IOPolicy, _ body: () throws(Failure) -> Value) throws(Errno) -> (value: Result<Value, Failure>, restored: Errno?) {
-    let (type, scope, value) = policy.codes
-    func execute() -> Result<(value: Result<Value, Failure>, restored: Errno?), Errno> {
-        let previous: Int32 = getiopolicy_np(type, scope)
-        guard previous != -1 else { return .failure(Errno(rawValue: errno)) }
-        if case .disk(let priority) = policy, priority != .default, priority != .passive, qos_class_self() != QOS_CLASS_UNSPECIFIED { return .failure(.invalidArgument) }
-        guard setiopolicy_np(type, scope, value) == 0 else { return .failure(Errno(rawValue: errno)) }
-        let outcome: Result<Value, Failure> = Result(catching: body)
-        return .success((outcome, setiopolicy_np(type, scope, previous) == 0 ? nil : Errno(rawValue: errno)))
+    package func withApplied<Value, Failure: Error>(_ body: () throws(Failure) -> Value) throws(Errno) -> (value: Result<Value, Failure>, restored: Errno?) {
+        let (type, scope, value) = codes
+        func execute() -> Result<(value: Result<Value, Failure>, restored: Errno?), Errno> {
+            let previous: Int32 = getiopolicy_np(type, scope)
+            guard previous != -1 else { return .failure(Errno(rawValue: errno)) }
+            if case .disk(let priority) = self, priority != .default, priority != .passive, qos_class_self() != QOS_CLASS_UNSPECIFIED { return .failure(.invalidArgument) }
+            guard setiopolicy_np(type, scope, value) == 0 else { return .failure(Errno(rawValue: errno)) }
+            let outcome: Result<Value, Failure> = Result(catching: body)
+            return .success((outcome, setiopolicy_np(type, scope, previous) == 0 ? nil : Errno(rawValue: errno)))
+        }
+        return try (scope == IOPOL_SCOPE_PROCESS ? processPolicyQueue.sync(execute: execute) : execute()).get()
     }
-    return try (scope == IOPOL_SCOPE_PROCESS ? processPolicyQueue.sync(execute: execute) : execute()).get()
 }

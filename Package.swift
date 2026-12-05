@@ -54,8 +54,7 @@ let modules: [Target] = [
     .target(
         name: "Processes",
         dependencies: [
-            "Concurrency", "Encoding", "Files", "SPI", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
-            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
+            "Concurrency", "Encoding", "SPI", .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "Subprocess", package: "swift-subprocess"),
         ],
         path: "libs/swift/system/Processes",

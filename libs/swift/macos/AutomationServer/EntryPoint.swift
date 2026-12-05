@@ -104,7 +104,7 @@ package enum AutomationServer {
             let matching: @Sendable () -> NSPredicate = { claim?.predicate ?? NSPredicate(value: true) }
             let served = await Result { () async throws(RPCFailure) in
                 try await RPCServer.serve(
-                    reading: FileHandle.standardInput.bytes.jsonLines.cancelOnGracefulShutdown(),
+                    reading: JSONLines.bytes(FileHandle.standardInput.bytes).cancelOnGracefulShutdown(),
                     writing: { line in _ = try await withTaskExecutorPreference(output) { try FileDescriptor.standardOutput.writeAll(line) } },
                     onDrop: { failure in logger.debug("dropped", error: failure) },
                     { (request: AutomationRequest) in

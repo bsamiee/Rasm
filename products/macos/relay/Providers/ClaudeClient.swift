@@ -55,7 +55,7 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
     func usage(observedAt: Date, signInExpiresAt: Date?) throws(AccountFailure) -> AccountUsage {
         guard let limits = rateLimits?.limits else { throw AccountFailure(subject: Provider.claude.tool, reason: .usageUnavailable) }
         let windows = try AggregateError.traverse(limits.compactMap { limit in limit.rateLimitKind.map { kind in (kind, limit) } }) { kind, limit in
-            Result { () throws(AccountFailure) in try RateLimitWindow(kind: kind, percent: limit.percent, resetsAt: limit.resetsAt) }.aggregated(\.self)
+            AggregateError.lift(Result { () throws(AccountFailure) in try RateLimitWindow(kind: kind, percent: limit.percent, resetsAt: limit.resetsAt) }, \.self)
         }
         .mapError { causes in AccountFailure(subject: "Claude usage", reason: .invalid(causes)) }
         .get()

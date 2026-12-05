@@ -16,19 +16,52 @@ private enum ControlMessage: String {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-@CasePathable
-package enum RPCResponse: Sendable {
-    case value((any Encodable & Sendable)?)
-    case stream(any AsyncSequence<any Encodable & Sendable, Never> & Sendable)
-}
-
 private struct TraceContextCarrier: Extractor {
     func extract(key: String, from carrier: [String: String]) -> String? { carrier[key] }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package final class RPCServer<Request: Decodable & Sendable>: Sendable {
+package enum RPCServer {
+    @CasePathable
+    package enum Response: Sendable {
+        case value((any Encodable & Sendable)?)
+        case stream(any AsyncSequence<any Encodable & Sendable, Never> & Sendable)
+    }
+
+    package static func serve<Request: Decodable & Sendable>(
+        reading lines: @autoclosure @escaping @Sendable () -> any AsyncSequence<Data, any Error>,
+        writing write: @escaping @Sendable (Data) async throws -> Void,
+        onDrop: @escaping @Sendable (RPCFailure) -> Void,
+        _ perform: @escaping @Sendable (Request) async throws -> Response,
+    ) async throws(RPCFailure) {
+        let runner = Runner(perform: perform, onDrop: onDrop)
+        let ended = await withTaskGroup(of: Result<Void, any Error>.self) { group in
+            group.addTask {
+                await withTaskCancellationShield {
+                    defer { runner.output.finish() }
+                    return await Result { try await runner.output.reduce(()) { _, line in try await write(line) } }
+                }
+            }
+            group.addTask {
+                let read = await Result { try await lines().reduce(()) { _, line in runner.receive(line) } }
+                await runner.close()
+                runner.output.finish()
+                return read
+            }
+            defer { group.cancelAll() }
+            return await group.first { ending in
+                switch ending {
+                    case .failure: true
+                    case .success: false
+                }
+            }
+        }
+        if case .failure(let error)? = ended { throw RPCFailure(subject: "connection", cause: error) }
+    }
+}
+
+private final class Runner<Request: Decodable & Sendable>: Sendable {
     // --- [STATE]
 
     private struct Call: Sendable {
@@ -42,42 +75,14 @@ package final class RPCServer<Request: Decodable & Sendable>: Sendable {
     }
 
     let output = AsyncChannel<Data>()
-    private let encoder = JSONEncoder.jsonLines
+    private let encoder = JSONLines.encoder
     private let decoder = JSONDecoder()
-    private let perform: @Sendable (Request) async throws -> RPCResponse
+    private let perform: @Sendable (Request) async throws -> RPCServer.Response
     private let onDrop: @Sendable (RPCFailure) -> Void
     private let state = Mutex<(running: [JSONValue: Call], closed: Bool)>(([:], false))
 
-    init(perform: @escaping @Sendable (Request) async throws -> RPCResponse, onDrop: @escaping @Sendable (RPCFailure) -> Void) {
+    init(perform: @escaping @Sendable (Request) async throws -> RPCServer.Response, onDrop: @escaping @Sendable (RPCFailure) -> Void) {
         (self.perform, self.onDrop) = (perform, onDrop)
-    }
-
-    // --- [SERVING]
-
-    package static func serve(
-        reading lines: @autoclosure @escaping @Sendable () -> any AsyncSequence<Data, any Error>,
-        writing write: @escaping @Sendable (Data) async throws -> Void,
-        onDrop: @escaping @Sendable (RPCFailure) -> Void,
-        _ perform: @escaping @Sendable (Request) async throws -> RPCResponse,
-    ) async throws(RPCFailure) {
-        let server = RPCServer(perform: perform, onDrop: onDrop)
-        let ended = await withTaskGroup(of: Result<Void, any Error>.self) { group in
-            group.addTask {
-                await withTaskCancellationShield {
-                    defer { server.output.finish() }
-                    return await Result { () async throws in for await line in server.output { try await write(line) } }
-                }
-            }
-            group.addTask {
-                let read = await Result { () async throws in for try await line in lines() { server.receive(line) } }
-                await server.close()
-                server.output.finish()
-                return read
-            }
-            defer { group.cancelAll() }
-            return await group.first { ending in if case .failure = ending { true } else { false } }
-        }
-        if case .failure(let error)? = ended { throw RPCFailure(subject: "connection", cause: error) }
     }
 
     // --- [CALLS]
@@ -116,7 +121,7 @@ package final class RPCServer<Request: Decodable & Sendable>: Sendable {
     private func answer(_ id: JSONValue, _ method: String, _ message: Message<JSONValue, JSONValue>, acknowledged acks: AsyncStream<Void>) async {
         let context = traceContext(for: message)
         let decoded = decodeRequest(message.params, method: method)
-        let outcome = await Result { () async throws -> RPCResponse in
+        let outcome = await Result { () async throws -> RPCServer.Response in
             try await withSpan(method, context: context, ofKind: .server) { span in
                 span.attributes.rpc.system.name = .init(rawValue: "jsonrpc")
                 span.attributes.rpc.method = method
@@ -185,10 +190,12 @@ package final class RPCServer<Request: Decodable & Sendable>: Sendable {
     }
 
     private func encodeResult(_ id: JSONValue, _ value: some Encodable & Sendable, chunk: Bool = false) throws -> Data {
-        try chunk ? encoder.encodeLine(Message<_, Never>(id: id, chunk: true, result: [value])) : encoder.encodeLine(Message<_, Never>(id: id, result: value))
+        try chunk
+            ? JSONLines.encode(Message<_, Never>(id: id, chunk: true, result: [value]), using: encoder)
+            : JSONLines.encode(Message<_, Never>(id: id, result: value), using: encoder)
     }
 
     private func encodeExit(_ id: JSONValue, _ reasons: AggregateError<Reason>) throws -> Data {
-        try encoder.encodeLine(Message<Never, Cause>(id: id, error: Cause(reasons: reasons)))
+        try JSONLines.encode(Message<Never, Cause>(id: id, error: Cause(reasons: reasons)), using: encoder)
     }
 }
