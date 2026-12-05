@@ -3,9 +3,6 @@
     "private": true,
     "description": "@rasm/process suites covering signals, exit errors, errno classification, trace-propagating spawn, bounded execution, and process trees",
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
