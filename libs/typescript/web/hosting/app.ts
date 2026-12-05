@@ -1,24 +1,12 @@
-import { Array, Data, Duration, Effect, flow, Record, Schema, String } from 'effect';
+import { Data, Duration, flow, Record, Result, Schema, String, Struct } from 'effect';
 import { HostingError } from '#/error';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface BucketOptions {
-    readonly abortMultipartUpload: Duration.Duration;
-    readonly expire?: Readonly<Partial<Record<Environment, Record.ReadonlyRecord<string, Duration.Duration>>>>;
-    readonly infrequentAccess?: Record.ReadonlyRecord<string, Duration.Duration>;
-    readonly cors?: readonly {
-        readonly origins: readonly string[];
-        readonly methods: readonly ('GET' | 'PUT' | 'POST' | 'DELETE' | 'HEAD')[];
-        readonly headers: readonly string[];
-        readonly exposeHeaders: readonly string[];
-        readonly maxAge: Duration.Duration;
-    }[];
-}
 type Binding = Data.TaggedEnum<{
     Sqlite: object;
     Postgres: object;
-    Bucket: BucketOptions;
+    Bucket: typeof Bucket.Type;
     Kv: object;
     Secret: object;
     Text: { readonly value: string };
@@ -28,82 +16,94 @@ type Environment = keyof typeof ENVIRONMENTS;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const APP_NAME = /^[a-z][a-z0-9-]{0,62}$/u;
-const ENV_VARIABLE = /^[A-Z][A-Z0-9_]*$/u;
-const MAX_CORS_AGE = Duration.days(1);
+const APP_NAME = /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
+const ENV_VARIABLE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/u;
 const ENVIRONMENTS = {
     production: { suffix: '', protect: true },
     preview: { suffix: '-preview', protect: false },
 } as const;
-const BUNDLE = { environment: 'node', entry: 'index' } as const;
-const PROBES = { liveness: '/livez', readiness: '/readyz' } as const;
-const ENVIRONMENT_VARIABLE = 'APP_ENVIRONMENT' as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+const PositiveDuration = Schema.Duration.check(
+    Schema.makeFilter((duration) => Duration.isFinite(duration) && Duration.isPositive(duration), {
+        expected: 'a finite positive duration',
+    }),
+);
+const CorsMaxAge = Schema.Duration.check(
+    Schema.makeFilter((duration) => Duration.isFinite(duration) && Duration.between(duration, { minimum: Duration.zero, maximum: Duration.days(1) }), {
+        expected: 'a finite duration between 0 and 1 day',
+    }),
+);
+const Bucket = Schema.Struct({
+    abortMultipartUpload: PositiveDuration,
+    expire: Schema.optionalKey(Schema.Struct(Record.map(ENVIRONMENTS, () => Schema.optionalKey(Schema.Record(Schema.String, PositiveDuration))))),
+    infrequentAccess: Schema.optionalKey(Schema.Record(Schema.String, PositiveDuration)),
+    cors: Schema.Struct({
+        origins: Schema.NonEmptyArray(Schema.NonEmptyString),
+        methods: Schema.NonEmptyArray(Schema.Literals(['GET', 'PUT', 'POST', 'DELETE', 'HEAD'])),
+        headers: Schema.Array(Schema.NonEmptyString),
+        exposeHeaders: Schema.Array(Schema.NonEmptyString),
+        maxAge: CorsMaxAge,
+    }).pipe(Schema.Array, Schema.optionalKey),
+});
+const AllowedEmails = Schema.Array(Schema.NonEmptyString);
+const decodeBucket = Schema.decodeResult(Bucket, { errors: 'all' });
+const decodeAllowedEmails = Schema.decodeResult(AllowedEmails, { errors: 'all' });
 
 class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>> extends Data.Class<{
     readonly name: string;
     readonly env: E;
     readonly access: { readonly allowedEmails: readonly string[] };
 }> {
+    // --- [DESCRIPTORS]
+
     static readonly Binding = Data.taggedEnum<Binding>();
     static readonly environments = ENVIRONMENTS;
-    static readonly bundle = BUNDLE;
-    static readonly probes = PROBES;
-    static readonly environmentVariable = ENVIRONMENT_VARIABLE;
-    static readonly maxCorsAge = MAX_CORS_AGE;
+    static readonly bundle = { environment: 'node', entry: 'index' } as const;
+    static readonly probes = { liveness: '/livez', readiness: '/readyz' } as const;
+    static readonly environmentVariable = 'APP_ENVIRONMENT' as const;
+
+    // --- [CONSTRUCTORS]
+
+    private constructor(props: { readonly name: string; readonly env: E; readonly access: { readonly allowedEmails: readonly string[] } }) {
+        super(props);
+    }
 
     static readonly make = <const B extends Record.ReadonlyRecord<string, Binding>>({ name, env, access = { allowedEmails: [] } }: { readonly name: string; readonly env: B; readonly access?: { readonly allowedEmails: readonly string[] } }): WebApp<B> => {
         if (!APP_NAME.test(name)) {
-            throw HostingError.of({ _tag: 'InvalidConfiguration' }, `WebApp name "${name}" must match ${APP_NAME.source}`)();
+            throw HostingError.of({ _tag: 'InvalidConfiguration' }, 'name')();
         }
+        const emails = decodeAllowedEmails(access.allowedEmails);
+        if (Result.isFailure(emails)) {
+            throw HostingError.of({ _tag: 'InvalidConfiguration' }, 'access.allowedEmails')(emails.failure);
+        }
+        const app = new WebApp({ name, env, access });
         for (const [variable, binding] of Record.toEntries(env)) {
-            if (!ENV_VARIABLE.test(variable)) {
-                throw HostingError.of({ _tag: 'InvalidConfiguration' }, `WebApp binding "${variable}" must match ${ENV_VARIABLE.source}`)();
+            if (!ENV_VARIABLE.test(variable) || variable === WebApp.environmentVariable) {
+                throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${variable}`)();
+            }
+            for (const environment of Struct.keys(ENVIRONMENTS)) {
+                if (app.resourceName(environment, variable).length > 63) {
+                    throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${variable}`)();
+                }
             }
             if (WebApp.Binding.$is('Bucket')(binding)) {
-                assertBucketValid(variable, binding);
+                const decoded = decodeBucket(binding);
+                if (Result.isFailure(decoded)) {
+                    throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${variable}`)(decoded.failure);
+                }
             }
         }
-        return new WebApp({ name, env, access });
+        return app;
     };
 
-    static readonly validateBucket = (subject: string, bucket: BucketOptions): Effect.Effect<void, HostingError> =>
-        Effect.try({
-            try: () => assertBucketValid(subject, bucket),
-            catch: (cause) => (Schema.is(HostingError)(cause) ? cause : HostingError.of({ _tag: 'InvalidConfiguration' }, subject)(cause)),
-        });
+    // --- [NAMING]
 
     resourceName(environment: Environment, ...variables: readonly string[]) {
-        return `${Array.filter([this.name, ...variables], String.isNonEmpty)
-            .map(flow(String.toLowerCase, String.snakeToKebab))
-            .join('-')}${ENVIRONMENTS[environment].suffix}`;
+        return `${[this.name, ...variables].filter(String.isNonEmpty).map(flow(String.toLowerCase, String.snakeToKebab)).join('-')}${ENVIRONMENTS[environment].suffix}`;
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const assertPositiveDuration = (subject: string, duration: Duration.Duration) => {
-    if (!Duration.isFinite(duration) || !Duration.isPositive(duration)) {
-        throw HostingError.of({ _tag: 'InvalidConfiguration' }, `${subject} must be a finite positive duration`)();
-    }
-};
-const assertBucketValid = (subject: string, { abortMultipartUpload, expire = {}, infrequentAccess = {}, cors = [] }: BucketOptions) => {
-    assertPositiveDuration(`${subject}.abortMultipartUpload`, abortMultipartUpload);
-    for (const [environment, rules] of Object.entries(expire)) {
-        for (const [prefix, duration] of Record.toEntries(rules)) {
-            assertPositiveDuration(`${subject}.expire.${environment}["${prefix}"]`, duration);
-        }
-    }
-    for (const [prefix, duration] of Record.toEntries(infrequentAccess)) {
-        assertPositiveDuration(`${subject}.infrequentAccess["${prefix}"]`, duration);
-    }
-    for (const { maxAge } of cors) {
-        if (!Duration.isFinite(maxAge) || Duration.isNegative(maxAge) || !Duration.isLessThanOrEqualTo(maxAge, MAX_CORS_AGE)) {
-            throw HostingError.of({ _tag: 'InvalidConfiguration' }, `${subject}.cors.maxAge must be between 0 and ${Duration.toSeconds(MAX_CORS_AGE)} seconds`)();
-        }
-    }
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,10 +1,15 @@
-import { Context, Schema } from 'effect';
+import { Context, Schema, String } from 'effect';
 import { UrlParams } from 'effect/http';
 import { HttpApiError, HttpApiMiddleware } from 'effect/http-api';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Session = typeof Session.Type;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const paths = { signIn: '/signin', signOut: '/signout' } as const;
+const authErrors = [HttpApiError.UnauthorizedNoContent, HttpApiError.ForbiddenNoContent, HttpApiError.ServiceUnavailableNoContent] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,28 +18,30 @@ const User = Schema.Struct({
     email: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
     name: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
 });
+const ReturnTo = Schema.Struct({ return_to: Schema.NonEmptyString });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class CurrentUser extends Context.Service<CurrentUser, typeof User.Type>()('@rasm/web-hosting/session/CurrentUser') {}
 
 class RequireSignedIn extends HttpApiMiddleware.Service<RequireSignedIn, { provides: CurrentUser }>()('@rasm/web-hosting/session/RequireSignedIn', {
-    error: [HttpApiError.UnauthorizedNoContent, HttpApiError.ForbiddenNoContent, HttpApiError.ServiceUnavailableNoContent],
+    error: authErrors,
 }) {}
 
 class RequireAllowed extends HttpApiMiddleware.Service<RequireAllowed, { provides: CurrentUser }>()('@rasm/web-hosting/session/RequireAllowed', {
-    error: [HttpApiError.UnauthorizedNoContent, HttpApiError.ForbiddenNoContent, HttpApiError.ServiceUnavailableNoContent],
+    error: authErrors,
 }) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Session = Object.assign(Schema.Literals(['signedOut', 'signedIn', 'allowed']), {
     User,
+    ReturnTo,
     CurrentUser,
     RequireSignedIn,
     RequireAllowed,
     paths,
-    signIn: (target?: string) => (target === undefined ? paths.signIn : `${paths.signIn}?${UrlParams.toString(UrlParams.fromInput({ return_to: target }))}`),
+    signIn: (target?: string) => (target === undefined || !String.isNonEmpty(target) ? paths.signIn : `${paths.signIn}?${UrlParams.toString({ return_to: target })}`),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

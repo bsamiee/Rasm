@@ -1,82 +1,71 @@
-import { Cause, Effect, Option, Record, Schema, String } from 'effect';
+import { Cause, Effect, Schema, type Scope, String } from 'effect';
 import { type HydrationOptions, hydrateRoot, type Root } from 'react-dom/client';
-import { HostingError } from '#/error';
-import type { Page } from '#/rendering/page';
+import { Page } from '#/rendering/page';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Hydrate {
+    <S extends Schema.Codec<unknown, unknown>>(page: Page<S>, options?: HydrationOptions): Effect.Effect<Root, Cause.NoSuchElementError | Schema.SchemaError>;
+    readonly scoped: <S extends Schema.Codec<unknown, unknown>>(page: Page<S>, options?: HydrationOptions) => Effect.Effect<Root, Cause.NoSuchElementError | Schema.SchemaError, Scope.Scope>;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ROOTS = new WeakMap<Document, Root>();
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Direction = Schema.Literals(['ltr', 'rtl', 'auto']);
+const HTML_OMIT_ATTRS: ReadonlySet<string> = new Set(['lang', 'dir']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readElementProps = (element: Element | null, omit: ReadonlySet<string>): Record.ReadonlyRecord<string, string> => {
-    if (element === null) {
-        return {};
-    }
-    const entries: (readonly [string, string])[] = [];
-    for (const { name, value } of element.attributes) {
-        if (!omit.has(name)) {
-            entries.push([name === 'class' ? 'className' : name, value]);
-        }
-    }
-    return Record.fromEntries(entries);
-};
 const hydratePage = Effect.fn('hydrate')(function* <S extends Schema.Codec<unknown, unknown>>(page: Page<S>, options?: HydrationOptions) {
-    const context = yield* Effect.context<never>();
-    const runWithContext = Effect.runSyncWith(context);
-    const json = page.schema === Schema.Void ? undefined : yield* Effect.fromOption(Option.fromNullishOr(document.getElementById(page.data.id)?.textContent), () => HostingError.of({ _tag: 'HydrationFailed' }, `Missing #${page.data.id}`)());
-    const decoded =
-        json === undefined
-            ? yield* Schema.decodeEffect(page.schema)(undefined).pipe(Effect.mapError(HostingError.of({ _tag: 'HydrationFailed' }, `Invalid #${page.data.id}`)))
-            : yield* Schema.decodeEffect(page.data.json)(json).pipe(Effect.mapError(HostingError.of({ _tag: 'HydrationFailed' }, `Invalid #${page.data.id}`)));
-    const langAttr = document.documentElement.getAttribute('lang');
+    const [json, decoded] = yield* page.isVoid
+        ? Effect.map(Schema.decodeEffect(page.schema)(undefined), (value) => [undefined, value] as const)
+        : Effect.fromNullishOr(document.getElementById(page.data.id)?.textContent).pipe(Effect.flatMap((raw) => Effect.map(Schema.decodeEffect(page.data.json)(raw), (value) => [raw, value] as const)));
     const dirAttr = document.documentElement.getAttribute('dir');
-    const dir = Schema.is(Direction)(dirAttr) ? dirAttr : undefined;
+    const normalizedDir = dirAttr === null ? undefined : String.toLowerCase(dirAttr);
     const element = page.document(decoded, json, {
-        ...(langAttr !== null && String.isNonEmpty(langAttr) ? { lang: langAttr } : {}),
-        ...(dir === undefined ? {} : { dir }),
-        htmlProps: readElementProps(document.documentElement, new Set(['lang', 'dir'])),
-        bodyProps: readElementProps(document.body, new Set()),
+        lang: String.isNonEmpty(document.documentElement.lang) ? document.documentElement.lang : undefined,
+        dir: Schema.is(Page.Direction)(normalizedDir) ? normalizedDir : undefined,
+        htmlProps: Page.toReactProps(document.documentElement.attributes, HTML_OMIT_ATTRS),
+        bodyProps: Page.toReactProps(document.body.attributes),
     });
-    const existing = ROOTS.get(document);
-    if (existing !== undefined) {
-        existing.render(element);
-        return existing;
-    }
-    const hydrationOptions: HydrationOptions = {
+    const context = yield* Effect.context<never>();
+    const runForkWithContext = Effect.runForkWith(context);
+    const makeErrorHandler =
+        <I extends { readonly componentStack?: string | undefined }>(phase: 'uncaught' | 'caught' | 'recoverable', level: 'Error' | 'Warn', custom: ((error: unknown, errorInfo: I) => void) | undefined, reportDefault: boolean) =>
+        (error: unknown, errorInfo: I) => {
+            runForkWithContext(
+                Cause.die(error).pipe(
+                    Effect.logWithLevel(level),
+                    Effect.annotateLogs({
+                        page: page.name,
+                        phase,
+                        ...(errorInfo.componentStack !== undefined && String.isNonEmpty(errorInfo.componentStack) ? { componentStack: errorInfo.componentStack } : {}),
+                    }),
+                ),
+            );
+            if (custom !== undefined) {
+                custom(error, errorInfo);
+            } else if (reportDefault) {
+                reportError(error);
+            }
+        };
+    return hydrateRoot(document, element, {
         ...options,
-        onUncaughtError: (error, errorInfo) => {
-            runWithContext(Cause.die(error).pipe(Effect.logError, Effect.annotateLogs({ page: page.name, phase: 'uncaught', componentStack: errorInfo.componentStack ?? '' })));
-            options?.onUncaughtError?.(error, errorInfo);
-        },
-        onCaughtError: (error, errorInfo) => {
-            runWithContext(Cause.die(error).pipe(Effect.logWarning, Effect.annotateLogs({ page: page.name, phase: 'caught', componentStack: errorInfo.componentStack ?? '' })));
-            options?.onCaughtError?.(error, errorInfo);
-        },
-        onRecoverableError: (error, errorInfo) => {
-            runWithContext(Cause.die(error).pipe(Effect.logWarning, Effect.annotateLogs({ page: page.name, phase: 'recoverable', componentStack: errorInfo.componentStack ?? '' })));
-            options?.onRecoverableError?.(error, errorInfo);
-        },
-    };
-    const root = hydrateRoot(document, element, hydrationOptions);
-    ROOTS.set(document, root);
-    return root;
+        onUncaughtError: makeErrorHandler('uncaught', 'Error', options?.onUncaughtError, true),
+        onCaughtError: makeErrorHandler('caught', 'Warn', options?.onCaughtError, false),
+        onRecoverableError: makeErrorHandler('recoverable', 'Warn', options?.onRecoverableError, true),
+    });
 });
-const hydrateScoped = <S extends Schema.Codec<unknown, unknown>>(page: Page<S>, options?: HydrationOptions) =>
-    Effect.acquireRelease(hydratePage(page, options), (root) =>
+const hydrateScoped = Effect.fn('hydrate.scoped')(function* <S extends Schema.Codec<unknown, unknown>>(page: Page<S>, options?: HydrationOptions) {
+    return yield* Effect.acquireRelease(hydratePage(page, options), (root) =>
         Effect.sync(() => {
-            ROOTS.delete(document);
             root.unmount();
         }),
     );
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const hydrate = Object.assign(hydratePage, { scoped: hydrateScoped });
+const hydrate: Hydrate = Object.assign(hydratePage, { scoped: hydrateScoped });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

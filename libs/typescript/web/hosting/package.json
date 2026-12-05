@@ -75,7 +75,6 @@
     },
     "devDependencies": {
         "@cloudflare/build-output-utils": "catalog:",
-        "@cloudflare/vite-plugin": "catalog:",
         "@cloudflare/workers-types": "catalog:",
         "@effect/platform-cloudflare": "catalog:",
         "@effect/platform-node": "catalog:",
@@ -103,7 +102,6 @@
     },
     "peerDependencies": {
         "@cloudflare/build-output-utils": "catalog:peers",
-        "@cloudflare/vite-plugin": "catalog:peers",
         "@effect/platform-cloudflare": "catalog:peers",
         "@effect/platform-node": "catalog:peers",
         "@pulumi/cloudflare": "catalog:peers",
@@ -125,9 +123,6 @@
     },
     "peerDependenciesMeta": {
         "@cloudflare/build-output-utils": {
-            "optional": true
-        },
-        "@cloudflare/vite-plugin": {
             "optional": true
         },
         "@effect/platform-cloudflare": {
