@@ -90,7 +90,7 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
                         const serverManifest = { ...manifest, name: scheme };
                         const appLayer = Layer.provide(app, Layer.succeed(Cli)(paths));
                         yield* Option.match(address, {
-                            onNone: () => Layer.build(Server.layerStdio(serverManifest, { ...transport, instructions, state: paths.state }, appLayer)),
+                            onNone: () => HttpRouter.toHttpEffect(Server.layerStdio(serverManifest, { ...transport, instructions, state: paths.state }, appLayer)),
                             onSome: (hostPort) => serveHttp(serverManifest, { ...transport, instructions, state: paths.state, hosts, address: hostPort }, appLayer, descriptors, gracefulShutdownTimeout),
                         });
                         return yield* ending;
