@@ -10,7 +10,7 @@ import { all, type CustomResourceOptions, getProject, type Input, interpolate, j
 import { getDeviceOutput } from '@pulumi/tailscale';
 import { Secret } from '@pulumiverse/doppler';
 import { containers } from '@rasm/testing/containers';
-import type { deployMachine } from '@rasm/web-hosting/deploy/machine';
+import type { planContainer } from '@rasm/web-hosting/deploy/container';
 import { Session } from '@rasm/web-hosting/session';
 import { Array, Data, Duration, Effect, Function, Option, Predicate, Record, String, Struct, UndefinedOr } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
@@ -211,9 +211,9 @@ const stored = (machine: Machine, rows: Readonly<Record<'RUSTFS_ACCESS_KEY' | 'R
     return output({ server: serving.urn.apply(() => `${published.address}:${ports.external}`), within: `http://storage:${ports.internal}`, origin: `https://${address}`, region: 'us-east-1', user, key });
 };
 
-const bucketed = (name: string, storage: ReturnType<typeof stored>, buckets: Effect.Success<ReturnType<typeof deployMachine>>['buckets']) => {
+const bucketed = (name: string, storage: ReturnType<typeof stored>, buckets: Effect.Success<ReturnType<typeof planContainer>>['buckets']) => {
     const provider = new minio.Provider(name, { minioServer: storage.server, minioUser: storage.user, minioPassword: storage.key });
-    const shared = Record.map(buckets, ({ cors }) => cors.map(({ origins, methods, headers, exposed, age }) => ({ allowedOrigins: [...origins], allowedMethods: [...methods], allowedHeaders: [...headers], exposeHeaders: [...exposed], maxAgeSeconds: Duration.toSeconds(age) })));
+    const shared = Record.map(buckets, ({ cors }) => cors.map(({ origins, methods, headers, exposeHeaders, maxAge }) => ({ allowedOrigins: [...origins], allowedMethods: [...methods], allowedHeaders: [...headers], exposeHeaders: [...exposeHeaders], maxAgeSeconds: Duration.toSeconds(maxAge) })));
     const allowed = Record.filter(shared, Array.isArrayNonEmpty);
     const s3 = Option.map(
         Option.liftPredicate(allowed, Predicate.not(Record.isEmptyRecord)),
@@ -227,9 +227,12 @@ const bucketed = (name: string, storage: ReturnType<typeof stored>, buckets: Eff
                 ...Struct.Record(['skipCredentialsValidation', 'skipMetadataApiCheck', 'skipRegionValidation', 'skipRequestingAccountId'], true),
             }),
     );
-    const created = Record.collect(buckets, (bucket, { kept, abort, expire }) => {
-        const made = new minio.S3Bucket(bucket, { bucket, forceDestroy: !kept }, { provider, protect: kept });
-        const rules = [{ id: 'abort', abortIncompleteMultipartUpload: { daysAfterInitiation: Math.ceil(Duration.toDays(abort)) } }, ...Record.collect(expire, (prefix, age) => ({ id: `expire ${prefix}*`, ...(prefix === '' ? {} : { filter: { prefix } }), expiration: { days: Math.ceil(Duration.toDays(age)) } }))];
+    const created = Record.collect(buckets, (bucket, { protect, abortMultipartUpload, expire }) => {
+        const made = new minio.S3Bucket(bucket, { bucket, forceDestroy: !protect }, { provider, protect });
+        const rules = [
+            { id: 'abort', abortIncompleteMultipartUpload: { daysAfterInitiation: Math.ceil(Duration.toDays(abortMultipartUpload)) } },
+            ...Record.collect(expire, (prefix, age) => ({ id: `expire ${prefix}*`, ...(prefix === '' ? {} : { filter: { prefix } }), expiration: { days: Math.ceil(Duration.toDays(age)) } })),
+        ];
         const cors = Option.toArray(Option.zipWith(s3, Record.get(allowed, bucket), (s3Provider, corsRules) => new aws.s3.BucketCorsConfiguration(bucket, { bucket: made.bucket, corsRules }, { provider: s3Provider })));
         return { arn: made.arn, configured: [new minio.S3BucketLifecycle(bucket, { bucket: made.bucket, rules }, { provider }), ...cors].map(({ id }) => id) };
     });
@@ -239,7 +242,7 @@ const bucketed = (name: string, storage: ReturnType<typeof stored>, buckets: Eff
 
 const cached = (machine: Machine, { name, kept, abort }: Data.TaggedEnum.Value<Role, 'Cache'>, storage: ReturnType<typeof stored>, tokens: Readonly<Record<'SERVICE_ACCESS_TOKEN' | 'READ_ONLY_ACCESS_TOKEN', Input<string>>>) => {
     const { port, health } = { port: 3000, health: '/health' };
-    const scoped = bucketed(name, storage, { [name]: { kept: false, abort, expire: { '': kept }, cors: [] } });
+    const scoped = bucketed(name, storage, { [name]: { protect: false, abortMultipartUpload: abort, expire: { '': kept }, infrequentAccess: {}, cors: [] } });
     const { address, named, labels } = machine.routed(name, port, { [`traefik.http.services.${name}.loadbalancer.healthcheck.path`]: health });
     const image = machine.imaged(
         name,
@@ -260,7 +263,7 @@ ENTRYPOINT ["/nx-cache-aws"]
 };
 
 const exposed = ({ name, kept, abort }: Data.TaggedEnum.Value<Role, 'Bucket'>, storage: ReturnType<typeof stored>, project: string, repository: string) => {
-    const { AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY } = bucketed(name, storage, { [name]: { kept: false, abort, expire: { '': kept }, cors: [] } });
+    const { AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY } = bucketed(name, storage, { [name]: { protect: false, abortMultipartUpload: abort, expire: { '': kept }, infrequentAccess: {}, cors: [] } });
     const variables = Record.map({ RUNS_ON_S3_BUCKET_CACHE: name, RUNS_ON_S3_BUCKET_ENDPOINT: storage.origin, RUNS_ON_S3_FORCE_PATH_STYLE: 'true', AWS_REGION: storage.region }, (value, row) => new ActionsVariable(`${name}-${row}`, { repository, variableName: row, value }).variableName);
     const secrets = Record.map({ AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY }, (value, row) => new Secret(`${name}-${row}`, { project, config: 'ci' satisfies (typeof configs)[number], name: row, value }).name);
     return { [name]: { ...variables, ...secrets } };
@@ -295,7 +298,7 @@ const hosted = (machine: Machine, { owner }: Data.TaggedEnum.Args<Role, 'Apps'>,
         [`traefik.http.middlewares.${guard}.chain.middlewares`]: `${guard}-strip,${guard}-check`,
     });
     const configuration = {
-        access_control: { default_policy: 'bypass', rules: [{ domain: `*.${machine.zone}`, resources: [`^${RegExp.escape(Session.paths.signin)}([?].*)?$`], policy: 'one_factor' }] },
+        access_control: { default_policy: 'bypass', rules: [{ domain: `*.${machine.zone}`, resources: [`^${RegExp.escape(Session.paths.signIn)}([?].*)?$`], policy: 'one_factor' }] },
         authentication_backend: { file: { path: '/config/users.yml' }, password_reset: { disable: true } },
         notifier: { filesystem: { filename: '/var/lib/authelia/notification.txt' } },
         ntp: { disable_startup_check: true },

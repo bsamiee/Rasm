@@ -10,6 +10,7 @@
         "#/*.json": "./*.json"
     },
     "dependencies": {
+        "@cloudflare/build-output-utils": "catalog:",
         "@effect/platform-node": "catalog:",
         "@nx/devkit": "catalog:",
         "@pulumi/aws": "catalog:",
