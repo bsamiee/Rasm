@@ -444,10 +444,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
                 Effect.andThen(Catalog.reconcile(declared([lookups])), Table.select(lookups, {}, { order: ['id'] })).pipe(Effect.provide(single)),
                 Table.select(lookups, {}, { order: ['id'] }).pipe(Effect.provide(singleConfigured)),
             ]).pipe(Effect.provide(configured));
-            assert.deepStrictEqual(
-                { rolled: rolled._tag, snapshots, streamed, resolved, infinite: infinite._tag, fromSingle, fromSingleConfig },
-                { rolled: 'IllegalArgumentError', snapshots: Option.some([[], kept]), streamed: kept, resolved: kept, infinite: 'SqlError', fromSingle: kept, fromSingleConfig: kept },
-            );
+            assert.deepStrictEqual({ rolled: rolled._tag, snapshots, streamed, resolved, infinite: infinite._tag, fromSingle, fromSingleConfig }, { rolled: 'IllegalArgumentError', snapshots: Option.some([[], kept]), streamed: kept, resolved: kept, infinite: 'SqlError', fromSingle: kept, fromSingleConfig: kept });
         }),
     );
 };

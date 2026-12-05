@@ -37,12 +37,7 @@ layer(Libsql.layer({ url: 'file::memory:' }), { buildPerTest: true, excludeTestS
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             yield* Catalog.reconcile(declared([items]));
-            const failedBatch = yield* Effect.flip(
-                Engine.atomic([
-                    sql`INSERT INTO items ${sql.insert({ id: 'a', label: 'First' })}`,
-                    sql`INSERT INTO items ${sql.insert({ id: 'a', label: 'Duplicate' })}`,
-                ]),
-            );
+            const failedBatch = yield* Effect.flip(Engine.atomic([sql`INSERT INTO items ${sql.insert({ id: 'a', label: 'First' })}`, sql`INSERT INTO items ${sql.insert({ id: 'a', label: 'Duplicate' })}`]));
             const fromConfig = yield* Effect.andThen(Catalog.reconcile(declared([items])), Table.insert(items, [{ id: 'cfg', label: 'Opened' }])).pipe(Effect.provide(Libsql.layerConfig({ url: Config.succeed('file::memory:') })));
             assert.deepStrictEqual({ fault: store.fault(failedBatch), stored: yield* stored('items'), fromConfig }, { fault: 'UNIQUE', stored: [], fromConfig: [{ id: 'cfg', label: 'Opened' }] });
         }),
