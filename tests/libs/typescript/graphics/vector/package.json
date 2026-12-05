@@ -1,0 +1,13 @@
+{
+    "name": "@rasm/test-vector",
+    "private": true,
+    "description": "@rasm/vector suites over paths, transforms, curve and polygon booleans, stroke expansion, triangulation, medial axis, and spatial indexing",
+    "type": "module",
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@rasm/vector": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

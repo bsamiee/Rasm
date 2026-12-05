@@ -1,0 +1,14 @@
+{
+    "name": "@rasm/test-color",
+    "private": true,
+    "description": "@rasm/color suites over wide-gamut colorimetry, contrast, CVD, ICC profiles, pigment mixing, and palette codecs",
+    "type": "module",
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@rasm/color": "workspace:*",
+        "@types/node": "catalog:",
+        "color-space": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

@@ -25,6 +25,7 @@ patchedDependencies:
     '@leeoniya/ufuzzy@1.0.19': .config/patches/@leeoniya__ufuzzy@1.0.19.patch # Number unions in place of ambient const enums `isolatedModules` refuses, until the package declares `IntraMode` and `BoundMode` as values
     '@types/node@26.6.11': .config/patches/@types__node@26.6.11.patch # `ListenOptions.fd`, `DynamicLibrary` `functions` and `toFunction`, number arguments for 64-bit FFI types, and `ZipFile` disposal, until the declarations reach Node 27
     effect@4.2.0: .config/patches/effect@4.2.0.patch # An NDJSON decode scanning each chunk once, until `RpcSerialization.makeNdjson` stops rescanning the held line per chunk
+    spectral.js@3.0.0: .config/patches/spectral.js@3.0.0.patch # TypeScript declarations for Kubelka-Munk pigment mixing, as the package ships none
 
 # --- [CATALOG] --------------------------------------------------------------------------
 
@@ -261,6 +262,7 @@ catalog:
 
     '@material-symbols/svg-400': 0.49.0 # Material Symbols SVG masters, the glyph set Chrome's own UI draws
     lucide-react: 1.81.0
+    resvg-napi: 0.15.0 # In-process resvg 0.50 and usvg native bindings for SVG theming, measurement, and rasterization
     svgo: 4.1.0 # SVG icon optimization and sprite symbol ID prefixing
 
     # --- [ANIMATION]
@@ -333,8 +335,17 @@ catalog:
 
     # --- [GEOMETRY]
 
-    clipper2-ts: 2.0.1-19 # Polygon offset and boolean operations for trap and bleed outlines
-    flatbush: 4.9.0 # Static spatial index for snap candidates
+    '@velipso/polybool': 2.0.11 # Curve-preserving cubic Bezier boolean difference
+    clipper2-ts: 3.0.0 # Polygon offset, stroke expansion, clipping, and boolean operations
+    earcut: 3.2.4 # Polygon triangulation with holes and Lawson Delaunay refinement
+    flatbush: 4.9.0 # Static Hilbert R-tree spatial index for 2D bounding boxes
+    flo-bezier3: 10.0.1 # Exact Bezier intersection, area, curvature, bounds, and flattening
+    flo-boolean: 6.0.5 # Exact adaptive-precision Bezier overlap removal and boolean operations
+    flo-graham-scan: 4.0.2 # Exact adaptive-precision 2D convex hull
+    flo-mat: 5.0.7 # Medial and scale axis transform for skeleton and stroke thickness
+    flo-vector2d: 4.0.6 # Exact adaptive-precision 2D orientation and segment predicates
+    svg-path-commander: 2.4.0 # SVG path grammar parsing, normalization, optimization, resampling, and morphing
+    transformation-matrix: 3.1.0 # 2D affine matrix algebra and SVG transform attribute parsing
     watlas: 1.0.1
 
     # --- [INTERCHANGE]
@@ -378,11 +389,12 @@ catalog:
     color-space: 3.6.0 # Conformance vectors, CIECAM16, ICC v2 profile writer
     colorjs.io: 0.7.1
     culori: 4.0.2 # Deficiency filters, monotone splines, nearest color
-    jscolorengine: 1.7.1 # ICC profile decode, rendering intents, black point, proofing
+    jscolorengine: 1.7.3 # ICC profile decode, rendering intents, black point, proofing
     spectral.js: 3.0.0 # Kubelka-Munk pigment mixing over reflectance
 
     # --- [IMAGING]
 
+    fast-png: 8.0.0 # Strict PNG signature, CRC, deflate, and IEND validation and decoding
     image-size: 2.2.0 # Image width and height read from encoded bytes
     sharp: 0.35.5
 
@@ -401,9 +413,6 @@ catalog:
     '@types/emscripten': 1.41.6
     '@types/fontkit': 2.0.9
     '@types/hyphen': 1.14.0
-    flo-bezier3: 10.0.1 # Bezier intersection, area, and curvature over glyph outlines
-    flo-boolean: 6.0.5 # Outline overlap removal
-    flo-mat: 5.0.7 # Medial axis for stroke thickness and stress
     fontkit: 3.0.0
     harfbuzzjs: 'workspace:@rasm/harfbuzz@*' # HarfBuzz text shaping and glyph extents compiled to WebAssembly, AAT and legacy kern included
     hyphen: 1.14.1 # Liang hyphenation patterns

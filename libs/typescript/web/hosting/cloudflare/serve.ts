@@ -10,7 +10,8 @@ import { Renderer } from '#/react/renderer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface ServeOptions<ReadinessErr = never> extends Omit<NonNullable<Parameters<typeof mount<Record.ReadonlyRecord<string, WebApp['env'][string]>, never, never, Layer.Services<ReturnType<Parameters<typeof mount>[2]>>, ReadinessErr>>[3]>, 'draining'> {
+interface ServeOptions<ReadinessErr = never> extends Omit<NonNullable<Parameters<typeof mount>[3]>, 'draining' | 'readiness'> {
+    readonly readiness?: Effect.Effect<void, ReadinessErr>;
     readonly renderer?: Parameters<typeof Renderer.fromFetcher>[1];
     readonly worker?: Pick<Parameters<typeof Worker>[1], 'disableLogger' | 'passThroughOnException' | 'flushTimeout'>;
 }
@@ -76,7 +77,7 @@ const backgroundTasksMiddleware = HttpRouter.middleware<{ provides: Context.Serv
         ),
     { global: true },
 );
-const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A = never, Err = never, ReadinessErr = never>(app: WebApp<E>, routes: Parameters<typeof mount<E, A, Err, Layer.Services<ReturnType<Parameters<typeof mount>[2]>>, ReadinessErr>>[2], options: ServeOptions<ReadinessErr> = {}) => {
+const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A = never, Err = never, ReadinessErr = never>(app: WebApp<E>, routes: Parameters<typeof mount<E, A, Err>>[2], options: ServeOptions<ReadinessErr> = {}) => {
     const { renderer: rendererOptions, worker: workerOptions, ...mountOptions } = options;
     const application = Layer.unwrap(
         Effect.gen(function* () {

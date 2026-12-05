@@ -70,6 +70,7 @@
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
+        "entities": "catalog:",
         "parse5": "catalog:",
         "structured-headers": "catalog:"
     },

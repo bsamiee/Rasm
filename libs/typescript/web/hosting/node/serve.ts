@@ -15,7 +15,8 @@ import { Renderer } from '#/react/renderer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface ServeOptions<ReadinessErr = never> extends Omit<NonNullable<Parameters<typeof mount<Record.ReadonlyRecord<string, WebApp['env'][string]>, never, never, Layer.Services<ReturnType<Parameters<typeof mount>[2]>>, ReadinessErr>>[3]>, 'draining'> {
+interface ServeOptions<ReadinessErr = never> extends Omit<NonNullable<Parameters<typeof mount>[3]>, 'draining' | 'readiness'> {
+    readonly readiness?: Effect.Effect<void, ReadinessErr>;
     readonly assetsRoot?: string;
     readonly trustedProxies?: Parameters<typeof HttpMiddleware.xForwardedHeaders>[0]['trustedProxies'];
     readonly gracefulShutdownTimeout?: Duration.Input;
@@ -65,7 +66,7 @@ const backgroundTasksLayer = Layer.effect(
         };
     }),
 );
-const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A = never, Err = never, ReadinessErr = never>(app: WebApp<E>, routes: Parameters<typeof mount<E, A, Err, Layer.Services<ReturnType<Parameters<typeof mount>[2]>>, ReadinessErr>>[2], options: ServeOptions<ReadinessErr> = {}) => {
+const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A = never, Err = never, ReadinessErr = never>(app: WebApp<E>, routes: Parameters<typeof mount<E, A, Err>>[2], options: ServeOptions<ReadinessErr> = {}) => {
     const { assetsRoot, trustedProxies, gracefulShutdownTimeout, renderer: rendererOptions, ...mountOptions } = options;
     const draining = { value: false };
     const application = Layer.unwrap(

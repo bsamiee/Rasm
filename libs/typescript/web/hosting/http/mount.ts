@@ -26,19 +26,8 @@ type Runtime = {
     readonly kv?: (variable: string) => Effect.Effect<(typeof Bound)['Kv']['Type'], Config.ConfigError | Schema.SchemaError>;
     readonly json?: (variable: string) => unknown;
 };
-type CryptoServices = SecureRandom.SecureRandom | Digest.Digest | Mac.Mac | Signature.Signature | Aead.Aead | Cipher.Cipher | Kdf.Kdf | KeyAgreement.KeyAgreement | KeyWrap.KeyWrap;
-type AuthProvided = Identity | Layer.Success<typeof Identity.requireSignedInLayer | typeof Identity.requireAllowedLayer>;
-type SharedServices = Renderer | AuthProvided | HttpClient.HttpClient | CryptoServices;
+type SharedServices = Renderer | Identity | Layer.Success<typeof Identity.requireSignedInLayer | typeof Identity.requireAllowedLayer> | HttpClient.HttpClient | SecureRandom.SecureRandom | Digest.Digest | Mac.Mac | Signature.Signature | Aead.Aead | Cipher.Cipher | Kdf.Kdf | KeyAgreement.KeyAgreement | KeyWrap.KeyWrap;
 type Served = SharedServices | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request.From<'Requires', SharedServices | BackgroundTasks> | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown>;
-interface MountOptions<ReadinessErr = never> {
-    readonly development?: boolean;
-    readonly security?: Parameters<typeof Security.headers>[0] | false;
-    readonly cors?: Parameters<typeof HttpRouter.cors>[0];
-    readonly otlpProxy?: Parameters<typeof OtlpProxy.layerFromConfig>[0] | boolean;
-    readonly prometheus?: Parameters<typeof PrometheusMetrics.layerHttp>[0] | boolean;
-    readonly readiness?: Effect.Effect<void, ReadinessErr>;
-}
-type BoundEnv<E extends Record.ReadonlyRecord<string, Binding>> = ReturnType<typeof boundSchema<E>>['Type'];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -70,49 +59,7 @@ const resolveFlagOption = <T extends object>(option: T | boolean | undefined, de
     if (option === true) {
         return defaults;
     }
-    if (option === false) {
-        return undefined;
-    }
-    return option;
-};
-const resolveBinding = (appName: string, runtime: Runtime, binding: Binding, variable: string) =>
-    WebApp.Binding.$match(binding, {
-        Sqlite: () => runtime.sqlite(variable),
-        Bucket: () => runtime.bucket(variable),
-        Postgres: () => runtime.postgres(variable),
-        Kv: () => (runtime.kv === undefined ? HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: binding._tag }, appName)() : runtime.kv(variable)),
-        Secret: () => Config.Redacted(variable),
-        Text: ({ value }) => Config.String(variable).pipe(Config.withDefault(value)),
-        Json: ({ value }) => {
-            const read = runtime.json;
-            if (read === undefined) {
-                return Config.schema(JsonFromString, variable).pipe(Config.withDefault(value));
-            }
-            return Effect.sync(() => {
-                const bound = read(variable);
-                return bound === undefined ? value : bound;
-            });
-        },
-    });
-const probeRoutes = <ReadinessErr>(readiness?: Effect.Effect<void, ReadinessErr>, draining?: () => boolean) => {
-    const noContent = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('NoContent') });
-    const serviceUnavailable = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('ServiceUnavailable') });
-    const checkReadiness = readiness === undefined ? Effect.succeed(noContent) : readiness.pipe(Effect.tapError(Effect.logWarning), Effect.match({ onFailure: () => serviceUnavailable, onSuccess: () => noContent }));
-    const readinessHandler = draining === undefined ? checkReadiness : Effect.suspend(() => (draining() ? Effect.succeed(serviceUnavailable) : checkReadiness));
-    return HttpRouter.addAll([HttpRouter.route('GET', WebApp.probes.liveness, noContent), HttpRouter.route('GET', WebApp.probes.readiness, readinessHandler)]).pipe(Layer.provide(HttpRouter.disableLogger));
-};
-const tracerDisabledPaths = (otlpProxy: Parameters<typeof OtlpProxy.layerFromConfig>[0] | undefined, prometheus: Parameters<typeof PrometheusMetrics.layerHttp>[0] | undefined): ReadonlySet<string> => {
-    const paths = new Set<string>([WebApp.probes.liveness, WebApp.probes.readiness]);
-    if (prometheus !== undefined) {
-        paths.add(prometheus.path ?? '/metrics');
-    }
-    if (otlpProxy !== undefined) {
-        const prefix = otlpProxy.prefix ?? '';
-        for (const signal of otlpProxy.signals ?? (['traces', 'logs', 'metrics'] as const)) {
-            paths.add(HttpRouter.prefixPath(`/v1/${signal}`, prefix));
-        }
-    }
-    return paths;
+    return option === false ? undefined : option;
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -120,23 +67,61 @@ const tracerDisabledPaths = (otlpProxy: Parameters<typeof OtlpProxy.layerFromCon
 const mountApp = <const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, A = never, Err = never, RIn extends Served = Served, ReadinessErr = never>(
     app: WebApp<E>,
     runtime: Runtime,
-    routes: (bound: BoundEnv<E>) => Layer.Layer<A, Err, RIn>,
-    options: MountOptions<ReadinessErr> & { readonly draining?: () => boolean } = {},
+    routes: (bound: ReturnType<typeof boundSchema<E>>['Type']) => Layer.Layer<A, Err, RIn>,
+    options: {
+        readonly development?: boolean;
+        readonly security?: Parameters<typeof Security.headers>[0] | false;
+        readonly cors?: Parameters<typeof HttpRouter.cors>[0];
+        readonly otlpProxy?: Parameters<typeof OtlpProxy.layerFromConfig>[0] | boolean;
+        readonly prometheus?: Parameters<typeof PrometheusMetrics.layerHttp>[0] | boolean;
+        readonly readiness?: Effect.Effect<void, ReadinessErr>;
+        readonly draining?: () => boolean;
+    } = {},
 ) => {
-    const identityLayer = Identity.layer(app.access.allowedEmails, options.development === undefined ? {} : { development: options.development });
-    const authServices = Layer.mergeAll(Identity.requireSignedInLayer, Identity.requireAllowedLayer).pipe(Layer.provideMerge(identityLayer));
+    const authServices = Layer.mergeAll(Identity.requireSignedInLayer, Identity.requireAllowedLayer).pipe(Layer.provideMerge(Identity.layer(app.access.allowedEmails, options)));
     const otlpProxy = resolveFlagOption(options.otlpProxy, {});
     const prometheus = resolveFlagOption(options.prometheus, {});
+    const noContent = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('NoContent') });
+    const serviceUnavailable = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('ServiceUnavailable') });
+    const checkReadiness = options.readiness === undefined ? Effect.succeed(noContent) : options.readiness.pipe(Effect.tapError(Effect.logWarning), Effect.match({ onFailure: () => serviceUnavailable, onSuccess: () => noContent }));
+    const readinessHandler = options.draining === undefined ? checkReadiness : Effect.suspend(() => (options.draining?.() === true ? Effect.succeed(serviceUnavailable) : checkReadiness));
     const optionalRoutes = Layer.mergeAll(
-        probeRoutes(options.readiness, options.draining),
+        HttpRouter.addAll([HttpRouter.route('GET', WebApp.probes.liveness, noContent), HttpRouter.route('GET', WebApp.probes.readiness, readinessHandler)]).pipe(Layer.provide(HttpRouter.disableLogger)),
         options.security === false ? Layer.empty : HttpRouter.middleware(Security.headers(options.security), { global: true }),
         options.cors === undefined ? Layer.empty : HttpRouter.cors(options.cors),
         otlpProxy === undefined ? Layer.empty : OtlpProxy.layerFromConfig(otlpProxy),
         prometheus === undefined ? Layer.empty : PrometheusMetrics.layerHttp(prometheus),
     );
-    const disabledPaths = tracerDisabledPaths(otlpProxy, prometheus);
-    const tracerFilter = Layer.succeed(HttpMiddleware.TracerDisabledWhen, (request) => Option.exists(HttpServerRequest.toURL(request), ({ pathname }) => disabledPaths.has(pathname)));
-    const resolved = Record.map(app.env, (binding, variable) => resolveBinding(app.name, runtime, binding, variable));
+    const disabledPaths = new Set([
+        WebApp.probes.liveness,
+        WebApp.probes.readiness,
+        ...(prometheus === undefined ? [] : [prometheus.path ?? '/metrics']),
+        ...(otlpProxy === undefined ? [] : (otlpProxy.signals ?? ['traces', 'logs', 'metrics']).map((signal) => HttpRouter.prefixPath(`/v1/${signal}`, otlpProxy.prefix ?? ''))),
+    ]);
+    const tracerFilter = Layer.effect(
+        HttpMiddleware.TracerDisabledWhen,
+        Effect.map(HttpMiddleware.TracerDisabledWhen, (existing) => (request: HttpServerRequest.HttpServerRequest) => existing(request) || Option.exists(HttpServerRequest.toURL(request), ({ pathname }) => disabledPaths.has(pathname))),
+    );
+    const resolved = Record.map(app.env, (binding, variable) =>
+        WebApp.Binding.$match(binding, {
+            Sqlite: () => runtime.sqlite(variable),
+            Bucket: () => runtime.bucket(variable),
+            Postgres: () => runtime.postgres(variable),
+            Kv: () => (runtime.kv === undefined ? HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: binding._tag }, app.name)() : runtime.kv(variable)),
+            Secret: () => Config.Redacted(variable),
+            Text: ({ value }) => Config.String(variable).pipe(Config.withDefault(value)),
+            Json: ({ value }) => {
+                const readJson = runtime.json;
+                if (readJson === undefined) {
+                    return Config.schema(JsonFromString, variable).pipe(Config.withDefault(value));
+                }
+                return Effect.sync(() => {
+                    const bound = readJson(variable);
+                    return bound === undefined ? value : bound;
+                });
+            },
+        }),
+    );
     const typed = boundSchema(app.env);
     return Effect.all(resolved, { concurrency: 'unbounded' }).pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(typed)),

@@ -1,0 +1,74 @@
+{
+    "name": "@rasm/vector",
+    "version": "0.1.0",
+    "description": "Isomorphic 2D vector path geometry, affine and SVG viewport transforms, exact Bezier and Clipper2 booleans, stroke expansion, triangulation, medial axis, and spatial indexing",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/graphics/vector"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./box": "./box.ts",
+        "./error": "./error.ts",
+        "./medial-axis": "./medial-axis.ts",
+        "./path": "./path.ts",
+        "./point": "./point.ts",
+        "./region": "./region.ts",
+        "./spatial-index": "./spatial-index.ts",
+        "./stroke": "./stroke.ts",
+        "./transform": "./transform.ts",
+        "./triangulation": "./triangulation.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./box": "./dist/box.js",
+            "./error": "./dist/error.js",
+            "./medial-axis": "./dist/medial-axis.js",
+            "./path": "./dist/path.js",
+            "./point": "./dist/point.js",
+            "./region": "./dist/region.js",
+            "./spatial-index": "./dist/spatial-index.js",
+            "./stroke": "./dist/stroke.js",
+            "./transform": "./dist/transform.js",
+            "./triangulation": "./dist/triangulation.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@velipso/polybool": "catalog:",
+        "clipper2-ts": "catalog:",
+        "earcut": "catalog:",
+        "flatbush": "catalog:",
+        "flo-bezier3": "catalog:",
+        "flo-boolean": "catalog:",
+        "flo-graham-scan": "catalog:",
+        "flo-mat": "catalog:",
+        "flo-vector2d": "catalog:",
+        "svg-path-commander": "catalog:",
+        "transformation-matrix": "catalog:"
+    },
+    "devDependencies": {
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27"
+    }
+}

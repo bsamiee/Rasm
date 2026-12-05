@@ -1,0 +1,40 @@
+diff --git a/package.json b/package.json
+index 1111111..2222222 100644
+--- a/package.json
++++ b/package.json
+@@ -3,6 +3,7 @@
+   "version": "3.0.0",
+   "description": "Spectral.js is a powerful and versatile JavaScript library that allows you to achieve realistic color mixing in your web-based projects. It is based on the Kubelka-Munk theory, a proven scientific model that simulates how light interacts with paint to produce lifelike color mixing.",
+   "main": "spectral.js",
++  "types": "spectral.d.ts",
+   "scripts": {
+     "test": "echo \"Error: no test specified\" && exit 1"
+   },
+diff --git a/spectral.d.ts b/spectral.d.ts
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/spectral.d.ts
+@@ -0,0 +1,22 @@
++export declare class Color {
++    readonly sRGB: readonly [number, number, number];
++    readonly lRGB: readonly [number, number, number];
++    readonly R: readonly number[];
++    readonly XYZ: readonly [number, number, number];
++    readonly OKLab: readonly [number, number, number];
++    readonly OKLCh: readonly [number, number, number];
++    readonly KS: readonly number[];
++    readonly luminance: number;
++    tintingStrength: number;
++
++    constructor(color: string | readonly number[]);
++
++    inGamut(options?: { readonly epsilon?: number }): boolean;
++    toGamut(options?: { readonly method?: 'clip' | 'map' }): Color;
++    toString(options?: { readonly format?: 'hex' | 'rgb'; readonly method?: 'clip' | 'map' }): string;
++}
++
++export declare function mix(...colors: readonly (readonly [Color, number])[]): Color;
++export declare function palette(a: Color, b: Color, size: number): Color[];
++export declare function gradient(t: number, ...colors: readonly (readonly [Color, number])[]): Color;
++

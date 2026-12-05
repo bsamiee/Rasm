@@ -227,19 +227,17 @@ const resolveNonceOption = (scriptNonce: string | undefined, styleNonce: string 
     return { nonce: styleNonce === undefined ? scriptNonce : { script: scriptNonce, style: styleNonce } };
 };
 const buildInitialHeaders = (options: RenderOptions, defaultSecurity: Parameters<typeof Security.buildHeaders>[0] | undefined, isHttps: boolean, cspHeader: string | undefined, cspReportOnlyHeader: string | undefined) =>
-    Effect.try({
-        try: () => {
-            const baseSecurity = options.security !== undefined || defaultSecurity !== undefined ? Security.buildHeaders({ ...defaultSecurity, ...options.security }, isHttps) : {};
-            return Headers.fromInput({
+    Effect.fromResult(options.security !== undefined || defaultSecurity !== undefined ? Security.buildHeaders({ ...defaultSecurity, ...options.security }, isHttps) : Result.succeed<Record<string, string>>({})).pipe(
+        Effect.map((baseSecurity) =>
+            Headers.fromInput({
                 ...baseSecurity,
                 ...(options.headers === undefined ? {} : Headers.fromInput(options.headers)),
                 'content-type': 'text/html; charset=utf-8',
                 ...(cspHeader === undefined ? {} : { 'content-security-policy': cspHeader }),
                 ...(cspReportOnlyHeader === undefined ? {} : { 'content-security-policy-report-only': cspReportOnlyHeader }),
-            });
-        },
-        catch: (cause) => (Schema.is(HostingError)(cause) ? cause : HostingError.of({ _tag: 'InvalidPolicy', directive: 'security' }, 'headers')(cause)),
-    });
+            }),
+        ),
+    );
 const getAttr = (element: DefaultTreeAdapterTypes.Element, name: string): string | undefined => element.attrs.find((attr) => attr.name === name)?.value;
 const findElement = (nodes: readonly DefaultTreeAdapterTypes.ChildNode[], tagName: string): DefaultTreeAdapterTypes.Element | undefined => nodes.find((node): node is DefaultTreeAdapterTypes.Element => defaultTreeAdapter.isElementNode(node) && node.tagName === tagName);
 const serializeNodes = (childNodes: readonly DefaultTreeAdapterTypes.ChildNode[]): string => serialize({ ...defaultTreeAdapter.createDocumentFragment(), childNodes: [...childNodes] });

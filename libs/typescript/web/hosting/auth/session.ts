@@ -8,8 +8,8 @@ type Session = typeof Session.Type;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const paths = { signIn: '/signin', signOut: '/signout' } as const;
-const authErrors = [HttpApiError.UnauthorizedNoContent, HttpApiError.ForbiddenNoContent, HttpApiError.ServiceUnavailableNoContent] as const;
+const PATHS = { signIn: '/signin', signOut: '/signout' } as const;
+const AUTH_ERRORS = [HttpApiError.UnauthorizedNoContent, HttpApiError.ForbiddenNoContent, HttpApiError.ServiceUnavailableNoContent] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -25,11 +25,11 @@ const ReturnTo = Schema.Struct({ return_to: Schema.NonEmptyString });
 class CurrentUser extends Context.Service<CurrentUser, typeof User.Type>()('@rasm/web-hosting/auth/session/CurrentUser') {}
 
 class RequireSignedIn extends HttpApiMiddleware.Service<RequireSignedIn, { provides: CurrentUser }>()('@rasm/web-hosting/auth/session/RequireSignedIn', {
-    error: authErrors,
+    error: AUTH_ERRORS,
 }) {}
 
 class RequireAllowed extends HttpApiMiddleware.Service<RequireAllowed, { provides: CurrentUser }>()('@rasm/web-hosting/auth/session/RequireAllowed', {
-    error: authErrors,
+    error: AUTH_ERRORS,
 }) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -40,8 +40,8 @@ const Session = Object.assign(Schema.Literals(['signedOut', 'signedIn', 'allowed
     CurrentUser,
     RequireSignedIn,
     RequireAllowed,
-    paths,
-    signIn: (target?: string) => (target === undefined || !String.isNonEmpty(target) ? paths.signIn : `${paths.signIn}?${UrlParams.toString({ return_to: target })}`),
+    paths: PATHS,
+    signIn: (target?: string) => (target === undefined || !String.isNonEmpty(target) ? PATHS.signIn : `${PATHS.signIn}?${UrlParams.toString({ return_to: target })}`),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
