@@ -1,5 +1,9 @@
 import { Declaration } from '@rasm/object-model/declaration';
-import { Array, Effect, FileSystem, Filter, Option, Path, Record, Schema, SchemaGetter, String } from 'effect';
+import { Array, Effect, FileSystem, Filter, Option, Path, type PlatformError, Record, Schema, SchemaGetter, String } from 'effect';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type ClassCatalog = ReturnType<typeof Declaration.catalog<typeof Declaration.cases.Class.Type>>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -28,8 +32,8 @@ const entry = ({ name, properties, methods }: Entry) => {
     });
     return [name, Declaration.cases.Class.make({ name, parents: [], constructible: Array.isReadonlyArrayNonEmpty(constructors), fields, methods: methodDeclarations })] as const;
 };
-const readManifest = (text: string) => Effect.map(Schema.decodeEffect(Manifest)(text), (entries) => Declaration.catalog(Record.fromIterableWith(entries, entry)));
-const readInstalledManifest = Effect.fnUntraced(function* (bundle: URL) {
+const readManifest = (text: string): Effect.Effect<ClassCatalog, Schema.SchemaError> => Effect.map(Schema.decodeEffect(Manifest)(text), (entries) => Declaration.catalog<typeof Declaration.cases.Class.Type>(Record.fromIterableWith(entries, entry)));
+const readInstalledManifest: (bundle: URL) => Effect.Effect<ClassCatalog, Schema.SchemaError | PlatformError.BadArgument | PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> = Effect.fnUntraced(function* (bundle) {
     const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     return yield* readManifest(yield* files.readFileString(yield* path.fromFileUrl(new URL('Contents/Resources/json/ScriptingAPIManifest.json', bundle))));
 });
