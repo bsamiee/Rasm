@@ -39,25 +39,19 @@
     },
     "dependencies": {
         "@effect/platform-node": "catalog:",
-        "@rasm/icons": "workspace:*",
+        "@rasm/iconography": "workspace:*",
         "@rasm/process": "workspace:*"
     },
     "devDependencies": {
-        "@types/culori": "catalog:",
         "@types/node": "catalog:",
-        "culori": "catalog:",
         "effect": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
-        "culori": "catalog:peers",
         "effect": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
-        "culori": {
-            "optional": true
-        },
         "effect": {
             "optional": true
         }

@@ -1490,22 +1490,16 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d))(redis@6.3.1(@opentelemetry/api@1.10.0))
-      '@rasm/icons':
+      '@rasm/iconography':
         specifier: workspace:*
-        version: link:../../graphics/icons
+        version: link:../../graphics/iconography
       '@rasm/process':
         specifier: workspace:*
         version: link:../../system/process
     devDependencies:
-      '@types/culori':
-        specifier: 'catalog:'
-        version: 4.0.1
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
-      culori:
-        specifier: 'catalog:'
-        version: 4.0.2
       effect:
         specifier: 'catalog:'
         version: 4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d)

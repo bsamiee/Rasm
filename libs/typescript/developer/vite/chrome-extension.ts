@@ -1,16 +1,18 @@
 import { join, parse } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
-import { paint } from '@rasm/icons';
-import { rgb } from 'culori';
-import { Array, Cause, Effect, FileSystem, Option, Predicate, Record, Schema } from 'effect';
+import { Frame } from '@rasm/iconography/rendering/frame';
+import { Palette } from '@rasm/iconography/rendering/palette';
+import { Renderer } from '@rasm/iconography/rendering/renderer';
+import { Icon } from '@rasm/iconography/source/icon';
+import { Array, Cause, Effect, FileSystem, Layer, Predicate, Record, Schema } from 'effect';
 import { build, type Plugin, type ResolvedBuildEnvironmentOptions, type Rolldown, type UserConfig, type UserConfigFnPromise } from 'vite';
 import { checks } from '#/checks';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const STORE = { width: 128, padding: 16 } as const;
-const GRID = /^mark-\d+\.svg$/u;
 const INJECTION = { query: /\?.*$/u, global: 'injected' } as const;
+const SERVICES = Layer.provideMerge(Renderer.layer, layer);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -31,15 +33,17 @@ const Brand = Schema.fromJsonString(Schema.Struct({ config: Schema.Struct({ bran
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const emitted = Effect.fnUntraced(function* (directory: string, source: string, icons: Readonly<Record<string, string>>) {
-    const fs = yield* FileSystem.FileSystem;
-    const [locales, drawn, { config }] = yield* Effect.all([fs.readDirectory(join(directory, '_locales')), fs.readDirectory(join(directory, 'icons')), Effect.flatMap(fs.readFileString(join(directory, 'package.json')), Schema.decodeEffect(Brand))]);
-    const color = yield* Effect.fromOption(Option.fromNullishOr(rgb(config.brand)), () => new Cause.NoSuchElementError(`package.json config.brand ${config.brand} is no CSS color`));
-    const grid = drawn.filter((name) => GRID.test(name));
-    const drawings = Array.map(Array.prepend(grid, 'mark.svg'), (name) => join(directory, 'icons', name));
+    const [fs, renderer] = yield* Effect.all([FileSystem.FileSystem, Renderer]);
+    const [locales, icon, { config }] = yield* Effect.all([fs.readDirectory(join(directory, '_locales')), Icon.fromDirectory(join(directory, 'icons'), 'mark'), Effect.flatMap(fs.readFileString(join(directory, 'package.json')), Schema.decodeEffect(Brand))]);
+    const palette = yield* Schema.decodeEffect(Palette)({ color: config.brand });
     const assets = yield* Effect.all(
         [
             ...locales.map((locale) => Effect.map(fs.readFile(join(directory, '_locales', locale, 'messages.json')), (file) => ({ fileName: `_locales/${locale}/messages.json`, source: file }))),
-            ...Record.collect(icons, (width, fileName) => Effect.map(paint(drawings, { color }, { width: Number(width), padding: Number(width) === STORE.width ? STORE.padding : undefined }), (file) => ({ fileName, source: file }))),
+            ...Record.collect(icons, (size, fileName) => {
+                const width = Number(size);
+                const frame = width === STORE.width ? Frame.cases.OpticalPad.make({ width, padding: STORE.padding }) : Frame.cases.PixelGrid.make({ width });
+                return Effect.map(renderer.png(icon, { palette, frame }), (file) => ({ fileName, source: file }));
+            }),
         ],
         { concurrency: 'unbounded' },
     );
@@ -119,7 +123,7 @@ const chrome = (directory: string): UserConfigFnPromise =>
                 ],
             } satisfies UserConfig;
         },
-        Effect.provide(layer),
+        Effect.provide(SERVICES),
         Effect.runPromise,
     );
 
