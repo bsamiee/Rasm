@@ -63,24 +63,14 @@ const serve = Effect.fn('serve')(function* (folder: string, { answerTimeout = '5
     const service = new URL(SERVICE.path, `ws://${Host.formatHostPort(Host.hostPortUnsafe(SERVICE.server, port))}`).href;
     const unavailable = HostError.of({ _tag: 'Unavailable' }, `UXP Developer Tools at ${service}`);
     const socket = yield* Effect.provide(Socket.makeWebSocket(service), Socket.layerWebSocketConstructorGlobal);
-    const [writer, pending, counter, activeSessions, loaders, ready] = yield* Effect.all([
-        socket.writer,
-        Ref.make(HashMap.empty<number, Deferred.Deferred<typeof Reply.Type>>()),
-        Ref.make(0),
-        Ref.make(HashMap.empty<number, Session>()),
-        FiberMap.make<number>(),
-        Latch.make(),
-    ]);
+    const [writer, pending, counter, activeSessions, loaders, ready] = yield* Effect.all([socket.writer, Ref.make(HashMap.empty<number, Deferred.Deferred<typeof Reply.Type>>()), Ref.make(0), Ref.make(HashMap.empty<number, Session>()), FiberMap.make<number>(), Latch.make()]);
     const nextRequestId = Ref.updateAndGet(counter, Number.increment);
     const sendPluginAction = (requestId: number, client: number, action: Action, fields: Record.ReadonlyRecord<string, Schema.Json>) => Effect.flatMap(Effect.orDie(Schema.encodeEffect(Wire)({ command: 'proxy', clientId: client, requestId, message: { ...fields, command: 'Plugin', action } })), writer.write);
     const request = Effect.fnUntraced(function* (client: number, action: Action, fields: Record.ReadonlyRecord<string, Schema.Json>) {
         const [requestId, answer] = yield* Effect.all([nextRequestId, Deferred.make<typeof Reply.Type>()]);
         const reply = yield* Effect.acquireUseRelease(
             Ref.update(pending, HashMap.set(requestId, answer)),
-            () =>
-                Effect.andThen(sendPluginAction(requestId, client, action, fields), Deferred.await(answer)).pipe(
-                    Effect.timeoutOrElse({ duration: timeout, orElse: () => new Cause.TimeoutError(`Plugin/${action} unanswered within ${Duration.format(timeout)}`) }),
-                ),
+            () => Effect.andThen(sendPluginAction(requestId, client, action, fields), Deferred.await(answer)).pipe(Effect.timeoutOrElse({ duration: timeout, orElse: () => new Cause.TimeoutError(`Plugin/${action} unanswered within ${Duration.format(timeout)}`) })),
             () => Ref.update(pending, HashMap.remove(requestId)),
         );
         return yield* Option.match(reply.error, { onNone: () => Effect.succeed(reply), onSome: HostError.refused(`Plugin/${action}`) });
@@ -112,18 +102,8 @@ const serve = Effect.fn('serve')(function* (folder: string, { answerTimeout = '5
                 ),
             ),
         didCompleteConnection: () => Effect.andThen(ready.open, Effect.logInfo(`connected to UXP Developer Tools at ${service}, loading ${plugin} into ${host.app} hosts`)),
-        didAddRuntimeClient: ({ id, app }) =>
-            app.appId === host.app
-                ? FiberMap.run(
-                      loaders,
-                      id,
-                      loadPlugin(id, app).pipe(Effect.tapCause((cause) => Effect.logError(`${plugin} failed to load in ${app.appName}`, cause))),
-                  ).pipe(Effect.asVoid)
-                : Effect.void,
-        didRemoveRuntimeClient: ({ id, app }) =>
-            app.appId === host.app
-                ? FiberMap.remove(loaders, id).pipe(Effect.andThen(Ref.update(activeSessions, HashMap.remove(id))), Effect.andThen(Effect.logInfo(`${app.appName} disconnected`)))
-                : Effect.void,
+        didAddRuntimeClient: ({ id, app }) => (app.appId === host.app ? FiberMap.run(loaders, id, loadPlugin(id, app).pipe(Effect.tapCause((cause) => Effect.logError(`${plugin} failed to load in ${app.appName}`, cause)))).pipe(Effect.asVoid) : Effect.void),
+        didRemoveRuntimeClient: ({ id, app }) => (app.appId === host.app ? FiberMap.remove(loaders, id).pipe(Effect.andThen(Ref.update(activeSessions, HashMap.remove(id))), Effect.andThen(Effect.logInfo(`${app.appName} disconnected`))) : Effect.void),
         didPluginUnloaded: ({ plugin: { pluginId, hostPlugInSessionId, appInfo } }) =>
             pluginId === plugin
                 ? Effect.andThen(

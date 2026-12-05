@@ -91,7 +91,10 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
         const { fs: files } = yield* UxpHost;
         return yield* Effect.try({ try: () => files.lstatSync(path), catch: HostError.refused(`stat of ${path}`) }).pipe(
             Effect.as(true),
-            Effect.catchIf(({ cause }) => isMissing(cause), () => Effect.succeed(false)),
+            Effect.catchIf(
+                ({ cause }) => isMissing(cause),
+                () => Effect.succeed(false),
+            ),
         );
     });
     static readonly evaluate = Effect.fnUntraced(function* (scope: Record.ReadonlyRecord<string, unknown>, code: string) {
@@ -145,10 +148,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
     static readonly restore = (target: object, snapshot: Record.ReadonlyRecord<string, unknown>) => Effect.validate(Record.toEntries(snapshot), ([key, value]) => Effect.try({ try: () => Object.assign(target, { [key]: value }), catch: HostError.refused(`restore of ${key}`) }), { discard: true }).pipe(Effect.orDie);
     static readonly preserve = Effect.fnUntraced(function* <T extends object>(target: T, replacements: Partial<T>, keys: readonly string[] = Struct.keys(replacements)) {
         const refusal = HostError.refused(`properties ${keys.join(', ')}`);
-        const snapshot = yield* Effect.acquireRelease(
-            Effect.try({ try: () => Record.fromIterableWith(keys, (key): readonly [string, unknown] => [key, Reflect.get(target, key)]), catch: refusal }),
-            (saved) => UxpHost.restore(target, saved),
-        );
+        const snapshot = yield* Effect.acquireRelease(Effect.try({ try: () => Record.fromIterableWith(keys, (key): readonly [string, unknown] => [key, Reflect.get(target, key)]), catch: refusal }), (saved) => UxpHost.restore(target, saved));
         yield* Effect.try({ try: () => Object.assign(target, replacements), catch: refusal });
         return snapshot;
     });

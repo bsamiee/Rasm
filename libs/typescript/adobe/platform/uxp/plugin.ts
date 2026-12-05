@@ -53,12 +53,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
                 Schema.decodeUnknownEffect(Entrypoints)(entrypoints),
             ]);
             const rejections = Stream.runForEach(Stream.fromEventListener<PromiseRejectionEvent>(globalThis, 'unhandledrejection'), ({ reason }) => Effect.logError('unhandled rejection', Cause.die(reason))).pipe(Effect.forkScoped, Layer.effectDiscard);
-            const runtime = ManagedRuntime.make(
-                Layer.merge(pluginLayer, rejections).pipe(
-                    Layer.provideMerge([Layer.succeed(UxpPlugin, manifest), Layer.provide(OtlpTelemetry.layerFromConfig({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]),
-                    Layer.provideMerge(hostLayer),
-                ),
-            );
+            const runtime = ManagedRuntime.make(Layer.merge(pluginLayer, rejections).pipe(Layer.provideMerge([Layer.succeed(UxpPlugin, manifest), Layer.provide(OtlpTelemetry.layerFromConfig({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]), Layer.provideMerge(hostLayer)));
             const decodeElement = Schema.decodeUnknownEffect(Schema.instanceOf(HTMLElement));
             const runPanel = <X>(effect: Effect.Effect<unknown, X, UxpHost | UxpPlugin>): Promise<void> => runtime.runPromise(effect.pipe(logFailure, Effect.asVoid));
             const paintTheme = (element: HTMLElement) => (theme: typeof UxpManifest.Theme.Type) => Effect.sync(() => Object.assign(element.style, { color: formatHex8(UxpManifest.fill(manifest.host.app, theme)) }));

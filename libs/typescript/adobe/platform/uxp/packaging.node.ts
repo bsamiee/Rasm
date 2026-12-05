@@ -55,11 +55,7 @@ const planInstall = Effect.fnUntraced(function* ({ id, name, version, host }: ty
         return { file: registryFile, text: applyEdits(text, modify(text, ['plugins', index], { ...previous, ...baseRow }, {})) };
     });
     const registeredPath = Option.flatMapNullishOr(existing, ([row]) => row.path);
-    const earlier = [
-        ...folders.filter((each) => each.startsWith(`${id}_`)).map((each) => path.join(externalFolder, each)),
-        ...Option.toArray(Option.map(registeredPath, (entryPath) => entryPath.replace(LOCAL_PLUGINS, path.dirname(externalFolder)))),
-        path.join(root, 'CEP', 'extensions', id),
-    ];
+    const earlier = [...folders.filter((each) => each.startsWith(`${id}_`)).map((each) => path.join(externalFolder, each)), ...Option.toArray(Option.map(registeredPath, (entryPath) => entryPath.replace(LOCAL_PLUGINS, path.dirname(externalFolder)))), path.join(root, 'CEP', 'extensions', id)];
     return { target, registry, earlier: Array.dedupe(earlier).filter((entryPath) => path.relative(entryPath, target) !== '') };
 });
 const listInstalled = Effect.fnUntraced(function* (app: UxpManifest['host']['app']) {
