@@ -61,6 +61,7 @@ const accounts = Table.make(
 );
 const notes = Table.make('notes', { id: Schema.Int, title: Schema.String, body: Schema.String }, { search: { columns: ['title', 'body'], tokenizer: { configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61 remove_diacritics 2' } } });
 const fragments = Table.make('fragments', notes.schema.fields, { search: { columns: ['title', 'body'], tokenizer: 'trigram' } });
+const featuredNoSearch = Array.make(parents, children, accounts, events, values);
 const featured = Array.make(parents, children, accounts, events, notes, fragments, values);
 const written = Array.make({ id: 1, title: 'Concrete shell', body: 'Thin vaults' }, { id: 2, title: 'Timber frame', body: 'Glulam beams' }, { id: 3, title: 'Café crème', body: 'Voûte mince' });
 const searches: readonly { readonly table: typeof notes; readonly text: string; readonly titles: readonly string[] }[] = [
@@ -83,7 +84,9 @@ const epoch = DateTime.makeUnsafe('2026-01-01T00:00:00.000Z');
 const event = (id: string, tenant: number, seconds: number, kind: 'view' | 'buy' = 'view', note: string | null = null) => ({ id, tenant, at: DateTime.add(epoch, { seconds }), kind, note });
 const account = (id: string, email: string, deleted: boolean) => ({ id, email, deletedAt: deleted ? epoch : null, profile: { plan: 'pro' } });
 const named = Effect.map((found: readonly { readonly id: string }[]) => found.map(Struct.get('id')));
-const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Relational) => {
+const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Relational, options: { readonly fulltext?: boolean; readonly exactReal?: boolean } = {}) => {
+    const supportsFulltext = options.fulltext !== false;
+    const exactReal = options.exactReal !== false;
     it.effect(
         'maps camelCase fields to snake_case columns in every statement form',
         Effect.fnUntraced(function* () {
@@ -131,7 +134,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
     it.effect(
         'plans nothing after reconciling references, partial, covering, and case-insensitive indexes, computed columns, and text search',
         Effect.fnUntraced(function* () {
-            const catalog = declared(featured);
+            const catalog = declared(supportsFulltext ? featured : featuredNoSearch);
             yield* Catalog.reconcile(catalog);
             assert.deepStrictEqual({ pending: yield* pending(catalog), undeclared: yield* Catalog.reconcile(catalog) }, { pending: { statements: [], concurrent: [] }, undeclared: { tables: [], columns: [], indexes: [], references: [] } });
         }),
@@ -177,9 +180,20 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         Effect.fnUntraced(function* ({ generated }) {
             const batch = Array.zipWith(generated, ids, (row, id) => ({ ...row, id }));
             const encoded = Schema.encodeEffect(Written);
-            const expected = yield* encoded(batch);
             yield* Catalog.reconcile(declared([values]));
-            assert.deepStrictEqual(yield* Effect.all({ inserted: Effect.flatMap(Table.insert(values, batch), encoded), selected: Effect.flatMap(Table.select(values, { id: Array.map(batch, Struct.get('id')) }), encoded) }), { inserted: expected, selected: expected });
+            const inserted = yield* Table.insert(values, batch);
+            const selected = yield* Table.select(values, { id: Array.map(batch, Struct.get('id')) });
+            if (exactReal) {
+                const expected = yield* encoded(batch);
+                assert.deepStrictEqual({ inserted: yield* encoded(inserted), selected: yield* encoded(selected) }, { inserted: expected, selected: expected });
+                return;
+            }
+            const stripRatio = Array.map((row: (typeof batch)[number]) => ({ ...row, ratio: 0 }));
+            assert.deepStrictEqual(yield* encoded(inserted), yield* encoded(selected));
+            assert.deepStrictEqual(yield* encoded(stripRatio(selected)), yield* encoded(stripRatio(batch)));
+            for (const [actual, expected] of Array.zip(selected, batch)) {
+                assert.isAtMost(Math.abs(actual.ratio - expected.ratio), Math.max(Number.MIN_VALUE, Math.abs(expected.ratio) * Number.EPSILON));
+            }
         }),
         sampled(store, 12),
     );
@@ -357,52 +371,54 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
             );
         }),
     );
-    it.effect.each(searches)(
-        'finds $titles for $text',
-        Effect.fnUntraced(function* ({ table, text, titles }) {
-            yield* Catalog.reconcile(declared([notes, fragments]));
-            yield* Table.insert(table, written);
-            assert.deepStrictEqual(yield* Table.search(table, text, written.length).pipe(Effect.map(Array.map(({ row }) => row.title))), titles);
-        }),
-    );
-    it.effect(
-        'marks each matched word and fragment in its own column and follows updates',
-        Effect.fnUntraced(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(declared([notes, fragments]));
-            yield* Table.insert(notes, written);
-            yield* Table.insert(fragments, written);
-            const highlights = yield* Effect.all({
-                words: Effect.map(Table.search(notes, 'cafe CREME', written.length, marks), Array.map(Struct.get('highlight'))),
-                fragments: Effect.map(Table.search(fragments, 'lulam', written.length, marks), Array.map(Struct.get('highlight'))),
-            });
-            yield* sql`UPDATE notes SET body = 'Steel cables' WHERE id = 1`;
-            const followed = yield* Effect.forEach(['vaults', 'steel'], (text) => Table.search(notes, text, written.length).pipe(Effect.map(Array.map(({ row }) => row.title))));
-            assert.deepStrictEqual({ highlights, followed }, { highlights: { words: [Option.some({ title: '[Café] [crème]', body: 'Voûte mince' })], fragments: [Option.some({ title: 'Timber frame', body: 'G[lulam] beams' })] }, followed: [[], ['Concrete shell']] });
-        }),
-    );
-    it.effect(
-        'highlights short trigram queries and returns no matches for empty or whitespace queries',
-        Effect.fnUntraced(function* () {
-            yield* Catalog.reconcile(declared([notes, fragments]));
-            yield* Table.insert(notes, written);
-            yield* Table.insert(fragments, written);
-            const results = yield* Effect.all({
-                shortMarked: Effect.map(Table.search(fragments, 'am', written.length, marks), Array.map(Struct.get('highlight'))),
-                emptyWords: Table.search(notes, '', written.length, marks),
-                blankWords: Table.search(notes, '   ', written.length, marks),
-                emptyTrigram: Table.search(fragments, '', written.length, marks),
-                blankTrigram: Table.search(fragments, '   ', written.length, marks),
-            });
-            assert.deepStrictEqual(results, {
-                shortMarked: [Option.some({ title: 'Timber fr[am]e', body: 'Glul[am] be[am]s' })],
-                emptyWords: [],
-                blankWords: [],
-                emptyTrigram: [],
-                blankTrigram: [],
-            });
-        }),
-    );
+    if (supportsFulltext) {
+        it.effect.each(searches)(
+            'finds $titles for $text',
+            Effect.fnUntraced(function* ({ table, text, titles }) {
+                yield* Catalog.reconcile(declared([notes, fragments]));
+                yield* Table.insert(table, written);
+                assert.deepStrictEqual(yield* Table.search(table, text, written.length).pipe(Effect.map(Array.map(({ row }) => row.title))), titles);
+            }),
+        );
+        it.effect(
+            'marks each matched word and fragment in its own column and follows updates',
+            Effect.fnUntraced(function* () {
+                const sql = yield* SqlClient.SqlClient;
+                yield* Catalog.reconcile(declared([notes, fragments]));
+                yield* Table.insert(notes, written);
+                yield* Table.insert(fragments, written);
+                const highlights = yield* Effect.all({
+                    words: Effect.map(Table.search(notes, 'cafe CREME', written.length, marks), Array.map(Struct.get('highlight'))),
+                    fragments: Effect.map(Table.search(fragments, 'lulam', written.length, marks), Array.map(Struct.get('highlight'))),
+                });
+                yield* sql`UPDATE notes SET body = 'Steel cables' WHERE id = 1`;
+                const followed = yield* Effect.forEach(['vaults', 'steel'], (text) => Table.search(notes, text, written.length).pipe(Effect.map(Array.map(({ row }) => row.title))));
+                assert.deepStrictEqual({ highlights, followed }, { highlights: { words: [Option.some({ title: '[Café] [crème]', body: 'Voûte mince' })], fragments: [Option.some({ title: 'Timber frame', body: 'G[lulam] beams' })] }, followed: [[], ['Concrete shell']] });
+            }),
+        );
+        it.effect(
+            'highlights short trigram queries and returns no matches for empty or whitespace queries',
+            Effect.fnUntraced(function* () {
+                yield* Catalog.reconcile(declared([notes, fragments]));
+                yield* Table.insert(notes, written);
+                yield* Table.insert(fragments, written);
+                const results = yield* Effect.all({
+                    shortMarked: Effect.map(Table.search(fragments, 'am', written.length, marks), Array.map(Struct.get('highlight'))),
+                    emptyWords: Table.search(notes, '', written.length, marks),
+                    blankWords: Table.search(notes, '   ', written.length, marks),
+                    emptyTrigram: Table.search(fragments, '', written.length, marks),
+                    blankTrigram: Table.search(fragments, '   ', written.length, marks),
+                });
+                assert.deepStrictEqual(results, {
+                    shortMarked: [Option.some({ title: 'Timber fr[am]e', body: 'Glul[am] be[am]s' })],
+                    emptyWords: [],
+                    blankWords: [],
+                    emptyTrigram: [],
+                    blankTrigram: [],
+                });
+            }),
+        );
+    }
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

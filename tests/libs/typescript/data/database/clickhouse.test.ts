@@ -292,7 +292,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
         'refuses $label',
         Effect.fnUntraced(function* ({ table, finding }) {
             const refused = yield* Effect.flip(Catalog.reconcile(declared([people, table])));
-            assert.deepStrictEqual({ refused: refused._tag === 'ReconcileError' ? refused.findings : refused, tables: yield* store.tables }, { refused: [finding], tables: [] });
+            assert.deepStrictEqual({ refused: refused._tag === 'ReconciliationError' ? refused.findings : refused, tables: yield* store.tables }, { refused: [finding], tables: [] });
         }),
     );
     it.effect(
@@ -403,8 +403,8 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
                     exists: yield* Table.exists(metrics, { count: { gt: 2 } }),
                     absent: yield* Table.exists(metrics, { count: { gt: 10 } }),
                     streamed: yield* Stream.runCollect(Table.stream(metrics, {}, { order: ['count'] })),
-                    infiniteRefusal: infiniteError._tag === 'ReconcileError' ? infiniteError.findings : infiniteError,
-                    zeroRefusal: zeroError._tag === 'ReconcileError' ? zeroError.findings : zeroError,
+                    infiniteRefusal: infiniteError._tag === 'ReconciliationError' ? infiniteError.findings : infiniteError,
+                    zeroRefusal: zeroError._tag === 'ReconciliationError' ? zeroError.findings : zeroError,
                 },
                 {
                     inserted: batch,

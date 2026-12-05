@@ -410,7 +410,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             const changed = yield* Effect.flip(Catalog.reconcile(declared([restated])));
             yield* Catalog.reconcile(declared([slugged]));
             assert.deepStrictEqual(
-                { changed: changed._tag === 'ReconcileError' ? changed.findings : changed, adopted: yield* stored('legacy'), pending: yield* pending(declared([slugged])) },
+                { changed: changed._tag === 'ReconciliationError' ? changed.findings : changed, adopted: yield* stored('legacy'), pending: yield* pending(declared([slugged])) },
                 { changed: [{ table: 'legacy', columns: ['state'], reason: { _tag: 'Retype' } }], adopted: [{ id: 'a', slug: 'kept', state: 'lower' }], pending: { statements: [], concurrent: [] } },
             );
         }),
@@ -435,12 +435,19 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             const snapshots = yield* Fiber.join(watcher).pipe(Effect.timeoutOption(Duration.seconds(2)));
             const resolver = Table.resolver(lookups);
             const configured = Pg.layerConfig({ url: Config.succeed(connected(container.getUsername(), container.getPassword())) });
-            const [streamed, resolved, infinite] = yield* Effect.all([
+            const single = Pg.layerClient({ url: connected(container.getUsername(), container.getPassword()) });
+            const singleConfigured = Pg.layerClientConfig({ url: Config.succeed(connected(container.getUsername(), container.getPassword())) });
+            const [streamed, resolved, infinite, fromSingle, fromSingleConfig] = yield* Effect.all([
                 Stream.runCollect(Table.stream(lookups, {}, { order: ['id'] })),
                 Effect.all([SqlResolver.request({ id: 'a' }, resolver), SqlResolver.request({ id: 'b' }, resolver)], { concurrency: 'unbounded' }),
                 SqlClient.SqlClient.use((client) => Effect.flip(client`SELECT 'infinity'::timestamptz AS at`)),
+                Effect.andThen(Catalog.reconcile(declared([lookups])), Table.select(lookups, {}, { order: ['id'] })).pipe(Effect.provide(single)),
+                Table.select(lookups, {}, { order: ['id'] }).pipe(Effect.provide(singleConfigured)),
             ]).pipe(Effect.provide(configured));
-            assert.deepStrictEqual({ rolled: rolled._tag, snapshots, streamed, resolved, infinite: infinite._tag }, { rolled: 'IllegalArgumentError', snapshots: Option.some([[], kept]), streamed: kept, resolved: kept, infinite: 'SqlError' });
+            assert.deepStrictEqual(
+                { rolled: rolled._tag, snapshots, streamed, resolved, infinite: infinite._tag, fromSingle, fromSingleConfig },
+                { rolled: 'IllegalArgumentError', snapshots: Option.some([[], kept]), streamed: kept, resolved: kept, infinite: 'SqlError', fromSingle: kept, fromSingleConfig: kept },
+            );
         }),
     );
 };

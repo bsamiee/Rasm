@@ -220,7 +220,7 @@ const stored = (table: string) => SqlClient.SqlClient.use((sql) => sql`SELECT * 
 const applied = ({ command }: Store, { declared: tables, retired, written = {} }: Step) =>
     SqlClient.SqlClient.use((sql) => Effect.tap(Catalog.reconcile(declared(tables, retired)), () => Effect.forEach(Record.toEntries(written), ([table, rows]) => command(sql`INSERT INTO ${sql(table)} ${sql.insert(rows)}`), { discard: true })));
 const pending = (catalog: Catalog) => Effect.map(Catalog.plan(catalog), Struct.pick(['statements', 'concurrent']));
-const findingsOf = (tables: Catalog['tables']) => Effect.map(Effect.flip(Catalog.reconcile(declared(tables))), (error) => (error._tag === 'ReconcileError' ? error.findings : error));
+const findingsOf = (tables: Catalog['tables']) => Effect.map(Effect.flip(Catalog.reconcile(declared(tables))), (error) => (error._tag === 'ReconciliationError' ? error.findings : error));
 const generated = (shape: Array.NonEmptyReadonlyArray<Sketch>) =>
     Array.map(shape, ({ columns }, table) => {
         const fields: Parameters<typeof Table.make>[1] = { id: Schema.String, ...Record.fromEntries(columns.map(({ kind, nullable }, column) => [`c${column}`, nullable ? Schema.NullOr(kinds[kind]) : kinds[kind]])) };
@@ -239,7 +239,7 @@ const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, st
         Effect.fnUntraced(function* ({ declared: tables, findings }) {
             yield* applied(store, seeded);
             const refused = yield* Effect.flip(Catalog.reconcile(declared(tables)));
-            assert.deepStrictEqual({ refused: refused._tag === 'ReconcileError' ? refused.findings : refused, tables: yield* store.tables, people: yield* stored('people') }, { refused: findings, tables: ['people', 'pets'], people: seeded.written.people });
+            assert.deepStrictEqual({ refused: refused._tag === 'ReconciliationError' ? refused.findings : refused, tables: yield* store.tables, people: yield* stored('people') }, { refused: findings, tables: ['people', 'pets'], people: seeded.written.people });
         }),
     );
     it.effect.each(bounds)(
@@ -271,7 +271,7 @@ const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, st
             const colliding = Table.make('colliding', { id: Schema.String, userId: Schema.String, user_id: Schema.String, first: Schema.String, second: Schema.String }, { renamed: { first: 'oldName', second: 'old_name' } });
             const doubled = Table.make('doubled', { id: Schema.String, a_b: Schema.String, a: Schema.String, b: Schema.String }, { indexes: [{ columns: ['a_b'] }, { columns: ['a', 'b'] }] });
             const mismatched = Table.make('mismatched', { id: Schema.String, first: Schema.String, second: Schema.String }, { references: [{ columns: ['first', 'second'], table: people }] });
-            const arity = yield* Effect.map(Effect.flip(Catalog.reconcile(declared([people, mismatched]))), (error) => (error._tag === 'ReconcileError' ? error.findings.filter(({ reason }) => reason._tag === 'Unsupported' && reason.refusal === 'referenceArity') : error));
+            const arity = yield* Effect.map(Effect.flip(Catalog.reconcile(declared([people, mismatched]))), (error) => (error._tag === 'ReconciliationError' ? error.findings.filter(({ reason }) => reason._tag === 'Unsupported' && reason.refusal === 'referenceArity') : error));
             assert.deepStrictEqual(
                 {
                     duplicateTable: yield* findingsOf([people, alternate]),

@@ -38,7 +38,11 @@ const domains: readonly { readonly field: keyof typeof whole; readonly refused: 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const tables: Store['tables'] = SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' ORDER BY name`, Array.map(Struct.get('name'))));
-const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Store) => {
+const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Store, options: { readonly fulltext?: boolean } = {}) => {
+    const activeRefusals =
+        options.fulltext === false
+            ? refusals.map((entry) => (entry.table === lettered ? { label: 'text search on an engine without FTS5', table: lettered, finding: { table: 'notes', columns: ['title'], reason: { _tag: 'Unsupported', refusal: 'fulltext' } } } : entry))
+            : refusals;
     it.effect(
         'stores each schema kind in a STRICT column of the SQLite type that holds it, and a declared table without rowid',
         Effect.fnUntraced(function* () {
@@ -80,11 +84,11 @@ const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store:
             assert.deepStrictEqual({ fault: store.fault(error), stored: yield* stored('settings') }, { fault: store.check, stored: [whole] });
         }),
     );
-    it.effect.each(refusals)(
+    it.effect.each(activeRefusals)(
         'refuses $label',
         Effect.fnUntraced(function* ({ table, finding }) {
             const refused = yield* Effect.flip(Catalog.reconcile(declared([table])));
-            assert.deepStrictEqual({ refused: refused._tag === 'ReconcileError' ? refused.findings : refused, tables: yield* store.tables }, { refused: [finding], tables: [] });
+            assert.deepStrictEqual({ refused: refused._tag === 'ReconciliationError' ? refused.findings : refused, tables: yield* store.tables }, { refused: [finding], tables: [] });
         }),
     );
     it.effect(
@@ -159,7 +163,7 @@ const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store:
                 {
                     rebuilt: yield* stored('named_auto'),
                     sequenceRows,
-                    refused: refused._tag === 'ReconcileError' ? refused.findings : refused,
+                    refused: refused._tag === 'ReconciliationError' ? refused.findings : refused,
                 },
                 {
                     rebuilt: [{ id: 1, autoincrement: 'next' }],

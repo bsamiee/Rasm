@@ -4,7 +4,7 @@ import { assert, layer } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { SqliteNode } from '@rasm/database/sqlite-node';
 import { Table } from '@rasm/database/table';
-import { Cause, Config, Deferred, Duration, Effect, Fiber, FileSystem, Function, Layer, Predicate, Schema, Stream } from 'effect';
+import { Cause, Config, Deferred, Duration, Effect, Equal, Fiber, FileSystem, Function, Layer, Predicate, Schema, Stream } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
 import { pending, reconciling } from '#/reconciling';
 import { type Relational, rows } from '#/rows';
@@ -35,17 +35,22 @@ layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(services)), 
             yield* Table.insert(records, [{ id: 'saved' }]).pipe(Effect.provide(opened));
             const readonlyFailed = yield* SqliteNode.layer({ filename: join(missingDir, 'ro.sqlite'), readonly: true }).pipe(Layer.build, Effect.flip);
             const missingCreated = yield* FileSystem.FileSystem.use((fs) => fs.exists(missingDir));
-            assert.deepStrictEqual(
+            const readonlyRows = yield* Table.select(records, { id: ['saved'] }).pipe(Effect.provide(Catalog.layer(catalog, SqliteNode.layer({ filename, readonly: true }))));
+            assert.deepStrictEqual<unknown>(
                 {
                     ...(yield* Effect.all({ rows: Table.select(records, { id: ['saved'] }), pending: pending(catalog) }).pipe(Effect.provide(Layer.fresh(opened)))),
+                    readonlyRows,
                     readonlyError: readonlyFailed._tag,
                     missingCreated,
+                    tableEqual: Equal.equals(records.rename(Function.identity), records),
                 },
                 {
                     rows: [{ id: 'saved' }],
                     pending: { statements: [], concurrent: [] },
+                    readonlyRows: [{ id: 'saved' }],
                     readonlyError: 'SqlError',
                     missingCreated: false,
+                    tableEqual: true,
                 },
             );
         }, Effect.provide(services)),
@@ -122,7 +127,7 @@ layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(services)), 
             const snapshots = yield* Fiber.join(watcher);
             const tempOpened = yield* Table.insert(records, [{ id: 'tmp' }]).pipe(Effect.provide(Catalog.layer(catalog, SqliteNode.layerConfig({ filename: Config.succeed('') }))));
             const uriOpened = yield* Table.insert(records, [{ id: 'uri' }]).pipe(Effect.provide(Catalog.layer(catalog, SqliteNode.layer({ filename: 'file:sqlite_node_uri?mode=memory&cache=shared' }))));
-            assert.deepStrictEqual({ rolled: rolled._tag, snapshots, tempOpened, uriOpened }, { rolled: 'IllegalArgumentError', snapshots: [[], [{ id: 'kept' }]], tempOpened: [{ id: 'tmp' }], uriOpened: [{ id: 'uri' }] });
+            assert.deepStrictEqual<unknown>({ rolled: rolled._tag, snapshots, tempOpened, uriOpened }, { rolled: 'IllegalArgumentError', snapshots: [[], [{ id: 'kept' }]], tempOpened: [{ id: 'tmp' }], uriOpened: [{ id: 'uri' }] });
         }, Effect.provide(services)),
     );
 });
