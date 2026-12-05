@@ -8,10 +8,13 @@
     "include": ["site", "editor", "media", "model", ".storybook/preview.ts"],
     "references": [
         {
-            "path": "../../../libs/typescript/web/react-controls/tsconfig.lib.json"
+            "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json"
         },
         {
-            "path": "../../../libs/typescript/data/format"
+            "path": "../../../libs/typescript/observability/telemetry/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../libs/typescript/web/react-controls/tsconfig.lib.json"
         },
         {
             "path": "../../../libs/typescript/data/object-storage/tsconfig.lib.json"
@@ -20,13 +23,16 @@
             "path": "../../../libs/typescript/web/media/tsconfig.lib.json"
         },
         {
-            "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json"
+            "path": "../../../libs/typescript/data/format"
         },
         {
             "path": "../../../libs/typescript/developer/vite"
         },
         {
             "path": "../../../tests/support/typescript"
+        },
+        {
+            "path": "../../../libs/typescript/graphics/iconography"
         }
     ],
     "nx": {

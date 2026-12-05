@@ -531,6 +531,9 @@ catalogs:
     postcss:
       specifier: 8.5.34
       version: 8.5.34
+    property-information:
+      specifier: 7.2.0
+      version: 7.2.0
     publint:
       specifier: 0.3.25
       version: 0.3.25
@@ -585,6 +588,9 @@ catalogs:
     structured-headers:
       specifier: 2.1.1
       version: 2.1.1
+    style-to-js:
+      specifier: 2.0.2
+      version: 2.0.2
     stylelint:
       specifier: 18.2.0
       version: 18.2.0
@@ -1797,6 +1803,9 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 'catalog:'
         version: 1.45.0
+      '@rasm/telemetry':
+        specifier: workspace:*
+        version: link:../../observability/telemetry
       http-message-sig:
         specifier: 'catalog:'
         version: 0.3.0
@@ -1816,6 +1825,9 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 'catalog:'
         version: 1.45.0
+      '@rasm/telemetry':
+        specifier: workspace:*
+        version: link:../../observability/telemetry
     devDependencies:
       effect:
         specifier: 'catalog:'
@@ -1957,9 +1969,15 @@ importers:
       parse5:
         specifier: 'catalog:'
         version: 8.1.1
+      property-information:
+        specifier: 'catalog:'
+        version: 7.2.0
       structured-headers:
         specifier: 'catalog:'
         version: 2.1.1
+      style-to-js:
+        specifier: 'catalog:'
+        version: 2.0.2
     devDependencies:
       '@cloudflare/build-output-utils':
         specifier: 'catalog:'
@@ -10198,6 +10216,9 @@ packages:
     resolution: {integrity: sha512-7PnF4oN3CvZF23ADhA5wRaYEQpJ8qygSkbtTXWBeXWXmEVRXK+1ITciHWwHhsjv1TmW0MgacIv6hEi5pX5NQdA==}
     engines: {node: '>=10'}
 
+  inline-style-parser@0.2.9:
+    resolution: {integrity: sha512-IttN8BqKLxzUrnTqHI+/hwAJQItBAUjdoHERCDv+oOuX48VP6bzW8+QjOXSfoevzq3YrYAwX1uLHp8TqO9yIeg==}
+
   is-arguments@1.2.0:
     resolution: {integrity: sha512-7bVbi0huj/wrIAOzb8U1aszg9kdi3KN/CyU19CTI7tAoZYEZoL9yCDXpbXN+uPsuWnP02cyug1gleqq+TU+YCA==}
     engines: {node: '>= 0.4'}
@@ -11061,6 +11082,9 @@ packages:
     resolution: {integrity: sha512-WPn+h9RGEExOKdu4bsF4HksG/uzd3cFq3MFtq8PsFeExPse5Ha/VOjQNyHhjboBFwGXGev6muJYTSPAOkROq2g==}
     engines: {node: '>=18'}
 
+  property-information@7.2.0:
+    resolution: {integrity: sha512-IAtzIB6sUiWaJYrX9smp3V46pBGbBeLFRGdh25kg1334VcBlD8HzhPeNIWQH9zhGmo2itIe25EHt9dQP7G5hmg==}
+
   proto3-json-serializer@3.0.4:
     resolution: {integrity: sha512-E1sbAYg3aEbXrq0n1ojJkRHQJGE1kaE/O6GLA94y8rnJBfgvOPTOd1b9hOceQK1FFZI9qMh1vBERCyO2ifubcw==}
     engines: {node: '>=18'}
@@ -11554,6 +11578,12 @@ packages:
 
   stubs@3.0.0:
     resolution: {integrity: sha512-PdHt7hHUJKxvTCgbKX9C1V/ftOcjJQgz8BZwNfV5c4B6dcGqlpelTbJ999jBGZ2jYiPAwcX5dP6oBwVlBlUbxw==}
+
+  style-to-js@2.0.2:
+    resolution: {integrity: sha512-ctgbFvvi406Jvhi/s6TJtX6XYYCCTg6POgsL+SLmrl2RHFgwulepqtYPrtKuEmT8kmyk/+fxfNzuhRLO4zsASg==}
+
+  style-to-object@2.0.2:
+    resolution: {integrity: sha512-QmbXPUylqU80HAgTOJeEOdbA40W9KtxmjMhQy+tq+b8F2aoh3aQLuy82hh2jm2qsC9hR9eI0+eQidTMydKcqRA==}
 
   stylelint-config-recess-order@7.10.2:
     resolution: {integrity: sha512-KZZTagoOcnqljXAeNeyFR7p+gs5axByiCbMdjx3KY2erCgSg79yZf/zL2DwVTfZwi6qS8t/mhlpxF+zo4Ru19A==}
@@ -17911,6 +17941,8 @@ snapshots:
 
   ini@2.0.0: {}
 
+  inline-style-parser@0.2.9: {}
+
   is-arguments@1.2.0:
     dependencies:
       call-bound: 1.0.4
@@ -18864,6 +18896,8 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  property-information@7.2.0: {}
+
   proto3-json-serializer@3.0.4:
     dependencies:
       protobufjs: 7.6.6
@@ -19426,6 +19460,14 @@ snapshots:
   structured-headers@2.1.1: {}
 
   stubs@3.0.0: {}
+
+  style-to-js@2.0.2:
+    dependencies:
+      style-to-object: 2.0.2
+
+  style-to-object@2.0.2:
+    dependencies:
+      inline-style-parser: 0.2.9
 
   stylelint-config-recess-order@7.10.2(stylelint-order@9.0.0(stylelint@18.2.0))(stylelint@18.2.0):
     dependencies:

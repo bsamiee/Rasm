@@ -13,6 +13,9 @@
             "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json"
         },
         {
+            "path": "../../../libs/typescript/observability/telemetry/tsconfig.lib.json"
+        },
+        {
             "path": "../../../libs/typescript/developer/vite"
         }
     ]

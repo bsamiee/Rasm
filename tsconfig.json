@@ -352,6 +352,27 @@
         },
         {
             "path": "./tests/products/apps/chrome/varaq"
+        },
+        {
+            "path": "./libs/typescript/events/cloudevents"
+        },
+        {
+            "path": "./libs/typescript/events/contracts"
+        },
+        {
+            "path": "./tests/libs/typescript/system/process"
+        },
+        {
+            "path": "./tests/libs/typescript/graphics/vector"
+        },
+        {
+            "path": "./tests/libs/typescript/graphics/color"
+        },
+        {
+            "path": "./libs/typescript/graphics/vector"
+        },
+        {
+            "path": "./libs/typescript/graphics/color"
         }
     ]
 }
