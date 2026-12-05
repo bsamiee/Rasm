@@ -1245,7 +1245,7 @@ extension ActionStep {
                 let position: [Double] = scrolled?.position ?? []
                 let readBack: ReadBack = position.isEmpty ? ReadBack(contact: contact, edges: edges) : .position(before: position)
                 let served: Bool = landing.map { landing in landing.owner != process && landing.element != nil } == true
-                let fronted: pid_t? = try WindowServerConnection.focusedProcesses().front.get()
+                let fronted: pid_t? = try WindowServerConnection.frontProcess()
                 let plain: Bool =
                     (from == .accessibility || served && fronted != process) && contact == .button(.left) && samples.count == 1
                     && edges == everyEdge && schedule.count == 1 && modifiers.isEmpty && hold == .zero
@@ -1423,9 +1423,9 @@ extension ActionStep {
                 }
                 let clickState: Int64 = timeline.last { _, event in [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) }?.event.getIntegerValueField(.mouseEventClickState) ?? 1
                 let listed: Set<CGWindowID> = try hosted()
-                let fronted: pid_t? = try WindowServerConnection.focusedProcesses().front.get()
+                let fronted: pid_t? = try WindowServerConnection.frontProcess()
                 let ahead: Bool = summoning && fronted == process
-                if summoning { try ForegroundGrant.shared.permit(process).get() }
+                if summoning { try await ForegroundGrant.shared.permit(process).get() }
                 let fronts: AsyncStream<ApplicationSession.Message>? = if ahead { await session.messages() } else { nil }
                 let pointed: Input.Sample? = pressing ? inputs.first?.path.first : nil
                 let under: HitTarget? = try pointed.flatMap { (pointed: Input.Sample) throws(ApplicationFailure) -> HitTarget? in
@@ -1463,7 +1463,7 @@ extension ActionStep {
                 if let fronts, shown.isStrictSubset(of: listed) {
                     _ = try await session.next({ change in change[case: \.frontmost] == false ? () : nil }, in: fronts, clock: clock)
                 }
-                let raised: Bool = try WindowServerConnection.focusedProcesses().front.get() == process
+                let raised: Bool = try WindowServerConnection.frontProcess() == process
                 activation =
                     switch (shown == listed, raised, ahead) {
                         case (false, true, _): .foreground
@@ -1715,13 +1715,13 @@ extension ApplicationSession {
         let diagnosis: Diagnosis?
         let written: EncodedResult<[URL]>
         let pasteboard: EncodedResult<Pasteboard>?
-        let frames: EncodedResult<[KeyFrame]>?
+        let frames: EncodedResult<[Recording.KeyFrame]>?
         let released: [ApplicationFailure]
     }
 
     package nonisolated func perform(
         steps: [ActionStep],
-        record: RecordingOptions?,
+        record: Recording.Options?,
     ) async throws(ApplicationFailure) -> PerformedAction {
         try LoginSession.require("acting")
         let pid = instance.process.pid
@@ -1731,11 +1731,11 @@ extension ApplicationSession {
                 excluding: { application in application.processIdentifier == pid },
                 { () async in
                     guard let record else {
-                        return (await Result { () async throws(ApplicationFailure) in try await act(steps) }, Result<[KeyFrame], ApplicationFailure>?.none, ApplicationFailure?.none)
+                        return (await Result { () async throws(ApplicationFailure) in try await act(steps) }, Result<[Recording.KeyFrame], ApplicationFailure>?.none, ApplicationFailure?.none)
                     }
-                    return await self.record(record.source, keyFrames: record.keyFrameLimit, longestSide: record.longestSide) {
+                    return await self.record(record.source, keyFrames: record.keyFrameLimit, longestSide: record.longestSide, runBodyOnStreamFailure: true) {
                         (began: @escaping @Sendable (Int) -> Void) async throws(ApplicationFailure) in try await self.act(steps, stepping: began)
-                    } as (Result<_, ApplicationFailure>, Result<[KeyFrame], ApplicationFailure>?, ApplicationFailure?)
+                    } as (Result<_, ApplicationFailure>, Result<[Recording.KeyFrame], ApplicationFailure>?, ApplicationFailure?)
                 },
             )
         }

@@ -70,13 +70,13 @@ enum AutomationRequest: Decodable, Sendable {
     case intern(instance: ProcessInstance, locators: [Locator])
     case installationsOpening(document: URL)
     case launch(url: URL, documents: [URL], arguments: [String], environment: [String: String], new: Bool, opening: [String: AppleEventValue])
-    case act(instance: ProcessInstance, steps: [ActionStep], record: RecordingOptions?)
+    case act(instance: ProcessInstance, steps: [ActionStep], record: Recording.Options?)
     case activate(instance: ProcessInstance)
     case quit(instance: ProcessInstance, mode: ApplicationSession.QuitMode)
     case dictionary(url: URL)
     case execute(instance: ProcessInstance, arguments: [String: AppleEventValue])
-    case capture(instance: ProcessInstance, source: CaptureSource, longestSide: LongestSide?, mode: CaptureMode)
-    case scale(image: Data, longestSide: LongestSide)
+    case capture(instance: ProcessInstance, source: Capture.Source, longestSide: Capture.LongestSide?, mode: Capture.Mode)
+    case scale(image: Data, longestSide: Capture.LongestSide)
     case diagnostics(application: Application?, folders: [LogLine.Folder], since: Double?, limit: UInt, find: String?)
 }
 
@@ -216,10 +216,10 @@ extension AutomationRequest {
                     do { try await Task.sleep(for: duration) } catch { throw ApplicationFailure(subject: "recording", reason: .cancelled) }
                 }
                 try recorded.value.get()
-                return try .value(CaptureResult(frames: recorded.frames.get().map { frame in EncodedResult(Result<KeyFrame, Never>.success(frame)) }, restored: recorded.restored))
+                return try .value(CaptureResult(frames: recorded.frames.get().map { frame in EncodedResult(Result<Recording.KeyFrame, Never>.success(frame)) }, restored: recorded.restored))
             case .scale(let image, let longestSide):
-                let scaled = try image.scale(longestSide: longestSide)
-                return try .value(Scaled(png: scaled.png(), width: scaled.width, height: scaled.height))
+                let scaled = try Capture.scale(image, longestSide: longestSide)
+                return try .value(Scaled(png: Capture.png(of: scaled), width: scaled.width, height: scaled.height))
             case .diagnostics(let application, let folders, let since, let limit, let find):
                 return try await .value(
                     sessions.diagnostics(

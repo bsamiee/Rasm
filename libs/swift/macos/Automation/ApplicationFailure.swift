@@ -53,7 +53,7 @@ package struct ApplicationFailure: ModuleError, Equatable {
         case unmatched(Unmatched)
     }
 
-    package enum Call: Sendable {
+    enum Call: Sendable {
         case read
         case action
     }
@@ -75,7 +75,8 @@ package struct ApplicationFailure: ModuleError, Equatable {
             case .foundation(let error): [NSUnderlyingErrorKey: error]
             case .unmatched(let miss): [NSUnderlyingErrorKey: miss]
             case .privacy(let failure): [NSUnderlyingErrorKey: failure]
-            case .alreadyRunning, .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen, .disabled, .secureField, .readBack, .noChangeSeen, .refused, .undelivered,
+            case .undelivered(let routes): [NSMultipleUnderlyingErrorsKey: Array(routes.values)]
+            case .alreadyRunning, .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen, .disabled, .secureField, .readBack, .noChangeSeen, .refused,
                 .systemShortcut, .frontElsewhere, .keyFocusElsewhere, .covered, .closedToCapture, .invalidValue, .pastReplyDeadline, .frontListHeld, .outsideWindow, .absent,
                 .noBackingStore, .spansDisplays, .outsideDisplays, .noEncoder, .notOnConsole, .screenLocked, .displayAsleep, .accessibility, .windowServer, .cancelled:
                 [:]
@@ -105,12 +106,21 @@ extension ApplicationFailure {
         self.init(subject: subject, reason: (cause as? Errno).map(Reason.system) ?? .foundation(cause as NSError))
     }
 
-    init(_ error: AXError, subject: String, process: pid_t?, call: Call = .read, otherwise: (() -> Self)? = nil) {
-        let classified: Bool = [AXError.cannotComplete, AXError.invalidUIElement].contains(error)
-        let probe = { (process: pid_t) -> Result<ProcessInstance, Errno> in Result(catching: { () throws(Errno) -> ProcessInstance in try ProcessInstance(of: process) }) }
-        let probed: Result<ProcessInstance, Errno>? = classified ? process.map(probe) : nil
-        let gone: Result<ProcessInstance, Errno> = .failure(.noSuchProcess)
-        let exited: Bool = probed == gone
+    init(_ error: AXError, subject: String, process: pid_t?, instance: ProcessInstance? = nil, call: Call = .read, otherwise: (() -> Self)? = nil) {
+        let classified: Bool = error == .cannotComplete || error == .invalidUIElement
+        let exited: Bool
+        if classified {
+            if let instance {
+                exited = instance.hasExited
+            } else if let process {
+                let probed: Result<ProcessInstance, Errno> = Result { () throws(Errno) in try ProcessInstance(of: process) }
+                exited = probed == .failure(.noSuchProcess)
+            } else {
+                exited = false
+            }
+        } else {
+            exited = false
+        }
         let refused: () -> Self = otherwise ?? { Self(subject: subject, reason: .accessibility(error)) }
         self =
             switch (error, exited, call) {

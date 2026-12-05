@@ -1,5 +1,4 @@
 import AppKit
-import CasePaths
 import Encoding
 import Foundation
 import UniformTypeIdentifiers
@@ -8,7 +7,6 @@ import UniformTypeIdentifiers
 
 package struct Locator: Codable, Hashable, Sendable {
     struct Step: Codable, Hashable, Sendable {
-        @CasePathable
         enum Key: Codable, Hashable, Sendable {
             case identifier(value: String)
             case document(type: String, url: URL?)
@@ -16,6 +14,19 @@ package struct Locator: Codable, Hashable, Sendable {
             case sole
             case members
             indirect case offset(from: Step?, by: Int)
+
+            var isDocument: Bool { if case .document = self { true } else { false } }
+
+            fileprivate var level: Int {
+                switch self {
+                    case .identifier: 0
+                    case .document: 1
+                    case .label: 2
+                    case .sole: 3
+                    case .members: 4
+                    case .offset: 5
+                }
+            }
 
             static func document(at url: URL) -> Self { .document(type: (UTType(filenameExtension: url.pathExtension, conformingTo: .item) ?? .item).identifier, url: url) }
 
@@ -65,13 +76,18 @@ package struct Locator: Codable, Hashable, Sendable {
         }
 
         static func distinguish(_ siblings: [(role: NSAccessibility.Role, keys: [Key])]) -> [Self] {
-            let keyed: [Int: Self] = Key.allCasePaths.reduce(into: [:]) { keyed, level in
-                let open: [(index: Int, step: Self)] = siblings.indices.compactMap { (index: Int) -> (index: Int, step: Self)? in
-                    guard keyed[index] == nil, let key = siblings[index].keys.first(where: { (key: Key) -> Bool in key.is(level) }) else { return nil }
-                    return (index: index, step: Self(role: .element(siblings[index].role), key: key))
+            var keyed: [Int: Self] = [:]
+            keyed.reserveCapacity(siblings.count)
+            for level in 0..<5 {
+                var open: [(index: Int, step: Self)] = []
+                for index in siblings.indices where keyed[index] == nil {
+                    guard let key = siblings[index].keys.first(where: { key in key.level == level }) else { continue }
+                    open.append((index: index, step: Self(role: .element(siblings[index].role), key: key)))
                 }
+                if open.isEmpty { continue }
                 let counts: [Self: Int] = Dictionary(open.map { entry in (entry.step, 1) }, uniquingKeysWith: +)
                 for entry in open where counts[entry.step] == 1 { keyed[entry.index] = entry.step }
+                if keyed.count == siblings.count { break }
             }
             return siblings.indices.reduce(into: (steps: [Self](), reference: Self?.none, offsets: [NSAccessibility.Role: Int]())) { walk, index in
                 let role: NSAccessibility.Role = siblings[index].role
@@ -89,6 +105,7 @@ package struct Locator: Codable, Hashable, Sendable {
     }
 
     private static let encoder: JSONEncoder = JSONLines.encoder
+    private static let decoder = JSONDecoder()
 
     let steps: [Step]
 
@@ -113,5 +130,5 @@ package struct Locator: Codable, Hashable, Sendable {
 }
 
 extension Locator {
-    package init(from decoder: any Decoder) throws { steps = try JSONDecoder().decode([Step].self, from: Data(decoder.singleValueContainer().decode(String.self).utf8)) }
+    package init(from decoder: any Decoder) throws { steps = try Self.decoder.decode([Step].self, from: Data(decoder.singleValueContainer().decode(String.self).utf8)) }
 }

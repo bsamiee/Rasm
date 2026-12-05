@@ -419,11 +419,9 @@ package actor ApplicationSession {
     private func reorder() {
         let process: pid_t = instance.process.pid
         let front: pid_t?
-        switch WindowServerConnection.focusedProcesses().front {
-            case .success(let read): front = read
-            case .failure(let failure):
-                send(.failure(failure))
-                return
+        do throws(ApplicationFailure) { front = try WindowServerConnection.frontProcess() } catch {
+            send(.failure(error))
+            return
         }
         let normal: [InstanceState.Window]
         do throws(ApplicationFailure) { normal = try InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements]).filter { row in row.layer == CGWindowLevelForKey(.normalWindow) } } catch
@@ -644,7 +642,7 @@ package actor ApplicationSession {
         let documented: [Locator] = open.values.map(\.locator).filter { held in held != held.stored }
         let documents: [Locator: [Locator]] = Dictionary(grouping: documented) { held in held.stored }
         return locators.map { locator in
-            let index: Int? = locator.steps.firstIndex { step in step.key.is(\.document) }
+            let index: Int? = locator.steps.firstIndex { step in step.key.isDocument }
             let live: [Locator] = index.flatMap { index in documents[Locator(steps: Array(locator.steps[...index]))] } ?? []
             return intern(live.count == 1 ? Locator(steps: live[0].steps + locator.steps.dropFirst((index ?? 0) + 1)) : locator)
         }
@@ -754,7 +752,8 @@ package actor ApplicationSession {
             extras: app.values[.extrasMenuBar]?.element,
             page: page,
         )
-        let (described, hollow): (Set<CGWindowID>, [CGWindowID: Int]) = (read.described, read.opaqueContainers)
+        let described: Set<CGWindowID> = read.described
+        let hollow: [CGWindowID: Int] = read.opaqueContainers(excluding: described)
         let served: [(id: Int, host: Int?)] = try read.windows.filter { row in row.remote != nil && !described.contains(row.number) }.map {
             (row: InstanceState.Window) throws(ApplicationFailure) -> (id: Int, host: Int?)? in
             let server: pid_t? = try row.remote.flatMap { (remote: CGWindowID) throws(ApplicationFailure) -> pid_t? in
@@ -961,7 +960,7 @@ package actor ApplicationSession {
         let read = Result { () throws(ApplicationFailure) -> InstanceState.Activity in
             let thread: MainThread
             do throws(Errno) { thread = try MainThread(of: instance.process) } catch { throw ApplicationFailure(subject: subject, reason: .system(error)) }
-            let pending: Duration? = try serial.flatMap { serial throws(ApplicationFailure) -> Duration? in try pendingEventAge(of: serial) }
+            let pending: Duration? = try serial.flatMap { serial throws(ApplicationFailure) -> Duration? in try serial.pendingEventAge() }
             let held: Bool = [.stopped, .traced].contains(thread.state) || pending != nil
             let standing: Bool = state[case: \.running]?.status.is(\.unresponsive) == true
             let inFlight: Duration? = [unanswered, sampling?.began].compactMap(\.self).min().map { began in began.duration(to: .now) }
@@ -1140,8 +1139,8 @@ package actor ApplicationSession {
         let subject = "activating \(instance.application.name)"
         let ahead: Bool = instance.application.isActive
         let activations: AsyncStream<Message> = messages()
-        try ForegroundGrant.shared.permit(instance.process.pid).get()
-        let front: NSRunningApplication = try WindowServerConnection.focusedProcesses().front.get().flatMap(NSRunningApplication.init(processIdentifier:)) ?? .current
+        try await ForegroundGrant.shared.permit(instance.process.pid).get()
+        let front: NSRunningApplication = try WindowServerConnection.frontProcess().flatMap(NSRunningApplication.init(processIdentifier:)) ?? .current
         guard ahead || instance.application.activate(from: front, options: []) else { throw ApplicationFailure(subject: subject, reason: .refused) }
         let seen: Void? = if ahead { () } else { try await next({ change in change[case: \.frontmost] == true ? () : nil }, in: activations, clock: clock) }
         guard seen != nil else { throw ApplicationFailure(subject: subject, reason: .noChangeSeen) }
@@ -1213,7 +1212,7 @@ package actor ApplicationSession {
     ) async throws(ApplicationFailure) -> (value: Value, activation: ActivationState?, restored: ApplicationFailure?) {
         guard let ref else { return (try await body([]), nil, nil) }
         let process: pid_t = instance.process.pid
-        let front: NSRunningApplication? = try WindowServerConnection.focusedProcesses().front.get().flatMap(NSRunningApplication.init(processIdentifier:))
+        let front: NSRunningApplication? = try WindowServerConnection.frontProcess().flatMap(NSRunningApplication.init(processIdentifier:))
         var levels: [(container: Container?, activation: ActivationState?, keeping: Bool)] = []
         let value: Result<Value, ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> Value in
             while let level = try await self.popUp(toward: ref, by: opening, keeping: keeping, past: levels.count, clock: clock) { levels.append(level) }
@@ -1226,7 +1225,7 @@ package actor ApplicationSession {
         let standing: Bool = kept || levels.contains { level in level.container.map { container in container.kind != .menu } == true }
         let restoring: Result<Bool?, ApplicationFailure> = await withTaskCancellationShield {
             await Result { () async throws(ApplicationFailure) -> Bool? in
-                let fronted: pid_t? = try WindowServerConnection.focusedProcesses().front.get()
+                let fronted: pid_t? = try WindowServerConnection.frontProcess()
                 guard !standing, let front, front.processIdentifier != process, fronted == process else { return nil }
                 let activations = await self.messages()
                 guard front.activate(from: self.instance.application, options: []) else { return false }
@@ -1246,7 +1245,7 @@ package actor ApplicationSession {
             }
         let presented: Value = try value.get()
         let shown: [ActivationState] = levels.compactMap(\.activation)
-        let fronted: pid_t? = try WindowServerConnection.focusedProcesses().front.get()
+        let fronted: pid_t? = try WindowServerConnection.frontProcess()
         let ahead: Bool = standing && !shown.isEmpty && front?.processIdentifier != process && fronted == process
         let stated: ActivationState? = ahead ? .foreground : shown.first { held in held == .foreground } ?? shown.first
         let activation: ActivationState? = back.map(ActivationState.restored(back:)) ?? stated

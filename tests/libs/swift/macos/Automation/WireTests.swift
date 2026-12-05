@@ -84,7 +84,7 @@ struct WireTests {
     @Test
     func readsEachCaptureSourceTheTypeScriptSideWritesByItsTag() throws {
         expectNoDifference(
-            try read([CaptureSource].self, #"[{"_tag":"windows","numbers":[12,13]},{"_tag":"element","ref":5},{"_tag":"region","frame":[[10,20],[300,200]]}]"#),
+            try read([Capture.Source].self, #"[{"_tag":"windows","numbers":[12,13]},{"_tag":"element","ref":5},{"_tag":"region","frame":[[10,20],[300,200]]}]"#),
             [.windows(numbers: [12, 13]), .element(ref: 5), .region(frame: CGRect(x: 10, y: 20, width: 300, height: 200))],
         )
     }

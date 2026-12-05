@@ -48,7 +48,7 @@ struct InterfaceSnapshot: Encodable, Sendable {
         let control: Locator
     }
 
-    enum Condition: CaseTagged, Sendable {
+    enum Condition: CaseTagged, Equatable, Sendable {
         case value(at: Locator, value: AttributeValue.Scalar)
         case documents(held: Bool)
         case modal(at: Locator?)
@@ -95,24 +95,28 @@ struct InterfaceSnapshot: Encodable, Sendable {
         cancel = container.cancel.map(locator)
         close = container.close.map(locator)
         controls = keyed.mapValues { control in ControlDescriptor(control, locator: locator) }
-        if let last, (last.kind, last.title, last.modal, last.layer) == (kind, title, modal, layer),
-            (last.default, last.cancel, last.close, last.controls) == (self.default, cancel, close, controls)
-        {
-            return nil
-        }
         let held: [URL] = open.values.compactMap(\.document)
         let chosen: [Condition] = sequence(first: container) { scope in scope.parent.flatMap { parent in open[parent] } }.prefix(open.count + 1).flatMap(\.controls)
             .compactMap { control in
                 [Control.Kind.choice, .toggle].contains(control.kind) ? control.value?.scalar.map { value in Condition.value(at: control.locator, value: value) } : nil
             }
+        let conditions: [Condition] = chosen + [.documents(held: !held.isEmpty), .modal(at: open.values.last { shown in shown.modal && shown.prompting }?.locator)]
+        let layout: [String: CGRect] = (container.frame?.origin).map { origin in keyed.compactMapValues { control in control.frame?.offsetBy(dx: -origin.x, dy: -origin.y) } } ?? [:]
+        let values: [String: AttributeValue.Scalar] = keyed.compactMapValues { control in control.kind.valued ? control.value?.scalar : nil }
+        if let last, (last.kind, last.title, last.modal, last.layer) == (kind, title, modal, layer),
+            (last.default, last.cancel, last.close, last.controls) == (self.default, cancel, close, controls),
+            (last.conditions, last.layout, last.values) == (conditions, layout, values)
+        {
+            return nil
+        }
         size = container.frame?.size
         opened = last?.opened ?? at
         self.at = at
         truncated = container.truncated
         self.opener = opener.map { opener in Opener(container: locator(opener.container), control: opener.control.locator) }
         documents = OrderedSet(held.flatMap { url in url.isFileURL ? [url.path(percentEncoded: false), url.absoluteString] : [url.absoluteString] })
-        conditions = chosen + [.documents(held: !held.isEmpty), .modal(at: open.values.last { shown in shown.modal && shown.prompting }?.locator)]
-        layout = (container.frame?.origin).map { origin in keyed.compactMapValues { control in control.frame?.offsetBy(dx: -origin.x, dy: -origin.y) } } ?? [:]
-        values = keyed.compactMapValues { control in control.kind.valued ? control.value?.scalar : nil }
+        self.conditions = conditions
+        self.layout = layout
+        self.values = values
     }
 }
