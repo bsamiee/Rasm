@@ -1,11 +1,13 @@
-import { ErrorReporter, type LogLevel, Predicate, Record, Schema, String, Struct } from 'effect';
+import { ErrorReporter, type LogLevel, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
+const Detail = Schema.optionalKey(Schema.NonEmptyString.check(Schema.isTrimmed()));
+
 class IconographyError extends Schema.TaggedError<IconographyError, { readonly brand: unique symbol }>()('IconographyError', {
     reason: Schema.TaggedUnion({
-        Unreadable: { detail: Schema.optionalKey(Schema.NonEmptyString) },
-        Unsupported: { detail: Schema.optionalKey(Schema.NonEmptyString) },
+        Unreadable: { detail: Detail },
+        Unsupported: { detail: Detail },
         Render: { tool: Schema.Literals(['usvg', 'resvg', 'sharp', 'svgo']) },
     }),
     subject: Schema.String,
@@ -14,16 +16,21 @@ class IconographyError extends Schema.TaggedError<IconographyError, { readonly b
 }) {
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: IconographyError['reason'], subject: string) => (cause?: unknown) =>
-        IconographyError.make({
-            reason,
+    static readonly of = (reason: IconographyError['reason'], subject: string) => (cause?: unknown) => {
+        const normalized: IconographyError['reason'] =
+            reason._tag === 'Render'
+                ? reason
+                : Option.match(Option.filter(Option.fromUndefinedOr(reason.detail?.trim()), String.isNonEmpty), {
+                      onNone: () => ({ _tag: reason._tag }),
+                      onSome: (detail) => ({ _tag: reason._tag, detail }),
+                  });
+        return IconographyError.make({
+            reason: normalized,
             subject,
             ...(cause === undefined ? {} : { cause }),
-            message: [subject, String.toLowerCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag'])).filter(Predicate.isNotUndefined)].join(' '),
+            message: [subject, String.toLowerCase(normalized._tag), ...Record.values(Struct.omit(normalized, ['_tag'])).filter(Predicate.isNotUndefined)].map(String.trim).filter(String.isNonEmpty).join(' '),
         });
-    static readonly unreadable = (subject: string, detail?: string) => IconographyError.of(detail !== undefined && String.isNonEmpty(detail) ? { _tag: 'Unreadable', detail } : { _tag: 'Unreadable' }, subject);
-    static readonly unsupported = (subject: string, detail?: string) => IconographyError.of(detail !== undefined && String.isNonEmpty(detail) ? { _tag: 'Unsupported', detail } : { _tag: 'Unsupported' }, subject);
-    static readonly render = (tool: typeof IconographyError.fields.reason.cases.Render.fields.tool.Type, subject: string) => IconographyError.of({ _tag: 'Render', tool }, subject);
+    };
 
     // --- [REPORTING]
 
