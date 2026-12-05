@@ -1,9 +1,9 @@
 import { Unmatched } from '@rasm/search/unmatched';
-import { Array, Effect, Option, Order, Record, Schema, String, Struct } from 'effect';
+import { Array, Effect, type Function, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Unstated = Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false)));
+const OptionalFlag = Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false)));
 const OptionalText = Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeedNone));
 const Typed = Schema.Struct({
     name: Schema.String,
@@ -11,9 +11,9 @@ const Typed = Schema.Struct({
     type: OptionalText,
     ...Struct.Record(['minimum', 'maximum'], Schema.OptionFromOptionalKey(Schema.Finite).pipe(Schema.withConstructorDefault(Effect.succeedNone))),
 });
-const Member = { version: OptionalText, static: Unstated, async: Unstated };
-const Parameter = Typed.pipe(Schema.fieldsAssign({ optional: Unstated }));
-const Field = Typed.pipe(Schema.fieldsAssign({ ...Member, readonly: Schema.Boolean, optional: Unstated }));
+const Member = { version: OptionalText, static: OptionalFlag, async: OptionalFlag };
+const Parameter = Typed.pipe(Schema.fieldsAssign({ optional: OptionalFlag }));
+const Field = Typed.pipe(Schema.fieldsAssign({ ...Member, readonly: Schema.Boolean, optional: OptionalFlag }));
 const Method = Typed.pipe(Schema.fieldsAssign({ ...Member, parameters: Schema.Array(Parameter) }));
 const Declared = Schema.TaggedUnion({
     Index: Struct.Record(['classes', 'enumerations'], Schema.Array(Schema.String)),
@@ -37,7 +37,6 @@ const Declaration = Object.assign(Declared, {
     Field,
     Method,
     Parameter,
-    Definition: Schema.Union([Declared.cases.Class, Declared.cases.Enumeration]),
     Model: Schema.Struct({
         classes: Schema.Record(
             Schema.String,
@@ -55,14 +54,13 @@ const Declaration = Object.assign(Declared, {
         ),
         enumerations: Schema.Record(Schema.String, Schema.Array(Schema.String)),
     }),
-    catalog: <C extends typeof Declared.cases.Class.Type = never, E extends typeof Declared.cases.Enumeration.Type = never>(classes: Record.ReadonlyRecord<string, C | (() => C)>, enumerations: Record.ReadonlyRecord<string, E | (() => E)> = Record.empty()) => {
-        const entries = Record.toEntries({ ...classes, ...enumerations });
+    catalog: <C extends typeof Declared.cases.Class.Type = never, E extends typeof Declared.cases.Enumeration.Type = never>(classes: Record.ReadonlyRecord<string, C | Function.LazyArg<C>>, enumerations: Record.ReadonlyRecord<string, E | Function.LazyArg<E>> = Record.empty()) => {
+        const entries = [...Record.toEntries(classes), ...Record.toEntries(enumerations)];
         return {
             index: Declared.cases.Index.make(Record.map({ classes: Record.keys(classes), enumerations: Record.keys(enumerations) }, Array.sort(Order.String))),
-            definition: (name: string) => Unmatched.single(entries, 'class or enumeration', Option.some(name), ([key]) => [key]).pipe(Effect.map(([, found]) => (typeof found === 'function' ? found() : found))),
+            definition: (name: string) => Unmatched.single(entries, 'class or enumeration', Option.some(name), ([key]) => [key]).pipe(Effect.map(([, found]) => (Predicate.isFunction(found) ? found() : found))),
         };
     },
-    trim: (text: string | undefined) => Option.fromUndefinedOr(text).pipe(Option.map(String.trim), Option.filter(String.isNonEmpty)),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -3,7 +3,7 @@ import { ZipFile } from 'node:zlib';
 import { EntityDecoder } from '@nodable/entities';
 import { Declaration } from '@rasm/object-model/declaration';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Effect, FileSystem, Filter, Function, Option, Path, PlatformError, Record, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Filter, Function, Option, Path, PlatformError, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
 import { XMLParser } from 'fast-xml-parser';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -24,7 +24,12 @@ const Datatype = Schema.Struct({ type: Schema.String, array: Schema.optionalKey(
     Schema.ArrayEnsure,
     Schema.decodeTo(Schema.Struct({ ...Struct.Record(['type', 'value'], Schema.Option(Schema.String)), ...Struct.Record(['minimum', 'maximum'], Schema.Option(Schema.Finite)) }), {
         decode: SchemaGetter.transform((datatypes) => ({
-            type: Declaration.trim(Array.map(datatypes, ({ type, array }) => (array === undefined ? type : `${type}[]`)).join(' | ')),
+            type: Option.liftPredicate(
+                Array.map(datatypes, ({ type, array }) => (array === undefined ? type : `${type}[]`))
+                    .join(' | ')
+                    .trim(),
+                String.isNonEmpty,
+            ),
             value: Array.findFirst(datatypes, Struct.get('value')),
             minimum: Array.findFirst(datatypes, Struct.get('min')),
             maximum: Array.findFirst(datatypes, Struct.get('max')),
@@ -39,9 +44,8 @@ const Named = {
         Schema.decodeTo(Schema.Option(Schema.String), {
             decode: SchemaGetter.transformOptional(
                 Function.flow(
-                    Option.map((raw) => ENTITIES.decode(raw.replaceAll(/<[^>]+>/gu, ''))),
-                    Option.getOrUndefined,
-                    Declaration.trim,
+                    Option.map((raw) => ENTITIES.decode(raw.replaceAll(/<[^>]+>/gu, '')).trim()),
+                    Option.filter(String.isNonEmpty),
                     Option.some,
                 ),
             ),
@@ -85,17 +89,17 @@ const Dictionaries = Schema.NonEmptyArray(Dictionary);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toDefinition = (stated: boolean, { name, description, enumeration, superclass, elements }: typeof Classdef.Type): readonly [string, typeof Declaration.Definition.Type] => {
+const toDefinition = (stated: boolean, { name, description, enumeration, superclass, elements }: typeof Classdef.Type) => {
     if (enumeration) {
         const members = Array.flatMap(elements, Struct.get('property')).map(({ name: member, description: summary, datatype: { value } }) => ({ name: member, description: summary, value }));
-        return [name, Declaration.cases.Enumeration.make({ name, description, members })];
+        return [name, Declaration.cases.Enumeration.make({ name, description, members })] as const;
     }
     const groups = new Set(Array.map(elements, Struct.get('type')));
     const fields = Array.flatMap(elements, ({ type, property }) => property.map(({ name: field, description: summary, datatype: { type: kind, minimum, maximum }, readonly }) => Declaration.Field.make({ name: field, description: summary, type: kind, minimum, maximum, static: stated && type === 'class', readonly })));
     const methods = Array.flatMap(elements, ({ type, method }) =>
         type === 'constructor' ? [] : method.map(({ name: fn, description: summary, datatype: { type: kind, minimum, maximum }, parameters }) => Declaration.Method.make({ name: fn, description: summary, type: kind, minimum, maximum, static: stated && type === 'class', parameters })),
     );
-    return [name, Declaration.cases.Class.make({ name, description, parents: Array.fromNullishOr(superclass), constructible: stated ? groups.has('constructor') : !groups.has('instance'), fields, methods })];
+    return [name, Declaration.cases.Class.make({ name, description, parents: Array.fromNullishOr(superclass), constructible: stated ? groups.has('constructor') : !groups.has('instance'), fields, methods })] as const;
 };
 const toEntries = (defs: readonly (typeof Classdef.Type)[]) => {
     const stated = Array.flatMap(defs, Struct.get('elements')).some(({ type }) => type === 'constructor');
