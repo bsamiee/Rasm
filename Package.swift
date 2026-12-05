@@ -72,7 +72,7 @@ let modules: [Target] = [
     .target(
         name: "Host",
         dependencies: [
-            "Concurrency", "Encoding", "Processes", "SPI", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            "Encoding", "Processes", "SPI", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePaths", package: "swift-case-paths"),
         ],
         path: "libs/swift/system/Host",
@@ -115,7 +115,7 @@ let modules: [Target] = [
     .target(
         name: "Applications",
         dependencies: [
-            "CodeSigning", "Encoding", "Files", "Host", "Processes",
+            "CodeSigning", "Encoding", "Files", "Processes",
             .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "Configuration", package: "swift-configuration"), .product(name: "Logging", package: "swift-log"),

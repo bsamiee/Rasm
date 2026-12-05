@@ -126,7 +126,8 @@ extension CodeSignature {
         if nested { rawFlags |= kSecCSCheckNestedCode }
         var error: Unmanaged<CFError>?
         let status: OSStatus = unsafe SecStaticCodeCheckValidityWithErrors(code, SecCSFlags(rawValue: rawFlags), nil, &error)
-        guard status == errSecSuccess else { throw CodeSigningFailure(subject: executable.string, status: status, error: unsafe error?.takeRetainedValue()) }
+        let failure: CFError? = unsafe error?.takeRetainedValue()
+        guard status == errSecSuccess else { throw CodeSigningFailure(subject: executable.string, status: status, error: failure) }
     }
 
     package static func satisfies(at executable: FilePath, requirement: OnDiskCodeRequirement) throws(CodeSigningFailure) -> Bool {
@@ -167,7 +168,10 @@ extension CodeSignature {
         var error: Unmanaged<CFError>?
         let identifier: String? = unsafe SecTaskCopySigningIdentifier(task, &error) as String?
         let failure: CFError? = unsafe error?.takeRetainedValue()
-        if identifier == nil, let failure { throw CodeSigningFailure(subject: process.rawValue, cfError: failure) }
+        if identifier == nil, let failure {
+            if process.hasExited { throw CodeSigningFailure(subject: process.rawValue, reason: .system(.noSuchProcess)) }
+            throw CodeSigningFailure(subject: process.rawValue, cfError: failure)
+        }
         return try withCode(of: process) { (running: SecCode) throws(CodeSigningFailure) -> Running in
             let code: SecStaticCode = unsafe unsafeBitCast(running, to: SecStaticCode.self)
             var copied: CFDictionary?
@@ -206,10 +210,10 @@ extension CodeSignature {
     }
 
     package static func satisfies(_ process: ProcessInstance, requirement: OnDiskCodeRequirement) throws(CodeSigningFailure) -> Bool {
-        let result: ValidationResult = try withCode(of: process) { (running: SecCode) -> ValidationResult in
-            SecCodeCheckValidityWithOnDiskRequirement(code: running, flags: SecCSFlags(rawValue: kSecCSStrictValidate), requirement: requirement)
+        try withCode(of: process) { (running: SecCode) throws(CodeSigningFailure) -> Bool in
+            let result: ValidationResult = SecCodeCheckValidityWithOnDiskRequirement(code: running, flags: SecCSFlags(rawValue: kSecCSStrictValidate), requirement: requirement)
+            return try evaluate(result, subject: process.rawValue)
         }
-        return try evaluate(result, subject: process.rawValue)
     }
 
     package static func entitlements(_ keys: [String], of process: ProcessInstance) throws(CodeSigningFailure) -> Entitlements {
@@ -217,7 +221,10 @@ extension CodeSignature {
         var error: Unmanaged<CFError>?
         let values: CFDictionary? = unsafe SecTaskCopyValuesForEntitlements(task, keys as CFArray, &error)
         let failure: CFError? = unsafe error?.takeRetainedValue()
-        if values == nil, let failure { throw CodeSigningFailure(subject: process.rawValue, cfError: failure) }
+        if values == nil, let failure {
+            if process.hasExited { throw CodeSigningFailure(subject: process.rawValue, reason: .system(.noSuchProcess)) }
+            throw CodeSigningFailure(subject: process.rawValue, cfError: failure)
+        }
         return try Entitlements(values: decodeEntitlements(values, subject: process.rawValue))
     }
 
@@ -246,8 +253,8 @@ extension CodeSignature {
         if process.pid == getpid() {
             found = unsafe SecCodeCopySelf([], &code)
         } else {
-            var token: audit_token_t = try auditToken(of: process)
-            let attributes = unsafe [kSecGuestAttributeAudit: Data(bytes: &token, count: MemoryLayout<audit_token_t>.size)] as CFDictionary
+            let token: audit_token_t = try auditToken(of: process)
+            let attributes = [kSecGuestAttributeAudit: withUnsafeBytes(of: token) { bytes in unsafe Data(bytes) }] as CFDictionary
             found = unsafe SecCodeCopyGuestWithAttributes(nil, attributes, [], &code)
         }
         guard found == errSecSuccess, let code else {

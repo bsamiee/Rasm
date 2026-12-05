@@ -35,19 +35,22 @@ package enum LaunchdCheckIn {
     }
 
     package static func activateSocket(named name: String) throws(LaunchdFailure) -> [FileDescriptor] {
-        try withUnsafeTemporaryAllocation(of: UnsafeMutablePointer<Int32>.self, capacity: 1) { slot throws(LaunchdFailure) in
-            var count = 0
-            let status: Int32 = unsafe launch_activate_socket(name, slot.baseAddress, &count)
-            switch status {
-                case 0:
-                    guard count > 0 else { return [] }
-                    defer { unsafe free(slot[0]) }
-                    return unsafe UnsafeBufferPointer(start: slot[0], count: count).map(FileDescriptor.init(rawValue:))
-                case ESRCH:
-                    return []
-                default:
-                    throw LaunchdFailure(subject: name, reason: .system(Errno(rawValue: status)))
+        var fds: UnsafeMutablePointer<Int32>?
+        var count = 0
+        let status: Int32 = withUnsafeMutablePointer(to: &fds) { slot in
+            unsafe slot.withMemoryRebound(to: UnsafeMutablePointer<Int32>.self, capacity: 1) { pointer in
+                unsafe launch_activate_socket(name, pointer, &count)
             }
+        }
+        switch status {
+            case 0:
+                defer { unsafe free(fds) }
+                guard let fds = unsafe fds, count > 0 else { return [] }
+                return unsafe UnsafeBufferPointer(start: fds, count: count).map(FileDescriptor.init(rawValue:))
+            case ESRCH:
+                return []
+            default:
+                throw LaunchdFailure(subject: name, reason: .system(Errno(rawValue: status)))
         }
     }
 

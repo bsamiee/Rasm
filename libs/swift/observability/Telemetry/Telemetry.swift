@@ -163,7 +163,8 @@ package enum Telemetry {
         configuration.diagnosticLogger = .custom(diagnostics)
         configuration.diagnosticLogLevel = .warning
         for (variable, value) in stated {
-            let reached = value.split(separator: "," as Character).prefix { element in element != "none" }
+            let trimmed: [Substring] = value.split(separator: "," as Character).map { element in Substring(element.trimmingCharacters(in: .whitespaces)) }
+            let reached = trimmed.prefix { element in element != "none" }
             if unsupported[variable].map({ values in !values.isDisjoint(with: reached) }) == true {
                 var refusal = diagnostics
                 refusal[metadataKey: "environment_key"] = "\(variable, privacy: .public)"

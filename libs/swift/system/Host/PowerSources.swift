@@ -82,7 +82,7 @@ extension PowerSources {
         guard let list = unsafe IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [AnyObject] else { throw HostFailure(subject: "IOPSCopyPowerSourcesList", reason: .absent) }
         let remaining: Duration? =
             switch IOPSGetTimeRemainingEstimate() {
-                case let seconds where seconds >= 0: .seconds(seconds)
+                case let seconds where seconds.isFinite && seconds >= 0: .seconds(seconds)
                 default: nil
             }
         let provider: Provider =

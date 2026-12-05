@@ -53,16 +53,14 @@ package struct AppIdentity: Sendable {
     private let isMainBundle: Bool
 
     package var preferences: [AbsoluteConfigKey: ConfigValue] {
-        (UserDefaults.standard.persistentDomain(forName: identifier) ?? [:]).reduce(into: [:]) { values, entry in
-            values[AbsoluteConfigKey(ConfigKey(entry.key))] = Self.configValue(from: entry.value)
-        }
+        Self.preferences(for: identifier)
     }
 
     package init(bundle: Bundle = .main) {
         let identifier: String = bundle.bundleIdentifier ?? ProcessInfo.processInfo.processName
         let segments: [Substring] = identifier.split(separator: ".")
         let name: String = segments.last.map(String.init) ?? identifier
-        let stored = MutableInMemoryProvider(name: identifier, initialValues: [:])
+        let stored = MutableInMemoryProvider(name: identifier, initialValues: Self.preferences(for: identifier))
         let providers: [any ConfigProvider] = [EnvironmentVariablesProvider().prefixKeys(with: ConfigKey([name])), stored]
         let unrecognized = UnrecognizedSettings(raw: ConfigReader(providers: providers))
         let settings = ConfigReader(providers: providers, accessReporter: unrecognized)
@@ -81,7 +79,6 @@ package struct AppIdentity: Sendable {
         self.stored = stored
         self.unrecognized = unrecognized
         isMainBundle = bundle == .main
-        stored.setValues(preferences.mapValues(Optional.some))
     }
 
     package func store(_ value: any Sendable?, forKey key: ConfigKey) {
@@ -94,6 +91,12 @@ package struct AppIdentity: Sendable {
         let next = preferences
         stored.setValues(keys.subtracting(next.keys).reduce(into: next.mapValues(Optional.some)) { values, removed in values[removed] = .some(nil) })
         return Set(next.keys)
+    }
+
+    private static func preferences(for identifier: String) -> [AbsoluteConfigKey: ConfigValue] {
+        (UserDefaults.standard.persistentDomain(forName: identifier) ?? [:]).reduce(into: [:]) { values, entry in
+            values[AbsoluteConfigKey(ConfigKey(entry.key))] = Self.configValue(from: entry.value)
+        }
     }
 
     private static func configValue(from value: Any) -> ConfigValue? {

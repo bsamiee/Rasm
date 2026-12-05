@@ -88,7 +88,7 @@ package enum ApplicationLaunch {
         } catch {
             throw ApplicationsFailure(subject: installation.url.path(percentEncoded: false), reason: .foundation(error as NSError))
         }
-        guard opened.processIdentifier == -1 else { return try RunningApplication(opened) }
+        guard opened.processIdentifier <= 0 else { return try RunningApplication(opened) }
         guard let executable = installation.executable else {
             throw ApplicationsFailure(subject: installation.url.path(percentEncoded: false), reason: .system(.noSuchProcess))
         }

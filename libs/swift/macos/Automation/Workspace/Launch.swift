@@ -106,7 +106,12 @@ extension NSWorkspace {
                 }
                 finishing.invalidate()
                 if creates, let requested = await session.reveal() {
-                    let unhidden: Bool = await instance.application.wait(for: \.isHidden, equals: false, until: ends, clock: clock)
+                    let unhidden: Bool = await RunningApplication(application: instance.application, process: instance.process).wait(
+                        for: \.isHidden,
+                        equals: false,
+                        until: ends,
+                        clock: clock,
+                    )
                     if !unhidden { output.yield(.failed(failure: ApplicationFailure(subject: "Unhiding \(installation.name)", reason: requested ? .readBack(.bool(true)) : .refused))) }
                 }
                 return (session, settled)
@@ -177,28 +182,5 @@ extension NSWorkspace {
         }
         output.onTermination = { _ in launching.cancel() }
         return events
-    }
-}
-
-extension NSRunningApplication {
-    func wait<Value: Equatable & Sendable, C: Clock<Duration> & Sendable>(
-        for property: KeyPath<NSRunningApplication, Value>,
-        equals target: Value,
-        until deadline: C.Instant,
-        clock: C,
-    ) async -> Bool {
-        guard self[keyPath: property] != target else { return true }
-        let remaining = clock.now.duration(to: deadline)
-        guard remaining > .zero else { return false }
-        let (matched, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let observation = observe(property, options: [.initial, .new]) { _, change in
-            if change.newValue == target {
-                continuation.yield(true)
-                continuation.finish()
-            }
-        }
-        defer { observation.invalidate() }
-        let expired = AsyncTimerSequence(interval: remaining, clock: clock).prefix(1).map { _ in false }
-        return await merge(matched, expired).first { _ in true } ?? false
     }
 }

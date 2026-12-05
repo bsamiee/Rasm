@@ -53,7 +53,7 @@ package final class ScriptingDictionary: Encodable, Sendable {
         var codes: [FourCharCode] = []
         var hidden = false
         var elements: [String] = []
-        var respondsTo: [String] = []
+        package var respondsTo: [String] = []
 
         static func direct(_ type: (types: Set<String>, list: Bool)) -> Self { Self(name: "direct", code: AEKeyword(keyDirectObject), types: type.types, list: type.list, members: []) }
 
@@ -61,12 +61,13 @@ package final class ScriptingDictionary: Encodable, Sendable {
         var primitives: Set<Primitive> { Set(types.compactMap(Primitive.init(rawValue:))) }
         var acceptsText: Bool { !primitives.isDisjoint(with: [.text, .any]) }
 
-        private enum Key: CodingKey { case name, code }
+        private enum Key: CodingKey { case name, code, respondsTo }
 
         package func encode(to encoder: any Encoder) throws {
             var fields = encoder.container(keyedBy: Key.self)
             try fields.encode(name, forKey: .name)
             try fields.encode(code.codeString, forKey: .code)
+            if !respondsTo.isEmpty { try fields.encode(respondsTo, forKey: .respondsTo) }
         }
     }
 
@@ -319,7 +320,9 @@ extension ScriptingDictionary {
             return props
         }
         func respondsTo(of element: XMLElement) -> [String] {
-            element.elements(forName: Kind.respondsTo.rawValue).compactMap { node in node[.command] ?? node[.name] }
+            element.elements(forName: Kind.respondsTo.rawValue).compactMap { node in
+                node[.hidden] == Attribute.yes ? nil : (node[.command] ?? node[.name])
+            }
         }
         parsed.suites = kinds[.suite, default: []].compactMap { suite in makeTerm(suite, ([], false), members: []) }
         parsed.recordTypes = kinds[.recordType, default: []].compactMap { record in makeTerm(record, declaredType(record), members: properties(of: record)) }

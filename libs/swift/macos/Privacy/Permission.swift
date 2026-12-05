@@ -61,7 +61,7 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
         return settings
     }()
 
-    private static let cache: Mutex<(generation: UInt64, values: [Self: IOHIDAccessType], watched: Set<Self>)> = Mutex((0, [:], []))
+    private static let cache: Mutex<(generation: UInt64, values: [Self: IOHIDAccessType], watched: Set<Self>, watching: Set<Self>)> = Mutex((0, [:], [], []))
 
     private var descriptor: (service: CFString, anchor: String, request: (@Sendable () -> Bool)?) {
         switch self {
@@ -148,11 +148,21 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
     }
 
     private static func watch(_ permission: Self) -> Bool {
-        guard let name = permission.notificationName, let wake = try? DarwinNotification(name: name).notifications() else { return false }
-        let inserted = cache.withLock { state in state.watched.insert(permission).inserted }
-        if inserted {
-            Task { for await _ in wake { Self.invalidate([permission]) } }
+        guard let name = permission.notificationName else { return false }
+        let claimed = cache.withLock { state -> Bool in
+            guard !state.watched.contains(permission) else { return false }
+            return state.watching.insert(permission).inserted
         }
+        guard claimed else { return cache.withLock { state in state.watched.contains(permission) } }
+        guard let wake = try? DarwinNotification(name: name).notifications() else {
+            cache.withLock { state in _ = state.watching.remove(permission) }
+            return false
+        }
+        cache.withLock { state in
+            state.watching.remove(permission)
+            state.watched.insert(permission)
+        }
+        Task { for await _ in wake { Self.invalidate([permission]) } }
         return true
     }
 
@@ -184,7 +194,8 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
     }
 
     package static func changes(of permissions: [Self]) throws(PrivacyFailure) -> AsyncStream<[Self: Status]> {
-        let names = Array(Set(permissions.compactMap(\.notificationName)))
+        let tracked = Array(Set(permissions))
+        let names = Array(Set(tracked.compactMap(\.notificationName)))
         let wakes: AsyncStream<Void>?
         if names.isEmpty {
             wakes = nil
@@ -197,8 +208,9 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
         }
         let (stream, continuation) = AsyncStream<[Self: Status]>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let snapshot: @Sendable () -> [Self: Status] = {
-            Dictionary(uniqueKeysWithValues: permissions.map { permission in (permission, permission.status) })
+            Dictionary(uniqueKeysWithValues: tracked.map { permission in (permission, permission.status) })
         }
+        Self.invalidate(tracked)
         let initial = snapshot()
         continuation.yield(initial)
         guard let wakes else {
@@ -208,7 +220,7 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
         let task = Task {
             var last = initial
             for await _ in wakes {
-                Self.invalidate(permissions)
+                Self.invalidate(tracked)
                 let current = snapshot()
                 if current != last {
                     last = current

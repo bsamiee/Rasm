@@ -75,7 +75,7 @@ extension LaunchdDomain {
             if unthrottle { unsafe xpc_dictionary_set_bool(message, "unthrottle", true) }
         }
         let spawned = unsafe xpc_dictionary_get_int64(reply, "pid")
-        return spawned > 0 ? pid_t(spawned) : nil
+        return spawned > 0 ? pid_t(exactly: spawned) : nil
     }
 
     package func bootstrap(paths: [FilePath]) throws(LaunchdFailure) {
@@ -133,7 +133,7 @@ extension LaunchdDomain {
             let label = unsafe String(cString: key)
             let rawPid = unsafe xpc_dictionary_get_int64(value, "pid")
             let status = Int32(truncatingIfNeeded: unsafe xpc_dictionary_get_int64(value, "status"))
-            summaries.append(ServiceSummary(label: label, pid: rawPid > 0 ? pid_t(rawPid) : nil, lastExitStatus: status))
+            summaries.append(ServiceSummary(label: label, pid: rawPid > 0 ? pid_t(exactly: rawPid) : nil, lastExitStatus: status))
             return true
         }
         return summaries.sorted { first, second in first.label < second.label }
@@ -175,7 +175,15 @@ extension LaunchdDomain {
         if let errors = unsafe xpc_dictionary_get_value(reply, "errors"), unsafe xpc_get_type(errors) == XPC_TYPE_DICTIONARY {
             var first: (path: String, code: Int32)?
             _ = unsafe xpc_dictionary_apply(errors) { entry, value in
-                let code = Int32(truncatingIfNeeded: xpc_int64_get_value(value))
+                let raw: Int64 =
+                    if unsafe xpc_get_type(value) == XPC_TYPE_INT64 {
+                        xpc_int64_get_value(value)
+                    } else if unsafe xpc_get_type(value) == XPC_TYPE_UINT64 {
+                        Int64(bitPattern: xpc_uint64_get_value(value))
+                    } else {
+                        0
+                    }
+                let code = Int32(truncatingIfNeeded: raw)
                 if code != 0 {
                     first = (unsafe String(cString: entry), code)
                     return false
@@ -205,10 +213,10 @@ extension LaunchdDomain {
                 unsafe xpc_dictionary_set_uint64(message, "handle", UInt64(uid))
             case .login(let asid):
                 unsafe xpc_dictionary_set_uint64(message, "type", 3)
-                unsafe xpc_dictionary_set_uint64(message, "handle", UInt64(asid))
+                unsafe xpc_dictionary_set_uint64(message, "handle", UInt64(bitPattern: Int64(asid)))
             case .pid(let pid):
                 unsafe xpc_dictionary_set_uint64(message, "type", 5)
-                unsafe xpc_dictionary_set_uint64(message, "handle", UInt64(pid))
+                unsafe xpc_dictionary_set_uint64(message, "handle", UInt64(bitPattern: Int64(pid)))
             case .gui(let uid):
                 unsafe xpc_dictionary_set_uint64(message, "type", 8)
                 unsafe xpc_dictionary_set_uint64(message, "handle", UInt64(uid))

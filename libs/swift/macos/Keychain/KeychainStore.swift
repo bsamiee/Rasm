@@ -30,7 +30,7 @@ package struct KeychainStore: Equatable, Hashable, Sendable {
         }
     }
 
-    package enum Item: Equatable, Sendable {
+    package enum Item: Equatable, Hashable, Sendable {
         case genericPassword(service: String, account: String)
         case internetPassword(server: String, account: String, protocol: String? = nil, port: Int? = nil)
 
@@ -106,7 +106,13 @@ package struct KeychainStore: Equatable, Hashable, Sendable {
         var updates: [String: Any] = [kSecValueData as String: data]
         if options.protection == .dataProtection { updates[kSecAttrAccessible as String] = accessibility.rawValue }
         let updated: OSStatus = SecItemUpdate(query as CFDictionary, updates as CFDictionary)
-        guard updated == errSecSuccess else { throw KeychainFailure(subject: item.subject, status: updated) }
+        guard updated != errSecSuccess else { return }
+        if updated == errSecItemNotFound {
+            let retried: OSStatus = SecItemAdd(add as CFDictionary, nil)
+            guard retried == errSecSuccess else { throw KeychainFailure(subject: item.subject, status: retried) }
+            return
+        }
+        throw KeychainFailure(subject: item.subject, status: updated)
     }
 
     package func delete(_ item: Item, context: LAContext? = nil) throws(KeychainFailure) {

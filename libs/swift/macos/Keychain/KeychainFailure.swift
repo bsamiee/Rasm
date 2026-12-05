@@ -47,18 +47,18 @@ package struct KeychainFailure: ModuleError, Equatable {
     }
 
     package var errorUserInfo: [String: Any] {
-        let status: (code: OSStatus, error: NSError?)? =
+        let entry: (status: Status, error: NSError?)? =
             switch reason {
-                case .security(let status, let error): (status.code, error)
-                case .itemNotFound: (errSecItemNotFound, nil)
-                case .duplicateItem: (errSecDuplicateItem, nil)
-                case .authenticationFailed: (errSecAuthFailed, nil)
-                case .userCanceled: (errSecUserCanceled, nil)
-                case .interactionNotAllowed: (errSecInteractionNotAllowed, nil)
+                case .security(let status, let error): (status, error)
+                case .itemNotFound: (Status(errSecItemNotFound), nil)
+                case .duplicateItem: (Status(errSecDuplicateItem), nil)
+                case .authenticationFailed: (Status(errSecAuthFailed), nil)
+                case .userCanceled: (Status(errSecUserCanceled), nil)
+                case .interactionNotAllowed: (Status(errSecInteractionNotAllowed), nil)
                 case .invalidData: nil
             }
-        guard let status else { return [:] }
-        let underlying = status.error ?? NSError(domain: NSOSStatusErrorDomain, code: Int(status.code), userInfo: [NSLocalizedDescriptionKey: Status(status.code).name])
+        guard let entry else { return [:] }
+        let underlying = entry.error ?? NSError(domain: NSOSStatusErrorDomain, code: Int(entry.status.code), userInfo: [NSLocalizedDescriptionKey: entry.status.name])
         return [NSUnderlyingErrorKey: underlying]
     }
 }

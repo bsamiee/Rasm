@@ -90,6 +90,10 @@ extension NSAppleEventDescriptor {
         let (replies, answer) = AsyncStream<Result<Value, AppleEventFailure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let timeout: TimeInterval = deadline.map { duration in max(duration / .seconds(1), 0) } ?? NSAppleEventTimeOutDefault
         let worker = Task(executorPreference: appleEventQueue) { [event] in
+            guard !Task.isCancelled else {
+                answer.finish()
+                return
+            }
             let reply: NSAppleEventDescriptor?
             let thrown: OSStatus?
             do {

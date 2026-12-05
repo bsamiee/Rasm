@@ -69,20 +69,21 @@ package actor DictionaryCache {
         running processes: Set<ProcessInstance> = [],
         fallbackDefinition: URL? = nil,
     ) async throws(AppleEventFailure) -> ScriptingDictionary {
+        let key = descriptor.url.standardizedFileURL
         let reading =
-            switch bundles[descriptor.url] {
+            switch bundles[key] {
                 case .some(let hit) where hit.build == descriptor.build && hit.processes == processes: hit.reading
                 case .some, .none:
                     Task {
                         await Result { () async throws(AppleEventFailure) in
-                            let live = processes.filter { process in !process.hasExited }.max { first, second in first.started < second.started }?.pid
+                            let live = processes.filter { process in !process.hasExited }.max { first, second in (first.started, first.pid) < (second.started, second.pid) }?.pid
                             return try await Self.load(descriptor, running: live, fallbackDefinition: fallbackDefinition)
                         }
                     }
             }
-        bundles[descriptor.url] = (descriptor.build, processes, reading)
+        bundles[key] = (descriptor.build, processes, reading)
         let read = await reading.value
-        if read.is(\.failure), bundles[descriptor.url]?.reading == reading { bundles[descriptor.url] = nil }
+        if read.is(\.failure), bundles[key]?.reading == reading { bundles[key] = nil }
         return try read.get()
     }
 

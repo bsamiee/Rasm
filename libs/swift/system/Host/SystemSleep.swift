@@ -129,6 +129,7 @@ private final class RootDomain: Sendable {
                 &notifier,
             )
             guard connection != IO_OBJECT_NULL, let port = unsafe port else {
+                if notifier != IO_OBJECT_NULL { _ = unsafe IODeregisterForSystemPower(&notifier) }
                 if connection != IO_OBJECT_NULL { _ = IOServiceClose(connection) }
                 if let port = unsafe port { unsafe IONotificationPortDestroy(port) }
                 return nil

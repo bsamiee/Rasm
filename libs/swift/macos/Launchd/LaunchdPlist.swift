@@ -353,7 +353,7 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         guard fields.contains(key), try !fields.decodeNil(forKey: key) else { return nil }
         do {
             return try fields.decode([Element].self, forKey: key)
-        } catch DecodingError.typeMismatch {
+        } catch DecodingError.typeMismatch(_, let context) where context.codingPath.count == fields.codingPath.count + 1 {
             return [try fields.decode(Element.self, forKey: key)]
         }
     }
@@ -414,16 +414,17 @@ extension LaunchdPlist {
 
     package func resolveExecutable(in bundle: URL? = nil) -> FilePath? {
         if let relative = bundleProgram {
+            guard !relative.isEmpty else { return nil }
             return bundle.map { bundle in FilePath(bundle.path(percentEncoded: false)).appending(relative) }
         }
-        guard let target = program ?? programArguments?.first else { return nil }
+        guard let target = program ?? programArguments?.first, !target.isEmpty else { return nil }
         let path = FilePath(target)
         if path.isAbsolute { return path }
-        if FilePath.Component(target) != nil {
+        if let component = FilePath.Component(target), component.kind == .regular {
             return _PATH_STDPATH.split(separator: ":").lazy
-                .map { directory in FilePath(String(directory)).appending(target) }
+                .map { directory in FilePath(String(directory)).appending(component) }
                 .first { candidate in unsafe access(candidate.string, X_OK) == 0 }
         }
-        return FilePath(workingDirectory ?? "/").pushing(path)
+        return FilePath("/").pushing(FilePath(workingDirectory ?? "/")).pushing(path)
     }
 }

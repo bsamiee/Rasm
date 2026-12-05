@@ -127,9 +127,10 @@ package struct DarwinNotification: ~Copyable, Sendable {
             delivery.finish()
             return wakes
         }
+        var seen: Set<String> = []
         var registered: [Int32] = []
         registered.reserveCapacity(names.count)
-        for name in names {
+        for name in names where seen.insert(name).inserted {
             var token: Int32 = NOTIFY_TOKEN_INVALID
             let status: UInt32 = unsafe notify_register_dispatch(name, &token, .global()) { _ in delivery.yield() }
             if let refused = Failure(name: name, status: status) {

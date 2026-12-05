@@ -106,7 +106,7 @@ extension Pasteboard {
             switch (concealed, reading && rawTypes.contains(.string), accessBehavior) {
                 case (true, _, _): .concealed
                 case (false, false, _): nil
-                case (false, true, .alwaysAllow): board.string(forType: .string).map(Content.text(value:))
+                case (false, true, .alwaysAllow): board.changeCount == changeCount ? board.string(forType: .string).map(Content.text(value:)) : nil
                 case (false, true, _): .withheld
             }
         self.init(

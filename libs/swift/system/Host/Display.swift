@@ -21,6 +21,7 @@ package struct Display: Equatable, Identifiable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Display {
+    private static let registration = Mutex<Bool>(false)
     private static let observers = Mutex<[UUID: AsyncStream<Void>.Continuation]>([:])
 
     private static let reconfigurationCallback: CGDisplayReconfigurationCallBack = { _, _, _ in
@@ -55,20 +56,22 @@ extension Display {
         let sized = unsafe CGGetActiveDisplayList(0, nil, &count)
         guard sized == .success else { throw HostFailure(subject: "CGGetActiveDisplayList", reason: .graphics(HostFailure.GraphicsStatus(sized))) }
         guard count > 0 else { return [] }
-        var capacity = Int(count)
+        var capacity = Int(count) + 4
+        var latest: [CGDirectDisplayID] = []
         for _ in 0..<4 {
             var ids = [CGDirectDisplayID](repeating: 0, count: capacity)
             var written: UInt32 = 0
             let listed = unsafe CGGetActiveDisplayList(UInt32(capacity), &ids, &written)
             guard listed == .success else { throw HostFailure(subject: "CGGetActiveDisplayList", reason: .graphics(HostFailure.GraphicsStatus(listed))) }
-            if Int(written) < capacity { return ids.prefix(Int(written)).map(Self.init(id:)) }
+            latest = Array(ids.prefix(Int(written)))
+            if Int(written) < capacity { return latest.map(Self.init(id:)) }
             var current: UInt32 = 0
             let rechecked = unsafe CGGetActiveDisplayList(0, nil, &current)
             guard rechecked == .success else { throw HostFailure(subject: "CGGetActiveDisplayList", reason: .graphics(HostFailure.GraphicsStatus(rechecked))) }
-            if current <= written { return ids.prefix(Int(written)).map(Self.init(id:)) }
-            capacity = Int(current)
+            if current <= written { return latest.map(Self.init(id:)) }
+            capacity = max(Int(current) + 4, capacity * 2)
         }
-        return []
+        return latest.map(Self.init(id:))
     }
 
     package static var isClamshellClosed: Bool {
@@ -81,21 +84,30 @@ extension Display {
     package static func changes() throws(HostFailure) -> AsyncStream<Void> {
         let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let id = UUID()
-        let registered: CGError = observers.withLock { held in
-            let needsRegistration = held.isEmpty
-            held[id] = continuation
-            guard needsRegistration else { return .success }
+        let registered: CGError = registration.withLock { isRegistered in
+            observers.withLock { held in held[id] = continuation }
+            guard !isRegistered else { return .success }
             let status = unsafe CGDisplayRegisterReconfigurationCallback(reconfigurationCallback, nil)
-            if status != .success { held[id] = nil }
+            if status == .success {
+                isRegistered = true
+            } else {
+                observers.withLock { held in held[id] = nil }
+            }
             return status
         }
         guard registered == .success else {
             throw HostFailure(subject: "CGDisplayRegisterReconfigurationCallback", reason: .graphics(HostFailure.GraphicsStatus(registered)))
         }
         continuation.onTermination = { _ in
-            observers.withLock { held in
-                held[id] = nil
-                if held.isEmpty { _ = unsafe CGDisplayRemoveReconfigurationCallback(reconfigurationCallback, nil) }
+            registration.withLock { isRegistered in
+                let isEmpty = observers.withLock { held -> Bool in
+                    held[id] = nil
+                    return held.isEmpty
+                }
+                if isEmpty, isRegistered {
+                    _ = unsafe CGDisplayRemoveReconfigurationCallback(reconfigurationCallback, nil)
+                    isRegistered = false
+                }
             }
         }
         return stream
