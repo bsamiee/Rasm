@@ -17,20 +17,22 @@ Facts read before a session, in order:
 1. `defaults read "/Applications/Rhino 9.app/Contents/Info" CFBundleVersion` prints the build every later fact holds for
 2. `codesign -d --entitlements - "/Applications/Rhino 9.app"` lists Rhino's entitlements
     - No `com.apple.security.get-task-allow` -> McNeel's signature, and native code in Rhino takes `[05]`
-    - `get-task-allow` listed -> an earlier re-sign stands, and `[05]` restores McNeel's signature after the session
-3. `defaults read com.mcneel.rhinoceros.9 MRKeepDebuggableAfterUpdate` answers that the pair does not exist
-    - `1` -> Rhino's next launch offers to re-sign itself: `defaults delete com.mcneel.rhinoceros.9 MRKeepDebuggableAfterUpdate` with Rhino quit
+    - `get-task-allow` true -> Rhino already permits native attach
+3. `defaults read com.mcneel.rhinoceros.9 MRKeepDebuggableAfterUpdate` reads Rhino's re-sign preference
+    - `1` -> Rhino's next launch offers to re-sign itself
 4. `pgrep -x Rhinoceros` prints `<pid>`, the process each route takes
-    - More than one line -> quit each Rhino the task did not open, as Rhinos on one Cloud Zoo license raise a license prompt in each
-    - No line -> launch Rhino, then wait until `list_slots` names `<pid>` before any other `rhino-mcp-platform` call, as an earlier call spawns a second Rhino
+    - More than one PID -> match the target process to its slot
+    - No line -> launch Rhino through `rhino:host`
+    - Wait for `list_slots` to name `<pid>` before calling tools that can spawn a second Rhino
 
 Rhino's process facts:
 - `<rhcore>` is the Resources folder `rhino:host` names, and `<rhcore>/dotnet/arm64` holds the .NET Rhino runs managed code on
-- McNeel signs Rhino hardened without `get-task-allow`, so `lldb -p`, `dotnet-dump collect`, and `createdump` are refused, `sudo` included, while DNCDbg, debugpy, and `dotnet-stack` attach
-- `<rhcore>/dotnet/arm64/dotnet` holds `get-task-allow`, `com.apple.security.cs.debugger`, `allow-dyld-environment-variables`, and `disable-library-validation`, so a process it runs takes LLDB with no re-sign
+- McNeel's hardened Rhino refuses `lldb -p`, `dotnet-dump collect`, and `createdump`, including under `sudo`
+- DNCDbg, debugpy, and `dotnet-stack` attach to McNeel-signed Rhino
+- `<rhcore>/dotnet/arm64/dotnet` carries `get-task-allow` and supports LLDB
 - Variables reach Rhino at launch alone, with Rhino quit: `open -g -a "Rhino 9" --env <NAME>=<value> --args -nosplash`
-- Rhino's runtime configurations set `System.Reflection.Metadata.MetadataUpdater.IsSupported` false and Rhino unloads no plug-in, so changed code takes a quit and a launch
-- PDBs of RhinoCommon, Grasshopper 2, and RhinoCode in `<rhcore>` name SourceLink URLs of McNeel's private repositories, so their frames show no source
+- Rhino disables metadata updates and keeps plug-in assemblies loaded, so changed plug-in code takes a restart
+- RhinoCommon, Grasshopper 2, and RhinoCode PDBs reference McNeel's private repositories, leaving their source unavailable
 - Modules loaded before an attach stop as Debug builds alone, and modules loading after it run unoptimized and stop, Release builds included
 
 ## [02]-[ROUTES]
@@ -65,6 +67,7 @@ Trigger forms by code:
 Compiled plug-in sessions run in order:
 1. `session` `attach` with language `dotnet`, `<pid>`, and `function` `<Namespace.Type.Method>` answers `state: running`
     - Library code more than one loaded plug-in carries -> `function`, as DNCDbg binds a line in one module alone
+    - Confirm the slot answers a read before sending a trigger, as the attach can leave its listener unresponsive
 2. Trigger in its form above
 3. `resume` `wait` answers the stop, and no `rhino-mcp-platform` call answers until a `resume` runs Rhino on
 4. Evaluations read values alone, as an expression runs methods inside Rhino and one that times out goes on running there
@@ -72,9 +75,9 @@ Compiled plug-in sessions run in order:
 ## [04]-[GRASSHOPPER]
 
 Compiled Grasshopper 2 components take `[03]` with their own trigger and reads:
-- Solves start on Rhino's UI thread in the scheduled form of `[03]`, `<document>.Solution.Start(<token>, SolutionMode.Headless)` returning `Task<Solution>`
+- Start solves on Rhino's UI thread using `<document>.Solution.Start(<token>, SolutionMode.Headless)`, which returns `Task<Solution>`
 - `Grasshopper2.UI.Editor.Instance.Canvas.Document` is the open canvas's document
-- `g2_solve_canvas` cancels its solve after 60 seconds, a stop included, and reports `Completed` without reading the solution's phase, so no breakpoint stays armed through it
+- Use the scheduled trigger in `[03]` for breakpoints, as `g2_solve_canvas` cancels after 60 seconds even when stopped
 - Results read `Solution.Phase`, then each component's `State.Phase`, `State.Data.Messages`, and `State.FaultException`
 - `PluginServer.State` failures and command `GH2Plugins` list each plug-in that failed to load, with kind and reason
 - Autosave calls a component's `Store` after edits, so a breakpoint there takes a condition
@@ -84,42 +87,49 @@ Compiled Grasshopper 2 components take `[03]` with their own trigger and reads:
 
 Native code in Rhino needs `get-task-allow`, which a re-sign alone gives, while code a test reaches takes [TESTS](references/tests.md) with none:
 1. User approves a re-sign before it runs, as the first ad hoc launch turns Full Disk Access off and restoring McNeel's signature leaves it off
-2. With Rhino quit, `cp -c "/Applications/Rhino 9.app/Contents/MacOS/Rhinoceros" "/Applications/Rhino 9.app/Contents/_CodeSignature/CodeResources" <scratch>/` keeps McNeel's signed files
+2. With Rhino quit, use `cp -c` to save the bundle's `Contents/MacOS/Rhinoceros` and `Contents/_CodeSignature/CodeResources` to scratch
 3. `run_command` `TestKeepDebuggable`, then quit and launch Rhino, whose prompt "Make This Rhino Debuggable?" takes `Re-sign and Restart`
     - Relaunched Rhino opens its old arguments as files -> quit it and launch again
 4. `codesign -d --entitlements - "/Applications/Rhino 9.app"` lists `get-task-allow`
 5. Rhino launches with `PAL_MachExceptionMode=2`, as CoreCLR otherwise takes LLDB's stop at a library load and Rhino hangs in `dlopen`
-6. `session` `attach` with language `cpp`, `<pid>`, and `settings` `{"postRunCommands": ["process handle SIGUSR1 -p true -s false -n false"]}`, as CoreCLR suspends threads with `SIGUSR1` and each signal otherwise stops Rhino
+6. `session` `attach` with language `cpp`, `<pid>`, and the settings below to pass CoreCLR's thread suspension signal
 7. `breakpoints` by the absolute path of the source file, or `function` for an exported entry
 8. Trigger in the scheduled form of `[03]`, then `resume` `wait`
+
+```json
+{"postRunCommands": ["process handle SIGUSR1 -p true -s false -n false"]}
+```
 
 Native rules in Rhino:
 - `PAL_MachExceptionMode=2` turns Rhino's managed debugger off, so a managed and a native session each take a launch of their own
 - Function stops in an optimized library can land in an inlined callee holding no locals
 - Re-signed copies keep signing identifier `com.mcneel.rhinoceros.9`, as Rhino calls `_Exit(1)` at launch under any other
-- Restore with Rhino quit: `MRKeepDebuggableAfterUpdate` deleted, both copies back in place, `codesign --verify --strict "/Applications/Rhino 9.app"` silent, then Full Disk Access switched on in System Settings
+- Restore both signed files and the prior `MRKeepDebuggableAfterUpdate` preference with Rhino quit
+- Verify with `codesign --verify --strict "/Applications/Rhino 9.app"`, then restore the prior Full Disk Access setting
 
 ## [06]-[EVIDENCE]
 
 Reads that stop nothing:
 - `dotnet-stack report -p <pid>`, `dotnet-trace`, and `dotnet-counters` read McNeel-signed Rhino
-- Crash reports sit in `~/Library/Logs/DiagnosticReports/Rhinoceros-<time>.ips`, `xcrun crashlog --mode batch <report>` names native frames, and managed frames stay addresses
+- `xcrun crashlog --mode batch <report>` names native frames in `~/Library/Logs/DiagnosticReports/Rhinoceros-<time>.ips`
 - `RhMacSignalHandler` in a crashed thread is Rhino's abort path and names no cause, so each frame below it is read
-- `log show --predicate 'subsystem == "com.mcneel.rhinoceros"' --last 30m --style compact` prints commands, plug-in loads, and command window lines, and keeps recent lines alone
+- `log show --predicate 'subsystem == "com.mcneel.rhinoceros"' --last 30m --style compact` prints recent command and plug-in lines
 - `~/.rhinocode/logs/rhinocode_<pid>` holds RhinoCode's server and script events of one Rhino process
-- `~/Library/Application Support/Grasshopper2/Diagnostics/*.ghlog` is binary, read by `run_csharp` with `#r "Grasshopper2.dll"` printing each entry of `Grasshopper2.Diagnostics.Logger.Diagnostics("<file>")`
+- `~/Library/Application Support/Grasshopper2/Diagnostics/*.ghlog` holds binary logs
+- Read entries with `run_csharp` using `#r "Grasshopper2.dll"` and `Grasshopper2.Diagnostics.Logger.Diagnostics("<file>")`
 - `~/Documents/RhinoDebugMessages.txt` holds Rhino's native debug lines once command `TestEnableDebugLogging` turned them on
-- `run_csharp` printing `Rhino.RhinoApp.CommandHistoryWindowText` through `Console.WriteLine` gives each command line of the session, as `run_command` turns `CommandWindowCaptureEnabled` off when it ends
+- Print `Rhino.RhinoApp.CommandHistoryWindowText` with `run_csharp` for command history beyond the last `run_command` call
 
 ## [07]-[BRANCHES]
 
 Readings in Rhino, meaning, action:
-- `rhino-mcp-platform` call times out, or `run_csharp` fails with `TaskCanceledException` -> a session holds Rhino stopped -> `resume` `wait`, then `continue`
+- MCP timeout or `TaskCanceledException` while stopped -> `resume` `wait`, then `continue`
+- MCP timeout with `state: running` -> detach and repeat the read. A recovered listener identifies a live attach failure
 - `bound` with no stop in library code -> a copy in another loaded plug-in holds the line -> `function` breakpoint
-- `You are debugging a Release build of <assembly>` in `read` `output` -> it loaded before the attach and stops nowhere -> Debug build installed, or a startup trigger
-- Native stop on `SIGUSR1` -> the attach lacked its `process handle` line -> `repl` `process handle SIGUSR1 -p true -s false -n false`, then `resume` `continue`
-- "Make This Rhino Debuggable?" at a launch the task did not ask for -> `MRKeepDebuggableAfterUpdate` is set -> close it without re-signing, then gate step 3
-- License prompt in a Rhino -> another Rhino holds its Cloud Zoo license -> quit each Rhino the task did not open
+- `You are debugging a Release build of <assembly>` -> use a Debug build or attach before loading the assembly
+- Native stop on `SIGUSR1` -> `repl` `process handle SIGUSR1 -p true -s false -n false`, then `resume` `continue`
+- Unexpected "Make This Rhino Debuggable?" -> dismiss the prompt and read `MRKeepDebuggableAfterUpdate`
+- License prompt in a second task Rhino -> close the task instance and use the licensed instance when it is available
 - `g2_solve_canvas` answers `Completed` while objects hold no data -> its 60-second limit cancelled its solve -> solve in the form of `[04]`
 - Adapter death during a stop -> Rhino's runtime stays suspended, and `dotnet-stack` and a new attach time out -> force quit Rhino and launch again
 
@@ -131,4 +141,4 @@ Fix and proof, in order:
 3. Same trigger with no session, its result read through `rhino-mcp-platform`
 4. Covering tests through `rhino:testing`
 
-Cleanup beside `tool:debugging`: `MRKeepDebuggableAfterUpdate` deleted, McNeel's signature restored by `[05]`, scratch copies and logs deleted, each Rhino the task opened quit, and each .NET process a Rhino held by `DOTNET_DefaultDiagnosticPortSuspend` started (RhinoCycles' kernel compiler) ended by its pid, as each inherits it and waits. Reports add `Rhino:` with the build of gate step 1 and `Signature:` as McNeel's or re-signed.
+Restore any signing changes through `[05]`, delete scratch copies and logs, and quit task instances. A child such as RhinoCycles' kernel compiler inherits `DOTNET_DefaultDiagnosticPortSuspend` and can stay held after Rhino exits. End that task's held children by PID. Reports add `Rhino:` with the build and `Signature:` as McNeel's or re-signed.

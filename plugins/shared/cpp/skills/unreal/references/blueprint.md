@@ -19,7 +19,7 @@ Breakpoints bind only where the Blueprint compiler wrote debug sites:
     - `FBlueprintCoreDelegates::ThrowScriptException` -> every site and runtime error, worker threads included
 2. Reproduce in Play In Editor or in an automation test of the editor
 3. At a stop, repl `expression -- (void)PrintScriptCallstack()` logs `Script Stack (<n> frames)`, as Core exports the function by its C name
-4. `GetLogEntries` of `references/model-context-protocol.md`, or the `-abslog` file, reads stack lines
+4. Read stack lines in the `-abslog` file while stopped. Use `GetLogEntries` of `references/model-context-protocol.md` after resuming
     - `Script Stack (0 frames)` -> stopped thread runs no script, so continue to the next hit
 
 Reproductions take these flags:

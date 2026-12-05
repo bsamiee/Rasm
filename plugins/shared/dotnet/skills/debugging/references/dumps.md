@@ -67,14 +67,16 @@ dotnet-dump analyze <heap>.dmp -c syncblk -c dumpasync -c 'dumpheap -stat -type 
 
 ## [04]-[NATIVE]
 
-Native and managed frames of one process through SOS, which `dotnet-dump` installs as an LLDB plug-in, `<rid>` naming the platform (`osx-arm64`, `linux-x64`):
+Read native and managed frames through the SOS plug-in bundled with `dotnet-dump`. Set `<tool-dir>` to the directory holding its executable and `.store`.
 
 ```bash
-plugin=$(fd -H -p '<rid>/libsosplugin' "$(dirname "$(readlink -f "$(command -v dotnet-dump)")")/.store")
-lldb --batch -c <file>.dmp -o "plugin load $plugin" -o 'clrstack -f' -o 'thread backtrace all'
-lldb --batch -p <pid> -o "plugin load $plugin" -o clrthreads -o 'clrstack -all' -o detach
+plugin=$(fd -H -p '<rid>/libsosplugin' '<tool-dir>/.store')
+xcrun lldb --batch -c <file>.dmp -o "plugin load $plugin" -o 'clrstack -f' -o 'thread backtrace all'
+xcrun lldb --batch -p <pid> -o "plugin load $plugin" -o clrthreads -o 'clrstack -all' -o detach
 ```
 
+- On macOS, use Xcode's LLDB with `osx-arm64` or `osx-x64`. On Linux, use `lldb` with the matching Linux RID
+- For a tool managed by mise, `mise which dotnet-dump` names the executable behind its shim
 - `clrstack -f` interleaves native frames with managed ones, the read for a fault inside interop
 - `-p` needs `get-task-allow` on a hardened process: the `dotnet` host holds it, and `dotnet build` apphosts carry no hardening
 - Attached processes run on after `detach`

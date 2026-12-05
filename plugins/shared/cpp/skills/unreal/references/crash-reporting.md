@@ -18,7 +18,7 @@ Log lines of each failure, with `-unattended` and no debugger:
 - Stacks under `Critical error` name `<module>!<function>` with `[UnknownFile]` and no line, and can omit the faulting frame
 - Faulting frames missing from that stack -> attach of `SKILL.md`, which stops at the faulting instruction
 
-Use after free reads stale memory through the engine's binned allocator and runs on. `-stompmalloc` puts each allocation against a protected page, which logs confirm as `LogInit: Allocator: Stomp`, so a stale access faults as row [04].
+If a use-after-free leaves no crash, rerun with `-stompmalloc` and check for `LogInit: Allocator: Stomp`. Stomp unmaps freed allocations on macOS, so a stale access can fault.
 
 ## [02]-[CRASH_FOLDERS]
 

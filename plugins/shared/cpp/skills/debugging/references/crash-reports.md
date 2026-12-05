@@ -30,7 +30,7 @@ Commands piped into `crashlog` run on the crashed thread, after it loads the rep
 printf 'frame variable\nregister read x0 x1\nimage lookup -a $pc\n' | xcrun crashlog -t <binary> <report>.ips
 ```
 
-- Frame 0 reads its locals from the saved registers, optimized code included
+- Register reads use saved state. Locals can read as `<unavailable>` even when registers are present
 - LLVM's LLDB loads the command through `command script import lldb.macosx.crashlog`, as `xcrun crashlog` runs Xcode's
 
 ## [03]-[ADDRESSES]
@@ -42,6 +42,6 @@ atos -i -arch arm64 -o <program>.dSYM/Contents/Resources/DWARF/<program> -offset
 atos -i -arch arm64 -o <program>.dSYM/Contents/Resources/DWARF/<program> -l 0x<load address> 0x<address>
 ```
 
-- `atos` reads every number as hex, so `printf '0x%x' <imageOffset>` converts a report's decimal offset, and a decimal one prints back unresolved
+- `atos` treats an offset as hexadecimal. Convert a report's decimal `imageOffset` with `printf '0x%x' <imageOffset>`
 - `-i` prints each inlined frame on its own line
-- `atos` prints nothing from a dSYM whose UUID differs from the report's `uuid`
+- Compare `dwarfdump --uuid <program>.dSYM` with the report's image UUID before calling `atos`. A different build can resolve to an unrelated symbol

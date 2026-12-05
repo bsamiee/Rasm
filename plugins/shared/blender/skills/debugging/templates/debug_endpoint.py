@@ -45,15 +45,21 @@ def release() -> None:
 def register() -> None:
     """Enables the dumps and the SIGUSR2 watch, then waits for a client at a BLENDER_DEBUGPY_PORT launch."""
     RECORD.parent.mkdir(parents=True, exist_ok=True)
-    stacks = RECORD.with_suffix(".stacks").open("w")
+    arming = RECORD.with_suffix(".arming")
+    stacks = arming.open("w")
+    port = os.environ.pop("BLENDER_DEBUGPY_PORT", "")
     atexit.register(release)
     faulthandler.enable(stacks)
     if hasattr(faulthandler, "register") and hasattr(signal, "SIGUSR1") and hasattr(signal, "SIGUSR2"):
         faulthandler.register(signal.SIGUSR1, stacks)
-        reader, writer = os.pipe()
-        os.set_blocking(writer, False)
-        faulthandler.register(signal.SIGUSR2, writer, all_threads=False)
-        threading.Thread(target=watch, args=(reader,), daemon=True).start()
-    if port := os.environ.pop("BLENDER_DEBUGPY_PORT", ""):
+        if port:
+            signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+        else:
+            reader, writer = os.pipe()
+            os.set_blocking(writer, False)
+            faulthandler.register(signal.SIGUSR2, writer, all_threads=False)
+            threading.Thread(target=watch, args=(reader,), daemon=True).start()
+    arming.replace(RECORD.with_suffix(".stacks"))
+    if port:
         listen(int(port))
         debugpy.wait_for_client()

@@ -5,12 +5,13 @@ Covers scripts RhinoCode runs and Grasshopper 2 script components, under DNCDbg 
 ## [01]-[CSHARP]
 
 RhinoCode compiles each C# script run into a module DNCDbg reads:
-- Run builds emit an embedded PDB at `OptimizationLevel.Debug` and load from memory into a collectible load context, so no Debug build and no open editor is needed
-- Documents are `file:///<path>` for a script file, `file:///Users/<user>/.rhinocode/stage/<name>` for text `run_csharp` passes, and `rhinocode:///grasshopper/2/<component id>/<title>` for a component
+- Run builds emit an embedded PDB at `OptimizationLevel.Debug` and load into a collectible context without opening the editor
+- PDB documents use `file:///<path>` for a file and `file:///Users/<user>/.rhinocode/stage/<name>` for `run_csharp` text
+- Component PDB documents use `rhinocode:///grasshopper/2/<component id>/<title>`
 - Frames of a script file name its path at wrapper lines, component frames name no file, and locals and evaluations of both read as any C# frame
 - Top-level lines compile into method `__RhinoCodeScript__.__RunScript__`, shifted by the lines its wrapper adds
 - Line breakpoints by a script's path bind a wrapper line, and their stop refuses `next` and `continue` with `0x8013132d` until `session` `detach`
-- Conditions on a script breakpoint crash DNCDbg in `EvalMetadataHelpers::FindType` and leave Rhino's runtime suspended, so values are read after the stop
+- Read values after the stop, as script breakpoint conditions can crash DNCDbg in `EvalMetadataHelpers::FindType` and leave Rhino suspended
 - RhinoCode catches every exception a script throws, so filter `all` stops at the throw
 
 Script breakpoints take `function` alone, bound again in the module each run loads:
@@ -19,14 +20,15 @@ Script breakpoints take `function` alone, bound again in the module each run loa
 
 Sessions run in order:
 1. `session` attaches as a compiled plug-in session does, with `function` `<Type.Method>`
-2. `run_csharp` schedules the run after its call returns:
+2. Match the target PID to its ID in `rhinocode list`, then run `rhinocode -r <id> script "<script>"`
+3. `resume` `wait` answers the stop, read and stepped as any C# stop
+4. Remove `__RhinoCodeScript__.__RunScript__` before the next `run_csharp` call, as its text compiles to the same method name
+
+Use the scheduled form when triggering through `run_csharp`:
 
 ```csharp
 System.Threading.Tasks.Task.Delay(500).ContinueWith(_ => Rhino.RhinoApp.InvokeOnUiThread((Action)(() => Rhino.RhinoApp.RunScript("-_ScriptEditor _Run \"<script>\"", false))));
 ```
-
-3. `resume` `wait` answers the stop, read and stepped as any C# stop
-4. `breakpoints` `remove` before the next `run_csharp` call ends a `__RhinoCodeScript__.__RunScript__` breakpoint, as each call compiles its own text into it
 
 ## [02]-[PYTHON]
 
@@ -63,11 +65,12 @@ runpy.run_path("<script.py>", run_name="__main__")
 
 Sessions run in order:
 1. Rhino launches with `PYTHONPATH=<folder>` in its environment
-2. `run_command` `-_ScriptEditor _Run "<endpoint.py>"` prints pydevd's frozen modules warning, then `lsof -nP -iTCP:<port> -sTCP:LISTEN` lists the listener
+2. Run `-_ScriptEditor _Run "<endpoint.py>"` with `run_command`
+    - `lsof -nP -iTCP:<port> -sTCP:LISTEN` lists the debugger adapter's listener
     - `No module named 'debugpy'` in the command output -> `PYTHONPATH` missed Rhino's launch, quit and launch again
     - Another Rhino opens -> `configure` line missing from `<endpoint.py>`
 3. `session` `attach` with language `python`, `address` `127.0.0.1:<port>`, and breakpoints in `<script.py>` answers `state: running`
-4. Trigger in the scheduled form of `[01]` step 2 with `<driver.py>` as `<script>`, then `resume` `wait`
+4. Trigger in the scheduled form of `[01]` with `<driver.py>` as `<script>`, then `resume` `wait`
 
 ## [03]-[GRASSHOPPER]
 

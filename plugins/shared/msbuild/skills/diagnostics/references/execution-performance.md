@@ -53,16 +53,17 @@ Critical path is the duration-weighted chain of project dependencies setting min
 
 ## [05]-[STATIC_GRAPH]
 
-`-graph` builds the project graph from declared references before execution and schedules referenced projects before their consumers. `-isolate` enforces the graph and is the one mode that reports `MSB4252`, a clean `-graph` build without it leaves missing edges unreported.
+`-graph` builds the project graph from declared references before execution and schedules referenced projects before their consumers. `-isolate` enforces the graph.
 
 ```bash
 dotnet restore <project>.csproj --artifacts-path <dir>/artifacts
 dotnet build <project>.csproj --no-restore -graph -isolate --artifacts-path <dir>/artifacts
 ```
 
-- `dotnet restore` runs before the build, restore inside a `-graph -isolate` build fails `MSB4252`
+- Run restore separately to measure graph build execution with `--no-restore`
 - `<MSBuild Projects="...">` calls add no graph edge, `ProjectReference` or a `ProjectReferenceTargets` entry declares it
-- `MSB4252` names the calling project, the called project, and both global-property sets, the difference between the sets is the undeclared instance
+- `MSB4252` names a missing build result with the called project's targets and global properties
+- `MSB4254` names a called project missing from `ProjectReference`
 - `GraphIsolationExemptReference` with the full path of a project exempts one reference from the isolation check
 - Both switches are experimental, for measurement and for finding edges
 

@@ -31,7 +31,7 @@ Program and test binary paths come from Cargo, as `target-dir`, build-dir layout
 
 ```bash
 cargo build --profile debug -p <package> --bin <bin> --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .executable != null) | .executable'
-cargo nextest list --cargo-profile debug -p <package> --message-format json -E 'test(=<test>)' | jq -r '."rust-suites"[] | select(any(.testcases[]; ."filter-match".status == "matches")) | "\(."binary-path") \(.cwd)"'
+cargo nextest list --cargo-profile debug -p <package> --message-format json -E 'test(=<test>)' | jq '."rust-suites"[] | select(any(.testcases[]; ."filter-match".status == "matches")) | {program: ."binary-path", cwd}'
 ```
 
 Stops of a build without variable info read alike: frames named without their crate path (`main` in place of `<crate>::main`), no `local` row, and `evaluate` answering `Expression evaluation in Rust not supported` with `use of undeclared identifier`. Rebuild under `debug` and launch again.
@@ -56,7 +56,7 @@ Programs launch by the path Cargo printed, `cwd` the package folder, and `env` `
 - Output line `Loading Rust formatters from <sysroot>/lib/rustlib/etc` names the toolchain that prints values
 - Std frames read source through a map from `/rustc/<hash>` of the project's `rustc` to its `rust-src`
 
-Test binaries launch from the `binary-path` and `cwd` nextest listed, `args` `["--exact", "<test>", "--nocapture"]`:
+Test binaries launch with `program` and `cwd` from the nextest query above, and `args` `["--exact", "<test>", "--nocapture"]`:
 - Output prints `running 1 test`, and `running 0 tests` -> pass the name nextest listed
 - Failing assertions stop at `rust_panic`, the test's frame named `<crate>::<module>::<test>`, and output holds `left:` and `right:`
 - Tests reading nextest variables (setup scripts, `NEXTEST_*`) run under nextest's wrapper, as it lifts capture and time limits for one test:
@@ -119,8 +119,9 @@ Async code runs as futures a runtime polls:
 
 - Formatter line names another toolchain, or `Could not find LLDB data formatters` -> launch again under the program's toolchain
     - `"settings": {"_adapterSettings": {"scriptConfig": {"lang": {"rust": {"toolchain": "<toolchain>"}}}}}`
-- Std frames name no file -> another `rustc` built the program, `strings <program> | rg -o -m1 '/rustc/[0-9a-f]{40}'` names its hash
-    - Launch again with `"settings": {"sourceMap": {"/rustc/<hash>": "<sysroot of that toolchain>/lib/rustlib/src/rust"}}`
+- Std frames name no file -> check the session's `source map:` row for a missing `rust-src` component
+    - `strings <program> | rg -o -m1 '/rustc/[0-9a-f]{40}'` finds the build's compiler hash, matched against `rustc -Vv`
+    - To override the map, launch with `"settings": {"sourceMap": {"/rustc/<hash>": "<matching sysroot>/lib/rustlib/src/rust"}}`
 - Function breakpoint `pending` with `Resolved locations: 0` -> name differs from the printed path, take the `/re` form
 - Dependency frames name no file -> `[profile.<profile>.package.<crate>] debug = "full"`, rebuild
 - Debug build behaves and optimized build does not -> read `references/checks.md` before blaming the optimizer

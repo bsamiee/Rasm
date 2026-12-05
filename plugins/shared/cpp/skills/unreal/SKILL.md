@@ -32,7 +32,7 @@ Covers code an Unreal Editor, commandlet, or automation run executes on a Mac. U
 `<engine>` is the `Engine` folder of an install a project's `EngineAssociation` names, `/Users/Shared/Epic Games/UE_<major.minor>/Engine` for a Launcher install. Development compiles project modules at `-O3` and DebugGame at `-O0`, so locals read in a DebugGame build:
 
 ```bash
-"<engine>/Build/BatchFiles/RunUBT.sh" -TargetType=Editor Mac DebugGame -Project=<uproject> -WaitMutex
+"<engine>/Build/BatchFiles/RunUBT.sh" -TargetType=Editor Mac DebugGame -Project="<uproject>" -WaitMutex
 ```
 
 Development editors compile each module an `Item` names at `-O0`, read from `<project>/Saved/UnrealBuildTool/BuildConfiguration.xml`:
@@ -81,7 +81,7 @@ Launcher installs sign `.app` editors ad hoc with `com.apple.security.get-task-a
 Headless runs take the `-Cmd` binary of a build's configuration, `UnrealEditor-Cmd` for Development, and open no window:
 
 ```bash
-"<engine>/Binaries/Mac/UnrealEditor-Mac-DebugGame-Cmd" "<uproject>" <arguments> -unattended -nullrhi -nosplash -stdout -abslog=<file.log> \
+"<engine>/Binaries/Mac/UnrealEditor-Mac-DebugGame-Cmd" "<uproject>" <arguments> -unattended -nullrhi -nosplash -stdout -abslog="<file.log>" \
     "-ini:EditorSettings:[/Script/UnrealEd.CrashReportsPrivacySettings]:bSendUnattendedBugReports=False"
 ```
 
@@ -89,24 +89,26 @@ Headless runs take the `-Cmd` binary of a build's configuration, `UnrealEditor-C
 - Same setting starts `zenserver`, the engine's cache server, with `--no-sentry`, which turns off its own crash reporter
 - Runs without `-unattended`, commandlets included, open CrashReportClient's window on a crash
 - `-abslog` takes a name ending `.log` or `.txt` alone, and editors log to `~/Library/Logs/Unreal Engine/<project>Editor/<project>.log` without it
+- Omit `-nullrhi` when reproducing a rendering defect
 
 `<arguments>` decides the run:
 
 | [INDEX] | [ARGUMENTS]                                   | [RUN]                         | [EXIT_STATUS]                                |
 | :-----: | :-------------------------------------------- | :---------------------------- | :------------------------------------------- |
-|  [01]   | `-run=<commandlet>`                           | Commandlet                    | `Main`'s value, 1 once an error is logged    |
-|  [02]   | `-ExecCmds="Automation RunTests <test>;Quit"` | Automation test               | 3 once a test fails, else 0                  |
+|  [01]   | `-run=<commandlet>`                           | Commandlet                    | `Main`'s value or 1 for logged errors        |
+|  [02]   | `-ExecCmds="Automation RunTests <test>;Quit"` | Automation test               | Nonzero for test or selection failures       |
 |  [03]   | None                                          | Editor serving `[05]` and MCP | 0 after `unreal.SystemLibrary.quit_editor()` |
 
-- `Failure - <n> error(s), <n> warning(s)` closes a commandlet's log, and an error logged by any code (`LogPython: Error`) exits 1
-- `Test Completed. Result={<result>} Name={<name>} Path={<test>}` lines name each test, followed by its `Expected ...` errors
+- Unless `UseCommandletResultAsExitCode` is set, logged errors change a zero commandlet result to 1
+- Check `Test Completed. Result={<result>} Name={<name>} Path={<test>}` for the intended test and read its errors in the log
+- `No automation tests matched` means the filter ran no tests
 - `-ExecCmds` splits console commands at commas, and `;` outside `Automation RunTests` joins its neighbors into one unknown command
 - Remote execution, MCP, and console commands run on the game thread, so a running Python call or a debugger stop holds every other answer
 - Calls that reach a debugger stop run from a background task, as the stop holds them until `resume`
 
 ## [04]-[NATIVE]
 
-Engine processes take an attach, as a launch under LLDB stops at an `ensure` inside `FPythonScriptPlugin::InitializePython`:
+Attach by PID to preserve a running editor. If launch under LLDB stops in unrelated Python initialization, start normally and attach after initialization:
 1. Start a run of `[03]` as background task `echo $$; exec <run>`, which prints the engine's PID, with `-WaitForDebuggerNoBreak` for startup code
 2. `session` attaches with breakpoints, which bind at once in loaded modules and in others as they load:
 
@@ -126,7 +128,7 @@ Engine processes take an attach, as a launch under LLDB stops at an `ensure` ins
     ```
 
 3. Remote execution calls the code under test, and startup code runs once the attach ends the engine's wait
-4. `resume` `{"session": "<id>", "action": "wait", "wait_seconds": 300}`, as an engine start outlasts the default wait
+4. Use `resume` with `action: "wait"` to read the next stop
 
 - PIDs found by process name can belong to another editor, which step 1's shell rules out
 - `-WaitForDebugger` -> `EXC_BREAKPOINT` stop in `GuardedMain` once attached, which `continue` passes
@@ -134,42 +136,42 @@ Engine processes take an attach, as a launch under LLDB stops at an `ensure` ins
 
 `UEDataFormatters_2ByteChars.py` formats `FString`, `TArray`, `TMap`, and `TSet`, as `TCHAR` is `char16_t` on a Mac. Its `FName` summary recurses to Python's limit on every name without engine symbols, so step 2 deletes it.
 
-Failed checks and ensures stop an attached session with no breakpoint, and a check's values are read before any resume:
-- `EXC_BREAKPOINT` on a `check` or `checkf` line -> failed check, and `continue` runs on as if it held, with no log line and exit status 0
-- `EXC_BREAKPOINT` in a lambda frame on an `ensure` line -> failed ensure, and `continue` logs `Ensure condition failed` and runs on
+At an assertion stop, read the failed expression and caller before resuming:
+- `EXC_BREAKPOINT` on a `check` or `checkf` line -> failed check, which can continue under the debugger and later exit 0
+- `EXC_BREAKPOINT` on an `ensure` line or inside its lambda -> failed ensure, which can log `Ensure condition failed` and continue
 
 Engine types read through repl commands:
 - `FName` -> `expression -- <name>.ToString()` prints its text and number (`Invoice_6`), and `*<name>.ToString()` stops on `EXC_BREAKPOINT`
 - `FName` `Number` fields hold one above the printed suffix, so code names `Slot_<n>` as `FName(TEXT("Slot"), NAME_EXTERNAL_TO_INTERNAL(<n>))`
 - `TMap` or `TSet` element -> `frame variable -L <container>[<i>].<member>` prints an address, read by `expression -- ((<Type>*)<address>)-><call>`
 - `UObject` -> `expression -- <object>->GetPathName(nullptr)`, as LLDB passes no default argument and refuses `GetFullName()`
-- `TArray` element -> `((<Element>*)<array>.AllocatorInstance.Data)[<i>]` in `frame variable` and `expression`, as `<array>[<i>]` reads child `<i>`
-- `TArray` children of the formatter list `AllocatorInstance`, `ArrayNum`, and `ArrayMax` before element 0
+- Formatted `TArray` -> `frame variable <array>` lists element labels after `AllocatorInstance`, `ArrayNum`, and `ArrayMax`
+- With the default allocator, read a `TArray` element with `expression -- ((<Element>*)<array>.AllocatorInstance.Data)[<i>]`
 
 ## [05]-[PYTHON]
 
-Editors embed CPython in an isolated interpreter (`sys.flags.isolated` is 1), which ignores `PYTHONPATH`, reads `UE_PYTHONPATH` and `AdditionalPaths` of `[/Script/PythonScriptPlugin.PythonScriptPluginSettings]`, and bundles no `debugpy`.
+Isolate Interpreter Environment is enabled by default (`sys.flags.isolated` is 1). In that mode CPython ignores `PYTHONPATH` and reads `UE_PYTHONPATH` and `AdditionalPaths` from the Python settings.
 
-Remote execution runs Python in a running editor, headless or with a window, and in no commandlet. Editors answer under these settings of `Config/DefaultEngine.ini`:
+Remote execution runs Python in an initialized editor, headless or with a window. Commandlets run scripts through their own arguments. Enable remote execution in `Config/DefaultEngine.ini`.
 
 ```ini
 [/Script/PythonScriptPlugin.PythonScriptPluginSettings]
 bRemoteExecution=True
-RemoteExecutionMulticastBindAddress=0.0.0.0
 ```
 
 Command lines set the same values:
 
 ```text
-"-ini:Engine:[/Script/PythonScriptPlugin.PythonScriptPluginSettings]:bRemoteExecution=True,[/Script/PythonScriptPlugin.PythonScriptPluginSettings]:RemoteExecutionMulticastBindAddress=0.0.0.0"
+"-ini:Engine:[/Script/PythonScriptPlugin.PythonScriptPluginSettings]:bRemoteExecution=True"
 ```
 
 - Clients find editors by UDP multicast on `239.0.0.1:6766`, and a chosen editor connects back to the client's TCP `127.0.0.1:6776`
-- Mac sockets bound to `127.0.0.1`, the default of editor and client, receive no multicast datagram, so each binds `0.0.0.0`
+- Editor `RemoteExecutionMulticastBindAddress` and client `multicast_bind_address` default to `127.0.0.1` and must match
+- `0.0.0.0` selects all interfaces and requires a working multicast route
 - Editors answer once their log prints `LogInit: Display: Engine is initialized`, as the core ticker serves remote execution
 - `unreal.SystemLibrary.execute_console_command(None, "<command>")` runs a console command, and its output goes to the log alone
 
-Clients import the engine's `remote_execution` module, choose an editor by its project folder with a trailing slash, and run code or a script path:
+After engine initialization, clients import the engine's `remote_execution` module and select one editor by its absolute project folder:
 
 ```python
 import sys
@@ -178,42 +180,64 @@ import time
 sys.path.insert(0, "<engine>/Plugins/Experimental/PythonScriptPlugin/Content/Python")
 import remote_execution
 
-config = remote_execution.RemoteExecutionConfig()
-config.multicast_bind_address = "0.0.0.0"
-client = remote_execution.RemoteExecution(config)
-client.start()
-deadline = time.monotonic() + 10
-while not (nodes := [node for node in client.remote_nodes if node.get("project_root") == "<project>/"]) and time.monotonic() < deadline:
-    time.sleep(0.1)
-client.open_command_connection(nodes[0]["node_id"])
-print(client.run_command("<code or script path>"))
-client.stop()
+client = remote_execution.RemoteExecution(remote_execution.RemoteExecutionConfig())
+project_root = "<project>".rstrip("/")
+try:
+    client.start()
+    deadline = time.monotonic() + 10
+    while True:
+        nodes = [node for node in client.remote_nodes if node.get("project_root", "").rstrip("/") == project_root]
+        if nodes or time.monotonic() >= deadline:
+            break
+        time.sleep(0.1)
+    if len(nodes) != 1:
+        raise RuntimeError(f"Expected one editor for {project_root}, found {len(nodes)}")
+    client.open_command_connection(nodes[0]["node_id"])
+    print(client.run_command("<code or script path>", raise_on_failure=True))
+finally:
+    client.stop()
 ```
 
 `run_command` waits for the code to end and returns `{'success': ..., 'command': ..., 'result': ..., 'output': [{'type': ..., 'output': ...}]}`, with printed output in `Info` rows and standard error in `Error` rows.
 
-Python stops take a debugpy listener inside the editor:
-1. Install `debugpy` for the editor's interpreter:
+Install `debugpy` for the editor's interpreter.
 
-    ```bash
-    uv pip install --target <dir> --python "<engine>/Binaries/ThirdParty/Python3/Mac/bin/python3" debugpy
-    ```
+```bash
+uv pip install --target <dir> --python "<engine>/Binaries/ThirdParty/Python3/Mac/bin/python3" debugpy
+```
 
-2. Remote execution starts the listener, which returns at once:
+Open a debugpy listener from an editor script.
 
-    ```python
-    import sys
+```python
+import sys
 
-    sys.path.insert(0, "<dir>")
-    import debugpy
-    import unreal
+sys.path.insert(0, "<dir>")
+import debugpy
+import unreal
 
-    debugpy.configure(python=unreal.get_interpreter_executable_path())
-    debugpy.listen(("127.0.0.1", <port>))
-    ```
+debugpy.configure(python=unreal.get_interpreter_executable_path(), subProcess=False)
+debugpy.listen(("127.0.0.1", <port>))
+```
 
-3. `session` `{"action": "attach", "language": "python", "address": "127.0.0.1:<port>", "settings": {"redirectOutput": true}, "breakpoints": [...]}`
-4. Remote execution runs the script by path
+Attach with `session` after debugpy opens the listener.
+
+```json
+{"action": "attach", "language": "python", "address": "127.0.0.1:<port>",
+ "breakpoints": [{"file": "<absolute script path>", "statement": "<text of the line>"}]}
+```
+
+In a running editor, launch the listener through remote execution, attach, then run the target script by path.
+
+For editor startup, enable Python Editor Script Plugin and Editor Scripting Utilities. Save the listener as `<startup.py>` and append the code below.
+
+```python
+import runpy
+
+debugpy.wait_for_client()
+runpy.run_path("<absolute script path>", run_name="__main__")
+```
+
+Add `-ExecutePythonScript="<startup.py>"` to a headless launch. Attach when debugpy listens. The editor quits when the script returns. [Epic's Python launch arguments](https://dev.epicgames.com/documentation/unreal-engine/scripting-the-unreal-editor-using-python?application_version=5.8)
 
 - `debugpy_unreal.start()` blocks the editor in `wait_for_client()` on its calling thread
 - `debugpy_unreal.install_debugpy()` runs `pip` into engine folders

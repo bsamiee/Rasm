@@ -21,10 +21,11 @@ MallocStackLogging=1 leaks --quiet --atExit -- <bin>/<product> <args>
 Growth shows as the difference of memory graphs taken around one operation of a live process:
 1. `leaks --outputGraph=<before>.memgraph <pid>`
 2. Run the operation twice, confirming growth repeats
-3. `leaks --outputGraph=<after>.memgraph --diffFrom=<before>.memgraph <pid>`
-4. `heap -s -H --diffFrom=<before>.memgraph <after>.memgraph` names the class that grew
-5. `malloc_history <after>.memgraph -callTree '<Class>'` prints allocation stacks of `<Class>`
-6. `leaks --traceTree=<address> <after>.memgraph` prints what still holds `<address>`
+3. `leaks --outputGraph=<after>.memgraph <pid>`
+4. `leaks --diffFrom=<before>.memgraph <after>.memgraph` compares unreachable allocations
+5. `heap -s -H --diffFrom=<before>.memgraph <after>.memgraph` names the class that grew
+6. `malloc_history <after>.memgraph -callTree '<Class>'` prints allocation stacks of `<Class>`
+7. `leaks --traceTree=<address> <after>.memgraph` prints what still holds `<address>`
 
 - Stacks exist only for allocations made after launch under `MallocStackLogging=1`
 - `MallocStackLoggingNoCompact=1` records the full mode that `malloc_history -highWaterMark` needs

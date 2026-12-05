@@ -6,7 +6,7 @@ Programs on Effect 4, whose failures are values and whose frames run inside the 
 
 - Breakpoints on lines of `Effect.gen`, `Effect.fn`, and `Effect.fnUntraced` generators bind and show locals as in plain functions
 - Constructing an effect runs nothing, so a breakpoint goes on a line inside the generator, service method, or callback that executes
-- Frames below a generator are fiber internals (`FiberImpl.runLoop`), and a fiber resumed after a sleep shows no caller of its own, so spans name the path
+- Frames below a generator include `FiberImpl.runLoop`. Read spans for the call path after a fiber resumes from sleep
 - `exceptions` stop on no failure, as a failed effect throws nothing, so a breakpoint goes where the error is built or where its cause is read
 
 ## [02]-[FIBER]
@@ -25,8 +25,25 @@ globalThis['~effect/Fiber/currentFiber'].id
 
 One conditional breakpoint stops each fiber that ends in a defect, through the sources and maps the package publishes:
 1. `realpath node_modules/effect` prints `<package>`, and `rg -n 'this._exit = exit' <package>/src/internal/effect.ts` prints the line
-2. `session` launch with breakpoint `{"file": "<package>/src/internal/effect.ts", "statement": "this._exit = exit", "condition": "exit._tag === 'Failure' && exit.cause.reasons.some((reason) => reason._tag === 'Die')"}`
-3. `evaluate` `{"expression": "({ fiber: this.id, reasons: exit.cause.reasons.map((reason) => reason._tag), defect: String(exit.cause.reasons.find((reason) => reason._tag === 'Die')?.defect) })"}`
+2. Add a launch breakpoint with these fields
+
+   ```json
+   {
+     "file": "<package>/src/internal/effect.ts",
+     "statement": "this._exit = exit",
+     "condition": "exit._tag === 'Failure' && exit.cause.reasons.some((reason) => reason._tag === 'Die')"
+   }
+   ```
+
+3. Pass this expression to `evaluate`
+
+   ```js
+   ({
+     fiber: this.id,
+     reasons: exit.cause.reasons.map((reason) => reason._tag),
+     defect: String(exit.cause.reasons.find((reason) => reason._tag === 'Die')?.defect),
+   })
+   ```
 
 - `exit._tag === 'Failure'` alone stops failures and interruptions too, as `exit.cause.reasons` holds `Fail`, `Die`, and `Interrupt` cases
 - Defects caught before their fiber ends never reach this line, so the breakpoint goes in the handler that catches them

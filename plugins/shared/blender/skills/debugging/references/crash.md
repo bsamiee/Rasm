@@ -5,8 +5,9 @@ Reads of a Blender that hangs or dies, each kept in the run folder. Use `tool:de
 ## [01]-[HANG]
 
 Hung processes are read in order, each read leaving them running:
-1. `kill -USR1 <pid>` -> `<temp>/blender-debug/<pid>.stacks` gains every thread's Python frames, written without the GIL
+1. Confirm `<temp>/blender-debug/<pid>.stacks` exists before `kill -USR1 <pid>`, which writes Python frames without the GIL
 2. `sample <pid> 5 -file <run>/sample.txt` -> native frames with Blender's function names, needing no debugger right
+    - Missing `.stacks` -> start with `sample`, as an unhandled SIGUSR1 terminates Blender
 3. Frames decide:
     - Python frame of the code on the main thread -> `kill -USR2 <pid>`, attach, and `resume` `pause` stops in it
     - `<no Python frame>` on the main thread and `wm_window_events_process` among its native frames -> Blender idles, the fault lies elsewhere

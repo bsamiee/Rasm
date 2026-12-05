@@ -29,7 +29,7 @@ Installed Blender carries the hardened runtime with no `get-task-allow` (`codesi
 2. `session` launches `<run>/Blender.app/Contents/MacOS/Blender` with `language` `cpp`, the program's arguments, and `--disable-crash-handler`
 3. `function` `<namespace>::<function>` stops on entry, and the answer lists frames without a file
 4. `repl` `bt` prints each frame's function
-5. `rm -rf <run>/Blender.app` once the session detaches
+5. After detaching, make the copy's directories writable with `find <run>/Blender.app -type d -exec chmod u+w {} +`, then delete the copy
 
 - Installed apps are never re-signed, as privacy grants and updates key on their signature
 - Releases ship no dSYM, so frames carry names alone, and lines and locals need a build of the commit `blender --version` prints

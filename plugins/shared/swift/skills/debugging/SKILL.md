@@ -90,7 +90,8 @@ Reads at a stop, in order:
 3. `repl` `po <expression>` prints through `CustomDebugStringConvertible` or `Mirror`, running code in the process
 
 - Top frame without source -> `read` `scopes` of the first frame with a path
-- Locals missing or lines jumping -> optimized build, rebuild with `-Onone`
+- Locals missing or lines jumping -> check build optimization and rebuild with `-Onone` if enabled
+- Async locals can lack debug locations at `-Onone`
 - `next` over an `await` can stop on later lines before its task suspends, with their locals unassigned
 - Tasks resume at their `await` line, possibly on another thread, and `language swift task info` through `repl` prints the id identifying a task
 

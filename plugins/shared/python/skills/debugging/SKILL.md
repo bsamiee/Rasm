@@ -9,12 +9,13 @@ Covers CPython programs under debugpy and CPython's own stack, fault, and profil
 
 ## [01]-[ENVIRONMENT]
 
-Sessions run a `debugpy` uv resolves for the program's interpreter, with nothing added to its environment. Test launches import `pytest` in that interpreter.
+Sessions use the interpreter uv selects for the project or the launch's `python` path. Derang resolves debugpy through uv in a separate environment. Test launches need `pytest` in the selected interpreter.
 
 Launch readings:
 - `evaluate` `'_pydevd_bundle.pydevd_cython' in __import__('sys').modules` returns `False` when debugpy uses its Python tracer
-- Breakpoints still stop with the Python tracer, but timing can differ on prerelease or free-threaded interpreters
-- `Timed out waiting for debuggee to spawn`: omit `-X lazy_imports=all` and set `env` to `{"PYTHON_LAZY_IMPORTS": "normal"}`
+- Breakpoints work with the Python tracer, with timing differences possible on prerelease or free-threaded interpreters
+- `adapter session unconfigured` or `Timed out waiting for debuggee to spawn` with forced lazy imports -> omit `-X lazy_imports=all`
+- Set `PYTHON_LAZY_IMPORTS=normal` in `env` if the project enables lazy imports there
 
 ## [02]-[ROUTES]
 
@@ -43,7 +44,7 @@ Readings:
 - `stopped, exception` with `AssertionError` -> `@py_assert<n>` locals hold each operand pytest's assertion rewrite computed
 - `stopped, exception` with `Skipped` -> `pytest.skip` ran, and `resume` `continue` passes it
 - Output ending in `passed` -> test passes under the launch's flags: compare seed, flags, and environment with a failing run
-- Output holding `collected 0 items` -> node id names no test under `cwd`
+- `ERROR: not found` with `collected 0 items` -> check the node id and `cwd`
 
 After the stop:
 1. `evaluate` calls code under test in the failing frame with other inputs (`total(prices, 0.2)`), each answer read before any edit
@@ -64,14 +65,14 @@ Breakpoints in library files never stop until `justMyCode` is `false`. Where a c
 | [INDEX] | [CALL]                                               | [STOP]                                           |
 | :-----: | :--------------------------------------------------- | :----------------------------------------------- |
 |  [01]   | `threading`, `ThreadPoolExecutor`, `anyio.to_thread` | Stops, `read` `threads` names the thread         |
-|  [02]   | `subprocess`, `anyio.to_process`                     | Stops under `children: true` as `program <n>`    |
+|  [02]   | `subprocess`, `anyio.to_process`                     | Stops under `children: true` as `child <n>`      |
 |  [03]   | `concurrent.interpreters`, `anyio.to_interpreter`    | Never stops, so call on main interpreter to stop |
 |  [04]   | `async def` under an event loop                      | Stops, tasks read below                          |
 
 Stop readings:
 - `evaluate` `[t.get_coro().__qualname__ for t in __import__('asyncio').all_tasks()]` lists tasks of the stopped event loop
 - `next` or `step_out` at a `raise` a caller catches runs on to the next stop -> launch again with `env` `{"PYDEVD_USE_SYS_MONITORING": "0"}`
-- `PYDEVD_USE_SYS_MONITORING` `0` lands such steps in the caller's `except`, and every call runs slower
+- `PYDEVD_USE_SYS_MONITORING` `0` restores stops in the caller and can slow the program
 - `evaluate` with `context` `repl` runs statements, and names they assign join the frame's locals
 - `evaluate` without `context` refuses a statement with `SyntaxError`, and `__import__('<module>')` reads a module with no name bound
 
@@ -85,7 +86,7 @@ debugpy's exception filters:
 |  [02]   | `userUnhandled` | Raise in program code a library catches (executor, server) |
 |  [03]   | `raised`        | Every raise in program code, caught ones included          |
 
-- Attach arms no filters by default, so pass `exceptions` to stop on a raise
+- Attach arms no filters by default. Set `exceptions` to `[{"filter": "raised"}]` to stop on a raise
 - Services, task runners, and executors catch their handlers' exceptions, so `uncaught` stays silent there and `userUnhandled` stops at the raise
 - Failures returned as values raise nothing: a function breakpoint on the code building one, with a `condition` over it, stops there
 
@@ -97,14 +98,14 @@ Attach facts:
 - `printf 'p <name>\nw\nq\n' | sudo -n <target> -m pdb -p <pid>` reads one frame without opening a port; `q` leaves the process running
 - Use the interpreter from `ps -o command= -p <pid>` as `<target>`
 - `import` statements in that `pdb` call bind names in the stopped frame, `__import__` expressions bind none
-- Attaches run with `justMyCode` off
+- Set `settings` to `{"justMyCode": false}` to stop in library code
 - Files of another tree (container, remote host) map through `settings` `{"pathMappings": [{"localRoot": "<here>", "remoteRoot": "<there>"}]}`
 
 ## [07]-[HANGS]
 
 Read hung processes in order, each read leaving them running:
 1. On Python 3.15 or later, `sudo -n <target> -m profiling.sampling dump -a <pid>` prints all Python stacks, including threads inside a C call
-2. `dump --async-aware` prints each asyncio task's await chain in place of event loop frames
+2. Python 3.15 or later with asyncio -> `sudo -n <target> -m profiling.sampling dump --async-aware <pid>` prints await chains. Omit `-a`
 3. Python 3.14 -> `printf 'w\nq\n' | sudo -n <target> -m pdb -p <pid>` prints the main thread's stack
 4. Attach (`[06]`), then `resume` `pause`, which stops nothing while the thread sits in a C call and stops once it returns
 5. Frames ending in a C extension -> native stack by `tool:debugging`

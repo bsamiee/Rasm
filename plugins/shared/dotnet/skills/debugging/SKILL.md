@@ -38,7 +38,7 @@ Launch facts:
 - `stop_on_entry: true` stops at the first line of `Main` with its arguments readable
 - `function` binds `Namespace.Type.Method`, `Type.Method`, or `Method` of a synchronous method
 - Function breakpoints on an `async` method or iterator bind nothing, so the program runs past them: line breakpoint inside it
-- Release builds launched read locals, as DNCDbg turns JIT optimization off for an assembly with symbols
+- Release builds can omit sequence points or locals even with symbols. Rebuild Debug when a bound line stays unhit or a local is absent
 
 DNCDbg keys `settings` takes:
 
@@ -60,7 +60,7 @@ Held start, for code that runs before an attach could reach it:
 DOTNET_DefaultDiagnosticPortSuspend=1 <command> &
 ```
 
-- Runtime pauses before `Main`, prints `The runtime has been configured to pause during startup`, and `$!` is `<pid>`
+- Runtime pauses before `Main`. Use `$!` as the attach pid
 - Variable holds every .NET process it reaches, so it stands on the program's own command, as `dotnet run` and `dotnet test` hold the CLI itself
 - Attach resumes the runtime once its breakpoints bind
 - `Debugger.Launch()` starts no debugger on macOS: it returns `true` and `Debugger.IsAttached` stays `false`
@@ -98,7 +98,8 @@ DNCDbg's exception filters:
 
 Readings:
 - `[External Code]` frames stand for runtime and library frames under Just My Code
-- Unhandled stop frames read `[Exception] <method>`, unwound, with scopes refused `0x80004005`: `launch` again with filter `all`
+- At an unhandled stop, select the project frame beneath `[External Code]` if scopes return `0x80004005`
+- To stop at the original throw before unwinding, `launch` again with filter `all`
 - `$exception` evaluates the exception in flight, and each frame's scope lists it as a local
 - `$pid` and `$tid` evaluate in a condition, `$tid == <id>` holding a breakpoint to one thread
 - Frames after an `await` run on a thread-pool thread, the awaiting caller absent until its continuation runs: breakpoint in the caller

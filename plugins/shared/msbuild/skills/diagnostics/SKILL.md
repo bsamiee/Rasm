@@ -27,7 +27,7 @@ Diagnosing a build from its binary log, from capture through the `binlog` MCP se
 |  [03]   | `-bl:LogFile=<path>.binlog;ProjectImports=ZipFile`   | Imports go to `<name>.ProjectImports.zip` beside the log             |
 |  [04]   | `-bl:<path>.binlog;ProjectImports=None`              | No imports                                                           |
 |  [05]   | `-check`                                             | BuildCheck reports as build diagnostics                              |
-|  [06]   | `--no-restore -graph -isolate`                       | Static graph build, `MSB4252` on an undeclared project instance      |
+|  [06]   | `--no-restore -graph -isolate`                       | Static graph build with project isolation                            |
 |  [07]   | `-p:Name=Value`                                      | Global property for restore and build passes                         |
 |  [08]   | `-restoreProperty:Name=Value`                        | Restore-pass global property in place of every `-p:` value           |
 |  [09]   | `-pp:<file>.xml`                                     | Every import expanded in place with file boundaries, no build        |
@@ -41,7 +41,7 @@ Diagnosing a build from its binary log, from capture through the `binlog` MCP se
 - `-f` and `-p:TargetFramework=` run restore as a separate invocation with its own log, a fixed name keeps the last one
 - `--no-restore` needs an assets file, `NETSDK1004` without one
 - Failed builds keep the log
-- `MSBuildDebugEngine` covers a build a tool starts without `-bl`
+- `MSBuildDebugEngine` covers a build a tool starts without `-bl`. Start it with `--disable-build-servers` to give the new process the debug path
 - `MSBuildDebugEngine` and `MSBUILDDEBUGPATH` are case-sensitive on macOS
 - Without `MSBUILDDEBUGPATH`, logs go under `.MSBuild_Logs/` in the current directory
 - Central node's log file name starts with `CentralNode_`
@@ -52,7 +52,7 @@ Diagnosing a build from its binary log, from capture through the `binlog` MCP se
 ```bash
 dotnet build <project> --artifacts-path <dir>/artifacts -check
 dotnet build <solution> -check
-dotnet msbuild <log>.binlog -check
+dotnet msbuild <log>.binlog
 dotnet msbuild Item/Item.csproj -getProperty:OutputPath -getItem:Compile -getResultOutputFile:<dir>/item.json
 ```
 
@@ -79,7 +79,7 @@ binlog_warnings {"binlog_file": "<log>.binlog"}
 - `binlog_target_reasons` sums duration, executions, and skips across every target of one name
 - `binlog_double_writes` reads performed copies, a `Copy` that skipped an unchanged file is no write
 - `binlog_double_writes` misses a second instance of one project and a copy-local file projects share, `BC0102` reports both
-- Solution node adds one synthetic `Build failed.` error to every failed count and matches the requested name in `binlog_search_targets`
+- Failed counts can include a synthetic `Build failed.` error. `binlog_diagnose` reports distinct root causes separately
 - `binlog_files` reads the embedded copy of a file, the file as the build saw it
 - `binlog_properties` prints one block per `project_id` and `evaluation_id`, `Context=` names the pass when recorded
 - `binlog_evaluation_properties` on the build-pass evaluation id reads a value that differs between passes
@@ -138,7 +138,8 @@ Failed restores stop every project, failed references block their dependents. St
 - `MSB4019` import not found → `binlog_imports`, then the import path
 - `MSB4057` target does not exist → `binlog_project_targets` on that project, then the target name
 - `MSB4092` or `MSB4113` condition → file and line from `binlog_errors`, then the condition form
-- `MSB4252` under `-isolate` → both global-property sets in the message, then declare the edge or remove the extra property
+- `MSB4252` under `-isolate` → compare requested targets and global properties with the graph
+- `MSB4254` under `-isolate` → declare the missing `ProjectReference` the message names
 - `MSB3026` copy retry or file lock → `binlog_double_writes`, then shared output paths
 - `NU1*` restore → `binlog_nuget`, `binlog_assets`, then the version graph
 - `NETSDK1004` assets file missing → command line, then remove `--no-restore` or restore first
@@ -185,8 +186,8 @@ Failed restores stop every project, failed references block their dependents. St
 
 - `BC0201` and `BC0202` skip self-references and emptiness checks, report `Condition` reads at every `AllowUninitializedPropertiesInConditions` value
 - `BC0201`, `BC0202`, and `BC0203` report project-file reads alone under every `scope` value
-- `-check` on a replay, `dotnet msbuild <log>.binlog -check`, reruns checks over stored events and writes no file
-- Replays print the original `BinaryLogger wrote to:` line and double every count
+- Capture with `-check` to record findings. `dotnet msbuild <log>.binlog` replays recorded diagnostics
+- Detailed replays can print the original `BinaryLogger wrote to:` line. Use the diagnostic summary for counts
 - `binlog_warnings` with `category=BuildCheck` lists the reports of a `-check` capture with the console counts
 - Under `MSBuildTreatWarningsAsErrors` the reports print as `error BC`, fail the build, and appear in `binlog_errors`
 - `-check` reports on an incremental build, the checks read declared paths and task inputs
@@ -212,10 +213,10 @@ MSBuild creates one project instance per project path and global-property set. I
 1. Run the BuildCheck workflow, read `BC0101` per shared directory and `BC0102` per double-written file
 2. Run `binlog_compare_property` on `IntermediateOutputPath` and `OutputPath`, an absolute value grouping projects is a shared directory
 3. Run `binlog_double_writes` for directories more than one project copied into, `NOT SET` projects included
-4. Run `binlog_search_targets` on `CoreCompile`, `skipped: false` rows repeating one project file are separate instances
+4. Run `binlog_search_targets` with `target=CoreCompile`. Compare rows with exact `name`, `skipped: false`, and different `projectId` values
 5. Run `binlog_evaluations` with the `project` filter, then `binlog_evaluation_global_properties` per evaluation
 6. Compare the build-pass evaluations by the table, the global property differing between them names the extra instance
-7. Run `dotnet restore` into the build's `--artifacts-path`, rerun it with `--no-restore -graph -isolate`, undeclared instances fail `MSB4252`
+7. Run `dotnet restore` into the build's `--artifacts-path`, then rerun with `--no-restore -graph -isolate`
 
 - `BC0101` naming `Library.csproj and Library.csproj` reports a second instance of one project
 - Relative SDK defaults group every project in `binlog_compare_property` and mean nothing, one project's second instance shows no group

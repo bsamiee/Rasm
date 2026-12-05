@@ -17,15 +17,15 @@ Covers native programs and tests on macOS, and on Linux where a line names it. U
 ## [01]-[LAUNCH]
 
 CTest holds each case's program, arguments, folder, and environment:
-1. `ctest --test-dir <build> -N` lists cases, and a name ending `_NOT_BUILT` is a program to build before its cases exist
+1. `ctest --test-dir <build> -N` lists cases. Build any program reported as missing before reading its command
 2. Command and properties of one case:
 
     ```bash
     ctest --test-dir <build> --show-only=json-v1 | jq '.tests[] | select(.name == "<case>") | {command, properties}'
     ```
 
-3. `session` `launch` takes `command` as `program` and `args`, `WORKING_DIRECTORY` as `cwd`, and `ENVIRONMENT` rows as `env`
-4. `environment` of a test preset joins `env`, as the JSON holds none of it
+3. `session` `launch` takes `command` as `program` and `args`, and `WORKING_DIRECTORY` as `cwd`
+4. Set `env` from the test preset's `environment` and test `ENVIRONMENT`, then apply `ENVIRONMENT_MODIFICATION` in order
 
 - `next` on a Catch2 `CHECK` or `REQUIRE` line stops on it again, and a breakpoint in the function under test replaces `step_in`
 - `DYLD_` variables go in `env`, as macOS strips them from a launch through a system binary (`/usr/bin/env`, `/usr/bin/timeout`)
@@ -149,7 +149,9 @@ Errors a `std::expected` holds show where they are read, so a stop where each is
 
 2. `breakpoint set -A -p "std::unexpect(ed)?[ {(,]"` binds each line naming `std::unexpected` or `std::unexpect`, in-place construction included
 3. Stops of step 2 come where the line's code runs, its `if` test included, so `next` shows whether an error is taken
-4. `no locations (pending)` at step 1 -> optimized code inlined the constructor, so rebuild the function's translation unit at `-O0`
+4. `no locations (pending)` at step 1 -> use `image lookup -rn "unexpected.*unexpected"` to find the qualified type
+
+If the lookup finds no constructor in an optimized build, rebuild its translation unit at `-O0`.
 
 - In optimized code, step 2 stops on every pass at lines merged with the error's line (loop heads, function end), so a stop finds the function alone
 - Errors in a monadic chain (`and_then`, `transform`) stop with frame 1 the callback, and `bt` lists the chain's line above libc++ frames

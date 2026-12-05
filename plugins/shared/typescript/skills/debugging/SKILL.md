@@ -45,21 +45,21 @@ Launches take the entry as `program` and breakpoints in `.ts` sources:
 
 Running processes attach by `pid`. If the answer is `state: running`, use `read` `threads` to check for program 1 before sending a trigger:
 - Read `breakpoints` for bindings in loaded sources
-- PID attach finds the target process's inspector
+- PID attach finds the target's inspector or activates it on demand
 - Inspector activation fails -> start Node with `--inspect=127.0.0.1:<port>`, then attach by `pid` or `address` with `language` `javascript`
 - Start under `--inspect-wait=127.0.0.1:<port>` to hold startup until attach. Supply `breakpoints` on attach to bind before the first line
 - `websocket` `<webSocketDebuggerUrl>` attaches one target of the port's `/json/list`
-- Single executables attach by `pid`, or start under `NODE_OPTIONS=--inspect=127.0.0.1:<port>`
-- Embedded entry frames read `<node_internals>/<main>`, where `<main>` comes from the build configuration. Breakpoints do not bind there
-- Embedded entries stop at a `debugger` statement rebuilt into them, and probe `<main>:<line>` reads their values
+- Single executables attach by `pid`. When built with `execArgvExtension: "env"`, start under `NODE_OPTIONS=--inspect=127.0.0.1:<port>`
+- Use the build configuration's `main` path for embedded entry breakpoints and probes
+- When an embedded entry breakpoint stays pending, rebuild with a `debugger` statement at the line to inspect
 
 ## [05]-[STOPS]
 
 js-debug takes conditions, hit counts, and logpoints, and refuses function breakpoints:
 - Set logpoints in Node's type-stripped `.ts` files on launch. js-debug 1.140.1 can evaluate expressions twice if added after the file loads
 - Exception filters are `all` and `uncaught`, none armed by default: `uncaught` stops on an uncaught throw or rejection, `all` on every throw
-- Top-level ES module throws stop at the throw with `all`; `uncaught` reports `Paused on promise rejection` in `node:internal/modules/esm`
-- Snapshot locals hold the innermost block scope, and `read` `scopes` lists function, closure, module, and global scopes by ref
+- Set `exceptions` to `[{"filter": "all"}]` to stop at top-level ES module throws. `uncaught` can miss them
+- Stop snapshots include locals with their scope names when needed. Use `read` `scopes` to list every scope and its ref
 
 ## [06]-[SOURCE_MAPS]
 
@@ -93,7 +93,9 @@ node inspect --probe <file>:<line> --expr '<expression>' --max-hit 1 --json --pi
 - `<file>` matches a suffix of a loaded script's URL and never a source map, so built output takes its `.js` line
 - Each `--expr` follows its own `--probe`, probes on one line sharing one pause, and an `--expr` first answers `Unexpected --expr before --probe`
 - `results` hold `hit` events with `result.value`, then `completed`, `timeout`, or `miss` with the `pending` probes that never bound
-- `--max-hit` ends a launched program at its limit and resumes an attached one, and `--pid` opens the inspector with `SIGUSR1` itself
+- PID probes require `node inspect --help` to list `--pid` under probe options. `--pid` opens the inspector with `SIGUSR1` when needed
+- Use `--port <port>` for a PID probe when the target sets a custom inspector port
+- `--max-hit` ends a launched program at its limit and resumes an attached one
 
 ## [08]-[BRANCHES]
 

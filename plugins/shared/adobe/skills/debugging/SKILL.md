@@ -32,7 +32,7 @@ Facts read before a UXP session, in order:
 2. `applications` of server `atelier` lists the host running, else `applications` `open` with `activate` false
 3. `lsof +c 0 -nP -iTCP:<port> -sTCP:LISTEN` lists one listener, `Adobe\x20UXP\x20Developer\x20Tools`, where `<port>` is `port` of `~/Library/Application Support/Adobe/Adobe UXP Developer Tool/app_prefs.json`, else 14001
 4. `jq '{id, host, entrypoints, main}' <build>/manifest.json` names the plug-in and its host
-5. `jq '{version, sources}' <build>/main.js.map` prints sources relative to `<build>`, and `tail -c 150 <build>/main.js` names that map
+5. Read each built script's `sourceMappingURL`. For an external map, `jq '{sourceRoot, sources}' <map>` shows the source paths and root
 
 Host gates beside the Illustrator rows of `adobe:coding`:
 - Premiere Pro Beta needs `ThirdPartyUseStage` true in its Debug Database, else `require("premierepro")` throws in the plug-in console and in no log
@@ -41,7 +41,8 @@ Host gates beside the Illustrator rows of `adobe:coding`:
 ## [03]-[SERVICE]
 
 UXP Developer Tools (UDT) runs the UXP developer service on `127.0.0.1:<port>`, announced over Adobe's Vulcan bus as endpoint `UTDS`, and hosts dial it. Tool clients speak JSON over `ws://127.0.0.1:<port>/socket/cli`:
-- Service sends `didCompleteConnection`, then `didAddRuntimeClient {id, app}` per host, `app` holding `appId` (the manifest `host.app` value), `appName`, `appVersion`, `uxpVersion`, and `supportedFeatures`
+- `didAddRuntimeClient {id, app}` names each host. The initial list ends at `didCompleteConnection`
+- `app` holds `appId` (manifest `host.app`), `appName`, `appVersion`, `uxpVersion`, and `supportedFeatures`
 - Clients send `{"command": "proxy", "clientId": <id>, "requestId": <n>, "message": {"command": "Plugin", "action": "<action>"}}` with the action's fields in `message`
 - Replies carry `{"command": "reply", "requestId": <n>}` with result fields or an `error`
 - `load` with `"params": {"provider": {"type": "disk", "path": "<build>"}}` and `"breakOnStart": false` answers `pluginSessionId`, as a load held at start-up hangs Media Encoder
@@ -49,11 +50,11 @@ UXP Developer Tools (UDT) runs the UXP developer service on `127.0.0.1:<port>`, 
 - Service sends `hostAppLog {details: {level, message, appInfo}}` per UXP log line of each host, `didPluginUnloaded {plugin}` when a host drops a plug-in, and `didRemoveRuntimeClient` when a host leaves
 
 Service rules:
-- Start UDT after its host finished launching, as every recorded launch freeze followed a second dial of a service announced twice
+- Start the host before UDT. On macOS, Derang starts UDT in the background when a UXP attach finds no service
 - UDT reads `app_prefs.json` at launch and writes it at quit, so a `port` edit made while UDT runs is lost
 - One debugger holds a session, and a second one (an editor, Chrome DevTools, another agent) replaces the first
 - Hosts keep a departed debugger's inspector session, where a later pause holds the plug-in thread and every load
-- Debuggers send `Debugger.disable` before closing their session socket, after a failed start too
+- Debuggers wait for `Debugger.disable` before closing the session socket, including after a failed start
 - `reload` keeps the session of `debug` with its enabled debugger and breakpoints, so load-time code stops in the reloaded run
 - Development loads stay after their client leaves, and `unload` refuses a session the running UDT did not load, so a load of that id clears one
 - `Target.setDiscoverTargets` on `/socket/browser_cdt/?adobe-uxp-app-id=<appId>` announces each development load as a `page` target, installed plug-ins none
@@ -80,7 +81,7 @@ Session facts:
 ## [05]-[RELOAD]
 
 Development loads run new code with no relaunch, and installed plug-ins at the next host launch alone. Reloads run in order:
-1. Rebuild, then `rg -c '<changed text>' <build>/main.js` counts the changed source
+1. Rebuild, then `rg -Fq -- '<changed text>' <built script>` exits 0 if the script contains that text
 2. `session` `restart` loads the new build under the same session id, its breakpoints kept
 3. Rerun the failing operation, and a stop on its fixed line shows its new value
 

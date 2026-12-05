@@ -27,10 +27,12 @@ Each line prints self time in milliseconds and the function with its line.
 ## [03]-[HEAP]
 
 1. `node --heap-prof --heap-prof-dir=<dir> <entry>` writes the allocations of a whole run
-2. `evaluate` `{"expression": "process.getBuiltinModule('node:v8').writeHeapSnapshot('<dir>/<name>.heapsnapshot')"}` writes one snapshot of live objects, pausing the program while it writes
+2. Evaluate `process.getBuiltinModule('node:v8').writeHeapSnapshot('<dir>/<name>.heapsnapshot')` at a stop to write a snapshot of live objects
 3. `chrome-devtools compare_heapsnapshots <before> <after>` ranks classes by growth between snapshots taken before and after a repeated action
 4. `chrome-devtools compare_heapsnapshots <before> <after> --classIndex <index>` lists the grown class's new objects by `@<id>`
-5. `chrome-devtools get_heapsnapshot_retaining_paths <after> <id> --maxDepth 6` prints what holds one of them, then `chrome-devtools stop` ends its daemon
+5. Find retaining paths with `chrome-devtools get_heapsnapshot_retaining_paths <after> <id> --maxDepth 6`
+   - Output reports depth truncation -> increase `--maxDepth`
+6. `chrome-devtools stop` ends the daemon. Use the same `--sessionId` on each call to use a scratch daemon
 
 ## [04]-[HANDLES]
 

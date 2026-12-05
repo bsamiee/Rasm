@@ -12,7 +12,7 @@ Covers code Blender runs on macOS, in a GUI or a background run. Use `tool:debug
 - [02]-[NATIVE](references/native.md): Evaluation, native frames, and GPU work of Blender's own code
 
 [TEMPLATES]:
-- [01]-[DEBUG_ENDPOINT](templates/debug_endpoint.py): Startup module opening a debugpy endpoint on SIGUSR2 or a `BLENDER_DEBUGPY_PORT` launch, dumping stacks on signals
+- [01]-[DEBUG_ENDPOINT](templates/debug_endpoint.py): Starts debugpy and records Python stacks on signals
 - [02]-[GPU_CAPTURE](templates/gpu_capture.py): Metal work of one call captured into a `.gputrace` file
 
 ## [01]-[ROUTES]
@@ -32,10 +32,15 @@ Each question takes one route:
 
 Endpoints open through the [template](templates/debug_endpoint.py), installed once per scripts folder `BLENDER_SYSTEM_SCRIPTS` names for each launch:
 1. `blender --background --factory-startup --python-expr "import sys; print(sys.version_info[:2])"` prints Blender's Python minor
-2. `MACOSX_DEPLOYMENT_TARGET=$(sw_vers -productVersion) uv pip install --target <scripts>/modules --python-version 3.<minor> --python-platform aarch64-apple-darwin debugpy`
-3. Template copied to `<scripts>/startup/debug_endpoint.py`, which registers before extensions import
+2. Install debugpy for that minor with the command below
+3. Copy the template to `<scripts>/startup/debug_endpoint.py` to register before extensions import
 
-- Installs without the deployment target take debugpy's pure wheel, with no `debugpy/_vendored/pydevd/_pydevd_bundle/pydevd_cython.*.so` under `<scripts>/modules`
+```bash
+MACOSX_DEPLOYMENT_TARGET=$(sw_vers -productVersion) uv pip install \
+    --target <scripts>/modules --python-version 3.<minor> --python-platform aarch64-apple-darwin debugpy
+```
+
+- Check for `debugpy/_vendored/pydevd/_pydevd_bundle/pydevd_cython.*.so` under `<scripts>/modules` to confirm a native wheel
 - Every process the template armed holds `<temp>/blender-debug/<pid>.stacks`
 - `<temp>` is the launching shell's `TMPDIR`, `getconf DARWIN_USER_TEMP_DIR` for a GUI the Dock opened, and `/tmp` when that folder is missing
 
@@ -52,7 +57,8 @@ Startup and background code wait for a client from launch, run as a background c
 BLENDER_DEBUGPY_PORT=<port> blender --python-use-system-env --background --python-exit-code 1 --python <script.py> > <log> 2>&1
 ```
 
-- `--no-window-focus` in place of `--background --python-exit-code 1` holds a GUI, which draws nothing and answers no Blender MCP call until a client attaches
+- For a GUI, replace `--background --python-exit-code 1` with `--no-window-focus`
+- GUI drawing and Blender MCP calls begin after a client attaches
 - `lsof -nP -iTCP:<port> -sTCP:LISTEN` prints the listener, and no line means `<log>` holds the import error
 - `BLENDER_DEBUGPY_PORT` leaves the environment at startup, so Blender processes the run starts take their own port in their own launch
 - Python children Blender starts (extension installer, pip, `multiprocessing`) run outside the session
@@ -131,7 +137,7 @@ Reloads keep the process, the session, and its breakpoints:
 ## [06]-[BRANCHES]
 
 Readings and the next action:
-- `pending` after a trigger -> module not loaded or path unmapped, `evaluate` `sys.modules['<module>'].__file__` names the loaded file
+- `pending` after a trigger -> stop in a loaded caller, then evaluate `__import__('sys').modules['<module>'].__file__` to check the path
 - `bound` and no stop after a trigger -> code not reached, the log and Info reports name a failed `poll` or context, breakpoint one caller up
 - `bound`, `moved to line <n>` -> loaded copy differs from source, `diff <source file> <loaded file>`, then reinstall
 - Stop in a module of another repository -> extension installed twice, `bpy.context.preferences.extensions.repos` names each folder
@@ -142,7 +148,7 @@ Readings and the next action:
 
 Proofs repeat the trigger in the same process:
 1. Breakpoint at the corrected line shows the corrected value, and registered state or output shows the result
-2. Background runs end `state: exited, code 0`
+2. Check shell status 0 for a background launch-hold run, whose debugger session can report `state: detached`
 
 Cleanup leaves Blender as found:
 - Endpoint and its adapter live until Blender exits, and a normal exit removes `<pid>.port` and `<pid>.stacks`

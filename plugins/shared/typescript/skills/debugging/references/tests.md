@@ -1,6 +1,6 @@
 # [TESTS]
 
-Test runners under a launch run tests in worker processes, which `children: true` follows.
+Launch Node test runners with `children: true` to follow worker processes.
 
 ## [01]-[VITEST]
 
@@ -8,7 +8,7 @@ Node projects stop in Vitest's test worker:
 1. `session` launch with `program` `<project>/node_modules/vitest/vitest.mjs` and `cwd` `<project>`:
    - `args`: `["run", "<test file>", "-t", "<test name>"]`
    - `children: true`, with `breakpoints` in the test or the code it reaches
-2. Answer stops in program 2 (`forks.js`)
+2. Read the stop in the `forks.js` child
 
 - Pool `forks`, the default, runs test files in child processes, and `--pool threads` runs them in worker threads, followed without `children`
 - More than one test file takes `--no-file-parallelism`, so one file runs at a time
@@ -34,7 +34,7 @@ Specs stop in Playwright's worker process:
 1. `session` launch with `program` `<project>/node_modules/@playwright/test/cli.js` and `cwd` `<project>`:
    - `args`: `["test", "<spec>", "--workers=1", "--timeout=0"]`
    - `children: true`, with `breakpoints` in the spec or fixture
-2. Answer stops in program 2 (`workerProcessEntry.js`)
+2. Read the stop in the `workerProcessEntry.js` child
 
 - `--timeout=0` keeps a paused test from timing out
 - `use.launchOptions.args` holding `--remote-debugging-port=<port>` opens the browser's port beside Playwright's own connection

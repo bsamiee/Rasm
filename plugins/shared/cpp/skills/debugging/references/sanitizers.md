@@ -44,7 +44,7 @@ Builds take `-g -O0 -fno-omit-frame-pointer` beside their flags, as `-O1` answer
 
 ## [03]-[STOPS]
 
-LLDB stops at an `address`, `undefined`, and `thread` report and selects the program's frame, frame 0 sitting in the runtime:
+LLDB stops at an `address`, `undefined`, or `thread` report with frame 0 in the runtime:
 1. Stop reason names the kind (`Use of deallocated memory`, `Signed integer overflow`, `Data race detected`)
 2. Repl `thread info -s` prints the report as JSON, which names an `address` stop's pointer in decimal under `address`
 3. Repl `memory history <address>` prints a heap address's freeing and allocating stacks, and an address of another run an unrelated stack
