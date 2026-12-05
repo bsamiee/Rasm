@@ -61,7 +61,7 @@ const frameBytes = (payload: Uint8Array) => {
 
 const findHeaderEnd = (buffer: Uint8Array, maxHeaderSize: number): Option.Option<number> => {
     const limit = Math.min(buffer.byteLength, maxHeaderSize + 4) - 4;
-    for (let pos = 0; pos <= limit; ) {
+    for (let pos = 0; pos <= limit;) {
         const cr = buffer.indexOf(0x0d, pos);
         if (cr === -1 || cr > limit) {
             return Option.none();
@@ -248,10 +248,10 @@ const layerContentLength = (options?: ContentLengthOptions) => Layer.sync(RpcSer
 let serializersByContentType: Record.ReadonlyRecord<string, Layer.Layer<RpcSerialization.RpcSerialization>> | undefined;
 
 const getSerializersByContentType = (): Record.ReadonlyRecord<string, Layer.Layer<RpcSerialization.RpcSerialization>> => {
-    serializersByContentType ??= Record.fromIterableWith(
-        [RpcSerialization.layerJson, RpcSerialization.layerNdjson, RpcSerialization.layerNdJsonRpc(), RpcSerialization.layerSchemaBinary(), layerMsgpack(), layerContentLength()],
-        (layer) => [Effect.runSync(Effect.provide(RpcSerialization.RpcSerialization, layer)).contentType, layer],
-    );
+    serializersByContentType ??= Record.fromIterableWith([RpcSerialization.layerJson, RpcSerialization.layerNdjson, RpcSerialization.layerNdJsonRpc(), RpcSerialization.layerSchemaBinary(), layerMsgpack(), layerContentLength()], (layer) => [
+        Effect.runSync(Effect.provide(RpcSerialization.RpcSerialization, layer)).contentType,
+        layer,
+    ]);
     return serializersByContentType;
 };
 

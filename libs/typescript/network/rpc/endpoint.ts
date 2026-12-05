@@ -120,7 +120,12 @@ class Endpoint<Rpcs extends Rpc.Any> {
         }
         const transport = protocol === 'websocket' ? RpcServer.layerProtocolWebsocket({ path }) : RpcServer.layerProtocolHttp({ path, streamBufferSize });
         const rpcLayer = this.#serveWithProtocol(transport, rest);
-        return discoveryPath === undefined ? rpcLayer : Layer.merge(rpcLayer, Layer.suspend(() => HttpRouter.add('GET', discoveryPath, HttpServerResponse.jsonUnsafe(this.openRpc()))));
+        return discoveryPath === undefined
+            ? rpcLayer
+            : Layer.merge(
+                  rpcLayer,
+                  Layer.suspend(() => HttpRouter.add('GET', discoveryPath, HttpServerResponse.jsonUnsafe(this.openRpc()))),
+              );
     }
 
     serveSocket(serverOptions?: BaseServerOptions) {

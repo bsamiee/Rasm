@@ -148,12 +148,7 @@ const dial = <Rpcs extends Rpc.Any, E = never, R = never>(group: RpcGroup.RpcGro
     return RpcServer.layer(group, { disableFatalDefects, ...serverOptions }).pipe(Layer.provide(RpcServer.layerProtocolSocketServer), Layer.provide(Layer.effect(SocketServer.SocketServer)(server)));
 };
 
-const claimConnection = <Rpcs extends Rpc.Any, Identity, Flatten extends boolean>(
-    state: TxRef.TxRef<PeerState<Rpcs, Identity, Flatten>>,
-    links: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>>,
-    name: string,
-    entry: Peer<Rpcs, Identity, Flatten>,
-) =>
+const claimConnection = <Rpcs extends Rpc.Any, Identity, Flatten extends boolean>(state: TxRef.TxRef<PeerState<Rpcs, Identity, Flatten>>, links: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>>, name: string, entry: Peer<Rpcs, Identity, Flatten>) =>
     Effect.tx(
         Effect.gen(function* () {
             const current = yield* TxRef.get(state);
@@ -167,11 +162,7 @@ const claimConnection = <Rpcs extends Rpc.Any, Identity, Flatten extends boolean
         }),
     );
 
-const releaseConnection = <Rpcs extends Rpc.Any, Identity, Flatten extends boolean>(
-    state: TxRef.TxRef<PeerState<Rpcs, Identity, Flatten>>,
-    links: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>>,
-    name: string,
-) =>
+const releaseConnection = <Rpcs extends Rpc.Any, Identity, Flatten extends boolean>(state: TxRef.TxRef<PeerState<Rpcs, Identity, Flatten>>, links: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>>, name: string) =>
     Effect.tx(
         Effect.gen(function* () {
             const previous = yield* TxRef.get(state);
@@ -282,14 +273,8 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
     };
 });
 
-function listen<Rpcs extends Rpc.Any, Identity, RD, RAuth = never, const Flatten extends boolean = false>(
-    group: RpcGroup.RpcGroup<Rpcs>,
-    options: ListenIdentified<Rpcs, Identity, RD, Flatten, RAuth>,
-): Effect.Effect<Listener<Rpcs, Identity, Flatten>, never, RouteRequirements<Rpcs, RD, Schema.SchemaError, RAuth>>;
-function listen<Rpcs extends Rpc.Any, RAuth = never, const Flatten extends boolean = false>(
-    group: RpcGroup.RpcGroup<Rpcs>,
-    options: ListenBase<Rpcs, undefined, Flatten, RAuth>,
-): Effect.Effect<Listener<Rpcs, undefined, Flatten>, never, RouteRequirements<Rpcs, never, never, RAuth>>;
+function listen<Rpcs extends Rpc.Any, Identity, RD, RAuth = never, const Flatten extends boolean = false>(group: RpcGroup.RpcGroup<Rpcs>, options: ListenIdentified<Rpcs, Identity, RD, Flatten, RAuth>): Effect.Effect<Listener<Rpcs, Identity, Flatten>, never, RouteRequirements<Rpcs, RD, Schema.SchemaError, RAuth>>;
+function listen<Rpcs extends Rpc.Any, RAuth = never, const Flatten extends boolean = false>(group: RpcGroup.RpcGroup<Rpcs>, options: ListenBase<Rpcs, undefined, Flatten, RAuth>): Effect.Effect<Listener<Rpcs, undefined, Flatten>, never, RouteRequirements<Rpcs, never, never, RAuth>>;
 function listen<Rpcs extends Rpc.Any, Identity, RD, RAuth = never, const Flatten extends boolean = false>(
     group: RpcGroup.RpcGroup<Rpcs>,
     options: ListenIdentified<Rpcs, Identity, RD, Flatten, RAuth> | ListenBase<Rpcs, undefined, Flatten, RAuth>,

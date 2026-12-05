@@ -48,10 +48,7 @@ const auth = <I, S, const Name extends string>(tag: Context.Key<I, S>, id: Name)
             Auth.server(
                 Effect.fnUntraced(function* (context) {
                     const raw = yield* Effect.fromOption(Headers.get(context.headers, 'authorization'), () => RpcError.of({ _tag: 'Unauthorized', detail: 'missing authorization header' }, context.rpc._tag));
-                    const token = yield* Effect.fromOption(
-                        Option.fromUndefinedOr(BEARER_PATTERN.exec(raw.trim())?.groups?.['token']),
-                        () => RpcError.of({ _tag: 'Unauthorized', detail: 'invalid bearer token' }, context.rpc._tag),
-                    );
+                    const token = yield* Effect.fromOption(Option.fromUndefinedOr(BEARER_PATTERN.exec(raw.trim())?.groups?.['token']), () => RpcError.of({ _tag: 'Unauthorized', detail: 'invalid bearer token' }, context.rpc._tag));
                     return yield* verify(token, context);
                 }),
             );
