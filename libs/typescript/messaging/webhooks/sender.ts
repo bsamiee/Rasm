@@ -1,12 +1,13 @@
 import { METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_SENT_MESSAGES } from '@opentelemetry/semantic-conventions/incubating';
-import { type Array, Cause, DateTime, Duration, Effect, Formatter, Option, Predicate, type Result, Schedule, Schema, type Scope, type Types } from 'effect';
-import { SecureRandom } from 'effect/crypto';
-import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
+import { type Array, Cause, DateTime, Duration, Effect, Option, Predicate, type Result, Schedule, Schema, String, Struct, type Types } from 'effect';
+import { type CryptoError, SecureRandom } from 'effect/crypto';
+import { Base64 } from 'effect/encoding';
+import { FetchHttpClient, Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, Url } from 'effect/http';
 import type { CircuitBreaker, PersistedQueue } from 'effect/persistence';
 import { Delivery } from '#/delivery';
 import { Destination } from '#/destination';
 import type { Endpoint } from '#/endpoint';
-import type { WebhookError } from '#/error';
+import { WebhookError } from '#/error';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,72 +15,80 @@ type SignInput = Parameters<Endpoint['protocol']['signMessage']>[1];
 type SigningProtocol<KeyInput, Key extends { readonly canSign: boolean }, ELoad, RLoad, ESign> = Endpoint['protocol'] & {
     loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
     signMessage(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, input: SignInput): Effect.Effect<Headers.Headers, ESign>;
+    readonly verifyChallengeKeys?: ((keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError>) | undefined;
 };
-type RateLimiterOptions = Omit<HttpClient.WithRateLimiter.Options, 'key' | 'failsWith'> & {
-    readonly key?: HttpClient.WithRateLimiter.Options['key'] | undefined;
-};
+type RateLimiterOptions = Omit<HttpClient.WithRateLimiter.Options, 'key' | 'failsWith'> & { readonly key?: HttpClient.WithRateLimiter.Options['key'] | undefined };
 type Signer<ESign> = (input: SignInput) => Effect.Effect<Headers.Headers, ESign>;
+type DeliverError<ESign, ERetry, ES, EBreaker> = ESign | ERetry | ES | EBreaker | HttpClientError.HttpClientError | Schema.SchemaError | WebhookError;
+interface DeliveryInput<A> {
+    readonly id?: string | undefined;
+    readonly event: A;
+}
+interface DeliverOverrides<B = never, ES = never, RS = never, Timeout extends Duration.Input | undefined = Duration.Input | undefined> {
+    readonly retry?: Schedule.Schedule<B, HttpClientError.HttpClientError, ES, RS> | undefined;
+    readonly timeout?: Timeout;
+    readonly destination?: Destination | undefined;
+}
+interface Subscriber<KeyInput> {
+    readonly id: string;
+    readonly url: string | URL;
+    readonly eventTypes?: readonly string[] | undefined;
+    readonly secrets?: Array.NonEmptyReadonlyArray<KeyInput> | undefined;
+}
+interface SenderOptions<KeyInput, Key extends { readonly canSign: boolean }, ELoad, RLoad, ESign, Payload extends Schema.Top, B = never, ERetry = never, RRetry = never, Breaker extends CircuitBreaker.CircuitBreaker | undefined = CircuitBreaker.CircuitBreaker | undefined> extends DeliverOverrides<B, ERetry, RRetry> {
+    readonly endpoint: Endpoint<SigningProtocol<KeyInput, Key, ELoad, RLoad, ESign>, Payload>;
+    readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>;
+    readonly circuitBreaker?: Breaker;
+    readonly rateLimiter?: RateLimiterOptions | undefined;
+    readonly followRedirects?: boolean | undefined;
+    readonly origin?: string | undefined;
+}
+interface SenderConfig<KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, EBreaker> {
+    readonly signDefault: Signer<ESign>;
+    readonly loadSigner: (secrets: Array.NonEmptyReadonlyArray<KeyInput>) => Effect.Effect<Signer<ESign>, ELoad | Cause.IllegalArgumentError, RLoad>;
+    readonly verifyChallenge: ((challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError>) | undefined;
+    readonly retry: Schedule.Schedule<unknown, HttpClientError.HttpClientError, ERetry, RRetry> | undefined;
+    readonly guard: <E, R>(http: HttpClient.HttpClient.With<E, R>, request: HttpClientRequest.HttpClientRequest) => Effect.Effect<HttpClientResponse.HttpClientResponse, E | EBreaker, R>;
+    readonly rateLimiter: RateLimiterOptions | undefined;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const telemetry = Delivery.telemetry({
-    span: 'Webhook.deliver',
-    operation: 'send',
-    count: { name: METRIC_MESSAGING_CLIENT_SENT_MESSAGES, description: 'Number of webhook deliveries attempted' },
-    duration: { name: METRIC_MESSAGING_CLIENT_OPERATION_DURATION, description: 'Duration of webhook delivery operations in seconds' },
-});
-const defaultTimeout = Duration.seconds(30);
-const defaultBroadcastConcurrency = 8;
+const emptyChallengeBody = new TextEncoder().encode('{}');
+const emptyBytes = new Uint8Array();
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never, RLoad = never, ESign = never, ERetry = never, RRetry = never, EBreaker = never> {
     // --- [METRICS]
 
-    static readonly metrics = {
-        sentMessages: telemetry.messages,
-        operationDuration: telemetry.duration,
-    } as const;
+    static readonly #delivery = new Delivery('Webhook.deliver', 'send', { name: METRIC_MESSAGING_CLIENT_SENT_MESSAGES, description: 'Number of webhook deliveries attempted' }, { name: METRIC_MESSAGING_CLIENT_OPERATION_DURATION, description: 'Duration of webhook delivery operations in seconds' });
+    static readonly metrics = { sentMessages: Sender.#delivery.messages, operationDuration: Sender.#delivery.duration };
 
     // --- [CONSTRUCTORS]
 
-    static make<KeyInput, Key extends { readonly canSign: boolean }, ELoad, RLoad, ESign, Payload extends Schema.Top, B = never, ERetry = never, RRetry = never, Breaker extends CircuitBreaker.CircuitBreaker | undefined = undefined>(options: {
-        readonly endpoint: Endpoint<SigningProtocol<KeyInput, Key, ELoad, RLoad, ESign>, Payload>;
-        readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>;
-        readonly destination?: Destination | undefined;
-        readonly timeout?: Duration.Input | undefined;
-        readonly retry?: Schedule.Schedule<B, HttpClientError.HttpClientError, ERetry, RRetry> | undefined;
-        readonly circuitBreaker?: Breaker;
-        readonly rateLimiter?: RateLimiterOptions | undefined;
-        readonly followRedirects?: boolean | undefined;
-    }): Effect.Effect<Sender<Payload, KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, [Breaker] extends [undefined] ? never : CircuitBreaker.CircuitBreakerError>, ELoad | Cause.IllegalArgumentError, RLoad>;
-    static make<KeyInput, Key extends { readonly canSign: boolean }, ELoad, RLoad, ESign, Payload extends Schema.Top, B = never, ERetry = never, RRetry = never>(options: {
-        readonly endpoint: Endpoint<SigningProtocol<KeyInput, Key, ELoad, RLoad, ESign>, Payload>;
-        readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>;
-        readonly destination?: Destination | undefined;
-        readonly timeout?: Duration.Input | undefined;
-        readonly retry?: Schedule.Schedule<B, HttpClientError.HttpClientError, ERetry, RRetry> | undefined;
-        readonly circuitBreaker?: CircuitBreaker.CircuitBreaker | undefined;
-        readonly rateLimiter?: RateLimiterOptions | undefined;
-        readonly followRedirects?: boolean | undefined;
-    }): Effect.Effect<Sender<Payload, KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, CircuitBreaker.CircuitBreakerError>, ELoad | Cause.IllegalArgumentError, RLoad> {
+    static make<KeyInput, Key extends { readonly canSign: boolean }, ELoad, RLoad, ESign, Payload extends Schema.Top, B = never, ERetry = never, RRetry = never, Breaker extends CircuitBreaker.CircuitBreaker | undefined = undefined>(
+        options: SenderOptions<KeyInput, Key, ELoad, RLoad, ESign, Payload, B, ERetry, RRetry, Breaker>,
+    ): Effect.Effect<Sender<Payload, KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, [Breaker] extends [undefined] ? never : CircuitBreaker.CircuitBreakerError>, ELoad | Cause.IllegalArgumentError, RLoad>;
+    static make<KeyInput, Key extends { readonly canSign: boolean }, ELoad, RLoad, ESign, Payload extends Schema.Top, B = never, ERetry = never, RRetry = never>(
+        options: SenderOptions<KeyInput, Key, ELoad, RLoad, ESign, Payload, B, ERetry, RRetry>,
+    ): Effect.Effect<Sender<Payload, KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, CircuitBreaker.CircuitBreakerError>, ELoad | Cause.IllegalArgumentError, RLoad> {
         return Effect.gen(function* () {
-            const timeout = yield* parseTimeout(options.timeout, defaultTimeout);
-            const keys = yield* loadSigningKeys(options.endpoint.protocol, options.secrets);
-            const destination = options.destination ?? Destination.publicOnly;
-            const followRedirects = options.followRedirects ?? false;
-            const signDefault: Signer<ESign> = (input) => options.endpoint.protocol.signMessage(keys, input);
-            const loadSigner = (secrets: Array.NonEmptyReadonlyArray<KeyInput>) =>
-                Effect.map(
-                    loadSigningKeys(options.endpoint.protocol, secrets),
-                    (loaded): Signer<ESign> =>
-                        (input) =>
-                            options.endpoint.protocol.signMessage(loaded, input),
-                );
-            const breaker = options.circuitBreaker;
-            const guard = <E, R>(http: HttpClient.HttpClient.With<E, R>, request: HttpClientRequest.HttpClientRequest): Effect.Effect<HttpClientResponse.HttpClientResponse, E | CircuitBreaker.CircuitBreakerError, R> =>
-                breaker === undefined ? http.execute(request) : HttpClient.withCircuitBreaker(http, { breaker }).execute(request);
-            return new Sender<Payload, KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, CircuitBreaker.CircuitBreakerError>(options.endpoint, destination, timeout, followRedirects, signDefault, loadSigner, options.retry, guard, options.rateLimiter);
+            const { endpoint, secrets, destination = Destination.publicOnly, followRedirects = false, retry, circuitBreaker: breaker, rateLimiter } = options;
+            const timeout = yield* Delivery.nonNegativeDuration('timeout', options.timeout, Duration.seconds(30));
+            const origin = options.origin === undefined ? undefined : yield* parseOrigin(options.origin);
+            const { protocol } = endpoint;
+            const keys = yield* loadSigningKeys(protocol, secrets);
+            const signWithKeys = (loaded: Array.NonEmptyReadonlyArray<Key>) => (input: SignInput) => protocol.signMessage(loaded, input);
+            const { verifyChallengeKeys } = protocol;
+            return new Sender<Payload, KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, CircuitBreaker.CircuitBreakerError>(endpoint, destination, timeout, followRedirects, origin, {
+                signDefault: signWithKeys(keys),
+                loadSigner: (next) => Effect.map(loadSigningKeys(protocol, next), signWithKeys),
+                verifyChallenge: verifyChallengeKeys === undefined ? undefined : (challenge, header) => verifyChallengeKeys.call(protocol, keys, challenge, header),
+                retry,
+                guard: <E, R>(http: HttpClient.HttpClient.With<E, R>, request: HttpClientRequest.HttpClientRequest): Effect.Effect<HttpClientResponse.HttpClientResponse, E | CircuitBreaker.CircuitBreakerError, R> => (breaker === undefined ? http : HttpClient.withCircuitBreaker(http, { breaker })).execute(request),
+                rateLimiter,
+            });
         });
     }
 
@@ -89,171 +98,171 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
     readonly destination: Destination;
     readonly timeout: Duration.Duration;
     readonly followRedirects: boolean;
-    readonly #signDefault: Signer<ESign>;
-    readonly #loadSigner: (secrets: Array.NonEmptyReadonlyArray<KeyInput>) => Effect.Effect<Signer<ESign>, ELoad | Cause.IllegalArgumentError, RLoad>;
-    readonly #defaultRetry: Schedule.Schedule<unknown, HttpClientError.HttpClientError, ERetry, RRetry> | undefined;
-    readonly #guard: <E, R>(http: HttpClient.HttpClient.With<E, R>, request: HttpClientRequest.HttpClientRequest) => Effect.Effect<HttpClientResponse.HttpClientResponse, E | EBreaker, R>;
-    readonly #rateLimiter: RateLimiterOptions | undefined;
+    readonly origin: string | undefined;
+    readonly #config: SenderConfig<KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, EBreaker>;
 
-    private constructor(
-        endpoint: Endpoint<Endpoint['protocol'], S>,
-        destination: Destination,
-        timeout: Duration.Duration,
-        followRedirects: boolean,
-        signDefault: Signer<ESign>,
-        loadSigner: (secrets: Array.NonEmptyReadonlyArray<KeyInput>) => Effect.Effect<Signer<ESign>, ELoad | Cause.IllegalArgumentError, RLoad>,
-        defaultRetry: Schedule.Schedule<unknown, HttpClientError.HttpClientError, ERetry, RRetry> | undefined,
-        guard: <E, R>(http: HttpClient.HttpClient.With<E, R>, request: HttpClientRequest.HttpClientRequest) => Effect.Effect<HttpClientResponse.HttpClientResponse, E | EBreaker, R>,
-        rateLimiter: RateLimiterOptions | undefined,
-    ) {
+    private constructor(endpoint: Endpoint<Endpoint['protocol'], S>, destination: Destination, timeout: Duration.Duration, followRedirects: boolean, origin: string | undefined, config: SenderConfig<KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, EBreaker>) {
         this.endpoint = endpoint;
         this.destination = destination;
         this.timeout = timeout;
         this.followRedirects = followRedirects;
-        this.#signDefault = signDefault;
-        this.#loadSigner = loadSigner;
-        this.#defaultRetry = defaultRetry;
-        this.#guard = guard;
-        this.#rateLimiter = rateLimiter;
+        this.origin = origin;
+        this.#config = config;
     }
 
-    generateId(): Effect.Effect<string> {
-        return Effect.flatMap(Effect.serviceOption(SecureRandom.SecureRandom), (random) =>
-            Option.match(random, {
-                onSome: (service) => Effect.provideService(this.endpoint.generateId(), SecureRandom.SecureRandom, service),
-                onNone: () => Effect.sync(() => `${this.endpoint.idPrefix}${SecureRandom.uuidV7Unsafe()}`),
-            }),
-        );
+    generateId() {
+        return this.endpoint.generateId();
     }
 
-    sign(id: string, body: Uint8Array, request?: { readonly method?: string | undefined; readonly url?: string | undefined; readonly headers?: Headers.Headers | undefined }): Effect.Effect<Headers.Headers, ESign> {
-        return signWith(this.#signDefault, id, body, request);
+    sign(id: string, body: Uint8Array, request?: { readonly method?: string | undefined; readonly url?: string | undefined; readonly headers?: Headers.Headers | undefined }) {
+        return signWith(this.#config.signDefault, id, body, request);
     }
 
-    request(url: string | URL, delivery: { readonly id?: string | undefined; readonly event: S['Type'] }): Effect.Effect<HttpClientRequest.HttpClientRequest, ESign | Schema.SchemaError, S['EncodingServices']> {
+    request(url: string | URL, delivery: DeliveryInput<S['Type']>) {
         return Effect.gen({ self: this }, function* () {
-            const [id, body] = yield* Effect.all([delivery.id === undefined ? this.generateId() : Effect.succeed(delivery.id), this.endpoint.encode(delivery.event)]);
-            const outgoing = HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(body, this.endpoint.contentType));
-            const href = Option.match(HttpClientRequest.toUrl(outgoing), { onSome: (parsed) => parsed.href, onNone: () => outgoing.url });
-            const signedHeaders = yield* signWith(this.#signDefault, id, body, { method: outgoing.method, url: href, headers: outgoing.headers });
-            return HttpClientRequest.setHeaders(outgoing, signedHeaders);
+            const id = delivery.id ?? (yield* this.generateId());
+            const outgoing = this.#post(url, yield* this.endpoint.encode(delivery.event));
+            return yield* signRequest(this.#config.signDefault, id, outgoing, Option.match(HttpClientRequest.toUrl(outgoing), { onSome: Struct.get('href'), onNone: () => outgoing.url }));
         });
     }
 
     deliver<B = never, ES = never, RS = never, Timeout extends Duration.Input | undefined = undefined>(
         url: string | URL,
-        delivery: { readonly id?: string | undefined; readonly event: S['Type'] },
-        overrides?: {
-            readonly retry?: Schedule.Schedule<B, HttpClientError.HttpClientError, ES, RS> | undefined;
-            readonly timeout?: Timeout;
-            readonly destination?: Destination | undefined;
-        },
-    ): Effect.Effect<HttpClientResponse.HttpClientResponse, ([Timeout] extends [undefined] ? never : Cause.IllegalArgumentError) | ESign | ERetry | ES | EBreaker | HttpClientError.HttpClientError | Schema.SchemaError | WebhookError, HttpClient.HttpClient | S['EncodingServices'] | RRetry | RS>;
+        delivery: DeliveryInput<S['Type']>,
+        overrides?: DeliverOverrides<B, ES, RS, Timeout>,
+    ): Effect.Effect<HttpClientResponse.HttpClientResponse, ([Timeout] extends [undefined] ? never : Cause.IllegalArgumentError) | DeliverError<ESign, ERetry, ES, EBreaker>, HttpClient.HttpClient | S['EncodingServices'] | RRetry | RS>;
     deliver<B = never, ES = never, RS = never>(
         url: string | URL,
-        delivery: { readonly id?: string | undefined; readonly event: S['Type'] },
-        overrides?: {
-            readonly retry?: Schedule.Schedule<B, HttpClientError.HttpClientError, ES, RS> | undefined;
-            readonly timeout?: Duration.Input | undefined;
-            readonly destination?: Destination | undefined;
-        },
-    ): Effect.Effect<HttpClientResponse.HttpClientResponse, Cause.IllegalArgumentError | ESign | ERetry | ES | EBreaker | HttpClientError.HttpClientError | Schema.SchemaError | WebhookError, HttpClient.HttpClient | S['EncodingServices'] | RRetry | RS> {
-        return Effect.flatMap(parseTimeout(overrides?.timeout, this.timeout), (resolvedTimeout) => this.#deliverResolved(this.#signDefault, url, delivery, overrides?.retry, resolvedTimeout, overrides?.destination ?? this.destination));
+        delivery: DeliveryInput<S['Type']>,
+        overrides?: DeliverOverrides<B, ES, RS>,
+    ): Effect.Effect<HttpClientResponse.HttpClientResponse, Cause.IllegalArgumentError | DeliverError<ESign, ERetry, ES, EBreaker>, HttpClient.HttpClient | S['EncodingServices'] | RRetry | RS> {
+        return Effect.flatMap(Delivery.nonNegativeDuration('timeout', overrides?.timeout, this.timeout), (timeout) => this.#deliver(this.#config.signDefault, url, delivery, overrides?.retry, timeout, overrides?.destination ?? this.destination));
     }
 
-    outbox<B = never, ES = never, RS = never, EDL = never, RDL = never>(
-        options: Omit<Parameters<typeof PersistedQueue.make>[0], 'schema'> & {
-            readonly concurrency?: number | undefined;
-            readonly retry?: Schedule.Schedule<B, HttpClientError.HttpClientError, ES, RS> | undefined;
-            readonly timeout?: Duration.Input | undefined;
-            readonly destination?: Destination | undefined;
-            readonly onDeadLetter?: ((entry: { readonly url: string; readonly id: string; readonly event: S['Type'] }, cause: Cause.Cause<ESign | ERetry | ES | EBreaker | HttpClientError.HttpClientError | Schema.SchemaError | WebhookError>, attempts: number) => Effect.Effect<unknown, EDL, RDL>) | undefined;
-        },
-    ): Effect.Effect<
-        (
-            entry: { readonly url: string | URL; readonly id?: string | undefined; readonly event: S['Type'] },
-            offer?: Omit<NonNullable<Parameters<PersistedQueue.PersistedQueue<never>['offer']>[1]>, 'id'>,
-        ) => Effect.Effect<string, PersistedQueue.PersistedQueueError | Schema.SchemaError, S['EncodingServices'] | S['DecodingServices']>,
-        Cause.IllegalArgumentError,
-        PersistedQueue.PersistedQueueFactory | Scope.Scope | HttpClient.HttpClient | S['EncodingServices'] | S['DecodingServices'] | RRetry | RS | RDL
-    > {
+    preflight(
+        url: string | URL,
+        options?: { readonly origin?: string | undefined; readonly rate?: number | undefined; readonly callback?: string | URL | undefined; readonly timeout?: Duration.Input | undefined; readonly destination?: Destination | undefined },
+    ): Effect.Effect<{ readonly allowedOrigin: string; readonly allowedRate: Option.Option<number> }, Cause.IllegalArgumentError | HttpClientError.HttpClientError | WebhookError, HttpClient.HttpClient> {
         return Effect.gen({ self: this }, function* () {
-            const { retry: outboxRetry, timeout: outboxTimeoutInput, destination: outboxDestination, ...workerOptions } = options;
-            const outboxTimeout = yield* parseTimeout(outboxTimeoutInput, this.timeout);
-            const resolvedDestination = outboxDestination ?? this.destination;
-            const eventSchema: Schema.Codec<S['Type'], Schema.Json, S['DecodingServices'], S['EncodingServices']> = Schema.toCodecJson(this.endpoint.payload);
-            const queue = yield* Delivery.workers(
-                Schema.Struct({ url: Schema.String, event: eventSchema }),
-                ({ url, event }, id) => ({ url, id, event }),
-                ({ url, id, event }) => this.#deliverResolved(this.#signDefault, url, { id, event }, outboxRetry, outboxTimeout, resolvedDestination),
-                { ...workerOptions, failureMessage: 'webhook outbox delivery failed' },
+            const rawOrigin = options?.origin ?? this.origin;
+            if (rawOrigin === undefined) {
+                return yield* new Cause.IllegalArgumentError('origin is required for CloudEvents abuse-protection preflight');
+            }
+            const origin = yield* parseOrigin(rawOrigin);
+            const rate = options?.rate === undefined ? undefined : yield* Delivery.positiveInteger('rate', options.rate);
+            const rawCallback = options?.callback;
+            const callback = Predicate.isString(rawCallback) ? (yield* Effect.mapError(Effect.fromResult(Url.fromString(rawCallback)), () => new Cause.IllegalArgumentError(`callback must be a valid URL, received "${rawCallback}"`))).href : rawCallback?.href;
+            const timeout = yield* Delivery.nonNegativeDuration('timeout', options?.timeout, this.timeout);
+            const target = yield* (options?.destination ?? this.destination).resolve(url);
+            const blocked = (detail: string) => WebhookError.of({ _tag: 'BlockedDestination', url: target.href, detail: `abuse protection preflight ${detail}` }, 'destination');
+            const headers = { 'webhook-request-origin': origin, ...(rate === undefined ? {} : { 'webhook-request-rate': `${rate}` }), ...(callback === undefined ? {} : { 'webhook-request-callback': callback }) };
+            const response = yield* (yield* HttpClient.HttpClient).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(HttpClientRequest.options(target.href, { headers })).pipe(withManualRedirect);
+            const allowedOrigin = yield* Headers.get(response.headers, 'webhook-allowed-origin').pipe(
+                Option.map(String.trim),
+                Option.flatMap((value) => (value === '*' ? Option.some('*') : Option.filter(Delivery.parseOriginDomain(value), (domain) => domain === origin))),
+                Effect.fromOption(blocked('rejected origin')),
             );
-            return (entry, offer) => Effect.flatMap(entry.id === undefined ? this.generateId() : Effect.succeed(entry.id), (id) => queue.offer({ url: Predicate.isString(entry.url) ? entry.url : entry.url.href, event: entry.event }, { ...offer, id }));
+            const rawRate = Option.map(Headers.get(response.headers, 'webhook-allowed-rate'), String.trim);
+            if (Option.isNone(rawRate)) {
+                return rate === undefined ? { allowedOrigin, allowedRate: Option.none() } : yield* blocked('omitted allowed rate')();
+            }
+            if (rawRate.value === '*') {
+                return { allowedOrigin, allowedRate: Option.none() };
+            }
+            return { allowedOrigin, allowedRate: Option.some(yield* Effect.fromOption(Delivery.parsePositiveInt(rawRate.value), blocked('returned invalid rate'))) };
         });
     }
 
-    broadcast<
-        Sub extends {
-            readonly id: string;
-            readonly url: string | URL;
-            readonly eventTypes?: readonly string[] | undefined;
-            readonly secrets?: Array.NonEmptyReadonlyArray<KeyInput> | undefined;
-        },
-    >(
+    verifyEndpoint(url: string | URL, overrides?: { readonly challenge?: string | undefined; readonly timeout?: Duration.Input | undefined; readonly destination?: Destination | undefined }) {
+        return Effect.gen({ self: this }, function* () {
+            const { verifyChallenge } = this.#config;
+            if (verifyChallenge === undefined) {
+                return yield* new Cause.IllegalArgumentError(`${this.endpoint.protocol.signatureHeader}: protocol does not define an endpoint verification challenge`);
+            }
+            if (overrides?.challenge !== undefined && !String.isNonEmpty(overrides.challenge)) {
+                return yield* new Cause.IllegalArgumentError('challenge must be non-empty');
+            }
+            const timeout = yield* Delivery.nonNegativeDuration('timeout', overrides?.timeout, this.timeout);
+            const target = yield* (overrides?.destination ?? this.destination).resolve(url);
+            const challenge = overrides?.challenge ?? Base64.encode(yield* Effect.flatMap(Effect.serviceOption(SecureRandom.SecureRandom), Option.match({ onSome: (random) => random.randomBytes(32), onNone: () => Effect.sync(() => SecureRandom.randomBytesUnsafe(32)) })));
+            const signed = yield* signRequest(this.#config.signDefault, yield* this.generateId(), this.#post(target.href, emptyChallengeBody, { 'webhook-challenge': challenge }), target.href);
+            const response = yield* (yield* HttpClient.HttpClient).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(signed).pipe(withManualRedirect);
+            yield* verifyChallenge(
+                challenge,
+                Option.getOrElse(Headers.get(response.headers, 'webhook-challenge-response'), () => ''),
+            );
+        });
+    }
+
+    outbox<B = never, ES = never, RS = never, EDL = never, RDL = never>(
+        options: Omit<Parameters<typeof PersistedQueue.make>[0], 'schema'> &
+            DeliverOverrides<B, ES, RS> & {
+                readonly concurrency?: number | undefined;
+                readonly onDeadLetter?: ((entry: { readonly url: string; readonly id: string; readonly event: S['Type'] }, cause: Cause.Cause<DeliverError<ESign, ERetry, ES, EBreaker>>, attempts: number) => Effect.Effect<unknown, EDL, RDL>) | undefined;
+            },
+    ) {
+        return Effect.gen({ self: this }, function* () {
+            const { retry, timeout: timeoutInput, destination = this.destination, ...workerOptions } = options;
+            const timeout = yield* Delivery.nonNegativeDuration('timeout', timeoutInput, this.timeout);
+            const queue = yield* Sender.#delivery.workers(
+                Schema.Struct({ url: Schema.String, event: Schema.revealCodec<S['Type'], S['Encoded'], S['DecodingServices'], S['EncodingServices']>(this.endpoint.payload) }),
+                ({ url, event }, id) => ({ url, id, event }),
+                ({ url, id, event }) => this.#deliver(this.#config.signDefault, url, { id, event }, retry, timeout, destination),
+                workerOptions,
+            );
+            return (entry: DeliveryInput<S['Type']> & { readonly url: string | URL }, offer?: Omit<NonNullable<Parameters<PersistedQueue.PersistedQueue<never>['offer']>[1]>, 'id'>) => {
+                const record = { url: Predicate.isString(entry.url) ? entry.url : entry.url.href, event: entry.event };
+                return entry.id === undefined ? Effect.flatMap(this.generateId(), (id) => queue.offer(record, { ...offer, id })) : queue.offer(record, { ...offer, id: entry.id });
+            };
+        });
+    }
+
+    broadcast<Sub extends Subscriber<KeyInput>>(
         subscribers: readonly Sub[],
         event: S['Type'],
         options?: { readonly id?: string | undefined; readonly concurrency?: number | undefined },
     ): Effect.Effect<
-        readonly {
-            readonly subscriberId: string;
-            readonly outcome: Result.Result<HttpClientResponse.HttpClientResponse, ([Sub['secrets']] extends [undefined] ? never : ELoad | Cause.IllegalArgumentError) | ESign | ERetry | EBreaker | HttpClientError.HttpClientError | Schema.SchemaError | WebhookError>;
-        }[],
+        readonly { readonly subscriberId: string; readonly outcome: Result.Result<HttpClientResponse.HttpClientResponse, ([Sub['secrets']] extends [undefined] ? never : ELoad | Cause.IllegalArgumentError) | DeliverError<ESign, ERetry, never, EBreaker>> }[],
         Cause.IllegalArgumentError,
         HttpClient.HttpClient | S['EncodingServices'] | RRetry | ([Sub['secrets']] extends [undefined] ? never : RLoad)
     >;
     broadcast(
-        subscribers: readonly {
-            readonly id: string;
-            readonly url: string | URL;
-            readonly eventTypes?: readonly string[] | undefined;
-            readonly secrets?: Array.NonEmptyReadonlyArray<KeyInput> | undefined;
-        }[],
+        subscribers: readonly Subscriber<KeyInput>[],
         event: S['Type'],
         options?: { readonly id?: string | undefined; readonly concurrency?: number | undefined },
-    ): Effect.Effect<
-        readonly {
-            readonly subscriberId: string;
-            readonly outcome: Result.Result<HttpClientResponse.HttpClientResponse, ELoad | Cause.IllegalArgumentError | ESign | ERetry | EBreaker | HttpClientError.HttpClientError | Schema.SchemaError | WebhookError>;
-        }[],
-        Cause.IllegalArgumentError,
-        HttpClient.HttpClient | S['EncodingServices'] | RRetry | RLoad
-    > {
+    ): Effect.Effect<readonly { readonly subscriberId: string; readonly outcome: Result.Result<HttpClientResponse.HttpClientResponse, ELoad | Cause.IllegalArgumentError | DeliverError<ESign, ERetry, never, EBreaker>> }[], Cause.IllegalArgumentError, HttpClient.HttpClient | S['EncodingServices'] | RRetry | RLoad> {
         return Effect.gen({ self: this }, function* () {
-            const concurrency = yield* Delivery.positiveInteger('concurrency', options?.concurrency ?? defaultBroadcastConcurrency);
+            const concurrency = yield* Delivery.positiveInteger('concurrency', options?.concurrency ?? 8);
             const eventType = this.endpoint.eventTypeOf(event);
-            const matched = subscribers.filter((subscriber) => subscriber.eventTypes === undefined || (Option.isSome(eventType) && subscriber.eventTypes.includes(eventType.value)));
-            const deliverSubscriber = (subscriber: (typeof matched)[number]) =>
-                Effect.map(
-                    Effect.result(
-                        subscriber.secrets === undefined
-                            ? this.#deliverResolved(this.#signDefault, subscriber.url, { id: options?.id, event }, undefined, this.timeout, this.destination)
-                            : Effect.flatMap(this.#loadSigner(subscriber.secrets), (signer) => this.#deliverResolved(signer, subscriber.url, { id: options?.id, event }, undefined, this.timeout, this.destination)),
+            const matched = subscribers.filter(({ eventTypes }) => eventTypes === undefined || Option.exists(eventType, (type) => eventTypes.includes(type)));
+            return yield* Effect.forEach(
+                matched,
+                (subscriber) =>
+                    Effect.gen({ self: this }, function* () {
+                        const signer = subscriber.secrets === undefined ? this.#config.signDefault : yield* this.#config.loadSigner(subscriber.secrets);
+                        return yield* this.#deliver(signer, subscriber.url, { id: options?.id, event }, undefined, this.timeout, this.destination);
+                    }).pipe(
+                        Effect.result,
+                        Effect.map((outcome) => ({ subscriberId: subscriber.id, outcome })),
                     ),
-                    (outcome) => ({ subscriberId: subscriber.id, outcome }),
-                );
-            return yield* Effect.forEach(matched, deliverSubscriber, { concurrency });
+                { concurrency },
+            );
         });
     }
 
-    #deliverResolved<B = never, ES = never, RS = never>(
+    #post(url: string | URL, body: Uint8Array, extra?: Readonly<Record<string, string>>) {
+        return HttpClientRequest.post(url, { body: HttpBody.uint8Array(body, this.endpoint.contentType), headers: { ...(this.origin === undefined ? {} : { 'webhook-request-origin': this.origin }), ...extra } });
+    }
+
+    #deliver<B = never, ES = never, RS = never>(
         signer: Signer<ESign>,
         url: string | URL,
-        delivery: { readonly id?: string | undefined; readonly event: S['Type'] },
+        delivery: DeliveryInput<S['Type']>,
         overrideRetry: Schedule.Schedule<B, HttpClientError.HttpClientError, ES, RS> | undefined,
-        resolvedTimeout: Duration.Duration,
-        resolvedDestination: Destination,
-    ): Effect.Effect<HttpClientResponse.HttpClientResponse, ESign | ERetry | ES | EBreaker | HttpClientError.HttpClientError | Schema.SchemaError | WebhookError, HttpClient.HttpClient | S['EncodingServices'] | RRetry | RS> {
-        const retrySchedule: Schedule.Schedule<unknown, HttpClientError.HttpClientError, ERetry | ES, RRetry | RS> | undefined = overrideRetry ?? this.#defaultRetry;
+        timeout: Duration.Duration,
+        destination: Destination,
+    ): Effect.Effect<HttpClientResponse.HttpClientResponse, DeliverError<ESign, ERetry, ES, EBreaker>, HttpClient.HttpClient | S['EncodingServices'] | RRetry | RS> {
+        const retrySchedule: Schedule.Schedule<unknown, HttpClientError.HttpClientError, ERetry | ES, RRetry | RS> | undefined = overrideRetry ?? this.#config.retry;
         const guardedRetry =
             retrySchedule === undefined
                 ? undefined
@@ -262,28 +271,23 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
                       Effect.map((step) => (now: number, input: unknown) => (HttpClientError.isHttpClientError(input) ? step(now, input) : Cause.done<unknown>(undefined))),
                       Schedule.fromStep,
                   );
-        return telemetry.measure(
+        return Sender.#delivery.measure(
             Effect.gen({ self: this }, function* () {
-                const target = yield* resolvedDestination.resolve(url);
-                const [client, id, body] = yield* Effect.all([HttpClient.HttpClient, delivery.id === undefined ? this.generateId() : Effect.succeed(delivery.id), this.endpoint.encode(delivery.event)]);
-                const outgoing = HttpClientRequest.post(target.href).pipe(HttpClientRequest.bodyUint8Array(body, this.endpoint.contentType));
+                const target = yield* destination.resolve(url);
+                const client = yield* HttpClient.HttpClient;
+                const id = delivery.id ?? (yield* this.generateId());
+                const outgoing = this.#post(target.href, yield* this.endpoint.encode(delivery.event));
                 const perAttempt = HttpClient.makeWith(
                     Effect.fnUntraced(function* (requestEffect: Effect.Effect<HttpClientRequest.HttpClientRequest>) {
                         const req = yield* requestEffect;
-                        const headers = yield* signWith(signer, id, body, { method: req.method, url: target.href, headers: req.headers });
-                        return yield* client.execute(HttpClientRequest.setHeaders(req, headers));
+                        const hop = req.url === target.href ? target : yield* destination.resolve(req.url);
+                        return yield* client.execute(yield* signRequest(signer, id, req, hop.href));
                     }),
                     Effect.succeed,
                 );
-                const timed = perAttempt.pipe(HttpClient.timeout(resolvedTimeout), HttpClient.filterStatusOk);
-                const limited = this.#rateLimiter === undefined ? timed : HttpClient.withRateLimiter(timed, { ...this.#rateLimiter, key: this.#rateLimiter.key ?? target.origin, failsWith: 'HttpClientError' });
-                const executed: Effect.Effect<HttpClientResponse.HttpClientResponse, ESign | ERetry | ES | EBreaker | HttpClientError.HttpClientError, RRetry | RS> =
-                    guardedRetry === undefined ? this.#guard(limited, outgoing) : this.#guard(HttpClient.retryTransient(limited, { retryOn: 'errors-only', schedule: guardedRetry }), outgoing);
-                if (this.followRedirects) {
-                    return yield* executed;
-                }
-                const existingInit = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
-                return yield* Effect.provideService(executed, FetchHttpClient.RequestInit, { ...Option.getOrUndefined(existingInit), redirect: 'manual' });
+                const timed = (this.followRedirects ? HttpClient.followRedirects(perAttempt) : perAttempt).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk);
+                const limited = this.#config.rateLimiter === undefined ? timed : HttpClient.withRateLimiter(timed, { ...this.#config.rateLimiter, key: this.#config.rateLimiter.key ?? target.origin, failsWith: 'HttpClientError' });
+                return yield* withManualRedirect(guardedRetry === undefined ? this.#config.guard(limited, outgoing) : this.#config.guard(HttpClient.retryTransient(limited, { retryOn: 'errors-only', schedule: guardedRetry }), outgoing));
             }),
         );
     }
@@ -291,40 +295,23 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const withManualRedirect = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.flatMap(Effect.serviceOption(FetchHttpClient.RequestInit), (init) => Effect.provideService(effect, FetchHttpClient.RequestInit, { ...Option.getOrUndefined(init), redirect: 'manual' }));
+
+const parseOrigin = (value: string) => Effect.fromOption(Delivery.parseOriginDomain(value), () => new Cause.IllegalArgumentError(`origin must be a valid DNS name, received "${value}"`));
+
 const signWith = <ESign>(signer: Signer<ESign>, id: string, body: Uint8Array, request?: { readonly method?: string | undefined; readonly url?: string | undefined; readonly headers?: Headers.Headers | undefined }): Effect.Effect<Headers.Headers, ESign> =>
-    Effect.flatMap(DateTime.now, (now) =>
-        signer({
-            id,
-            method: request?.method ?? 'POST',
-            url: request?.url ?? 'https://webhook.local/',
-            headers: request?.headers ?? Headers.empty,
-            body,
-            now,
-        }),
+    Effect.flatMap(DateTime.now, (now) => signer({ id, method: request?.method ?? 'POST', url: request?.url ?? Delivery.defaultUrl, headers: request?.headers ?? Headers.empty, body, now }));
+
+const signRequest = <ESign>(signer: Signer<ESign>, id: string, request: HttpClientRequest.HttpClientRequest, url: string) =>
+    Effect.map(signWith(signer, id, request.body._tag === 'Uint8Array' ? request.body.body : emptyBytes, { method: request.method, url, headers: request.headers }), (headers) => HttpClientRequest.setHeaders(request, headers));
+
+const loadSigningKeys = <KeyInput, Key extends { readonly canSign: boolean }, ELoad, RLoad>(protocol: { loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad> }, secrets: Array.NonEmptyReadonlyArray<KeyInput>) =>
+    Effect.forEach(secrets, (secret) => protocol.loadKey(secret)).pipe(
+        Effect.filterOrFail(
+            (keys) => keys.every((key) => key.canSign),
+            () => new Cause.IllegalArgumentError('secrets: signing requires a shared secret or private key, received a verify-only key'),
+        ),
     );
-
-const parseTimeout = (input: Duration.Input | undefined, fallback: Duration.Duration): Effect.Effect<Duration.Duration, Cause.IllegalArgumentError> => {
-    if (input === undefined) {
-        return Effect.succeed(fallback);
-    }
-    const parsed = Duration.fromInput(input);
-    if (Option.isNone(parsed)) {
-        return new Cause.IllegalArgumentError(`timeout must be a non-negative duration, received ${Formatter.format(input)}`);
-    }
-    if (Duration.isLessThan(parsed.value, Duration.zero)) {
-        return new Cause.IllegalArgumentError(`timeout must be non-negative, received ${Duration.format(parsed.value)}`);
-    }
-    return Effect.succeed(parsed.value);
-};
-
-const loadSigningKeys = <KeyInput, Key extends { readonly canSign: boolean }, ELoad, RLoad>(protocol: { loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad> }, secrets: Array.NonEmptyReadonlyArray<KeyInput>): Effect.Effect<Array.NonEmptyArray<Key>, ELoad | Cause.IllegalArgumentError, RLoad> =>
-    Effect.gen(function* () {
-        const keys = yield* Effect.forEach(secrets, (secret) => protocol.loadKey(secret));
-        if (keys.some((key) => !key.canSign)) {
-            return yield* new Cause.IllegalArgumentError('secrets: signing requires a shared secret or private key, received a verify-only key');
-        }
-        return keys;
-    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

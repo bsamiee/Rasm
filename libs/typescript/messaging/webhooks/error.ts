@@ -1,5 +1,5 @@
 import { Array, Duration, Effect, ErrorReporter, type LogLevel, Option, Record, Schema, String } from 'effect';
-import { HttpServerRespondable, type HttpServerResponse, HttpStatus, ProblemDetails } from 'effect/http';
+import { HttpServerRespondable, HttpStatus, ProblemDetails } from 'effect/http';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -11,6 +11,7 @@ class WebhookError
             Stale: { skew: Schema.Duration },
             UnsupportedMediaType: { received: Schema.OptionFromOptionalKey(Schema.String), expected: Schema.String },
             BlockedDestination: { url: Schema.String, detail: Schema.String },
+            DisallowedOrigin: { origin: Schema.OptionFromOptionalKey(Schema.String) },
         }),
         subject: Schema.String,
         cause: Schema.optionalKey(Schema.Defect()),
@@ -18,71 +19,62 @@ class WebhookError
     })
     implements HttpServerRespondable.Respondable
 {
+    // --- [RESPONSES]
+
+    static readonly #byReason = Record.map(
+        {
+            Unsigned: { status: 'Unauthorized', severity: 'Info' },
+            Mismatch: { status: 'Unauthorized', severity: 'Info' },
+            Stale: { status: 'Unauthorized', severity: 'Info' },
+            UnsupportedMediaType: { status: 'UnsupportedMediaType', severity: 'Info' },
+            BlockedDestination: { status: 'Forbidden', severity: 'Warn' },
+            DisallowedOrigin: { status: 'Forbidden', severity: 'Warn' },
+        } as const satisfies Record<WebhookError['reason']['_tag'], { readonly status: HttpStatus.Literal; readonly severity: LogLevel.Severity }>,
+        ({ status, severity }) => ({ response: ProblemDetails.toResponse({ type: ProblemDetails.blankType, status: HttpStatus.fromLiteral(status), title: String.noCase(status, { transform: String.capitalize }) }), severity }),
+    );
+
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: WebhookError['reason'], subject: string) => {
-        const details = WebhookError.fields.reason.matchOrElse(
+    static readonly of = (reason: WebhookError['reason'], subject: string) => (cause?: unknown) => {
+        const parts = WebhookError.fields.reason.matchOrElse(
             reason,
             {
                 Stale: ({ skew }) => [Duration.format(skew)],
-                UnsupportedMediaType: ({ received, expected }) => {
-                    const want = String.trim(expected);
-                    const parts = [
-                        ...received.pipe(
-                            Option.map(String.trim),
-                            Option.filter(String.isNonEmpty),
-                            Option.map((actual) => `received ${actual}`),
-                            Option.toArray,
-                        ),
-                        ...(String.isNonEmpty(want) ? [`expected ${want}`] : []),
-                    ];
-                    return [parts.join(', ')];
-                },
+                UnsupportedMediaType: ({ received, expected }) => Record.collect({ received, expected: Option.some(expected) }, (key, value) => Option.toArray(value).flatMap((text) => (String.hasNonWhitespace(text) ? [`${key} ${String.trim(text)}`] : []))).flat(),
                 BlockedDestination: ({ url, detail }) => [url, detail],
+                DisallowedOrigin: ({ origin }) => Option.toArray(origin),
             },
             Array.empty<string>,
         );
-        const message = [subject, String.noCase(reason._tag), ...details].filter(String.isNonEmpty).join(' ');
-        return (cause?: unknown) => WebhookError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message });
+        const details = parts.map(String.trim).filter(String.isNonEmpty).join(', ');
+        const summary = `${subject}: ${String.noCase(reason._tag)}`;
+        return WebhookError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: String.isNonEmpty(details) ? `${summary} (${details})` : summary });
     };
 
     // --- [REPORTING]
 
-    override get [ErrorReporter.ignore](): boolean {
-        return this.reason._tag !== 'BlockedDestination';
+    override get [ErrorReporter.ignore]() {
+        return this[ErrorReporter.severity] === 'Info';
     }
 
-    override get [ErrorReporter.severity](): LogLevel.Severity {
-        return this.reason._tag === 'BlockedDestination' ? 'Warn' : 'Info';
+    override get [ErrorReporter.severity]() {
+        return WebhookError.#byReason[this.reason._tag].severity;
     }
 
-    override get [ErrorReporter.attributes](): Record.ReadonlyRecord<string, unknown> {
+    override get [ErrorReporter.attributes]() {
         return { reason: this.reason._tag, subject: this.subject };
     }
 
     // --- [HTTP]
 
-    get status(): number {
-        return responses[this.reason._tag].status;
+    get status() {
+        return WebhookError.#byReason[this.reason._tag].response.status;
     }
 
-    [HttpServerRespondable.symbol](): Effect.Effect<HttpServerResponse.HttpServerResponse> {
-        return Effect.succeed(responses[this.reason._tag]);
+    [HttpServerRespondable.symbol]() {
+        return Effect.succeed(WebhookError.#byReason[this.reason._tag].response);
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const responses = Record.map(
-    {
-        Unsigned: 'Unauthorized',
-        Mismatch: 'Unauthorized',
-        Stale: 'Unauthorized',
-        UnsupportedMediaType: 'UnsupportedMediaType',
-        BlockedDestination: 'Forbidden',
-    } as const satisfies Record<WebhookError['reason']['_tag'], HttpStatus.Literal>,
-    (literal) => ProblemDetails.toResponse({ type: ProblemDetails.blankType, status: HttpStatus.fromLiteral(literal), title: String.noCase(literal, { transform: String.capitalize }) }),
-);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
