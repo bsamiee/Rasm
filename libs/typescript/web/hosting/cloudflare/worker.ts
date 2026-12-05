@@ -1,7 +1,7 @@
 import { layer as cloudflareTracer } from '@effect/platform-cloudflare/CloudflareTracer';
 import { ATTR_FAAS_CRON, ATTR_FAAS_INVOCATION_START_TIME, ATTR_FAAS_TRIGGER, ATTR_MESSAGING_DESTINATION_NAME, ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_TYPE, FAAS_TRIGGER_VALUE_TIMER, MESSAGING_OPERATION_TYPE_VALUE_PROCESS } from '@opentelemetry/semantic-conventions/incubating';
-import { OtlpTelemetry } from '@rasm/telemetry/otlp';
-import { Cause, Clock, ConfigProvider, Context, DateTime, Duration, Effect, Exit, Function, Layer, Option, Predicate, type Record, Scheduler, Schema, Scope, Stream } from 'effect';
+import type { OtlpTelemetry } from '@rasm/telemetry/otlp';
+import { Cause, Clock, ConfigProvider, Context, DateTime, Duration, Effect, Exit, Function, Layer, Option, Predicate, type Record, References, Scheduler, Schema, Scope, Stream } from 'effect';
 import { FetchHttpClient, HttpEffect, HttpMiddleware, HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
 import { KeyValueStore } from 'effect/persistence';
@@ -27,16 +27,7 @@ interface Handlers<R, AF, EF, HE, HGE, ES, EQ, S extends Schema.Decoder<unknown,
 interface InitAttempt<R, E> {
     readonly startedAt: bigint;
     exit?: Exit.Exit<Context.Context<R>, E>;
-    scope?: Scope.Closeable;
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SYNC_SCHEDULER = new Scheduler.MixedScheduler('sync');
-const INIT_POLL_MS = Duration.toMillis(Duration.millis(20));
-const INIT_STALE_NS = Duration.toNanosUnsafe(Duration.seconds(15));
-const configProviders = new WeakMap<object, ConfigProvider.ConfigProvider>();
-const responseResolvers = new WeakMap<HttpServerRequest.HttpServerRequest, (response: Response) => void>();
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -46,83 +37,66 @@ class Env extends Context.Service<Env, Cloudflare.Env>()('@rasm/web-hosting/clou
 
 class Pending extends Context.Service<Pending, Set<Promise<unknown>>>()('@rasm/web-hosting/cloudflare/worker/Pending') {}
 
+class FetchHandler extends Context.Service<FetchHandler, (request: Request, invocation: Context.Context<never>, env: Cloudflare.Env) => Promise<Response>>()('@rasm/web-hosting/cloudflare/worker/FetchHandler') {}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CONFIG]
 
+const configProviders = new WeakMap<object, ConfigProvider.ConfigProvider>();
 const isSecretsStore = (value: unknown): value is { readonly get: () => Promise<string> } =>
-    Predicate.isObject(value) && Predicate.hasProperty(value, 'get') && Predicate.isFunction(value.get) && value.get.length === 0 && !('put' in value) && !('head' in value) && !('delete' in value) && !('list' in value) && !('idFromName' in value) && !('create' in value);
+    Predicate.isObject(value) &&
+    Predicate.hasProperty(value, 'get') &&
+    Predicate.isFunction(value.get) &&
+    value.get.length === 0 &&
+    !('put' in value) &&
+    !('head' in value) &&
+    !('delete' in value) &&
+    !('list' in value) &&
+    !('idFromName' in value) &&
+    !('create' in value) &&
+    !('fetch' in value) &&
+    !('connect' in value) &&
+    !('send' in value) &&
+    !('prepare' in value);
 const isPlainJsonValue = (value: unknown): boolean => Predicate.isNumber(value) || Predicate.isBoolean(value) || value === null || globalThis.Array.isArray(value) || (Predicate.isObject(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null));
-const buildEnvConfigProvider = (source: Cloudflare.Env): ConfigProvider.ConfigProvider => {
-    const stringEnv: Record<string, string> = {};
-    const jsonEnv: Record<string, unknown> = {};
-    const secretBindings = new Map<string, { readonly get: () => Promise<string> }>();
-    for (const [key, value] of Object.entries(source)) {
-        if (Predicate.isString(value)) {
-            stringEnv[key] = value;
-        } else if (isSecretsStore(value)) {
-            secretBindings.set(key, value);
-        } else if (isPlainJsonValue(value)) {
-            jsonEnv[key] = value;
-            if (Predicate.isObject(value) || globalThis.Array.isArray(value)) {
-                stringEnv[key] = JSON.stringify(value);
+const envConfigProvider = (env: Cloudflare.Env): ConfigProvider.ConfigProvider =>
+    configProviders.getOrInsertComputed(env, () => {
+        const stringEnv: Record<string, string> = {};
+        const jsonEnv: Record<string, unknown> = {};
+        const secretBindings = new Map<string, { readonly get: () => Promise<string> }>();
+        for (const [key, value] of Object.entries(env)) {
+            if (Predicate.isString(value)) {
+                stringEnv[key] = value;
+            } else if (isSecretsStore(value)) {
+                secretBindings.set(key, value);
+            } else if (isPlainJsonValue(value)) {
+                jsonEnv[key] = value;
             }
         }
-    }
-    const base = ConfigProvider.fromEnvRecord(stringEnv).pipe(ConfigProvider.orElse(ConfigProvider.fromUnknown(jsonEnv)));
-    if (secretBindings.size === 0) {
-        return base;
-    }
-    const secretsProvider = ConfigProvider.make((path) => {
-        const key = path.map(String).join('_');
-        const binding = secretBindings.get(key);
-        if (binding === undefined) {
-            return Effect.undefined;
+        const base = ConfigProvider.fromEnvRecord(stringEnv).pipe(ConfigProvider.orElse(ConfigProvider.fromUnknown(jsonEnv)));
+        if (secretBindings.size === 0) {
+            return base;
         }
-        return Effect.tryPromise({
-            try: () => binding.get(),
-            catch: (cause) => new ConfigProvider.SourceError({ message: `Failed to read Secrets Store binding ${key}`, cause }),
-        }).pipe(Effect.map((value) => ConfigProvider.makeValue(value)));
+        const secretsProvider = ConfigProvider.make((path) => {
+            const key = path.map(String).join('_');
+            const binding = secretBindings.get(key);
+            if (binding === undefined) {
+                return Effect.undefined;
+            }
+            return Effect.tryPromise({
+                try: () => binding.get(),
+                catch: (cause) => new ConfigProvider.SourceError({ message: `Failed to read Secrets Store binding ${key}`, cause }),
+            }).pipe(Effect.map(ConfigProvider.makeValue));
+        });
+        return ConfigProvider.orElse(base, secretsProvider);
     });
-    return ConfigProvider.orElse(base, secretsProvider);
-};
-const envConfigProvider = (source: Cloudflare.Env): ConfigProvider.ConfigProvider => configProviders.getOrInsertComputed(source, buildEnvConfigProvider);
-
-// --- [KV]
-
-const kvError = (method: string, key?: string) => (cause: unknown) =>
-    new KeyValueStore.KeyValueStoreError({
-        method,
-        message: `KV ${method}${key === undefined ? '' : `(${key})`} failed`,
-        ...(key === undefined ? {} : { key }),
-        cause,
-    });
-const kvLayer = (kv: KVNamespace) => {
-    const listKeys = Stream.paginate<string | undefined, string, KeyValueStore.KeyValueStoreError>(undefined, (cursor) =>
-        Effect.tryPromise({
-            try: () => kv.list(cursor === undefined ? undefined : { cursor }),
-            catch: kvError('keys'),
-        }).pipe(Effect.map((page) => [page.keys.map(({ name }) => name), page.list_complete ? Option.none() : Option.some(page.cursor)] as const)),
-    ).pipe(Stream.runCollect);
-    return Layer.succeed(
-        KeyValueStore.KeyValueStore,
-        KeyValueStore.make({
-            get: (key) => Effect.tryPromise({ try: () => kv.get(key, 'text'), catch: kvError('get', key) }).pipe(Effect.map((value) => value ?? undefined)),
-            getUint8Array: (key) => Effect.tryPromise({ try: () => kv.get(key, 'arrayBuffer'), catch: kvError('getUint8Array', key) }).pipe(Effect.map((value) => (value === null ? undefined : new Uint8Array(value)))),
-            set: (key, value) => Effect.tryPromise({ try: () => kv.put(key, value), catch: kvError('set', key) }),
-            remove: (key) => Effect.tryPromise({ try: () => kv.delete(key), catch: kvError('remove', key) }),
-            keys: listKeys,
-            size: Effect.map(listKeys, (keys) => keys.length),
-            clear: Effect.flatMap(
-                listKeys,
-                Effect.forEach((key) => Effect.tryPromise({ try: () => kv.delete(key), catch: kvError('clear', key) }), { concurrency: 10, discard: true }),
-            ),
-        }),
-    );
-};
 
 // --- [LIFECYCLE]
 
+const SYNC_SCHEDULER = new Scheduler.MixedScheduler('sync');
+const INIT_STALE_NS = Duration.toNanosUnsafe(Duration.seconds(15));
+const INIT_TIMEOUT = new Error('Isolate initialization timed out');
 const drainPending = (pending: Set<Promise<unknown>>): Promise<void> => {
     if (pending.size === 0) {
         return Promise.resolve();
@@ -139,7 +113,6 @@ const waitUntil = Effect.fnUntraced(function* <A, E, R = never>(effect: Effect.E
     pending?.add(task);
     execution.waitUntil(task);
 });
-const telemetry = (options?: Omit<Parameters<typeof OtlpTelemetry.layerFromConfig>[0], 'runtimeMetrics'>) => OtlpTelemetry.layerFromConfig({ ...options, runtimeMetrics: false }).pipe(Layer.provideMerge(Layer.merge(cloudflareTracer, FetchHttpClient.layer)));
 const createIsolateInitializer = <R, E>(layer: Layer.Layer<R, E, Env>) => {
     const schedulerContext = Context.make(Scheduler.Scheduler, SYNC_SCHEDULER);
     const clock = Context.get(schedulerContext, Clock.Clock);
@@ -152,40 +125,38 @@ const createIsolateInitializer = <R, E>(layer: Layer.Layer<R, E, Env>) => {
             return Promise.resolve(state.ready);
         }
         if (clock.monotonicTimeNanosUnsafe() - attempt.startedAt >= INIT_STALE_NS) {
-            return Promise.reject(new Error('Isolate initialization timed out'));
+            return Promise.reject(INIT_TIMEOUT);
         }
-        return scheduler.wait(INIT_POLL_MS).then(() => waitAttempt(attempt));
+        return scheduler.wait(Duration.toMillis(Duration.millis(20))).then(() => waitAttempt(attempt));
     };
-    const build = (sourceEnv: Cloudflare.Env): Promise<Context.Context<R>> => {
+    const build = (env: Cloudflare.Env): Promise<Context.Context<R>> => {
         if (state.ready !== undefined) {
             return Promise.resolve(state.ready);
         }
         const startedAt = clock.monotonicTimeNanosUnsafe();
         if (state.current !== undefined && startedAt - state.current.startedAt < INIT_STALE_NS) {
-            const active = state.current;
-            return waitAttempt(active).catch(() => {
+            return waitAttempt(state.current).catch((error: unknown) => {
                 if (state.ready !== undefined) {
                     return state.ready;
                 }
-                if (active.exit !== undefined && Exit.isFailure(active.exit)) {
-                    return Effect.runPromise(active.exit);
+                if (error === INIT_TIMEOUT) {
+                    return build(env);
                 }
-                return build(sourceEnv);
+                throw error;
             });
         }
         const attempt: InitAttempt<R, E> = { startedAt };
         state.current = attempt;
-        const isolateBase = Layer.mergeAll(Layer.succeed(Scheduler.Scheduler, SYNC_SCHEDULER), Layer.succeed(Env, sourceEnv), ConfigProvider.layer(envConfigProvider(sourceEnv)));
+        const isolateBase = Layer.mergeAll(Layer.succeed(Scheduler.Scheduler, SYNC_SCHEDULER), Layer.succeed(Env, env), ConfigProvider.layer(envConfigProvider(env)));
         return Effect.runPromiseWith(schedulerContext)(
             Effect.gen(function* () {
                 const scope = yield* Scope.make();
-                attempt.scope = scope;
                 const exit = yield* Effect.exit(Layer.buildWithScope(Layer.provideMerge(layer, isolateBase), scope));
                 attempt.exit = exit;
+                if (state.current === attempt) {
+                    state.current = undefined;
+                }
                 if (Exit.isFailure(exit)) {
-                    if (state.current === attempt) {
-                        state.current = undefined;
-                    }
                     yield* Scope.close(scope, exit).pipe(Effect.ignore);
                     return yield* exit;
                 }
@@ -194,9 +165,6 @@ const createIsolateInitializer = <R, E>(layer: Layer.Layer<R, E, Env>) => {
                     return state.ready;
                 }
                 state.ready = exit.value;
-                if (state.current === attempt) {
-                    state.current = undefined;
-                }
                 return exit.value;
             }),
         );
@@ -210,17 +178,10 @@ const finalizeInvocation = <R>(invocation: Context.Context<R>, scope: Scope.Clos
         .then(() => Effect.runPromiseWith(invocation)(cleanup))
         .catch(Function.constVoid);
 };
-const runInvocation = <R, A, E>(
-    getContext: (sourceEnv: Cloudflare.Env) => Promise<Context.Context<R>>,
-    sourceEnv: Cloudflare.Env,
-    execution: ExecutionContext,
-    flushTimeout: Duration.Duration,
-    effect: Effect.Effect<A, E, R | Execution | Env | Scope.Scope>,
-    annotations?: Record.ReadonlyRecord<string, unknown>,
-): Promise<A> =>
-    getContext(sourceEnv).then((isolateContext) => {
+const runInvocation = <R, A, E>(getContext: (env: Cloudflare.Env) => Promise<Context.Context<R>>, env: Cloudflare.Env, execution: ExecutionContext, flushTimeout: Duration.Duration, effect: Effect.Effect<A, E, R | Execution | Env | Scope.Scope>, annotations?: Record.ReadonlyRecord<string, unknown>): Promise<A> =>
+    getContext(env).then((isolateContext) => {
         const pending = new Set<Promise<unknown>>();
-        const invocation = isolateContext.pipe(Context.add(Execution, execution), Context.add(Env, sourceEnv), Context.add(Pending, pending), Context.add(ConfigProvider.ConfigProvider, envConfigProvider(sourceEnv)));
+        const invocation = isolateContext.pipe(Context.add(Execution, execution), Context.add(Env, env), Context.add(Pending, pending), Context.add(ConfigProvider.ConfigProvider, envConfigProvider(env)));
         return Effect.runPromiseWith(invocation)(
             Effect.gen(function* () {
                 const scope = yield* Scope.make('parallel');
@@ -231,142 +192,169 @@ const runInvocation = <R, A, E>(
             }),
         );
     });
+
+// --- [FETCH]
+
 const buildWebFetcher = <E, RReq>(
     http: Effect.Effect<HttpServerResponse.HttpServerResponse, E, RReq | HttpServerRequest.HttpServerRequest | Scope.Scope>,
-    routerContext: () => Context.Context<never>,
+    routerContext: Context.Context<never>,
+    usesIsolateConfig: boolean,
     middleware: HttpMiddleware.HttpMiddleware,
     fetchMiddleware?: <FE, FR>(app: Effect.Effect<HttpServerResponse.HttpServerResponse, FE, FR>) => Effect.Effect<HttpServerResponse.HttpServerResponse, FE, FR>,
 ) => {
+    const resolvers = new WeakMap<HttpServerRequest.HttpServerRequest, (response: () => Response) => void>();
     const applied = fetchMiddleware === undefined ? http : fetchMiddleware(http);
     const handled = HttpEffect.toHandled(
         applied,
         (serverRequest, response) =>
-            Effect.flatMap(Effect.context<never>(), (context) => {
+            Effect.gen(function* () {
+                const context = yield* Effect.context<never>();
+                const scope = Context.getOrUndefined(context, Scope.Scope);
+                if (scope !== undefined) {
+                    const { promise: scopeDone, resolve: resolveScope } = Promise.withResolvers<void>();
+                    Context.getOrUndefined(context, Pending)?.add(scopeDone);
+                    yield* Scope.addFinalizer(scope, Effect.sync(resolveScope));
+                }
                 const withoutBody = serverRequest.method === 'HEAD';
                 const transferred = HttpServerResponse.omitsBody(response, withoutBody) ? response : HttpEffect.scopeTransferToStream(response);
                 const sourceSignal = Predicate.hasProperty(serverRequest.source, 'signal') && serverRequest.source.signal instanceof AbortSignal ? serverRequest.source.signal : undefined;
-                responseResolvers.get(serverRequest)?.(HttpServerResponse.toWeb(transferred, { withoutBody, context, ...(sourceSignal === undefined ? {} : { signal: sourceSignal }) }));
-                return Effect.void;
+                resolvers.get(serverRequest)?.(() => HttpServerResponse.toWeb(transferred, { withoutBody, context, ...(sourceSignal === undefined ? {} : { signal: sourceSignal }) }));
             }),
         middleware,
     );
-    return (request: Request, invocation: Context.Context<never>): Promise<Response> => {
+    return (request: Request, invocation: Context.Context<never>, env: Cloudflare.Env): Promise<Response> => {
         const { promise, resolve } = Promise.withResolvers<Response>();
+        const { promise: fiberDone, resolve: resolveFiber } = Promise.withResolvers<void>();
+        const pending = Context.getOrUndefined(invocation, Pending);
+        pending?.add(fiberDone);
+        let resolved = false;
+        const settleResponse = (buildResponse: () => Response) => {
+            if (!resolved) {
+                resolved = true;
+                resolve(buildResponse());
+            }
+        };
         const serverRequest = HttpServerRequest.fromWeb(request);
-        responseResolvers.set(serverRequest, resolve);
-        const merged = Context.merge(routerContext(), invocation).pipe(Context.add(HttpServerRequest.HttpServerRequest, serverRequest));
-        const reqContext = Context.makeUnsafe<RReq | HttpServerRequest.HttpServerRequest>(merged.mapUnsafe);
-        const fiber = Effect.runForkWith(reqContext)(handled);
-        const { signal } = request;
+        resolvers.set(serverRequest, settleResponse);
+        const execution = Context.getOrUndefined(invocation, Execution);
+        const annotations = Context.get(invocation, References.CurrentLogAnnotations);
+        let requestContext: Context.Context<never> = routerContext.pipe(Context.add(Env, env), Context.add(References.CurrentLogAnnotations, annotations), Context.add(HttpServerRequest.HttpServerRequest, serverRequest));
+        if (execution !== undefined) {
+            requestContext = Context.add(requestContext, Execution, execution);
+        }
+        if (pending !== undefined) {
+            requestContext = Context.add(requestContext, Pending, pending);
+        }
+        if (usesIsolateConfig) {
+            requestContext = Context.add(requestContext, ConfigProvider.ConfigProvider, envConfigProvider(env));
+        }
+        const fiber = Effect.runForkWith(Context.makeUnsafe<RReq | HttpServerRequest.HttpServerRequest>(requestContext.mapUnsafe))(handled);
+        const signal = request.signal instanceof AbortSignal ? request.signal : undefined;
         const onAbort = () => fiber.interruptUnsafe(undefined, HttpServerError.ClientAbort.annotation);
         if (fiber.pollUnsafe() === undefined) {
-            if (signal.aborted) {
+            if (signal?.aborted === true) {
                 onAbort();
             } else {
-                signal.addEventListener('abort', onAbort, { once: true });
+                signal?.addEventListener('abort', onAbort, { once: true });
             }
             fiber.addObserver(() => {
-                signal.removeEventListener('abort', onAbort);
-                resolve(new Response(null, { status: 500 }));
+                signal?.removeEventListener('abort', onAbort);
+                resolveFiber();
+                settleResponse(() => new Response(null, { status: 500 }));
             });
         } else {
-            resolve(new Response(null, { status: 500 }));
+            resolveFiber();
+            settleResponse(() => new Response(null, { status: 500 }));
         }
         return promise;
     };
 };
-const processQueueMessage = <R, EQ, S extends Schema.Decoder<unknown, R>>(
-    queueName: string,
-    decode: (input: unknown) => Effect.Effect<S['Type'], Schema.SchemaError, R>,
-    work: NonNullable<Handlers<R, never, never, never, never, never, EQ, S, never, never>['queue']>['work'],
-    onDecodeError: NonNullable<Handlers<R, never, never, never, never, never, EQ, S, never, never>['queue']>['onDecodeError'],
-) =>
-    Effect.fnUntraced(function* (message: Message) {
-        let settled = false;
-        const settle = (action: () => void) => {
-            if (settled) {
-                return;
-            }
-            settled = true;
-            action();
-        };
-        const ack = () => settle(() => message.ack());
-        const retry = (options?: QueueRetryOptions) => settle(() => message.retry(options));
-        const exit = yield* Effect.gen(function* () {
-            const decoded = yield* decode(message.body);
-            yield* Effect.scoped(work(decoded, { id: message.id, attempts: message.attempts, timestamp: message.timestamp, queue: queueName, ack, retry }));
-        }).pipe(
-            Effect.withSpan(`process ${queueName}`, {
-                kind: 'consumer',
-                attributes: {
-                    [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
-                    [ATTR_MESSAGING_DESTINATION_NAME]: queueName,
-                    [ATTR_MESSAGING_MESSAGE_ID]: message.id,
-                    'cloudflare.queue.attempts': message.attempts,
-                },
-            }),
-            Effect.exit,
-        );
-        if (Exit.isSuccess(exit)) {
-            ack();
-            return;
-        }
-        const decodeError = Cause.findErrorOption(exit.cause).pipe(Option.filter(Schema.isSchemaError));
-        if (Option.isSome(decodeError)) {
-            yield* Effect.logError(decodeError.value);
-            if (onDecodeError === undefined) {
-                ack();
-            } else {
-                yield* onDecodeError(decodeError.value, message).pipe(Effect.ignore({ log: 'Error' }));
-            }
-            return;
-        }
-        yield* Effect.logError(exit.cause);
-        retry();
-    });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const kvError = (method: string, key?: string) => (cause: unknown) =>
+    new KeyValueStore.KeyValueStoreError({
+        method,
+        message: `KV ${method}${key === undefined ? '' : `(${key})`} failed`,
+        ...(key === undefined ? {} : { key }),
+        cause,
+    });
+const kv = (namespace: KVNamespace) => {
+    const listKeys = (method: string, options?: { readonly prefix?: string; readonly limit?: number }) =>
+        Stream.paginate<string | undefined, string, KeyValueStore.KeyValueStoreError>(undefined, (cursor) =>
+            Effect.tryPromise({
+                try: () => namespace.list({ ...options, ...(cursor === undefined ? {} : { cursor }) }),
+                catch: kvError(method),
+            }).pipe(
+                Effect.map((page) => {
+                    const next = !page.list_complete && page.cursor !== '' && page.cursor !== cursor ? Option.some(page.cursor) : Option.none();
+                    return [page.keys.map(({ name }) => name), next] as const;
+                }),
+            ),
+        );
+    const deleteKeys = (method: string, options?: { readonly prefix?: string }) =>
+        listKeys(method, options).pipe(
+            Stream.mapEffect((key) => Effect.tryPromise({ try: () => namespace.delete(key), catch: kvError(method, key) }), { concurrency: 10 }),
+            Stream.runDrain,
+        );
+    return Layer.succeed(
+        KeyValueStore.KeyValueStore,
+        KeyValueStore.make({
+            get: (key) => Effect.tryPromise({ try: () => namespace.get(key, 'text'), catch: kvError('get', key) }).pipe(Effect.map((value) => value ?? undefined)),
+            getUint8Array: (key) => Effect.tryPromise({ try: () => namespace.get(key, 'arrayBuffer'), catch: kvError('getUint8Array', key) }).pipe(Effect.map((value) => (value === null ? undefined : new Uint8Array(value)))),
+            set: (key, value) => Effect.tryPromise({ try: () => namespace.put(key, value), catch: kvError('set', key) }),
+            remove: (key) => Effect.tryPromise({ try: () => namespace.delete(key), catch: kvError('remove', key) }),
+            keys: Stream.runCollect(listKeys('keys')),
+            isEmpty: Stream.runHead(listKeys('isEmpty', { limit: 1 })).pipe(Effect.map(Option.isNone)),
+            size: Stream.runCount(listKeys('size')),
+            clear: deleteKeys('clear'),
+            clearPrefix: (prefix) => deleteKeys('clearPrefix', { prefix }),
+        }),
+    );
+};
+const telemetry = (options?: Omit<Parameters<typeof OtlpTelemetry.layerFromConfig>[0], 'runtimeMetrics'>) =>
+    Layer.unwrap(Effect.promise(() => import('@rasm/telemetry/otlp')).pipe(Effect.map(({ OtlpTelemetry: Otlp }) => Otlp.layerFromConfig({ ...options, runtimeMetrics: false })))).pipe(Layer.provideMerge(Layer.merge(cloudflareTracer, FetchHttpClient.layer)));
 const createWorker = <R, E, AF = never, EF = never, HE = never, HGE = never, ES = never, EQ = never, S extends Schema.Decoder<unknown, R> = Schema.Decoder<unknown, never>, ET = never, EE = never>(
-    provided: Layer.Layer<R, E, Env>,
+    layer: Layer.Layer<R, E, Env>,
     handlers: Handlers<R, AF, EF, HE, HGE, ES, EQ, S, ET, EE>,
 ): ExportedHandler<Cloudflare.Env> => {
     const flushTimeout = handlers.flushTimeout === undefined ? Duration.seconds(5) : Duration.fromInputUnsafe(handlers.flushTimeout);
-    const baseMiddleware = handlers.disableLogger === true ? HttpMiddleware.baggage : Function.flow(HttpMiddleware.logger, HttpMiddleware.baggage);
-    const captured: { routerContext: Context.Context<never> } = { routerContext: Context.empty() };
-    const captureContext = HttpRouter.use(() =>
-        Effect.flatMap(Effect.context<never>(), (ctx) =>
-            Effect.sync(() => {
-                captured.routerContext = ctx;
+    const buildFetchLayer = (fetchLayer: NonNullable<Handlers<R, AF, EF, HE, HGE, ES, EQ, S, ET, EE>['fetch']>) => {
+        const baseMiddleware = handlers.disableLogger === true ? HttpMiddleware.baggage : Function.flow(HttpMiddleware.logger, HttpMiddleware.baggage);
+        return Layer.effect(
+            FetchHandler,
+            Effect.gen(function* () {
+                const isolateConfigProvider = yield* ConfigProvider.ConfigProvider;
+                const captured: { routerContext: Context.Context<never> } = { routerContext: Context.empty() };
+                const captureContext = HttpRouter.use(() =>
+                    Effect.gen(function* () {
+                        captured.routerContext = yield* Effect.context<never>();
+                    }),
+                );
+                const http = yield* HttpRouter.toHttpEffect(Layer.provideMerge(captureContext, fetchLayer).pipe(Layer.provide(HttpServer.layerServices)));
+                const usesIsolateConfig = Context.get(captured.routerContext, ConfigProvider.ConfigProvider) === isolateConfigProvider;
+                return buildWebFetcher(http, captured.routerContext, usesIsolateConfig, baseMiddleware, handlers.fetchMiddleware);
             }),
-        ),
-    );
-    class LocalFetch extends Context.Service<LocalFetch, (request: Request, invocation: Context.Context<R | Execution | Env>) => Promise<Response>>()('@rasm/web-hosting/cloudflare/worker/LocalFetch') {}
-    const fetchHandler =
-        handlers.fetch === undefined
-            ? undefined
-            : Layer.effect(
-                  LocalFetch,
-                  Effect.map(HttpRouter.toHttpEffect(Layer.provideMerge(captureContext, handlers.fetch).pipe(Layer.provide(HttpServer.layerServices))), (http) => buildWebFetcher(http, () => captured.routerContext, baseMiddleware, handlers.fetchMiddleware)),
-              );
-    const getFetchContext = fetchHandler === undefined ? undefined : createIsolateInitializer(Layer.provideMerge(fetchHandler, provided));
-    const getContext: (sourceEnv: Cloudflare.Env) => Promise<Context.Context<R>> = getFetchContext ?? createIsolateInitializer(provided);
+        );
+    };
+    const getFetchContext = handlers.fetch === undefined ? undefined : createIsolateInitializer(Layer.provideMerge(buildFetchLayer(handlers.fetch), layer));
+    const getContext: (env: Cloudflare.Env) => Promise<Context.Context<R>> = getFetchContext ?? createIsolateInitializer(layer);
     const exported: ExportedHandler<Cloudflare.Env> = {};
     if (getFetchContext !== undefined) {
-        exported.fetch = (request, currentEnv, execution) => {
+        exported.fetch = (request, env, execution) => {
             if (handlers.passThroughOnException === true) {
                 execution.passThroughOnException();
             }
             const cfRay = request.headers.get('cf-ray');
             return runInvocation(
                 getFetchContext,
-                currentEnv,
+                env,
                 execution,
                 flushTimeout,
                 Effect.gen(function* () {
-                    const handle = yield* LocalFetch;
-                    const invocation = yield* Effect.context<R | Execution | Env>();
-                    return yield* Effect.promise(() => handle(request, invocation));
+                    const handle = yield* FetchHandler;
+                    const invocation = yield* Effect.context<never>();
+                    return yield* Effect.promise(() => handle(request, invocation, env));
                 }),
                 cfRay === null ? undefined : { cfRay },
             );
@@ -374,10 +362,10 @@ const createWorker = <R, E, AF = never, EF = never, HE = never, HGE = never, ES 
     }
     if (handlers.scheduled !== undefined) {
         const { scheduled } = handlers;
-        exported.scheduled = (controller, currentEnv, execution) =>
+        exported.scheduled = (controller, env, execution) =>
             runInvocation(
                 getContext,
-                currentEnv,
+                env,
                 execution,
                 flushTimeout,
                 Effect.suspend(() => scheduled(controller)).pipe(
@@ -395,15 +383,80 @@ const createWorker = <R, E, AF = never, EF = never, HE = never, HGE = never, ES 
     if (handlers.queue !== undefined) {
         const { schema, work, concurrency = 4, onDecodeError } = handlers.queue;
         const decode = Schema.decodeUnknownEffect(schema);
-        exported.queue = (batch, currentEnv, execution) => runInvocation(getContext, currentEnv, execution, flushTimeout, Effect.forEach(batch.messages, processQueueMessage(batch.queue, decode, work, onDecodeError), { concurrency, discard: true }));
+        exported.queue = (batch, env, execution) =>
+            runInvocation(
+                getContext,
+                env,
+                execution,
+                flushTimeout,
+                Effect.forEach(
+                    batch.messages,
+                    (message) =>
+                        Effect.gen(function* () {
+                            let settled = false;
+                            const ack = () => {
+                                if (!settled) {
+                                    settled = true;
+                                    message.ack();
+                                }
+                            };
+                            const retry = (options?: QueueRetryOptions) => {
+                                if (!settled) {
+                                    settled = true;
+                                    message.retry(options);
+                                }
+                            };
+                            const decoded = yield* Effect.exit(decode(message.body));
+                            if (Exit.isFailure(decoded)) {
+                                yield* Cause.findErrorOption(decoded.cause).pipe(
+                                    Option.filter(Schema.isSchemaError),
+                                    Option.match({
+                                        onNone: () => Effect.tap(Effect.logError(decoded.cause), () => Effect.sync(retry)),
+                                        onSome: Effect.fnUntraced(function* (decodeError) {
+                                            yield* Effect.logError(decodeError);
+                                            if (onDecodeError === undefined) {
+                                                ack();
+                                                return;
+                                            }
+                                            const handled = yield* onDecodeError(decodeError, message).pipe(Effect.scoped, Effect.exit);
+                                            if (Exit.isFailure(handled)) {
+                                                yield* Effect.logError(handled.cause);
+                                                retry();
+                                            }
+                                        }),
+                                    }),
+                                );
+                                return;
+                            }
+                            const outcome = yield* work(decoded.value, { id: message.id, attempts: message.attempts, timestamp: message.timestamp, queue: batch.queue, ack, retry }).pipe(Effect.scoped, Effect.exit);
+                            if (Exit.isSuccess(outcome)) {
+                                ack();
+                                return;
+                            }
+                            yield* Effect.logError(outcome.cause);
+                            retry();
+                        }).pipe(
+                            Effect.withSpan(`process ${batch.queue}`, {
+                                kind: 'consumer',
+                                attributes: {
+                                    [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
+                                    [ATTR_MESSAGING_DESTINATION_NAME]: batch.queue,
+                                    [ATTR_MESSAGING_MESSAGE_ID]: message.id,
+                                    'cloudflare.queue.attempts': message.attempts,
+                                },
+                            }),
+                        ),
+                    { concurrency, discard: true },
+                ),
+            );
     }
     if (handlers.tail !== undefined) {
         const { tail } = handlers;
-        exported.tail = (events, currentEnv, execution) => runInvocation(getContext, currentEnv, execution, flushTimeout, Effect.suspend(() => tail(events)).pipe(Effect.withSpan('tail'), Effect.asVoid));
+        exported.tail = (events, env, execution) => runInvocation(getContext, env, execution, flushTimeout, Effect.suspend(() => tail(events)).pipe(Effect.withSpan('tail'), Effect.asVoid));
     }
     if (handlers.email !== undefined) {
         const { email } = handlers;
-        exported.email = (message, currentEnv, execution) => runInvocation(getContext, currentEnv, execution, flushTimeout, Effect.suspend(() => email(message)).pipe(Effect.withSpan('email'), Effect.asVoid));
+        exported.email = (message, env, execution) => runInvocation(getContext, env, execution, flushTimeout, Effect.suspend(() => email(message)).pipe(Effect.withSpan('email'), Effect.asVoid));
     }
     return exported;
 };
@@ -413,7 +466,7 @@ const Worker = Object.assign(createWorker, {
     Env,
     waitUntil,
     telemetry,
-    kv: kvLayer,
+    kv,
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

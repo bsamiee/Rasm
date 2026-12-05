@@ -10,7 +10,7 @@ import { Renderer } from '#/react/renderer';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const AssetBindingName = Schema.NullishOr(Schema.NonEmptyString);
-const WorkerBinding = {
+const RuntimeBinding = {
     sqlite: Schema.declare((value): value is D1Database => Predicate.hasProperty(value, 'prepare') && Predicate.isFunction(value.prepare), { expected: 'D1Database' }),
     bucket: Schema.declare((value): value is R2Bucket => Predicate.hasProperty(value, 'head') && Predicate.isFunction(value.head), { expected: 'R2Bucket' }),
     postgres: Schema.declare((value): value is Hyperdrive => Predicate.hasProperty(value, 'connectionString') && Predicate.isString(value.connectionString), { expected: 'Hyperdrive' }),
@@ -46,31 +46,34 @@ const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][strin
         Effect.gen(function* () {
             const env = yield* Worker.Env;
             const readEnv = (variable: string): unknown => (Object.hasOwn(env, variable) ? Reflect.get(env, variable) : undefined);
-            const readBinding = <K extends keyof typeof WorkerBinding>(kind: K, variable: string) => Schema.decodeUnknownEffect(WorkerBinding[kind])(readEnv(variable));
+            const readBinding = <K extends keyof typeof RuntimeBinding>(kind: K, variable: string) => Schema.decodeUnknownEffect(RuntimeBinding[kind])(readEnv(variable));
             const runtime: Parameters<typeof mount>[1] = {
                 sqlite: Effect.fnUntraced(function* (variable) {
-                    const [db, { D1 }] = yield* Effect.all([readBinding('sqlite', variable), Effect.promise(() => import('@rasm/database/d1'))]);
+                    const [db, { D1 }] = yield* Effect.all([readBinding('sqlite', variable), Effect.promise(() => import('@rasm/database/d1'))], { concurrency: 'unbounded' });
                     return D1.layer({ db });
                 }),
                 bucket: Effect.fnUntraced(function* (variable) {
-                    const [environment, bucket, hasSigning, { R2 }, { ObjectStorage }] = yield* Effect.all([
-                        Config.Literals(Struct.keys(WebApp.environments), WebApp.environmentVariable).pipe(Config.withDefault('production')),
-                        readBinding('bucket', variable),
-                        Config.option(Config.NonEmptyString('AWS_ENDPOINT_URL_S3')),
-                        Effect.promise(() => import('@rasm/object-storage/r2')),
-                        Effect.promise(() => import('@rasm/object-storage/storage')),
-                    ]);
-                    const signing = yield* Option.isSome(hasSigning) ? ObjectStorage.awsEnvConfig : Effect.undefined;
+                    const [environment, bucket, s3Endpoint, { R2 }, { ObjectStorage }] = yield* Effect.all(
+                        [
+                            Config.Literals(Struct.keys(WebApp.environments), WebApp.environmentVariable).pipe(Config.withDefault('production')),
+                            readBinding('bucket', variable),
+                            Config.option(Config.NonEmptyString('AWS_ENDPOINT_URL_S3')),
+                            Effect.promise(() => import('@rasm/object-storage/r2')),
+                            Effect.promise(() => import('@rasm/object-storage/storage')),
+                        ],
+                        { concurrency: 'unbounded' },
+                    );
+                    const signing = Option.isSome(s3Endpoint) ? yield* ObjectStorage.awsEnvConfig : undefined;
                     return R2.layer({ bucket, name: app.resourceName(environment, variable), ...(signing === undefined ? {} : { signing }) });
                 }),
                 postgres: (variable) => Effect.map(readBinding('postgres', variable), ({ connectionString }) => Redacted.make(connectionString)),
                 kv: (variable) => Effect.map(readBinding('kv', variable), Worker.kv),
                 json: readEnv,
             };
-            const assetName = yield* Schema.decodeUnknownEffect(AssetBindingName)(readEnv(WebApp.workerAssets.variable));
-            const assetBinding = assetName ?? WebApp.workerAssets.binding;
-            const rawAssets = assetName === null ? undefined : readEnv(assetBinding);
-            const assets = yield* rawAssets === undefined && Predicate.isNullish(assetName) ? Effect.undefined : Schema.decodeUnknownEffect(WorkerBinding.assets)(rawAssets).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${assetBinding}`)));
+            const configuredAssetBinding = yield* Schema.decodeUnknownEffect(AssetBindingName)(readEnv(WebApp.workerAssets.variable)).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${WebApp.workerAssets.variable}`)));
+            const assetBinding = configuredAssetBinding ?? WebApp.workerAssets.binding;
+            const rawAssets = configuredAssetBinding === null ? undefined : readEnv(assetBinding);
+            const assets = rawAssets === undefined && Predicate.isNullish(configuredAssetBinding) ? undefined : yield* Schema.decodeUnknownEffect(RuntimeBinding.assets)(rawAssets).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${assetBinding}`)));
             const rendererLayer =
                 assets === undefined
                     ? Renderer.layer({
