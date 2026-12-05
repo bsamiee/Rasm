@@ -7,4 +7,4 @@ import { catalog } from '#/server/catalog';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default serve(hosting, ({ DB, BUCKET }) => app(Layer.merge(Catalog.layer(catalog, DB), BUCKET)));
+export default serve(hosting, ({ DB, BUCKET }) => app(Layer.merge(Catalog.layer(catalog, DB), BUCKET)), { development: import.meta.env.DEV });

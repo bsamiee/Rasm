@@ -147,7 +147,7 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 - Each server exports each signal its `OTEL_<SIGNAL>_EXPORTER` variable names
 - `.storybook/main.ts` sets `viteConfigPath: null` and takes the React plugin from `@rasm/testing/storybook`, so no `vite.config.ts` plugin runs
 - `siteAssets` of `@rasm/web-hosting/vite/site-assets` takes `icons/mark.svg` and `site/theme.css` tokens, emitting the ICO, Apple touch icon, painted SVG, `theme-color`, and `color-scheme`
-- `server/documents.ts` merges the production content security policy with the storage origin in `connect-src` via `Security.csp.merge`
+- `server/documents.ts` serves the production content security policy, merging the storage origin into `connect-src` for allowed sessions via `Security.csp.merge`
 - `Renderer.render` adds one nonce per response to `script-src` for scripts React streams, and sets no header when no CSP is passed
 
 [IDENTITY]: Handlers read the signed-in user of each request through `Identity` of `@rasm/web-hosting/identity`, and browser views read `Session` of `@rasm/web-hosting/session`, which holds the session schema and sign-in and sign-out paths:
