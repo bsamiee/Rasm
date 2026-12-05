@@ -135,7 +135,7 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
                     readonly modes: HashMap.HashMap<Instance['instance'], typeof Instance.ObservationMode.Type>;
                     readonly attempts: HashMap.HashMap<Instance['instance'], number>;
                 }>({ connection: 0, rows: {}, modes: HashMap.empty(), attempts: HashMap.empty() }),
-                SubscriptionRef.make(HashMap.empty<Instance['instance'], { readonly mode: typeof Instance.ObservationMode.Type; readonly read: Result.Result<typeof Instance.Watched.Type, Unwatched> }>()),
+                SubscriptionRef.make(HashMap.empty<Instance['instance'], { readonly mode: typeof Instance.ObservationMode.Type; readonly attempt: number; readonly read: Result.Result<typeof Instance.Watched.Type, Unwatched> }>()),
                 SubscriptionRef.make(HashMap.empty<Instance['instance'], number>()),
                 PubSub.unbounded<{ readonly row: Instance; readonly failure: Unwatched }>(),
                 FiberMap.make<Instance['instance']>(),
@@ -144,9 +144,9 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
                 stream: Stream.fromPubSub(failed),
                 route: ({ row, failure }, state) => Option.liftPredicate({ notice: { text: new Report({ rows: [{ head: [row.name ?? row.identifier, 'not watched'], facts: [failure.message] }] }).render(), push: true } }, () => Context.get(state, Key).attaches(row)),
             });
-            const watch = (row: Instance, mode: typeof Instance.ObservationMode.Type) =>
+            const watch = (row: Instance, mode: typeof Instance.ObservationMode.Type, attempt: number) =>
                 Effect.result(server.watch({ instance: row.instance, mode })).pipe(
-                    Effect.tap((read) => SubscriptionRef.update(replies, HashMap.set(row.instance, { mode, read }))),
+                    Effect.tap((read) => SubscriptionRef.update(replies, HashMap.set(row.instance, { mode, attempt, read }))),
                     Effect.tap(Result.match({ onSuccess: () => Effect.void, onFailure: (failure) => PubSub.publish(failed, { row, failure }) })),
                 );
             const release = (instance: Instance['instance']) => server.release({ instance }).pipe(Effect.ignore({ log: 'Warn', message: `${instance}: release failed, observed until exit` }), Effect.andThen(SubscriptionRef.update(replies, HashMap.remove(instance))));
@@ -156,8 +156,8 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
                     Stream.map(({ connection, rows: listed, modes, attempts: counts }) => Option.zipWith(HashMap.get(modes, instance), Record.get(listed, instance), (mode, row) => ({ connection, mode, attempt: attemptOf(counts, instance), row }))),
                     Stream.dropWhile(Option.isNone),
                     Stream.changesWith(Option.makeEquivalence(Equivalence.mapInput(Equivalence.Struct({ connection: Equivalence.Number, mode: Equivalence.String, attempt: Equivalence.Number }), Struct.pick(['connection', 'mode', 'attempt'])))),
-                    Stream.runForEach(Option.match({ onNone: () => release(instance), onSome: ({ row, mode }) => watch(row, mode) })),
-                    Effect.ensuring(SubscriptionRef.update(replies, HashMap.remove(instance))),
+                    Stream.runForEach(Option.match({ onNone: () => release(instance), onSome: ({ row, mode, attempt }) => watch(row, mode, attempt) })),
+                    Effect.ensuring(Effect.all([SubscriptionRef.update(replies, HashMap.remove(instance)), SubscriptionRef.update(attempts, HashMap.remove(instance))], { discard: true })),
                 );
             yield* Stream.zipLatestAll(served.states(Key), SubscriptionRef.changes(server.running), server.connected, SubscriptionRef.changes(attempts)).pipe(
                 Stream.runForEach(([targets, listed, connection, counts]) => {
@@ -169,12 +169,18 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
             return (instance) =>
                 Effect.gen(function* () {
                     const cached = HashMap.get(yield* SubscriptionRef.get(replies), instance);
-                    if (Option.exists(cached, ({ mode, read }) => mode === 'active' && Result.isFailure(read))) {
-                        yield* SubscriptionRef.update(replies, HashMap.remove(instance));
-                        yield* SubscriptionRef.update(attempts, HashMap.modifyAt(instance, bumpAttempt));
-                    }
+                    const wanted = Option.exists(cached, ({ mode, read }) => mode === 'active' && Result.isFailure(read))
+                        ? yield* SubscriptionRef.modify(attempts, (counts) => {
+                              const next = attemptOf(counts, instance) + 1;
+                              return [next, HashMap.set(counts, instance, next)] as const;
+                          })
+                        : 0;
                     return yield* Stream.zipLatest(SubscriptionRef.changes(replies), SubscriptionRef.changes(server.running)).pipe(
-                        Stream.map(([held, listed]) => ({ reply: Option.filter(HashMap.get(held, instance), isActiveReply), listed: Record.has(Instance.byInstance(listed), instance), alive: Record.has(Instance.running(listed), instance) })),
+                        Stream.map(([held, listed]) => ({
+                            reply: Option.filter(HashMap.get(held, instance), isWantedReply(wanted)),
+                            listed: Record.has(Instance.byInstance(listed), instance),
+                            alive: Record.has(Instance.running(listed), instance),
+                        })),
                         Stream.dropWhile(({ reply, listed }) => Option.isNone(reply) && !listed),
                         Stream.filterMap(({ reply, alive }): Result.Result<Result.Result<typeof Instance.Watched.Type, Unwatched>, void> =>
                             Option.match(reply, {
@@ -193,8 +199,10 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const attemptOf = (counts: HashMap.HashMap<Instance['instance'], number>, instance: Instance['instance']) => Option.getOrElse(HashMap.get(counts, instance), () => 0);
-const bumpAttempt = (count: Option.Option<number>) => Option.some(Option.getOrElse(count, () => 0) + 1);
-const isActiveReply = ({ mode }: { readonly mode: typeof Instance.ObservationMode.Type }) => mode === 'active';
+const isWantedReply =
+    (wanted: number) =>
+    ({ mode, attempt }: { readonly mode: typeof Instance.ObservationMode.Type; readonly attempt: number }) =>
+        mode === 'active' && attempt >= wanted;
 const modesOf = (targets: readonly State[], listed: readonly Instance[]) =>
     HashMap.fromIterable(
         Record.values(Instance.running(listed))

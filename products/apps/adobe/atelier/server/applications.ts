@@ -45,15 +45,14 @@ const SHORTCUTS: Record.ReadonlyRecord<
 class Applications extends Context.Service<Applications>()('@rasm/atelier/applications', {
     make: Effect.gen(function* () {
         const [catalog, files] = yield* Effect.all([ApplicationCatalog, FileSystem.FileSystem]);
-        const readByKey = Effect.fnUntraced(function* (key: string) {
-            const [href = ''] = key.split('\0');
+        const readByKey = Effect.fnUntraced(function* ({ href }: { readonly href: string; readonly version: Option.Option<string> }) {
             const bundles = yield* catalog.byBundle;
             const listed = yield* Effect.fromOption(Record.get(bundles, href), () => new Cause.NoSuchElementError(`application ${href}: not listed`));
             return yield* read(listed);
         });
         const declared = yield* Cache.makeWith(readByKey, { capacity: 64, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
         return {
-            toolbar: (row: Listed) => Cache.get(declared, `${row.url.href}\0${Option.getOrElse(row.build, () => Option.getOrElse(row.version, () => ''))}`),
+            toolbar: (row: Listed) => Cache.get(declared, { href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }),
             logs: (row: Listed) => Effect.provideService(findUxpLogs(row), FileSystem.FileSystem, files),
             route: Effect.fnUntraced(function* <P extends { readonly application: UxpPeer['application'] }>(peers: Array.NonEmptyReadonlyArray<P>) {
                 const [handle, known] = yield* Effect.all([Server.Handle.current, catalog.byBundle]);

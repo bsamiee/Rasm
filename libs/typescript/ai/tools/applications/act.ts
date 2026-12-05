@@ -9,7 +9,7 @@ import type { InterfaceDescription } from '@rasm/macos-automation/interface/desc
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, ByteSize, Cause, Duration, Effect, Equal, Formatter, Function, Match, Number, Option, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, ByteSize, Cause, Duration, Effect, Equal, Formatter, Function, HashSet, Match, Number, Option, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import type { Tool } from 'effect/ai';
 import { InterfaceIndex } from '#/interface-index';
 import { Outline } from '#/outline';
@@ -68,16 +68,20 @@ const targetRef = Action.Step.match({
     press: ({ at }) => Option.some(at),
     hold: () => Option.none<number>(),
 });
-const edgeDelta = (step: typeof Action.Step.Type): number => {
-    if (step._tag !== 'key' && step._tag !== 'pointer') {
-        return 0;
-    }
-    if (step.edge === 'down') {
-        return 1;
-    }
-    return step.edge === 'up' ? -1 : 0;
-};
-const batchEdgeDelta = (entries: readonly { readonly step: typeof Action.Step.Type }[]) => Array.reduce(entries, 0, (count, { step }) => count + edgeDelta(step));
+const edgeContact = Action.Step.matchOrElse(
+    {
+        key: ({ edge, key, text }) => Option.map(Option.fromUndefinedOr(edge), (side) => [side, `key:${key ?? text ?? ''}`] as const),
+        pointer: ({ edge, by, button }) => Option.map(Option.fromUndefinedOr(edge), (side) => [side, by === undefined ? `button:${button ?? 'left'}` : 'wheel'] as const),
+    },
+    Option.none,
+);
+const applyEdges = (held: HashSet.HashSet<string>, entries: readonly { readonly step: typeof Action.Step.Type }[]) =>
+    Array.reduce(entries, held, (current, { step }) =>
+        Option.match(edgeContact(step), {
+            onNone: () => current,
+            onSome: ([edge, key]) => (edge === 'down' ? HashSet.add(current, key) : HashSet.remove(current, key)),
+        }),
+    );
 const isBatchable = Action.Step.match({
     hold: Function.constTrue,
     press: Function.constFalse,
@@ -189,14 +193,14 @@ const executeBatch = (target: Current, record: boolean) =>
     Effect.fnUntraced(function* ({ state, rest }: { readonly state: Instance['state']; readonly rest: readonly Parameters<typeof resolve>[2][] }) {
         const resolved = yield* Stream.fromIterable(rest).pipe(
             Stream.mapAccumEffect(
-                () => 0,
+                () => HashSet.empty<string>(),
                 (held, each) =>
                     Effect.map(Effect.result(resolve(target, state, each)), (outcome) => {
-                        const nextHeld = Result.isFailure(outcome) ? 0 : Math.max(0, held + batchEdgeDelta(outcome.success));
+                        const nextHeld = Result.isFailure(outcome) ? HashSet.empty<string>() : applyEdges(held, outcome.success);
                         return [nextHeld, [{ outcome, held: nextHeld }]] as const;
                     }),
             ),
-            Stream.takeUntil(({ outcome, held }) => Result.isFailure(outcome) || outcome.success.some(({ operation }) => Option.isSome(operation)) || (held === 0 && !outcome.success.every(({ step }) => isBatchable(step)))),
+            Stream.takeUntil(({ outcome, held }) => Result.isFailure(outcome) || outcome.success.some(({ operation }) => Option.isSome(operation)) || (HashSet.size(held) === 0 && !outcome.success.every(({ step }) => isBatchable(step)))),
             Stream.map(Struct.get('outcome')),
             Stream.runCollect,
         );
@@ -223,30 +227,12 @@ const executeBatch = (target: Current, record: boolean) =>
 const reportUsage = ({ usage, powerAssertions, load }: NonNullable<(typeof Action.Outcome.Type)['diagnosis']>) => [
     Result.match(usage, {
         onFailure: unread('usage'),
-        onSuccess: ({
-            cause,
-            duration,
-            end,
-            cpuByQoS,
-            instructions,
-            cycles,
-            performanceInstructions,
-            performanceCycles,
-            energy,
-            performanceEnergy,
-            billedEnergy,
-            servicedEnergy,
-            machSystemCalls: _mach,
-            unixSystemCalls: _unix,
-            messagesSent: _sent,
-            messagesReceived: _received,
-            copyOnWriteFaults: _cow,
-            childPageins: _childPageins,
-            childIdleWakeups: _childIdle,
-            childInterruptWakeups: _childInterrupt,
-            ...spent
-        }) => {
-            const counted = { ...spent, ...Record.mapKeys(cpuByQoS, (qos) => `${qos}Cpu`), ...Struct.pick(end, ['footprint', 'peakFootprint', 'neuralFootprint', 'threads', 'runningThreads', 'descriptors']) };
+        onSuccess: ({ cause, duration, end, cpuByQoS, instructions, cycles, performanceInstructions, performanceCycles, energy, performanceEnergy, billedEnergy, servicedEnergy, ...spent }) => {
+            const counted = {
+                ...Struct.omit(spent, ['machSystemCalls', 'unixSystemCalls', 'messagesSent', 'messagesReceived', 'copyOnWriteFaults', 'childPageins', 'childIdleWakeups', 'childInterruptWakeups']),
+                ...Record.mapKeys(cpuByQoS, (qos) => `${qos}Cpu`),
+                ...Struct.pick(end, ['footprint', 'peakFootprint', 'neuralFootprint', 'threads', 'runningThreads', 'descriptors']),
+            };
             const shown = Record.getSomes(
                 Record.map(counted, (held) =>
                     Match.value(held).pipe(

@@ -21,7 +21,9 @@ const At = Schema.NonEmptyString.annotate({ description: 'Reference (@a12) or la
 const Sample = Schema.Array(Schema.Finite)
     .check(Schema.isMinLength(2), Schema.isMaxLength(5))
     .pipe(Schema.refine(Schema.is(Action.Input.fields.pointer), { expected: '[x, y], [x, y, pressure], or [x, y, pressure, tiltX, tiltY]' }));
-const Key = Schema.Union([Schema.String, Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 }))]).pipe(Schema.decodeTo(Element.Shortcut.fields.key, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.passthrough() }));
+const Key = Schema.Union([Schema.String, Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 }))])
+    .annotate({ description: 'Character, key name (return, tab, escape, left, f1-f19, ...), or virtual key code' })
+    .pipe(Schema.decodeTo(Element.Shortcut.fields.key, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.passthrough() }));
 const HoldModifiers = Schema.Array(Element.Modifier).check(Schema.isMinLength(1)).pipe(Schema.refine(Array.isReadonlyArrayNonEmpty));
 const Position = Schema.Union([At, Sample]);
 const seconds = (description: string) =>
@@ -33,55 +35,45 @@ const timing = {
     count: Action.Timing.count.annotate({ description: 'Presses, 2 a double click' }),
     edge: Action.Timing.edge.annotate({ description: 'Posts that edge alone' }),
 };
-const untagged = <Tag extends string, Wire extends Schema.Struct<Schema.Struct.Fields>, Target extends Schema.Struct<Schema.Struct.Fields>>(tag: Tag, wire: Wire, target: Target) =>
-    wire.pipe(
-        Schema.decodeTo(Schema.toType(target), {
-            decode: SchemaGetter.transform((fields: Wire['Type']) => ({ _tag: tag, ...fields })),
-            encode: SchemaGetter.transform((fields: Target['Type']) => Struct.omit(fields as Record<string, unknown>, ['_tag']) as Wire['Type']),
-        }),
-    );
-const keyFields = Action.Step.cases.key.fields;
-const pointerFields = Action.Step.cases.pointer.fields;
-const pressFields = Action.Step.cases.press.fields;
-const bodies = {
-    key: untagged(
-        'key',
-        Schema.Struct({
-            key: Schema.optionalKey(Key).annotate({ description: 'Character, key name (return, tab, escape, left, f1-f19, ...), or virtual key code' }),
-            text: keyFields.text.annotate({ description: 'Typed in place of key' }),
-            modifiers: keyFields.modifiers,
+const Step = Schema.Union([
+    Action.Step.cases.key.mapFields(
+        (fields) => ({
+            ...Struct.omit(fields, ['from']),
+            _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
+            key: Schema.optionalKey(Key),
+            text: fields.text.annotate({ description: 'Typed in place of key' }),
             at: Schema.optionalKey(At.annotate({ description: 'Element typed into, key window when absent' })),
             ...timing,
         }),
-        Action.Step.cases.key.mapFields((fields) => ({ ...Struct.omit(fields, ['from']), at: Schema.optionalKey(At) }), { unsafePreserveChecks: true }),
+        { unsafePreserveChecks: true },
     ),
-    pointer: untagged(
-        'pointer',
-        Schema.Struct({
+    Action.Step.cases.pointer.mapFields(
+        (fields) => ({
+            ...Struct.omit(fields, ['from', 'windows']),
+            _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
             pointer: Position.annotate({ description: 'Element, or window image pixel [x, y, pen pressure, tilt x, tilt y]' }),
             path: Position.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Positions moved through after pointer' }),
-            button: pointerFields.button.annotate({ description: 'left when absent, none hovers' }),
-            by: pointerFields.by.annotate({ description: 'Scroll distance [horizontal, vertical]' }),
-            unit: pointerFields.unit.annotate({ description: 'pixel when absent' }),
-            modifiers: pointerFields.modifiers,
+            button: fields.button.annotate({ description: 'left when absent, none hovers' }),
+            by: fields.by.annotate({ description: 'Scroll distance [horizontal, vertical]' }),
+            unit: fields.unit.annotate({ description: 'pixel when absent' }),
             ...timing,
             in: Schema.optionalKey(At.annotate({ description: 'Window of the pixels, among several viewed' })),
         }),
-        Action.Step.cases.pointer.mapFields((fields) => ({ ...Struct.omit(fields, ['from', 'windows']), pointer: Position, path: Position.pipe(Schema.Array, Schema.optionalKey), in: Schema.optionalKey(At) }), { unsafePreserveChecks: true }),
+        { unsafePreserveChecks: true },
     ),
-    press: untagged(
-        'press',
-        Schema.Struct({
+    Action.Step.cases.press.mapFields(
+        (fields) => ({
+            ...Struct.omit(fields, ['from']),
+            _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
             at: At,
-            action: pressFields.action.annotate({ description: 'Accessibility action inspect prints, press when absent' }),
-            to: pressFields.to.annotate({ description: 'Value set, dates in ISO 8601, choices by option label, window frames as [[x, y], [width, height]]; text on the clipboard reference copies it' }),
-            range: pressFields.range.annotate({ description: 'Text selected, or replaced by to, as [location, length] or itself' }),
+            action: fields.action.annotate({ description: 'Accessibility action inspect prints, press when absent' }),
+            to: fields.to.annotate({ description: 'Value set, dates in ISO 8601, choices by option label, window frames as [[x, y], [width, height]]; text on the clipboard reference copies it' }),
+            range: fields.range.annotate({ description: 'Text selected, or replaced by to, as [location, length] or itself' }),
         }),
-        Action.Step.cases.press.mapFields((fields) => ({ ...Struct.omit(fields, ['from']), at: At }), { unsafePreserveChecks: true }),
+        { unsafePreserveChecks: true },
     ),
-    hold: untagged('hold', Schema.Struct({ modifiers: HoldModifiers, hold: timing.hold.schema }), Action.Step.cases.hold),
-};
-const Step = Schema.Union([bodies.key, bodies.pointer, bodies.press, bodies.hold]);
+    Action.Step.cases.hold.mapFields((fields) => ({ _tag: Schema.tagDefaultOmit(fields._tag.schema.literal), modifiers: HoldModifiers, hold: timing.hold.schema })),
+]);
 const Shown = Schema.Literals(['front', 'all', 'document', 'object']);
 const Clipboard = Schema.Literal('clipboard');
 const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Shown) => {

@@ -63,30 +63,22 @@ const lookup = Effect.fnUntraced(function* <E>(rows: readonly Application[], que
     const hasPrefer = HashSet.size(prefer) > 0;
     const preferred = hasPrefer ? rows.filter(isPreferred) : [];
     const listed = Array.isReadonlyArrayNonEmpty(preferred) ? preferred : rows.filter((row) => matchesAny(row, query));
-    const missingPreferred = hasPrefer && Array.isReadonlyArrayEmpty(preferred) && HashSet.some(prefer, (href) => !rows.some((row) => row.url.href === href));
+    const missingPreferred = hasPrefer && Array.isReadonlyArrayEmpty(preferred) && HashSet.some(prefer, (href) => !Record.has(indexByBundle(rows), href));
     const more = Array.isReadonlyArrayEmpty(listed) || missingPreferred ? yield* further : [];
-    const all = [...rows, ...more];
+    const all = Array.isReadonlyArrayEmpty(more) ? rows : [...rows, ...more];
     const attached = hasPrefer ? Array.dedupeWith([...preferred, ...more.filter(isPreferred)], sameBundle) : [];
     if (Array.isReadonlyArrayNonEmpty(attached)) {
         return Predicate.isTupleOf(attached, 1) ? attached[0] : yield* Unmatched.of({ query: Option.some(query), subject: 'single application', candidates: attached.map(hrefOf) });
     }
     const exact = Array.isReadonlyArrayNonEmpty(listed) ? listed : more.filter((row) => matchesAny(row, query));
-    const matched = Array.isReadonlyArrayNonEmpty(exact)
-        ? exact
-        : (() => {
-              const ranked = new Set(Query.rank(query, all, (row) => [row.name]));
-              return all.filter((row) => ranked.has(row));
-          })();
+    const ranked = Array.isReadonlyArrayNonEmpty(exact) ? undefined : new Set(Query.rank(query, all, (row) => [row.name]));
+    const matched = ranked === undefined ? exact : all.filter((row) => ranked.has(row));
     if (Array.isReadonlyArrayEmpty(matched)) {
         return yield* Unmatched.of({ query: Option.some(query), subject: 'application installed or running', candidates: Array.dedupe(all.map(Struct.get('name'))) });
     }
     const byForm = matched.filter((row) => matchesForm(row, query));
-    const narrowed = Array.isReadonlyArrayNonEmpty(byForm) ? byForm : matched;
-    const byProduct = Array.groupBy(all, Struct.get('product'));
-    const forms = Array.dedupeWith(
-        narrowed.map((row) => (matchesForm(row, query) ? row : (byProduct[row.product]?.[0] ?? row))),
-        Equivalence.mapInput(Equivalence.String, Struct.get('product')),
-    );
+    const byProduct = Array.isReadonlyArrayNonEmpty(byForm) ? undefined : Array.groupBy(all, Struct.get('product'));
+    const forms = Array.dedupeWith(byProduct === undefined ? byForm : matched.map((row) => byProduct[row.product]?.[0] ?? row), Equivalence.mapInput(Equivalence.String, Struct.get('product')));
     if (Predicate.isTupleOf(forms, 1)) {
         return forms[0];
     }

@@ -43,12 +43,12 @@ const Reason = Schema.Literals([
     'cancelled',
     'unmatched',
 ]);
+const moduleFields = { subject: Schema.String, reason: Schema.String, values: Schema.Array(Schema.String) };
+const statedFields = { ...moduleFields, reason: Reason };
 const stated = (subject: string, reason: string, values: readonly string[]) => [subject, String.noCase()(reason), values.join(', ')].filter(String.isNonEmpty).join(' ');
 const ModuleThrown: Schema.Codec<Error, { readonly _tag?: string; readonly subject: string; readonly reason: string; readonly values: readonly string[] }> = Schema.Struct({
     _tag: Schema.optionalKey(Schema.String),
-    subject: Schema.String,
-    reason: Schema.String,
-    values: Schema.Array(Schema.String),
+    ...moduleFields,
 }).pipe(
     Schema.decodeTo(Schema.instanceOf(Error), {
         decode: SchemaGetter.transform(({ _tag, subject, reason, values }) => {
@@ -65,26 +65,18 @@ const ModuleThrown: Schema.Codec<Error, { readonly _tag?: string; readonly subje
 // --- [ERRORS] --------------------------------------------------------------------------
 
 class ApplicationFailure extends Schema.TaggedError<ApplicationFailure, { readonly brand: unique symbol }>()('ApplicationFailure', {
-    subject: Schema.String,
-    reason: Reason,
-    values: Schema.Array(Schema.String),
+    ...statedFields,
     message: Schema.String,
 }) {
     static readonly Reason = Reason;
     static readonly of = (reason: typeof Reason.Type, subject: string, values: readonly string[] = []) => ApplicationFailure.make({ subject, reason, values, message: stated(subject, reason, values) });
-    static readonly Stated: Schema.Codec<ApplicationFailure, { readonly subject: string; readonly reason: typeof Reason.Type; readonly values: readonly string[] }> = Schema.Struct({
-        subject: Schema.String,
-        reason: Reason,
-        values: Schema.Array(Schema.String),
-    }).pipe(Schema.decodeTo(Schema.instanceOf(ApplicationFailure), SchemaTransformation.transform({ decode: ({ reason, subject, values }) => ApplicationFailure.of(reason, subject, values), encode: ({ reason, subject, values }) => ({ reason, subject, values }) })));
-    static readonly Module: Schema.Codec<string, unknown> = Schema.Struct({ subject: Schema.String, reason: Schema.String, values: Schema.Array(Schema.String) }).pipe(
-        Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(({ reason, subject, values }) => stated(subject, reason, values)), encode: SchemaGetter.forbiddenEncoding }),
+    static readonly Stated: Schema.Codec<ApplicationFailure, { readonly subject: string; readonly reason: typeof Reason.Type; readonly values: readonly string[] }> = Schema.Struct(statedFields).pipe(
+        Schema.decodeTo(Schema.instanceOf(ApplicationFailure), SchemaTransformation.transform({ decode: ({ reason, subject, values }) => ApplicationFailure.of(reason, subject, values), encode: ({ reason, subject, values }) => ({ reason, subject, values }) })),
     );
+    static readonly Module: Schema.Codec<string, unknown> = Schema.Struct(moduleFields).pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(({ reason, subject, values }) => stated(subject, reason, values)), encode: SchemaGetter.forbiddenEncoding }));
     static readonly #applicationThrown: Schema.Codec<ApplicationFailure, { readonly _tag?: 'ApplicationFailure'; readonly subject: string; readonly reason: typeof Reason.Type; readonly values: readonly string[] }> = Schema.Struct({
         _tag: Schema.optionalKey(Schema.Literal('ApplicationFailure')),
-        subject: Schema.String,
-        reason: Reason,
-        values: Schema.Array(Schema.String),
+        ...statedFields,
     }).pipe(
         Schema.decodeTo(
             Schema.instanceOf(ApplicationFailure),

@@ -117,7 +117,7 @@ const route = ({ instance, changed, before, after, targets }: NoticeInput, state
                     consenting: ({ _tag, granted }) =>
                         UndefinedOr.match(granted, {
                             onUndefined: () => notify(true, [{ head: [application, _tag], facts: ['awaits person'] }], { row: Server.RowChange.Shown({ row: { key: instance, text: `${application}: awaiting Automation consent` } }) }),
-                            onDefined: (answered) => notify(true, [{ head: [application, _tag], facts: [answered ? 'granted' : 'denied'] }], { row: Server.RowChange.Cleared({ key: instance }) }),
+                            onDefined: (answered) => notify(true, [{ head: [application, _tag], facts: [answered ? 'granted' : 'denied'] }], row),
                         }),
                     hidden: ({ _tag, hidden }) => (!narrated || targets.some(({ holds }) => holds.some((hold) => hold._tag === 'Launching' && hold.instance === instance)) ? Option.none() : notify(false, [{ head: [application, _tag], value: `${hidden}` }])),
                     status: ({ status }) => {

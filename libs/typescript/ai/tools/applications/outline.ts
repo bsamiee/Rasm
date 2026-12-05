@@ -32,8 +32,8 @@ const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
 const NAMING = /[\p{L}\p{N}]/u;
 const SAY = { gone: 'not shown', front: 'front' } as const;
 const SPECIAL: Readonly<Partial<Record<NounKey, string>>> = { web: 'web view', popUp: 'pop-up' };
-const MEMORY_PRESSURE: Readonly<Record<string, string>> = { DISPATCH_MEMORYPRESSURE_WARN: 'warning', DISPATCH_MEMORYPRESSURE_CRITICAL: 'critical' };
-const THERMAL_PRESSURE: Readonly<Record<string, string>> = { kOSThermalPressureLevelHeavy: 'heavy', kOSThermalPressureLevelTrapping: 'trapping', kOSThermalPressureLevelSleeping: 'sleeping' };
+const MEMORY_PRESSURE: Readonly<Partial<Record<Effect.Success<Host['Service']['pressure']>['memory']['pressure'], string>>> = { DISPATCH_MEMORYPRESSURE_WARN: 'warning', DISPATCH_MEMORYPRESSURE_CRITICAL: 'critical' };
+const THERMAL_PRESSURE: Readonly<Partial<Record<Effect.Success<Host['Service']['pressure']>['thermal'], string>>> = { kOSThermalPressureLevelHeavy: 'heavy', kOSThermalPressureLevelTrapping: 'trapping', kOSThermalPressureLevelSleeping: 'sleeping' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -408,13 +408,8 @@ const subject = Effect.fnUntraced(function* (name: string, { instance, state }: 
         failed: ({ failure }) => [failure.message],
         exited: ({ _tag }) => [_tag],
     });
-    const strain =
-        troubled || Array.isReadonlyArrayNonEmpty(stalled)
-            ? yield* Effect.serviceOption(Host).pipe(
-                  Effect.flatMap((host) => Effect.transposeOption(Option.map(host, ({ pressure }) => Effect.option(pressure)))),
-                  Effect.map(Option.flatten),
-              )
-            : Option.none();
+    const host = troubled || Array.isReadonlyArrayNonEmpty(stalled) ? Option.getOrUndefined(yield* Effect.serviceOption(Host)) : undefined;
+    const strain = host === undefined ? Option.none() : yield* Effect.option(Effect.tapError(host.pressure, (error) => Effect.logWarning('host pressure read failed', error)));
     const departures = [
         ...stalled,
         ...label({ [SAY.front]: state._tag === 'running' && state.active }),
@@ -423,8 +418,8 @@ const subject = Effect.fnUntraced(function* (name: string, { instance, state }: 
             onNone: Array.empty<string>,
             onSome: ({ memory, thermal, advisory, lowPowerMode }) =>
                 label({
-                    'memory pressure': Option.getOrUndefined(Record.get(MEMORY_PRESSURE, memory.pressure)),
-                    'thermal pressure': Option.getOrUndefined(Record.get(THERMAL_PRESSURE, thermal)),
+                    'memory pressure': MEMORY_PRESSURE[memory.pressure],
+                    'thermal pressure': THERMAL_PRESSURE[thermal],
                     'system load advisory': Record.some(advisory, (level) => level === 'kIOSystemLoadAdvisoryLevelBad') && 'bad',
                     'low power mode': lowPowerMode,
                 }),
