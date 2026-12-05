@@ -1,6 +1,6 @@
 # [AROUND_THE_PROMPT]
 
-Rows and cells around the prompt draw from `render` rows over the one state value, and `Draft` reads and paints the composer. Template `templates/above-prompt.ts` holds a band row with `+N` overflow into a pane and a `PromptHint` tail.
+Rows and cells around the prompt draw from `render` rows over the one state value, and `Ui.draft` reads and paints the composer. Template `templates/above-prompt.ts` holds a band row with `+N` overflow into a pane and a `PromptHint` tail.
 
 ## [01]-[BAND]
 
@@ -15,10 +15,10 @@ Rows and cells around the prompt draw from `render` rows over the one state valu
 - Band Buttons take no `hotkey`, so a press is a click or Enter after `ctrl+x tab`
 - Overflow past the Buttons the row holds becomes one `+N` Button opening a pane of the whole list, and a press on a row opens that pane scrolled to it
 
-`Delivery.Band` and a render `AbovePrompt` row draw one site, and the render row sits outermost, so its `next()` is the band rows `Delivery.Band` delivered:
-- `Delivery.Band({ group, rows })` holds label rows keyed by press key, `band.press(key)` answers a press, and `rows: {}` clears a group
-- `band.press` runs after the engine's press returns, so an ask it raises outlives the 10 s budget, and a failure logs `<key> press failed`
-- `Delivery.Band` raises an OS notification per new row key and retracts it when the row goes, so it suits asks the person returns to
+`Engine.Delivery.Band` and a render `AbovePrompt` row draw one site, and the render row sits outermost, so its `next()` is the band rows `Engine.Delivery.Band` delivered:
+- `Engine.Delivery.Band({ group, rows })` holds label rows keyed by press key, `band.press(key)` answers a press, and `rows: {}` clears a group
+- `band.press` failures log `message="element handler failed"` with `element`, `component`, `requestId`, and `surface`
+- `Engine.Delivery.Band` raises an OS notification per new row key and retracts it when the row goes, so it suits asks the person returns to
 - Standing rows of state are render rows
 - Render rows draw any element, read the state value, and raise no notification
 
@@ -46,7 +46,7 @@ Rows and cells around the prompt draw from `render` rows over the one state valu
 
 ## [05]-[COMPOSER]
 
-`Draft` reads and writes the composer and never submits it, as a model turn goes through `Engine.deliver(Delivery.Message)`:
+`Ui.draft` reads and writes the composer and never submits it, as a model turn goes through `Engine.deliver(Engine.Delivery.Message)`:
 - `read` answers the composer's `text` and `cursor`
 - `fill({ text, mode, cursor })` places text with `replace`, `append`, or `insert`, answering `isFilled: false` with a `refusal` (`dialog`, `no_composer`, `unanswered`)
 - `paint(runs)` styles ranges of the current text without changing text or caret, and paints again when the text changed between read and paint

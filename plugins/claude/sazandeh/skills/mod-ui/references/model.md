@@ -4,13 +4,13 @@ Everything a mod draws reaches the person alone, and the model reads only hook a
 
 ## [01]-[ASK]
 
-`ask(question)` from `@rasm/claude-code/ui` opens the engine's AskUserQuestion dialog and answers the plugin alone:
+`Ui.ask(question)` from `@rasm/claude-code/ui` opens the engine's AskUserQuestion dialog and answers the plugin alone:
 - `question` is the dialog's text, `header` its chip of at most 12 characters, `options` a tuple of 2 to 4 `{ label, description?, preview? }`, `multiSelect` optional
-- `Answer` is a tagged enum folded by `Answer.$match`: `Picked` (`labels`, `other`, `notes`), `Other` (typed text alone), `Noted` (notes alone), `Declined`
+- `Ui.Answer` is a tagged enum folded by `Ui.Answer.$match`: `Picked` (`labels`, `other`, `notes`), `Other` (`text`, `notes`), `Noted` (`notes`), `Declined`
 - Engines list `Type something.` (answering `Other`) and `Chat about this` (answering `Declined`) under the options
 - Terminal single-select questions holding a `preview` drop `Type something.`, and notes on `n` answer `Picked` or `Noted`
 - Refusals the hook returns draw as `⎿ Error: <deny>` on the call row
-- `Effect.timeoutOption(ask(...), <duration>)` takes the dialog down when its moment passed, as interruption aborts the call
+- `ui.ask(...).pipe(Effect.timeoutOption(<duration>))` takes the dialog down when its moment passed, as interruption aborts the call
 - `Declined` answers a dismissal, a refused call, and a question answered in chat, and a tool error fails with `badArgument`
 - Hooks fold every arm and the failure, as `templates/ask.ts` refuses the model's call on each
 - Asks run from a hook, a press, or a forked fiber alike, as each calls the engine through `Engine.callTool`; `$.tool.call` of AskUserQuestion is refused
@@ -20,7 +20,7 @@ Everything a mod draws reaches the person alone, and the model reads only hook a
 
 ## [02]-[DELIVERIES]
 
-`Engine.deliver(delivery)` sends one `Delivery` case, each picked by who reads it, how long it lasts, and whether it interrupts:
+`Engine.deliver(delivery)` sends one `Engine.Delivery` case, each picked by who reads it, how long it lasts, and whether it interrupts:
 
 | [INDEX] | [CASE]         | [READER] | [LIFETIME]                          | [USE_WHEN]                                    |
 | :-----: | :------------- | :------- | :---------------------------------- | :-------------------------------------------- |

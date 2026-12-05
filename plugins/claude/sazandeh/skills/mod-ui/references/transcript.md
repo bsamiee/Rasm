@@ -18,7 +18,7 @@ Rows answer in one of these forms over `next`, the drawing beneath:
 - Engine nodes from `next()` stand once in a tree, as a child like any element
 - `e.props.isExpanded` true (ctrl+o, `--verbose`) -> answer `next()`, so the person's expanded view stays the engine's
 - Rows run pure over `e` and the state value: a row past the engine's budget is skipped, and a spawn or fetch belongs in a hook that writes the state
-- Failed rows log `message="draw failed"` with `component` and `request` and draw `next()`, and a row whose dispatch the engine supersedes is interrupted
+- Failed rows log `message="component render failed"` with `component` and `request` and draw `next()`, and a row whose dispatch the engine supersedes is interrupted
 - Rows of components every plugin shares hear other plugins' calls and text too, and answer `next()` for what is not the mod's
 
 ## [02]-[ROWS]
@@ -50,12 +50,12 @@ Engine rows and what each holds for a mod:
 
 ## [03]-[PLACED]
 
-`Placed.place(id)` adds one row at the transcript's end, drawn by `render.Placed` and scrolling with the transcript:
+`Ui.placed.place(id)` adds one row at the transcript's end, drawn by `render.Placed` and scrolling with the transcript:
 - Placing an id again answers the standing row with the same `requestId`, so a redraw comes from the state stream, never a second place
 - `/clear` ends every placed row, and a main-screen `/compact` ends them too; the next place of the id answers a new `requestId`
 - Placed rows stay out of the transcript file and `--resume`, so a fact the model or a later session needs goes through a channel as well
-- `Placed.rows` streams this mod's standing rows by id: `requestId`, `onScreen` per surface, and whether the last terminal draw was fullscreen
-- `Placed.paint({ key, columns, rows }, cell)` packs a `Raster` element's cells into its props, and `Placed.blit({ requestId, ...Placed.paint(props, cell) })` repaints the mounted raster without a redraw
+- `Ui.placed.rows` streams this mod's standing rows by id: `requestId`, `onScreen` per surface, and whether the last terminal draw was fullscreen
+- `Element.paint({ key, columns, rows }, cell)` from `@rasm/claude-code/element` packs a `Raster` element's cells into its props, and `Ui.placed.blit({ requestId, ...Element.paint(props, cell) })` repaints the mounted raster without a redraw
 - Blits of another size are refused (a resize is a redraw), and an `Image` inside tmux or Zellij draws its `alt` and refuses a blit
 - Desktop, VS Code, and mobile lower `Raster` and `Image` to a fragment and refuse a blit, so a picture there is an `Svg`
 - `-p` runs answer `isPlaced: false` with a reason

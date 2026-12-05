@@ -1,6 +1,6 @@
 # [PANES]
 
-Panes are framed regions the surface places and the mod draws: a `render.Pane` row per pane id, opened and closed through the `Panes` service. Template `templates/pane.ts` holds a list pane with a widget glance and a dialog form.
+Panes are framed regions the surface places and the mod draws: a `render.Pane` row per pane id, opened and closed through `Ui.panes`. Template `templates/pane.ts` holds a list pane with a widget glance and a dialog form.
 
 ## [01]-[ROW]
 
@@ -19,15 +19,15 @@ Panes are framed regions the surface places and the mod draws: a `render.Pane` r
 |  [09]   | `draw`            | `(e, state, next)` answering an `Element`, the row every pane redraw runs         |
 |  [10]   | `closes`          | `Effect<boolean>` deciding whether the person's close goes through                |
 
-- `Panes.open({ id, ...override })` sends the row's fields under what the call names, so a call retitles with `{ id, title }` and the manners stay declared once
-- Ids with no row fail `Panes.open` with `badArgument` (`no render row, pane <id>`), and another plugin's id fails through the engine's refusal
+- `Ui.panes.open({ id, ...override }, reveal?)` sends the row's fields under what the call names, so a call retitles with `{ id, title }` and the manners stay declared once
+- Ids with no row fail `Ui.panes.open` with `badArgument` (`pane render row missing, pane <id>`), and another plugin's id fails through the engine's refusal
 - Every open sets `focus`, `closeOnEscape`, `holdToasts`, `rows`, and `columns` anew, so a row's values return on each open
-- `Panes.list` answers this plugin's open panes, placed ones first, from the engine's record, which outlives a module reload
-- `Panes.close({ id })` settles once the pane is gone; the mod's own close raises no `closes` of its own
+- `Ui.panes.list` answers this plugin's open panes, placed ones first, from the engine's record, which outlives a module reload
+- `Ui.panes.close({ id })` settles once the pane is gone; the mod's own close raises no `closes` of its own
 
 ## [02]-[PLACEMENT]
 
-`Panes.open` resolves `isPlaced: true` once a surface seats the pane, or `isPlaced: false` with a `reason`, an open pane waiting undrawn and never a failure:
+`Ui.panes.open` resolves `isPlaced: true` once a surface seats the pane, or `isPlaced: false` with a `reason`, an open pane waiting undrawn and never a failure:
 - Asked opens (a prompt the person entered, a Button, Input, or Select they worked) place at any width
 - Unasked opens (a timer, `session.start`, a turn event, a queued prompt) place from 144 columns, 110 for an id the person opened and never closed by hand
 - Fullscreen from 110 columns docks the pane beside the transcript, narrower or main-screen layouts seat it inline above the prompt
@@ -50,18 +50,17 @@ Keys belong to one site at a time, and `focus` is a request the surface refuses 
 - `e.props.bodyColumns` is the body less the engine's marks, the width to size a table to, never `e.viewport.columns`
 - `e.props.placement` is `dock`, `inline`, or `widget`; a widget body is one glance line, as clicks may not reach a small form
 - `e.props.isFocused`, `e.props.isPromptCovered`, and `e.props.scroll` (`offset`, `bodyRows`) are read-only, and `scroll` is the engine's window, moved by wheel and keys
-- `Engine.scroll({ in: <id>, to: 'end' | 'start' | { key } })` moves the window, `Engine.focus({ requestId: <id>, key })` moves the ring; keys name keyed elements of this plugin
+- `Ui.scroll({ in: <id>, to: 'end' | 'start' | { key } })` moves the window, `Ui.focus({ requestId: <id>, key })` moves the ring; keys name keyed elements of this plugin
 - Lists key every row (`Box` or `Button` `key`), so a redraw keeps the focus ring and a scroll finds the row
-- `Panes.open` resolves before the body's first draw, so a scroll to a row right after it is refused until the row draws
-- Openers retry that scroll on a bounded schedule (`templates/above-prompt.ts`), as the refusal reads `no element of its own is drawn under that key`
+- `Ui.panes.open({ id }, { to: { key } })` waits for the body's initial draw and scrolls to the keyed row (`templates/above-prompt.ts`)
 - Empty state is one dim line naming what would appear, never an empty frame
 - Frames: the close mark sits on a row of the frame's own, and an inline frame also takes its border rows and the tab row while tabs show
 
 ## [05]-[CLOSING]
 
 `closes` hears the person alone: the close mark, `ctrl+x x`, or Escape under `closeOnEscape`:
-- `false` keeps the pane and hands the keys back, `true` lets it close, a failure logs `message="close failed"` with the `pane` id and closes
-- Panes closed by their own plugin (`Panes.close`) or by an unload raise no `closes` row
+- `false` keeps the pane and hands the keys back, `true` lets it close, a failure logs `message="pane close handler failed"` with the `pane` id and closes
+- Panes closed by their own plugin (`Ui.panes.close`) or by an unload raise no `closes` row
 - Work a pane started (a poll, a follow) stops in `closes`, as a closed pane's state no longer draws anywhere
 - `holdToasts` belongs to a dialog the person answers and leaves: on a standing pane it hides every plugin's toasts while it shows
 

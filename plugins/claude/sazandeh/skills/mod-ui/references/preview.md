@@ -80,6 +80,6 @@ Each stage owns one kind of evidence:
 Subject lines read `preview <name>: passed|failed faults=<n> seconds=<s>`:
 - Faults are `error:`, `warn:`, `refused`, and `fault` lines, `load: none`, and `log debug:` lines of the mod holding `level=WARN` or `hook failed:`; exit 1 on a validation refusal, a load failure, or any fault, 130 on interrupt
 - `render hook skipped: returned a Button without an onPress function` is a fault validate passes; the engine then draws its own site
-- `ui.render hook failed: timeout` is a row past its budget, `message="draw failed"` with `component` and `request` a row that failed and drew `next()`
+- `ui.render hook failed: timeout` is a row past its budget, `message="component render failed"` with `component` and `request` a row that failed and drew `next()`
 - Out of reach: desktop, VS Code, and mobile paint, images, kitty keys, OS notifications, sound, mouse, and hover, where trees stand for paint
 - Runs leave nothing behind: tmux ends with its control client, and the next run deletes a killed run's folder and transcripts with `claude purge`
