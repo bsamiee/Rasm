@@ -1,11 +1,12 @@
-import { Array, Data, Effect, Function, Option, Result, Schema, String, Struct } from 'effect';
+import { Array, Context, Data, Effect, Function, Option, Predicate, Result, Schema, String, Struct } from 'effect';
 import { AddressResolver, Dns, Host, IpNetwork, NetAddress } from 'effect/net';
 import { WebhookError } from '#/error';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ipv6GlobalUnicast = IpNetwork.fromStringUnsafe('2000::/3');
-const reservedNetworks = Array.map(['0.0.0.0/8', '100.64.0.0/10', '192.0.0.0/24', '192.0.2.0/24', '192.88.99.0/24', '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '240.0.0.0/4', '2001::/23', '2001:db8::/32', '2002::/16', '3fff::/20'], IpNetwork.fromStringUnsafe);
+const reservedIpv4 = Array.map(['0.0.0.0/8', '100.64.0.0/10', '192.0.0.0/24', '192.0.2.0/24', '192.88.99.0/24', '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '240.0.0.0/4'], IpNetwork.fromStringUnsafe);
+const reservedIpv6 = Array.map(['2001::/23', '2001:db8::/32', '2002::/16', '3fff::/20'], IpNetwork.fromStringUnsafe);
 const defaultPorts: Readonly<Record<string, number>> = { 'http:': 80, 'https:': 443, 'ws:': 80, 'wss:': 443 };
 const privateHostSuffixes = ['.localhost', '.local', '.internal'] as const;
 const bracketedIpv6 = /^\[(?<address>[^[\]]*:[^[\]]*)\]$/u;
@@ -19,6 +20,8 @@ class Destination extends Data.Class<{
     readonly allowedHosts: readonly string[] | undefined;
     readonly blockedNetworks: readonly IpNetwork.IpNetwork[];
 }> {
+    // --- [CONSTRUCTORS]
+
     static readonly make = (
         options: {
             readonly protocols?: readonly string[] | undefined;
@@ -29,28 +32,39 @@ class Destination extends Data.Class<{
         } = {},
     ) =>
         new Destination({
-            protocols: Array.map(options.protocols ?? ['https:'], (protocol) => String.toLowerCase(protocol).replace(/:?$/u, ':')),
+            protocols: Array.map(options.protocols ?? ['https:'], (protocol) => {
+                const lower = String.toLowerCase(protocol);
+                return lower.endsWith(':') ? lower : `${lower}:`;
+            }),
             allowPrivate: options.allowPrivate ?? false,
             ports: options.ports,
-            allowedHosts: options.allowedHosts === undefined ? undefined : Array.filterMap(options.allowedHosts, normalizeAllowedHost),
+            allowedHosts:
+                options.allowedHosts === undefined
+                    ? undefined
+                    : Array.filterMap(options.allowedHosts, (entry) => {
+                          const hostText = String.trim(entry).replace(bracketedIpv6, '$<address>');
+                          if (hostText.startsWith('.')) {
+                              const parsed = Host.domainNameFromString(hostText.slice(1));
+                              return Result.isFailure(parsed) || parsed.success === '.' ? Result.failVoid : Result.succeed(`.${Host.toRelative(parsed.success)}`);
+                          }
+                          const parsed = Host.hostFromString(hostText);
+                          if (Result.isFailure(parsed) || parsed.success === '.') {
+                              return Result.failVoid;
+                          }
+                          const host = parsed.success;
+                          if (NetAddress.isIpAddress(host)) {
+                              return Result.succeed(NetAddress.formatIp(NetAddress.toCanonical(host)));
+                          }
+                          return Result.succeed(NetAddress.isScopedIpv6Literal(host) ? host : Host.toRelative(host));
+                      }),
             blockedNetworks: Array.map(options.blockedNetworks ?? [], IpNetwork.fromInputUnsafe),
         });
 
-    static readonly publicOnly = new Destination({
-        protocols: ['https:'],
-        allowPrivate: false,
-        ports: undefined,
-        allowedHosts: undefined,
-        blockedNetworks: [],
-    });
+    static readonly publicOnly = Destination.make();
 
-    static readonly permissive = new Destination({
-        protocols: ['https:', 'http:'],
-        allowPrivate: true,
-        ports: undefined,
-        allowedHosts: undefined,
-        blockedNetworks: [],
-    });
+    static readonly permissive = Destination.make({ protocols: ['https:', 'http:'], allowPrivate: true });
+
+    // --- [OPERATIONS]
 
     isBlockedAddress(address: NetAddress.IpAddress): boolean {
         const canonical = NetAddress.toCanonical(address);
@@ -60,8 +74,8 @@ class Destination extends Data.Class<{
         return (
             !this.allowPrivate &&
             NetAddress.match(canonical, {
-                onIpv4: (v4) => !NetAddress.isUnicast(v4) || NetAddress.isLoopback(v4) || NetAddress.isLinkLocal(v4) || NetAddress.isPrivate(v4) || reservedNetworks.some(IpNetwork.contains(v4)),
-                onIpv6: (v6) => !IpNetwork.contains(ipv6GlobalUnicast, v6) || reservedNetworks.some(IpNetwork.contains(v6)),
+                onIpv4: (v4) => !NetAddress.isUnicast(v4) || NetAddress.isLoopback(v4) || NetAddress.isLinkLocal(v4) || NetAddress.isPrivate(v4) || reservedIpv4.some(IpNetwork.contains(v4)),
+                onIpv6: (v6) => !IpNetwork.contains(ipv6GlobalUnicast, v6) || reservedIpv6.some(IpNetwork.contains(v6)),
             })
         );
     }
@@ -76,13 +90,15 @@ class Destination extends Data.Class<{
             if (domain === undefined || (this.allowPrivate && this.blockedNetworks.length === 0)) {
                 return url;
             }
-            const [dns, resolver] = yield* Effect.all([Effect.serviceOption(Dns.Dns), Effect.serviceOption(AddressResolver.AddressResolver)]);
-            const dnsLookup = Option.map(dns, (service): Effect.Effect<readonly NetAddress.IpAddress[], Dns.DnsError | NetAddress.NetAddressError> => service.lookup(domain));
-            const resolverLookup = Option.map(resolver, (service) => Effect.map(service.resolve({ host: domain, port: port ?? 443 }), Array.map(Struct.get('address'))));
-            const addresses = yield* Option.orElse(dnsLookup, () => resolverLookup).pipe(
-                Option.getOrElse(() => Effect.succeed(Array.empty<NetAddress.IpAddress>())),
-                Effect.mapError(WebhookError.of({ _tag: 'BlockedDestination', url: url.href, detail: 'DNS resolution failed' }, 'destination')),
+            const context = yield* Effect.context<never>();
+            const lookup = Context.getOption(context, Dns.Dns).pipe(
+                Option.map((service): Effect.Effect<readonly NetAddress.IpAddress[], Dns.DnsError | NetAddress.NetAddressError> => service.lookup(domain)),
+                Option.orElse(() => Context.getOption(context, AddressResolver.AddressResolver).pipe(Option.map((service) => Effect.map(service.resolve({ host: domain, port: port ?? 443 }), Array.map(Struct.get('address')))))),
             );
+            if (Option.isNone(lookup)) {
+                return url;
+            }
+            const addresses = yield* Effect.mapError(lookup.value, WebhookError.of({ _tag: 'BlockedDestination', url: url.href, detail: 'DNS resolution failed' }, 'destination'));
             return addresses.some((address) => this.isBlockedAddress(address)) ? yield* WebhookError.of({ _tag: 'BlockedDestination', url: url.href, detail: 'resolved to blocked IP address' }, 'destination')() : url;
         }).pipe(Effect.withSpan('Webhook.destination'));
     }
@@ -101,26 +117,10 @@ class Destination extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const normalizeAllowedHost = (entry: string): Result.Result<string, void> => {
-    const bare = String.trim(entry).replace(bracketedIpv6, '$<address>');
-    if (bare.startsWith('.')) {
-        return Result.flatMap(Result.mapError(Host.domainNameFromString(bare.slice(1)), Function.constVoid), (domain) => (domain === '.' ? Result.failVoid : Result.succeed(`.${Host.toRelative(domain)}`)));
-    }
-    const parsed = Host.hostFromString(bare);
-    if (Result.isFailure(parsed) || parsed.success === '.') {
-        return Result.failVoid;
-    }
-    const host = parsed.success;
-    if (NetAddress.isIpAddress(host)) {
-        return Result.succeed(NetAddress.formatIp(NetAddress.toCanonical(host)));
-    }
-    return Result.succeed(NetAddress.isScopedIpv6Literal(host) ? host : Host.toRelative(host));
-};
-
 const inspectUrl = (destination: Destination, input: string | URL): Result.Result<{ readonly url: URL; readonly port: number | undefined; readonly domain: Host.DomainName | undefined }, WebhookError> => {
-    const parsed = typeof input === 'string' ? URL.parse(input) : input;
+    const parsed = Predicate.isString(input) ? URL.parse(input) : input;
     if (parsed === null) {
-        return Result.fail(WebhookError.of({ _tag: 'BlockedDestination', url: typeof input === 'string' ? input : input.href, detail: 'invalid URL' }, 'destination')());
+        return Result.fail(WebhookError.of({ _tag: 'BlockedDestination', url: Predicate.isString(input) ? input : input.href, detail: 'invalid URL' }, 'destination')());
     }
     const fail = (detail: string) => Result.fail(WebhookError.of({ _tag: 'BlockedDestination', url: parsed.href, detail }, 'destination')());
     if (!destination.protocols.includes(parsed.protocol)) {

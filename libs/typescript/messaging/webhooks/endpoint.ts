@@ -3,6 +3,35 @@ import { type CryptoError, SecureRandom } from 'effect/crypto';
 import type { Headers } from 'effect/http';
 import type { WebhookError } from '#/error';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface WebhookProtocol {
+    readonly signatureHeader: string;
+    loadKey(input: never): Effect.Effect<{ readonly canSign: boolean }, unknown, unknown>;
+    signMessage(
+        keys: Array.NonEmptyReadonlyArray<never>,
+        input: {
+            readonly id: string;
+            readonly method: string;
+            readonly url: string;
+            readonly headers: Headers.Headers;
+            readonly body: Uint8Array;
+            readonly now: DateTime.Utc;
+        },
+    ): Effect.Effect<Headers.Headers, unknown>;
+    verifyMessage(
+        keys: Array.NonEmptyReadonlyArray<never>,
+        input: {
+            readonly method: string;
+            readonly url: string;
+            readonly headers: Headers.Headers;
+            readonly body: Uint8Array;
+            readonly now: DateTime.Utc;
+            readonly tolerance: Duration.Duration;
+        },
+    ): Effect.Effect<{ readonly id: Option.Option<string> }, CryptoError.CryptoError | WebhookError>;
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const encoder = new TextEncoder();
@@ -20,60 +49,7 @@ const utf8 = Schema.Uint8Array.pipe(
     }),
 );
 
-class Endpoint<
-    out P extends {
-        readonly signatureHeader: string;
-        loadKey(input: never): Effect.Effect<{ readonly canSign: boolean }, unknown, unknown>;
-        signMessage(
-            keys: Array.NonEmptyReadonlyArray<never>,
-            input: {
-                readonly id: string;
-                readonly method: string;
-                readonly url: string;
-                readonly headers: Headers.Headers;
-                readonly body: Uint8Array;
-                readonly now: DateTime.Utc;
-            },
-        ): Effect.Effect<Headers.Headers, unknown>;
-        verifyMessage(
-            keys: Array.NonEmptyReadonlyArray<never>,
-            input: {
-                readonly method: string;
-                readonly url: string;
-                readonly headers: Headers.Headers;
-                readonly body: Uint8Array;
-                readonly now: DateTime.Utc;
-                readonly tolerance: Duration.Duration;
-            },
-        ): Effect.Effect<{ readonly id: Option.Option<string> }, CryptoError.CryptoError | WebhookError>;
-    } = {
-        readonly signatureHeader: string;
-        loadKey(input: never): Effect.Effect<{ readonly canSign: boolean }, unknown, unknown>;
-        signMessage(
-            keys: Array.NonEmptyReadonlyArray<never>,
-            input: {
-                readonly id: string;
-                readonly method: string;
-                readonly url: string;
-                readonly headers: Headers.Headers;
-                readonly body: Uint8Array;
-                readonly now: DateTime.Utc;
-            },
-        ): Effect.Effect<Headers.Headers, unknown>;
-        verifyMessage(
-            keys: Array.NonEmptyReadonlyArray<never>,
-            input: {
-                readonly method: string;
-                readonly url: string;
-                readonly headers: Headers.Headers;
-                readonly body: Uint8Array;
-                readonly now: DateTime.Utc;
-                readonly tolerance: Duration.Duration;
-            },
-        ): Effect.Effect<{ readonly id: Option.Option<string> }, CryptoError.CryptoError | WebhookError>;
-    },
-    S extends Schema.Top = Schema.Top,
-> extends Data.Class<{
+class Endpoint<out P extends WebhookProtocol = WebhookProtocol, S extends Schema.Top = Schema.Top> extends Data.Class<{
     readonly protocol: P;
     readonly payload: S;
     readonly tolerance: Duration.Duration;
@@ -82,7 +58,9 @@ class Endpoint<
     readonly idPrefix: string;
     readonly eventType: ((event: S['Type']) => string) | undefined;
 }> {
-    static readonly make = <Protocol extends Endpoint['protocol'], Payload extends Schema.Top>(options: {
+    // --- [CONSTRUCTORS]
+
+    static readonly make = <Protocol extends WebhookProtocol, Payload extends Schema.Top>(options: {
         readonly protocol: Protocol;
         readonly payload: Payload;
         readonly tolerance?: Duration.Input | undefined;
@@ -95,42 +73,53 @@ class Endpoint<
         if (Duration.isLessThan(tolerance, Duration.zero)) {
             throw new Cause.IllegalArgumentError(`tolerance must be non-negative, received ${Duration.format(tolerance)}`);
         }
+        const trimmed = options.contentType === undefined ? undefined : String.trim(options.contentType);
+        const essence = trimmed === undefined ? 'application/json' : mediaTypeEssence(trimmed);
+        if (trimmed !== undefined && !mediaTypePattern.test(essence)) {
+            throw new Cause.IllegalArgumentError(`contentType must be a valid media type, received "${options.contentType}"`);
+        }
+        const semi = trimmed === undefined ? -1 : trimmed.indexOf(';');
+        const contentType = trimmed === undefined || semi === -1 ? essence : `${essence}${trimmed.slice(semi)}`;
         return new Endpoint<Protocol, Payload>({
             protocol: options.protocol,
             payload: options.payload,
             tolerance,
             maxBodySize: options.maxBodySize === undefined ? defaultMaxBodySize : ByteSize.fromInputUnsafe(options.maxBodySize),
-            contentType: options.contentType === undefined ? 'application/json' : normalizeContentType(options.contentType),
+            contentType,
             idPrefix: options.idPrefix ?? 'msg_',
             eventType: options.eventType,
         });
     };
 
+    // --- [INSTANCE]
+
+    readonly #codec = utf8.pipe(Schema.decodeTo(this.payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
+    readonly #decode = Schema.decodeEffect(this.#codec);
+    readonly #encode = Schema.encodeEffect(this.#codec);
+    readonly #mediaType = mediaTypeEssence(this.contentType);
+
     asCodec(): Schema.Codec<S['Type'], Uint8Array, S['DecodingServices'], S['EncodingServices']> {
-        return utf8.pipe(Schema.decodeTo(this.payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
+        return this.#codec;
     }
 
     decode(bytes: Uint8Array, options?: SchemaAST.ParseOptions): Effect.Effect<S['Type'], Schema.SchemaError, S['DecodingServices']> {
-        return Schema.decodeEffect(this.asCodec())(bytes, options);
+        return this.#decode(bytes, options);
     }
 
     encode(event: S['Type'], options?: SchemaAST.ParseOptions): Effect.Effect<Uint8Array, Schema.SchemaError, S['EncodingServices']> {
-        return Schema.encodeEffect(this.asCodec())(event, options);
+        return this.#encode(event, options);
     }
 
     eventTypeOf(event: S['Type']): Option.Option<string> {
-        return Option.map(Option.fromUndefinedOr(this.eventType), (resolve) => resolve(event));
+        return this.eventType === undefined ? Option.none() : Option.some(this.eventType(event));
     }
 
     matchesContentType(header: string): boolean {
-        return mediaTypeEssence(header) === mediaTypeEssence(this.contentType);
+        return mediaTypeEssence(header) === this.#mediaType;
     }
 
     generateId(): Effect.Effect<string, never, SecureRandom.SecureRandom> {
-        return Effect.gen({ self: this }, function* () {
-            const random = yield* SecureRandom.SecureRandom;
-            return `${this.idPrefix}${yield* random.uuidV7()}`;
-        });
+        return Effect.flatMap(SecureRandom.SecureRandom, (random) => Effect.map(random.uuidV7(), (uuid) => `${this.idPrefix}${uuid}`));
     }
 
     jsonSchema(options?: Schema.ToJsonSchemaOptions): JsonSchema.Document<'draft-2020-12'> {
@@ -143,16 +132,6 @@ class Endpoint<
 const mediaTypeEssence = (value: string): string => {
     const semi = value.indexOf(';');
     return String.toLowerCase(String.trim(semi === -1 ? value : value.slice(0, semi)));
-};
-
-const normalizeContentType = (value: string): string => {
-    const trimmed = String.trim(value);
-    const semi = trimmed.indexOf(';');
-    const essence = String.toLowerCase(String.trim(semi === -1 ? trimmed : trimmed.slice(0, semi)));
-    if (!mediaTypePattern.test(essence)) {
-        throw new Cause.IllegalArgumentError(`contentType must be a valid media type, received "${value}"`);
-    }
-    return semi === -1 ? essence : `${essence}${trimmed.slice(semi)}`;
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

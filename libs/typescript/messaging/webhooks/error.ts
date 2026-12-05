@@ -1,4 +1,4 @@
-import { Array, Duration, Effect, ErrorReporter, type LogLevel, Option, pipe, Record, Schema, String } from 'effect';
+import { Array, Duration, Effect, ErrorReporter, type LogLevel, Option, Record, Schema, String } from 'effect';
 import { HttpServerRespondable, type HttpServerResponse, HttpStatus, ProblemDetails } from 'effect/http';
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -18,21 +18,26 @@ class WebhookError
     })
     implements HttpServerRespondable.Respondable
 {
+    // --- [CONSTRUCTORS]
+
     static readonly of = (reason: WebhookError['reason'], subject: string) => {
         const details = WebhookError.fields.reason.matchOrElse(
             reason,
             {
                 Stale: ({ skew }) => [Duration.format(skew)],
-                UnsupportedMediaType: ({ received, expected }) => [
-                    pipe(
-                        { received, expected: Option.some(expected) },
-                        Record.getSomes,
-                        Record.map(String.trim),
-                        Record.filter(String.isNonEmpty),
-                        Record.collect((label, value) => `${label} ${value}`),
-                        Array.join(', '),
-                    ),
-                ],
+                UnsupportedMediaType: ({ received, expected }) => {
+                    const want = String.trim(expected);
+                    const parts = [
+                        ...received.pipe(
+                            Option.map(String.trim),
+                            Option.filter(String.isNonEmpty),
+                            Option.map((actual) => `received ${actual}`),
+                            Option.toArray,
+                        ),
+                        ...(String.isNonEmpty(want) ? [`expected ${want}`] : []),
+                    ];
+                    return [parts.join(', ')];
+                },
                 BlockedDestination: ({ url, detail }) => [url, detail],
             },
             Array.empty<string>,
@@ -41,9 +46,7 @@ class WebhookError
         return (cause?: unknown) => WebhookError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message });
     };
 
-    get status(): number {
-        return responses[this.reason._tag].status;
-    }
+    // --- [REPORTING]
 
     override get [ErrorReporter.ignore](): boolean {
         return this.reason._tag !== 'BlockedDestination';
@@ -51,6 +54,16 @@ class WebhookError
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
         return this.reason._tag === 'BlockedDestination' ? 'Warn' : 'Info';
+    }
+
+    override get [ErrorReporter.attributes](): Record.ReadonlyRecord<string, unknown> {
+        return { reason: this.reason._tag, subject: this.subject };
+    }
+
+    // --- [HTTP]
+
+    get status(): number {
+        return responses[this.reason._tag].status;
     }
 
     [HttpServerRespondable.symbol](): Effect.Effect<HttpServerResponse.HttpServerResponse> {
