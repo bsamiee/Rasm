@@ -1,5 +1,5 @@
 import { Element } from '@rasm/macos-automation/element';
-import { Array, Effect, Function, Option, Record, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import { Array, Option, Record, Schema, SchemaGetter } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -29,18 +29,18 @@ const KEYS: Record.ReadonlyRecord<string, (typeof Element.Shortcut.Type)['key']>
     'Num -': 0x4e,
     'Num /': 0x4b,
 };
-const SHORTCUT = new RegExp(`^(?<held>(?:(?:${Record.keys(MODIFIERS).map(RegExp.escape).join('|')})\\+)*)(?:#Keyboard_)?(?<key>.+)$`, 'u');
+const SHORTCUT = new RegExp(`^(?<modifiers>(?:(?:${Record.keys(MODIFIERS).map(RegExp.escape).join('|')})\\+)*)(?:#Keyboard_)?(?<key>.+)$`, 'u');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeKey = Schema.decodeOption(Element.Shortcut.fields.key);
 const ShortcutNotation = Schema.String.pipe(
     Schema.decodeTo(Element.Shortcut, {
-        decode: SchemaGetter.transformEffect((text: string) => {
-            const { held = '', key = '' } = SHORTCUT.exec(text)?.groups ?? {};
-            const resolved = Option.orElse(decodeKey(key.toLowerCase()), () => Record.get(KEYS, key));
-            const modifiers = Array.filterMap(held.split('+'), (name) => Result.fromOption(Record.get(MODIFIERS, name), Function.constVoid));
-            return Effect.fromOption(Option.map(resolved, (step) => ({ key: step, modifiers }))).pipe(Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: 'a key the shortcut set names' }, text)));
+        decode: SchemaGetter.transform((text: string) => {
+            const { modifiers = '', key = '' } = SHORTCUT.exec(text)?.groups ?? {};
+            return {
+                key: Option.getOrElse(Record.get(KEYS, key), () => key.toLowerCase()),
+                modifiers: Array.getSomes(modifiers.split('+').map((name) => Record.get(MODIFIERS, name))),
+            };
         }),
         encode: SchemaGetter.forbiddenEncoding,
     }),

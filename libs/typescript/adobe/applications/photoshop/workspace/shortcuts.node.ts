@@ -1,4 +1,4 @@
-import { PreferencesFolder } from '@rasm/adobe-installation/preferences.node';
+import { PreferencesFolder } from '@rasm/adobe-installation/preferences';
 import { ShortcutNotation } from '@rasm/adobe-installation/shortcut-notation';
 import { readVersionAndDescriptor } from 'ag-psd/dist/descriptor.js';
 import { createReader, readSignature, readUint16 } from 'ag-psd/dist/psdReader.js';

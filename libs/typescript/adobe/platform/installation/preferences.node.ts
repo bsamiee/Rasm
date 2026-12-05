@@ -1,5 +1,5 @@
-import type { ProductRegistry } from '@rasm/adobe-installation/registry.node';
 import { Context, Effect, FileSystem, Glob, Option, Path, PathFilter } from 'effect';
+import type { ProductRegistry } from '#/registry.node';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -10,9 +10,10 @@ const BETA = /\bBeta\b/u;
 class PreferencesFolder extends Context.Service<PreferencesFolder, string>()('@rasm/adobe-installation/preferences.node/PreferencesFolder') {
     static readonly files = Effect.fnUntraced(function* (product: Pick<Effect.Success<ReturnType<typeof ProductRegistry.fromInstallations>>[number], 'url' | 'channel'>, pattern: string) {
         const [files, path, folder] = yield* Effect.all([FileSystem.FileSystem, Path.Path, PreferencesFolder]);
-        const bundle = yield* path.fromFileUrl(product.url);
-        const found = yield* files.glob(PathFilter.select(`${Glob.escape(path.basename(bundle, '.app'))} *Settings/${pattern}`, { dot: true }), { root: folder });
-        return found.filter((each) => BETA.test(each.split(path.sep, 1).join('')) === Option.contains(product.channel, 'beta')).map((each) => path.join(folder, each));
+        const bundle = path.basename(yield* path.fromFileUrl(product.url), '.app');
+        const isBeta = Option.match(product.channel, { onNone: () => BETA.test(bundle), onSome: (channel) => channel === 'beta' });
+        const entries = yield* files.glob(PathFilter.select([PathFilter.include(`${Glob.escape(bundle)} *Settings/${pattern}`, { dot: true }), PathFilter.exclude({ match: (entry) => !entry.includes('/') && BETA.test(entry) !== isBeta }, { directoryOnly: true })]), { root: folder });
+        return entries.map((entry) => path.join(folder, entry));
     });
 }
 

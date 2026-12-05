@@ -1,4 +1,4 @@
-import { PreferencesFolder } from '@rasm/adobe-installation/preferences.node';
+import { PreferencesFolder } from '@rasm/adobe-installation/preferences';
 import type { Installation } from '@rasm/macos-automation/application/installation';
 import { Effect, FileSystem, Formatter, Function, Option, Path, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
 

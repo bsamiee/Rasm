@@ -1,7 +1,7 @@
 import { runInNewContext } from 'node:vm';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { readOmv } from '@rasm/extendscript/declarations';
+import { readDeclarations } from '@rasm/extendscript/declarations';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite';
 import { parse } from 'acorn';
@@ -109,7 +109,7 @@ const readDefinition = Effect.fnUntraced(function* (name: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const folder = yield* fs.makeTempDirectoryScoped();
     yield* Effect.forEach(['javascript.xml', 'scriptui.xml'], (file) => fs.writeFileString(path.join(folder, file), CORE), { discard: true });
-    const { definition } = yield* readOmv(HOST, folder);
+    const { definition } = yield* readDeclarations(HOST, folder);
     const found = yield* definition(name);
     return found._tag === 'Class'
         ? { constructible: found.constructible, fields: Array.map(found.fields, Struct.get('name')), methods: Array.map(found.methods, ({ name: method, parameters }) => [method, ...Array.map(parameters, ({ type }) => Option.getOrUndefined(type))]) }
@@ -184,7 +184,7 @@ it.layer(layer)('ExtendScript object model', (methods) => {
         Effect.fnUntraced(function* () {
             const [fs, requested] = yield* Effect.all([FileSystem.FileSystem, Ref.make<readonly string[]>([])]);
             const [folder, refused] = [yield* fs.makeTempDirectoryScoped(), PlatformError.systemError({ _tag: 'NotFound', module: 'ChildProcess', method: 'spawn' })];
-            const failed = yield* Effect.flip(Effect.provideService(readOmv(HOST, folder), ChildProcessSpawner.ChildProcessSpawner, unspawned(requested, refused)));
+            const failed = yield* Effect.flip(Effect.provideService(readDeclarations(HOST, folder), ChildProcessSpawner.ChildProcessSpawner, unspawned(requested, refused)));
             assert.deepStrictEqual([failed, Array.map(yield* Ref.get(requested), (argv) => argv.endsWith('.dmg'))], [refused, [true]]);
         }, Effect.scoped),
     );
@@ -196,7 +196,7 @@ it.layer(layer)('ExtendScript object model', (methods) => {
             const folder = yield* fs.makeTempDirectoryScoped();
             const mount = (at: string) =>
                 Effect.andThen(fs.makeDirectory(path.dirname(path.join(at, PAYLOAD)), { recursive: true }), Stream.fromIterable(Array.map(DECLARATIONS, (member) => Zip.file(member, '<dictionary/>'))).pipe(Stream.pipeThroughChannel(Zip.encode()), Stream.run(fs.sink(path.join(at, PAYLOAD))), Effect.orDie));
-            const failed = yield* Effect.flip(Effect.provideService(readOmv(HOST, folder), ChildProcessSpawner.ChildProcessSpawner, mounting(requested, mount)));
+            const failed = yield* Effect.flip(Effect.provideService(readDeclarations(HOST, folder), ChildProcessSpawner.ChildProcessSpawner, mounting(requested, mount)));
             const [attach, eject] = yield* Ref.get(requested);
             assert.instanceOf(failed, Cause.UnknownError);
             assert.deepStrictEqual(

@@ -1,17 +1,14 @@
-import { Array, Predicate, Result, Schema } from 'effect';
+import { Predicate, Schema, SchemaAST } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const HostObject = <const Fields extends Schema.Struct.Fields, Kind extends object = object>(fields: Fields, kind?: Predicate.Refinement<object, Kind>) => {
-    const struct = Schema.Struct(fields);
-    const isStruct = Schema.is(struct);
-    const keys = Reflect.ownKeys(fields);
-    return Schema.declare(
-        (value): value is Kind & typeof struct.Type =>
-            Predicate.isObjectKeyword(value) && (kind === undefined || kind(value)) && isStruct(Predicate.isObject(value) ? value : Object.fromEntries(Array.filterMap(keys, (key) => (Reflect.has(value, key) ? Result.succeed([key, Reflect.get(value, key)] as const) : Result.failVoid)))),
-    );
-};
-HostObject.Callable = Schema.declare((value): value is (...args: readonly unknown[]) => unknown => Predicate.isFunction(value));
+const HostObject = Object.assign(
+    <const Fields extends Schema.Struct.Fields, Kind extends object = object>(fields: Fields, kind?: Predicate.Refinement<object, Kind>) => {
+        const properties = SchemaAST.toType(Schema.Struct(fields).ast).propertySignatures.map(({ name, type }) => ({ name, has: Object.hasOwn(Object.prototype, name) || name === '__proto__' ? Object.hasOwn : Reflect.has, optional: SchemaAST.isOptional(type), is: Schema.is(Schema.make(type)) }));
+        return Schema.declare((value): value is Kind & Schema.Struct.Type<Fields> => Predicate.isObjectKeyword(value) && (kind === undefined || kind(value)) && properties.every(({ name, has, optional, is }) => (has(value, name) ? is(Reflect.get(value, name)) : optional)));
+    },
+    { Callable: Schema.declare((value): value is (...args: readonly unknown[]) => unknown => Predicate.isFunction(value)) } as const,
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

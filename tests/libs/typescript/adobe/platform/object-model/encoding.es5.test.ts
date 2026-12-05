@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { encode } from '@rasm/object-model/encoding.es5';
+import { encode } from '@rasm/object-model/encoding';
 import { Arbitrary, Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------

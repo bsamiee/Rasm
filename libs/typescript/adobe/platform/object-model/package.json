@@ -20,11 +20,11 @@
     "exports": {
         "./containment": "./containment.ts",
         "./declaration": "./declaration.ts",
-        "./encoding.es5": "./encoding.es5.ts",
+        "./encoding": "./encoding.es5.ts",
         "./host-error": "./host-error.ts",
         "./host-object": "./host-object.ts",
         "./specifier": "./specifier.ts",
-        "./typescript-declarations.node": "./typescript-declarations.node.ts",
+        "./typescript-declarations": "./typescript-declarations.node.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -34,11 +34,11 @@
         "exports": {
             "./containment": "./dist/containment.js",
             "./declaration": "./dist/declaration.js",
-            "./encoding.es5": "./dist/encoding.es5.js",
+            "./encoding": "./dist/encoding.es5.js",
             "./host-error": "./dist/host-error.js",
             "./host-object": "./dist/host-object.js",
             "./specifier": "./dist/specifier.js",
-            "./typescript-declarations.node": "./dist/typescript-declarations.node.js",
+            "./typescript-declarations": "./dist/typescript-declarations.node.js",
             "./package.json": "./package.json"
         },
         "access": "public"

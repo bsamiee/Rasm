@@ -3,7 +3,7 @@ import process from 'node:process';
 import { isSea } from 'node:sea';
 import { readDocuments } from '@rasm/aftereffects/scripting/declarations.node';
 import { readReference } from '@rasm/aftereffects/scripting/reference.node' with { type: 'macro' };
-import { readOmv } from '@rasm/extendscript/declarations';
+import { readDeclarations } from '@rasm/extendscript/declarations';
 import { readInstalledOmv } from '@rasm/illustrator/scripting/declarations.node';
 import { source as indesign } from '@rasm/indesign/scripting/declarations.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
@@ -13,7 +13,7 @@ import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { readInstalledManifest } from '@rasm/mediaencoder/scripting/declarations.node';
 import { Declaration } from '@rasm/object-model/declaration';
-import { readTypeScript } from '@rasm/object-model/typescript-declarations.node';
+import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations';
 import { source as photoshop } from '@rasm/photoshop/scripting/declarations.node';
 import { source as premierepro } from '@rasm/premierepro/scripting/declarations.node';
 import { UxpManifest } from '@rasm/uxp/manifest';
@@ -23,7 +23,6 @@ import { McpSchema } from 'effect/ai';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
-type Finding = Effect.Success<ReturnType<Effect.Success<ReturnType<Effect.Success<ReturnType<typeof readTypeScript>>>>['check']>>[number];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -45,10 +44,10 @@ const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffe
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
         const [{ entries: rows }, server, { cache }, scope] = yield* Effect.all([ApplicationCatalog, Server, Cli, Effect.scope]);
-        const opened = yield* Effect.cached(Scope.provide(readTypeScript(join(import.meta.dirname, 'node_modules'), Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea)), scope));
-        const compiled = yield* Effect.all(Record.map(CHECKED, (row) => Effect.cached(Effect.flatMap(opened, (open) => open(Struct.omit(row, ['product']))))));
+        const opened = yield* Effect.cached(Scope.provide(TypeScriptDeclarations.open(join(import.meta.dirname, 'node_modules'), Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea)), scope));
+        const compiled = yield* Effect.all(Record.map(CHECKED, (row) => Effect.cached(Effect.flatMap(opened, (reader) => reader.load(Struct.omit(row, ['product']))))));
         const illustrator = yield* Effect.cachedWithTTL(
-            Effect.flatMap(readInstalledOmv, (text) => readOmv(text, cache('ExtendScript', 'declarations'))),
+            Effect.flatMap(readInstalledOmv, (text) => readDeclarations(text, cache('ExtendScript', 'declarations'))),
             (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
         );
         const mediaencoder = Effect.gen(function* () {
@@ -61,26 +60,28 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
         const services = yield* Effect.context<Effect.Services<typeof illustrator | typeof mediaencoder>>();
         const catalogs = { illustrator: Effect.provideContext(illustrator, services), ...(yield* Effect.all({ mediaencoder: Effect.cached(Effect.provideContext(mediaencoder, services)), aftereffects: Effect.cached(readDocuments(AFTEREFFECTS)) })) };
         const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<typeof catalogs.illustrator>, Effect.Error<(typeof catalogs)[keyof typeof catalogs]>>> = { ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))), ...catalogs };
-        const refuse = Effect.fnUntraced(function* (row: Listed, line: (at: number) => Option.Option<number>, host: keyof typeof CHECKED, listed: Array.NonEmptyReadonlyArray<Finding>) {
-            const { index } = yield* resolved[host];
-            const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(listed, Struct.get('declared')))), [...index.classes, ...index.enumerations]);
+        const check = Effect.fnUntraced(function* (row: Listed, program: string, line: (at: number) => Option.Option<number>) {
+            const host = Option.getOrUndefined(Record.get(PRODUCTS, row.product));
+            if (host === undefined) {
+                return;
+            }
+            const diagnostics = yield* Effect.flatMap(compiled[host], (loaded) => loaded.check(program));
+            if (!Array.isReadonlyArrayNonEmpty(diagnostics)) {
+                return;
+            }
+            const [{ index }, { add }] = yield* Effect.all([resolved[host], ToolCall]);
+            const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(diagnostics, Struct.get('declared')))), [...index.classes, ...index.enumerations]);
             const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
-            const { add } = yield* ToolCall;
             yield* Effect.forEach(linked, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true });
             return yield* new Cause.IllegalArgumentError(
-                [`${row.name} declarations refused the body before it ran:`, ...Array.map(listed, (each) => Option.match(Option.flatMap(each.line, line), { onNone: () => each.text, onSome: (at) => `line ${at}: ${each.text}` })), `read: ${Array.map(linked, Struct.get('uri')).join(', ')}`].join('\n'),
+                [
+                    `${row.name} declarations refused the body before it ran:`,
+                    ...Array.map(diagnostics, (diagnostic) => Option.match(Option.flatMap(diagnostic.line, line), { onNone: () => diagnostic.text, onSome: (at) => `line ${at}: ${diagnostic.text}` })),
+                    `read: ${Array.map(linked, Struct.get('uri')).join(', ')}`,
+                ].join('\n'),
             );
         });
-        const check = (row: Listed, program: string, line: (at: number) => Option.Option<number>) =>
-            Option.match(Record.get(PRODUCTS, row.product), {
-                onNone: () => Effect.void,
-                onSome: (host) =>
-                    compiled[host].pipe(
-                        Effect.flatMap((held) => held.check(program)),
-                        Effect.flatMap(Array.match({ onEmpty: () => Effect.void, onNonEmpty: (listed) => refuse(row, line, host, listed) })),
-                    ),
-            });
-        return { index: (host: typeof Host.Type) => Effect.map(resolved[host], Struct.get('index')), definition: (host: typeof Host.Type, name: string) => Effect.flatMap(resolved[host], (held) => held.definition(name)), check };
+        return { index: (host: typeof Host.Type) => Effect.map(resolved[host], Struct.get('index')), definition: (host: typeof Host.Type, name: string) => Effect.flatMap(resolved[host], (catalog) => catalog.definition(name)), check };
     }),
 }) {
     static readonly layer = Layer.effect(Declarations, Declarations.make);

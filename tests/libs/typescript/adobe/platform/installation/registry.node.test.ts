@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { ProductRegistry } from '@rasm/adobe-installation/registry.node';
+import { ProductRegistry } from '@rasm/adobe-installation/registry';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import { Effect, FileSystem, Option, Path } from 'effect';
 

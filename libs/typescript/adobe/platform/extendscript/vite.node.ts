@@ -1,61 +1,64 @@
 import { dirname } from 'node:path';
 import { checks } from '@rasm/vite/checks';
-import { Array, Cause, Effect, Schema, Struct } from 'effect';
+import { Cause, Effect, Struct } from 'effect';
 import type { MacroContext } from 'unplugin-macros';
-import { build, type Plugin } from 'vite';
+import { build } from 'vite';
 import { ExtendScript } from '#/script.node';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const VIRTUAL_ENTRY = '\0extendscript-entry';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const BuildOutput = Schema.Struct({ output: Schema.NonEmptyArray(Schema.Struct({ code: Schema.String })) });
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const bundleScript: (entry: string, name?: string) => Promise<string> = function (this: Pick<MacroContext, 'id'>, entry, name) {
     const importer = this.id;
-    const sideEffect: readonly Plugin[] =
-        name === undefined
-            ? [
-                  {
-                      name: 'extendscript-entry',
-                      resolveId: (source) => (source === VIRTUAL_ENTRY ? VIRTUAL_ENTRY : undefined),
-                      load(source) {
-                          return source === VIRTUAL_ENTRY ? this.resolve(entry, importer).then((resolved) => `import ${JSON.stringify(resolved?.id ?? entry)};`) : undefined;
-                      },
-                  },
-              ]
-            : [];
+    const named = name !== undefined;
     return Effect.tryPromise({
         try: () =>
             build({
                 root: dirname(importer),
                 configFile: false,
                 logLevel: 'warn',
-                plugins: [checks(), ...sideEffect],
+                plugins: [
+                    checks(),
+                    named
+                        ? undefined
+                        : {
+                              name: 'extendscript-entry',
+                              enforce: 'pre',
+                              resolveId(source, from) {
+                                  if (from === VIRTUAL_ENTRY) {
+                                      return this.resolve(source, importer, { skipSelf: true }).then((resolved) => (resolved === null ? null : { ...resolved, moduleSideEffects: true }));
+                                  }
+                                  return source === VIRTUAL_ENTRY ? VIRTUAL_ENTRY : undefined;
+                              },
+                              load: (source) => (source === VIRTUAL_ENTRY ? `import ${JSON.stringify(entry)};` : undefined),
+                          },
+                ],
                 build: {
                     write: false,
                     rolldownOptions: {
-                        input: name === undefined ? VIRTUAL_ENTRY : entry,
+                        input: named ? entry : VIRTUAL_ENTRY,
                         platform: 'neutral',
                         preserveEntrySignatures: 'exports-only',
                         output: {
                             format: 'iife',
-                            ...(name === undefined ? {} : { name }),
+                            ...(named ? { name } : {}),
                             generatedCode: { symbols: false },
                             minify: false,
-                            plugins: { name: 'extendscript', renderChunk: (code, { fileName }) => Effect.runPromise(Effect.map(ExtendScript.lower(code, fileName), Struct.get('code'))) },
                         },
                     },
                 },
             }),
         catch: (cause) => new Cause.UnknownError(cause, `bundle ${entry}: build failed`),
     }).pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(BuildOutput)),
-        Effect.map(({ output }) => Array.headNonEmpty(output).code),
+        Effect.filterOrFail(
+            (built) => 'output' in built,
+            () => new Cause.NoSuchElementError(`bundle ${entry}: no output`),
+        ),
+        Effect.flatMap(({ output }) => ExtendScript.lower(output[0].code, output[0].fileName)),
+        Effect.map(Struct.get('code')),
         Effect.runPromise,
     );
 };

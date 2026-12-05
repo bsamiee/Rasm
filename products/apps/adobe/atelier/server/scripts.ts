@@ -1,5 +1,5 @@
 import { AcrobatEnvelope } from '@rasm/acrobat/scripting/envelope.node';
-import { ProductRegistry } from '@rasm/adobe-installation/registry.node';
+import { ProductRegistry } from '@rasm/adobe-installation/registry';
 import { Report } from '@rasm/agent-report';
 import type { Target } from '@rasm/application-tools/target';
 import { Completion } from '@rasm/extendscript/completion';
@@ -66,8 +66,8 @@ const scripts = Effect.fnUntraced(function* (links: { readonly peers: Effect.Eff
         const uxp = Record.get(UXP, row.product);
         const stated = yield* Effect.when(Cache.get(dictionaries, row), Effect.succeed(Option.isSome(uxp) || !plugged));
         const command = Option.flatMap(stated, ({ script }) => script);
-        const parameters = Option.toArray(command).flatMap(({ parameters: held }) => held);
-        const commands = Option.toArray(stated).flatMap(({ command: held }) => held.map(Struct.get('name')));
+        const parameters = Option.toArray(command).flatMap(Struct.get('parameters'));
+        const commands = Option.toArray(stated).flatMap(({ command: entries }) => entries.map(Struct.get('name')));
         const around = Option.map(Record.get(EXTENDSCRIPT, row.product), Struct.get('around'));
         const scripted = Option.flatMap(stated, ({ suite }) => Option.as(command, Array.contains(suite.map(Struct.get('code')), AcrobatEnvelope.suite) ? Route.Acrobat() : Route.Script({ around })));
         const found = pipe(

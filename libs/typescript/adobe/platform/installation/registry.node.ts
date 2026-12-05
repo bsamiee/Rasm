@@ -1,40 +1,49 @@
 import { SqliteNode } from '@rasm/database/sqlite-node';
 import type { Installation } from '@rasm/macos-automation/application/installation';
-import { Array, Context, Effect, FileSystem, Option, Order, Path, Record, Result, Schema, Struct } from 'effect';
+import { Array, Context, Effect, FileSystem, Option, Order, Path, pipe, Record, Schema, Struct } from 'effect';
 import { SqlClient, SqlSchema } from 'effect/sql';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class ProductRegistry extends Context.Service<ProductRegistry, string>()('@rasm/adobe-installation/registry.node/ProductRegistry') {
-    static readonly VersionOrder: Order.Order<string> = Order.mapInput(Array.makeOrder(Order.Number), (version: string) => version.split('.').map(Number));
+    static readonly VersionOrder = Order.make<string>(
+        (left, right) =>
+            Iterator.zip([left.split('.').values().map(Number), right.split('.').values().map(Number)], { mode: 'longest', padding: [0, 0] })
+                .map(([a, b]) => Order.Number(a, b))
+                .find((ordering) => ordering !== 0) ?? 0,
+    );
     static readonly #forms = Order.flip(
         Order.Struct({
-            channel: Order.mapInput(Order.Boolean, (channel: Option.Option<Effect.Success<ReturnType<typeof findProducts>>[number]['code'][1]>) => Option.contains(channel, 'beta')),
+            channel: Order.mapInput(Order.Boolean, Option.contains('beta')),
             version: Option.makeOrder(ProductRegistry.VersionOrder),
             build: Option.makeOrder(ProductRegistry.VersionOrder),
         }),
     );
     static readonly fromInstallations = Effect.fnUntraced(function* (offered: readonly Installation[]) {
         const [files, path, registry] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ProductRegistry]);
-        const rows = yield* findProducts(undefined).pipe(Effect.provide(SqliteNode.layer({ filename: registry, readonly: true })), Effect.when(files.exists(registry)), Effect.map(Option.getOrElse(Array.empty)));
-        const registered = Record.fromIterableBy(rows, Struct.get('executable'));
-        const listed = yield* Effect.filterMapEffect(
-            offered,
+        const rows = yield* findProducts().pipe(Effect.provide(SqliteNode.layer({ filename: registry, readonly: true })), Effect.when(files.exists(registry)));
+        const registered = Record.fromIterableBy(Option.getOrElse(rows, Array.empty), Struct.get('executable'));
+        const listed = yield* Effect.forEach(
+            offered.filter(({ version }) => Option.isSome(version)),
             Effect.fnUntraced(function* (installation) {
-                const at = yield* Effect.transposeOption(Option.map(installation.executable, path.fromFileUrl));
-                const row = Option.flatMap(at, (key) => Record.get(registered, key));
-                return Option.isNone(installation.version)
-                    ? Result.failVoid
-                    : Result.succeed({
-                          ...installation,
-                          product: Option.match(row, { onNone: () => installation.identifier, onSome: ({ code: [product] }) => product }),
-                          channel: Option.map(row, ({ code: [, channel] }) => channel),
-                          build: Option.orElse(Option.flatMap(row, Struct.get('build')), () => installation.build),
-                      });
+                const executable = yield* installation.executable.pipe(Option.map(path.fromFileUrl), Effect.transposeOption);
+                const row = Option.flatMap(executable, (key) => Record.get(registered, key));
+                return {
+                    ...installation,
+                    product: Option.match(row, { onNone: () => installation.identifier, onSome: Struct.get('product') }),
+                    channel: Option.map(row, Struct.get('channel')),
+                    build: Option.orElse(Option.flatMap(row, Struct.get('build')), () => installation.build),
+                };
             }),
         );
-        const grouped = Record.values(Array.groupBy(Array.sort(listed, ProductRegistry.#forms), Struct.get('product')));
-        return Array.flatten(Array.sortWith(grouped, (forms) => Array.headNonEmpty(forms).name, Order.String));
+        return pipe(
+            listed,
+            Array.sort(ProductRegistry.#forms),
+            Array.groupBy(Struct.get('product')),
+            Record.values,
+            Array.sortWith((forms) => Array.headNonEmpty(forms).name, Order.String),
+            Array.flatten,
+        );
     });
 }
 
@@ -42,21 +51,21 @@ class ProductRegistry extends Context.Service<ProductRegistry, string>()('@rasm/
 
 const findProducts = SqlSchema.findAll({
     Request: Schema.Void,
-    Result: Schema.Struct({
-        code: Schema.Union([Schema.TemplateLiteralParser([Schema.String, Schema.Literal('BETA').transform('beta')]), Schema.TemplateLiteralParser([Schema.String, Schema.Literal('').transform('release')])]),
-        executable: Schema.String,
-        build: Schema.OptionFromNullOr(Schema.String),
-    }),
+    Result: Schema.Struct({ product: Schema.String, channel: Schema.Literals(['beta', 'release']), executable: Schema.String, build: Schema.OptionFromNullOr(Schema.String) }),
     execute: () =>
         SqlClient.SqlClient.use(
-            (sql) => sql`SELECT SAPCode AS code, build, directory || substr(launch, instr(launch, '/')) AS executable
+            (sql) => sql`SELECT
+                CASE WHEN SAPCode GLOB '?*BETA' THEN substr(SAPCode, 1, length(SAPCode) - 4) ELSE SAPCode END AS product,
+                CASE WHEN SAPCode GLOB '?*BETA' THEN 'beta' ELSE 'release' END AS channel,
+                build,
+                rtrim(directory, '/') || substr(launch, instr(launch, '/')) AS executable
             FROM (SELECT SAPCode,
             MAX(Value) FILTER (WHERE Key = 'InstallDir') AS directory,
             MAX(Value) FILTER (WHERE Key = 'AppLaunch') AS launch,
-            MAX(Value) FILTER (WHERE Key = 'BuildVersion') AS build
+            NULLIF(MAX(Value) FILTER (WHERE Key = 'BuildVersion'), '') AS build
             FROM product_installation_info JOIN product_installation_meta_info USING (SAPCode, ProductVersion, ProcessorFamily)
             GROUP BY SAPCode, ProductVersion, ProcessorFamily)
-            WHERE instr(launch, '/') > 0`,
+            WHERE length(SAPCode) > 0 AND length(directory) > 0 AND instr(launch, '/') > 0`,
         ),
 });
 

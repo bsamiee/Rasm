@@ -15,19 +15,25 @@
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
-        "./catalogs.node": "./catalogs.node.ts",
-        "./preferences.node": "./preferences.node.ts",
-        "./registry.node": "./registry.node.ts",
+        "./preferences": "./preferences.node.ts",
+        "./registry": "./registry.node.ts",
         "./shortcut-notation": "./shortcut-notation.ts",
+        "./tool-catalog": "./tool-catalog.node.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
         "exports": {
-            "./catalogs.node": "./dist/catalogs.node.js",
-            "./preferences.node": "./dist/preferences.node.js",
-            "./registry.node": "./dist/registry.node.js",
+            "./preferences": "./dist/preferences.node.js",
+            "./registry": "./dist/registry.node.js",
             "./shortcut-notation": "./dist/shortcut-notation.js",
+            "./tool-catalog": "./dist/tool-catalog.node.js",
             "./package.json": "./package.json"
         },
         "access": "public"

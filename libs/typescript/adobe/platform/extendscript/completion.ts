@@ -1,6 +1,6 @@
 import { HostError } from '@rasm/object-model/host-error';
 import { Unmatched } from '@rasm/search/unmatched';
-import { Cause, Effect, Option, Schema } from 'effect';
+import { Cause, type Effect, flow, Option, Schema, String, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -14,14 +14,12 @@ const Json = Schema.fromJsonString(Wire);
 const Completion = Object.assign(Wire, {
     Json,
     UriComponent: Schema.StringFromUriComponent.pipe(Schema.decodeTo(Json)),
-    decode: <S extends Schema.Constraint>(success: S, subject: string) =>
-        Effect.fnUntraced(function* (completion: typeof Wire.Type) {
-            return yield* Wire.match(completion, {
-                Value: ({ value }) => Schema.decodeEffect(success)(value),
-                Unmatched: (unmatched) => unmatched,
-                IllegalArgument: ({ message }) => new Cause.IllegalArgumentError(message),
-                Thrown: (failed) => (failed.line === undefined ? HostError.refused(subject)(failed) : HostError.thrown(`${subject}: ${failed.message}`, Option.some(failed.line))(failed)),
-            });
+    decode: <S extends Schema.Constraint>(success: S, subject: string): ((completion: typeof Wire.Type) => Effect.Effect<S['Type'], Schema.SchemaError | Unmatched | Cause.IllegalArgumentError | HostError, S['DecodingServices']>) =>
+        Wire.match({
+            Value: flow(Struct.get('value'), Schema.decodeUnknownEffect(success)),
+            Unmatched: (unmatched) => unmatched,
+            IllegalArgument: ({ message }) => new Cause.IllegalArgumentError(message),
+            Thrown: (failed) => (failed.line === undefined ? HostError.refused(subject) : HostError.thrown([subject, failed.message].filter(String.hasNonWhitespace).join(': '), Option.some(failed.line)))(failed),
         }),
 });
 

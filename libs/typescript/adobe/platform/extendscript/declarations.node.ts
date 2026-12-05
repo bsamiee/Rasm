@@ -1,10 +1,9 @@
 import { hash } from 'node:crypto';
 import { ZipFile } from 'node:zlib';
-import { EntityDecoder } from '@nodable/entities';
 import { Declaration } from '@rasm/object-model/declaration';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Effect, FileSystem, Filter, Function, Option, Path, PlatformError, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
-import { XMLParser } from 'fast-xml-parser';
+import { Array, Cause, Effect, FileSystem, Filter, Function, Option, Path, PlatformError, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
+import { Xml } from 'effect/encoding';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,134 +14,114 @@ const CORE = {
         'Assets2/xplat/CommonOMV/scriptui.xml': '468e4dbbf9a5ef84ea0695d607d8771ea3706a64f1d9d42b46f25102cd0f85ec',
     },
 } as const;
-const ENTITIES = new EntityDecoder();
-const PARSER = new XMLParser({ ignoreAttributes: ['href', 'size'], attributeNamePrefix: '', parseTagValue: false, stopNodes: ['*.shortdesc'], entityDecoder: ENTITIES });
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Datatype = Schema.Struct({ type: Schema.String, array: Schema.optionalKey(Schema.String), value: Schema.OptionFromOptionalKey(Schema.String), ...Struct.Record(['min', 'max'], Schema.OptionFromOptionalKey(Schema.FiniteFromString)) }).pipe(
-    Schema.ArrayEnsure,
-    Schema.decodeTo(Schema.Struct({ ...Struct.Record(['type', 'value'], Schema.Option(Schema.String)), ...Struct.Record(['minimum', 'maximum'], Schema.Option(Schema.Finite)) }), {
-        decode: SchemaGetter.transform((datatypes) => ({
-            type: Option.liftPredicate(
-                Array.map(datatypes, ({ type, array }) => (array === undefined ? type : `${type}[]`))
-                    .join(' | ')
-                    .trim(),
-                String.isNonEmpty,
-            ),
-            value: Array.findFirst(datatypes, Struct.get('value')),
-            minimum: Array.findFirst(datatypes, Struct.get('min')),
-            maximum: Array.findFirst(datatypes, Struct.get('max')),
-        })),
-        encode: SchemaGetter.forbiddenEncoding,
-    }),
-    Schema.withDecodingDefaultKey(Effect.succeed([])),
-);
-const Named = {
-    name: Schema.String,
-    description: Schema.optionalKey(Schema.String).pipe(
-        Schema.decodeTo(Schema.Option(Schema.String), {
-            decode: SchemaGetter.transformOptional(
-                Function.flow(
-                    Option.map((raw) => ENTITIES.decode(raw.replaceAll(/<[^>]+>/gu, '')).trim()),
-                    Option.filter(String.isNonEmpty),
-                    Option.some,
-                ),
-            ),
-            encode: SchemaGetter.forbiddenEncoding,
-        }),
-    ),
-};
-const flag = <const S extends string>(value: S) => Schema.Literal(value).pipe(Schema.decodeTo(Schema.Boolean, { decode: SchemaGetter.transform(Function.constTrue), encode: SchemaGetter.forbiddenEncoding }), Schema.withDecodingDefaultTypeKey(Effect.succeed(false)));
-const Parameter = Schema.Struct({ ...Named, datatype: Datatype, optional: flag('true') }).pipe(
-    Schema.encodeKeys({ description: 'shortdesc' }),
-    Schema.decodeTo(Schema.toType(Declaration.Parameter), {
-        decode: SchemaGetter.transform(({ datatype: { type, minimum, maximum }, optional, ...each }) => Declaration.Parameter.make({ ...each, type, minimum, maximum, optional })),
-        encode: SchemaGetter.forbiddenEncoding,
-    }),
-);
-const Classdef = Schema.Struct({
-    ...Named,
-    enumeration: flag('true'),
-    superclass: Schema.optionalKey(Schema.String),
-    elements: Schema.ArrayEnsure(
-        Schema.Struct({
-            type: Schema.Literals(['instance', 'class', 'constructor', 'event']),
-            property: Schema.ArrayEnsure(Schema.Struct({ ...Named, datatype: Datatype, readonly: flag('readonly') }).pipe(Schema.encodeKeys({ description: 'shortdesc', readonly: 'rwaccess' }))).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-            method: Schema.ArrayEnsure(
-                Schema.Struct({
-                    ...Named,
-                    datatype: Datatype,
-                    parameters: Schema.Struct({ parameter: Schema.ArrayEnsure(Parameter) }).pipe(Schema.decodeTo(Parameter.pipe(Schema.toType, Schema.Array), { decode: SchemaGetter.transform(Struct.get('parameter')), encode: SchemaGetter.forbiddenEncoding }), Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
-                }).pipe(Schema.encodeKeys({ description: 'shortdesc' })),
-            ).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        }),
-    ).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-}).pipe(Schema.encodeKeys({ description: 'shortdesc' }));
-const Dictionary = Schema.String.pipe(
-    Schema.decodeTo(Schema.Unknown, { decode: SchemaGetter.transformEffect((xml, options) => Effect.try({ try: (): unknown => PARSER.parse(xml), catch: () => new SchemaIssue.InvalidValue({ expected: 'an XML document' }, undefined, options) })), encode: SchemaGetter.forbiddenEncoding }),
-    Schema.decodeTo(Schema.Struct({ dictionary: Schema.Struct({ package: Schema.Struct({ classdef: Schema.ArrayEnsure(Classdef) }) }) })),
-    Schema.decodeTo(Classdef.pipe(Schema.toType, Schema.Array), { decode: SchemaGetter.transform(({ dictionary }) => dictionary.package.classdef), encode: SchemaGetter.forbiddenEncoding }),
-);
-
-const Dictionaries = Schema.NonEmptyArray(Dictionary);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toDefinition = (stated: boolean, { name, description, enumeration, superclass, elements }: typeof Classdef.Type) => {
-    if (enumeration) {
-        const members = Array.flatMap(elements, Struct.get('property')).map(({ name: member, description: summary, datatype: { value } }) => ({ name: member, description: summary, value }));
+const elementsAt = (node: Xml.Element, ...path: readonly string[]) => path.reduce<IteratorObject<Xml.Element>>((nodes, name) => nodes.flatMap((current) => current.children.values().filter((child): child is Xml.Element => !Predicate.isString(child) && child.name === name)), [node].values());
+const textOf = (node: Xml.Element): string => node.children.map((child) => (Predicate.isString(child) ? child : textOf(child))).join('');
+const textAt = (node: Xml.Element, ...path: readonly string[]) =>
+    Option.fromUndefinedOr(
+        elementsAt(node, ...path)
+            .map((child) => textOf(child).trim())
+            .find(String.isNonEmpty),
+    );
+const readTyped = (node: Xml.Element) => ({
+    name: node.attributes['name'] ?? '',
+    description: textAt(node, 'shortdesc'),
+    type: Option.liftPredicate(Array.getSomes(elementsAt(node, 'datatype').map((datatype) => Option.map(textAt(datatype, 'type'), (base) => (elementsAt(datatype, 'array').some(Function.constTrue) ? `${base}[]` : base)))).join(' | '), String.isNonEmpty),
+    minimum: Option.flatMap(textAt(node, 'datatype', 'min'), Schema.decodeOption(Schema.FiniteFromString)),
+    maximum: Option.flatMap(textAt(node, 'datatype', 'max'), Schema.decodeOption(Schema.FiniteFromString)),
+});
+const toDefinition = (hasConstructors: boolean, node: Xml.Element) => {
+    const name = node.attributes['name'] ?? '';
+    const description = textAt(node, 'shortdesc');
+    if (node.attributes['enumeration'] === 'true') {
+        const members = elementsAt(node, 'elements', 'property')
+            .map((property) => ({ name: property.attributes['name'] ?? '', description: textAt(property, 'shortdesc'), value: textAt(property, 'datatype', 'value') }))
+            .toArray();
         return [name, Declaration.cases.Enumeration.make({ name, description, members })] as const;
     }
-    const groups = new Set(Array.map(elements, Struct.get('type')));
-    const fields = Array.flatMap(elements, ({ type, property }) => property.map(({ name: field, description: summary, datatype: { type: kind, minimum, maximum }, readonly }) => Declaration.Field.make({ name: field, description: summary, type: kind, minimum, maximum, static: stated && type === 'class', readonly })));
-    const methods = Array.flatMap(elements, ({ type, method }) =>
-        type === 'constructor' ? [] : method.map(({ name: fn, description: summary, datatype: { type: kind, minimum, maximum }, parameters }) => Declaration.Method.make({ name: fn, description: summary, type: kind, minimum, maximum, static: stated && type === 'class', parameters })),
-    );
-    return [name, Declaration.cases.Class.make({ name, description, parents: Array.fromNullishOr(superclass), constructible: stated ? groups.has('constructor') : !groups.has('instance'), fields, methods })] as const;
+    const groups = elementsAt(node, 'elements').toArray();
+    const fields = groups
+        .values()
+        .flatMap((group) => elementsAt(group, 'property').map((property) => Declaration.Field.make({ ...readTyped(property), static: hasConstructors && group.attributes['type'] === 'class', readonly: property.attributes['rwaccess'] === 'readonly' })))
+        .toArray();
+    const methods = groups
+        .values()
+        .filter((group) => group.attributes['type'] !== 'constructor')
+        .flatMap((group) =>
+            elementsAt(group, 'method').map((method) =>
+                Declaration.Method.make({
+                    ...readTyped(method),
+                    static: hasConstructors && group.attributes['type'] === 'class',
+                    parameters: elementsAt(method, 'parameters', 'parameter')
+                        .map((parameter) => Declaration.Parameter.make({ ...readTyped(parameter), optional: parameter.attributes['optional'] === 'true' }))
+                        .toArray(),
+                }),
+            ),
+        )
+        .toArray();
+    return [
+        name,
+        Declaration.cases.Class.make({
+            name,
+            description,
+            parents: Option.toArray(textAt(node, 'superclass')),
+            constructible: hasConstructors ? groups.some((group) => group.attributes['type'] === 'constructor') : !groups.some((group) => group.attributes['type'] === 'instance'),
+            fields,
+            methods,
+        }),
+    ] as const;
 };
-const toEntries = (defs: readonly (typeof Classdef.Type)[]) => {
-    const stated = Array.flatMap(defs, Struct.get('elements')).some(({ type }) => type === 'constructor');
-    return Array.map(defs, (def) => toDefinition(stated, def));
-};
-const stageMember = (archive: string, payload: ZipFile, staged: string, folder: string, decoder: TextDecoder) =>
-    Effect.fnUntraced(function* ([member, sha256]: readonly [string, string]) {
-        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const source = path.join(archive, member);
-        const entry = yield* Effect.try({ try: () => payload.getSync(member), catch: (cause) => PlatformError.systemError({ _tag: 'NotFound', module: 'ZipFile', method: 'get', pathOrDescriptor: source, cause }) });
-        const bytes = yield* Effect.tryPromise({ try: () => entry.content(), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'ZipFile', method: 'content', pathOrDescriptor: source, cause }) });
-        const received = hash('sha256', bytes);
-        if (received !== sha256) {
-            return yield* new Cause.UnknownError(received, `${member} hashes to sha256 ${received} in place of ${sha256}`);
-        }
-        const text = yield* Effect.try({ try: () => decoder.decode(bytes), catch: (cause) => PlatformError.systemError({ _tag: 'InvalidData', module: 'TextDecoder', method: 'decode', pathOrDescriptor: source, cause }) });
-        const base = path.basename(member);
-        const file = path.join(staged, base);
-        yield* fs.writeFile(file, bytes);
-        return { file, target: path.join(folder, base), text };
-    });
 const fetchCore = Effect.fnUntraced(function* (folder: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const name = path.basename(CORE.image, path.extname(CORE.image));
+    const { name } = path.parse(CORE.image);
     const mount = path.join(yield* fs.makeTempDirectoryScoped(), name);
     yield* Effect.acquireRelease(run(['diskutil', 'image', 'attach', '--nobrowse', '--mountPoint', mount, CORE.image]), () => Effect.orDie(run(['diskutil', 'eject', mount])));
-    const archive = path.join(mount, 'payloads', name, path.format({ name, ext: '.zip' }));
-    const payload = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => ZipFile.open(archive), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'ZipFile', method: 'open', pathOrDescriptor: archive, cause }) }));
+    const archivePath = path.join(mount, 'payloads', name, path.format({ name, ext: '.zip' }));
+    const archive = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => ZipFile.open(archivePath), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'ZipFile', method: 'open', pathOrDescriptor: archivePath, cause }) }));
     yield* fs.makeDirectory(folder, { recursive: true });
     const staged = yield* fs.makeTempDirectoryScoped({ directory: folder });
-    const entries = yield* Effect.forEach(Record.toEntries(CORE.members), stageMember(archive, payload, staged, folder, new TextDecoder('utf-8', { fatal: true })));
-    yield* Effect.forEach(entries, ({ file, target }) => fs.rename(file, target), { discard: true });
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    const entries = yield* Effect.forEach(
+        Record.toEntries(CORE.members),
+        Effect.fnUntraced(function* ([member, sha256]) {
+            const source = path.join(archivePath, member);
+            const entry = yield* Effect.try({ try: () => archive.getSync(member), catch: (cause) => PlatformError.systemError({ _tag: 'NotFound', module: 'ZipFile', method: 'getSync', pathOrDescriptor: source, cause }) });
+            const bytes = yield* Effect.tryPromise({ try: () => entry.content(), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'ZipFile', method: 'content', pathOrDescriptor: source, cause }) });
+            const received = hash('sha256', bytes);
+            if (received !== sha256) {
+                return yield* new Cause.UnknownError(received, `${member} hashes to sha256 ${received} in place of ${sha256}`);
+            }
+            const text = yield* Effect.try({ try: () => decoder.decode(bytes), catch: (cause) => PlatformError.systemError({ _tag: 'InvalidData', module: 'TextDecoder', method: 'decode', pathOrDescriptor: source, cause }) });
+            const base = path.basename(member);
+            const file = path.join(staged, base);
+            yield* fs.writeFile(file, bytes);
+            return { file, target: path.join(folder, base), text };
+        }),
+    );
+    yield* Effect.forEach(entries, ({ file, target }) => fs.rename(file, target), { concurrency: 'unbounded', discard: true });
     return Array.map(entries, Struct.get('text'));
 }, Effect.scoped);
-const readOmv = Effect.fn('readOmv')(function* (installed: string, folder: string) {
+const readDeclarations = Effect.fn('readDeclarations')(function* (installed: string, folder: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const files = Array.map(Record.keys(CORE.members), (member) => path.join(folder, path.basename(member)));
-    const cores = yield* Effect.forEach(files, (file) => fs.readFileString(file), { concurrency: 'unbounded' }).pipe(Effect.catchReason('PlatformError', 'NotFound', () => fetchCore(folder)));
-    const dictionaries = yield* Schema.decodeEffect(Dictionaries)(Array.append(cores, installed));
-    const [enumerations, classes] = Record.partition(Record.fromEntries(Array.flatMap(dictionaries, toEntries)), Filter.tagged('Enumeration'));
+    const cores = yield* Effect.forEach(Record.keys(CORE.members), (member) => fs.readFileString(path.join(folder, path.basename(member))), { concurrency: 'unbounded' }).pipe(Effect.catchReason('PlatformError', 'NotFound', () => fetchCore(folder)));
+    const dictionaries = yield* Effect.forEach(
+        Array.append(cores, installed),
+        Effect.fnUntraced(function* (xml) {
+            const definitions = yield* Stream.make(xml).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['dictionary', 'package', 'classdef'])), Stream.runCollect);
+            const hasConstructors = definitions
+                .values()
+                .flatMap((definition) => elementsAt(definition, 'elements'))
+                .some((group) => group.attributes['type'] === 'constructor');
+            return definitions.map((definition) => toDefinition(hasConstructors, definition));
+        }),
+        { concurrency: 'unbounded' },
+    );
+    const [enumerations, classes] = Record.partition(Record.fromEntries(Array.flatten(dictionaries)), Filter.tagged('Enumeration'));
     return Declaration.catalog(classes, enumerations);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { readOmv };
+export { readDeclarations };

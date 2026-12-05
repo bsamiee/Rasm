@@ -1,7 +1,7 @@
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { readCatalogs } from '@rasm/adobe-installation/catalogs.node';
+import { readToolCatalog } from '@rasm/adobe-installation/tool-catalog';
 import { Array, Effect, Option } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -13,7 +13,7 @@ const ILLUSTRATOR = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Illustra
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const declared = (product: typeof PHOTOSHOP, tool: string) =>
-    Effect.map(readCatalogs(product).pipe(Effect.provide(layer)), (rows) =>
+    Effect.map(readToolCatalog(product).pipe(Effect.provide(layer)), (rows) =>
         Option.getOrUndefined(
             Option.map(
                 Array.findFirst(rows, ([key]) => key === tool),
@@ -24,7 +24,7 @@ const declared = (product: typeof PHOTOSHOP, tool: string) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(readCatalogs, () => {
+describe(readToolCatalog, () => {
     it.effect.each([
         { product: PHOTOSHOP, tool: 'paintbrushTool', expected: { label: 'Brush Tool', help: 'https://helpx.adobe.com/photoshop/using/tool-techniques/brush-tool.html' } },
         { product: PHOTOSHOP, tool: 'rulerTool', expected: { label: 'Ruler Tool' } },

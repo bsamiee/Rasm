@@ -1,7 +1,7 @@
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { PreferencesFolder } from '@rasm/adobe-installation/preferences.node';
+import { PreferencesFolder } from '@rasm/adobe-installation/preferences';
 import { readPreferences } from '@rasm/illustrator/preferences/preferences.node';
 import { Array, Effect, Option, Struct } from 'effect';
 

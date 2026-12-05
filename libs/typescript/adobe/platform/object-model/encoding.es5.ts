@@ -16,7 +16,7 @@ const read = (value: object, key: string): unknown => {
         return undefined;
     }
 };
-const walk = (value: unknown, host: Host, seen: readonly object[]): Schema.Json | undefined => {
+const walk = (value: unknown, host: Host, seen: readonly object[], key: string): Schema.Json | undefined => {
     if (value === null || typeof value === 'string' || typeof value === 'boolean') {
         return value;
     }
@@ -29,37 +29,45 @@ const walk = (value: unknown, host: Host, seen: readonly object[]): Schema.Json 
     if (typeof value !== 'object' && typeof value !== 'function') {
         return undefined;
     }
-    for (const ancestor of seen) {
-        if (ancestor === value) {
-            throw new TypeError('Converting circular structure to JSON');
-        }
+    if (seen.some((ancestor) => ancestor === value)) {
+        throw new TypeError('Converting circular structure to JSON');
     }
     const next = seen.concat([value]);
-    if (Array.isArray(value)) {
-        const encoded: Schema.Json[] = [];
-        for (const item of value) {
-            encoded.push(walk(item, host, next) ?? null);
-        }
-        return encoded;
-    }
     const described = host.describe?.(value);
     if (described !== undefined) {
         return described;
     }
     const replaced = host.replace === undefined ? value : host.replace(value);
-    if (replaced !== value) {
-        return walk(replaced, host, next);
+    const serializer = replaced === value ? read(value, 'toJSON') : undefined;
+    const transformed: unknown = typeof serializer === 'function' ? serializer.call(value, key) : replaced;
+    if (transformed !== value) {
+        return walk(transformed, host, next, key);
     }
-    const serializer = read(value, 'toJSON');
-    const serialized: unknown = typeof serializer === 'function' ? serializer.call(value, '') : value;
-    if (serialized !== value) {
-        return walk(serialized, host, next);
+    let tag = '[object]';
+    let list: readonly unknown[] | null = null;
+    let keys: readonly string[] | null = null;
+    try {
+        if (Array.isArray(value)) {
+            list = value;
+        } else {
+            tag = Object.prototype.toString.call(value);
+            const prototype: unknown = tag === '[object Object]' ? Object.getPrototypeOf(value) : false;
+            keys = (prototype ?? Object.prototype) === Object.prototype || (typeof prototype === 'object' && Object.getPrototypeOf(prototype) === null) ? Object.keys(value) : null;
+        }
+    } catch {
+        keys = null;
     }
-    const tag = Object.prototype.toString.call(value);
-    if (tag === '[object Object]' && (Object.getPrototypeOf(value) ?? Object.prototype) === Object.prototype) {
-        return Object.keys(value).reduce<Record<string, Schema.Json>>((record, key) => {
-            const field = walk(read(value, key), host, next);
-            return field === undefined ? record : Object.defineProperty(record, key, { value: field, enumerable: true, writable: true, configurable: true });
+    if (list !== null) {
+        const elements: Schema.Json[] = [];
+        for (let index = 0; index < list.length; index += 1) {
+            elements.push(walk(list[index], host, next, String(index)) ?? null);
+        }
+        return elements;
+    }
+    if (keys !== null) {
+        return keys.reduce<Record<string, Schema.Json>>((record, property) => {
+            const field = walk(read(value, property), host, next, property);
+            return field === undefined ? record : Object.defineProperty(record, property, { value: field, enumerable: true, writable: true, configurable: true });
         }, {});
     }
     try {
@@ -68,7 +76,7 @@ const walk = (value: unknown, host: Host, seen: readonly object[]): Schema.Json 
         return tag;
     }
 };
-const encode = (value: unknown, host: Host = {}): Schema.Json | undefined => walk(value, host, []);
+const encode = (value: unknown, host: Host = {}): Schema.Json | undefined => walk(value, host, [], '');
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 import 'core-js/modules/web.url.can-parse.js';
 import type { Containment } from '@rasm/object-model/containment';
-import { encode } from '@rasm/object-model/encoding.es5';
+import { encode } from '@rasm/object-model/encoding';
 import { HostError } from '@rasm/object-model/host-error';
 import { HostObject } from '@rasm/object-model/host-object';
 import { Specifier } from '@rasm/object-model/specifier';
@@ -21,7 +21,7 @@ const ENOENT = -2;
 
 const ImageSize = Schema.Struct({ width: Schema.Int, height: Schema.Int });
 const GlobalRequire = Schema.Struct({ require: HostObject.Callable });
-const HostInfo = Schema.Struct({ applicationPath: Schema.NonEmptyString });
+const HostApplication = Schema.Struct({ applicationPath: Schema.NonEmptyString });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -78,7 +78,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
         });
     static readonly application = Effect.gen(function* () {
         const [{ uxp: modules }, path] = yield* Effect.all([UxpHost, Path.Path]);
-        const { applicationPath } = yield* Schema.decodeUnknownEffect(HostInfo)(modules.host);
+        const { applicationPath } = yield* Schema.decodeUnknownEffect(HostApplication)(modules.host);
         return yield* path.toFileUrl(`${applicationPath}/`);
     });
     static readonly exists = (path: string) =>

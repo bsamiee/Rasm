@@ -4,22 +4,21 @@ import { Array, Effect, type Function, Option, Order, Predicate, Record, Schema,
 // --- [MODELS] --------------------------------------------------------------------------
 
 const OptionalFlag = Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false)));
-const OptionalText = Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeedNone));
-const Typed = Schema.Struct({
-    name: Schema.String,
-    description: OptionalText,
+const OptionalText = Schema.String.pipe(Schema.OptionFromOptionalKey, Schema.withConstructorDefault(Effect.succeedNone));
+const Named = { name: Schema.String, description: OptionalText };
+const Typed = {
+    ...Named,
     type: OptionalText,
-    ...Struct.Record(['minimum', 'maximum'], Schema.OptionFromOptionalKey(Schema.Finite).pipe(Schema.withConstructorDefault(Effect.succeedNone))),
-});
+    ...Struct.Record(['minimum', 'maximum'], Schema.Finite.pipe(Schema.OptionFromOptionalKey, Schema.withConstructorDefault(Effect.succeedNone))),
+};
 const Member = { version: OptionalText, static: OptionalFlag, async: OptionalFlag };
-const Parameter = Typed.pipe(Schema.fieldsAssign({ optional: OptionalFlag }));
-const Field = Typed.pipe(Schema.fieldsAssign({ ...Member, readonly: Schema.Boolean, optional: OptionalFlag }));
-const Method = Typed.pipe(Schema.fieldsAssign({ ...Member, parameters: Schema.Array(Parameter) }));
+const Parameter = Schema.Struct({ ...Typed, optional: OptionalFlag });
+const Field = Schema.Struct({ ...Typed, ...Member, readonly: Schema.Boolean, optional: OptionalFlag });
+const Method = Schema.Struct({ ...Typed, ...Member, parameters: Schema.Array(Parameter) });
 const Declared = Schema.TaggedUnion({
     Index: Struct.Record(['classes', 'enumerations'], Schema.Array(Schema.String)),
     Class: {
-        name: Schema.String,
-        description: OptionalText,
+        ...Named,
         version: OptionalText,
         parents: Schema.Array(Schema.String),
         constructible: Schema.Boolean,
@@ -27,10 +26,9 @@ const Declared = Schema.TaggedUnion({
         methods: Schema.Array(Method),
     },
     Enumeration: {
-        name: Schema.String,
-        description: OptionalText,
+        ...Named,
         version: OptionalText,
-        members: Schema.Array(Schema.Struct({ name: Schema.String, description: OptionalText, value: Schema.OptionFromOptionalKey(Schema.Union([Schema.String, Schema.Finite])) })),
+        members: Schema.Struct({ ...Named, value: Schema.Union([Schema.String, Schema.Finite]).pipe(Schema.OptionFromOptionalKey) }).pipe(Schema.Array),
     },
 });
 const Declaration = Object.assign(Declared, {
