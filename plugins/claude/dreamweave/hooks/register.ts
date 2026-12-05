@@ -1,5 +1,5 @@
 import type { Action } from '@rasm/agent-policy/action';
-import { Policy, type Table, type Verdict } from '@rasm/agent-policy/policy';
+import { Policy } from '@rasm/agent-policy/policy';
 import { Report } from '@rasm/agent-report';
 import { enforce } from '@rasm/claude-code/enforcement';
 import { Engine, Delivery } from '@rasm/claude-code/engine';
@@ -16,8 +16,6 @@ type Mcp = typeof Action.cases.Mcp.Type;
 type Agent = Action['agent'];
 type Memory = ReturnType<typeof compiled>;
 type Opened = HashSet.HashSet<{ readonly agent: Agent; readonly memory: string }>;
-type Said = Verdict<'Mcp'>;
-type Note = Extract<Said, { readonly note: string }>;
 interface Form {
     readonly program: string;
     readonly words: readonly string[];
@@ -93,24 +91,24 @@ const holds = (texts: readonly string[], value: unknown) => Predicate.isString(v
 const calls = (tools: ReturnType<typeof named>, reach: Reach) => Option.exists(reach.tool, ({ server, tool, input }) => tools.some(({ name, input: wanted }) => Glob.match(name, `mcp__${server}__${tool}`) && Record.every(wanted, (texts, field) => holds(texts, input[field]))));
 const touched = (invocations: readonly Invocation[]) => invocations.flatMap(({ reads, writes }) => [...reads, ...writes].map((field) => Option.getOrElse(field.text, () => field.prefix)));
 const told = (memories: Ref.Ref<readonly Memory[]>, read: Ref.Ref<Opened>) =>
-    Effect.fnUntraced(function* (agent: Agent, reach: Reach): Effect.fn.Return<readonly Said[]> {
+    Effect.fnUntraced(function* (agent: Agent, reach: Reach) {
         const [held, opened] = yield* Effect.all([Ref.get(memories), Ref.get(read)]);
         yield* Ref.update(read, HashSet.union(HashSet.fromIterable(held.filter(({ file }) => reach.paths.includes(file)).map(({ memory }) => ({ agent, memory })))));
-        return held.flatMap((each): readonly Said[] => {
+        return held.flatMap((each) => {
             const said = { subject: `memory ${each.memory}`, next: Report.toolCall('Read', { file_path: each.file }) };
             return Match.value({
                 refused: !HashSet.has(opened, { agent, memory: each.memory }) && (ran(each.refuse.programs, reach) || calls(each.refuse.tools, reach)),
                 pointed: touches(each.paths, reach) || ran(each.programs, reach) || calls(each.tools, reach) || Option.exists(reach.output, (text) => holds(each.output, text)),
             }).pipe(
-                Match.when({ refused: true }, () => [{ ...said, deny: 'guards this call, unread by this agent', values: { description: each.description } }]),
-                Match.when({ pointed: true }, () => [{ ...said, note: each.description, once: 'agent' as const }]),
+                Match.when({ refused: true }, () => [Policy.Verdict.Deny({ ...said, reason: 'guards this call, unread by this agent', values: { description: each.description } })]),
+                Match.when({ pointed: true }, () => [Policy.Verdict.Note({ ...said, reason: each.description, once: 'agent' })]),
                 Match.orElse(() => []),
             );
         });
     });
-const triggers = (heard: ReturnType<typeof told>): Table => {
+const triggers = (heard: ReturnType<typeof told>) => {
     const none: Reach = { paths: [], invocations: [], tool: Option.none(), output: Option.none() };
-    return {
+    return new Policy({
         'memory.read': { action: 'Read', decide: ({ agent, path }) => heard(agent, { ...none, paths: [path] }) },
         'memory.write': { action: 'Write', decide: ({ agent, path }) => heard(agent, { ...none, paths: [path] }) },
         'memory.edit': { action: 'Edit', decide: ({ agent, path }) => heard(agent, { ...none, paths: [path] }) },
@@ -118,15 +116,9 @@ const triggers = (heard: ReturnType<typeof told>): Table => {
         'memory.tool': { action: 'Mcp', decide: ({ agent, server, tool, input }) => heard(agent, { ...none, tool: Option.some({ server, tool, input }) }) },
         'memory.output': {
             action: 'Output',
-            decide: ({ agent, text, readOnly }) =>
-                readOnly
-                    ? []
-                    : Effect.map(
-                          heard(agent, { ...none, output: Option.some(text) }),
-                          Array.filter((said): said is Note => 'note' in said),
-                      ),
+            decide: ({ agent, text, readOnly }) => (readOnly ? [] : Effect.map(heard(agent, { ...none, output: Option.some(text) }), Array.filter(Policy.Verdict.$is('Note')))),
         },
-    };
+    });
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -186,7 +178,7 @@ function register(on: On) {
             },
         },
         skills,
-        enforce(new Policy(triggers(told(memories, read)))),
+        enforce(triggers(told(memories, read))),
     );
     on('classic.PostCompact', (_, e, next) => {
         const agent = Option.fromUndefinedOr(e.agent_id);

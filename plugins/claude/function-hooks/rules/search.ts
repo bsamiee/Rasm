@@ -1,4 +1,4 @@
-import type { FlagEdit, Table, Verdict } from '@rasm/agent-policy/policy';
+import { Policy } from '@rasm/agent-policy/policy';
 import type { Invocation } from '@rasm/shell/invocation';
 import { Array, Effect, Filter, Option, Record, String, Struct } from 'effect';
 import { covers, execute } from '#/rules/rule';
@@ -20,7 +20,7 @@ const walkers = {
         nul: ['--print0'],
         terminated: false,
         capped: (words: Array.NonEmptyReadonlyArray<string>) => Array.appendAll(words, ['--max-results', `${perResult + 1}`]),
-        batch: ({ bound }: Clause): Option.Option<Verdict<'Shell'> | FlagEdit> => Option.some({ rename: { '--exec': bound.spelling.startsWith('--') ? '--exec-batch' : '-X' } }),
+        batch: ({ bound }: Clause) => Option.some(Policy.Verdict.Rename({ flags: { '--exec': bound.spelling.startsWith('--') ? '--exec-batch' : '-X' } })),
         instead: 'pass -X where the command takes many paths, --format for a path template, else narrow the search',
     },
     find: {
@@ -30,10 +30,10 @@ const walkers = {
         nul: ['-print0'],
         terminated: true,
         capped: (words: Array.NonEmptyReadonlyArray<string>) => Array.make('/bin/sh', '-c', `"$@" | head -n ${perResult + 1}`, 'sh', ...words),
-        batch: ({ terminator }: Clause): Option.Option<Verdict<'Shell'> | FlagEdit> =>
+        batch: ({ terminator }: Clause) =>
             Option.map(
                 Option.flatMap(terminator, ({ node }) => node),
-                (word) => ({ edit: (editor) => [editor.replace(word, ['+'])] }),
+                (word) => Policy.Verdict.Edit({ apply: (editor) => [editor.replace(word, ['+'])] }),
             ),
         instead: 'end it with {} + where the command takes many paths, else narrow the search',
     },
@@ -60,7 +60,7 @@ const parseExec = ({ words, inner }: Invocation, bound: Bound) => {
 
 // --- [RULES] ---------------------------------------------------------------------------
 
-const search: Table = {
+const search = new Policy({
     ...Record.fromEntries(
         Record.collect(walkers, (program, walker) => [
             `${program}.batched`,
@@ -82,7 +82,7 @@ const search: Table = {
                     return Array.zip(clauses, batched).flatMap(([{ bound, program: spawned }, batch]) =>
                         Option.match(batch, {
                             onSome: (verdict) => [verdict],
-                            onNone: (): readonly (Verdict<'Shell'> | FlagEdit)[] => (flood ? [{ subject: `${program} ${bound.spelling} ${spawned}`, deny: `starts a process for each of over ${perResult} results, which exhausts the kernel task table`, values: { instead: walker.instead } }] : []),
+                            onNone: () => (flood ? [Policy.Verdict.Deny({ subject: `${program} ${bound.spelling} ${spawned}`, reason: `starts a process for each of over ${perResult} results, which exhausts the kernel task table`, values: { instead: walker.instead } })] : []),
                         }),
                     );
                 }),
@@ -99,12 +99,12 @@ const search: Table = {
                 const shallow = !sized && Array.isReadonlyArrayNonEmpty(depths) && depths.every((depth) => depth <= 2);
                 const trees = Array.filterMap(invocation.reads, Filter.fromPredicateOption(Struct.get('treeRoot')));
                 const instead = `pass a project folder${sized ? '' : ', or a depth of 2 at most'}`;
-                return shallow ? [] : trees.filter((folder) => covers(path, folder, home)).map((folder) => ({ subject: `${invocation.label} ${folder}`, deny: 'walks the whole home folder', values: { instead } }));
+                return shallow ? [] : trees.filter((folder) => covers(path, folder, home)).map((folder) => Policy.Verdict.Deny({ subject: `${invocation.label} ${folder}`, reason: 'walks the whole home folder', values: { instead } }));
             });
             return Array.dedupe(walks);
         },
     },
-};
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

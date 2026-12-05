@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import type { Action } from '@rasm/agent-policy/action';
-import { Policy, type Table } from '@rasm/agent-policy/policy';
+import { Policy } from '@rasm/agent-policy/policy';
 import { Shell } from '@rasm/shell/shell';
 import { Array, Cause, Deferred, Effect, Exit, Fiber, FileSystem, Layer, MutableRef, Option, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -21,38 +21,35 @@ const written = [
     { name: 'an ensure lands after the subcommand, past a flag value that spells it', row: { program: 'git', path: ['log'], ensure: ['--oneline'] }, asked: 'git -C log log -p', ran: 'git -C log log --oneline -p' },
     { name: 'an ensure lands once on a statement each pass of a loop reaches', row: { program: 'grep', ensure: ['-i'] }, asked: 'for f in a b; do grep x "$f"; done', ran: 'for f in a b; do grep -i x "$f"; done' },
 ] as const;
-const paths: Table = {
+const paths = new Policy({
     patch: { program: 'zzpm', path: ['patch'], deny: 'copies a package into the tree', values: { instead: 'set the package option' } },
     sub: { program: 'sort', path: ['sub'], deny: 'names a file', values: { instead: 'sort another' } },
-};
-const rewrites: Table = {
-    once: { program: 'tr', decide: ({ operands }) => Array.take(Array.getSomes(operands.filter(({ word }) => word.spells('a')).map(({ word }) => word.node)), 1).map((word) => ({ edit: (editor) => [editor.replace(word, ['b'])] })) },
-    ping: { program: 'ping', decide: ({ head }) => Option.toArray(head).map((word) => ({ edit: (editor) => [editor.replace(word, ['pong'])] })) },
-    pong: { program: 'pong', decide: ({ head }) => Option.toArray(head).map((word) => ({ edit: (editor) => [editor.replace(word, ['ping'])] })) },
+});
+const rewrites = new Policy({
+    once: { program: 'tr', decide: ({ operands }) => Array.take(Array.getSomes(operands.filter(({ word }) => word.spells('a')).map(({ word }) => word.node)), 1).map((word) => Policy.Verdict.Edit({ apply: (editor) => [editor.replace(word, ['b'])] })) },
+    ping: { program: 'ping', decide: ({ head }) => Option.toArray(head).map((word) => Policy.Verdict.Edit({ apply: (editor) => [editor.replace(word, ['pong'])] })) },
+    pong: { program: 'pong', decide: ({ head }) => Option.toArray(head).map((word) => Policy.Verdict.Edit({ apply: (editor) => [editor.replace(word, ['ping'])] })) },
     behind: {
         program: 'pong',
-        decide: () => [
-            { run: 'background', subject: 'pong', note: 'runs behind the turn' },
-            { subject: 'pong', note: 'saw pong', once: 'call' },
-        ],
+        decide: () => [Policy.Verdict.Run({ mode: 'background', subject: 'pong', reason: 'runs behind the turn' }), Policy.Verdict.Note({ subject: 'pong', reason: 'saw pong', once: 'call' })],
     },
-};
-const notes: Table = {
+});
+const notes = new Policy({
     tail: {
         program: 'tail',
         decide: () => [
-            { subject: 'tail', note: 'each agent', once: 'agent' },
-            { subject: 'tail', note: 'the session', once: 'session' },
-            { subject: 'tail', note: 'same', once: 'agent' },
-            { subject: 'tail', note: 'same', once: 'session' },
+            Policy.Verdict.Note({ subject: 'tail', reason: 'each agent', once: 'agent' }),
+            Policy.Verdict.Note({ subject: 'tail', reason: 'the session', once: 'session' }),
+            Policy.Verdict.Note({ subject: 'tail', reason: 'same', once: 'agent' }),
+            Policy.Verdict.Note({ subject: 'tail', reason: 'same', once: 'session' }),
         ],
     },
-    first: { program: 'sleep', decide: () => [{ run: 'background', subject: 'sleep', note: 'first' }] },
-    second: { program: 'sleep', decide: () => [{ run: 'background', subject: 'sleep', note: 'second' }] },
-};
-const stated: Table = { 'git.stash': { program: 'git', path: ['stash'], deny: 'hides work' }, 'git.revert': { program: 'git', path: ['revert'], deny: 'undoes work' } };
-const replaced: Table = { 'git.stash': null, 'git.revert': { program: 'git', path: ['revert'], deny: 'is replaced', values: { instead: 'read the new row' } } };
-const kinds: Table = { look: { action: 'Read', subject: 'held file', deny: 'is held', values: { instead: 'read another' } } };
+    first: { program: 'sleep', decide: () => [Policy.Verdict.Run({ mode: 'background', subject: 'sleep', reason: 'first' })] },
+    second: { program: 'sleep', decide: () => [Policy.Verdict.Run({ mode: 'background', subject: 'sleep', reason: 'second' })] },
+});
+const stated = new Policy({ 'git.stash': { program: 'git', path: ['stash'], deny: 'hides work' }, 'git.revert': { program: 'git', path: ['revert'], deny: 'undoes work' } });
+const replaced = new Policy({ 'git.stash': null, 'git.revert': { program: 'git', path: ['revert'], deny: 'is replaced', values: { instead: 'read the new row' } } });
+const kinds = new Policy({ look: { action: 'Read', subject: 'held file', deny: 'is held', values: { instead: 'read another' } } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -64,17 +61,18 @@ const environment = (cwd: string = import.meta.dirname) =>
 const shell = (command: string, agent: Action['agent'] = Option.none()): Action => ({ _tag: 'Shell', call: command, agent, command, run: 'foreground' });
 const printed = (command: string, cwd: string) =>
     ChildProcessSpawner.ChildProcessSpawner.use((spawner) => Effect.scoped(Effect.flatMap(spawner.spawn(ChildProcess.make('/bin/bash', ['-c', command], { cwd, env: variables, extendEnv: false })), (handle) => Effect.all([handle.all.pipe(Stream.decodeText, Stream.mkString), handle.exitCode]))));
-const held = (entered: Deferred.Deferred<void>, later: MutableRef.MutableRef<boolean>): Table => ({
-    held: { program: 'true', decide: () => Effect.as(Effect.andThen(Deferred.succeed(entered, undefined), Effect.never), []) },
-    later: {
-        program: 'true',
-        decide: () =>
-            Effect.as(
-                Effect.sync(() => MutableRef.set(later, true)),
-                [],
-            ),
-    },
-});
+const held = (entered: Deferred.Deferred<void>, later: MutableRef.MutableRef<boolean>) =>
+    new Policy({
+        held: { program: 'true', decide: () => Effect.as(Effect.andThen(Deferred.succeed(entered, undefined), Effect.never), []) },
+        later: {
+            program: 'true',
+            decide: () =>
+                Effect.as(
+                    Effect.sync(() => MutableRef.set(later, true)),
+                    [],
+                ),
+        },
+    });
 const ran = (policy: Policy, command: string, cwd?: string) => Effect.map(policy.decide(shell(command), environment(cwd)), (decision) => (decision._tag === 'Rewrite' && decision.action._tag === 'Shell' ? [decision.action.command, decision.action.run] : [decision._tag]));
 const heard = (policy: Policy, agent: Option.Option<string>) => Effect.map(policy.decide(shell('tail f', agent), environment()), (decision) => decision.notes.map(({ reason }) => reason));
 
@@ -136,7 +134,7 @@ it.layer(Layer.provideMerge(Layer.effect(Shell, Shell.make({ processor })), laye
     suite.effect('a decision interrupted inside a rule ends interrupted and runs no later rule', () =>
         Effect.gen(function* () {
             const [entered, later] = [yield* Deferred.make<void>(), MutableRef.make(false)];
-            const deciding = yield* Effect.forkChild(new Policy(held(entered, later)).decide(shell('true'), environment()));
+            const deciding = yield* Effect.forkChild(held(entered, later).decide(shell('true'), environment()));
             yield* Deferred.await(entered).pipe(Effect.timeoutOrElse({ duration: '1 minute', orElse: () => Effect.fail(new Cause.UnknownError(entered, 'the decision never reached rule held')) }));
             yield* Fiber.interrupt(deciding);
             assert.deepStrictEqual([Exit.hasInterrupts(yield* Fiber.await(deciding)), MutableRef.get(later)], [true, false]);
