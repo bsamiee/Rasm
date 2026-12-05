@@ -118,7 +118,7 @@ rule:
                                     - has: { field: value, kind: identifier, pattern: $STREAM }
                     - inside: { kind: variable_declarator, field: name, has: { field: value, matches: spawn-handle } }
                     - inside: { matches: scope, stopBy: { matches: scope }, has: { stopBy: end, kind: identifier, pattern: $STREAM, matches: consumed } }
-                    - not: { has: { kind: 'shorthand_property_identifier_pattern, pair_pattern', regex: '^exitCode(?-u:\b)' } }
+                    - not: { has: { kind: 'shorthand_property_identifier_pattern, pair_pattern', regex: '^(exitCode|exitStatus)(?-u:\b)' } }
         - kind: member_expression
           regex: '(stdout|stderr|all|string|lines|streamString|streamLines)$'
           any:
@@ -157,7 +157,7 @@ rule:
                                     all:
                                         - has: { field: name, kind: identifier, pattern: $RESULT }
                                         - has: { field: value, matches: spawn-handle }
-                              - not: { has: { stopBy: end, any: [{ kind: member_expression, pattern: $RESULT.exitCode }, { kind: 'identifier, shorthand_property_identifier', pattern: $RESULT, matches: passed }] } }
+                              - not: { has: { stopBy: end, any: [{ kind: member_expression, pattern: $RESULT.exitCode }, { kind: member_expression, pattern: $RESULT.exitStatus }, { kind: 'identifier, shorthand_property_identifier', pattern: $RESULT, matches: passed }] } }
               - all:
                     - has: { field: property, regex: '^(stdout|stderr|all)$' }
                     - any:
@@ -189,4 +189,4 @@ rule:
                     - pattern: $STREAM
 labels:
     STREAM: { style: primary }
-message: '`$STREAM` reads process output with no decision on `exitCode`, read `exitCode` beside `stdout` and `stderr` from the handle `spawner.spawn` returns and fail a non-zero exit with `stderr` as its reason, in place or in the helper or `Match` the handle or code passes to'
+message: '`$STREAM` reads process output with no decision on `exitCode` or `exitStatus`, read `exitCode` or `exitStatus` beside `stdout` and `stderr` from the handle `spawner.spawn` returns and fail a non-zero exit with `stderr` as its reason, in place or in the helper or `Match` the handle or code passes to'
