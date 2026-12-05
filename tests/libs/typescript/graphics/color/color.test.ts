@@ -1,0 +1,303 @@
+import { assert, describe, it } from '@effect/vitest';
+import { Aco } from '@rasm/color/aco';
+import { Ase } from '@rasm/color/ase';
+import { Color } from '@rasm/color/color';
+import { Contrast } from '@rasm/color/contrast';
+import { Dtcg } from '@rasm/color/dtcg';
+import { Gamut } from '@rasm/color/gamut';
+import { IccProfile } from '@rasm/color/icc/profile';
+import { IccTransform } from '@rasm/color/icc/transform';
+import { Mix } from '@rasm/color/mix';
+import { Palette } from '@rasm/color/palette';
+import { Vision } from '@rasm/color/vision';
+import conformance from 'color-space/conformance.json' with { type: 'json' };
+import { Effect, Option, Result } from 'effect';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+
+const approx = (actual: number, expected: number, tolerance: number, label: string) => {
+    assert.isBelow(Math.abs(actual - expected), tolerance, `${label}: expected ${actual} to be within ${tolerance} of ${expected}`);
+};
+
+const findRow = (from: string, to: string, input: readonly number[]) => {
+    const row = conformance.rows.find((entry) => entry.f === from && entry.t === to && entry.in.length === input.length && entry.in.every((value, index) => value === input[index]));
+    assert.isDefined(row, `conformance.json missing row ${from} -> ${to} [${input.join(', ')}]`);
+    return row;
+};
+
+const assertDefined = <A>(value: A | undefined, label: string): A => {
+    assert.isDefined(value, label);
+    return value;
+};
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+describe('@rasm/color', () => {
+    it.effect(
+        'parses CSS Color 4 strings, matches color-space conformance vectors, preserves immutability on gamut mapping, and computes P3 cusps and Okhsl',
+        Effect.fnUntraced(function* () {
+            const missingHue = yield* Effect.fromResult(Color.parse('oklch(65% 0.15 none)'));
+            assert.strictEqual(missingHue.space, 'oklch');
+            assert.isNull(missingHue.coords[2]);
+            approx(missingHue.coords[0] ?? Number.NaN, 0.65, 1e-6, 'oklch L');
+            approx(missingHue.coords[1] ?? Number.NaN, 0.15, 1e-6, 'oklch C');
+
+            const rgbToLab = findRow('rgb', 'lab', [118, 84, 205]);
+            const labFromHex = (yield* Effect.fromResult(Color.parse('#7654cd'))).to('lab');
+            approx(labFromHex.coords[0] ?? Number.NaN, rgbToLab.out[0] ?? Number.NaN, 0.05, 'srgb->lab L');
+            approx(labFromHex.coords[1] ?? Number.NaN, rgbToLab.out[1] ?? Number.NaN, 0.05, 'srgb->lab a');
+            approx(labFromHex.coords[2] ?? Number.NaN, rgbToLab.out[2] ?? Number.NaN, 0.05, 'srgb->lab b');
+
+            const rgbToP3 = findRow('rgb', 'p3', [255, 0, 0]);
+            const p3FromRed = Color.of('srgb', [1, 0, 0]).to('p3');
+            approx(p3FromRed.coords[0] ?? Number.NaN, rgbToP3.out[0] ?? Number.NaN, 1e-4, 'srgb->p3 R');
+            approx(p3FromRed.coords[1] ?? Number.NaN, rgbToP3.out[1] ?? Number.NaN, 1e-4, 'srgb->p3 G');
+            approx(p3FromRed.coords[2] ?? Number.NaN, rgbToP3.out[2] ?? Number.NaN, 1e-4, 'srgb->p3 B');
+
+            const p3ToOklch = findRow('p3', 'oklch', [1, 1, 0]);
+            const oklchFromP3Yellow = (yield* Effect.fromResult(Color.parse('color(display-p3 1 1 0)'))).to('oklch');
+            approx(oklchFromP3Yellow.coords[0] ?? Number.NaN, p3ToOklch.out[0] ?? Number.NaN, 1e-3, 'p3->oklch L');
+            approx(oklchFromP3Yellow.coords[1] ?? Number.NaN, p3ToOklch.out[1] ?? Number.NaN, 1e-3, 'p3->oklch C');
+            approx(oklchFromP3Yellow.coords[2] ?? Number.NaN, p3ToOklch.out[2] ?? Number.NaN, 0.1, 'p3->oklch h');
+
+            const oklchToP3 = findRow('oklch', 'p3', [0.65, 0.15, 270]);
+            const p3FromOklch = (yield* Effect.fromResult(Color.parse('oklch(65% 0.15 270)'))).to('p3');
+            approx(p3FromOklch.coords[0] ?? Number.NaN, oklchToP3.out[0] ?? Number.NaN, 1e-3, 'oklch->p3 R');
+            approx(p3FromOklch.coords[1] ?? Number.NaN, oklchToP3.out[1] ?? Number.NaN, 1e-3, 'oklch->p3 G');
+            approx(p3FromOklch.coords[2] ?? Number.NaN, oklchToP3.out[2] ?? Number.NaN, 1e-3, 'oklch->p3 B');
+
+            const p3Red = Color.of('p3', [1, 0, 0]);
+            const rec2020Green = yield* Effect.fromResult(Color.parse('color(rec2020 0 1 0)'));
+            assert.isFalse(p3Red.inGamut('srgb'));
+            assert.isFalse(rec2020Green.inGamut('srgb'));
+
+            const mappedP3 = Gamut.map(p3Red, { space: 'srgb', method: 'css' });
+            const mappedRec2020 = Gamut.map(rec2020Green, { space: 'srgb', method: 'raytrace' });
+            assert.isTrue(mappedP3.inGamut('srgb'));
+            assert.isTrue(mappedRec2020.inGamut('srgb'));
+            assert.deepStrictEqual(p3Red.coords, [1, 0, 0]);
+            assert.deepStrictEqual(rec2020Green.coords, [0, 1, 0]);
+
+            const p3Cusp = Gamut.cusp(29, 'p3');
+            const srgbCusp = Gamut.cusp(29, 'srgb');
+            assert.isAbove(p3Cusp.c, srgbCusp.c);
+            assert.isAbove(Gamut.maxChroma(0.65, 29, 'p3'), Gamut.maxChroma(0.65, 29, 'srgb'));
+
+            const okhslP3 = p3Red.toOkhsl('p3');
+            approx(okhslP3[1], 1, 1e-3, 'P3 primary Okhsl S');
+            const roundTripped = Color.fromOkhsl(okhslP3, 'p3').to('p3');
+            approx(roundTripped.coords[0] ?? Number.NaN, 1, 2e-3, 'Okhsl P3 roundtrip R');
+            approx(roundTripped.coords[1] ?? Number.NaN, 0, 2e-3, 'Okhsl P3 roundtrip G');
+            approx(roundTripped.coords[2] ?? Number.NaN, 0, 2e-3, 'Okhsl P3 roundtrip B');
+        }),
+    );
+
+    it.effect(
+        'computes alpha-composited WCAG and APCA contrast, solves target contrast in gamut, and simulates linear-RGB Brettel 1997 tritanopia',
+        Effect.fnUntraced(function* () {
+            const semiBlack = yield* Effect.fromResult(Color.parse('rgba(0, 0, 0, 0.5)'));
+            const white = Color.of('srgb', [1, 1, 1]);
+            const black = Color.of('srgb', [0, 0, 0]);
+
+            const wcagHalf = Contrast.measure(semiBlack, white, 'wcag');
+            approx(wcagHalf, 3.9767, 0.05, 'rgba(0,0,0,0.5) over #ffffff WCAG');
+
+            const apcaDarkOnLight = Contrast.measure(semiBlack, white, 'apca');
+            const apcaLightOnDark = Contrast.measure(white, black, 'apca');
+            assert.isAbove(apcaDarkOnLight, 50);
+            assert.isBelow(apcaLightOnDark, -100);
+
+            const seed = Color.of('srgb', [0.45, 0.58, 0.92]);
+            const solved = Contrast.solve(seed, white, { target: 7, algorithm: 'wcag', space: 'srgb' });
+            assert.isTrue(Option.isSome(solved));
+            if (Option.isSome(solved)) {
+                assert.isAtLeast(Contrast.measure(solved.value, white, 'wcag'), 7);
+                assert.isTrue(solved.value.inGamut('srgb'));
+            }
+
+            const sample = Color.of('srgb', [0.2, 0.7, 0.95]);
+            const linearCoords = sample.to('srgb-linear').coords;
+            const linR = linearCoords[0] ?? 0;
+            const linG = linearCoords[1] ?? 0;
+            const linB = linearCoords[2] ?? 0;
+            const plane = 7.92482 * linR - 5.66475 * linG - 2.26007 * linB;
+            const matrix =
+                plane >= 0
+                    ? [
+                          [1.01354, 0.14268, -0.15622],
+                          [-0.01181, 0.87561, 0.13619],
+                          [0.07707, 0.81208, 0.11085],
+                      ]
+                    : [
+                          [0.93337, 0.19999, -0.13336],
+                          [0.05809, 0.82565, 0.11626],
+                          [-0.37923, 1.13825, 0.24098],
+                      ];
+            const expectedLinear = matrix.map((row) => clamp01((row[0] ?? 0) * linR + (row[1] ?? 0) * linG + (row[2] ?? 0) * linB));
+            const simulatedLinear = Vision.simulate(sample, 'tritanopia', { severity: 1 }).to('srgb-linear').coords;
+            approx(simulatedLinear[0] ?? Number.NaN, expectedLinear[0] ?? Number.NaN, 1e-4, 'Brettel tritanopia linear R');
+            approx(simulatedLinear[1] ?? Number.NaN, expectedLinear[1] ?? Number.NaN, 1e-4, 'Brettel tritanopia linear G');
+            approx(simulatedLinear[2] ?? Number.NaN, expectedLinear[2] ?? Number.NaN, 1e-4, 'Brettel tritanopia linear B');
+
+            const gammaMachado = [1.255528 * 0.2 - 0.076749 * 0.7 - 0.178779 * 0.95, -0.078411 * 0.2 + 0.930809 * 0.7 + 0.147602 * 0.95, 0.004733 * 0.2 + 0.691367 * 0.7 + 0.3039 * 0.95];
+            const simulatedSrgb = Vision.simulate(sample, 'tritanopia', { severity: 1 }).to('srgb').coords;
+            const maxDiff = Math.max(Math.abs((simulatedSrgb[0] ?? 0) - (gammaMachado[0] ?? 0)), Math.abs((simulatedSrgb[1] ?? 0) - (gammaMachado[1] ?? 0)), Math.abs((simulatedSrgb[2] ?? 0) - (gammaMachado[2] ?? 0)));
+            assert.isAbove(maxDiff, 0.05);
+        }),
+    );
+
+    it.effect(
+        'round-trips multi-group palettes across ASE, ACO v1/v2, and DTCG 2025.10 with exact Lab/CMYK scaling and rejects corrupt bytes with Codec errors',
+        Effect.fnUntraced(function* () {
+            const palette = Palette.make({
+                name: 'Studio — فارسی',
+                groups: [
+                    Palette.Group.make({
+                        name: 'Brand — فارسی',
+                        swatches: [Palette.Swatch.make({ name: 'Primary 红', value: { _tag: 'Color', color: Color.of('srgb', [0.85, 0.25, 0.15]) }, kind: 'global' }), Palette.Swatch.make({ name: 'Warm 太陽', value: { _tag: 'Color', color: Color.of('lab', [62.5, 34.25, -21.5]) }, kind: 'spot' })],
+                    }),
+                    Palette.Group.make({
+                        name: 'Print',
+                        swatches: [Palette.Swatch.make({ name: 'Process Cyan', value: { _tag: 'Cmyk', c: 0.8, m: 0.1, y: 0, k: 0.2 }, kind: 'process' }), Palette.Swatch.make({ name: 'Neutral 50', value: { _tag: 'Gray', gray: 0.5 }, kind: 'process' })],
+                    }),
+                ],
+                swatches: [],
+            });
+
+            const aseBytes = yield* Effect.fromResult(Ase.encode(palette));
+            const labTagOffset = assertDefined(
+                Array.from({ length: aseBytes.byteLength - 4 }, (_, index) => index).find((index) => aseBytes[index] === 0x4c && aseBytes[index + 1] === 0x41 && aseBytes[index + 2] === 0x42 && aseBytes[index + 3] === 0x20),
+                'ASE LAB tag',
+            );
+            const aseLabL = new DataView(aseBytes.buffer, aseBytes.byteOffset, aseBytes.byteLength).getFloat32(labTagOffset + 4, false);
+            approx(aseLabL, 0.625, 1e-6, 'ASE wire L in [0, 1]');
+
+            const aseDecoded = yield* Effect.fromResult(Ase.decode(aseBytes));
+            assert.strictEqual(aseDecoded.groups.length, 2);
+            const [aseBrand, asePrint] = aseDecoded.groups;
+            const brandGroup = assertDefined(aseBrand, 'ASE brand group');
+            const printGroup = assertDefined(asePrint, 'ASE print group');
+            const [asePrimary, aseWarm] = brandGroup.swatches;
+            const [aseCyan] = printGroup.swatches;
+            assert.strictEqual(brandGroup.name, 'Brand — فارسی');
+            assert.strictEqual(assertDefined(asePrimary, 'ASE primary').name, 'Primary 红');
+            assert.strictEqual(assertDefined(asePrimary, 'ASE primary').kind, 'global');
+            const warmSwatch = assertDefined(aseWarm, 'ASE warm');
+            assert.strictEqual(warmSwatch.name, 'Warm 太陽');
+            assert.strictEqual(warmSwatch.kind, 'spot');
+            assert.strictEqual(warmSwatch.value._tag, 'Color');
+            if (warmSwatch.value._tag === 'Color') {
+                assert.strictEqual(warmSwatch.value.color.space, 'lab');
+                approx(warmSwatch.value.color.coords[0] ?? Number.NaN, 62.5, 1e-4, 'ASE roundtrip Lab L');
+                approx(warmSwatch.value.color.coords[1] ?? Number.NaN, 34.25, 1e-4, 'ASE roundtrip Lab a');
+                approx(warmSwatch.value.color.coords[2] ?? Number.NaN, -21.5, 1e-4, 'ASE roundtrip Lab b');
+            }
+            const cyanSwatch = assertDefined(aseCyan, 'ASE cyan');
+            assert.strictEqual(cyanSwatch.value._tag, 'Cmyk');
+            if (cyanSwatch.value._tag === 'Cmyk') {
+                approx(cyanSwatch.value.c, 0.8, 1e-5, 'ASE CMYK C');
+                approx(cyanSwatch.value.k, 0.2, 1e-5, 'ASE CMYK K');
+            }
+
+            const acoV2Bytes = yield* Effect.fromResult(Aco.encode(palette, { version: 2 }));
+            const acoView = new DataView(acoV2Bytes.buffer, acoV2Bytes.byteOffset, acoV2Bytes.byteLength);
+            const cmykEntryOffset = 4 + 2 * 10;
+            assert.strictEqual(acoView.getUint16(cmykEntryOffset, false), 2);
+            assert.strictEqual(acoView.getUint16(cmykEntryOffset + 2, false), Math.round((1 - 0.8) * 65_535));
+
+            const acoV2Decoded = yield* Effect.fromResult(Aco.decode(acoV2Bytes));
+            assert.strictEqual(acoV2Decoded.swatches.length, 4);
+            assert.strictEqual(assertDefined(acoV2Decoded.swatches[1], 'ACO v2 warm').name, 'Warm 太陽');
+            const acoCmyk = assertDefined(acoV2Decoded.swatches[2], 'ACO v2 cyan').value;
+            assert.strictEqual(acoCmyk._tag, 'Cmyk');
+            if (acoCmyk._tag === 'Cmyk') {
+                approx(acoCmyk.c, 0.8, 1e-4, 'ACO v2 CMYK C');
+                approx(acoCmyk.m, 0.1, 1e-4, 'ACO v2 CMYK M');
+                approx(acoCmyk.k, 0.2, 1e-4, 'ACO v2 CMYK K');
+            }
+
+            const acoV1Bytes = yield* Effect.fromResult(Aco.encode(palette, { version: 1 }));
+            const acoV1Decoded = yield* Effect.fromResult(Aco.decode(acoV1Bytes));
+            assert.strictEqual(acoV1Decoded.swatches.length, 4);
+            const acoV1Gray = assertDefined(acoV1Decoded.swatches[3], 'ACO v1 gray').value;
+            assert.strictEqual(acoV1Gray._tag, 'Gray');
+            if (acoV1Gray._tag === 'Gray') {
+                approx(acoV1Gray.gray, 0.5, 1e-3, 'ACO v1 Gray');
+            }
+
+            const dtcgJson = yield* Effect.fromResult(Dtcg.encode(palette));
+            const dtcgDecoded = yield* Effect.fromResult(Dtcg.decode(dtcgJson));
+            assert.strictEqual(dtcgDecoded.groups.length, 2);
+            const dtcgWarm = assertDefined(assertDefined(dtcgDecoded.groups[0], 'DTCG brand').swatches[1], 'DTCG warm');
+            assert.strictEqual(dtcgWarm.name, 'Warm 太陽');
+            assert.strictEqual(dtcgWarm.kind, 'spot');
+            const dtcgCmyk = assertDefined(assertDefined(dtcgDecoded.groups[1], 'DTCG print').swatches[0], 'DTCG cyan').value;
+            assert.strictEqual(dtcgCmyk._tag, 'Cmyk');
+            if (dtcgCmyk._tag === 'Cmyk') {
+                approx(dtcgCmyk.c, 0.8, 1e-6, 'DTCG CMYK C');
+            }
+
+            const badAse = Ase.decode(aseBytes.subarray(0, 10));
+            const badAco = Aco.decode(acoV2Bytes.subarray(0, 6));
+            const badDtcg = Dtcg.decode('{ not valid json');
+            assert.isTrue(Result.isFailure(badAse) && badAse.failure.reason._tag === 'Codec');
+            assert.isTrue(Result.isFailure(badAco) && badAco.failure.reason._tag === 'Codec');
+            assert.isTrue(Result.isFailure(badDtcg) && badDtcg.failure.reason._tag === 'Codec');
+        }),
+    );
+
+    it.effect(
+        'synthesizes and decodes ICC v2.4 Display P3 profiles, runs device/buffer/soft-proof transforms, and mixes pigments via Kubelka-Munk',
+        Effect.fnUntraced(function* () {
+            const synthesized = yield* Effect.fromResult(IccProfile.synthesize('p3', { description: 'Display P3' }));
+            assert.isTrue(Option.isSome(synthesized.bytes));
+            const bytes = Option.getOrThrow(synthesized.bytes);
+            const headerView = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+            assert.strictEqual(headerView.getUint32(8, false), 0x02_40_00_00);
+            assert.strictEqual(headerView.getUint32(36, false), 0x61_63_73_70);
+
+            const decoded = yield* Effect.fromResult(IccProfile.decode(bytes));
+            assert.strictEqual(decoded.name, 'Display P3');
+            assert.strictEqual(decoded.versionMajor, 2);
+            assert.strictEqual(decoded.colorSpace, 'RGB');
+            assert.strictEqual(decoded.pcs, 'XYZ');
+            assert.strictEqual(decoded.channels, 3);
+
+            const srgb = yield* Effect.fromResult(IccProfile.builtin('srgb'));
+            const p3ToSrgb = yield* Effect.fromResult(IccTransform.create(decoded, srgb, { intent: 'relative', bpc: true, buildLut: true }));
+
+            const srgbRedInP3 = [0.91748756, 0.20028681, 0.13856059];
+            const converted = yield* Effect.fromResult(p3ToSrgb.convertColor(srgbRedInP3));
+            approx(converted[0] ?? Number.NaN, 1, 0.01, 'ICC P3->sRGB R');
+            approx(converted[1] ?? Number.NaN, 0, 0.01, 'ICC P3->sRGB G');
+            approx(converted[2] ?? Number.NaN, 0, 0.01, 'ICC P3->sRGB B');
+
+            const rgbaInput = new Uint8Array([234, 51, 35, 180]);
+            const rgbaOutput = yield* Effect.fromResult(p3ToSrgb.convertBuffer(rgbaInput, { inputHasAlpha: true, outputHasAlpha: true, preserveAlpha: true }));
+            assert.strictEqual(rgbaOutput.length, 4);
+            assert.isAtLeast(rgbaOutput[0] ?? 0, 250);
+            assert.isAtMost(rgbaOutput[1] ?? 255, 8);
+            assert.isAtMost(rgbaOutput[2] ?? 255, 8);
+            assert.strictEqual(rgbaOutput[3], 180);
+
+            const proofTransform = yield* Effect.fromResult(IccTransform.proof(decoded, srgb, decoded, { renderingIntent: 'relative', proofingIntent: 'relative', bpc: true }));
+            const proofedP3Red = yield* Effect.fromResult(proofTransform.convertColor([1, 0, 0]));
+            approx(proofedP3Red[0] ?? Number.NaN, 0.9175, 0.01, 'Soft-proofed P3 red R');
+            approx(proofedP3Red[1] ?? Number.NaN, 0.2003, 0.01, 'Soft-proofed P3 red G');
+            approx(proofedP3Red[2] ?? Number.NaN, 0.1386, 0.01, 'Soft-proofed P3 red B');
+
+            const yellow = yield* Effect.fromResult(Color.parse('#ffff00'));
+            const blue = yield* Effect.fromResult(Color.parse('#0000ff'));
+            const mixed = Mix.pigment([
+                [yellow, 0.5],
+                [blue, 0.5],
+            ]);
+            const mixedOklch = mixed.to('oklch');
+            assert.isAtLeast(mixedOklch.coords[2] ?? 0, 120);
+            assert.isAtMost(mixedOklch.coords[2] ?? 360, 160);
+            assert.isAbove(mixedOklch.coords[1] ?? 0, 0.05);
+        }),
+    );
+});
