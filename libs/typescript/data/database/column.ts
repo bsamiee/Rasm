@@ -200,23 +200,30 @@ const extractBounds = (encodedChecks: CheckMap, decodedChecks: CheckMap, stringE
     );
     return Array.dedupe([...kindBounds, ...(encodedChecks.has(SchemaRepresentation.isLowercasedReviver.id) ? [Column.Bound.Cased({ case: 'lower' })] : []), ...(encodedChecks.has(SchemaRepresentation.isUppercasedReviver.id) ? [Column.Bound.Cased({ case: 'upper' })] : [])]);
 };
+const unwrapDecoded = (ast: SchemaAST.AST, nullable: boolean) => {
+    const raw = represent(SchemaAST.toType(ast));
+    if (!nullable) {
+        return raw;
+    }
+    const [nulls, values] = Array.partition(raw, isNull);
+    if (Array.isReadonlyArrayEmpty(nulls) && Predicate.isTupleOf(values, 1)) {
+        const [first] = values;
+        if (first._tag === 'Declaration' && first.representation?.id === SchemaRepresentation.OptionReviver.id && Predicate.isTupleOf(first.typeParameters, 1)) {
+            return flattenUnion(first.typeParameters[0]);
+        }
+    }
+    return values;
+};
 const inspectSchema = (ast: SchemaAST.AST) => {
     const [nulls, values] = Array.partition(represent(ast), isNull);
     const nullable = Array.isReadonlyArrayNonEmpty(nulls);
-    const rawDecoded = represent(SchemaAST.toType(ast));
-    const [decodedNulls, decodedValues] = nullable ? Array.partition(rawDecoded, isNull) : ([[], rawDecoded] as const);
-    const decoded =
-        nullable && Array.isReadonlyArrayEmpty(decodedNulls) && Predicate.isTupleOf(decodedValues, 1)
-            ? Match.value(decodedValues[0]).pipe(
-                  Match.tag('Declaration', ({ representation, typeParameters }) => (representation?.id === SchemaRepresentation.OptionReviver.id && Predicate.isTupleOf(typeParameters, 1) ? flattenUnion(typeParameters[0]) : decodedValues)),
-                  Match.orElse(() => decodedValues),
-              )
-            : decodedValues;
+    const decoded = unwrapDecoded(ast, nullable);
     const singleValue = singleNode(values);
     const singleDecoded = singleNode(decoded);
     const encodedChecks = nodeChecks(singleValue);
     const decodedChecks = nodeChecks(singleDecoded);
-    const json = singleValue?._tag === 'String' && singleValue.content?.mediaType === 'application/json';
+    const isString = singleValue?._tag === 'String';
+    const json = isString && singleValue.content?.mediaType === 'application/json';
     const plainStrings = !json && allTagged(values, 'String');
     const stringBigInts = plainStrings && allTagged(decoded, 'BigInt');
     const stringEncoded = stringBigInts || (plainStrings && allTagged(decoded, 'Number'));
@@ -233,12 +240,12 @@ const inspectSchema = (ast: SchemaAST.AST) => {
     const memberNumbers = Array.getSomes(literalGroups).flat().filter(Predicate.isNumber);
     const numeric = Array.isReadonlyArrayNonEmpty(numberChecks) || (Array.isReadonlyArrayNonEmpty(literals) && literals.every(Predicate.isNumber));
     const integer = stringBigInts || (numeric && numberChecks.every((checks) => checks.has(SchemaRepresentation.isIntReviver.id)) && memberNumbers.every(Number.isSafeInteger));
-    const kind = Match.value(singleValue?._tag === 'String' ? singleDecoded : undefined).pipe(
+    const kind = Match.value(isString ? singleDecoded : undefined).pipe(
         Match.withReturnType<Kind>(),
         Match.when(() => json, Function.constant('json')),
         Match.when(instant, Function.constant('instant')),
         Match.when(decimal, Function.constant('decimal')),
-        Match.when(() => singleValue?._tag === 'String' && encodedChecks.has(SchemaRepresentation.isUUIDReviver.id), Function.constant('uuid')),
+        Match.when(() => isString && encodedChecks.has(SchemaRepresentation.isUUIDReviver.id), Function.constant('uuid')),
         Match.when(() => boolean, Function.constant('boolean')),
         Match.when(() => integer, Function.constant('integer')),
         Match.when(() => numeric, Function.constant('real')),
@@ -246,14 +253,16 @@ const inspectSchema = (ast: SchemaAST.AST) => {
         Match.orElse(Function.constant('text')),
     );
     const ascii = Array.isReadonlyArrayNonEmpty(values) && values.every(isAsciiNode);
-    const unbounded = !numberChecks.every((checks) => checks.has(SchemaRepresentation.isFiniteReviver.id) || checks.has(SchemaRepresentation.isIntReviver.id)) || !memberNumbers.every(Number.isFinite);
-    const mixed = new Set(values.flatMap(classifyEncoding)).size > 1;
+    const flags = {
+        mixed: new Set(values.flatMap(classifyEncoding)).size > 1,
+        unbounded: !numberChecks.every((checks) => checks.has(SchemaRepresentation.isFiniteReviver.id) || checks.has(SchemaRepresentation.isIntReviver.id)) || !memberNumbers.every(Number.isFinite),
+    };
     return {
         kind,
         collection: kind === 'json' && singleDecoded !== undefined ? Option.filter(inspectCollection(singleDecoded), Predicate.not(Column.Collection.$is('Scalar'))) : Option.none(),
         stringEncoded,
         ascii,
-        refusals: [...(mixed ? (['mixed'] as const) : []), ...(unbounded ? (['unbounded'] as const) : [])],
+        refusals: Struct.keys(flags).filter((key) => flags[key]),
         nullable,
         literals,
         bounds: extractBounds(encodedChecks, decodedChecks, stringEncoded, ascii, kind),
