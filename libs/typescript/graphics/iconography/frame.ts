@@ -1,6 +1,6 @@
 import { Effect, Option, Schema } from 'effect';
-import { Palette } from '#/rendering/palette';
-import type { Master } from '#/source/master';
+import type { Master } from '#/master';
+import { Palette } from '#/palette';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -26,56 +26,48 @@ const FrameUnion = Schema.Union([
 ]).pipe(Schema.toTaggedUnion('_tag'));
 
 const Frame = Object.assign(FrameUnion, {
-    selectWidth: FrameUnion.match({
+    targetWidth: FrameUnion.match({
         Intrinsic: () => Option.none<number>(),
         PixelGrid: ({ width }) => Option.some(width),
         OpticalPad: ({ width, padding }) => Option.some(width - 2 * padding),
         Contain: ({ width, height, padding }) => Option.some(Math.min(width, height) - 2 * padding),
     }),
-    viewport: (frame: typeof FrameUnion.Type, canvas: Master['viewBox'] | Master['size'], inkBounds?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }) => {
-        const originX = 'x' in canvas ? canvas.x : 0;
-        const originY = 'y' in canvas ? canvas.y : 0;
-        const background = frame._tag === 'Intrinsic' ? Option.none<Palette['color']>() : Option.fromUndefinedOr(frame.background);
+    square: (master: Master, size: number) => (master.size.width === master.size.height ? FrameUnion.cases.PixelGrid.make({ width: size }) : FrameUnion.cases.Contain.make({ width: size, height: size })),
+    viewport: (frame: typeof FrameUnion.Type, canvas: Master['viewBox'] | Master['size'], inkBounds?: Master['viewBox']) => {
+        const box = { x: 'x' in canvas ? canvas.x : 0, y: 'y' in canvas ? canvas.y : 0, width: canvas.width, height: canvas.height };
+        const background = FrameUnion.guards.Intrinsic(frame) ? Option.none<Palette['color']>() : Option.fromUndefinedOr(frame.background);
         const geometry = FrameUnion.match(frame, {
-            Intrinsic: () => ({
-                viewBox: { x: originX, y: originY, width: canvas.width, height: canvas.height },
-                size: { width: canvas.width, height: canvas.height },
-            }),
+            Intrinsic: () => ({ viewBox: box, size: { width: box.width, height: box.height } }),
             PixelGrid: ({ width }) => {
-                const maxSide = Math.max(canvas.width, canvas.height);
+                const maxSide = Math.max(box.width, box.height);
                 if (width >= maxSide) {
                     const side = width / Math.floor(width / maxSide);
-                    return {
-                        viewBox: { x: originX + (canvas.width - side) / 2, y: originY + (canvas.height - side) / 2, width: side, height: side },
-                        size: { width, height: width },
-                    };
+                    return { viewBox: centeredBox(box, side), size: { width, height: width } };
                 }
                 const scale = width / maxSide;
-                return {
-                    viewBox: { x: originX, y: originY, width: canvas.width, height: canvas.height },
-                    size: { width: canvas.width * scale, height: canvas.height * scale },
-                };
+                return { viewBox: box, size: { width: box.width * scale, height: box.height * scale } };
             },
             OpticalPad: ({ width, padding }) => {
-                const bounds = inkBounds !== undefined && inkBounds.width >= 0 && inkBounds.height >= 0 && Math.max(inkBounds.width, inkBounds.height) > 0 ? inkBounds : { x: originX, y: originY, width: canvas.width, height: canvas.height };
+                const bounds = inkBounds !== undefined && inkBounds.width >= 0 && inkBounds.height >= 0 && Math.max(inkBounds.width, inkBounds.height) > 0 ? inkBounds : box;
                 const side = (Math.max(bounds.width, bounds.height) * width) / (width - 2 * padding);
-                return {
-                    viewBox: { x: bounds.x + (bounds.width - side) / 2, y: bounds.y + (bounds.height - side) / 2, width: side, height: side },
-                    size: { width, height: width },
-                };
+                return { viewBox: centeredBox(bounds, side), size: { width, height: width } };
             },
             Contain: ({ width, height, padding }) => {
-                const scale = Math.min((width - 2 * padding) / canvas.width, (height - 2 * padding) / canvas.height);
-                const viewWidth = width / scale;
-                const viewHeight = height / scale;
-                return {
-                    viewBox: { x: originX + (canvas.width - viewWidth) / 2, y: originY + (canvas.height - viewHeight) / 2, width: viewWidth, height: viewHeight },
-                    size: { width, height },
-                };
+                const scale = Math.min((width - 2 * padding) / box.width, (height - 2 * padding) / box.height);
+                return { viewBox: centeredBox(box, width / scale, height / scale), size: { width, height } };
             },
         });
         return { ...geometry, background };
     },
+});
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const centeredBox = (box: Master['viewBox'], width: number, height = width) => ({
+    x: box.x + (box.width - width) / 2,
+    y: box.y + (box.height - height) / 2,
+    width,
+    height,
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

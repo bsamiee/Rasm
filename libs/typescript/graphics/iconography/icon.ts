@@ -1,12 +1,13 @@
-import { Array, Effect, FileSystem, Order, Path, Schema } from 'effect';
+import { Array, Effect, FileSystem, Match, Order, Path, Schema } from 'effect';
 import { IconographyError } from '#/error';
-import { Master } from '#/source/master';
+import { Master } from '#/master';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BY_WIDTH = Order.mapInput(Order.Number, ({ size }: Master) => size.width);
 const CANONICAL = Order.combineAll([BY_WIDTH, Order.mapInput(Order.Number, ({ size }: Master) => size.height), Order.mapInput(Order.String, ({ digest }: Master) => digest)]);
 const INVALID_STEM = /[/\\\0]/u;
+const isMaster = Schema.is(Master);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,18 +28,7 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const pattern = new RegExp(String.raw`^${RegExp.escape(name)}(?:-\d+)?\.svg$`, 'u');
         const entries = (yield* fs.readDirectoryEntries(directory)).filter((entry) => pattern.test(entry.name));
-        const files = yield* Effect.filter(entries, (entry) => {
-            if (entry.type === 'File') {
-                return Effect.succeed(true);
-            }
-            if (entry.type !== 'SymbolicLink' && entry.type !== 'Unknown') {
-                return Effect.succeed(false);
-            }
-            return fs.stat(path.join(directory, entry.name)).pipe(
-                Effect.map(({ type }) => type === 'File'),
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
-            );
-        });
+        const files = yield* Effect.filter(entries, isSvgFile(fs, path, directory));
         if (!Array.isReadonlyArrayNonEmpty(files)) {
             return yield* IconographyError.of({ _tag: 'Unreadable', detail: `no ${name} svg master` }, directory)();
         }
@@ -56,6 +46,8 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
     }
 
     // --- [OPERATIONS]
+
+    static readonly resolve = (source: Master | Icon, targetWidth?: number): Master => (isMaster(source) ? source : source.select(targetWidth));
 
     select(targetWidth?: number): Master {
         if (targetWidth === undefined || targetWidth === Number.POSITIVE_INFINITY) {
@@ -76,6 +68,20 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
             : this.smallest;
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isSvgFile = (fs: FileSystem.FileSystem, path: Path.Path, directory: string) => (entry: FileSystem.DirectoryEntry) =>
+    Match.value(entry.type).pipe(
+        Match.when('File', () => Effect.succeed(true)),
+        Match.whenOr('SymbolicLink', 'Unknown', () =>
+            fs.stat(path.join(directory, entry.name)).pipe(
+                Effect.map(({ type }) => type === 'File'),
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
+            ),
+        ),
+        Match.orElse(() => Effect.succeed(false)),
+    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

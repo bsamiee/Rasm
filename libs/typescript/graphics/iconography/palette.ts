@@ -1,10 +1,11 @@
-import { type Color, clampRgb, formatRgb, parse, rgb, wcagContrast } from 'culori';
+import { blend, type Color, clampRgb, formatRgb, rgb, wcagContrast } from 'culori';
 import { Array, Effect, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const COLOR_PROPERTIES = ['fill', 'stroke', 'color', 'stopColor', 'floodColor', 'lightingColor'] as const;
 const OPACITY_PROPERTIES = ['opacity', 'fillOpacity', 'strokeOpacity'] as const;
+const PART_PROPERTIES = [...COLOR_PROPERTIES, ...OPACITY_PROPERTIES] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -16,10 +17,7 @@ const ColorSchema = ColorInput.pipe(
     Schema.decodeTo(RgbColor, {
         decode: SchemaGetter.transformEffect((given, options) =>
             Effect.try({
-                try: () => {
-                    const parsed = typeof given === 'string' ? parse(given.trim()) : given;
-                    return parsed === undefined ? undefined : rgb(parsed);
-                },
+                try: () => rgb(typeof given === 'string' ? given.trim() : given),
                 catch: (cause) => new SchemaIssue.InvalidValue({ expected: 'a valid CSS color or culori Color', cause }, given, options),
             }).pipe(
                 Effect.flatMap((converted) => {
@@ -46,7 +44,6 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
     // --- [SCHEMAS]
 
     static readonly Color = ColorSchema;
-    static readonly Part = Part;
 
     // --- [OPERATIONS]
 
@@ -54,34 +51,17 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
 
     toCss(): string {
         const rules = Array.sortWith(Record.toEntries(this.parts), ([name]) => name, Order.String).map(([name, part]) => {
-            const declarations = [
-                ...Array.filterMap(COLOR_PROPERTIES, (key) => {
-                    const shade = part[key];
-                    return shade === undefined ? Result.failVoid : Result.succeed(`${String.kebabCase(key)}: ${formatRgb(shade)}`);
-                }),
-                ...Array.filterMap(OPACITY_PROPERTIES, (key) => {
-                    const level = part[key];
-                    return level === undefined ? Result.failVoid : Result.succeed(`${String.kebabCase(key)}: ${level}`);
-                }),
-            ];
+            const declarations = Array.filterMap(PART_PROPERTIES, (key) => {
+                const value = part[key];
+                return value === undefined ? Result.failVoid : Result.succeed(`${String.kebabCase(key)}: ${typeof value === 'number' ? globalThis.String(value) : formatRgb(value)}`);
+            });
             return `.${name} { ${declarations.join('; ')} }`;
         });
         return [`svg { color: ${formatRgb(this.color)} }`, ...rules].join('\n');
     }
 
     contrast(background: Omit<Palette['color'], 'alpha'>): number {
-        const alpha = this.color.alpha ?? 1;
-        const composited = {
-            mode: 'rgb' as const,
-            r: background.r * (1 - alpha) + this.color.r * alpha,
-            g: background.g * (1 - alpha) + this.color.g * alpha,
-            b: background.b * (1 - alpha) + this.color.b * alpha,
-        };
-        return wcagContrast(composited, background);
-    }
-
-    meetsNonTextContrast(background: Omit<Palette['color'], 'alpha'>, minimum = 3): boolean {
-        return this.contrast(background) >= minimum;
+        return wcagContrast(blend([background, this.color]), background);
     }
 }
 

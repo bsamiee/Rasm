@@ -1,9 +1,9 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it, layer as withLayer } from '@effect/vitest';
-import { Frame } from '@rasm/iconography/rendering/frame';
-import { Palette } from '@rasm/iconography/rendering/palette';
-import { Renderer } from '@rasm/iconography/rendering/renderer';
-import { Master } from '@rasm/iconography/source/master';
+import { Frame } from '@rasm/iconography/frame';
+import { Master } from '@rasm/iconography/master';
+import { Palette } from '@rasm/iconography/palette';
+import { Renderer } from '@rasm/iconography/renderer';
 import { Cause, Effect, Layer, Option, Schema } from 'effect';
 import sharp from 'sharp';
 
@@ -45,7 +45,6 @@ describe(Palette, () => {
             assert.strictEqual(Palette.adaptiveCss({ light, dark }).includes('@media (prefers-color-scheme: dark)'), true);
             const white = { mode: 'rgb' as const, r: 1, g: 1, b: 1 };
             assert.strictEqual(light.contrast(white) > 3.9 && light.contrast(white) < 4.1, true);
-            assert.strictEqual(light.meetsNonTextContrast(white, 3), true);
             const invalid = yield* Effect.exit(Schema.decodeEffect(Palette)({ color: 'not-a-color' }));
             assert.strictEqual(invalid._tag, 'Failure');
         }),

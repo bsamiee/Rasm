@@ -1,8 +1,8 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it, layer as withLayer } from '@effect/vitest';
 import { IconographyError } from '@rasm/iconography/error';
-import { Icon } from '@rasm/iconography/source/icon';
-import { Master } from '@rasm/iconography/source/master';
+import { Icon } from '@rasm/iconography/icon';
+import { Master } from '@rasm/iconography/master';
 import { Effect, ErrorReporter, FileSystem, Option, Path } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

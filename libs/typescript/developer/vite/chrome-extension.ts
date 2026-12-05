@@ -1,9 +1,9 @@
 import { join, parse } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Frame } from '@rasm/iconography/rendering/frame';
-import { Palette } from '@rasm/iconography/rendering/palette';
-import { Renderer } from '@rasm/iconography/rendering/renderer';
-import { Icon } from '@rasm/iconography/source/icon';
+import { Frame } from '@rasm/iconography/frame';
+import { Icon } from '@rasm/iconography/icon';
+import { Palette } from '@rasm/iconography/palette';
+import { Renderer } from '@rasm/iconography/renderer';
 import { Array, Cause, Effect, FileSystem, Layer, Predicate, Record, Schema } from 'effect';
 import { build, type Plugin, type ResolvedBuildEnvironmentOptions, type Rolldown, type UserConfig, type UserConfigFnPromise } from 'vite';
 import { checks } from '#/checks';

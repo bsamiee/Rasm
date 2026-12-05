@@ -1,13 +1,13 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it, layer as withLayer } from '@effect/vitest';
-import { Icns } from '@rasm/iconography/formats/icns';
-import { Ico } from '@rasm/iconography/formats/ico';
-import { Sprite } from '@rasm/iconography/formats/sprite';
-import { Frame } from '@rasm/iconography/rendering/frame';
-import { Renderer } from '@rasm/iconography/rendering/renderer';
-import { Master } from '@rasm/iconography/source/master';
-import { DOMParser, type Element, MIME_TYPE, Node, onErrorStopParsing } from '@xmldom/xmldom';
-import { Effect, Layer, Option } from 'effect';
+import { Frame } from '@rasm/iconography/frame';
+import { Icns } from '@rasm/iconography/icns';
+import { Ico } from '@rasm/iconography/ico';
+import { Master } from '@rasm/iconography/master';
+import { Renderer } from '@rasm/iconography/renderer';
+import { Sprite } from '@rasm/iconography/sprite';
+import { Effect, Layer, Option, Stream } from 'effect';
+import { Xml } from 'effect/encoding';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -17,9 +17,13 @@ const WIDE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24" fi
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const parseXml = (svg: string) => new DOMParser({ onError: onErrorStopParsing }).parseFromString(svg, MIME_TYPE.XML_SVG_IMAGE);
+const isElement = (child: Xml.Element | string): child is Xml.Element => typeof child !== 'string';
 
-const isElement = (node: Node): node is Element => node.nodeType === Node.ELEMENT_NODE;
+const parseSvg = (svg: string) => Stream.make(svg).pipe(Stream.pipeThroughChannel(Xml.decodeString({ namespaces: 'strict' })), Stream.pipeThroughChannel(Xml.elements(['{http://www.w3.org/2000/svg}svg'])), Stream.runHead, Effect.flatMap(Effect.fromOption));
+
+const descendants = (root: Xml.Element): readonly Xml.Element[] => [root, ...root.children.filter(isElement).flatMap(descendants)];
+
+const textOf = (element: Xml.Element): string => element.children.map((child) => (typeof child === 'string' ? child : textOf(child))).join('');
 
 const buildTocIcns = (rawIcns: Uint8Array, includeVersion: boolean) => {
     const view = new DataView(rawIcns.buffer, rawIcns.byteOffset, rawIcns.byteLength);
@@ -168,40 +172,27 @@ describe(Sprite, () => {
             const sprite = yield* Sprite.build({ a, 'a-b': ab, 'v1.2': dotted, ns: prefixed }, { prefix: 'ic-', optimize: true });
             assert.strictEqual(Option.getOrUndefined(sprite.id('a')), 'ic-a');
             assert.strictEqual(Option.getOrUndefined(sprite.href('v1.2')), '#ic-v1.2');
+            assert.deepStrictEqual(sprite.symbols['a'], { x: 0, y: 0, width: 24, height: 24 });
             assert.strictEqual(sprite.svg.includes('display:none'), false);
             assert.strictEqual(sprite.svg.includes('aria-hidden="true"'), true);
             assert.strictEqual(sprite.svg.includes('<svg:'), false);
-            const doc = parseXml(sprite.svg);
-            const root = doc.documentElement;
-            assert.notStrictEqual(root, null);
-            const defs = doc.getElementsByTagName('defs');
+            const root = yield* parseSvg(sprite.svg);
+            const nodes = descendants(root);
+            const defs = nodes.filter((el) => el.localName === 'defs');
+            const [onlyDefs] = defs;
             assert.strictEqual(defs.length, 1);
-            assert.strictEqual(defs.item(0)?.parentNode, root);
-            const symbols = doc.getElementsByTagName('symbol');
+            assert.strictEqual(onlyDefs !== undefined && root.children.includes(onlyDefs), true);
+            const symbols = nodes.filter((el) => el.localName === 'symbol');
             assert.strictEqual(symbols.length, 4);
-            const allIds: string[] = [];
-            const walkIds = (node: Node) => {
-                if (isElement(node)) {
-                    const id = node.getAttribute('id');
-                    if (id !== null && id.length > 0) {
-                        allIds.push(id);
-                    }
-                }
-                for (let i = 0; i < node.childNodes.length; i += 1) {
-                    const child = node.childNodes.item(i);
-                    if (child !== null) {
-                        walkIds(child);
-                    }
-                }
-            };
-            if (root !== null) {
-                walkIds(root);
-            }
+            const allIds = nodes.map((el) => el.attributes['id']).filter((id): id is string => id !== undefined && id.length > 0);
             assert.strictEqual(new Set(allIds).size, allIds.length);
-            const symA = Array.from({ length: symbols.length }, (_, i) => symbols.item(i)).find((el) => el?.getAttribute('id') === 'ic-a');
-            assert.strictEqual(symA?.getAttribute('overflow'), 'visible');
-            assert.strictEqual(symA?.getAttribute('stroke'), 'currentColor');
-            const styles = Array.from({ length: doc.getElementsByTagName('style').length }, (_, i) => doc.getElementsByTagName('style').item(i)?.textContent ?? '').join('\n');
+            const symA = symbols.find((el) => el.attributes['id'] === 'ic-a');
+            assert.strictEqual(symA?.attributes['overflow'], 'visible');
+            assert.strictEqual(symA?.attributes['stroke'], 'currentColor');
+            const styles = nodes
+                .filter((el) => el.localName === 'style')
+                .map(textOf)
+                .join('\n');
             assert.strictEqual(styles.includes('#ic-a{'), true);
             assert.strictEqual(styles.includes(String.raw`#ic-v1\.2`), true);
             assert.strictEqual(styles.includes('@keyframes _s'), true);

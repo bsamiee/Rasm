@@ -8,7 +8,6 @@
         "@effect/vitest": "catalog:",
         "@rasm/iconography": "workspace:*",
         "@types/node": "catalog:",
-        "@xmldom/xmldom": "catalog:",
         "effect": "catalog:",
         "sharp": "catalog:",
         "vitest": "catalog:"

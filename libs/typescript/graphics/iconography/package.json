@@ -19,14 +19,14 @@
     },
     "exports": {
         "./error": "./error.ts",
-        "./formats/icns": "./formats/icns.ts",
-        "./formats/ico": "./formats/ico.ts",
-        "./formats/sprite": "./formats/sprite/sheet.ts",
-        "./rendering/frame": "./rendering/frame.ts",
-        "./rendering/palette": "./rendering/palette.ts",
-        "./rendering/renderer": "./rendering/renderer.ts",
-        "./source/icon": "./source/icon.ts",
-        "./source/master": "./source/master.ts",
+        "./frame": "./frame.ts",
+        "./icns": "./icns.ts",
+        "./ico": "./ico.ts",
+        "./icon": "./icon.ts",
+        "./master": "./master.ts",
+        "./palette": "./palette.ts",
+        "./renderer": "./renderer.ts",
+        "./sprite": "./sprite.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -35,21 +35,21 @@
         },
         "exports": {
             "./error": "./dist/error.js",
-            "./formats/icns": "./dist/formats/icns.js",
-            "./formats/ico": "./dist/formats/ico.js",
-            "./formats/sprite": "./dist/formats/sprite/sheet.js",
-            "./rendering/frame": "./dist/rendering/frame.js",
-            "./rendering/palette": "./dist/rendering/palette.js",
-            "./rendering/renderer": "./dist/rendering/renderer.js",
-            "./source/icon": "./dist/source/icon.js",
-            "./source/master": "./dist/source/master.js",
+            "./frame": "./dist/frame.js",
+            "./icns": "./dist/icns.js",
+            "./ico": "./dist/ico.js",
+            "./icon": "./dist/icon.js",
+            "./master": "./dist/master.js",
+            "./palette": "./dist/palette.js",
+            "./renderer": "./dist/renderer.js",
+            "./sprite": "./dist/sprite.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
         "@rasm/process": "workspace:*",
-        "@xmldom/xmldom": "catalog:",
+        "@solana/codecs": "catalog:",
         "css-tree": "catalog:",
         "sharp": "catalog:",
         "svgo": "catalog:"

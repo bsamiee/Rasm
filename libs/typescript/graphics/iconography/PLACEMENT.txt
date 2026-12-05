@@ -1,4 +1,0 @@
-Root holds package.json, tsconfig.json, error.ts, and this file alone.
-SVG masters and optical-size families go in source/. Palettes, framing, and vector or raster rendering go in rendering/.
-Binary icon containers and their shared PNG reader go in formats/. SVG symbol assembly and stylesheet rewriting go in formats/sprite/.
-No file names a vendor, host, or product; host manifests, opacities, and slot tables stay in host packages.
