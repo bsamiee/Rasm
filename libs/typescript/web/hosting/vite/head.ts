@@ -6,14 +6,12 @@ import { generateManifestIconsEntry } from '@vite-pwa/assets-generator/api/gener
 import { instructions } from '@vite-pwa/assets-generator/api/instructions';
 import { minimal2023Preset } from '@vite-pwa/assets-generator/presets/minimal-2023';
 import { formatRgb, oklch, rgb } from 'culori';
-import { Array, Cause, Deferred, Duration, Effect, Exit, FileSystem, Function, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Deferred, Duration, Effect, Exit, FileSystem, Filter, Function, Match, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { type ChildNode, list, parse } from 'postcss';
 import { type Connect, type DevEnvironment, type HtmlTagDescriptor, normalizePath, type Plugin, type ResolvedConfig, type Rolldown } from 'vite';
 import type { WebAppManifest } from 'web-app-manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-type Scheme = 'light' | 'dark';
 
 interface HeadOptions {
     readonly stylesheet: string;
@@ -21,19 +19,6 @@ interface HeadOptions {
     readonly background: string;
     readonly icon?: string;
     readonly manifest?: Omit<WebAppManifest, 'icons'> & { readonly name: string };
-}
-interface HeadAsset {
-    readonly name: string;
-    readonly mimeType: string;
-    readonly source: Buffer;
-}
-interface HeadOutput {
-    readonly assets: Record.ReadonlyRecord<string, HeadAsset>;
-    readonly tags: readonly HtmlTagDescriptor[];
-}
-interface SchemeMaps {
-    readonly light: Map<string, string>;
-    readonly dark: Map<string, string>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -46,70 +31,57 @@ const WEB_MANIFEST = 'manifest.webmanifest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Scheme = Schema.Literals(['light', 'dark']);
 const WebManifest = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const headTag = (tag: string, attrs: NonNullable<HtmlTagDescriptor['attrs']>): HtmlTagDescriptor => ({ tag, attrs, injectTo: 'head' });
-const watchPaths = (root: string, icon: string, stylesheet: string) => [resolve(root, icon), resolve(root, stylesheet)].map(normalizePath);
-const collectDeclarations = (nodes: readonly ChildNode[], maps: SchemeMaps, scope?: Scheme): void => {
-    for (const node of nodes) {
-        if (node.type === 'decl' && node.prop.startsWith('--')) {
-            if (scope !== 'dark') {
-                maps.light.set(node.prop, node.value);
-            }
-            if (scope !== 'light') {
-                maps.dark.set(node.prop, node.value);
-            }
-        } else if (node.type === 'rule' && node.selectors.some((selector) => DOCUMENT_ROOT.test(selector))) {
-            collectDeclarations(node.nodes, maps, scope);
-        } else if (node.type === 'atrule' && node.nodes !== undefined) {
-            const name = node.name.toLowerCase();
-            if (name === 'layer') {
-                collectDeclarations(node.nodes, maps, scope);
-            } else if (name === 'media') {
-                const matched = MEDIA_SCHEME.exec(node.params.replaceAll(/\s/gu, ''))?.groups?.['scheme']?.toLowerCase();
-                if (matched === 'light' && scope !== 'dark') {
-                    collectDeclarations(node.nodes, maps, 'light');
-                } else if (matched === 'dark' && scope !== 'light') {
-                    collectDeclarations(node.nodes, maps, 'dark');
-                }
-            }
-        }
+const mediaAtRule = Filter.make((node: ChildNode) => {
+    if (node.type !== 'atrule' || node.nodes === undefined || String.toLowerCase(node.name) !== 'media') {
+        return Result.failVoid;
     }
-};
-const resolveColor = (declared: ReadonlyMap<string, string>, scheme: Scheme, value: string, seen: ReadonlySet<string> = new Set()): Option.Option<string> => {
+    const matched = MEDIA_SCHEME.exec(node.params.replaceAll(/\s/gu, ''))?.groups?.['scheme']?.toLowerCase();
+    return Schema.is(Scheme)(matched) ? Result.succeed({ nodes: node.nodes, scheme: matched }) : Result.failVoid;
+});
+const collectDeclarations = (nodes: readonly ChildNode[], scope?: typeof Scheme.Type): readonly (readonly [typeof Scheme.Type, string, string])[] =>
+    nodes.flatMap(
+        Match.type<ChildNode>().pipe(
+            Match.withReturnType<readonly (readonly [typeof Scheme.Type, string, string])[]>(),
+            Match.when({ type: 'decl', prop: String.startsWith('--') }, ({ prop, value }) => (scope === undefined ? Scheme.literals : [scope]).map((target) => [target, prop, value] as const)),
+            Match.when({ type: 'rule', selectors: (selectors) => selectors.some((selector) => DOCUMENT_ROOT.test(selector)) }, ({ nodes: children }) => collectDeclarations(children, scope)),
+            Match.when({ type: 'atrule', name: (name) => String.toLowerCase(name) === 'layer' }, ({ nodes: children }) => (children === undefined ? [] : collectDeclarations(children, scope))),
+            Match.whenFilter(mediaAtRule, ({ nodes: children, scheme }) => (scope === undefined || scope === scheme ? collectDeclarations(children, scheme) : [])),
+            Match.orElse(() => []),
+        ),
+    );
+const resolveColor = (declared: ReadonlyMap<string, string>, scheme: typeof Scheme.Type, value: string, seen: ReadonlySet<string> = new Set()): Option.Option<string> => {
     const token = value.trim();
-    const { call, parameters } = CSS_CALL.exec(token)?.groups ?? {};
-    if (call === undefined || parameters === undefined) {
+    const matched = CSS_CALL.exec(token)?.groups;
+    if (matched?.['call'] === undefined || matched['parameters'] === undefined) {
         return Option.some(token);
     }
-    const args = list.comma(parameters);
-    if (call.toLowerCase() === 'var') {
+    const args = list.comma(matched['parameters']);
+    if (String.toLowerCase(matched['call']) === 'var') {
         const [name, fallback] = args;
-        const resolved = name === undefined || seen.has(name) ? Option.none<string>() : Option.flatMap(Option.fromUndefinedOr(declared.get(name)), (next) => resolveColor(declared, scheme, next, new Set([...seen, name])));
-        if (Option.isSome(resolved)) {
-            return resolved;
-        }
-        return fallback === undefined ? Option.none() : resolveColor(declared, scheme, fallback, seen);
+        return Option.fromUndefinedOr(name).pipe(
+            Option.filter((key) => !seen.has(key)),
+            Option.flatMap((key) => Option.flatMap(Option.fromUndefinedOr(declared.get(key)), (next) => resolveColor(declared, scheme, next, new Set([...seen, key])))),
+            Option.orElse(() => Option.flatMap(Option.fromUndefinedOr(fallback), (next) => resolveColor(declared, scheme, next, seen))),
+        );
     }
-    if (args.length !== 2) {
-        return Option.none();
-    }
-    const branch = scheme === 'dark' ? args[1] : args[0];
-    return branch === undefined ? Option.none() : resolveColor(declared, scheme, branch, seen);
+    return Option.fromUndefinedOr(args.length === 2 ? args[scheme === 'dark' ? 1 : 0] : undefined).pipe(Option.flatMap((branch) => resolveColor(declared, scheme, branch, seen)));
 };
 const manifestSizes = <A extends { readonly sizes: unknown }>(manifest: HeadOptions['manifest'], asset: A) => (manifest === undefined ? { ...asset, sizes: [] } : asset);
-const renderAsset = (iconPath: string, asset: { readonly name: string; readonly mimeType: string; readonly buffer: () => Promise<Buffer> }) =>
-    Effect.tryPromise({ try: asset.buffer, catch: (cause) => new Cause.UnknownError(cause, `icon ${asset.name} of ${iconPath}`) }).pipe(Effect.map((source): HeadAsset => ({ name: asset.name, mimeType: asset.mimeType, source })));
-const readThemeColor = (maps: SchemeMaps, stylesheet: string, scheme: Scheme, token: string) => Effect.fromOption(Option.flatMapNullishOr(resolveColor(maps[scheme], scheme, `var(${token})`), rgb)).pipe(Effect.mapError(() => new Cause.NoSuchElementError(`${stylesheet} holds no ${scheme} color at ${token}`)));
+const readThemeColor = (declared: Readonly<Record<typeof Scheme.Type, ReadonlyMap<string, string>>>, stylesheet: string, scheme: typeof Scheme.Type, token: string) =>
+    Effect.fromOption(Option.flatMapNullishOr(resolveColor(declared[scheme], scheme, `var(${token})`), rgb), () => new Cause.NoSuchElementError(`${stylesheet} holds no ${scheme} color at ${token}`));
 const buildHeadAssets = Effect.fnUntraced(function* ({ root, base }: ResolvedConfig, { stylesheet, fill, background, icon = DEFAULT_ICON, manifest }: HeadOptions) {
     const fs = yield* FileSystem.FileSystem;
     const css = yield* fs.readFileString(resolve(root, stylesheet));
     const { nodes } = yield* Effect.try({ try: () => parse(css, { from: stylesheet }), catch: (cause) => new Cause.UnknownError(cause, `stylesheet ${stylesheet}`) });
-    const maps: SchemeMaps = { light: new Map(), dark: new Map() };
-    collectDeclarations(nodes, maps);
-    const [iconColor, light, dark] = yield* Effect.all([readThemeColor(maps, stylesheet, 'light', fill), readThemeColor(maps, stylesheet, 'light', background), readThemeColor(maps, stylesheet, 'dark', background)]);
+    const [lightEntries, darkEntries] = Array.partition(collectDeclarations(nodes), ([scheme, prop, value]) => (scheme === 'light' ? Result.succeed([prop, value] as const) : Result.fail([prop, value] as const)));
+    const declared = { light: new Map(lightEntries), dark: new Map(darkEntries) } as const;
+    const [iconColor, light, dark] = yield* Effect.all([readThemeColor(declared, stylesheet, 'light', fill), readThemeColor(declared, stylesheet, 'light', background), readThemeColor(declared, stylesheet, 'dark', background)]);
     const chrome = formatRgb(light);
     const darkChrome = formatRgb(dark);
     const painted = yield* paint([resolve(root, icon)], { color: iconColor });
@@ -133,7 +105,7 @@ const buildHeadAssets = Effect.fnUntraced(function* ({ root, base }: ResolvedCon
     });
     const iconEntries = { ...generated.favicon, ...generated.apple, ...generated.transparent, ...generated.maskable };
     const icons = yield* Effect.all(
-        Record.map(iconEntries, (asset) => renderAsset(icon, asset)),
+        Record.map(iconEntries, (asset) => Effect.tryPromise({ try: asset.buffer, catch: (cause) => new Cause.UnknownError(cause, `icon ${asset.name} of ${icon}`) }).pipe(Effect.map((source) => ({ name: asset.name, mimeType: asset.mimeType, source })))),
         { concurrency: 'unbounded' },
     );
     const links = Array.filterMap(Object.values({ ...generated.favicon, ...generated.apple }), ({ linkObject }) => (linkObject === undefined ? Result.failVoid : Result.succeed(headTag('link', Struct.omit(linkObject, ['id'])))));
@@ -147,21 +119,16 @@ const buildHeadAssets = Effect.fnUntraced(function* ({ root, base }: ResolvedCon
     }
     const href = `${base}${WEB_MANIFEST}`;
     const serialized = yield* Effect.orDie(Schema.encodeEffect(WebManifest)({ short_name: manifest.name, display: 'standalone', start_url: base, theme_color: chrome, background_color: chrome, ...manifest, ...generateManifestIconsEntry('object', generated) }));
-    const manifestAsset: HeadAsset = { name: WEB_MANIFEST, mimeType: 'application/manifest+json', source: Buffer.from(serialized) };
-    return { assets: { ...icons, [href]: manifestAsset }, tags: [...links, headTag('link', { rel: 'manifest', href }), ...themed] };
+    return { assets: { ...icons, [href]: { name: WEB_MANIFEST, mimeType: 'application/manifest+json', source: Buffer.from(serialized) } }, tags: [...links, headTag('link', { rel: 'manifest', href }), ...themed] };
 }, Effect.provide(layer));
 const serveDevAsset =
-    <E>(built: Effect.Effect<HeadOutput, E>): Connect.NextHandleFunction =>
+    <E>(built: Effect.Effect<Effect.Success<ReturnType<typeof buildHeadAssets>>, E>): Connect.NextHandleFunction =>
     (request, response, next) => {
         if ((request.method !== 'GET' && request.method !== 'HEAD') || request.url === undefined) {
             next();
             return;
         }
-        const [pathname] = request.url.split('?', 1);
-        if (pathname === undefined) {
-            next();
-            return;
-        }
+        const [pathname] = String.split(request.url, '?');
         const headOnly = request.method === 'HEAD';
         const served = Effect.map(built, ({ assets }) => Record.get(assets, pathname));
         Effect.runFork(
@@ -178,17 +145,12 @@ const serveDevAsset =
             }),
         );
     };
-const emitHeadAssets = Effect.fnUntraced(function* <E>(context: Rolldown.PluginContext, built: Effect.Effect<HeadOutput, E>) {
-    const { assets } = yield* built;
-    for (const { name, source } of Object.values(assets)) {
-        context.emitFile({ type: 'asset', fileName: name, source });
-    }
-});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const head = (options: HeadOptions): Plugin => {
     const icon = options.icon ?? DEFAULT_ICON;
+    const watched = (root: string): readonly [string, string] => [normalizePath(resolve(root, icon)), normalizePath(resolve(root, options.stylesheet))];
     const config = Deferred.makeUnsafe<ResolvedConfig>();
     const [built, invalidate] = Deferred.await(config).pipe(
         Effect.flatMap((resolved) => buildHeadAssets(resolved, options)),
@@ -202,22 +164,21 @@ const head = (options: HeadOptions): Plugin => {
             Deferred.doneUnsafe(config, Effect.succeed(resolved));
         },
         buildStart(this: Rolldown.PluginContext) {
-            const { root } = this.environment.config;
-            for (const file of watchPaths(root, icon, options.stylesheet)) {
+            for (const file of watched(this.environment.config.root)) {
                 this.addWatchFile(file);
             }
         },
         watchChange(this: Rolldown.PluginContext, id) {
-            if (watchPaths(this.environment.config.root, icon, options.stylesheet).includes(normalizePath(id))) {
+            if (watched(this.environment.config.root).includes(normalizePath(id))) {
                 Effect.runSync(invalidate);
             }
         },
         configureServer: ({ config: resolved, middlewares, watcher }) => {
-            watcher.add(watchPaths(resolved.root, icon, options.stylesheet));
+            watcher.add(watched(resolved.root));
             middlewares.use(serveDevAsset(built));
         },
         hotUpdate(this: { readonly environment: DevEnvironment }, { file, modules }) {
-            const [iconPath, stylesheetPath] = watchPaths(this.environment.config.root, icon, options.stylesheet);
+            const [iconPath, stylesheetPath] = watched(this.environment.config.root);
             if (file !== iconPath && file !== stylesheetPath) {
                 return modules;
             }
@@ -229,7 +190,13 @@ const head = (options: HeadOptions): Plugin => {
             return modules;
         },
         generateBundle(this: Rolldown.PluginContext) {
-            return Effect.runPromise(emitHeadAssets(this, built));
+            return Effect.runPromise(
+                Effect.map(built, ({ assets }) => {
+                    for (const { name, source } of Object.values(assets)) {
+                        this.emitFile({ type: 'asset', fileName: name, source });
+                    }
+                }),
+            );
         },
         transformIndexHtml: () => Effect.runPromise(Effect.map(built, Struct.get('tags'))),
     };

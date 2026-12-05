@@ -1,7 +1,7 @@
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeFileSystem';
-import { Cause, Effect, FileSystem, Function } from 'effect';
+import { Cause, Effect, FileSystem, Function, Option } from 'effect';
 import { type Plugin, searchForWorkspaceRoot, type UserConfig, type ViteBuilder } from 'vite';
 import { WebApp } from '#/app';
 
@@ -17,7 +17,7 @@ const copyClientAssets = Effect.fnUntraced(function* (source: string, targetOutD
     yield* fs.copy(source, join(targetOutDir, 'assets'), { overwrite: true });
 }, Effect.provide(layer));
 const buildNodeEnvironment = Effect.fnUntraced(function* (builder: ViteBuilder, entry: string) {
-    const target = yield* Effect.fromNullishOr(builder.environments[WebApp.bundle.environment]);
+    const target = yield* Effect.fromOption(Option.fromNullishOr(builder.environments[WebApp.bundle.environment]), () => new Cause.NoSuchElementError(`${WebApp.bundle.environment} environment missing for ${entry}`));
     if (!target.isBuilt) {
         yield* Effect.tryPromise({ try: () => builder.build(target), catch: (cause) => new Cause.UnknownError(cause, `${WebApp.bundle.environment} environment of ${entry}`) });
     }
@@ -26,43 +26,42 @@ const buildNodeEnvironment = Effect.fnUntraced(function* (builder: ViteBuilder, 
         yield* copyClientAssets(resolve(client.config.root, client.config.build.outDir), resolve(target.config.root, target.config.build.outDir));
     }
 });
-const createEnvironmentConfig = ({ build, environments, root }: UserConfig): UserConfig => {
-    const workspace = searchForWorkspaceRoot(resolve(root ?? '.'));
-    return {
-        builder: {},
-        environments: {
-            client: {
-                build: {
-                    outDir: environments?.['client']?.build?.outDir ?? join(build?.outDir ?? 'dist', 'client'),
-                },
-            },
-            [WebApp.bundle.environment]: {
-                consumer: 'server',
-                resolve: { noExternal: true },
-                build: {
-                    outDir: environments?.[WebApp.bundle.environment]?.build?.outDir ?? join(build?.outDir ?? 'dist', WebApp.bundle.environment),
-                    assetsDir: 'chunks',
-                    emptyOutDir: true,
-                    copyPublicDir: false,
-                    sourcemap: true,
-                    minify: true,
-                    target: 'esnext',
-                    rolldownOptions: {
-                        input: { [WebApp.bundle.entry]: VIRTUAL_ENTRY_ID },
-                        platform: 'node',
-                        output: { minify: { mangle: false }, sourcemapExcludeSources: true, sourcemapPathTransform: (source, map) => relative(workspace, resolve(dirname(map), source)) },
-                    },
-                },
-            },
-        },
-    };
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const nodeBundle = (entry: string): Plugin => ({
     name: '@rasm/web-hosting/vite/node',
-    config: createEnvironmentConfig,
+    config: ({ build, environments, root }): UserConfig => {
+        const workspace = searchForWorkspaceRoot(resolve(root ?? '.'));
+        return {
+            builder: {},
+            environments: {
+                client: {
+                    build: {
+                        outDir: environments?.['client']?.build?.outDir ?? join(build?.outDir ?? 'dist', 'client'),
+                    },
+                },
+                [WebApp.bundle.environment]: {
+                    consumer: 'server',
+                    resolve: { noExternal: true },
+                    build: {
+                        outDir: environments?.[WebApp.bundle.environment]?.build?.outDir ?? join(build?.outDir ?? 'dist', WebApp.bundle.environment),
+                        assetsDir: 'chunks',
+                        emptyOutDir: true,
+                        copyPublicDir: false,
+                        sourcemap: true,
+                        minify: true,
+                        target: 'esnext',
+                        rolldownOptions: {
+                            input: { [WebApp.bundle.entry]: VIRTUAL_ENTRY_ID },
+                            platform: 'node',
+                            output: { minify: { mangle: false }, sourcemapExcludeSources: true, sourcemapPathTransform: (source, map) => relative(workspace, resolve(dirname(map), source)) },
+                        },
+                    },
+                },
+            },
+        };
+    },
     resolveId: { filter: VIRTUAL_ENTRY_FILTER, handler: Function.identity },
     load: {
         filter: VIRTUAL_ENTRY_FILTER,
