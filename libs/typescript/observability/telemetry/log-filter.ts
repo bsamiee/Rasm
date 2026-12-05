@@ -71,42 +71,39 @@ class LogFilter extends Context.Service<
         );
     };
 
-    static readonly reloadable = Effect.fnUntraced(function* (
-        options: {
-            readonly level?: LogLevel.LogLevel | undefined;
-            readonly scopes?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined;
-            readonly floor?: LogLevel.LogLevel | undefined;
-        } = {},
-    ) {
-        const level = options.level ?? (yield* References.MinimumLogLevel);
-        const state = MutableRef.make<{ readonly level: LogLevel.LogLevel; readonly scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel> }>({ level, scopes: { ...options.scopes } });
-        const loggers = yield* Logger.CurrentLoggers;
-        const update: LogFilter['Service']['update'] = (rules) => {
-            const nextScopes = rules.scopes === undefined ? undefined : { ...rules.scopes };
-            return Effect.sync(() => {
-                const current = MutableRef.get(state);
-                MutableRef.set(state, { level: rules.level ?? current.level, scopes: nextScopes ?? current.scopes });
-            });
-        };
-        const service: LogFilter['Service'] = {
-            level: Effect.sync(() => MutableRef.get(state).level),
-            scopes: Effect.sync(() => ({ ...MutableRef.get(state).scopes })),
-            setLevel: (next) => update({ level: next }),
-            setScopes: (next) => update({ scopes: next }),
-            update,
-        };
-        return Layer.mergeAll(
-            Layer.succeed(LogFilter, service),
-            Layer.succeed(References.MinimumLogLevel, options.floor ?? 'All'),
-            Layer.succeed(
-                Logger.CurrentLoggers,
-                filterLoggers(loggers, (entry) => {
-                    const rules = MutableRef.get(state);
-                    return allowsEntry(entry, rules.level, rules.scopes);
-                }),
-            ),
+    static readonly reloadable = (options?: { readonly level?: LogLevel.LogLevel | undefined; readonly scopes?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined; readonly floor?: LogLevel.LogLevel | undefined }): Layer.Layer<LogFilter> =>
+        Layer.unwrap(
+            Effect.gen(function* () {
+                const level = options?.level ?? (yield* References.MinimumLogLevel);
+                const state = MutableRef.make<{ readonly level: LogLevel.LogLevel; readonly scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel> }>({ level, scopes: { ...options?.scopes } });
+                const loggers = yield* Logger.CurrentLoggers;
+                const update: LogFilter['Service']['update'] = (rules) => {
+                    const nextScopes = rules.scopes === undefined ? undefined : { ...rules.scopes };
+                    return Effect.sync(() => {
+                        const current = MutableRef.get(state);
+                        MutableRef.set(state, { level: rules.level ?? current.level, scopes: nextScopes ?? current.scopes });
+                    });
+                };
+                const service: LogFilter['Service'] = {
+                    level: Effect.sync(() => MutableRef.get(state).level),
+                    scopes: Effect.sync(() => ({ ...MutableRef.get(state).scopes })),
+                    setLevel: (next) => update({ level: next }),
+                    setScopes: (next) => update({ scopes: next }),
+                    update,
+                };
+                return Layer.mergeAll(
+                    Layer.succeed(LogFilter, service),
+                    Layer.succeed(References.MinimumLogLevel, options?.floor ?? 'All'),
+                    Layer.succeed(
+                        Logger.CurrentLoggers,
+                        filterLoggers(loggers, (entry) => {
+                            const rules = MutableRef.get(state);
+                            return allowsEntry(entry, rules.level, rules.scopes);
+                        }),
+                    ),
+                );
+            }),
         );
-    }, Layer.unwrap);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -140,9 +137,7 @@ const allowsEntry = (entry: Logger.Options<unknown>, minimum: LogLevel.LogLevel,
     return LogLevel.isGreaterThanOrEqualTo(entry.logLevel, floor);
 };
 
-const filterLogger = (allow: (entry: Logger.Options<unknown>) => boolean) => (logger: Logger.Logger<unknown, unknown>) => Logger.make((entry: Logger.Options<unknown>): unknown => (allow(entry) ? logger.log(entry) : undefined));
-
-const filterLoggers = (loggers: ReadonlySet<Logger.Logger<unknown, unknown>>, allow: (entry: Logger.Options<unknown>) => boolean) => new Set(loggers.values().map(filterLogger(allow)));
+const filterLoggers = (loggers: ReadonlySet<Logger.Logger<unknown, unknown>>, allow: (entry: Logger.Options<unknown>) => boolean) => new Set(loggers.values().map((logger) => Logger.make((entry: Logger.Options<unknown>): unknown => (allow(entry) ? logger.log(entry) : undefined))));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

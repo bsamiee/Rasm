@@ -1,4 +1,4 @@
-import { Array, Config, Effect, Formatter, Function, Layer, Logger, type LogLevel, Metric, Option, Record, Schema, SchemaTransformation, type Scope } from 'effect';
+import { Array, Config, Effect, Formatter, Function, Layer, Logger, type LogLevel, Metric, Option, type Record, Schema, SchemaTransformation, type Scope, Struct } from 'effect';
 import { Otlp, OtlpSerialization } from 'effect/observability';
 import { LogFilter } from '#/log-filter';
 import { LogRecord } from '#/log-record';
@@ -23,6 +23,8 @@ const SERIALIZATIONS = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Token = Schema.Trim.pipe(Schema.decode(SchemaTransformation.toLowerCase()));
+const NonEmptyToken = Token.check(Schema.isNonEmpty());
+const Protocol = Schema.Literals(Struct.keys(SERIALIZATIONS));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,12 +36,12 @@ const readSignalEnabled = Effect.fnUntraced(function* (signal: 'LOGS' | 'METRICS
     return hasBaseEndpoint || (yield* Effect.isSuccess(Config.URL(`OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`)));
 });
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 const applyLocal = <A, E, R>(exporter: Layer.Layer<A, E, R>, resource: Parameters<typeof LogRecord.make>[0], { level, filter, sinks }: Pick<LocalOptions, 'level' | 'filter' | 'sinks'>) => {
     const sinkLayer = LogRecord.layer(sinks ?? [Logger.withLeveledConsole(Logger.map(LogRecord.make(resource), Formatter.formatJson))]);
     return Layer.provideMerge(LogFilter.layer({ level, scopes: filter }), Layer.provideMerge(exporter, sinkLayer));
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const layer = (
     options: Omit<Parameters<typeof Otlp.layer>[0], 'loggerMergeWithExisting'> &
@@ -58,12 +60,10 @@ const layerFromConfig = (options: Omit<NonNullable<Parameters<typeof Otlp.layerF
         const disabled = yield* Config.Boolean('OTEL_SDK_DISABLED').pipe(Effect.orElseSucceed(Function.constFalse));
         const hasBaseEndpoint = !disabled && (yield* Effect.isSuccess(Config.URL('OTEL_EXPORTER_OTLP_ENDPOINT')));
         const [metrics, logs, traces] = disabled ? [false, false, false] : yield* Effect.all([readSignalEnabled('METRICS', hasBaseEndpoint), readSignalEnabled('LOGS', hasBaseEndpoint), readSignalEnabled('TRACES', hasBaseEndpoint)]);
-        const raw = metrics || logs || traces ? yield* Config.schema(Token.check(Schema.isNonEmpty()), 'OTEL_EXPORTER_OTLP_PROTOCOL').pipe(Effect.option) : Option.none();
-        const serialization = Option.flatMap(raw, (key) =>
-            Option.map(
-                Array.findFirst(Record.toEntries(SERIALIZATIONS), ([name]) => name === key),
-                ([, value]) => value,
-            ),
+        const raw = metrics || logs || traces ? yield* Config.schema(NonEmptyToken, 'OTEL_EXPORTER_OTLP_PROTOCOL').pipe(Effect.option) : Option.none();
+        const serialization = raw.pipe(
+            Option.filter(Schema.is(Protocol)),
+            Option.map((protocol) => SERIALIZATIONS[protocol]),
         );
         if (Option.isSome(raw) && Option.isNone(serialization)) {
             yield* Effect.logWarning(`OTEL_EXPORTER_OTLP_PROTOCOL unrecognized, using ${DEFAULT_PROTOCOL}`).pipe(Effect.annotateLogs({ protocol: raw.value }));

@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { type BigIntStats, closeSync, constants, fstatSync, mkdirSync, openSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import process from 'node:process';
-import { Array, ByteSize, Clock, Duration, Effect, Formatter, Logger, MutableRef, Option, Predicate, Result, Schema, SchemaTransformation } from 'effect';
+import { Array, ByteSize, Clock, Duration, Effect, Formatter, Function, Logger, MutableRef, Option, Predicate, Result, Schema, SchemaTransformation } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,19 +20,16 @@ interface LogRotation {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DEFAULTS = { size: ByteSize.mebibytes(8), age: Duration.days(1), backups: 7 };
-const LOCK_ATTEMPTS = 50;
-const STALE_LOCK_AGE = Duration.seconds(30);
-const LOCK_RETRY_WAIT = Duration.millis(10);
+const LOCK = { attempts: 50, staleAge: Duration.seconds(30), retryWait: Duration.millis(10) };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 const PositiveIntString = Schema.String.check(Schema.isPattern(/^[1-9][0-9]*$/u));
 const PositiveIntFromString = PositiveIntString.pipe(Schema.decodeTo(Schema.FiniteFromString.check(Schema.isInt())));
 const PositiveByteSize = Schema.ByteSize.check(Schema.makeFilter(ByteSize.isGreaterThan(ByteSize.zero), { expected: 'a positive byte size' }));
 const PositiveDuration = Schema.Duration.check(Schema.makeFilter((value) => Duration.isFinite(value) && Duration.isPositive(value), { expected: 'a positive finite duration' }));
 
-const Policy = Schema.Struct({ size: PositiveByteSize, age: PositiveDuration, backups: PositiveInt });
+const Policy = Schema.Struct({ size: PositiveByteSize, age: PositiveDuration, backups: Schema.Int.check(Schema.isGreaterThan(0)) });
 const Size = Schema.Trim.pipe(Schema.decodeTo(Schema.Union([Schema.ByteSizeFromString, PositiveIntString.pipe(Schema.decodeTo(Schema.BigIntFromString), Schema.decodeTo(Schema.ByteSizeFromBigInt))])), Schema.decodeTo(PositiveByteSize));
 const Age = Schema.Trim.pipe(Schema.decodeTo(Schema.Union([Schema.DurationFromString, Schema.DurationFromIsoString, PositiveIntFromString.pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.transform({ decode: Duration.seconds, encode: Duration.toSeconds })))])), Schema.decodeTo(PositiveDuration));
 const Backups = Schema.Trim.pipe(Schema.decodeTo(PositiveIntFromString));
@@ -73,15 +70,15 @@ const acquireLockFile = (rotation: LogRotation, held: DisposableStack, attempt =
         return;
     }
     const isExists = Predicate.hasProperty(opened.failure, 'code') && opened.failure.code === 'EEXIST';
-    if (!isExists || attempt + 1 >= LOCK_ATTEMPTS) {
+    if (!isExists || attempt + 1 >= LOCK.attempts) {
         throw opened.failure;
     }
     const stat = statPath(lockPath);
     const cell = sleepCell ?? new Int32Array(new SharedArrayBuffer(4));
-    if (stat !== undefined && stat.mtimeNs <= rotation.clock.currentTimeNanosUnsafe() - Duration.toNanosUnsafe(STALE_LOCK_AGE) && isSameFile(statPath(lockPath), stat)) {
+    if (stat !== undefined && stat.mtimeNs <= rotation.clock.currentTimeNanosUnsafe() - Duration.toNanosUnsafe(LOCK.staleAge) && isSameFile(statPath(lockPath), stat)) {
         rmSync(lockPath, { force: true });
     } else if (stat !== undefined) {
-        Atomics.wait(cell, 0, 0, Duration.toMillis(LOCK_RETRY_WAIT));
+        Atomics.wait(cell, 0, 0, Duration.toMillis(LOCK.retryWait));
     }
     acquireLockFile(rotation, held, attempt + 1, cell);
 };
@@ -146,38 +143,33 @@ const toLogger = Effect.fnUntraced(function* <Message>(self: Logger.Logger<Messa
     const handle = MutableRef.make<Option.Option<OpenHandle>>(Option.none());
     const disposed = MutableRef.make(false);
     const hasFailed = MutableRef.make(false);
-    const writer = yield* Effect.acquireDisposable(
-        Effect.succeed({
-            [Symbol.dispose]: () => {
-                MutableRef.set(disposed, true);
-                const held = MutableRef.getAndSet(handle, Option.none());
-                if (Option.isSome(held)) {
-                    Result.try(() => closeSync(held.value.fd));
-                }
-            },
-            log: (entry: Logger.Options<Message>) => {
-                const written = Result.try(() => {
-                    const payload = Buffer.from(`${self.log(entry)}\n`);
-                    using pending = new DisposableStack();
-                    const current = acquire(rotation, handle, BigInt(payload.byteLength), Duration.toNanosUnsafe(Duration.millis(entry.date.getTime())) - rotation.ageNs);
-                    pending.adopt(current.fd, closeSync);
-                    writeFileSync(current.fd, payload);
-                    if (!MutableRef.get(disposed)) {
-                        pending.move();
-                        MutableRef.set(handle, Option.some({ fd: current.fd, dev: current.stat.dev, ino: current.stat.ino }));
-                    }
-                });
-                if (Result.isSuccess(written)) {
-                    MutableRef.set(hasFailed, false);
-                    return;
-                }
-                if (!MutableRef.getAndSet(hasFailed, true)) {
-                    Result.try(() => process.stderr.write(`${rotation.file}: log record append failed, ${Formatter.format(written.failure)}\n`));
-                }
-            },
-        }),
-    );
-    return Logger.make(writer.log);
+    yield* Effect.sync(() => {
+        MutableRef.set(disposed, true);
+        const held = MutableRef.getAndSet(handle, Option.none());
+        if (Option.isSome(held)) {
+            Result.try(() => closeSync(held.value.fd));
+        }
+    }).pipe(Function.constant, Effect.addFinalizer);
+    return Logger.make((entry: Logger.Options<Message>) => {
+        const written = Result.try(() => {
+            const payload = Buffer.from(`${self.log(entry)}\n`);
+            using pending = new DisposableStack();
+            const current = acquire(rotation, handle, BigInt(payload.byteLength), Duration.toNanosUnsafe(Duration.millis(entry.date.getTime())) - rotation.ageNs);
+            pending.adopt(current.fd, closeSync);
+            writeFileSync(current.fd, payload);
+            if (!MutableRef.get(disposed)) {
+                pending.move();
+                MutableRef.set(handle, Option.some({ fd: current.fd, dev: current.stat.dev, ino: current.stat.ino }));
+            }
+        });
+        if (Result.isSuccess(written)) {
+            MutableRef.set(hasFailed, false);
+            return;
+        }
+        if (!MutableRef.getAndSet(hasFailed, true)) {
+            Result.try(() => process.stderr.write(`${rotation.file}: log record append failed, ${Formatter.format(written.failure)}\n`));
+        }
+    });
 });
 
 const RotatingFile = { Size, Age, Backups, toLogger } as const;

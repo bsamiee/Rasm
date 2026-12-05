@@ -261,18 +261,21 @@ const buildSession = Effect.fnUntraced(function* (config: BrowserOptions['sessio
     const provider: SessionProvider = { getSessionId: () => (MutableRef.get(state) === 'enabled' ? manager.getSessionId() : null) };
     const pending = MutableRef.make<Option.Option<Promise<void>>>(Option.none());
     const start = Effect.tryPromise({
-        try: () =>
-            Option.getOrElse(MutableRef.get(pending), () => {
-                const run = manager.start().finally(() => {
-                    MutableRef.set(pending, Option.none());
-                    const current = MutableRef.get(state);
-                    if (current !== 'starting' && current !== 'enabled') {
-                        manager.shutdown();
-                    }
-                });
-                MutableRef.set(pending, Option.some(run));
-                return run;
-            }),
+        try: () => {
+            const existing = MutableRef.get(pending);
+            if (Option.isSome(existing)) {
+                return existing.value;
+            }
+            const run = manager.start().finally(() => {
+                MutableRef.set(pending, Option.none());
+                const current = MutableRef.get(state);
+                if (current !== 'starting' && current !== 'enabled') {
+                    manager.shutdown();
+                }
+            });
+            MutableRef.set(pending, Option.some(run));
+            return run;
+        },
         catch: (cause) => new Cause.UnknownError(cause, 'browser session manager start failed'),
     }).pipe(Effect.ignore({ log: 'Warn', message: 'browser session manager start failed' }), Effect.interruptible, Effect.timeoutOption(startTimeout), Effect.asVoid);
     return {
@@ -304,17 +307,23 @@ const shutdownSdk = <Sdk extends { readonly invalidConfig?: boolean; readonly sh
           }).pipe(Effect.ignore({ log: 'Warn', message }), Effect.interruptible, Effect.timeoutOption(timeout), Effect.asVoid, Effect.ensuring(Effect.sync(() => cleanup(sdk))));
 
 const acquireSignalSdk = Effect.fnUntraced(function* <Sdk extends { readonly invalidConfig?: boolean; readonly shutdown: () => Promise<void> }, Active>(signal: 'logs' | 'traces', start: () => Sdk, cleanup: (sdk: Sdk) => void, extract: (sdk: Sdk) => Option.Option<Active>, shutdownTimeout: Duration.Input) {
-    const sdk = yield* Effect.acquireRelease(Effect.sync(start), (started) => shutdownSdk(started, shutdownTimeout, `browser ${signal} telemetry shutdown failed`, cleanup));
-    if (sdk.invalidConfig === true) {
-        yield* Effect.logWarning(`browser ${signal} SDK configuration invalid, ${signal} export disabled`);
-        return Option.none<Active>();
-    }
-    const active = extract(sdk);
-    if (Option.isNone(active)) {
-        yield* Effect.logWarning(`browser ${signal} SDK returned an incompatible provider, ${signal} export disabled`);
-        yield* shutdownSdk(sdk, shutdownTimeout, `browser ${signal} telemetry shutdown failed`, cleanup);
-    }
-    return active;
+    const acquired = yield* Effect.acquireRelease(
+        Effect.gen(function* () {
+            const sdk = start();
+            if (sdk.invalidConfig === true) {
+                yield* Effect.logWarning(`browser ${signal} SDK configuration invalid, ${signal} export disabled`);
+                return { sdk, active: Option.none<Active>() };
+            }
+            const active = extract(sdk);
+            if (Option.isNone(active)) {
+                yield* Effect.logWarning(`browser ${signal} SDK returned an incompatible provider, ${signal} export disabled`);
+                yield* shutdownSdk(sdk, shutdownTimeout, `browser ${signal} telemetry shutdown failed`, cleanup);
+            }
+            return { sdk, active };
+        }),
+        ({ sdk, active }) => (Option.isSome(active) ? shutdownSdk(sdk, shutdownTimeout, `browser ${signal} telemetry shutdown failed`, cleanup) : Effect.void),
+    );
+    return acquired.active;
 });
 
 const acquireLogsSdk = Effect.fnUntraced(function* (options: BrowserOptions, active: boolean, url: Option.Option<string>, resourceAttributes: Attributes, sharedProcessors: readonly LogRecordProcessor[], shutdownTimeout: Duration.Input) {

@@ -20,12 +20,9 @@
     "exports": {
         "./browser": "./browser.ts",
         "./log-filter": "./log-filter.ts",
-        "./log-record": "./log-record.ts",
         "./node": "./node.ts",
-        "./node-metrics": "./node-metrics.ts",
         "./os-counters": "./os-counters.ts",
         "./otlp": "./otlp.ts",
-        "./rotating-file": "./rotating-file.ts",
         "./system-log": "./system-log.ts",
         "./package.json": "./package.json"
     },
@@ -36,12 +33,9 @@
         "exports": {
             "./browser": "./dist/browser.js",
             "./log-filter": "./dist/log-filter.js",
-            "./log-record": "./dist/log-record.js",
             "./node": "./dist/node.js",
-            "./node-metrics": "./dist/node-metrics.js",
             "./os-counters": "./dist/os-counters.js",
             "./otlp": "./dist/otlp.js",
-            "./rotating-file": "./dist/rotating-file.js",
             "./system-log": "./dist/system-log.js",
             "./package.json": "./package.json"
         },

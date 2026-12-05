@@ -286,12 +286,21 @@ const layer = (options?: { readonly collect?: readonly (typeof SCOPES)[number][]
     const otel = Effect.gen(function* () {
         const meterProvider = options?.meterProvider ?? metrics.getMeterProvider();
         if (hasRuntime) {
-            const [{ registerInstrumentations }, { RuntimeNodeInstrumentation }] = yield* Effect.all([Effect.promise(() => import('@opentelemetry/instrumentation')), Effect.promise(() => import('@opentelemetry/instrumentation-runtime-node'))], { concurrency: 'unbounded' });
-            const precision = options?.monitoringPrecision;
-            yield* Effect.acquireRelease(
-                Effect.sync(() => registerInstrumentations({ instrumentations: [new RuntimeNodeInstrumentation({ enabled: false, ...(precision === undefined ? undefined : { monitoringPrecision: precision }) })], meterProvider })),
-                (unregister) => Effect.sync(unregister),
+            const loaded = yield* Effect.tryPromise({
+                try: () => Promise.all([import('@opentelemetry/instrumentation'), import('@opentelemetry/instrumentation-runtime-node')]),
+                catch: (cause) => new Cause.UnknownError(cause, 'Node runtime metrics instrumentation unavailable'),
+            }).pipe(
+                Effect.tapError((error) => Effect.logWarning('Node runtime metrics instrumentation unavailable', Cause.fail(error))),
+                Effect.option,
             );
+            if (Option.isSome(loaded)) {
+                const [{ registerInstrumentations }, { RuntimeNodeInstrumentation }] = loaded.value;
+                const precision = options?.monitoringPrecision;
+                yield* Effect.acquireRelease(
+                    Effect.sync(() => registerInstrumentations({ instrumentations: [new RuntimeNodeInstrumentation({ enabled: false, ...(precision === undefined ? undefined : { monitoringPrecision: precision }) })], meterProvider })),
+                    (unregister) => Effect.sync(unregister),
+                );
+            }
         }
         if (hasProcess || hasSystem) {
             yield* registerHostObservables(meterProvider, hasProcess, hasSystem);
