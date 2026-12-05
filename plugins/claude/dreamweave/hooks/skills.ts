@@ -1,6 +1,6 @@
 import { Mod } from '@rasm/claude-code/mod';
 import { Skills } from '@rasm/claude-code/skills';
-import { Array, Effect, Option } from 'effect';
+import { Array, Effect, Option, Result } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,11 +19,23 @@ const HEADING = '### Skill: ';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const cuts = (text: string): readonly Cut[] =>
-    Array.unfold(text.indexOf(MARKER), (at) => Option.liftPredicate([at, text.indexOf(MARKER, at + MARKER.length)] as const, () => at !== -1)).map((at) => {
-        const heading = text.lastIndexOf(HEADING, at) + HEADING.length;
-        const body = text.indexOf('\n\n', heading) + 2;
-        return { name: text.slice(heading, text.indexOf('\n', heading)), body, prefix: text.slice(body, at), at };
-    });
+    Array.filterMap(
+        Array.unfold(text.indexOf(MARKER), (at) => Option.liftPredicate([at, text.indexOf(MARKER, at + MARKER.length)] as const, () => at !== -1)),
+        (at) => {
+            const headingIdx = text.lastIndexOf(HEADING, at);
+            if (headingIdx === -1) {
+                return Result.failVoid;
+            }
+            const heading = headingIdx + HEADING.length;
+            const lineEnd = text.indexOf('\n', heading);
+            const bodyIdx = text.indexOf('\n\n', heading);
+            if (lineEnd === -1 || bodyIdx === -1 || bodyIdx + 2 > at) {
+                return Result.failVoid;
+            }
+            const body = bodyIdx + 2;
+            return Result.succeed({ name: text.slice(heading, lineEnd), body, prefix: text.slice(body, at), at });
+        },
+    );
 const whole = (cut: Cut) =>
     Skills.use((skills) => skills.text(cut.name)).pipe(
         Effect.catch((error) => Effect.as(Effect.logWarning('skill text unread, cut text kept', error).pipe(Effect.annotateLogs({ skill: cut.name })), Option.none<string>())),

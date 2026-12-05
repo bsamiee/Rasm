@@ -1,4 +1,4 @@
-import type { Args, Frozen } from 'claude-code';
+import type { Args, EventResult, Frozen } from 'claude-code';
 import { Array, Context, Data, Effect, FileSystem, Formatter, Glob, HashMap, HashSet, Layer, Option, Path, Predicate, Record, Ref, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { KeyValueStore } from 'effect/persistence';
@@ -17,8 +17,8 @@ interface Found {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const COMMAND_NAME = /^<command-name>\/(?<name>[^<]+)<\/command-name>$/gmu;
-const FRONTMATTER = /^---\r?\n(?<yaml>[^]*?)\r?\n---(?:\r?\n|$)/u;
+const COMMAND_NAME = /^<command-name>\/(?<name>[^<\s]+)<\/command-name>$/gmu;
+const FRONTMATTER = /^---\r?\n(?:---(?:\r?\n|$)|(?<yaml>[^]*?)\r?\n---(?:\r?\n|$))/u;
 const PATTERN_SEPARATOR = /\s*,\s*(?![^{]*\})/u;
 const TEXT_PREFIX = 'skill:';
 
@@ -26,25 +26,49 @@ const TEXT_PREFIX = 'skill:';
 
 const Paths = Schema.Union([Schema.String, Schema.String.pipe(Schema.Array)]);
 const Manifest = Schema.fromJsonString(Schema.Struct({ skills: Paths.pipe(Schema.optional), agents: Paths.pipe(Schema.optional) }));
-const Frontmatter = Schema.Struct({ name: Schema.String.pipe(Schema.optional), paths: Paths.pipe(Schema.optional), skills: Schema.String.pipe(Schema.Array, Schema.optional) });
+const Frontmatter = Schema.Struct({
+    name: Schema.String.pipe(Schema.NullOr, Schema.optional),
+    paths: Paths.pipe(Schema.NullOr, Schema.optional),
+    skills: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optional),
+});
 const Definition = Schema.String.pipe(
     Schema.decodeTo(Schema.Unknown, {
-        decode: SchemaGetter.transformEffect((text: string, options) =>
-            Option.match(Option.fromNullishOr(FRONTMATTER.exec(text)?.groups?.['yaml']), {
-                onNone: () => Effect.succeed({}),
-                onSome: (yaml) => Effect.mapError(Effect.fromResult(Yaml.parse(yaml)), (cause) => new SchemaIssue.InvalidValue({ message: `frontmatter: no YAML, ${Formatter.format(cause)}` }, text, options)),
-            }),
-        ),
+        decode: SchemaGetter.transformEffect((text: string, options) => {
+            const yaml = FRONTMATTER.exec(text)?.groups?.['yaml'];
+            if (yaml === undefined) {
+                return Effect.succeed({});
+            }
+            return Effect.fromResult(Yaml.parse(yaml)).pipe(
+                Effect.mapBoth({
+                    onSuccess: (parsed) => parsed ?? {},
+                    onFailure: (cause) => new SchemaIssue.InvalidValue({ message: `frontmatter: invalid YAML, ${Formatter.format(cause)}` }, text, options),
+                }),
+            );
+        }),
         encode: SchemaGetter.forbiddenEncoding,
     }),
     Schema.decodeTo(Frontmatter),
 );
 class Skill extends Data.Class<{ readonly path: Option.Option<string>; readonly paths: readonly Glob.Glob[] }> {
-    static readonly of = (path: Option.Option<string>, { paths = [] }: typeof Frontmatter.Type) => new Skill({ path, paths: (Predicate.isString(paths) ? paths.split(PATTERN_SEPARATOR) : paths).map((pattern) => Glob.make(pattern)) });
+    static readonly of = (path: Option.Option<string>, { paths }: typeof Frontmatter.Type) => {
+        const raw = paths ?? [];
+        const patterns = (Predicate.isString(raw) ? raw.split(PATTERN_SEPARATOR) : raw)
+            .map((pattern) => pattern.trim())
+            .filter(Predicate.isTruthy)
+            .map((pattern) => Glob.make(pattern));
+        return new Skill({ path, paths: patterns });
+    };
 }
-const SkillCall = Schema.Struct({ tool: Schema.Literal('Skill'), agentId: Schema.String.pipe(Schema.optional), result: Schema.Struct({ success: Schema.Literal(true), commandName: Schema.String, agentId: Schema.String.pipe(Schema.optional) }) });
+const SkillResult = Schema.Struct({
+    success: Schema.Literal(true),
+    commandName: Schema.String,
+    agentId: Schema.String.pipe(Schema.optional),
+});
 
 // --- [SERVICES] ------------------------------------------------------------------------
+
+const stateRef = Ref.makeUnsafe<State>({ loaded: HashMap.empty(), skills: {} });
+const agentsRef = Ref.makeUnsafe<Record.ReadonlyRecord<string, readonly string[]>>({});
 
 class Skills extends Context.Service<
     Skills,
@@ -53,120 +77,142 @@ class Skills extends Context.Service<
         readonly text: (skill: string) => Effect.Effect<Option.Option<string>, KeyValueStore.KeyValueStoreError>;
     }
 >()('@rasm/claude-code/session/skills') {
-    static readonly #state = Ref.makeUnsafe<State>({ loaded: HashMap.empty(), skills: {} });
-    static readonly #agents = Ref.makeUnsafe<Record.ReadonlyRecord<string, readonly string[]>>({});
-    static readonly #load = (agent: Option.Option<string>, names: Iterable<string>) => Ref.update(Skills.#state, (held) => ({ ...held, loaded: HashMap.set(held.loaded, agent, HashSet.union(Option.getOrElse(HashMap.get(held.loaded, agent), HashSet.empty<string>), HashSet.fromIterable(names))) }));
-    static readonly #read = (e: Frozen<Args<'plugin.register'>>) =>
-        Effect.gen(function* () {
-            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const { skills: folders = [], agents: files } = yield* fs.readFileString(path.join(e.root, '.claude-plugin', 'plugin.json')).pipe(
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('{}')),
-                Effect.flatMap(Schema.decodeEffect(Manifest)),
-            );
-            const agents = path.join(e.root, 'agents');
-            const [globbed, nested] = yield* Effect.all(
-                [
-                    Effect.forEach(
-                        [[e.root, 'SKILL.md'] as const, ...Array.dedupe(['skills', ...Array.ensure(folders)].map((folder) => path.resolve(e.root, folder))).map((folder) => [folder, '{SKILL.md,*/SKILL.md}'] as const)],
-                        ([folder, pattern]) => Effect.map(fs.glob(pattern, { root: folder }), (found) => [folder, found] as const),
-                        { concurrency: 'unbounded' },
-                    ),
-                    files === undefined ? fs.glob('**/*.md', { root: agents }) : Effect.succeed([]),
-                ],
-                { concurrency: 'unbounded' },
-            );
-            const decode = (kind: 'skills' | 'agents', found: readonly Found[]) => {
-                const provided = HashSet.fromIterable(e.provides[kind]);
-                return Effect.map(
-                    Effect.filterMapEffect(
-                        found,
-                        ({ file, name }) =>
-                            fs.readFileString(file).pipe(
-                                Effect.flatMap(Schema.decodeEffect(Definition)),
-                                Effect.map((read) => Result.succeed([name(read), file, read] as const)),
-                                Effect.catchCause((cause) => Effect.as(Effect.logWarning('frontmatter unread', cause).pipe(Effect.annotateLogs({ plugin: e.name, file })), Result.failVoid)),
-                            ),
-                        { concurrency: 'unbounded' },
-                    ),
-                    Array.filter(([named]) => e.unread.includes(kind) || HashSet.has(provided, named)),
-                );
-            };
-            const [skills, types] = yield* Effect.all(
-                [
-                    decode(
-                        'skills',
-                        globbed.flatMap(([folder, found]): readonly Found[] =>
-                            found.includes('SKILL.md') ? [{ file: path.join(folder, 'SKILL.md'), name: ({ name = path.basename(folder) }) => (name.startsWith(`${e.name}:`) ? name : `${e.name}:${name}`) }] : found.map((file) => ({ file: path.join(folder, file), name: () => `${e.name}:${path.dirname(file)}` })),
-                        ),
-                    ),
-                    decode('agents', [
-                        ...nested.map((file): Found => ({ file: path.join(agents, file), name: ({ name = path.basename(file, '.md') }) => [e.name, ...file.split('/').slice(0, -1), name].join(':') })),
-                        ...Array.ensure(files ?? []).map((file): Found => ({ file: path.resolve(e.root, file), name: ({ name = path.basename(file, '.md') }) => `${e.name}:${name}` })),
-                    ]),
-                ],
-                { concurrency: 'unbounded' },
-            );
-            yield* Ref.update(Skills.#state, (held) => ({ ...held, skills: { ...held.skills, ...Record.fromEntries(skills.map(([name, at, read]) => [name, Skill.of(Option.some(at), read)])) } }));
-            yield* Ref.update(Skills.#agents, (held) => ({ ...held, ...Record.fromEntries(types.map(([name, , { skills: preloaded = [] }]) => [name, preloaded])) }));
-        }).pipe(
-            Effect.catchCause((cause) => Effect.logWarning('skills unread', cause).pipe(Effect.annotateLogs({ plugin: e.name, root: e.root }))),
-            Effect.when(Path.Path.useSync((path) => path.isAbsolute(e.root))),
-        );
     static readonly mod: Mod<Skills> = {
         layer: Layer.effect(
             Skills,
-            KeyValueStore.KeyValueStore.useSync((store) => ({
-                state: Ref.get(Skills.#state),
-                text: (name: string) => Effect.map(KeyValueStore.prefix(store, TEXT_PREFIX).get(name), Option.fromUndefinedOr),
-            })),
+            KeyValueStore.KeyValueStore.useSync((store) => {
+                const texts = KeyValueStore.prefix(store, TEXT_PREFIX);
+                return {
+                    state: Ref.get(stateRef),
+                    text: (name: string) => Effect.map(texts.get(name), Option.fromUndefinedOr),
+                };
+            }),
         ),
         hooks: {
             'session.end': (e, next) =>
-                Effect.andThen(
-                    Ref.update(Skills.#state, (held) => ({ ...held, loaded: HashMap.empty() })),
+                Effect.ensuring(
                     next(e),
+                    Ref.update(stateRef, (held) => ({ ...held, loaded: HashMap.empty() })),
                 ),
-            'plugin.register': (e, next) => Effect.tap(next(e), ({ refuse }) => Effect.when(Skills.#read(e), Effect.succeed(refuse === undefined))),
-            'turn.start': (e, next) =>
-                Effect.andThen(
-                    Skills.#load(
-                        Option.fromUndefinedOr(e.agentId),
-                        e.text.matchAll(COMMAND_NAME).flatMap(({ groups }) => Option.toArray(Option.fromUndefinedOr(groups?.['name']))),
-                    ),
-                    next(e),
-                ),
-            'agent.register': (e, next) => Effect.tap(next(e), ({ value }) => Effect.forEach(Option.toArray(Option.fromUndefinedOr(value)), ({ agent }) => Ref.update(Skills.#agents, (held) => ({ ...held, [agent]: e.skills ?? [] })), { discard: true })),
-            'agent.spawn': (e, next) =>
-                Effect.tap(next(e), (spawned) =>
-                    Effect.gen(function* () {
-                        const [{ loaded }, types] = yield* Effect.all([Ref.get(Skills.#state), Ref.get(Skills.#agents)]);
-                        const preloaded = e.fork ? Option.getOrElse(HashMap.get(loaded, Option.fromUndefinedOr(e.parentAgentId)), HashSet.empty<string>) : (types[e.subagentType] ?? []);
-                        yield* Effect.forEach(Option.toArray(Option.fromUndefinedOr(spawned.agentId)), (agentId) => Skills.#load(Option.some(agentId), preloaded), { discard: true });
-                    }),
-                ),
-            'tool.call': (e, next) =>
-                Effect.tap(next(e), (answer) =>
-                    Option.match(Schema.decodeUnknownOption(SkillCall)({ ...answer, tool: e.tool, agentId: e.agentId }), {
-                        onNone: () => Effect.void,
-                        onSome: ({ agentId, result }) => Skills.#load(Option.fromUndefinedOr(result.agentId ?? agentId), [result.commandName]),
-                    }),
-                ),
-            'skill.prompt': (e, next) =>
-                Effect.tap(next(e), ({ text }) =>
-                    Effect.all(
-                        [
-                            Schema.decodeEffect(Frontmatter)(e.frontmatter).pipe(Effect.flatMap((read) => Ref.update(Skills.#state, (held) => ({ ...held, skills: { ...held.skills, [e.skill]: Skill.of(Option.fromUndefinedOr(e.path), read) } })))),
-                            KeyValueStore.KeyValueStore.use((store) => KeyValueStore.prefix(store, TEXT_PREFIX).set(e.skill, text)),
-                        ],
-                        {
-                            concurrency: 'unbounded',
-                            discard: true,
-                        },
-                    ).pipe(Effect.catchCause((cause) => Effect.logWarning('skill unrecorded', cause).pipe(Effect.annotateLogs({ skill: e.skill })))),
-                ),
+            'plugin.register': (e, next) => Effect.tap(next(e), ({ refuse }) => (refuse === undefined ? readPlugin(e) : Effect.void)),
+            'turn.start': (e, next) => Effect.andThen(recordTurnCommands(e), next(e)),
+            'agent.register': (e, next) => Effect.tap(next(e), ({ value }) => (value === undefined ? Effect.void : Ref.update(agentsRef, Record.set(value.agent, e.skills ?? [])))),
+            'agent.spawn': (e, next) => Effect.tap(next(e), ({ agentId }) => (agentId === undefined ? Effect.void : recordSpawn(e, agentId))),
+            'tool.call': (e, next) => Effect.tap(next(e), (answer) => (e.tool === 'Skill' ? recordSkillCall(e, answer) : Effect.void)),
+            'skill.prompt': (e, next) => Effect.tap(next(e), ({ text }) => recordSkillPrompt(e, text)),
         },
     };
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const recordLoaded = (agent: Option.Option<string>, names: readonly string[]) => {
+    if (!Array.isReadonlyArrayNonEmpty(names)) {
+        return Effect.void;
+    }
+    return Ref.update(stateRef, (held) => ({
+        ...held,
+        loaded: HashMap.set(held.loaded, agent, HashSet.union(Option.getOrElse(HashMap.get(held.loaded, agent), HashSet.empty<string>), HashSet.fromIterable(names))),
+    }));
+};
+const recordTurnCommands = (e: Frozen<Args<'turn.start'>>) => {
+    const names = e.text
+        .matchAll(COMMAND_NAME)
+        .flatMap(({ groups }) => Option.toArray(Option.fromUndefinedOr(groups?.['name'])))
+        .toArray();
+    return recordLoaded(Option.fromUndefinedOr(e.agentId), names);
+};
+const recordSpawn = Effect.fnUntraced(function* (e: Frozen<Args<'agent.spawn'>>, agentId: string) {
+    if (e.fork) {
+        const parent = Option.fromUndefinedOr(e.parentAgentId);
+        const child = Option.some(agentId);
+        yield* Ref.update(stateRef, (held) => {
+            const inherited = Option.getOrElse(HashMap.get(held.loaded, parent), HashSet.empty<string>);
+            return HashSet.size(inherited) === 0 ? held : { ...held, loaded: HashMap.set(held.loaded, child, HashSet.union(Option.getOrElse(HashMap.get(held.loaded, child), HashSet.empty<string>), inherited)) };
+        });
+        return;
+    }
+    const types = yield* Ref.get(agentsRef);
+    yield* recordLoaded(Option.some(agentId), types[e.subagentType] ?? []);
+});
+const recordSkillCall = (e: Frozen<Args<'tool.call'>>, answer: EventResult<'tool.call'>) => {
+    if (answer.deny !== undefined || answer.isError === true) {
+        return Effect.void;
+    }
+    const decoded = Schema.decodeUnknownOption(SkillResult)(answer.result);
+    if (Option.isNone(decoded)) {
+        return Effect.void;
+    }
+    const { agentId, commandName } = decoded.value;
+    return recordLoaded(Option.fromUndefinedOr(agentId ?? e.agentId), [commandName]);
+};
+const recordSkillPrompt = Effect.fnUntraced(function* (e: Frozen<Args<'skill.prompt'>>, text: string) {
+    const store = yield* KeyValueStore.KeyValueStore;
+    const recordMeta = Schema.decodeEffect(Frontmatter)(e.frontmatter).pipe(
+        Effect.flatMap((read) => Ref.update(stateRef, (held) => ({ ...held, skills: Record.set(held.skills, e.skill, Skill.of(Option.fromUndefinedOr(e.path), read)) }))),
+        Effect.catchCause((cause) => Effect.logWarning('skill frontmatter unrecorded', cause).pipe(Effect.annotateLogs({ skill: e.skill }))),
+    );
+    const recordText = KeyValueStore.prefix(store, TEXT_PREFIX)
+        .set(e.skill, text)
+        .pipe(Effect.catchCause((cause) => Effect.logWarning('skill text unrecorded', cause).pipe(Effect.annotateLogs({ skill: e.skill }))));
+    yield* Effect.all([recordMeta, recordText], { concurrency: 'unbounded', discard: true });
+});
+const readOneDefinition = (fs: FileSystem.FileSystem, plugin: string, { file, name }: Found) =>
+    fs.readFileString(file).pipe(
+        Effect.flatMap(Schema.decodeEffect(Definition)),
+        Effect.map((read) => Result.succeed([name(read), file, read] as const)),
+        Effect.catchCause((cause) => Effect.as(Effect.logWarning('frontmatter unread', cause).pipe(Effect.annotateLogs({ plugin, file })), Result.failVoid)),
+    );
+const decodeDefinitions = (fs: FileSystem.FileSystem, e: Frozen<Args<'plugin.register'>>, kind: 'skills' | 'agents', found: readonly Found[]) => {
+    const provided = HashSet.fromIterable(e.provides[kind]);
+    const includeAll = e.unread.includes(kind);
+    return Effect.filterMapEffect(found, (entry) => readOneDefinition(fs, e.name, entry), { concurrency: 'unbounded' }).pipe(Effect.map(Array.filter(([named]) => includeAll || HashSet.has(provided, named))));
+};
+const resolveName = (declared: string | null | undefined, fallback: string) => (declared !== undefined && declared !== null && declared !== '' ? declared : fallback);
+const skillName =
+    (plugin: string, fallback: string) =>
+    ({ name }: typeof Frontmatter.Type) => {
+        const resolved = resolveName(name, fallback);
+        return resolved.startsWith(`${plugin}:`) ? resolved : `${plugin}:${resolved}`;
+    };
+const collectSkillEntries = (path: Path.Path, plugin: string, globbed: readonly (readonly [string, readonly string[]])[]): readonly Found[] =>
+    globbed.flatMap(([folder, found]): readonly Found[] =>
+        found.map((file): Found => ({
+            file: path.join(folder, file),
+            name: skillName(plugin, file === 'SKILL.md' ? path.basename(folder) : path.dirname(file)),
+        })),
+    );
+const collectAgentEntries = (path: Path.Path, e: Frozen<Args<'plugin.register'>>, agentsDir: string, nested: readonly string[], files: typeof Paths.Type | undefined): readonly Found[] => [
+    ...nested.map((file): Found => ({ file: path.join(agentsDir, file), name: ({ name }) => [e.name, ...file.split('/').slice(0, -1), resolveName(name, path.basename(file, '.md'))].join(':') })),
+    ...Array.ensure(files ?? []).map((file): Found => ({ file: path.resolve(e.root, file), name: ({ name }) => `${e.name}:${resolveName(name, path.basename(file, '.md'))}` })),
+];
+const globSkillFolder =
+    (fs: FileSystem.FileSystem) =>
+    ([folder, pattern]: readonly [string, string]) =>
+        Effect.map(fs.glob(pattern, { root: folder }), (found) => [folder, found] as const);
+const readPlugin = Effect.fnUntraced(
+    function* (e: Frozen<Args<'plugin.register'>>) {
+        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        if (!path.isAbsolute(e.root)) {
+            return;
+        }
+        const { skills: folders = [], agents: files } = yield* fs.readFileString(path.join(e.root, '.claude-plugin', 'plugin.json')).pipe(
+            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('{}')),
+            Effect.flatMap(Schema.decodeEffect(Manifest)),
+        );
+        const agentsDir = path.join(e.root, 'agents');
+        const resolvedFolders = Array.dedupe(['skills', ...Array.ensure(folders)].map((folder) => path.resolve(e.root, folder)));
+        const rootGlob: readonly (readonly [string, string])[] = resolvedFolders.includes(e.root) ? [] : [[e.root, 'SKILL.md']];
+        const skillGlobs: readonly (readonly [string, string])[] = [...rootGlob, ...resolvedFolders.map((folder) => [folder, '{SKILL.md,*/SKILL.md}'] as const)];
+        const [globbed, nested] = yield* Effect.all([Effect.forEach(skillGlobs, globSkillFolder(fs), { concurrency: 'unbounded' }), files === undefined ? fs.glob('**/*.md', { root: agentsDir }) : Effect.succeed([])], { concurrency: 'unbounded' });
+        const [skills, types] = yield* Effect.all([decodeDefinitions(fs, e, 'skills', collectSkillEntries(path, e.name, globbed)), decodeDefinitions(fs, e, 'agents', collectAgentEntries(path, e, agentsDir, nested, files))], { concurrency: 'unbounded' });
+        const registeredSkills = Record.fromEntries(skills.map(([name, at, read]) => [name, Skill.of(Option.some(at), read)]));
+        const registeredAgents = Record.fromEntries(types.map(([name, , { skills: preloaded }]) => [name, preloaded ?? []]));
+        yield* Ref.update(stateRef, (held) => ({ ...held, skills: { ...held.skills, ...registeredSkills } }));
+        yield* Ref.update(agentsRef, (held) => ({ ...held, ...registeredAgents }));
+    },
+    (effect, e) => Effect.catchCause(effect, (cause) => Effect.logWarning('skills unread', cause).pipe(Effect.annotateLogs({ plugin: e.name, root: e.root }))),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
