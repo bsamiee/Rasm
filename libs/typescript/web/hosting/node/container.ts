@@ -9,8 +9,11 @@ import { HostingError } from '#/error';
 
 const MOUNT = '/data';
 const ARCH_MAP = { amd64: 'x64', arm64: 'arm64' } as const;
-const CHECKSUM = /^sha256:[0-9a-f]{64}$/u;
-const RESERVED_VARS: ReadonlySet<string> = new Set(['PORT', WebApp.environmentVariable]);
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const PositivePort = Schema.Port.check(Schema.isGreaterThan(0));
+const Checksum = Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/u));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -31,57 +34,47 @@ const planContainer = Effect.fn('planContainer')(function* ({
         readonly checksums?: Readonly<Record<(typeof ARCH_MAP)[keyof typeof ARCH_MAP], `sha256:${string}`>>;
     };
 }) {
-    if (!Schema.is(Schema.Port)(port) || port <= 0) {
-        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, 'port')();
-    }
-    const reserved = Record.keys(app.env).find((variable) => RESERVED_VARS.has(variable));
-    if (reserved !== undefined) {
-        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, reserved)();
+    yield* Schema.decodeEffect(PositivePort)(port).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, 'port')));
+    if (Record.has(app.env, 'PORT')) {
+        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, 'PORT')();
     }
     const parsedVersion = yield* Schema.decodeEffect(Schema.SemVerFromString)(String.replace(/^v/u, '')(runtime?.version ?? process.version)).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, 'runtime.version')));
     const version = `v${SemVer.format(parsedVersion)}`;
-    if (runtime?.checksums !== undefined) {
-        for (const [arch, checksum] of Record.toEntries(runtime.checksums)) {
-            if (!CHECKSUM.test(checksum)) {
-                return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, `runtime.checksums.${arch}`)();
-            }
-        }
-    }
-    const releaseBase = yield* runtime?.sourceBase === undefined
-        ? Effect.succeed(new URL(version === process.version && process.release.sourceUrl !== undefined ? process.release.sourceUrl : `https://nodejs.org/download/release/${version}/`))
-        : Schema.decodeEffect(Schema.URLFromString)(runtime.sourceBase).pipe(
-              Effect.mapBoth({
-                  onSuccess: (url) => {
-                      const normalized = new URL(url.href);
-                      if (!normalized.pathname.endsWith('/')) {
-                          normalized.pathname = `${normalized.pathname}/`;
-                      }
-                      return normalized;
-                  },
-                  onFailure: HostingError.of({ _tag: 'InvalidConfiguration' }, 'runtime.sourceBase'),
-              }),
-          );
+    yield* Effect.forEach(runtime?.checksums === undefined ? [] : Record.toEntries(runtime.checksums), ([arch, checksum]) => Schema.decodeEffect(Checksum)(checksum).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, `runtime.checksums.${arch}`))), { discard: true });
+    const releaseBase =
+        runtime?.sourceBase === undefined
+            ? new URL(version === process.version && process.release.sourceUrl !== undefined ? process.release.sourceUrl : `https://nodejs.org/download/release/${version}/`)
+            : yield* Schema.decodeEffect(Schema.URLFromString)(runtime.sourceBase).pipe(
+                  Effect.mapBoth({
+                      onSuccess: (url) => (url.pathname.endsWith('/') ? url : new URL(`${url.pathname}/${url.search}${url.hash}`, url)),
+                      onFailure: HostingError.of({ _tag: 'InvalidConfiguration' }, 'runtime.sourceBase'),
+                  }),
+              );
     const { protect } = WebApp.environments[environment];
     const bucketEntries = Record.filter(app.env, WebApp.Binding.$is('Bucket'));
-    const unsupportedInfrequent = Record.collect(bucketEntries, (variable, { infrequentAccess }) => (infrequentAccess !== undefined && !Record.isEmptyRecord(infrequentAccess) ? [`env.${variable}.infrequentAccess`] : [])).flat();
+    const sqliteEntries = Record.filter(app.env, WebApp.Binding.$is('Sqlite'));
+    const unsupportedInfrequent = Record.collect(
+        Record.filter(bucketEntries, ({ infrequentAccess }) => infrequentAccess !== undefined && !Record.isEmptyRecord(infrequentAccess)),
+        (variable) => `env.${variable}.infrequentAccess`,
+    );
     if (Array.isArrayNonEmpty(unsupportedInfrequent)) {
         return yield* HostingError.of({ _tag: 'UnsupportedConfiguration', fields: unsupportedInfrequent }, app.name)();
     }
-    const variables = yield* Effect.all(
+    const secretVariables = yield* Effect.all(
         Record.filterMap(app.env, (binding, variable) =>
             WebApp.Binding.$match(binding, {
-                Sqlite: () => Result.succeed(Effect.succeed(join(MOUNT, variable, 'database.sqlite'))),
-                Bucket: () => Result.succeed(Effect.succeed(app.resourceName(environment, variable))),
                 Postgres: () => Result.succeed(Config.Redacted(variable)),
-                Kv: () => Result.succeed(HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: 'Kv' }, app.name)()),
                 Secret: () => Result.succeed(Config.Redacted(variable)),
+                Kv: () => Result.succeed(HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: binding._tag }, app.name)()),
+                Sqlite: () => Result.failVoid,
+                Bucket: () => Result.failVoid,
                 Text: () => Result.failVoid,
                 Json: () => Result.failVoid,
             }),
         ),
         { concurrency: 'unbounded' },
     );
-    const volumes = Record.collect(Record.filter(app.env, WebApp.Binding.$is('Sqlite')), (variable) => ({
+    const volumes = Record.collect(sqliteEntries, (variable) => ({
         name: app.resourceName(environment, variable),
         target: join(MOUNT, variable),
         protect,
@@ -108,7 +101,7 @@ const planContainer = Effect.fn('planContainer')(function* ({
                 `EXPOSE ${port}`,
                 'STOPSIGNAL SIGTERM',
                 'USER node',
-                'ENTRYPOINT ["node", "--enable-source-maps"]',
+                'ENTRYPOINT ["node"]',
                 `CMD ["${WebApp.bundle.entry}.js"]`,
                 '',
             ].join('\n'),
@@ -125,7 +118,9 @@ const planContainer = Effect.fn('planContainer')(function* ({
             ] as const,
         },
         env: {
-            ...variables,
+            ...Record.map(sqliteEntries, (_, variable) => join(MOUNT, variable, 'database.sqlite')),
+            ...Record.map(bucketEntries, (_, variable) => app.resourceName(environment, variable)),
+            ...secretVariables,
             PORT: `${port}`,
             [WebApp.environmentVariable]: environment,
         },
