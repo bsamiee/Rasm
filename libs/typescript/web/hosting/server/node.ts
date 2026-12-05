@@ -5,7 +5,7 @@ import { layer as fileSystem } from '@effect/platform-node/NodeFileSystem';
 import { layerConfig } from '@effect/platform-node/NodeHttpServer';
 import { NodeTelemetry } from '@rasm/telemetry/node';
 import { Config, ConfigProvider, Effect, Layer, type Record } from 'effect';
-import { HttpEffect, HttpMiddleware, HttpRouter, HttpServerResponse, HttpStaticServer } from 'effect/http';
+import { HttpEffect, HttpMiddleware, HttpRouter, HttpServerResponse, HttpStaticServer, HttpStatus } from 'effect/http';
 import { WebApp } from '#/app';
 import { mount } from '#/server/mount';
 
@@ -27,23 +27,15 @@ const runtime: Parameters<typeof mount>[1] = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err>(app: WebApp<E>, routes: Parameters<typeof mount<E, A, Err>>[2]) => {
-    const application = Layer.unwrap(
-        Effect.gen(function* () {
-            const root = join(process.argv[1] === undefined ? process.cwd() : dirname(process.argv[1]), 'assets');
-            const templateFiles = yield* HttpStaticServer.make({ root });
-            const publicFiles = yield* HttpStaticServer.make({ root, index: undefined });
-            return Layer.mergeAll(
-                mount(app, runtime, routes, { fetch: HttpEffect.toWebHandler(templateFiles) }),
-                HttpRouter.add('GET', WebApp.bundle.readiness, HttpServerResponse.empty().pipe(Effect.succeed, HttpMiddleware.withLoggerDisabled)),
-                HttpRouter.add('GET', '/index.html', HttpServerResponse.redirect('/', { status: 308 })),
-                HttpRouter.add('GET', '/*', publicFiles),
-            );
-        }),
+    const root = join(process.argv[1] === undefined ? process.cwd() : dirname(process.argv[1]), 'assets');
+    const env = ConfigProvider.fromEnv();
+    const application = Layer.mergeAll(
+        Layer.unwrap(Effect.map(HttpStaticServer.make({ root }), (files) => mount(app, runtime, routes, { fetch: HttpEffect.toWebHandler(files) }))),
+        HttpRouter.add('GET', WebApp.bundle.readiness, HttpServerResponse.empty()).pipe(Layer.provide(HttpRouter.disableLogger)),
+        HttpRouter.add('GET', '/index.html', HttpServerResponse.redirect('/', { status: HttpStatus.fromLiteral('PermanentRedirect') })),
+        HttpStaticServer.layer({ root, index: undefined }),
     );
-    const telemetry = NodeTelemetry.layerFromConfig({ resource: { serviceName: app.name }, target: 'stderr' }).pipe(
-        Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv().pipe(ConfigProvider.nested(app.name), ConfigProvider.constantCase, ConfigProvider.orElse(ConfigProvider.fromEnv())))),
-        Layer.provide(fileSystem),
-    );
+    const telemetry = NodeTelemetry.layerFromConfig({ resource: { serviceName: app.name }, target: 'stderr' }).pipe(Layer.provide(ConfigProvider.layer(env.pipe(ConfigProvider.nested(app.name), ConfigProvider.constantCase, ConfigProvider.orElse(env)))), Layer.provide(fileSystem));
     return HttpRouter.serve(application).pipe(Layer.provide([HttpMiddleware.layerTracerDisabledForUrls([WebApp.bundle.readiness]), layerConfig(createServer, { port: Config.Port('PORT') })]), Layer.provide(telemetry), Layer.launch);
 };
 

@@ -18,24 +18,15 @@ const WorkerBinding = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readBinding = <K extends keyof typeof WorkerBinding>(kind: K, variable: string) => Effect.sync((): unknown => Reflect.get(env, variable)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(WorkerBinding[kind])));
+const readBinding = <K extends keyof typeof WorkerBinding>(kind: K, variable: string) => Effect.suspend(() => Schema.decodeUnknownEffect(WorkerBinding[kind])(Reflect.get(env, variable)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err>(app: WebApp<E>, routes: Parameters<typeof mount<E, A, Err, HttpRouter.Request<'Requires', InstanceType<typeof Worker.Execution>> | HttpRouter.Request<'GlobalRequires', InstanceType<typeof Worker.Execution>>>>[2]) => {
     const runtime: Parameters<typeof mount>[1] = {
-        sqlite: Effect.fnUntraced(function* (variable) {
-            const db = yield* readBinding('sqlite', variable);
-            return D1.layer({ db });
-        }),
-        bucket: Effect.fnUntraced(function* (variable) {
-            const [mode, bucket] = yield* Effect.all([Config.Literals(Struct.keys(WebApp.modes), WebApp.bundle.mode), readBinding('bucket', variable)]);
-            return r2Storage({ bucket, name: app.resource(mode, variable) });
-        }),
-        postgres: Effect.fnUntraced(function* (variable) {
-            const { connectionString } = yield* readBinding('postgres', variable);
-            return Redacted.make(connectionString);
-        }),
+        sqlite: (variable) => Effect.map(readBinding('sqlite', variable), (db) => D1.layer({ db })),
+        bucket: (variable) => Effect.zipWith(Config.Literals(Struct.keys(WebApp.modes), WebApp.bundle.mode), readBinding('bucket', variable), (mode, bucket) => r2Storage({ bucket, name: app.resource(mode, variable) })),
+        postgres: (variable) => Effect.map(readBinding('postgres', variable), ({ connectionString }) => Redacted.make(connectionString)),
     };
     const application = Layer.unwrap(Effect.map(readBinding('assets', 'ASSETS'), (assets) => mount(app, runtime, routes, assets))).pipe(Layer.provide(HttpServer.layerServices));
     return Worker(Worker.telemetry({ resource: { serviceName: app.name } }), Worker.fetch(application));
