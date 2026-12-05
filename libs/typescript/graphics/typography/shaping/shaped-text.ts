@@ -1,7 +1,7 @@
 import { Array, Effect, Equal, Function, Number, Option, Order, Record, Schema, SchemaGetter, SchemaIssue, Struct, Tuple, UndefinedOr } from 'effect';
 import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, otTagToLanguage, otTagToScript, shape } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
-import { Tag } from '#/font/tables';
+import { Tag } from '#/font/tag';
 import { Span } from '#/shaping/segmentation';
 import { TextStyle } from '#/style/text';
 

@@ -1,30 +1,23 @@
-import { Array, Effect, Predicate, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const GLYPH_ID_MASK = 0xff_ff;
-const TAG_LENGTH = 4;
-const PRINTABLE_ASCII = /^[\u{20}-\u{7E}]+$/u;
+import { Array, Effect, Number, Option, Predicate, Schema, SchemaGetter, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Tag = Schema.String.check(Schema.isBetweenLength(1, TAG_LENGTH), Schema.isPattern(PRINTABLE_ASCII)).pipe(Schema.decodeTo(Schema.String.check(Schema.isBetweenLength(TAG_LENGTH, TAG_LENGTH)), SchemaTransformation.transform({ decode: String.padEnd(TAG_LENGTH), encode: String.trimEnd })));
 const decoded = <From extends Schema.Top, To extends Schema.Top>(from: From, to: To, decode: (value: From['Type']) => To['Encoded']) => from.pipe(Schema.decodeTo(to, { decode: SchemaGetter.transform(decode), encode: SchemaGetter.forbiddenEncoding }));
 const Glyphs = Schema.Array(Schema.Int);
 const LazyArray = Schema.Struct({ get: Schema.declare((value): value is (index: number) => unknown => Predicate.isFunction(value)), toArray: Schema.declare((value): value is () => readonly unknown[] => Predicate.isFunction(value)) }).pipe(Schema.is, Schema.declare);
 const Items = decoded(LazyArray, Schema.Array(Schema.Unknown), (lazy) => lazy.toArray());
-const Coverage = decoded(Schema.Union([Schema.Struct({ version: Schema.Literal(1), glyphs: Glyphs }), Schema.Struct({ version: Schema.Literal(2), rangeRecords: Schema.Array(Schema.Struct(Struct.Record(['start', 'end'], Schema.Int))) })]), Glyphs, (coverage) =>
-    coverage.version === 1 ? coverage.glyphs : coverage.rangeRecords.flatMap(({ start, end }) => Array.range(start, end)),
-);
+const RangeRecord = decoded(Schema.Struct(Struct.Record(['start', 'end'], Schema.Int)), Glyphs, ({ start, end }) => (start <= end ? Array.range(start, end) : []));
+const Coverage = decoded(Schema.Union([Schema.Struct({ version: Schema.Literal(1), glyphs: Glyphs }), Schema.Struct({ version: Schema.Literal(2), rangeRecords: Schema.Array(RangeRecord) })]), Glyphs, (coverage) => (coverage.version === 1 ? coverage.glyphs : coverage.rangeRecords.flat()));
 class Substitution extends Schema.Opaque<Substitution>()(Schema.Struct({ coverage: Glyphs, alternates: Schema.Array(Glyphs) })) {}
 const Subtable: Schema.Codec<Substitution, unknown> = Schema.Union([
-    decoded(Schema.Struct({ coverage: Coverage, deltaGlyphID: Schema.Int }), Substitution, ({ coverage, deltaGlyphID }) => ({ coverage, alternates: coverage.map((glyph) => [(glyph + deltaGlyphID) & GLYPH_ID_MASK]) })),
-    decoded(Schema.Struct({ coverage: Coverage, substitute: Items.pipe(Schema.decodeTo(Schema.Array(Schema.Int))) }), Substitution, ({ coverage, substitute }) => ({ coverage, alternates: substitute.map(Array.of) })),
+    decoded(Schema.Struct({ coverage: Coverage, deltaGlyphID: Schema.Int }), Substitution, ({ coverage, deltaGlyphID }) => ({ coverage, alternates: Array.fromIterable(new Uint16Array(coverage.map(Number.sum(deltaGlyphID)))).map(Array.of) })),
+    decoded(Schema.Struct({ coverage: Coverage, substitute: Items.pipe(Schema.decodeTo(Glyphs)) }), Substitution, ({ coverage, substitute }) => ({ coverage, alternates: substitute.map(Array.of) })),
     decoded(Schema.Struct({ coverage: Coverage, alternateSet: Items.pipe(Schema.decodeTo(Schema.Array(Glyphs))) }), Substitution, ({ coverage, alternateSet }) => ({ coverage, alternates: alternateSet })),
     decoded(Schema.Struct({ extension: Schema.suspend(() => Subtable) }), Substitution, Struct.get('extension')),
     decoded(Schema.Struct({ coverage: Coverage }), Substitution, ({ coverage }) => ({ coverage, alternates: [] })),
     decoded(Schema.Struct({}), Substitution, () => ({ coverage: [], alternates: [] })),
 ]);
+const Lookups = Schema.Array(Schema.Struct({ subTables: Schema.Array(Subtable) }));
 class Tables extends Schema.Opaque<Tables, { readonly brand: unique symbol }>()(
     Schema.Struct({
         directory: Schema.Struct({ tables: Schema.Record(Schema.String, Schema.Struct(Struct.Record(['offset', 'length'], Schema.Int))) }),
@@ -36,9 +29,14 @@ class Tables extends Schema.Opaque<Tables, { readonly brand: unique symbol }>()(
         JSTF: Schema.Struct({ scriptList: Schema.Array(Schema.Struct({ tag: Schema.String, script: Schema.Struct({ extenderGlyphs: Schema.Int.pipe(Schema.Array, Schema.OptionFromNullOr) }) })) }).pipe(Schema.withDecodingDefault(Effect.succeed({ scriptList: [] }))),
         fvar: Schema.Struct({ instance: Schema.Array(Schema.Struct({ nameID: Schema.Int, coord: Schema.Array(Schema.Finite), postscriptNameID: Schema.OptionFromOptionalKey(Schema.Int) })) }).pipe(Schema.withDecodingDefault(Effect.succeed({ instance: [] }))),
     }),
-) {}
-class Lookup extends Schema.Opaque<Lookup, { readonly brand: unique symbol }>()(Schema.Struct({ subTables: Schema.Array(Subtable) })) {}
+) {
+    static readonly decodeLookups = (tables: Tables, indexes: readonly number[]) =>
+        Option.match(tables.GSUB, {
+            onNone: () => Effect.succeed(new Map<number, readonly Substitution[]>()),
+            onSome: ({ lookupList }) => Schema.decodeUnknownEffect(Lookups)(indexes.map((index) => lookupList.get(index))).pipe(Effect.map((lookups) => new Map(Array.zip(indexes, lookups.map(Struct.get('subTables')))))),
+        });
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Lookup, Tables, Tag };
+export { Tables };

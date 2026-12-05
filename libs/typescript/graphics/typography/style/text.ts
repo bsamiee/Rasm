@@ -1,6 +1,6 @@
 import { Digits } from '@rasm/search/digits';
 import { Effect, flow, Option, Predicate, Record, Schema, Struct } from 'effect';
-import { Tag } from '#/font/tables';
+import { Tag } from '#/font/tag';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Direction } from '#/style/direction';
 import { JustificationRank } from '#/style/justification-rank';

@@ -12,7 +12,8 @@ import { Member } from '#/font/member';
 import { Metrics } from '#/font/metrics';
 import { Names } from '#/font/names';
 import type { FontSource } from '#/font/source';
-import { Tables, Tag } from '#/font/tables';
+import { Tables } from '#/font/tables';
+import { Tag } from '#/font/tag';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

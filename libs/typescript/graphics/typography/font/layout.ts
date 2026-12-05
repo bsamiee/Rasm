@@ -3,7 +3,7 @@ import { type Face, Feature, type FeatureNameIds } from 'harfbuzzjs';
 import { TypographyError } from '#/font/error';
 import type { Member } from '#/font/member';
 import type { Names } from '#/font/names';
-import { Lookup, type Tables } from '#/font/tables';
+import { Tables } from '#/font/tables';
 import type { ShapedText } from '#/shaping/shaped-text';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -39,8 +39,7 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
         const records = yield* Effect.try({ try: () => featureRecords(handle, names, gsub), catch: TypographyError.unreadable('GSUB FeatureParams') });
         const substituting = records.filter(({ table, tag }) => table === 'GSUB' && (tag === Layout.justificationAlternates || CHOOSABLE.test(tag) || STYLISTIC.test(tag)));
         const indexes = Array.dedupe(substituting.flatMap(Struct.get('lookups')));
-        const decoded = yield* Effect.forEach(Option.match(tables.GSUB, { onNone: () => [], onSome: ({ lookupList }) => indexes.map((index) => lookupList.get(index)) }), (table) => Schema.decodeUnknownEffect(Lookup)(table));
-        const subtables = new Map(Array.zip(indexes, decoded.map(Struct.get('subTables'))));
+        const subtables = yield* Tables.decodeLookups(tables, indexes);
         const substitutions = new Map(Record.collect(Array.groupBy(substituting, Struct.get('tag')), (tag, rows) => [tag, substitutionOf(rows.flatMap(Struct.get('lookups')), subtables)] as const));
         const unlabeled = { ...Record.map(LABELS, () => Option.none<string>()), parameters: Array.empty<string>(), characters: Array.empty<string>() };
         const grouped = Array.groupBy([...records, ...sfnt.availableFeatures.map((tag) => ({ tag, labels: Option.none() }))], Struct.get('tag'));
@@ -100,7 +99,7 @@ const charactersAt = (gsub: DataView, featureIndex: number): readonly string[] =
               return String.fromCodePoint(gsub.getUint16(at) * byteValues + gsub.getUint8(at + uint24 - 1));
           });
 };
-const substitutionOf = (lookups: readonly number[], subtables: ReadonlyMap<number, Lookup['subTables']>) => {
+const substitutionOf = (lookups: readonly number[], subtables: Effect.Success<ReturnType<typeof Tables.decodeLookups>>) => {
     const read = lookups.flatMap((index) => subtables.get(index) ?? []);
     return { coverage: new Set(read.flatMap(Struct.get('coverage'))), alternates: new Map(read.flatMap(({ coverage, alternates }) => Array.zip(coverage, alternates)).toReversed()) };
 };
