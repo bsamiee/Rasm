@@ -114,7 +114,7 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 
 [UPLOADS]: Uppy owns the upload queue from one instance in an `Atom.keepAlive` atom with a finalizer:
 - Preprocessing measures each file and renders image renditions through `Inspection`, then decodes an `Asset` before upload
-- `processUploads` runs in the uploads view's `PortfolioClient` runtime atom: preprocessing begins the attempt and puts renditions, postprocessing completes it, its scope removes both
+- `Uploader.process` runs in the uploads view's `PortfolioClient` runtime atom: preprocessing begins the attempt and puts renditions, postprocessing completes it, its scope removes both
 - Preprocessing failures name their remedy: an unlocked export for a protected PDF, a new export for a refused file, a retry for a failed load
 - Each file's destination stays editable until its processing starts, PDF sheets are chosen after upload
 - Success places compositions at their destination in queue order under concurrent uploads

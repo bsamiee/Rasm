@@ -16,7 +16,7 @@ platforms           = ["macos-arm64", "linux-x64", "windows-x64"]         # The 
 
 [permissions]
 files     = "Writes renders, exports, presets, extension data, OCIO config"
-network   = "Sends Flamenco jobs and ntfy notices, downloads Tony McMapface"
+network   = "Sends ntfy notices and downloads Tony McMapface"
 clipboard = "Copies and pastes setting values between scenes and files"
 
 # --- [BUILD] ----------------------------------------------------------------------------

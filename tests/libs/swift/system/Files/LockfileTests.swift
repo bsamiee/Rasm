@@ -74,7 +74,7 @@ struct LockfileTests {
         try Data().write(to: inside)
         try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-60)], ofItemAtPath: lock.path(percentEncoded: false))
         let outcome = await Result { () async throws(LockError) in try await Lockfile.withLocks([Lockfile(lock)]) { () async throws(LockError) in } }
-        guard case .failure(.lock(let failure)) = outcome, case .filesystem(let error as Errno) = failure.reason, error == Errno.directoryNotEmpty else {
+        guard case .failure(.lock(let failure)) = outcome, case .filesystem(let error) = failure.reason, (error as any Error) as? Errno == Errno.directoryNotEmpty else {
             Issue.record("withLocks ended with \(outcome)")
             return
         }

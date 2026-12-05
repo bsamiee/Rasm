@@ -9,7 +9,8 @@ extension AuthenticationPhase {
         switch self {
             case .pending: "Waiting for browser sign-in"
             case .completing: "Completing sign-in"
-            case .refused(.differentAccount(let email)): "Signed-in account is not \(email)"
+            case .refused(.differentAccount(let email, .none)): "Signed-in account is not \(email)"
+            case .refused(.differentAccount(let email, let actual?)): "Google signed in as \(actual). Choose \(email) to switch to that account."
             case .refused(.alreadyConnected(let email)): "\(email) is already connected"
             case .refused(.failure(let error)): error.localizedDescription
             case .cancelling: "Canceling sign-in"
@@ -63,6 +64,8 @@ struct SettingsView: View {
                                 Label(provider.name, image: provider.symbol)
                             }
                         }
+                        Divider()
+                        Button("Track Current Antigravity Account", systemImage: "arrow.clockwise", action: store.readAntigravityAccount)
                     } label: {
                         Label("Add Account", systemImage: "plus")
                     }
@@ -73,7 +76,7 @@ struct SettingsView: View {
                     } label: {
                         Label(AccountRemovalAlert.title, systemImage: "minus")
                     }
-                    .disabled(selectedAccount?.isBusy ?? true)
+                    .disabled(!AccountRemovalAlert.canRemove(selectedAccount, store: store))
                 }
                 .labelStyle(.iconOnly)
                 .fixedSize()
@@ -83,11 +86,14 @@ struct SettingsView: View {
             .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 280)
             .toolbar(removing: .sidebarToggle)
         } detail: {
-            if let selectedAccount {
-                AccountSettings(store: store, model: selectedAccount)
-            } else {
-                GeneralSettings(store: store)
+            Group {
+                if let selectedAccount {
+                    AccountSettings(store: store, model: selectedAccount)
+                } else {
+                    GeneralSettings(store: store)
+                }
             }
+            .safeAreaInset(edge: .bottom) { antigravityStatus }
         }
         .frame(minWidth: 600, minHeight: 380)
         .sheet(item: Binding(get: { store.authentication }, set: { _ in })) { pending in
@@ -98,6 +104,27 @@ struct SettingsView: View {
             if current == nil, let previous, store.accounts.contains(where: { model in model.account.id == previous }) {
                 savedSelection = .account(previous)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var antigravityStatus: some View {
+        if store.isReadingAntigravity || store.antigravityNotice != nil {
+            HStack(spacing: 8) {
+                if store.isReadingAntigravity {
+                    ProgressView().controlSize(.small)
+                    Text("Reading Antigravity usage…")
+                } else if let notice = store.antigravityNotice {
+                    Label(notice, systemImage: "exclamationmark.circle")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(.bar)
+            .accessibilityElement(children: .combine)
         }
     }
 
@@ -135,37 +162,50 @@ private struct AccountSettings: View {
     let model: AccountModel
 
     var body: some View {
+        let isAntigravity = model.account.provider == .antigravity
         Form {
-            Section {
-                LabeledContent("Active account") {
-                    if model.isActive {
-                        Label("Active", systemImage: "checkmark")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        let isActivating = model.running?.kind == .activate
-                        Button {
-                            store.activate(model.account.id)
-                        } label: {
-                            Text("Use Account").opacity(isActivating ? 0 : 1)
+            if model.isConnected || model.isActive || !isAntigravity {
+                Section {
+                    LabeledContent("Active account") {
+                        if model.isActive {
+                            Label("Active", systemImage: "checkmark")
+                                .foregroundStyle(.secondary)
                         }
-                        .disabled(!model.canActivate)
-                        .overlay {
-                            if isActivating { ProgressView().controlSize(.small) }
+                        if !model.isActive || isAntigravity {
+                            let isActivating = model.running?.kind == .activate
+                            Button {
+                                store.activate(model.account.id)
+                            } label: {
+                                Text("Use Account").opacity(isActivating ? 0 : 1)
+                            }
+                            .disabled(!model.canActivate || (isAntigravity && !store.canAddAccount))
+                            .overlay {
+                                if isActivating { ProgressView().controlSize(.small) }
+                            }
                         }
                     }
                 }
             }
 
             Section {
-                HStack {
-                    switch model.signIn {
-                        case .none: Button("Sign Out") { store.signOut(model.account.id) }
-                        case .some: Button("Sign In") { store.signIn(model.account.id) }
+                if !isAntigravity || !model.isConnected {
+                    HStack {
+                        switch model.signIn {
+                            case .none: Button("Sign Out") { store.signOut(model.account.id) }
+                            case .some:
+                                Button("Sign In") { store.signIn(model.account.id) }
+                                    .disabled(!store.canAddAccount)
+                        }
+                        Spacer()
+                        if model.isBusy { ProgressView().controlSize(.small) }
                     }
-                    Spacer()
-                    if model.isBusy { ProgressView().controlSize(.small) }
+                    .disabled(model.isBusy)
                 }
-                .disabled(model.isBusy)
+                if isAntigravity {
+                    Button("Refresh Current Account", action: store.refreshAntigravityAccount)
+                        .help("Read usage for the account signed in to \(model.account.provider.tool)")
+                        .disabled(!store.canAddAccount)
+                }
             }
         }
         .formStyle(.grouped)
@@ -206,6 +246,14 @@ private struct SignInSheet: View {
     @State private var code: String = ""
     @FocusState private var isCodeFocused: Bool
 
+    private var codeField: (title: LocalizedStringKey, prompt: LocalizedStringKey)? {
+        switch provider {
+            case .claude: ("Code", "Paste code if prompted")
+            case .antigravity: ("Code or redirect URL", "Paste code or redirect URL")
+            case .openAI: nil
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Label("Sign In to \(provider.name)", image: provider.symbol)
@@ -231,8 +279,17 @@ private struct SignInSheet: View {
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
-                        if provider == .claude {
-                            TextField("Code", text: $code, prompt: Text("Paste code if prompted"))
+                        if provider == .antigravity {
+                            if let existing = store.accounts.first(where: { model in model.account.id == pending.id }) {
+                                Text("Choose \(existing.account.identity.email) on the Google sign-in page. Paste the code or redirect URL here.")
+                                    .font(.callout)
+                            } else {
+                                Text("Choose a Google account in the browser. Paste the code or redirect URL here.")
+                                    .font(.callout)
+                            }
+                        }
+                        if let codeField {
+                            TextField(codeField.title, text: $code, prompt: Text(codeField.prompt))
                                 .focused($isCodeFocused)
                                 .onSubmit { store.submitAuthenticationCode(code) }
                                 .disabled(!accepting)
@@ -242,7 +299,7 @@ private struct SignInSheet: View {
                             Button("Cancel", role: .cancel) { store.cancelAuthentication() }
                                 .keyboardShortcut(.cancelAction)
                                 .disabled(cancelling)
-                            if provider == .claude {
+                            if codeField != nil {
                                 Button("Continue") { store.submitAuthenticationCode(code) }
                                     .keyboardShortcut(.defaultAction)
                                     .disabled(

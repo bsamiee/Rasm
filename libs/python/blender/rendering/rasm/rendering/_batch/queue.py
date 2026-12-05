@@ -10,7 +10,7 @@ from graphlib import TopologicalSorter
 import hashlib
 import math
 from operator import add
-from pathlib import Path, PurePath
+from pathlib import Path
 from statistics import fmean
 from typing import Annotated, Final, Self
 
@@ -93,22 +93,14 @@ class FixedCamera(Case, frozen=True, kw_only=True):
 
 
 class RenderFrames(Case, frozen=True, kw_only=True):
-    """Scene frames a farm worker renders."""
+    """Scene and frame numbers for a direct render command."""
 
     scene: str
     frames: Annotated[tuple[int, ...], msgspec.Meta(min_length=1)]
 
 
-class PackedFile(msgspec.Struct, frozen=True, kw_only=True):
-    """Local file a job sends to the farm, at its POSIX path in the job's pack, with its SHA-256."""
-
-    source: str
-    path: str
-    digest: _Digest
-
-
 class Job(msgspec.Struct, frozen=True, kw_only=True):
-    """Scene or view layer render over frame range, sending its pack, the blend alone at its file name when the pack is empty."""
+    """Scene or view layer render over a frame range."""
 
     file: str
     digest: _Digest
@@ -123,22 +115,6 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
     outputs: Mapping[Output, str]
     passes: tuple[str, ...]
     prerequisites: tuple[Annotated[int, msgspec.Meta(ge=0)], ...] = ()
-    pack: tuple[PackedFile, ...] = ()
-
-    def __post_init__(self) -> None:
-        """Validates a pack holding the job's blend."""
-        if self.pack and all(placed.source != self.file for placed in self.pack):
-            raise ValueError(self.file)
-
-    @property
-    def placements(self) -> tuple[PackedFile, ...]:
-        """Files the job sends."""
-        return self.pack or (PackedFile(source=self.file, path=PurePath(self.file).name, digest=self.digest),)
-
-    @property
-    def blend(self) -> PackedFile:
-        """Placement of the job's blend."""
-        return next(placed for placed in self.placements if placed.source == self.file)
 
     @property
     def title(self) -> str:
@@ -209,9 +185,8 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
     pending: tuple[tuple[int, int], ...] = ()
 
     @classmethod
-    def resumed(cls, found: Option[tuple[Self, datetime.datetime]], queue: RenderQueue, process: int) -> Self:
+    def resumed(cls, found: Option[tuple[Self, datetime.datetime]], key: ContentHash, process: int) -> Self:
         """Starts run, resuming the observed record of the same queue that did not succeed."""
-        key = queue.key
         return (
             found
             .map(lambda observed: observed[0])
@@ -292,7 +267,6 @@ __all__ = [
     "Liveness",
     "MarkedCamera",
     "Marker",
-    "PackedFile",
     "Progress",
     "RenderFrames",
     "RenderQueue",

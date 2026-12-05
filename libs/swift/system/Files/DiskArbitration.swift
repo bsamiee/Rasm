@@ -119,20 +119,19 @@ extension DADisk.Description {
         field(kDADiskDescriptionAppearanceTimeKey, \.appearanceTime) { (value: Any) -> Date? in (value as? Double).map { (seconds: Double) -> Date in Date(timeIntervalSinceReferenceDate: seconds) } },
     ]
 
+    private static let pathByKey: [String: any PartialKeyPath<Self> & Sendable] = Dictionary(uniqueKeysWithValues: fields.map { field in (field.key, field.path) })
+
     package init?(_ disk: DADisk) {
         guard let description = DADiskCopyDescription(disk) as? [String: Any] else { return nil }
-        self = Self.fields.reduce(into: Self()) { (record: inout Self, field: Field) -> Void in field.decode(&record, description[field.key]) }
+        self = Self.fields.reduce(into: Self()) { record, field in field.decode(&record, description[field.key]) }
     }
 
     static func keys(of paths: [any PartialKeyPath<Self> & Sendable]) -> CFArray {
-        paths.compactMap { (path: any PartialKeyPath<Self> & Sendable) -> String? in fields.first { (field: Field) -> Bool in field.path == path }?.key } as CFArray
+        paths.compactMap { path in fields.first { field in field.path == path }?.key } as CFArray
     }
 
     static func paths(of keys: CFArray) -> [any PartialKeyPath<Self> & Sendable] {
-        (0..<CFArrayGetCount(keys)).compactMap { (index: CFIndex) -> (any PartialKeyPath<Self> & Sendable)? in
-            let key: String = unsafe unsafeBitCast(CFArrayGetValueAtIndex(keys, index), to: CFString.self) as String
-            return fields.first { (field: Field) -> Bool in field.key == key }?.path
-        }
+        (keys as? [String] ?? []).compactMap { key in pathByKey[key] }
     }
 
     private static func field<Value>(
@@ -158,9 +157,8 @@ extension DADisk.Description {
         self.session = session
         self.continuation = continuation
         self.decide = decide
-        enqueue { (registration: isolated Registration) -> Void in DASessionSetDispatchQueue(registration.session, registration.queue) }
-        continuation.onTermination = { [self] (_: AsyncStream<Element>.Continuation.Termination) -> Void in
-            enqueue { (registration: isolated Registration) -> Void in DASessionSetDispatchQueue(registration.session, nil) }
+        continuation.onTermination = { [self] _ in
+            enqueue { registration in DASessionSetDispatchQueue(registration.session, nil) }
         }
     }
 
@@ -171,13 +169,19 @@ extension DADisk.Description {
     // --- [LIFECYCLE]
 
     static func open(
-        deciding decide: @escaping @Sendable (Element) -> DADissenter? = { (_: Element) -> DADissenter? in nil }
+        deciding decide: @escaping @Sendable (Element) -> DADissenter? = { _ in nil },
+        register: @escaping @Sendable (DASession, UnsafeMutableRawPointer) -> Void = { _, _ in },
     ) throws(FileFailure) -> (
         elements: AsyncStream<Element>, registration: Registration
     ) {
         guard let session = DASessionCreate(nil) else { throw FileFailure(file: URL(filePath: _PATH_DEV, directoryHint: .isDirectory), reason: .unarbitrated) }
         let (elements, continuation) = AsyncStream<Element>.makeStream()
-        return (elements, Registration(session, continuation, deciding: decide))
+        let registration = Registration(session, continuation, deciding: decide)
+        registration.enqueue { registration in
+            unsafe register(registration.session, registration.context)
+            DASessionSetDispatchQueue(registration.session, registration.queue)
+        }
+        return (elements, registration)
     }
 
     nonisolated func enqueue(_ work: @escaping @Sendable (isolated Registration) -> Void) {
@@ -198,29 +202,30 @@ extension DADisk.Description {
 
 extension DADisk {
     package static func events(matching match: CFDictionary? = nil, watching fields: [any PartialKeyPath<Description> & Sendable]? = nil) throws(FileFailure) -> AsyncStream<Event> {
-        let (events, registration) = try Registration<Event>.open()
-        unsafe DARegisterDiskListCompleteCallback(registration.session, { context in unsafe Registration<Event>.yield(.listComplete, to: context) }, registration.context)
-        unsafe DARegisterDiskAppearedCallback(registration.session, match, { disk, context in unsafe Registration<Event>.yield(.appeared(disk), to: context) }, registration.context)
-        unsafe DARegisterDiskDescriptionChangedCallback(
-            registration.session,
-            match,
-            fields.map(Description.keys(of:)),
-            { disk, keys, context in unsafe Registration<Event>.yield(.descriptionChanged(disk, changed: Description.paths(of: keys)), to: context) },
-            registration.context,
-        )
-        unsafe DARegisterDiskDisappearedCallback(registration.session, match, { disk, context in unsafe Registration<Event>.yield(.disappeared(disk), to: context) }, registration.context)
-        return events
+        let watchedKeys = fields.map(Description.keys(of:))
+        return try unsafe Registration<Event>.open(register: { session, context in
+            unsafe DARegisterDiskListCompleteCallback(session, { context in unsafe Registration<Event>.yield(.listComplete, to: context) }, context)
+            unsafe DARegisterDiskAppearedCallback(session, match, { disk, context in unsafe Registration<Event>.yield(.appeared(disk), to: context) }, context)
+            unsafe DARegisterDiskDescriptionChangedCallback(
+                session,
+                match,
+                watchedKeys,
+                { disk, keys, context in unsafe Registration<Event>.yield(.descriptionChanged(disk, changed: Description.paths(of: keys)), to: context) },
+                context,
+            )
+            unsafe DARegisterDiskDisappearedCallback(session, match, { disk, context in unsafe Registration<Event>.yield(.disappeared(disk), to: context) }, context)
+        }).elements
     }
 
     package static func approvals(
         matching match: CFDictionary? = nil,
         deciding decide: @escaping @Sendable (Approval) -> DADissenter? = \.heldFilesDissenter,
     ) throws(FileFailure) -> AsyncStream<Approval> {
-        let (approvals, registration) = try Registration<Approval>.open(deciding: decide)
-        unsafe DARegisterDiskMountApprovalCallback(registration.session, match, { disk, context in unsafe Registration<Approval>.yield(.mount(disk), to: context) }, registration.context)
-        unsafe DARegisterDiskUnmountApprovalCallback(registration.session, match, { disk, context in unsafe Registration<Approval>.yield(.unmount(disk), to: context) }, registration.context)
-        unsafe DARegisterDiskEjectApprovalCallback(registration.session, match, { disk, context in unsafe Registration<Approval>.yield(.eject(disk), to: context) }, registration.context)
-        return approvals
+        try unsafe Registration<Approval>.open(deciding: decide) { session, context in
+            unsafe DARegisterDiskMountApprovalCallback(session, match, { disk, context in unsafe Registration<Approval>.yield(.mount(disk), to: context) }, context)
+            unsafe DARegisterDiskUnmountApprovalCallback(session, match, { disk, context in unsafe Registration<Approval>.yield(.unmount(disk), to: context) }, context)
+            unsafe DARegisterDiskEjectApprovalCallback(session, match, { disk, context in unsafe Registration<Approval>.yield(.eject(disk), to: context) }, context)
+        }.elements
     }
 
     package func mount(at path: URL? = nil, options: DADiskMountOptions = DADiskMountOptions(kDADiskMountOptionDefault), arguments: [String] = []) async throws(FileFailure) {
@@ -251,7 +256,7 @@ extension DADisk {
     }
 
     private func arbitrate(_ request: (DADisk, DADiskMountCallback, UnsafeMutableRawPointer) -> Void) async throws(FileFailure) {
-        let (outcomes, registration) = try Registration<Result<Void, FileFailure>>.open()
+        let (outcomes, registration) = try unsafe Registration<Result<Void, FileFailure>>.open()
         let named: DADisk? = unsafe DADiskGetBSDName(self).flatMap { (name: UnsafePointer<CChar>) -> DADisk? in unsafe DADiskCreateFromBSDName(nil, registration.session, name) }
         guard let disk = named ?? Description(self)?.volumePath.flatMap({ (volume: URL) -> DADisk? in DADiskCreateFromVolumePath(nil, registration.session, volume as CFURL) }) else {
             throw FileFailure(file: node, reason: .unarbitrated)
@@ -280,22 +285,25 @@ extension DADisk.Approval {
                 return Self.dissent(holding: volume, options: PROC_LISTPIDSPATH_PATH_IS_VOLUME | PROC_LISTPIDSPATH_EXCLUDE_EVTONLY)
             case .eject(let disk):
                 let media: io_service_t = DADiskCopyIOMedia(disk)
+                guard media != IO_OBJECT_NULL else { return nil }
                 var iterator: io_iterator_t = IO_OBJECT_NULL
-                let walked: kern_return_t =
-                    media == IO_OBJECT_NULL ? KERN_SUCCESS : unsafe IORegistryEntryCreateIterator(media, kIOServicePlane, IOOptionBits(kIORegistryIterateRecursively), &iterator)
+                let walked: kern_return_t = unsafe IORegistryEntryCreateIterator(media, kIOServicePlane, IOOptionBits(kIORegistryIterateRecursively), &iterator)
+                guard walked == KERN_SUCCESS else {
+                    _ = IOObjectRelease(media)
+                    return DADissenterCreate(nil, walked, nil)
+                }
                 defer { _ = IOObjectRelease(iterator) }
-                let names: [String] = sequence(first: media) { (_: io_service_t) -> io_service_t? in
+                let names: [String] = sequence(first: media) { _ in
                     let next: io_service_t = IOIteratorNext(iterator)
                     return next == IO_OBJECT_NULL ? nil : next
                 }
-                .compactMap { (service: io_service_t) -> String? in
+                .compactMap { service in
                     defer { _ = IOObjectRelease(service) }
                     guard unsafe IOObjectConformsTo(service, kIOMediaClass) != 0 else { return nil }
                     return unsafe IORegistryEntryCreateCFProperty(service, kIOBSDNameKey as CFString, nil, 0)?.takeRetainedValue() as? String
                 }
-                guard walked == KERN_SUCCESS else { return DADissenterCreate(nil, walked, nil) }
                 let devices = URL(filePath: _PATH_DEV, directoryHint: .isDirectory)
-                let nodes: [URL] = names.flatMap { (name: String) -> [URL] in [devices.appending(path: name), devices.appending(path: "r" + name)] }
+                let nodes: [URL] = names.flatMap { name in [devices.appending(path: name), devices.appending(path: "r" + name)] }
                 return Self.dissent(holding: nodes, options: PROC_LISTPIDSPATH_EXCLUDE_EVTONLY)
         }
     }

@@ -142,18 +142,14 @@ extension ResourceUsage {
             unsafe usage.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { buffer in unsafe proc_pid_rusage(instance.pid, RUSAGE_INFO_CURRENT, buffer) }
         }
         guard status == 0 else { throw Errno(rawValue: errno) }
-        let capacity = proc_pidinfo(instance.pid, PROC_PIDLISTFDS, 0, nil, 0)
-        guard capacity > 0 else { throw Errno(rawValue: errno) }
-        let listed = withUnsafeTemporaryAllocation(of: proc_fdinfo.self, capacity: Int(capacity) / MemoryLayout<proc_fdinfo>.stride) { buffer in
-            unsafe proc_pidinfo(instance.pid, PROC_PIDLISTFDS, 0, buffer.baseAddress, Int32(buffer.count * MemoryLayout<proc_fdinfo>.stride))
-        }
+        let descriptors = try fileDescriptors(of: instance.pid).count
         let task = try information(of: instance.pid, PROC_PIDTASKALLINFO, proc_taskallinfo())
         guard ProcessInstance(task.pbsd) == instance else { throw .noSuchProcess }
         self.init(
             instance: instance,
             usage: usage,
             task: task.ptinfo,
-            descriptors: Int(listed) / MemoryLayout<proc_fdinfo>.stride,
+            descriptors: descriptors,
             at: .now,
         )
     }

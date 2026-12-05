@@ -46,7 +46,13 @@ extension CaseTagged {
                     let present: Any? = wrapped.displayStyle == .optional ? wrapped.children.first?.value : child.value
                     guard let present else { continue }
                     guard let value = present as? any Encodable else { throw refused(present) }
-                    try fields.encode(value, forKey: Field(stringValue: child.label ?? ""))
+                    if let label = child.label, !label.isEmpty, !label.hasPrefix(".") {
+                        try fields.encode(value, forKey: Field(stringValue: label))
+                    } else if let style = Mirror(reflecting: present).displayStyle, style == .struct || style == .class {
+                        try value.encode(to: encoder)
+                    } else {
+                        throw refused(present)
+                    }
                 }
             case (.some(let value as any Encodable), _): try value.encode(to: encoder)
             case (.some(let value), _): throw refused(value)

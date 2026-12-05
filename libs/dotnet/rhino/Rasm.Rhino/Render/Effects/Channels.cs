@@ -34,15 +34,11 @@ public static class Channels {
 
     [SupportedOSPlatform("macos27.0")]
     public static Fin<IMTLTexture> Texture(PostEffectChannel channel) {
-        RenderWindow.ChannelGPU? gpu = channel.GPU();
-        try {
-            return from held in Conversions.Required(gpu, subject: channel.Id)
-                   from metal in Fault.Unless(held.DisplayTechnology is DisplayTechnology.Metal, RhinoReason.Unsupported, (channel.Id, held.DisplayTechnology))
-                   from texture in Conversions.Required(Runtime.GetINativeObject<IMTLTexture>(held.TextureHandleMetal(), owns: true), subject: channel.Id)
-                   select texture;
-        } finally {
-            gpu?.Close();
-        }
+        using RenderWindow.ChannelGPU? gpu = channel.GPU();
+        return from held in Conversions.Required(gpu, subject: channel.Id)
+               from metal in Fault.Unless(held.DisplayTechnology is DisplayTechnology.Metal, RhinoReason.Unsupported, (channel.Id, held.DisplayTechnology))
+               from texture in Conversions.Required(Runtime.GetINativeObject<IMTLTexture>(held.TextureHandleMetal(), owns: true), subject: channel.Id)
+               select texture;
     }
 
     // --- [PIXELS]

@@ -52,22 +52,11 @@ extension ProcessInstance {
         }
         switch watched {
             case .success(let (queue, status)):
-                let deliver: @Sendable (FileHandle) -> Void = { (queue: FileHandle) -> Void in
-                    exit.yield(
-                        Result { () throws(Errno) -> ProcessExit in
-                            guard let event = try Self.event(from: queue) else { return .unobserved(nil) }
-                            let detail: [ExitDetail] = ExitDetail.all(in: event.data)
-                            let ended: TerminationStatus = event.data & _WSTOPPED == 0 ? .exited(event.data >> 8 & 0xff) : .signaled(event.data & _WSTOPPED)
-                            return status ? .exited(ended, detail: detail) : .statusWithheld(detail: detail)
-                        }
-                    )
-                    exit.finish()
-                }
                 if hasExited {
-                    deliver(queue)
+                    Self.deliverExit(from: queue, status: status, to: exit)
                 } else {
                     exit.onTermination = { _ in queue.readabilityHandler = nil }
-                    queue.readabilityHandler = deliver
+                    queue.readabilityHandler = { queue in Self.deliverExit(from: queue, status: status, to: exit) }
                 }
             case .failure(let error) where error == .noSuchProcess:
                 var info = unsafe siginfo_t()
@@ -84,27 +73,43 @@ extension ProcessInstance {
 
     package func events(_ mask: DispatchSource.ProcessEvent) -> AsyncStream<Result<DispatchSource.ProcessEvent, Errno>> {
         let (events, event) = AsyncStream<Result<DispatchSource.ProcessEvent, Errno>>.makeStream()
-        switch Result(catching: { () throws(Errno) -> FileHandle in try watch(UInt32(truncatingIfNeeded: mask.union(.exit).rawValue), flags: EV_CLEAR) }) {
-            case .success(let queue):
-                let watched: UInt = mask.rawValue
-                let deliver: @Sendable (FileHandle) -> Void = { (queue: FileHandle) -> Void in
-                    let happened: Result<UInt, Errno> = Result { () throws(Errno) -> UInt in try Self.event(from: queue)?.notes ?? 0 }
-                    let reported: Result<DispatchSource.ProcessEvent, Errno> = happened.map { (notes: UInt) in DispatchSource.ProcessEvent(rawValue: notes & watched) }
-                    if reported != .success([]) { event.yield(reported) }
-                    if happened.map({ (notes: UInt) in DispatchSource.ProcessEvent(rawValue: notes).contains(.exit) }) != .success(false) { event.finish() }
-                }
-                if hasExited {
-                    deliver(queue)
-                    event.finish()
-                } else {
-                    event.onTermination = { _ in queue.readabilityHandler = nil }
-                    queue.readabilityHandler = deliver
-                }
-            case .failure(let error):
-                event.yield(.failure(error))
-                event.finish()
+        guard !hasExited else {
+            if mask.contains(.exit) { event.yield(.success(.exit)) }
+            event.finish()
+            return events
         }
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: mask.union(.exit))
+        source.setEventHandler {
+            let happened = DispatchSource.ProcessEvent(rawValue: source.data)
+            let reported = happened.intersection(mask)
+            if !reported.isEmpty { event.yield(.success(reported)) }
+            if happened.contains(.exit) {
+                source.cancel()
+                event.finish()
+            }
+        }
+        source.setRegistrationHandler {
+            if self.hasExited {
+                if mask.contains(.exit) { event.yield(.success(.exit)) }
+                source.cancel()
+                event.finish()
+            }
+        }
+        event.onTermination = { _ in source.cancel() }
+        source.activate()
         return events
+    }
+
+    private static func deliverExit(from queue: FileHandle, status: Bool, to exit: AsyncStream<Result<ProcessExit, Errno>>.Continuation) {
+        exit.yield(
+            Result { () throws(Errno) -> ProcessExit in
+                guard let event = try Self.event(from: queue) else { return .unobserved(nil) }
+                let detail: [ExitDetail] = ExitDetail.all(in: event.data)
+                let ended: TerminationStatus = event.data & _WSTOPPED == 0 ? .exited(event.data >> 8 & 0xff) : .signaled(event.data & _WSTOPPED)
+                return status ? .exited(ended, detail: detail) : .statusWithheld(detail: detail)
+            }
+        )
+        exit.finish()
     }
 
     private func watch(_ notes: UInt32, flags: Int32) throws(Errno) -> FileHandle {

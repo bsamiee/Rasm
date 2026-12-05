@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
-using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Darkroom.Output;
 using Rasm.Rhino;
@@ -14,27 +13,6 @@ using Rhino.Render;
 namespace Darkroom.Queue;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-internal sealed record FlamencoSettings(Uri Manager, int Priority, Option<string> Scripts, Option<Guid> WorkerTag);
-
-internal sealed record FlamencoJob(string Name, string Type, string TypeEtag, int Priority, FlamencoJob.Parameters Settings, Guid? WorkerTag) {
-    public string SubmitterPlatform { get; } = "darwin";
-
-    internal sealed record Parameters(string Copy, string Arguments);
-}
-
-internal sealed record FlamencoReceipt(Guid Id);
-
-internal sealed record FlamencoTypes(FlamencoTypes.JobType[] JobTypes) {
-    internal sealed record JobType(string Name, string Etag);
-}
-
-[JsonSerializable(typeof(FlamencoJob))]
-[JsonSerializable(typeof(FlamencoReceipt))]
-[JsonSerializable(typeof(FlamencoTypes))]
-[JsonSerializable(typeof(string[]))]
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true)]
-internal sealed partial class FlamencoContext : JsonSerializerContext;
 
 internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entry> Entries) {
 

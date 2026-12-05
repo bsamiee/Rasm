@@ -5,18 +5,18 @@ package import System
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-package struct FileFailure: ModuleError {
+package struct FileFailure: ModuleError, Equatable {
     @CasePathable
-    package enum Reason: Sendable {
+    package enum Reason: Equatable, Sendable {
         case unwatched
         case unexcluded
         case held
         case compromised
-        case uncopied(to: FilePath, cause: any Error)
+        case uncopied(to: FilePath, cause: NSError)
         case cancelled
         case unarbitrated
-        case dissented(any Error, process: pid_t?)
-        case filesystem(any Error)
+        case dissented(NSError, process: pid_t?)
+        case filesystem(NSError)
     }
 
     package let subject: String
@@ -25,6 +25,10 @@ package struct FileFailure: ModuleError {
     package init(file: URL, reason: Reason) {
         subject = file.path(percentEncoded: false)
         self.reason = reason
+    }
+
+    package init(file: URL, _ error: any Error) {
+        self.init(file: file, reason: .filesystem(error as NSError))
     }
 
     package var errorUserInfo: [String: Any] {
@@ -37,6 +41,6 @@ package struct FileFailure: ModuleError {
 
 extension FileFailure {
     package static func ifPresent<Value>(_ file: URL, _ read: () throws -> Value) throws(Self) -> Value? {
-        do { return try file.ifPresent(read) } catch { throw FileFailure(file: file, reason: .filesystem(error)) }
+        do { return try file.ifPresent(read) } catch { throw FileFailure(file: file, reason: .filesystem(error as NSError)) }
     }
 }

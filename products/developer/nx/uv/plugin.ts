@@ -17,6 +17,7 @@ type Workspace = Effect.Success<ReturnType<typeof readWorkspace>>;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CLAUSES = new RegExp(RANGE_PATTERN, 'giu');
+const PYTHON = ['*.py', '*.pyi'];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,6 +28,13 @@ const Options = Schema.Struct({ environmentPath: Schema.optionalKey(Schema.Strin
 const option = (name: string, value: string | undefined): readonly string[] => (value === undefined ? [] : [name, value]);
 
 const input = (folder: string, ...globs: readonly string[]) => posix.join('{workspaceRoot}', escapeGlob(folder), ...globs);
+
+const contains = (folder: string, file: string) => isContainedRelativePath(posix.relative(folder, file));
+
+const outermostRoots = (roots: readonly string[]) => {
+    const distinct = new Set(roots);
+    return [...distinct].filter((at) => ancestorDirectories(at).every((ancestor) => ancestor === at || !distinct.has(ancestor)));
+};
 
 const inferTargets = (workspace: Workspace, member: Workspace['projects'][number], outputPath: string | undefined, environmentPath: string | undefined) => {
     const { name, root, base, owner, packaged, distribution, project: { scripts = {}, classifiers = [], dynamic = [], 'requires-python': range = '' } = {} } = member;
@@ -46,11 +54,14 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
     const checkers = [
         {
             target: 'check--ty',
-            command: Array.make('ty', 'check'),
+            command: Array.make('ty', 'check', '--error-on-warning', '--exclude-scripts'),
             cwd: workspace.root,
-            paths: owner ? workspace.leaves : [],
+            paths: owner ? [workspace.root, ...outermostRoots(workspace.projects.map(Struct.get('root')).filter((at) => !contains(workspace.root, at)))] : [],
             configs: ['ty.toml', MANIFEST],
+            sources: [...PYTHON, MANIFEST, '.ignore', '.gitignore'],
             variables: ['TY_UV', 'TY_CONFIG_FILE'],
+            locked: true,
+            scoped: true,
         },
         {
             target: 'check--mypy',
@@ -82,27 +93,28 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
             variables: ['PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'],
         },
     ];
-    const checks = Array.filterMap(checkers, ({ target, command, cwd = base, paths = leaves, list = identity<readonly string[]>, matches = ['*.py', '*.pyi'], sources = matches, configs = ['mypy.ini', '.mypy.ini', MANIFEST, 'setup.cfg'], variables = ['MYPYPATH'], resolves = true }) =>
+    const checks = Array.filterMap(checkers, ({ target, command, cwd = base, paths = leaves, list = identity<readonly string[]>, matches = PYTHON, sources = matches, configs = ['mypy.ini', '.mypy.ini', MANIFEST, 'setup.cfg'], variables = ['MYPYPATH'], resolves = true, locked = false, scoped = false }) =>
         Result.map(paths.length > 0 ? member.environment(Array.headNonEmpty(command)) : Result.failVoid, ({ group, selection, projects }) => {
             const environment = UndefinedOr.map(environmentPath, (at) => posix.join(at, group ?? '.venv'));
-            const outside = isContainedRelativePath(posix.relative(workspace.root, cwd)) ? [] : ['--project', posix.relative(cwd, workspace.root)];
-            const run = ['uv', 'run', '--frozen', '--no-active', environment === undefined ? '--isolated' : '--exact', ...outside, ...selection, '--all-extras', '--no-default-groups', ...option('--group', group)];
-            const row: TargetConfiguration = {
+            const outside = contains(workspace.root, cwd) ? [] : ['--project', posix.relative(cwd, workspace.root)];
+            const run = ['uv', 'run', ...(locked ? [] : ['--frozen']), '--no-active', environment === undefined ? '--isolated' : '--exact', ...outside, ...selection, '--all-extras', '--no-default-groups', ...option('--group', group)];
+            const env = { ...(locked && { UV_LOCKED: 'true' }), ...(environment !== undefined && { UV_PROJECT_ENVIRONMENT: posix.relative(workspace.root, environment) }) };
+            const row = {
                 executor: 'nx:run-commands',
                 cache: true,
-                options: { command: [...run, ...command, ...list(paths.map((at) => posix.relative(cwd, at) || '.'))], cwd, ...(environment !== undefined && { env: { UV_PROJECT_ENVIRONMENT: posix.relative(workspace.root, environment) } }) },
+                options: { command: [...run, ...command, ...list(paths.map((at) => posix.relative(cwd, at) || '.'))], cwd, ...((locked || environment !== undefined) && { env }) },
                 inputs: [
                     ...Array.cartesianWith(paths, sources, (at, glob) => input(at, '**', glob)),
                     ...exclusions,
                     ...Array.cartesianWith(Array.dedupe([cwd, ...paths].flatMap((at) => ancestorDirectories(posix.join(at, '*')))), configs, (at, file) => input(at, file)),
-                    ...variables.map((env) => ({ env })),
+                    ...variables.map((variable) => ({ env: variable })),
                     { runtime: `uv --color never python find --show-version --directory ${quoteShellArg(workspace.root)}` },
                     ...resolution,
                     ...(resolves ? ['platform', '^default', { input: 'default', projects }, { input: 'default', projects, dependencies: true }] : []),
                 ],
                 metadata: { help: { command: `uv run ${command.join(' ')} --help`, example: {} } },
-            };
-            return { target, row, patterns: Array.cartesianWith(paths, matches, (at, file) => posix.join(escapeGlob(at), '**', file)) };
+            } satisfies TargetConfiguration;
+            return { target, row, scoped, patterns: Array.cartesianWith(paths, matches, (at, file) => posix.join(escapeGlob(at), '**', file)) };
         }),
     );
     const targets: Record<string, TargetConfiguration> = {
@@ -174,12 +186,20 @@ const { createNodes } = infer(import.meta.url, '**/uv.lock', function* (locks, w
     const workspaces = yield* workspace.forEach(locks, (lock) => workspace.memoize(lock, read(lock), () => Effect.succeed(installed)));
     const members = workspaces.flatMap(([, uv]) => uv.members);
     const roots = new Set(members.map(Struct.get('root')));
+    const generated = Array.cartesianWith(members.map(Struct.get('name')), [environmentPath, options.outputPath].flatMap(Array.fromNullishOr), (name, at) => at.replaceAll('{projectName}', name));
     const globs = Array.dedupe(members.flatMap(({ checks }) => checks.flatMap(Struct.get('patterns'))));
     const files = yield* Effect.promise(() => multiGlobWithWorkspaceContext(workspaceRoot, globs));
-    const populated = new Set(globs.filter((_, index) => Array.isReadonlyArrayNonEmpty(files[index] ?? [])));
+    const matched = new Map(globs.map((glob, index) => [glob, files[index] ?? []] as const));
+    const populated = (glob: string) => Array.isReadonlyArrayNonEmpty(matched.get(glob) ?? []);
     const [shallowest = ''] = Array.sortWith(locks, (lock) => ancestorDirectories(lock).length, Order.Number);
     return members.map(({ lock, name, root, dependencies, checks, patterns, targets }) => {
-        const applicable = checks.filter((check) => !populated.isDisjointFrom(new Set(check.patterns)));
+        const foreign = members.filter((member) => member.lock !== lock).map(Struct.get('root'));
+        const excluded = outermostRoots([...foreign, ...generated].filter((at) => at !== root && contains(root, at)));
+        const belongs = (file: string) => excluded.every((at) => !contains(at, file));
+        const covered = (glob: string) => matched.get(glob)?.some(belongs) === true;
+        const applicable = checks.filter((check) => check.patterns.some(check.scoped ? covered : populated));
+        const excludedArguments = excluded.flatMap((at) => ['--exclude', `./${Glob.escape(posix.relative(root, at)).replaceAll(' ', String.raw`\ `)}/`]);
+        const excludedInputs = excluded.map((at) => `!${input(at, '**', '*')}`);
         const folders = Array.cartesianWith(Array.take(applicable, 1), Array.fromNullishOr(environmentPath), (_, at) => ({ variable: 'NX_WORKSPACE_ROOT', segments: at.split('/') }));
         const commands = root === posix.dirname(shallowest) ? [['uv', 'cache', 'prune']] : [];
         return [
@@ -193,7 +213,16 @@ const { createNodes } = infer(import.meta.url, '**/uv.lock', function* (locks, w
                         implicitDependencies: dependencies.filter((at) => roots.has(at)).map((at) => `directory:${escapeGlob(at)}`),
                         targets: {
                             ...targets,
-                            ...Record.fromIterableWith(applicable, ({ target, row }) => [target, row]),
+                            ...Record.fromIterableWith(applicable, ({ target, row, scoped }) => [
+                                target,
+                                scoped
+                                    ? {
+                                          ...row,
+                                          options: { ...row.options, command: [...row.options.command, ...excludedArguments] },
+                                          inputs: [...row.inputs, ...excludedInputs],
+                                      }
+                                    : row,
+                            ]),
                             ...(folders.length + commands.length + patterns.length > 0 && {
                                 'clean--uv': {
                                     options: { commands, cwd: root },

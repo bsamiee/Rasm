@@ -62,7 +62,9 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
         from output in plan.Capture.Folder.Of(saved)
             .Traverse(folder => target.RendersHere ? Volume.Of(folder).Map(static volume => Some(volume)) : IO.pure(Option<Volume>.None))
             .As()
-        from package in target.Package.Traverse(package => package.Folder.Of(saved).Traverse(Volume.Of).As()).As()
+        from package in target is QueueTarget.Packaged held
+            ? held.Folder.Of(saved).Traverse(Volume.Of).As().Map(Some)
+            : IO.pure(Option<Fin<Volume>>.None)
         select new Disk(output, package);
 
     private static Textures Textured(RhinoDoc doc) =>
@@ -91,7 +93,7 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
                 : [])
             + run.Bind(static state => state.Free.Match(Succ: static _ => Option<Error>.None, Fail: Some)).ToSeq()
             + (target.Quits ? host.Untitled.Map<Error>(static serial => Fault.Of(DarkroomReason.Edited, serial)) : [])
-            + (target.Package.IsSome && prompts ? Seq<Error>(Fault.Of(DarkroomReason.Unattended, LinkedInstanceDefinitionUpdateStyle.Prompt)) : [])
+            + (target is QueueTarget.Packaged && prompts ? Seq<Error>(Fault.Of(DarkroomReason.Unattended, LinkedInstanceDefinitionUpdateStyle.Prompt)) : [])
             + disk.Package.ToSeq().Bind(volume => volume.Match(Succ: held => held.Refusals(statistics.FileLength), Fail: static error => Seq(error))),
             links.Stale.Choose(static link => Stored(link.Target).Map<Error>(file => Fault.Of(DarkroomReason.Stale, (link.Name, file))))
             + links.Graph.Condensed.Cycles.Map<Error>(static files => Fault.Of(DarkroomReason.Cyclic, files.Choose(Stored)))

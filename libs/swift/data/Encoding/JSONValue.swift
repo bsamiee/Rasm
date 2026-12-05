@@ -3,8 +3,12 @@ import Foundation
 // --- [MODELS] --------------------------------------------------------------------------
 
 package enum JSONValue: Codable, Hashable, Sendable {
+    private static let encoder = JSONEncoder()
+    private static let decoder = JSONDecoder()
+
     case null
     case bool(Bool)
+    case integer(Int64)
     case number(Double)
     case string(String)
     case array([Self])
@@ -19,10 +23,14 @@ package enum JSONValue: Codable, Hashable, Sendable {
             if container.decodeNil() {
                 .null
             } else {
-                try container.decodeIfMatching(Bool.self).map(Self.bool) ?? container.decodeIfMatching(Double.self).map(Self.number)
-                    ?? container.decodeIfMatching(String.self).map(Self.string) ?? container.decodeIfMatching([Self].self).map(Self.array)
-                    ?? .object(container.decode([String: Self].self))
+                try container.decodeIfMatching(Bool.self).map(Self.bool) ?? Self.decodeInteger(from: container).map(Self.integer)
+                    ?? container.decodeIfMatching(Double.self).map(Self.number) ?? container.decodeIfMatching(String.self).map(Self.string)
+                    ?? container.decodeIfMatching([Self].self).map(Self.array) ?? .object(container.decode([String: Self].self))
             }
+    }
+
+    private static func decodeInteger(from container: some SingleValueDecodingContainer) throws -> Int64? {
+        do { return try container.decode(Int64.self) } catch DecodingError.typeMismatch, DecodingError.dataCorrupted { return nil }
     }
 
     package func encode(to encoder: any Encoder) throws {
@@ -30,6 +38,7 @@ package enum JSONValue: Codable, Hashable, Sendable {
         switch self {
             case .null: try container.encodeNil()
             case .bool(let flag): try container.encode(flag)
+            case .integer(let integer): try container.encode(integer)
             case .number(let number): try container.encode(number)
             case .string(let text): try container.encode(text)
             case .array(let elements): try container.encode(elements)
@@ -37,7 +46,7 @@ package enum JSONValue: Codable, Hashable, Sendable {
         }
     }
 
-    package func decode<Value: Decodable>(_: Value.Type = Value.self) throws -> Value { try JSONDecoder().decode(Value.self, from: JSONEncoder().encode(self)) }
+    package func decode<Value: Decodable>(_: Value.Type = Value.self) throws -> Value { try Self.decoder.decode(Value.self, from: Self.encoder.encode(self)) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -75,7 +75,7 @@ extension LogLine {
                     ranked += found
                 }
             } catch {
-                failures.append(FileFailure(file: file, reason: .filesystem(error)))
+                failures.append(FileFailure(file: file, error))
             }
         }
         return (ranked.sorted { first, second in first.at > second.at }.prefix(limit).map(\.line), failures)
@@ -163,7 +163,7 @@ extension LogLine {
                     let current = held.file
                     (held.offset, held.lines, held.failures) = (start + Int64(whole.count), whole.split(separator: UInt8(ascii: "\n")).map { line in Self(file: current, bytes: line) }, [])
                 } catch {
-                    (held.lines, held.failures) = ([], [FileFailure(file: held.file, reason: .filesystem(error))])
+                    (held.lines, held.failures) = ([], [FileFailure(file: held.file, error)])
                 }
             }
         for await held in reads where !held.lines.isEmpty || !held.failures.isEmpty { delivery.yield((held.lines, held.failures)) }

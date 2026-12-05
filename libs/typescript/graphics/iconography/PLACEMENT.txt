@@ -1,0 +1,3 @@
+Root holds package.json, tsconfig.json, error.ts, and this file alone.
+Code joins the folder naming its concept: source for SVG masters and optical-size families, rendering for palettes, framing, and vector or raster rendering, formats for binary icon containers and SVG sprites.
+No file names a vendor, host, or product; host manifests, opacities, and slot tables stay in host packages.

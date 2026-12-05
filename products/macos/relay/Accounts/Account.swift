@@ -14,11 +14,13 @@ import Telemetry
 nonisolated enum Provider: String, CaseIterable, Codable, Sendable {
     case claude
     case openAI
+    case antigravity
 
     var name: String {
         switch self {
             case .claude: "Claude"
             case .openAI: "OpenAI"
+            case .antigravity: "Antigravity"
         }
     }
 
@@ -26,6 +28,7 @@ nonisolated enum Provider: String, CaseIterable, Codable, Sendable {
         switch self {
             case .claude: "Claude Code"
             case .openAI: "Codex"
+            case .antigravity: "Antigravity CLI"
         }
     }
 
@@ -149,7 +152,7 @@ nonisolated enum SignInTarget: Sendable {
 }
 
 enum AuthenticationRefusal: Sendable {
-    case differentAccount(email: String)
+    case differentAccount(email: String, signedInAs: String? = nil)
     case alreadyConnected(email: String)
     case failure(AccountFailure)
 }
@@ -193,6 +196,7 @@ nonisolated struct AccountFailure: LocalizedError, CustomNSError, LockFailure {
         case signInRefused(reason: String?)
         case accountOnHold(appeal: URL)
         case activeAccountChanged
+        case antigravitySettings(AntigravitySettingsFailure)
         case usageUnavailable
         case keyringStorage
         case forcedWorkspace
@@ -264,6 +268,7 @@ nonisolated struct AccountFailure: LocalizedError, CustomNSError, LockFailure {
             case .signInRefused(let detail): ["\(subject) sign-in failed", detail].compactMap(\.self).joined(separator: ". ")
             case .accountOnHold(let appeal): "\(subject) account on hold, view details or appeal at \(appeal.absoluteString)"
             case .activeAccountChanged: "Active \(subject) account changed"
+            case .antigravitySettings(let error): error.localizedDescription
             case .usageUnavailable: "\(subject) could not fetch usage"
             case .keyringStorage: "Set cli_auth_credentials_store = \"file\" to switch accounts"
             case .forcedWorkspace: "Unset forced_chatgpt_workspace_id to switch accounts"
@@ -277,6 +282,7 @@ nonisolated struct AccountFailure: LocalizedError, CustomNSError, LockFailure {
             case .unreadable(let cause), .filesystem(let cause), .process(let cause as any Error), .rpc(let cause as any Error), .lock(let cause as any Error):
                 [NSUnderlyingErrorKey: cause]
             case .invalid(let causes): [NSMultipleUnderlyingErrorsKey: causes.errors]
+            case .antigravitySettings(let error): [NSUnderlyingErrorKey: error]
             case .cleanup(let operation, let release): [NSUnderlyingErrorKey: operation, NSMultipleUnderlyingErrorsKey: [release]]
             case .missing, .outOfRange, .notInstalled, .timedOut, .cancelled, .interactionNotAllowed, .signInRequired, .sealed, .signInPageUnopened, .signInRefused, .accountOnHold,
                 .activeAccountChanged, .usageUnavailable, .keyringStorage, .forcedWorkspace, .desktopRunning:

@@ -1,21 +1,30 @@
 import { Schema, Struct } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Side = 'left' | 'right';
-type Edge = 'start' | 'end';
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const STARTS = { LTR: 'left', RTL: 'right' } as const satisfies Record<string, Side>;
+const DIRECTIONS = {
+    LTR: {
+        start: 'left',
+        end: 'right',
+        toLeftFraction: (fraction: number) => fraction,
+        toVisual: <A>(preceding: A, following: A): readonly [left: A, right: A] => [preceding, following],
+    },
+    RTL: {
+        start: 'right',
+        end: 'left',
+        toLeftFraction: (fraction: number) => 1 - fraction,
+        toVisual: <A>(preceding: A, following: A): readonly [left: A, right: A] => [following, preceding],
+    },
+} as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Direction = Object.assign(Schema.Literals(Struct.keys(STARTS)), {
-    physical: (direction: keyof typeof STARTS, edge: Edge): Side => ((edge === 'start') === (STARTS[direction] === 'left') ? 'left' : 'right'),
-    fromLeft: (direction: keyof typeof STARTS, fraction: number) => (STARTS[direction] === 'left' ? fraction : 1 - fraction),
-    visual: <A>(direction: keyof typeof STARTS, preceding: A, following: A): readonly [left: A, right: A] => (STARTS[direction] === 'left' ? [preceding, following] : [following, preceding]),
+const Direction = Object.assign(Schema.Literals(Struct.keys(DIRECTIONS)), {
+    toPhysical: (direction: keyof typeof DIRECTIONS, edge: 'start' | 'end') => DIRECTIONS[direction][edge],
+    toLeftFraction: (direction: keyof typeof DIRECTIONS, fraction: number) => DIRECTIONS[direction].toLeftFraction(fraction),
+    toVisual: <A>(direction: keyof typeof DIRECTIONS, preceding: A, following: A) => DIRECTIONS[direction].toVisual(preceding, following),
 });
+type Direction = typeof Direction.Type;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

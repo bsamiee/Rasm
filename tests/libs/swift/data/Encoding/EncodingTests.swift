@@ -69,7 +69,7 @@ struct JSONValueTests {
         let text = Data(#"{"a":null,"b":[true,1.5,"x",[2],{"c":[]}],"d":{"e":"f"}}"#.utf8)
         expectNoDifference(
             try JSONDecoder().decode(JSONValue.self, from: text),
-            .object(["a": .null, "b": .array([.bool(true), .number(1.5), .string("x"), .array([.number(2)]), .object(["c": .array([])])]), "d": .object(["e": .string("f")])]),
+            .object(["a": .null, "b": .array([.bool(true), .number(1.5), .string("x"), .array([.integer(2)]), .object(["c": .array([])])]), "d": .object(["e": .string("f")])]),
         )
     }
 
@@ -107,7 +107,7 @@ struct JSONValueTests {
     @Test
     func keepsFieldsBesideKnownKeys() throws {
         let document = try JSONDecoder().decode(JSONDocument<Numbered>.self, from: Data(#"{"number":1,"extra":"kept"}"#.utf8))
-        expectNoDifference(document.fields, ["number": .number(1), "extra": .string("kept")])
+        expectNoDifference(document.fields, ["number": .integer(1), "extra": .string("kept")])
         expectNoDifference(document.known, Numbered(number: 1))
     }
 }

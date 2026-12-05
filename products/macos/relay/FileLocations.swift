@@ -41,6 +41,10 @@ nonisolated extension URL {
 
 nonisolated extension Data {
     @concurrent func write(to file: URL, permissions: FilePermissions = .ownerReadWrite) async throws(AccountFailure) {
+        try writeAtomically(to: file, permissions: permissions)
+    }
+
+    func writeAtomically(to file: URL, permissions: FilePermissions) throws(AccountFailure) {
         try file.deletingLastPathComponent().createDirectory()
         let document = FileWrapper(regularFileWithContents: self)
         document.fileAttributes[FileAttributeKey.posixPermissions.rawValue] = Int(permissions.rawValue)

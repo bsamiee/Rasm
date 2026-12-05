@@ -19,6 +19,10 @@ module SPI [system] {
         header "IOKit.h"
         export *
     }
+    module Launchd {
+        header "Launchd.h"
+        export *
+    }
     module LaunchServices {
         header "LaunchServices.h"
         export *

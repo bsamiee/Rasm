@@ -7,16 +7,16 @@
     "exclude": ["dist", "server/worker.ts", "server/workerd.ts", "rendering/hydrate.ts"],
     "references": [
         {
-            "path": "../../observability/telemetry"
+            "path": "../../observability/telemetry/tsconfig.lib.json"
+        },
+        {
+            "path": "../../data/object-storage/tsconfig.lib.json"
         },
         {
             "path": "../../graphics/icons"
         },
         {
             "path": "../../data/database"
-        },
-        {
-            "path": "../../data/object-storage/tsconfig.lib.json"
         }
     ]
 }

@@ -8,8 +8,8 @@ import type { Direction } from '#/style/direction';
 const BIDI = new Bidi();
 const PARAGRAPH_SEPARATOR = '\u{2029}';
 const POP_DIRECTIONAL_FORMATTING = '\u{202C}';
-const OVERRIDES = { LTR: '\u{202D}', RTL: '\u{202E}' } as const satisfies Record<typeof Direction.Type, string>;
-const BASE_LEVELS = { LTR: 0, RTL: 1 } as const satisfies Record<typeof Direction.Type, number>;
+const OVERRIDES = { LTR: '\u{202D}', RTL: '\u{202E}' } as const satisfies Record<Direction, string>;
+const BASE_LEVELS = { LTR: 0, RTL: 1 } as const satisfies Record<Direction, number>;
 const UTF8_LIMITS = [0x80, 0x8_00, 0x1_00_00] as const;
 const TRAILING_SPACE = /\p{White_Space}*$/u;
 
@@ -22,13 +22,13 @@ const unitLevels = (info: BidiInfo, text: string): readonly number[] => {
     });
     return levels.flat();
 };
-const direction = (level: number): typeof Direction.Type => (Bidi.levelIsRtl(level) ? 'RTL' : 'LTR');
+const direction = (level: number): Direction => (Bidi.levelIsRtl(level) ? 'RTL' : 'LTR');
 const Levels = {
-    base: (text: string): typeof Direction.Type => {
+    base: (text: string): Direction => {
         const info = BIDI.forText(`${text}${PARAGRAPH_SEPARATOR}`, null);
         return direction(info.levelAt((info.paragraphAt(0)?.rangeEnd ?? info.size) - 1));
     },
-    of: (text: string, base: Option.Option<typeof Direction.Type>, overrides: readonly { readonly span: Span; readonly direction: typeof Direction.Type }[] = []): readonly number[] => {
+    of: (text: string, base: Option.Option<Direction>, overrides: readonly { readonly span: Span; readonly direction: Direction }[] = []): readonly number[] => {
         const [rest, pieces] = Array.mapAccum(
             Array.sortWith(overrides, ({ span }) => span.start, Order.Number),
             0,
@@ -52,7 +52,7 @@ const Levels = {
             .filter(([, kept]) => kept)
             .map(([level]) => level);
     },
-    line: (text: string, levels: readonly number[], base: typeof Direction.Type): readonly number[] => {
+    line: (text: string, levels: readonly number[], base: Direction): readonly number[] => {
         const trailing = TRAILING_SPACE.exec(text)?.index ?? text.length;
         return levels.map((level, at) => (at >= trailing ? BASE_LEVELS[base] : level));
     },
@@ -63,7 +63,7 @@ const Levels = {
                   span: Span.make({ start: Array.headNonEmpty(group), end: Array.lastNonEmpty(group) + 1 }),
                   level: Array.getUnsafe(levels, Array.headNonEmpty(group)),
               })),
-    paragraph: (base: typeof Direction.Type): number => BASE_LEVELS[base],
+    paragraph: (base: Direction): number => BASE_LEVELS[base],
     order: (levels: readonly number[]): readonly number[] => BIDI.reorderVisual([...levels]).asSlice,
     direction,
 };

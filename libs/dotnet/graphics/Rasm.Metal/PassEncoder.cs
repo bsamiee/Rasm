@@ -466,22 +466,23 @@ internal sealed class CommandScope {
             data: static (state, data) => state.Scope.Uploaded(state.Node.Digest, data.Source).Bind(static texture => texture.Wrap()).Bind(image => state.Scope.Placed(image, state.Output)),
             cached: static (state, cached) => cached.Texture.Wrap().Bind(image => state.Scope.Placed(image, state.Output)),
             fusedChain: static (state, chain) =>
-                (from source in state.Scope.Image(chain.Source)
-                 from extent in Extent(source)
-                 from destination in state.Scope.Destination(state.Node, state.Output, extent)
-                 from pipeline in state.Scope.Encoder.Pipelines.Run(chain.Steps.Map(static step => step.Function))
-                 from _ in state.Scope.Dispatched(
-                     pipeline.Value, chain.Steps.Fold(Parameters.Empty, static (parameters, step) => parameters.Record(step.Parameters)).Called(string.Join(' ', chain.Steps.Map(static step => step.Function))),
-                     destination, [source])
-                 select destination).Bracket(),
+                from source in state.Scope.Image(chain.Source)
+                from extent in Extent(source)
+                from destination in state.Scope.Destination(state.Node, state.Output, extent)
+                from dispatched in state.Scope.Encoder.Pipelines.Run(chain.Steps.Map(static step => step.Function))
+                    .Bind(pipeline => state.Scope.Dispatched(
+                        pipeline.Value, chain.Steps.Fold(Parameters.Empty, static (parameters, step) => parameters.Record(step.Parameters)).Called(string.Join(' ', chain.Steps.Map(static step => step.Function))),
+                        destination, [source])).Bracket()
+                select destination,
             kernel: static (state, kernel) =>
-                (from textures in kernel.Textures.TraverseM(pass => state.Scope.Image(pass)).As()
-                 from tables in kernel.Tables.TraverseM(table => state.Scope.Table(table)).As()
-                 from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => Extent(textures[0]))
-                 from destination in state.Scope.Destination(state.Node, state.Output, extent)
-                 from pipeline in state.Scope.Encoder.Pipelines.Kernel(kernel.Dispatch.Library, kernel.Dispatch.Function)
-                 from _ in state.Scope.Dispatched(pipeline.Value, kernel.Dispatch, destination, textures + tables)
-                 select destination).Bracket(),
+                from textures in kernel.Textures.TraverseM(pass => state.Scope.Image(pass)).As()
+                from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => Extent(textures[0]))
+                from destination in state.Scope.Destination(state.Node, state.Output, extent)
+                from dispatched in (from tables in kernel.Tables.TraverseM(table => state.Scope.Table(table)).As()
+                                    from pipeline in state.Scope.Encoder.Pipelines.Kernel(kernel.Dispatch.Library, kernel.Dispatch.Function)
+                                    from issued in state.Scope.Dispatched(pipeline.Value, kernel.Dispatch, destination, textures + tables)
+                                    select issued).Bracket()
+                select destination,
             filtered: static (state, filtered) => state.Scope.Transform(
                 state.Node, state.Output, filtered.Pass.Input, extent => Filters.Extent(filtered.Pass.Filter, extent),
                 (source, destination) => Filters.Encode(state.Scope, filtered.Pass.Filter, source, destination)),

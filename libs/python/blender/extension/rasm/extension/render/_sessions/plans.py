@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import datetime
 from enum import auto, Enum
 from functools import partial
+from pathlib import Path
 import subprocess
 import threading
 from typing import Annotated, Final, Self
@@ -37,7 +38,6 @@ from rasm.rendering import (
     Ending,
     Endpoint,
     FixedCamera,
-    Flamenco,
     Frames,
     HostCommands,
     JobCamera,
@@ -54,6 +54,7 @@ from rasm.rendering import (
     published,
     Renderon,
     RenderQueue,
+    Run,
     RunCommand,
     RunFile,
     Target,
@@ -71,6 +72,11 @@ class RenderScope(Enum):
     LAYER = auto()
     CAMERAS = auto()
 
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_TARGET_CHOICES: Final = case_choices(Target)
+_DEFAULT_TARGET: Final = _TARGET_CHOICES[0][4]
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -112,11 +118,19 @@ class PrepareArguments(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Sent(msgspec.Struct, frozen=True, kw_only=True):
-    """Sent queue with target and each issued path or farm job ID."""
+    """Sent queue with target and issued paths."""
 
     queue: RenderQueue
     target: Target
     issued: tuple[str, ...]
+
+    def local(self, host: HostCommands) -> Option[Run]:
+        """Local supervisor arguments derived from the recorded log path."""
+        match self.target, self.issued:
+            case LocalMachine() as target, (log,):
+                return Some(Run(queue=str(host.path(Path(log).stem, RunFile.QUEUE)), target=target))
+            case _:
+                return NOTHING
 
 
 class Queued(bpy.types.PropertyGroup):
@@ -131,16 +145,20 @@ class Queued(bpy.types.PropertyGroup):
 
 
 class QueuePreferences(bpy.types.PropertyGroup):
-    """Queue preferences: target, notices, power hold, heartbeat, and Flamenco scripts folder, read as the records the queue runs on."""
+    """Queue preferences for targets, notices, power, and progress polling."""
 
-    kind: Annotated[str, bpy.props.EnumProperty(name="Target", description="Where queue renders", items=case_choices(Target))]
+    kind: Annotated[
+        str,
+        bpy.props.EnumProperty(
+            name="Target",
+            description="Where queue renders",
+            items=_TARGET_CHOICES,
+            default=_DEFAULT_TARGET,
+            get_transform=lambda _owner, value, _is_set: next((number for _, _, _, _, number in _TARGET_CHOICES if number == value), _DEFAULT_TARGET),
+        ),
+    ]
     retries: Annotated[int, bpy.props.IntProperty(name="Retries", description="Restarts of crashed render from remaining frames", min=0, default=LocalMachine().retries)]
     sampled: Annotated[bool, bpy.props.BoolProperty(name="Sampled", description="Render first two frames of each ready job before others", default=LocalMachine().sampled)]
-    manager: Annotated[str, bpy.props.StringProperty(name="Manager", description="Flamenco Manager address", default=Flamenco().server.url)]
-    priority: Annotated[int, bpy.props.IntProperty(name="Priority", description="Order among queued jobs", default=Flamenco().priority)]
-    chunk: Annotated[int, bpy.props.IntProperty(name="Chunk", description="Frames each task renders", min=1, default=Flamenco().chunk)]
-    paused: Annotated[bool, bpy.props.BoolProperty(name="Paused", description="Jobs wait for start from Manager", default=Flamenco().paused)]
-    tag: Annotated[str, bpy.props.StringProperty(name="Worker Tag", description="Workers taking jobs, every worker when empty")]
     executable: Annotated[str, bpy.props.StringProperty(name="B-Renderon", description="B-Renderon program, queue file alone when empty", subtype="FILE_PATH")]
     blender: Annotated[str, bpy.props.StringProperty(name="B-Renderon Blender", description="B-Renderon name of rendering Blender", default=Renderon().blender)]
     folder: Annotated[str, bpy.props.StringProperty(name="Job Folder", description="Job file folder, extension folder when empty", subtype="DIR_PATH")]
@@ -157,24 +175,17 @@ class QueuePreferences(bpy.types.PropertyGroup):
     ]
     misses: Annotated[int, bpy.props.IntProperty(name="Missed Heartbeats", description="Missed heartbeats before run reads as stopped", min=2, default=10)]
     kept: Annotated[int, bpy.props.IntProperty(name="Runs Kept", description="Newest plans and queues whose run files and logs stay in extension folder", min=1, max=1000, default=16)]
-    scripts_folder: Annotated[str, bpy.props.StringProperty(name="Flamenco Scripts", description="Manager job type scripts folder, none when empty", subtype="DIR_PATH")]
 
     @property
-    def target(self) -> Outcome[Target]:
-        """Target record of the chosen kind, an `INVALID` fault for a Manager address outside an `http` or `https` URL naming a host."""
+    def target(self) -> Target:
+        """Target with its configured settings."""
         match self.kind:
-            case Flamenco.__name__:
-                return (
-                    catch(Endpoint, exception=ValueError)(url=self.manager)
-                    .map_error(partial(Fault.of, Reason.INVALID, f"Manager {self.manager!r}"))
-                    .map(lambda server: Flamenco(server=server, priority=self.priority, chunk=self.chunk, paused=self.paused, tag=self.tag or None))
-                )
             case Renderon.__name__:
-                return Ok(Renderon(executable=self.executable or None, blender=self.blender))
+                return Renderon(executable=self.executable or None, blender=self.blender)
             case JobFile.__name__:
-                return Ok(JobFile(folder=self.folder or None, command=self.command or None))
+                return JobFile(folder=self.folder or None, command=self.command or None)
             case _:
-                return Ok(LocalMachine(retries=self.retries, sampled=self.sampled))
+                return LocalMachine(retries=self.retries, sampled=self.sampled)
 
     @property
     def listener(self) -> Outcome[Listener]:
@@ -189,11 +200,6 @@ class QueuePreferences(bpy.types.PropertyGroup):
     def stale(self) -> datetime.timedelta:
         """Heartbeat age past which a run reads as stopped."""
         return datetime.timedelta(seconds=self.interval * self.misses)
-
-    @property
-    def scripts(self) -> Option[str]:
-        """Manager job type scripts folder, `Nothing` while empty."""
-        return Some(self.scripts_folder).filter(bool)
 
 
 class Observed(msgspec.Struct, frozen=True, kw_only=True):
@@ -210,10 +216,10 @@ class Observed(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class LocalRun(msgspec.Struct, frozen=True, kw_only=True):
-    """Observed local run: queue, target, progress record, and last heartbeat."""
+    """Observed local supervisor, progress record, and last heartbeat."""
 
+    command: Run
     queue: RenderQueue
-    target: LocalMachine
     progress: Progress
     beat: datetime.datetime
 
@@ -354,8 +360,8 @@ class Dispatcher(msgspec.Struct, frozen=True):
             return paired(found, refused).bind(
                 lambda pair: (
                     pair[0]
-                    .filter(lambda record: isinstance(record.target, LocalMachine))
-                    .map(lambda record: observed(self.host.path(record.queue.stem, RunFile.PROGRESS)))
+                    .bind(lambda record: record.local(self.host))
+                    .map(lambda run: observed(self.host.path(run.stem, RunFile.PROGRESS)).map(lambda progress: progress.filter(lambda pair: pair[0].queue.hex() == run.stem)))
                     .default_value(Ok(NOTHING))
                     .map(lambda progress: Observed(plan=plan, sent=pair[0], progress=progress, refused=pair[1].map(lambda held: held.messages).default_value(())))
                 )
@@ -365,11 +371,11 @@ class Dispatcher(msgspec.Struct, frozen=True):
 
     def local_run(self) -> Outcome[LocalRun]:
         """Returns observed local run, absent fault without local progress."""
-        match self.state.observed.bind(lambda held: held.sent.bind(lambda sent: held.progress.map(lambda pair: (sent, *pair)))).to_optional():
-            case (Sent(queue=queue, target=LocalMachine() as target), progress, beat):
-                return Ok(LocalRun(queue=queue, target=target, progress=progress, beat=beat))
-            case _:
-                return Error(Fault.of(Reason.ABSENT, self.queued, member=RunFile.PROGRESS))
+
+        def local(held: Observed, sent: Sent) -> Option[LocalRun]:
+            return sent.local(self.host).bind(lambda run: held.progress.map(lambda pair: LocalRun(command=run, queue=sent.queue, progress=pair[0], beat=pair[1])))
+
+        return self.state.observed.bind(lambda held: held.sent.bind(partial(local, held))).to_result_with(lambda: Fault.of(Reason.ABSENT, self.queued, member=RunFile.PROGRESS))
 
     def ticked(self) -> Outcome[bool]:
         """Refreshes progress, clears successful run files, logs recorded preparation refusals, and reports recordless preparation exits, answering whether a run remains pending."""
@@ -382,7 +388,11 @@ class Dispatcher(msgspec.Struct, frozen=True):
             current = fresh.map(
                 lambda now: msgspec.structs.replace(
                     now,
-                    progress=now.progress.or_else_with(lambda: prior.bind(lambda last: last.progress).filter(lambda pair: now.sent.filter(lambda sent: sent.queue.key == pair[0].queue).is_some())),
+                    progress=now.progress.or_else_with(
+                        lambda: prior.bind(lambda last: last.progress).filter(
+                            lambda pair: now.sent.bind(lambda sent: sent.local(self.host)).filter(lambda run: run.stem == pair[0].queue.hex()).is_some()
+                        )
+                    ),
                     refused=crashed.map(lambda faults: tuple(fault.message for fault in faults)).default_value(now.refused),
                 )
             )
@@ -398,8 +408,9 @@ class Dispatcher(msgspec.Struct, frozen=True):
             )
             return paired(
                 fresh
-                .bind(lambda now: now.sent.bind(lambda sent: now.progress.filter(lambda pair: pair[0].ending is Ending.SUCCEEDED).map(lambda _: sent.queue)))
-                .map(lambda queue: cleared(queue, self.host))
+                .filter(lambda now: now.progress.filter(lambda pair: pair[0].ending is Ending.SUCCEEDED).is_some())
+                .bind(lambda now: now.sent.bind(lambda sent: sent.local(self.host)))
+                .map(lambda run: cleared(run.stem, self.host))
                 .default_value(Ok(None)),
                 crashed.map(Error).default_value(Ok(None)),
             ).map(lambda _: pending)

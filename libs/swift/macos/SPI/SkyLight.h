@@ -50,6 +50,7 @@ typedef CF_ENUM(uint32_t, SLSWindowNotification) {
 } CF_SWIFT_NAME(SLSWindowNotification);
 
 typedef int SLSConnectionID;
+typedef const struct CF_BRIDGED_TYPE(id) SLSWindowQuery* SLSWindowQueryRef;
 typedef const struct CF_BRIDGED_TYPE(id) SLSWindowQueryResult* SLSWindowQueryResultRef;
 typedef const struct CF_BRIDGED_TYPE(id) SLSWindowIterator* SLSWindowIteratorRef;
 typedef const struct CF_BRIDGED_TYPE(id) SLSSpaceIterator* SLSSpaceIteratorRef;
@@ -70,6 +71,12 @@ typedef void (*SLSConnectionNotifyProc)(uint32_t notification, void* _Nullable d
 static const CGEventType kCGSEventAppKitDefined CF_SWIFT_NAME(appKitDefinedEventType) = (CGEventType)NX_KITDEFINED;
 static const CGEventField kCGSEventWindowNumber CF_SWIFT_NAME(windowNumberField) = (CGEventField)51;
 static const CGEventField kCGSEventCompoundSubtype CF_SWIFT_NAME(compoundSubtypeField) = (CGEventField)83;
+
+// --- [WINDOWS]
+
+extern const CFStringRef SLSWindowQueryKeyOwner;
+extern const CFStringRef SLSWindowQueryKeySpaces;
+extern const CFStringRef SLSWindowQueryKeyWorkspaceWindowListOptions;
 
 CF_ASSUME_NONNULL_END
 CF_EXTERN_C_END
@@ -124,6 +131,7 @@ CGError SLSReleaseConnection(SLSConnectionID connection);
 CGError SLSGetEventPort(SLSConnectionID connection, mach_port_t* port);
 CGEventRef _Nullable SLEventCreateNextEvent(SLSConnectionID connection) CF_RETURNS_RETAINED;
 CGError SLSRegisterConnectionNotifyProc(SLSConnectionID connection, SLSConnectionNotifyProc callback, uint32_t notification, void* _Nullable context);
+CGError SLSRemoveConnectionNotifyProc(SLSConnectionID connection, SLSConnectionNotifyProc callback, uint32_t notification, void* _Nullable context);
 CGError SLPSPostEventRecordTo(const ProcessSerialNumber* serial, const SLSEventRecord* record);
 const SLSEventRecord* SLEventRecordPointer(CGEventRef event);
 CGError SLSEventAppUnresponsiveStatus(SLSConnectionID connection, const ProcessSerialNumber* serial, double* _Nullable seconds, SLSApplicationResponsiveness* _Nullable flags);
@@ -133,11 +141,21 @@ void SLEventSetAuthenticationMessage(CGEventRef event, SLSEventAuthenticationMes
 // --- [WINDOWS]
 
 CGError SLSRequestNotificationsForWindows(SLSConnectionID connection, const CGWindowID* windows, int count);
+SLSWindowQueryRef _Nullable SLSWindowQueryCreate(SLSConnectionID connection, CFArrayRef _Nullable windows) CF_RETURNS_RETAINED;
+void SLSWindowQuerySetValue(SLSWindowQueryRef query, CFStringRef key, CFTypeRef value);
+SLSWindowQueryResultRef _Nullable SLSWindowQueryRun(SLSWindowQueryRef query) CF_RETURNS_RETAINED;
 SLSWindowQueryResultRef _Nullable SLSWindowQueryWindows(SLSConnectionID connection, CFArrayRef windows, SLSWindowQueryOptions options) CF_RETURNS_RETAINED;
 SLSWindowIteratorRef _Nullable SLSWindowQueryResultCopyWindows(SLSWindowQueryResultRef result) CF_RETURNS_RETAINED;
 bool SLSWindowIteratorAdvance(SLSWindowIteratorRef iterator);
 CGWindowID SLSWindowIteratorGetWindowID(SLSWindowIteratorRef iterator);
 CGWindowID SLSWindowIteratorGetParentID(SLSWindowIteratorRef iterator);
+pid_t SLSWindowIteratorGetPID(SLSWindowIteratorRef iterator);
+int32_t SLSWindowIteratorGetLevel(SLSWindowIteratorRef iterator);
+CGRect SLSWindowIteratorGetBounds(SLSWindowIteratorRef iterator);
+SLSConnectionID SLSWindowIteratorGetOwner(SLSWindowIteratorRef iterator);
+CFStringRef _Nullable SLSWindowIteratorCopyTitle(SLSWindowIteratorRef iterator) CF_RETURNS_RETAINED;
+uint32_t SLSWindowIteratorGetAttributes(SLSWindowIteratorRef iterator);
+float SLSWindowIteratorGetAlpha(SLSWindowIteratorRef iterator);
 SLSWindowTags SLSWindowIteratorGetTags(SLSWindowIteratorRef iterator);
 SLSSpaceIteratorRef _Nullable SLSWindowIteratorCopySpaces(SLSWindowIteratorRef iterator) CF_RETURNS_RETAINED;
 CGError SLSFindWindowAndOwner(SLSConnectionID connection, int zero, int one, int other, CGPoint* screen, CGPoint* local, CGWindowID* window, SLSConnectionID* owner);
@@ -157,6 +175,8 @@ SLSSpaceAttributes SLSSpaceIteratorGetAttributes(SLSSpaceIteratorRef iterator);
 // --- [CURSORS]
 
 int SLSCurrentCursorSeed(void);
+CGError SLSGetCurrentCursorLocation(SLSConnectionID connection, CGPoint* location);
+CGError SLSWarpCursorPosition(SLSConnectionID connection, CGPoint location);
 CGError SLSGetCursorScale(SLSConnectionID connection, float* scale);
 const char* _Nullable SLSCursorNameForSystemCursor(int cursor);
 CGError SLSGetGlobalCursorDataSize(SLSConnectionID connection, int* length);

@@ -35,9 +35,7 @@ Library manifest:
 name              = "rasm-<name>"
 version           = "0.1.0"
 description       = "<description>"
-readme            = "README.md"
 license           = "MIT"
-license-files     = ["LICENSE"]
 authors           = [{ name = "<author>", email = "<email>" }]
 classifiers       = ["Private :: Do Not Upload"]
 requires-python   = ">=<python>"
@@ -61,19 +59,19 @@ module-root = ""
 
 Fields every built package states:
 
-| [INDEX] | [FIELD]             | [VALUE]                         | [REASON]                                                         |
-| :-----: | :------------------ | :------------------------------ | :--------------------------------------------------------------- |
-|  [01]   | `license`           | SPDX expression                 | Written as `License-Expression`                                  |
-|  [02]   | `license-files`     | `["LICENSE"]`                   | One `License-File` per match, packed into `.dist-info/licenses/` |
-|  [03]   | `readme`            | `"README.md"`                   | Long description, content type read from extension               |
-|  [04]   | `authors`           | One row                         | Same owner on every release project                              |
-|  [05]   | `urls`              | `Homepage`, `Source`, `Issues`  | PEP 753 well-known labels                                        |
-|  [06]   | `version`           | Static                          | `uv_build` refuses `dynamic`                                     |
-|  [07]   | `module-root`       | `""`                            | `rasm/` folder sits in project folder, no `src/`                 |
-|  [08]   | `module-name`       | `rasm.<name>`                   | `uv_build` derives `rasm_<name>` from the name                   |
-|  [09]   | `import-names`      | `rasm.<name>`                   | PEP 794 row naming the module `module-name` builds               |
-|  [10]   | `import-namespaces` | `["rasm"]`                      | PEP 794 row naming the namespace every package joins             |
-|  [11]   | `requires`          | `uv_build` bounded to its minor | Unbounded row warns on sdist builds                              |
+| [INDEX] | [FIELD]             | [VALUE]                         | [REASON]                                             |
+| :-----: | :------------------ | :------------------------------ | :--------------------------------------------------- |
+|  [01]   | `license`           | SPDX expression                 | Written as `License-Expression`                      |
+|  [02]   | `authors`           | One row                         | Same owner on every release project                  |
+|  [03]   | `urls`              | `Homepage`, `Source`, `Issues`  | PEP 753 well-known labels                            |
+|  [04]   | `version`           | Static                          | `uv_build` refuses `dynamic`                         |
+|  [05]   | `module-root`       | `""`                            | `rasm/` folder sits in project folder, no `src/`     |
+|  [06]   | `module-name`       | `rasm.<name>`                   | `uv_build` derives `rasm_<name>` from the name       |
+|  [07]   | `import-names`      | `rasm.<name>`                   | PEP 794 row naming the module `module-name` builds   |
+|  [08]   | `import-namespaces` | `["rasm"]`                      | PEP 794 row naming the namespace every package joins |
+|  [09]   | `requires`          | `uv_build` bounded to its minor | Unbounded row warns on sdist builds                  |
+
+Libraries and products use `description` for their package summary. The Refurb plugin also declares `readme` and `license-files` for its own distribution.
 
 ## [04]-[IMPORT_NAMES]
 
@@ -117,12 +115,12 @@ Blender extension loading and bundled packages:
 Environments and tool sources of each task:
 - `python.uv_venv_auto = "source"` of mise exports the `.venv` of the uv root around the shell's folder as `VIRTUAL_ENV`, which ty and mypy rank first
 - Processes keep the `VIRTUAL_ENV` their shell exported, and ty or mypy started outside `uv run` in another uv root checks against that root's `site-packages`
-- `@rasm/nx-uv` runs ty once per uv root and mypy, refurb, vulture, and pytest once per member, through `uv run --frozen --exact --no-active`
+- `@rasm/nx-uv` runs ty once per uv root with `UV_LOCKED=true`. It runs mypy, refurb, vulture, and pytest once per member with `uv run --frozen`
 - Option `environmentPath` of `nx.json` places one environment per member and dependency group at `.cache/uv-environments/<member>/<group>`
 - Tools a member itself declares run in `<member>/.venv` there, and each member's `.mypy_cache`, `.refurb_cache`, and `.pytest_cache` sit beside its environments
 - `uv run --isolated` builds a temporary environment per run where `environmentPath` is absent
 - Tasks of a uv root select `--all-packages` and tasks of a member `--package <member>`, so a uv root that is itself a checked member checks in the wider one
-- `check--uv` runs `uv lock --check`, the one task failing on a lock its manifests disagree with
+- `check--uv` runs `uv lock --check` in each uv root
 - Locks behind their manifests leave each member a project with no checker, test, or build target, and one warning names the lock and `uv lock`
 - Members take a checker or `test--pytest` target where uv resolves the tool for them, from their dependencies or the first group of theirs or their root holding it
 - `nx clean <member> -c cache` empties the member's folder under `environmentPath`, removes its `__pycache__` folders, and removes the `.venv` of a uv root, which `mise install` syncs again

@@ -23,6 +23,7 @@ extension Provider {
         switch self {
             case .claude: .claude
             case .openAI: .openAI
+            case .antigravity: .antigravity
         }
     }
 }
@@ -46,7 +47,7 @@ extension RateLimitWindow {
     func reading(at now: Date) -> String {
         let percentage: String? =
             switch percent {
-                case 0: nil
+                case 0: resetsAt == nil ? fraction.formatted(.percent) : nil
                 case ..<1: "<1%"
                 default: fraction.formatted(.percent.rounded(rule: .down).precision(.fractionLength(0)))
             }

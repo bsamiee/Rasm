@@ -2,11 +2,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
-using System.Net;
-using System.Net.Http.Json;
-using System.Text.Json;
 using Darkroom.Output;
-using Foundation;
 using NodaTime.Text;
 using Rasm.Rhino;
 using Rasm.Rhino.Commands;
@@ -16,7 +12,6 @@ using Rasm.Rhino.Render.Settings;
 using Rasm.Rhino.Viewport;
 using Rasm.Telemetry;
 using Rhino;
-using Rhino.Commands;
 using Rhino.Input.Custom;
 using Rhino.PlugIns;
 using Rhino.Render;
@@ -39,10 +34,6 @@ internal abstract partial record QueueTarget {
 
     public bool RendersHere => this is Local || Quits;
     public bool Quits => this is Packaged { Use.Quits: true };
-    public Option<(OutputFolder Folder, Stem Stem)> Package => Switch(
-        local: static _ => None,
-        packaged: static held => Some((held.Folder, held.Stem)),
-        flamenco: static held => Some((held.Folder, held.Stem)));
 
     public static OutputFolder Jobs(OutputFolder folder) =>
         folder.Switch<OutputFolder>(
@@ -51,7 +42,6 @@ internal abstract partial record QueueTarget {
 
     public sealed record Local() : QueueTarget;
     public sealed record Packaged(OutputFolder Folder, Stem Stem, PackageUse Use) : QueueTarget;
-    public sealed record Flamenco(OutputFolder Folder, Stem Stem, FlamencoSettings Farm) : QueueTarget;
 }
 
 internal sealed record QueueContext(OutputPath Record, IO<QueueSettings> Settings, TimeProvider Clock, Func<QueueEvent, IO<Unit>> Notify) {
@@ -73,14 +63,15 @@ internal static partial class Dispatch {
 
     private static readonly CommandDefinition<CommandInput.Run> Queued = new("DarkroomQueue", new CommandInput.Run(static (doc, _, _) => Edited(doc)));
     private static readonly CommandDefinition<CommandInput.Run> RenderJob = new("DarkroomRenderJob", new CommandInput.Run(static (_, _, _) => Job));
-    private static readonly CommandDefinition<CommandInput.Run> RenderFarm = new("DarkroomRenderFarm", new CommandInput.Run(static (doc, mode, _) => FarmJob(doc, mode)));
 
-    public static Seq<PlugInCommand> Commands { get; } = [Queued, RenderJob, RenderFarm];
+    public static Seq<PlugInCommand> Commands { get; } = [Queued, RenderJob];
 
     public static IO<Unit> Load =>
-        from farm in FarmStartup
-        from relaunched in unless(farm, Relaunched).As()
-        select unit;
+        IO.lift(static () => Session.Start((
+            from context in QueueContext.Open
+            from found in QueueRuns.Resumable(context)
+            from ran in found.Traverse(static relaunch => Launched(IO.yieldFor(relaunch.Delay.ToTimeSpan()) >> Run(relaunch.Job))).As()
+            select unit).Bracket()));
 
     // --- [EDITS]
 
@@ -89,12 +80,10 @@ internal static partial class Dispatch {
     private static IO<Unit> Edited(RhinoDoc doc) =>
         from listed in QueueState.Read(doc).Bind(Shown)
         from capture in OutputCapture.Read(doc)
-        from settings in QueueSettings.Read
         let targets = Seq<QueueTarget>(
             new QueueTarget.Local(),
             new QueueTarget.Packaged(QueueTarget.Jobs(capture.Folder), capture.Stem, PackageUse.JobFile),
-            new QueueTarget.Packaged(QueueTarget.Jobs(capture.Folder), capture.Stem, PackageUse.Handoff),
-            new QueueTarget.Flamenco(QueueTarget.Jobs(capture.Folder), capture.Stem, settings.Flamenco))
+            new QueueTarget.Packaged(QueueTarget.Jobs(capture.Folder), capture.Stem, PackageUse.Handoff))
         from send in Getters.Stages<QueueRequest, IO<Unit>>(QueueRequest.Default, (request, transitions) =>
             Getters.Choice(doc, new GetterRequest<GetOption, StageStep<QueueRequest, IO<Unit>>>("Add or send render queue entries") {
                 Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<QueueRequest, IO<Unit>>>(None, transitions.Done(IO.pure(unit)))) },
@@ -124,7 +113,7 @@ internal static partial class Dispatch {
                             Succ: entry => new QueueEdit.Toggle(index - 1, !entry.Renders).Committed(doc).Bind(Shown) >> transitions.Advance(request),
                             Fail: transitions.Retry))),
                     OptionSpecs.Of(
-                        nameof(Send), OptionType.List(targets, static target => target.Switch(local: static _ => nameof(QueueTarget.Local), packaged: static held => held.Use.Key, flamenco: static _ => nameof(QueueTarget.Flamenco))),
+                        nameof(Send), OptionType.List(targets, static target => target.Switch(local: static _ => nameof(QueueTarget.Local), packaged: static held => held.Use.Key)),
                         targets[0], target => transitions.Done(Send(doc, target, request.Resume))),
                 ],
             }))
@@ -176,53 +165,10 @@ internal static partial class Dispatch {
                               select ran).Bracket().Scoped(state.Scope.Resources), owned: state.Scope))),
                           packaged: static (state, packaged) => Completed(packaged.Use.Quits
                               ? Handed(state.Context, state.Doc, state.Plan, state.Stamp, state.Resumed, packaged.Folder, packaged.Stem)
-                              : Packed(state.Doc, state.Plan, state.Resumed, packaged.Folder, packaged.Stem, state.Stamp).OnUiThread().Map(static _ => unit), state.Scope),
-                          flamenco: static (state, farm) => Completed(
-                              from installed in farm.Farm.Scripts.Traverse(InstallCompiler).As()
-                              from paths in Packed(state.Doc, state.Plan, state.Resumed, farm.Folder, farm.Stem, state.Stamp).OnUiThread()
-                              from submitted in Session.Activities.Span($"{nameof(QueueTarget.Flamenco)}.{nameof(Submitted)}", Submitted(farm.Farm, paths[PackageFile.Copy], Arguments(FarmScript)))
-                              from noticed in state.Context.Notify(new QueueEvent.Submitted(submitted))
-                              select unit, state.Scope))).Scoped(scope).Flatten()).Uninterruptible());
+                              : Packed(state.Doc, state.Plan, state.Resumed, packaged.Folder, packaged.Stem, state.Stamp).OnUiThread().Map(static _ => unit), state.Scope))).Scoped(scope).Flatten()).Uninterruptible());
 
         static IO<Unit> Completed(IO<Unit> send, EnvIO scope) => send.Scoped(scope).Finally(IO.lift(scope.Dispose));
     }
-
-    // --- [FLAMENCO]
-
-    private const string CompilerFile = "darkroom-render.js";
-
-    private static string FarmScript => $"_-{RenderFarm.EnglishName}";
-
-    private static string[] Arguments(string script) => ["-nosplash", $"-runscript={script}"];
-
-    public static IO<Unit> InstallCompiler(string scripts) =>
-        (from path in IO.lift(() => OutputPath.Of(Path.Join(scripts, CompilerFile)))
-         from source in use(Products.Of(static () => typeof(Dispatch).Assembly.GetManifestResourceStream(CompilerFile)))
-         from written in FilePublication.Write(path, overwrite: true, target => IO.liftAsync(environment => source.CopyToAsync(target, environment.Token).ToUnit()))
-         select written).Bracket();
-
-    private static IO<bool> FarmStartup =>
-        IO.lift(static () => NSProcessInfo.ProcessInfo.Arguments.AsSpan().EndsWith(Arguments(FarmScript)));
-
-    private static IO<Uri> Submitted(FlamencoSettings farm, string copy, string[] arguments) =>
-        (from client in use(static () => new HttpClient())
-         from advertised in IO.liftAsync(environment => client.GetFromJsonAsync(new Uri(farm.Manager, "/api/v3/jobs/types"), FlamencoContext.Default.FlamencoTypes, environment.Token))
-         from types in IO.lift(Conversions.Required(advertised))
-         let type = Path.GetFileNameWithoutExtension(CompilerFile)
-         from compiled in IO.lift(toSeq(types.JobTypes).Find(job => string.Equals(job.Name, type, StringComparison.Ordinal)).ToFin(Fault.Of(DarkroomReason.JobType, type)))
-         from submitted in IO.liftAsync(async environment => {
-             using JsonContent content = JsonContent.Create(new FlamencoJob(
-                 Path.GetFileNameWithoutExtension(copy), type, compiled.Etag, farm.Priority,
-                 new FlamencoJob.Parameters(copy, JsonSerializer.Serialize(arguments, FlamencoContext.Default.StringArray)), farm.WorkerTag.ToNullable()), FlamencoContext.Default.FlamencoJob);
-             using HttpResponseMessage response = await client.PostAsync(new Uri(farm.Manager, "/api/v3/jobs"), content, environment.Token).ConfigureAwait(false);
-             return response.StatusCode is HttpStatusCode.OK
-                 ? Conversions.Required(await response.Content.ReadFromJsonAsync(FlamencoContext.Default.FlamencoReceipt, environment.Token).ConfigureAwait(false))
-                     .Map(receipt => new Uri(farm.Manager, $"/jobs/{receipt.Id:D}"))
-                 : Fault.Of(DarkroomReason.Refused, (farm.Manager, response.StatusCode));
-         })
-         from received in IO.lift(submitted)
-         select received).Bracket()
-            | @catch(static error => error.HasException<HttpRequestException>(), error => IO.fail<Uri>(Fault.Of(DarkroomReason.Request, farm.Manager, inner: error)));
 
     // --- [PACKAGES]
 
@@ -248,12 +194,11 @@ internal static partial class Dispatch {
          select unit).Bracket();
 
     private static ProcessStartInfo Launch(string job) {
-        string script = $"_{RenderJob.EnglishName}";
         Dictionary<string, string?> variables = new(StringComparer.Ordinal) { [JobVariable] = job, [ParentVariable] = Environment.ProcessId.ToString(CultureInfo.InvariantCulture) };
         ProcessEnvironment.Inject(variables, Some(Session.Activities.Name));
         return new ProcessStartInfo("open", [
             "-n", "-g", "-a", RhinoApp.GetInstallDirectory().FullName,
-            .. variables.SelectMany(static variable => Seq("--env", $"{variable.Key}={variable.Value}")), "--args", .. Arguments(script),
+            .. variables.SelectMany(static variable => Seq("--env", $"{variable.Key}={variable.Value}")), "--args", "-nosplash", $"-runscript=_{RenderJob.EnglishName}",
         ]) { UseShellExecute = false };
     }
 
@@ -281,30 +226,6 @@ internal static partial class Dispatch {
             from finished in Run(path)
             select finished), kind: ActivityKind.Consumer, parent: ProcessEnvironment.Extract(Some(Session.Activities.Name)))))
         select unit;
-
-    private static IO<Unit> FarmJob(RhinoDoc doc, RunMode mode) =>
-        from scripted in IO.lift(() => Fault.Unless(mode is RunMode.Scripted, DarkroomReason.Scripted, mode))
-        from started in IO.lift(() => ignore(Session.StartOperationAsync($"{nameof(Dispatch)}.{nameof(FarmJob)}",
-            from code in Farmed(doc).Map(static _ => 0).Catch(static error => IO.lift(() => Session.Failed(error)).Map(_ => QueueRuns.Stopping(error) ? 2 : 1)).As()
-            from flushed in IO.lift(PlugIn.FlushSettingsSavedQueue).OnUiThread()
-            from exited in IO.lift(() => Environment.Exit(code)).OnUiThread()
-            select unit)))
-        select unit;
-
-    private static IO<Unit> Farmed(RhinoDoc doc) =>
-        (from path in IO.lift(() => Conversions.Present(doc.Path).ToFin(Fault.Of(DarkroomReason.Untitled, doc.RuntimeSerialNumber)).Bind(static saved => InputPath.Of(Path.ChangeExtension(saved, PackageFile.Job.Extension)))).OnUiThread()
-         from job in QueueJob.Read(path)
-         from record in IO.lift(OutputPath.Of(Path.ChangeExtension(path, ".progress.json")))
-         from context in QueueContext.Open
-         from ran in Ran(context with { Record = record, Settings = context.Settings.Map(static settings => settings with { ShutDownAfterSuccess = false }) }, doc, path, job)
-         select ran).Bracket();
-
-    private static IO<Unit> Relaunched =>
-        IO.lift(static () => Session.Start((
-            from context in QueueContext.Open
-            from found in QueueRuns.Resumable(context)
-            from ran in found.Traverse(static relaunch => Launched(IO.yieldFor(relaunch.Delay.ToTimeSpan()) >> Run(relaunch.Job))).As()
-            select unit).Bracket())).Map(unit);
 
     private static IO<Unit> Launched(IO<Unit> run) => (Products.Released(Quit.OnUiThread()) >> run).Bracket();
 

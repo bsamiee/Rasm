@@ -1473,7 +1473,6 @@ dependencies = [
     { name = "rasm-telemetry" },
     { name = "scipy" },
     { name = "tenacity" },
-    { name = "typing-extensions" },
     { name = "tzdata" },
     { name = "wakepy" },
 ]
@@ -1494,7 +1493,6 @@ requires-dist = [
     { name = "rasm-telemetry", editable = "../runtime/telemetry" },
     { name = "scipy" },
     { name = "tenacity" },
-    { name = "typing-extensions" },
     { name = "tzdata" },
     { name = "wakepy" },
 ]

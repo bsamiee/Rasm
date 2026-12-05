@@ -111,7 +111,7 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
         return msgspec.structs.replace(self, root=os.fsdecode(bpy.path.template_escape(self.base.as_posix())), spelled=self.spelled - {TextKey.FILE})
 
     def rerooted(self, base: Path) -> Self:
-        """Returns path under worker's mapped output directory."""
+        """Returns the output request under a different directory."""
         return msgspec.structs.replace(self, base=base, root=os.fsdecode(bpy.path.template_escape(base.as_posix())))
 
     def spelling(self, part: Field) -> Option[str]:
@@ -239,7 +239,7 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
         return self.path(scene, day, saving).bind(lambda path: path.scene_output(scene)).bind(lambda text: self.filepath.write(scene.render, text)).map(lambda _: None)
 
     def placed(self, scene: bpy.types.Scene, path: OutputPath) -> Outcome[OutputPath]:
-        """Stores path as the scene's render path and writes its scene output, a job copy or a rerooted farm path rendering through it."""
+        """Stores the path and writes it to the scene's render settings."""
         return self.stored.write(scene, path).bind(lambda _: path.scene_output(scene)).bind(lambda text: self.filepath.write(scene.render, text)).map(lambda _: path)
 
     def refreshed(self, identity: Identity, day: datetime.date, saving: Option[Path] = NOTHING) -> Outcome[None]:
@@ -546,7 +546,7 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
 
     @staticmethod
     def stored(identity: Identity) -> Stored[OutputPath]:
-        """Names persistent render paths shared by preparation, workers, and finishing."""
+        """Names persistent render paths shared by preparation, rendering, and finishing."""
         return Stored.keyed(
             identity, "output_path", msgspec.msgpack.Decoder(OutputPath, dec_hook=lambda kind, value: kind(value)), enc_hook=Some(lambda value: value.as_posix() if isinstance(value, Path) else value)
         )

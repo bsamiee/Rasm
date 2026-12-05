@@ -5,6 +5,7 @@ package import Foundation
 import OTelSemanticConventions
 import Synchronization
 import Tracing
+import W3CTraceContext
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -113,27 +114,8 @@ package final class RPCServer<Request: Decodable & Sendable>: Sendable {
     // --- [ANSWERS]
 
     private func answer(_ id: JSONValue, _ method: String, _ message: Message<JSONValue, JSONValue>, acknowledged acks: AsyncStream<Void>) async {
-        var context = InstrumentationContext.current ?? .topLevel
-        if let trace = message.traceId, let span = message.spanId {
-            InstrumentationSystem.instrument.extract(["traceparent": "00-\(trace)-\(span)-\(message.sampled == false ? "00" : "01")"], into: &context, using: TraceContextCarrier())
-        }
-        let decoded: Result<Request, AggregateError<Reason>>
-        do {
-            decoded = .success(try JSONValue.object([method: message.params ?? .object([:])]).decode(Request.self))
-        } catch let error as DecodingError {
-            let (path, key): ([any CodingKey], (any CodingKey)?) =
-                switch error {
-                    case .keyNotFound(let missing, let stated): (stated.codingPath, missing)
-                    case .typeMismatch(_, let stated), .valueNotFound(_, let stated), .dataCorrupted(let stated): (stated.codingPath, nil)
-                    @unknown default: ([], nil)
-                }
-            let keys: [any CodingKey] = Array(path.dropFirst()) + [key].compactMap(\.self)
-            let names: [String] = [method] + keys.map(\.stringValue)
-            let subject: String = names.joined(separator: ".")
-            decoded = .failure(AggregateError(first: .fail(RPCFailure(subject: subject, reason: .malformed(error)))))
-        } catch {
-            decoded = .failure(AggregateError(first: .die(error)))
-        }
+        let context = traceContext(for: message)
+        let decoded = decodeRequest(message.params, method: method)
         let outcome = await Result { () async throws -> RPCResponse in
             try await withSpan(method, context: context, ofKind: .server) { span in
                 span.attributes.rpc.system.name = .init(rawValue: "jsonrpc")
@@ -142,6 +124,7 @@ package final class RPCServer<Request: Decodable & Sendable>: Sendable {
                 span.attributes.jsonrpc.request.id =
                     switch id {
                         case .string(let text): text
+                        case .integer(let integer): integer.description
                         case .number(let number): Int64(exactly: number)?.description ?? number.description
                         case .null, .bool, .array, .object: nil
                     }
@@ -151,17 +134,48 @@ package final class RPCServer<Request: Decodable & Sendable>: Sendable {
         .mapError { error in error as? AggregateError<Reason> ?? AggregateError(failing: error) }
         switch outcome {
             case .success(.value(let value)): await send(id, answering: method) { try value.map { value in try encodeResult(id, value) } ?? encodeResult(id, JSONValue.null) }
-            case .success(.stream(let chunks)):
-                guard !state.withLock({ state in state.closed }) else { break }
-                var acknowledgements = acks.makeAsyncIterator()
-                let interrupted = await chunks.contains { chunk in
-                    await send(id, answering: method) { try encodeResult(id, chunk, chunk: true) }
-                    return await acknowledgements.next() == nil
-                }
-                if !interrupted, !Task.isCancelled { await send(id, answering: method) { try encodeResult(id, JSONValue.null) } }
+            case .success(.stream(let chunks)): await stream(id, method: method, chunks: chunks, acks: acks)
             case .failure(let cause): await send(id, answering: method) { try encodeExit(id, cause) }
         }
         state.withLock { state in state.running[id] = nil }
+    }
+
+    private func traceContext(for message: Message<JSONValue, JSONValue>) -> InstrumentationContext {
+        var context = InstrumentationContext.current ?? .topLevel
+        guard let trace = message.traceId, let span = message.spanId else { return context }
+        let flags: TraceFlags = message.sampled == false ? [] : .sampled
+        if case .success(let parsed) = Result(catching: { try TraceContext(traceParentHeaderValue: "00-\(trace)-\(span)-\(flags)") }) {
+            InstrumentationSystem.instrument.extract(["traceparent": parsed.traceParentHeaderValue], into: &context, using: TraceContextCarrier())
+        }
+        return context
+    }
+
+    private func decodeRequest(_ params: JSONValue?, method: String) -> Result<Request, AggregateError<Reason>> {
+        do {
+            return .success(try JSONValue.object([method: params ?? .object([:])]).decode(Request.self))
+        } catch let error as DecodingError {
+            let (path, key): ([any CodingKey], (any CodingKey)?) =
+                switch error {
+                    case .keyNotFound(let missing, let stated): (stated.codingPath, missing)
+                    case .typeMismatch(_, let stated), .valueNotFound(_, let stated), .dataCorrupted(let stated): (stated.codingPath, nil)
+                    @unknown default: ([], nil)
+                }
+            let keys: [any CodingKey] = Array(path.dropFirst()) + [key].compactMap(\.self)
+            let subject: String = ([method] + keys.map(\.stringValue)).joined(separator: ".")
+            return .failure(AggregateError(first: .fail(RPCFailure(subject: subject, reason: .malformed(error as NSError)))))
+        } catch {
+            return .failure(AggregateError(first: .die(error)))
+        }
+    }
+
+    private func stream(_ id: JSONValue, method: String, chunks: any AsyncSequence<any Encodable & Sendable, Never> & Sendable, acks: AsyncStream<Void>) async {
+        guard !state.withLock({ state in state.closed }) else { return }
+        var acknowledgements = acks.makeAsyncIterator()
+        let interrupted = await chunks.contains { chunk in
+            await send(id, answering: method) { try encodeResult(id, chunk, chunk: true) }
+            return await acknowledgements.next() == nil
+        }
+        if !interrupted, !Task.isCancelled { await send(id, answering: method) { try encodeResult(id, JSONValue.null) } }
     }
 
     private func send(_ id: JSONValue, answering method: String, _ line: () throws -> Data) async {

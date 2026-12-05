@@ -1,5 +1,5 @@
 import CoreServices
-package import Encoding
+import Encoding
 package import Foundation
 import SPI.Quarantine
 import Synchronization
@@ -7,96 +7,16 @@ package import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package enum IOPolicy: Hashable, Sendable {
-    package enum Priority: Hashable, Sendable {
-        case `default`
-        case important
-        case passive
-        case throttle
-        case utility
-        case standard
-
-        var value: Int32 {
-            switch self {
-                case .default: IOPOL_DEFAULT
-                case .important: IOPOL_IMPORTANT
-                case .passive: IOPOL_PASSIVE
-                case .throttle: IOPOL_THROTTLE
-                case .utility: IOPOL_UTILITY
-                case .standard: IOPOL_STANDARD
-            }
-        }
-    }
-
-    case disk(Priority)
-    case updatesAccessTimes(Bool)
-    case materializesDatalessFiles(Bool?)
-    case resolvesTriggers(Bool)
-    case forcesNoDataVolume(Bool)
-    case ignoresContentProtection(Bool)
-
-    var codes: (type: Int32, scope: Int32, value: Int32) {
-        switch self {
-            case .disk(let priority): (IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, priority.value)
-            case .updatesAccessTimes(let updates): (IOPOL_TYPE_VFS_ATIME_UPDATES, IOPOL_SCOPE_THREAD, updates ? IOPOL_ATIME_UPDATES_DEFAULT : IOPOL_ATIME_UPDATES_OFF)
-            case .materializesDatalessFiles(true?): (IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_ON)
-            case .materializesDatalessFiles(false?): (IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
-            case .materializesDatalessFiles(nil): (IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_DEFAULT)
-            case .resolvesTriggers(let resolves): (IOPOL_TYPE_VFS_TRIGGER_RESOLVE, IOPOL_SCOPE_PROCESS, resolves ? IOPOL_VFS_TRIGGER_RESOLVE_DEFAULT : IOPOL_VFS_TRIGGER_RESOLVE_OFF)
-            case .forcesNoDataVolume(let forces):
-                (IOPOL_TYPE_VFS_STATFS_NO_DATA_VOLUME, IOPOL_SCOPE_PROCESS, forces ? IOPOL_VFS_STATFS_FORCE_NO_DATA_VOLUME : IOPOL_VFS_STATFS_NO_DATA_VOLUME_DEFAULT)
-            case .ignoresContentProtection(let ignores):
-                (IOPOL_TYPE_VFS_CONTENT_PROTECTION, IOPOL_SCOPE_PROCESS, ignores ? IOPOL_VFS_CONTENT_PROTECTION_IGNORE : IOPOL_VFS_CONTENT_PROTECTION_DEFAULT)
-        }
-    }
-
-    package func apply() throws(Errno) {
-        let (type, _, value) = codes
-        guard setiopolicy_np(type, IOPOL_SCOPE_PROCESS, value) == 0 else { throw Errno(rawValue: errno) }
-    }
-}
-
-package struct Quarantine: Encodable, Hashable, Sendable {
-    package enum Kind: CaseIterable, Hashable, RawRepresentable, Sendable {
-        case webDownload
-        case otherDownload
-        case emailAttachment
-        case instantMessageAttachment
-        case calendarEventAttachment
-        case otherAttachment
-
-        package init?(rawValue: String) {
-            guard let kind = Self.allCases.first(where: { (kind: Self) -> Bool in kind.rawValue == rawValue }) else { return nil }
-            self = kind
-        }
-
-        package var rawValue: String {
-            let constant: CFString =
-                switch self {
-                    case .webDownload: kLSQuarantineTypeWebDownload
-                    case .otherDownload: kLSQuarantineTypeOtherDownload
-                    case .emailAttachment: kLSQuarantineTypeEmailAttachment
-                    case .instantMessageAttachment: kLSQuarantineTypeInstantMessageAttachment
-                    case .calendarEventAttachment: kLSQuarantineTypeCalendarEventAttachment
-                    case .otherAttachment: kLSQuarantineTypeOtherAttachment
-                }
-            return constant as String
-        }
-    }
-
-    package let type: Lenient<Kind>?
-    package let agentName: String?
-    package let timeStamp: Date?
-}
-
-extension Quarantine {
-    package init(_ properties: [String: Any]) {
-        self.init(
-            type: (properties[kLSQuarantineTypeKey as String] as? String).map { (type: String) -> Lenient<Kind> in Lenient(rawValue: type) },
-            agentName: properties[kLSQuarantineAgentNameKey as String] as? String,
-            timeStamp: properties[kLSQuarantineTimeStampKey as String] as? Date,
-        )
-    }
+package struct VolumeInfo: Equatable, Sendable {
+    package let fileSystemType: String
+    package let mountPoint: FilePath
+    package let device: String
+    package let flags: UInt32
+    package let blockSize: UInt32
+    package let totalBytes: UInt64
+    package let availableBytes: UInt64
+    package let isReadOnly: Bool
+    package let isLocal: Bool
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -120,23 +40,23 @@ private final class Copying: Sendable {
     var totals: (bytes: UInt64, files: Int) {
         get throws(FileFailure) {
             let root: Stat
-            do { root = try source.stat(followTargetSymlink: !options.contains(.noFollowSource)) } catch { throw FileFailure(file: URL(filePath: source.string), reason: .filesystem(error)) }
+            do { root = try source.stat(followTargetSymlink: !options.contains(.noFollowSource)) } catch { throw FileFailure(file: source.url, reason: .filesystem(error as NSError)) }
             guard root.type == .directory, options.contains(.recursive) else { return (root.type == .regular ? UInt64(root.size) : 0, root.type == .directory ? 0 : 1) }
             let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey]
             var unread: FileFailure?
-            let entries = FileManager.default.enumerator(at: URL(filePath: source.string), includingPropertiesForKeys: Array(keys)) { (entry: URL, error: any Error) -> Bool in
-                unread = FileFailure(file: entry, reason: .filesystem(error))
+            let entries = FileManager.default.enumerator(at: source.url, includingPropertiesForKeys: Array(keys)) { (entry: URL, error: any Error) -> Bool in
+                unread = FileFailure(file: entry, reason: .filesystem(error as NSError))
                 return false
             }
-            let urls: [URL] = (entries?.allObjects ?? []).compactMap { (entry: Any) -> URL? in entry as? URL }
+            let urls: [URL] = (entries?.allObjects ?? []).compactMap { entry in entry as? URL }
             let values: [URLResourceValues]
             do {
-                values = try urls.map { (entry: URL) throws -> URLResourceValues in try entry.resourceValues(forKeys: keys) }
+                values = try urls.map { entry in try entry.resourceValues(forKeys: keys) }
             } catch {
-                throw FileFailure(file: URL(filePath: source.string), reason: .filesystem(error))
+                throw FileFailure(file: source.url, reason: .filesystem(error as NSError))
             }
             if let unread { throw unread }
-            return values.reduce(into: (bytes: UInt64(0), files: 0)) { (totals: inout (bytes: UInt64, files: Int), entry: URLResourceValues) -> Void in
+            return values.reduce(into: (bytes: UInt64(0), files: 0)) { totals, entry in
                 totals.bytes += entry.isRegularFile == true ? UInt64(entry.fileSize ?? 0) : 0
                 totals.files += entry.isDirectory == true ? 0 : 1
             }
@@ -147,7 +67,7 @@ private final class Copying: Sendable {
         guard let progress else { return }
         let spent: Duration = elapsed()
         progress.completedByteCount = bytes
-        progress.setCounts { (completed: inout Int, _: inout Int?) -> Void in completed = Int(bytes) }
+        progress.setCounts { completed, _ in completed = Int(bytes) }
         guard bytes > 0, let throughput = UInt64(exactly: (Double(bytes) / (spent / .seconds(1))).rounded(.towardZero)) else { return }
         progress.throughput = throughput
         progress.estimatedTimeRemaining = spent * (Double(progress.totalByteCount - min(bytes, progress.totalByteCount)) / Double(bytes))
@@ -158,10 +78,10 @@ private final class Copying: Sendable {
             let measured = try totals
             progress.totalByteCount = measured.bytes
             progress.totalFileCount = measured.files
-            progress.setCounts { (_: inout Int, total: inout Int?) -> Void in total = measured.bytes == 0 ? nil : Int(measured.bytes) }
+            progress.setCounts { _, total in total = measured.bytes == 0 ? nil : Int(measured.bytes) }
             return measured
         }
-        guard let state = unsafe copyfile_state_alloc() else { throw FileFailure(file: URL(filePath: source.string), reason: .filesystem(Errno(rawValue: errno))) }
+        guard let state = unsafe copyfile_state_alloc() else { throw FileFailure(file: source.url, reason: .filesystem(Errno(rawValue: errno) as NSError)) }
         let callback: Int32 = unsafe copyfile_state_set(
             state,
             UInt32(COPYFILE_STATE_STATUS_CB),
@@ -174,16 +94,16 @@ private final class Copying: Sendable {
                     var attribute: UnsafePointer<CChar>?
                     _ = unsafe copyfile_state_get(state, UInt32(COPYFILE_STATE_COPIED), &copied)
                     _ = unsafe copyfile_state_get(state, UInt32(COPYFILE_STATE_XATTRNAME), &attribute)
-                    let quarantine: Bool = unsafe attribute.map { (name: UnsafePointer<CChar>) -> Bool in unsafe strcmp(name, qtn_xattr_name) == 0 } == true
+                    let quarantine: Bool = unsafe attribute.map { name in unsafe strcmp(name, qtn_xattr_name) == 0 } == true
                     switch (copying.cancelled.load(ordering: .relaxed), what, stage) {
                         case (true, _, _): return COPYFILE_QUIT
                         case (false, COPYFILE_COPY_XATTR, COPYFILE_ERR) where quarantine && !copying.options.contains(.unpack): return COPYFILE_CONTINUE
                         case (false, _, COPYFILE_ERR):
                             let failed = FileFailure(
-                                file: URL(filePath: unsafe from.map { (path: UnsafePointer<CChar>) -> String in unsafe String(cString: path) } ?? copying.source.string),
-                                reason: .uncopied(to: unsafe to.map { (path: UnsafePointer<CChar>) -> FilePath in unsafe FilePath(platformString: path) } ?? copying.destination, cause: error),
+                                file: unsafe from.map { path in URL(filePath: unsafe String(cString: path)) } ?? copying.source.url,
+                                reason: .uncopied(to: unsafe to.map { path in unsafe FilePath(platformString: path) } ?? copying.destination, cause: error as NSError),
                             )
-                            copying.failure.withLock { (failure: inout FileFailure?) -> Void in failure = failure ?? failed }
+                            copying.failure.withLock { failure in failure = failure ?? failed }
                             return COPYFILE_QUIT
                         case (false, COPYFILE_COPY_DATA, COPYFILE_PROGRESS):
                             copying.advance(to: copying.finished.load(ordering: .relaxed) + UInt64(copied))
@@ -201,22 +121,22 @@ private final class Copying: Sendable {
         let context: Int32 = unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), Unmanaged.passUnretained(self).toOpaque())
         let copied: Int32 =
             if callback == 0, context == 0 {
-                unsafe source.withPlatformString { (from: UnsafePointer<CChar>) -> Int32 in
-                    unsafe destination.withPlatformString { (to: UnsafePointer<CChar>) -> Int32 in unsafe copyfile(from, to, state, options.rawValue) }
+                unsafe source.withPlatformString { from in
+                    unsafe destination.withPlatformString { to in unsafe copyfile(from, to, state, options.rawValue) }
                 }
             } else {
                 -1
             }
         let error = Errno(rawValue: errno)
         let freed: Int32 = unsafe copyfile_state_free(state)
-        let closing = FileFailure(file: URL(filePath: destination.string), reason: .filesystem(Errno(rawValue: errno)))
-        let recorded: FileFailure? = failure.withLock { (recorded: inout FileFailure?) -> FileFailure? in recorded }
+        let closing = FileFailure(file: destination.url, reason: .filesystem(Errno(rawValue: errno) as NSError))
+        let recorded: FileFailure? = failure.withLock { recorded in recorded }
         let failed: FileFailure? =
             switch (copied, cancelled.load(ordering: .relaxed), recorded) {
                 case (0..., _, _): nil
-                case (_, true, _): FileFailure(file: URL(filePath: source.string), reason: .cancelled)
+                case (_, true, _): FileFailure(file: source.url, reason: .cancelled)
                 case (_, false, let recorded?): recorded
-                case (_, false, nil): FileFailure(file: URL(filePath: source.string), reason: .uncopied(to: destination, cause: error))
+                case (_, false, nil): FileFailure(file: source.url, reason: .uncopied(to: destination, cause: error as NSError))
             }
         switch (failed, freed) {
             case (nil, 0):
@@ -225,7 +145,7 @@ private final class Copying: Sendable {
                 advance(to: expected.bytes)
             case (let failed?, 0): throw failed
             case (nil, _): throw closing
-            case (let failed?, _): throw FileFailure(file: URL(filePath: source.string), reason: .filesystem(AggregateError(first: failed, remaining: [closing])))
+            case (let failed?, _): throw FileFailure(file: source.url, reason: .filesystem(AggregateError(first: failed, remaining: [closing]) as NSError))
         }
     }
 }
@@ -233,6 +153,10 @@ private final class Copying: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension URL {
+    package var filePath: FilePath {
+        FilePath(self) ?? FilePath(path(percentEncoded: false))
+    }
+
     package func ifPresent<Value, Failure: Error>(_ read: () throws(Failure) -> Value) throws(Failure) -> Value? {
         do {
             return try read()
@@ -248,6 +172,68 @@ extension URL {
         guard let resolved = unsafe realpath(path(percentEncoded: false), nil) else { throw Errno(rawValue: errno) }
         defer { unsafe free(resolved) }
         return URL(filePath: unsafe String(cString: resolved))
+    }
+
+    package func writeAtomically(_ data: Data, permissions: FilePermissions = .ownerReadWrite) throws(FileFailure) {
+        let directory = deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            throw FileFailure(file: directory, reason: .filesystem(error as NSError))
+        }
+        let staging = directory.appending(component: ".\(lastPathComponent).\(UUID().uuidString).tmp")
+        let stagingPath = staging.filePath
+        do {
+            let descriptor = try FileDescriptor.open(stagingPath, .writeOnly, options: [.create, .exclusiveCreate, .closeOnExec], permissions: permissions)
+            do {
+                try descriptor.closeAfter {
+                    try descriptor.writeAll(data)
+                    guard fchmod(descriptor.rawValue, permissions.rawValue) == 0 else { throw Errno(rawValue: errno) }
+                    guard fcntl(descriptor.rawValue, F_FULLFSYNC) != -1 else { throw Errno(rawValue: errno) }
+                }
+                try stagingPath.rename(to: filePath)
+            } catch {
+                _ = unsafe unlink(stagingPath.string)
+                throw error
+            }
+        } catch {
+            throw FileFailure(file: self, reason: .filesystem(error as NSError))
+        }
+    }
+
+    package static func withTemporaryDirectory<Value>(
+        prefix: String = "rasm",
+        _ body: (URL) async throws -> Value,
+    ) async throws -> Value {
+        let directory = Self.temporaryDirectory.appending(component: "\(prefix)-\(UUID().uuidString)", directoryHint: .isDirectory)
+        do {
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: FilePermissions.ownerReadWriteExecute.rawValue],
+            )
+        } catch {
+            throw FileFailure(file: directory, reason: .filesystem(error as NSError))
+        }
+        let result = await Result { try await body(directory) }
+        let removed: Result<Void, FileFailure> = Result {
+            _ = try directory.ifPresent { try FileManager.default.removeItem(at: directory) }
+        }
+        .mapError { error in FileFailure(file: directory, error) }
+        switch (result, removed) {
+            case (.success(let value), .success): return value
+            case (.success, .failure(let cleanup)): throw cleanup
+            case (.failure(let failure), .success): throw failure
+            case (.failure(let failure), .failure(let cleanup)): throw AggregateError(first: failure, remaining: [cleanup])
+        }
+    }
+
+    package func trash() throws(FileFailure) {
+        do {
+            try unsafe FileManager.default.trashItem(at: self, resultingItemURL: nil)
+        } catch {
+            throw FileFailure(file: self, reason: .filesystem(error as NSError))
+        }
     }
 }
 
@@ -301,14 +287,46 @@ extension FilePath {
 
     // --- [IDENTITY]
 
+    package var url: URL {
+        URL(filePath: self) ?? URL(filePath: string)
+    }
+
     package init(inode: Inode, fileSystemOf path: FilePath) throws(Errno) {
         var fileSystem = statfs()
-        let stated: Int32 = unsafe path.withPlatformString { (path: UnsafePointer<CChar>) -> Int32 in unsafe statfs(path, &fileSystem) }
+        let stated: Int32 = unsafe path.withPlatformString { path in unsafe statfs(path, &fileSystem) }
         guard stated == 0 else { throw Errno(rawValue: errno) }
         let size = Int(MAXPATHLEN)
         var buffer = [CChar](repeating: 0, count: size)
         guard unsafe fsgetpath(&buffer, size, &fileSystem.f_fsid, inode.rawValue) != -1 else { throw Errno(rawValue: errno) }
         self.init(platformString: buffer)
+    }
+
+    package func volumeInfo() throws(Errno) -> VolumeInfo {
+        var info = statfs()
+        let status: Int32 = unsafe withPlatformString { path in unsafe statfs(path, &info) }
+        guard status == 0 else { throw Errno(rawValue: errno) }
+        func fixedString<T>(_ tuple: T) -> String {
+            withUnsafeBytes(of: tuple) { bytes in
+                unsafe bytes.baseAddress.map { pointer in unsafe String(cString: pointer.assumingMemoryBound(to: CChar.self)) } ?? ""
+            }
+        }
+        let blockSize = UInt64(info.f_bsize)
+        return VolumeInfo(
+            fileSystemType: fixedString(info.f_fstypename),
+            mountPoint: FilePath(fixedString(info.f_mntonname)),
+            device: fixedString(info.f_mntfromname),
+            flags: info.f_flags,
+            blockSize: info.f_bsize,
+            totalBytes: info.f_blocks * blockSize,
+            availableBytes: info.f_bavail * blockSize,
+            isReadOnly: info.f_flags & UInt32(MNT_RDONLY) != 0,
+            isLocal: info.f_flags & UInt32(MNT_LOCAL) != 0,
+        )
+    }
+
+    package func setFlags(_ flags: UInt32) throws(Errno) {
+        let status: Int32 = unsafe withPlatformString { path in unsafe chflags(path, flags) }
+        guard status == 0 else { throw Errno(rawValue: errno) }
     }
 
     // --- [TRANSFER]
@@ -319,8 +337,8 @@ extension FilePath {
         destinationRelativeTo destinationDirectory: FileDescriptor? = nil,
         options: RenameOptions = [],
     ) throws(Errno) {
-        let renamed: Int32 = unsafe withPlatformString { (source: UnsafePointer<CChar>) -> Int32 in
-            unsafe destination.withPlatformString { (target: UnsafePointer<CChar>) -> Int32 in
+        let renamed: Int32 = unsafe withPlatformString { source in
+            unsafe destination.withPlatformString { target in
                 unsafe renameatx_np(directory?.rawValue ?? AT_FDCWD, source, (destinationDirectory ?? directory)?.rawValue ?? AT_FDCWD, target, options.rawValue)
             }
         }
@@ -335,7 +353,7 @@ extension FilePath {
                 case .none: nil
             }
         let start = clock.now
-        let copying = Copying(self, to: destination, options: options, progress: progress) { () -> Duration in start.duration(to: clock.now) }
+        let copying = Copying(self, to: destination, options: options, progress: progress) { start.duration(to: clock.now) }
         try await withTaskExecutorPreference(Copying.queue) { () async throws(FileFailure) -> Void in
             try await withTaskCancellationHandler { () async throws(FileFailure) -> Void in
                 try copying.copy()
@@ -362,18 +380,6 @@ extension FileDescriptor {
         }
     }
 
-    package struct ExtendedAttributeOptions: OptionSet, Sendable {
-        package static let create = Self(rawValue: XATTR_CREATE)
-        package static let replace = Self(rawValue: XATTR_REPLACE)
-        package static let showCompression = Self(rawValue: XATTR_SHOWCOMPRESSION)
-
-        package let rawValue: Int32
-
-        package init(rawValue: Int32) {
-            self.rawValue = rawValue
-        }
-    }
-
     package enum Flush: Sendable {
         case full
         case barrier
@@ -390,7 +396,7 @@ extension FileDescriptor {
         retryOnInterrupt: Bool = true,
     ) throws(Errno) -> FileDescriptor {
         precondition(permissions != nil || !options.contains(.create), "FileDescriptor.open: 'permissions' must not be nil when 'options' contains '.create'")
-        let descriptor: Int32 = unsafe path.withPlatformString { (path: UnsafePointer<CChar>) -> Int32 in
+        let descriptor: Int32 = unsafe path.withPlatformString { path in
             unsafe openat(directory.rawValue, path, mode.rawValue | options.rawValue, permissions?.rawValue ?? 0)
         }
         switch (descriptor, Errno(rawValue: errno)) {
@@ -400,54 +406,19 @@ extension FileDescriptor {
         }
     }
 
+    package func path() throws(Errno) -> FilePath {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard unsafe fcntl(rawValue, F_GETPATH, &buffer) != -1 else { throw Errno(rawValue: errno) }
+        return FilePath(platformString: buffer)
+    }
+
     // --- [TRANSFER]
 
     package func clone(to destination: FilePath, relativeTo directory: FileDescriptor? = nil, options: CloneOptions = []) throws(Errno) {
-        let cloned: Int32 = unsafe destination.withPlatformString { (path: UnsafePointer<CChar>) -> Int32 in
+        let cloned: Int32 = unsafe destination.withPlatformString { path in
             unsafe fclonefileat(rawValue, directory?.rawValue ?? AT_FDCWD, path, options.rawValue)
         }
         guard cloned == 0 else { throw Errno(rawValue: errno) }
-    }
-
-    // --- [EXTENDED_ATTRIBUTES]
-
-    package func extendedAttribute(_ name: String, options: ExtendedAttributeOptions = []) throws(Errno) -> Data? {
-        do throws(Errno) {
-            return try unsafe Self.sized { (buffer: UnsafeMutableRawBufferPointer) -> Int in unsafe fgetxattr(rawValue, name, buffer.baseAddress, buffer.count, 0, options.rawValue) }
-        } catch  where error == .attributeNotFound {
-            return nil
-        }
-    }
-
-    package func extendedAttributeNames(options: ExtendedAttributeOptions = []) throws(Errno) -> [String] {
-        let names: Data = try unsafe Self.sized { (buffer: UnsafeMutableRawBufferPointer) -> Int in
-            unsafe flistxattr(rawValue, buffer.baseAddress?.assumingMemoryBound(to: CChar.self), buffer.count, options.rawValue)
-        }
-        return names.split(separator: 0).map { (name: Data) -> String in String(decoding: name, as: UTF8.self) }
-    }
-
-    package func setExtendedAttribute(_ name: String, to value: Data?, options: ExtendedAttributeOptions = []) throws(Errno) {
-        let status: Int32 =
-            switch value {
-                case let value?:
-                    unsafe value.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) -> Int32 in unsafe fsetxattr(rawValue, name, buffer.baseAddress, buffer.count, 0, options.rawValue) }
-                case nil: unsafe fremovexattr(rawValue, name, options.rawValue)
-            }
-        guard status == -1 else { return }
-        let error = Errno(rawValue: errno)
-        guard value == nil, error == .attributeNotFound else { throw error }
-    }
-
-    private static func sized(_ read: (UnsafeMutableRawBufferPointer) -> Int) throws(Errno) -> Data {
-        let size: Int = unsafe read(UnsafeMutableRawBufferPointer(start: nil, count: 0))
-        guard size != -1 else { throw Errno(rawValue: errno) }
-        var value = Data(count: size)
-        let filled: Int = unsafe value.withUnsafeMutableBytes(read)
-        switch (filled, Errno(rawValue: errno)) {
-            case (0..., _): return value.prefix(filled)
-            case (_, .outOfRange): return try unsafe sized(read)
-            case (_, let error): throw error
-        }
     }
 }
 
@@ -458,8 +429,8 @@ extension Collection<FileDescriptor> {
                 case .full: F_FULLFSYNC
                 case .barrier: F_BARRIERFSYNC
             }
-        let devices: [DeviceID] = try map { (descriptor: FileDescriptor) throws(Errno) -> DeviceID in try descriptor.stat().deviceID }
-        let barriers: [DeviceID: FileDescriptor] = Dictionary(zip(devices, self), uniquingKeysWith: { (_: FileDescriptor, last: FileDescriptor) -> FileDescriptor in last })
+        let devices: [DeviceID] = try map { descriptor throws(Errno) in try descriptor.stat().deviceID }
+        let barriers: [DeviceID: FileDescriptor] = Dictionary(zip(devices, self), uniquingKeysWith: { _, last in last })
         let issued = Set(barriers.values)
         for descriptor in self where !issued.contains(descriptor) {
             guard fsync(descriptor.rawValue) == 0 else { throw Errno(rawValue: errno) }
@@ -468,14 +439,4 @@ extension Collection<FileDescriptor> {
             guard fcntl(descriptor.rawValue, command) != -1 else { throw Errno(rawValue: errno) }
         }
     }
-}
-
-package func withIOPolicy<Value, Failure: Error>(_ policy: IOPolicy, _ body: () throws(Failure) -> Value) throws(Errno) -> (value: Result<Value, Failure>, restored: Errno?) {
-    let (type, scope, value) = policy.codes
-    let previous: Int32 = getiopolicy_np(type, scope)
-    guard previous != -1 else { throw Errno(rawValue: errno) }
-    if case .disk(let priority) = policy, priority != .default, priority != .passive, qos_class_self() != QOS_CLASS_UNSPECIFIED { throw .invalidArgument }
-    guard setiopolicy_np(type, scope, value) == 0 else { throw Errno(rawValue: errno) }
-    let outcome: Result<Value, Failure> = Result(catching: body)
-    return (outcome, setiopolicy_np(type, scope, previous) == 0 ? nil : Errno(rawValue: errno))
 }

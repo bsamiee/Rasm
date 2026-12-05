@@ -2,6 +2,7 @@ import AppKit
 import AsyncAlgorithms
 import CasePathsCore
 import Concurrency
+import Encoding
 import Files
 import Foundation
 import Logging
@@ -43,8 +44,11 @@ final class AccountStore {
     private(set) var authentication: AuthenticationPresentation?
     private(set) var loginItem: Result<SMAppService.Status, any Error> = .success(SMAppService.mainApp.status)
     private(set) var storageState: StorageState = .loading
+    private(set) var antigravityNotice: String?
+    private var antigravityRead: Task<Void, Never>?
     private var isStopping: Bool = false
     private var reservedStores: Set<CredentialStore> = []
+    @ObservationIgnored private var lastAntigravityCheck: ContinuousClock.Instant?
     @ObservationIgnored private var isMenuBarExtraVisible: Bool = false
     @ObservationIgnored private var lastMenuBarExtraOpen: ContinuousClock.Instant?
     @ObservationIgnored private var failures: [UUID: (operation: AccountOperation, cause: String, repeats: Int)] = [:]
@@ -57,13 +61,18 @@ final class AccountStore {
     private let locations: FileLocations
     private let claude: ClaudeClient
     private let codex: CodexClient
+    private let antigravity: AntigravitySession
+    private let observations: AntigravityObservation
     private let logger = Logging.Logger(label: String(reflecting: AccountStore.self))
     private let signposter = OSSignposter(subsystem: ProgramIdentity.current.identifier, category: String(reflecting: AccountStore.self))
     private let saves: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let coding: (decoder: JSONDecoder, encoder: JSONEncoder) = {
         let (decoder, encoder) = (JSONDecoder(), JSONEncoder())
-        decoder.dateDecodingStrategy = .iso8601
-        encoder.dateEncodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let field = try decoder.singleValueContainer()
+            if let legacy = try field.decodeIfMatching(String.self) { return try Date(legacy, strategy: .iso8601) }
+            return try Date(from: decoder)
+        }
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return (decoder, encoder)
     }()
@@ -72,18 +81,25 @@ final class AccountStore {
         locations = FileLocations(environment: environment)
         claude = ClaudeClient(locations: locations, environment: environment)
         codex = CodexClient(locations: locations, environment: environment)
+        antigravity = AntigravitySession(environment: environment)
+        observations = AntigravityObservation(locations: locations)
     }
 
-    var canAddAccount: Bool { storageState == .available && !isStopping && authentication == nil }
+    var isReadingAntigravity: Bool { antigravityRead != nil }
+    var canAddAccount: Bool {
+        storageState == .available && !isStopping && authentication == nil && !isReadingAntigravity
+            && !accounts.contains { model in model.account.provider == .antigravity && model.running?.kind == .remove }
+    }
 
     private func model(_ id: UUID) -> AccountModel? {
         accounts.first { model in model.account.id == id }
     }
 
-    private func client(for provider: Provider) -> any ProviderClient {
+    private func client(for provider: Provider) -> (any ProviderClient)? {
         switch provider {
             case .claude: claude
             case .openAI: codex
+            case .antigravity: nil
         }
     }
 
@@ -142,6 +158,7 @@ final class AccountStore {
                 group.addTask(name: "Claude credential writes") { await observeCredentialWrites() }
                 group.addTask(name: "Codex active store") { await observe(file: self.codex.activeAuthFile, provider: .openAI) }
                 group.addTask(name: "Codex configuration") { await observe(file: self.codex.activeHome.appending(path: "config.toml"), provider: .openAI) }
+                group.addTask(name: "Antigravity observations") { await self.observeAntigravity() }
                 group.addTask(name: "Refresh schedule") { await schedule() }
             }
         }
@@ -187,12 +204,15 @@ final class AccountStore {
             guard !orphans.isEmpty else { return }
             logger.notice("Deleting orphan account directories", metadata: ["accounts": "\(orphans, privacy: .public)"])
             await withDiscardingTaskGroup { group in
-                for (id, provider) in orphans.flatMap({ id in Provider.allCases.map { provider in (id, provider) } }) {
-                    group.addTask(name: "\(provider.name) orphan deletion") { [client = client(for: provider), logger] in
-                        do throws(AccountFailure) {
-                            try await client.deletePrivateStore(id: id)
-                        } catch {
-                            logger.error("Orphan private store delete failed", error: error, metadata: provider.metadata(id))
+                for id in orphans {
+                    for provider in Provider.allCases {
+                        guard let client = client(for: provider) else { continue }
+                        group.addTask(name: "\(provider.name) orphan deletion") { [logger] in
+                            do throws(AccountFailure) {
+                                try await client.deletePrivateStore(id: id)
+                            } catch {
+                                logger.error("Orphan private store delete failed", error: error, metadata: provider.metadata(id))
+                            }
                         }
                     }
                 }
@@ -264,6 +284,11 @@ final class AccountStore {
         }
         func schedule() async {
             while !Task.isCancelled {
+                let scheduled = accounts.filter { model in client(for: model.account.provider) != nil }
+                if scheduled.isEmpty {
+                    for await ready in Observations({ self.accounts.contains { model in self.client(for: model.account.provider) != nil } }) where ready { break }
+                    continue
+                }
                 let now = Date()
                 let base: Duration =
                     switch (isMenuBarExtraVisible, lastMenuBarExtraOpen?.duration(to: .now)) {
@@ -272,7 +297,7 @@ final class AccountStore {
                         case (false, .some(..<Duration.seconds(60 * 60))): .seconds(15 * 60)
                         case (false, _): AccountModel.usageReadSpacing.inactive
                     }
-                let boundary = accounts.compactMap(\.usage.usage?.nextReset).filter { date in date > now }.min().map { date in Duration.seconds(date.timeIntervalSince(now) + 1) }
+                let boundary = scheduled.compactMap(\.usage.usage?.nextReset).filter { date in date > now }.min().map { date in Duration.seconds(date.timeIntervalSince(now) + 1) }
                 let delay = min(base, boundary ?? base)
                 logger.debug("Scheduled next refresh", metadata: ["delay": "\(delay, privacy: .public)"])
                 let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -296,11 +321,13 @@ final class AccountStore {
         isStopping = true
         root?.cancel()
         authenticationTask?.cancel()
+        antigravityRead?.cancel()
         for model in accounts { model.running?.task.cancel() }
         do throws(Errno) {
             try await Task.withTimeout(.seconds(5), expired: .timedOut) { @MainActor [self] () async throws(Errno) in
                 await root?.value
                 await authenticationTask?.value
+                await antigravityRead?.value
                 for model in accounts { await model.running?.task.value }
                 await codex.shutdown()
             }
@@ -314,10 +341,12 @@ final class AccountStore {
     // --- [INTERFACE]
 
     func setMenuBarExtraVisible(_ visible: Bool) {
+        guard visible != isMenuBarExtraVisible else { return }
         isMenuBarExtraVisible = visible
         guard visible else { return }
         lastMenuBarExtraOpen = .now
         logger.debug("Menu bar extra opened")
+        refreshAntigravityIfDue()
         Task(name: "Menu bar extra opened") { [self] in
             await readActiveAccounts()
             refresh(accounts)
@@ -343,8 +372,16 @@ final class AccountStore {
 
     func moveAccounts(from offsets: IndexSet, to destination: Int) {
         accounts.move(fromOffsets: offsets, toOffset: destination)
-        logger.info("Moved accounts", metadata: ["offsets": "\(Array(offsets), privacy: .public)", "destination": .stringConvertible(destination)])
         saves.continuation.yield()
+    }
+
+    func moveAccount(_ model: AccountModel, toward edge: VerticalEdge) {
+        guard let index = accounts.firstIndex(where: { stored in stored === model }) else { return }
+        switch edge {
+            case .top where index > accounts.startIndex: moveAccounts(from: [index], to: index - 1)
+            case .bottom where index < accounts.endIndex - 1: moveAccounts(from: [index], to: index + 2)
+            case .top, .bottom: return
+        }
     }
 
     // --- [ACTIVE_ACCOUNT]
@@ -352,18 +389,19 @@ final class AccountStore {
     private func readActiveAccounts() async {
         guard storageState == .available, !isStopping else { return }
         await withDiscardingTaskGroup { group in
-            for provider in Provider.allCases {
+            for provider in Provider.allCases where client(for: provider) != nil {
                 group.addTask(name: "\(provider.name) active account") { await self.readActiveAccount(provider) }
             }
         }
     }
 
     private func readActiveAccount(_ provider: Provider, owning: Set<CredentialStore> = []) async {
+        guard let client = client(for: provider) else { return }
         await withStores([.active(provider)], owning: owning) { active in
             let activeAccount = accounts.first { model in model.account.provider == provider && model.isActive }?.account
             await withStores(Set([activeAccount.map { account in CredentialStore.privateAccount(account.id) }].compactMap(\.self)), owning: active) { stores in
                 do throws(AccountFailure) {
-                    let identity = try await client(for: provider).activeIdentity(active: activeAccount)
+                    let identity = try await client.activeIdentity(active: activeAccount)
                     let matching = accounts.filter { model in
                         model.account.provider == provider && (model.isActive || identity.map(model.account.identity.isSameAccount(as:)) == true)
                     }
@@ -407,6 +445,10 @@ final class AccountStore {
     func activate(_ id: UUID) {
         guard let model = model(id), model.canActivate else { return }
         let account = model.account
+        guard let client = client(for: account.provider) else {
+            if canAddAccount { authenticate(id, provider: account.provider) }
+            return
+        }
         perform(.activate, on: model) { [self] in
             await withStores([.active(account.provider)]) { active in
                 await readActiveAccount(account.provider, owning: active)
@@ -417,7 +459,7 @@ final class AccountStore {
                 let outgoing = accounts.first { other in other.account.provider == account.provider && other.isActive && other.account.id != id }
                 await withStores(Set([id, outgoing?.account.id].compactMap(\.self).map(CredentialStore.privateAccount)), owning: active) { stores in
                     do throws(AccountFailure) {
-                        model.account.identity = try await client(for: account.provider).activate(account, outgoing: outgoing?.account)
+                        model.account.identity = try await client.activate(account, outgoing: outgoing?.account)
                         saves.continuation.yield()
                         logger.notice("Switched account", metadata: model.account.metadata(["outgoing": "\([outgoing?.account.id].compactMap(\.self), privacy: .public)"]))
                     } catch {
@@ -437,7 +479,7 @@ final class AccountStore {
     }
 
     func signIn(_ id: UUID) {
-        guard let model = model(id), !model.isBusy, authentication == nil, !isStopping else { return }
+        guard let model = model(id), !model.isBusy, canAddAccount else { return }
         authenticate(id, provider: model.account.provider)
     }
 
@@ -445,6 +487,9 @@ final class AccountStore {
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let pending = authentication, pending.phase.is(\.pending), !trimmed.isEmpty else { return }
         logger.notice("Submitted sign-in code", metadata: pending.provider.metadata(pending.id))
+        if pending.provider == .antigravity {
+            for model in accounts where model.account.provider == .antigravity { model.isActive = false }
+        }
         authentication?.phase = .completing
         authentication?.codes.yield(trimmed)
         authentication?.codes.finish()
@@ -467,11 +512,11 @@ final class AccountStore {
     }
 
     func signOut(_ id: UUID) {
-        guard let model = model(id) else { return }
+        guard let model = model(id), let client = client(for: model.account.provider) else { return }
         let account = model.account
         run(model, .signOut) { [self] stores in
             do throws(AccountFailure) {
-                try await client(for: account.provider).signOut(account, isActive: model.isActive)
+                try await client.signOut(account, isActive: model.isActive)
                 model.usage = .unavailable
                 mark(model, signIn: .missing)
                 logger.notice("Signed out account", metadata: account.metadata())
@@ -485,16 +530,22 @@ final class AccountStore {
     func remove(_ id: UUID) {
         guard let model = model(id) else { return }
         let account = model.account
-        run(model, .remove) { [self, client = client(for: account.provider)] stores in
+        run(model, .remove) { [self] stores in
             do throws(AccountFailure) {
-                do throws(AccountFailure) { try await client.signOut(account, isActive: model.isActive) } catch let error where error.signIn != nil {}
-                try await client.deletePrivateStore(id: id)
+                if let client = client(for: account.provider) {
+                    do throws(AccountFailure) { try await client.signOut(account, isActive: model.isActive) } catch let error where error.signIn != nil {}
+                    try await client.deletePrivateStore(id: id)
+                } else {
+                    guard !isReadingAntigravity, authentication?.provider != .antigravity else { return }
+                    try await observations.forget(account.identity)
+                }
                 accounts.removeAll { other in other.account.id == id }
                 removeAccountDirectory(id)
                 saves.continuation.yield()
                 failures[account.id] = nil
                 logger.notice("Removed account", metadata: account.metadata())
             } catch {
+                if account.provider == .antigravity { antigravityNotice = error.localizedDescription }
                 record(error, of: .remove, for: model)
             }
             if stores.contains(.active(account.provider)) { await withTaskCancellationShield { await readActiveAccount(account.provider, owning: stores) } }
@@ -511,9 +562,13 @@ final class AccountStore {
             let interval = signposter.beginInterval(AccountOperation.signIn.name, id: signposter.makeSignpostID(), "\(id, privacy: .public)")
             defer { signposter.endInterval(AccountOperation.signIn.name, interval) }
             logger.notice("Sign-in started", metadata: provider.metadata(id, ["new": .stringConvertible(existing == nil)]))
+            guard let client = client(for: provider) else {
+                await signInAntigravity(id, expected: existing?.account.identity, codes: codes.stream)
+                return
+            }
             await withStores(existing.map(stores(of:)) ?? [.privateAccount(id)]) { stores in
                 let target: SignInTarget = existing.map { model in .account(model.account, isActive: model.isActive) } ?? .newAccount(id)
-                switch await Result(catching: { () async throws(AccountFailure) in try await client(for: provider).signIn(target, codes: codes.stream) }) {
+                switch await Result(catching: { () async throws(AccountFailure) in try await client.signIn(target, codes: codes.stream) }) {
                     case .success(let identity) where !Task.isCancelled: await connect(identity, owning: stores)
                     case .failure(let error) where !error.isCancellation && !Task.isCancelled:
                         if let existing {
@@ -573,9 +628,10 @@ final class AccountStore {
     }
 
     private func deletePrivateStore(_ id: UUID, provider: Provider, owning: Set<CredentialStore>) async {
+        guard let client = client(for: provider) else { return }
         await withStores([.privateAccount(id)], owning: owning) { _ in
             do throws(AccountFailure) {
-                try await client(for: provider).deletePrivateStore(id: id)
+                try await client.deletePrivateStore(id: id)
                 logger.info("Deleted private store", metadata: provider.metadata(id))
             } catch {
                 logger.error("Private store delete failed", error: error, metadata: provider.metadata(id))
@@ -584,19 +640,164 @@ final class AccountStore {
         }
     }
 
+    // --- [ANTIGRAVITY]
+
+    private var activeAntigravity: AccountModel? {
+        accounts.first { model in model.account.provider == .antigravity && model.isActive }
+    }
+
+    private func refreshAntigravityIfDue() {
+        guard accounts.contains(where: { model in model.account.provider == .antigravity }) else { return }
+        if let lastAntigravityCheck {
+            let elapsed = lastAntigravityCheck.duration(to: .now)
+            guard elapsed >= AccountModel.usageReadSpacing.active else { return }
+            if elapsed < AccountModel.usageReadSpacing.inactive, let active = activeAntigravity, active.usage.is(\.current), let due = active.usageReadAfter, due > .now { return }
+        }
+        refreshAntigravityAccount()
+    }
+
+    func readAntigravityAccount() {
+        readAntigravityAccount(adding: UUID())
+    }
+
+    func refreshAntigravityAccount() {
+        readAntigravityAccount(adding: nil)
+    }
+
+    private func readAntigravityAccount(adding id: UUID?) {
+        guard canAddAccount else { return }
+        let previous = activeAntigravity
+        let startedAt = Date.now
+        lastAntigravityCheck = .now
+        antigravityNotice = nil
+        antigravityRead = Task(name: "Read current Antigravity account") { [self] in
+            defer { antigravityRead = nil }
+            do throws(AccountFailure) {
+                let reading = try await antigravity.reading()
+                guard !Task.isCancelled else { return }
+                await confirmAntigravity(reading, adding: id)
+            } catch  where !error.isCancellation && !Task.isCancelled {
+                antigravityNotice = error.localizedDescription
+                let tracked = accounts.filter { model in model.account.provider == .antigravity }
+                let affected = previous ?? (error.signIn != nil && tracked.count == 1 ? tracked.first : nil)
+                if error.signIn != nil { previous?.isActive = false }
+                guard let affected else {
+                    logger.error("Antigravity account read failed", error: error)
+                    return
+                }
+                if let existing = affected.usage.usage, existing.observedAt >= startedAt { return }
+                let passive = try? observations.reading(for: affected.account.identity)
+                if let passive {
+                    accept(passive, for: affected)
+                    let age = Date.now.timeIntervalSince(passive.usage.observedAt)
+                    if passive.usage.observedAt >= startedAt || error.signIn == nil && Duration.seconds(age) < AccountModel.usageReadSpacing.active { return }
+                }
+                affected.usage = affected.usage.usage.map(UsageState.stale) ?? .unavailable
+                record(error, of: .refresh, for: affected)
+            } catch {}
+        }
+    }
+
+    private func signInAntigravity(_ id: UUID, expected: AccountIdentity?, codes: AsyncStream<String>) async {
+        antigravityNotice = nil
+        do throws(AccountFailure) {
+            let reading = try await antigravity.signIn(codes: codes)
+            guard !Task.isCancelled else {
+                authentication = nil
+                return
+            }
+            if let expected, !expected.isSameAccount(as: reading.identity) {
+                await confirmAntigravity(reading, adding: nil)
+                authentication?.phase = .refused(.differentAccount(email: expected.email, signedInAs: reading.identity.email))
+            } else {
+                await confirmAntigravity(reading, adding: id)
+                authentication = nil
+            }
+        } catch  where !error.isCancellation && !Task.isCancelled {
+            authentication?.phase = .refused(.failure(error))
+            logger.error("Antigravity sign-in failed", error: error)
+        } catch {
+            authentication = nil
+        }
+    }
+
+    private func confirmAntigravity(_ reading: AntigravityReading, adding id: UUID?) async {
+        lastAntigravityCheck = .now
+        var tracked = antigravityAccount(reading.identity)
+        if tracked == nil, let id {
+            let model = AccountModel(account: Account(id: id, provider: .antigravity, identity: reading.identity), usage: .unavailable)
+            accounts.append(model)
+            tracked = model
+        }
+        for other in accounts where other.account.provider == .antigravity { other.isActive = other === tracked }
+        guard let model = tracked else {
+            antigravityNotice = "Antigravity CLI is signed in as \(reading.identity.email)."
+            return
+        }
+        accept(reading, for: model)
+        saves.continuation.yield()
+        guard id != nil else { return }
+        do throws(AccountFailure) { try await observations.track(reading.identity) } catch {
+            antigravityNotice = error.localizedDescription
+            logger.error("Antigravity status line setup failed", error: error)
+        }
+    }
+
+    private func antigravityAccount(_ identity: AccountIdentity) -> AccountModel? {
+        accounts.first { model in model.account.provider == .antigravity && model.account.identity.isSameAccount(as: identity) }
+    }
+
+    private func accept(_ reading: AntigravityReading, for model: AccountModel) {
+        guard model.usage.usage.map({ previous in previous.observedAt < reading.usage.observedAt }) ?? true else { return }
+        let changed = model.account.identity != reading.identity || model.usage.usage?.windows != reading.usage.windows
+        if !model.usage.is(\.current) { antigravityNotice = nil }
+        model.account.identity = reading.identity
+        model.usage = .current(reading.usage)
+        mark(model, signIn: nil)
+        failures[model.account.id] = nil
+        if changed { saves.continuation.yield() }
+    }
+
+    private func observeAntigravity() async {
+        for await enabled in Observations({ self.accounts.contains { model in model.account.provider == .antigravity } }) where enabled { break }
+        guard !Task.isCancelled else { return }
+        do throws(AccountFailure) { try observations.directory.createDirectory() } catch {
+            logger.error("Antigravity observations directory unavailable", error: error)
+            return
+        }
+        for await delivery in FileEvent.events(of: [observations.directory], latency: .milliseconds(300)) {
+            do {
+                let files: Set<URL>
+                switch try delivery.get() {
+                    case .fresh, .resumed: files = try Set(observations.snapshotFiles())
+                    case .events(let events, _) where events.contains(where: \.mustScanSubDirs): files = try Set(observations.snapshotFiles())
+                    case .events(let events, _): files = Set(events.map(\.url))
+                }
+                for file in files {
+                    do throws(AccountFailure) {
+                        if let reading = try observations.reading(at: file), let tracked = antigravityAccount(reading.identity) {
+                            accept(reading, for: tracked)
+                        }
+                    } catch { logger.error("Antigravity snapshot read failed", error: error) }
+                }
+            } catch { logger.error("Antigravity observations read failed", error: error) }
+        }
+    }
+
     // --- [USAGE]
 
     private func refresh(_ candidates: [AccountModel]) {
         guard storageState == .available, !isStopping else { return }
         let now = Date()
-        for model in candidates where !model.isBusy && (!model.isConnected || model.usageReadAfter.map { date in date <= now } ?? true) {
+        for model in candidates where client(for: model.account.provider) != nil && !model.isBusy && (!model.isConnected || model.usageReadAfter.map { date in date <= now } ?? true) {
             run(model, .refresh) { [self] stores in await readUsage(model, for: .refresh, owning: stores) }
         }
     }
 
     private func readUsage(_ model: AccountModel, for operation: AccountOperation, owning: Set<CredentialStore>) async {
+        guard let client = client(for: model.account.provider) else { return }
         do throws(AccountFailure) {
-            model.usage = .current(try await client(for: model.account.provider).usage(for: model.account, isActive: model.isActive))
+            model.usage = .current(try await client.usage(for: model.account, isActive: model.isActive))
             mark(model, signIn: nil)
             if let cleared = failures.removeValue(forKey: model.account.id) {
                 logger.notice("Account failure cleared", metadata: model.account.metadata(["repeats": .stringConvertible(cleared.repeats)]))

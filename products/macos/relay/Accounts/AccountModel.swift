@@ -23,10 +23,12 @@ final class AccountModel: Codable {
 
     convenience init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let signIn = try fields.decodeIfPresent(SignInCause.self, forKey: .signIn)
+        let usage = try fields.decodeIfPresent(AccountUsage.self, forKey: .usage)
         try self.init(
             account: Account(from: decoder),
-            usage: fields.decodeIfPresent(AccountUsage.self, forKey: .usage).map(UsageState.current) ?? .unavailable,
-            signIn: fields.decodeIfPresent(SignInCause.self, forKey: .signIn),
+            usage: usage.map(signIn == nil ? UsageState.current : UsageState.stale) ?? .unavailable,
+            signIn: signIn,
         )
     }
 
@@ -40,7 +42,7 @@ final class AccountModel: Codable {
     var isBusy: Bool { running != nil }
     var isConnected: Bool { signIn == nil }
     var acceptsOperation: Bool { running.map { running in running.kind == .refresh } ?? true }
-    var canActivate: Bool { isConnected && acceptsOperation && !isActive }
+    var canActivate: Bool { isConnected && acceptsOperation && (!isActive || account.provider == .antigravity) }
 
     var usageReadAfter: Date? {
         usage.usage.map { usage in

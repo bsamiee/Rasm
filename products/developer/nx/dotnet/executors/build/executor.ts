@@ -1,11 +1,16 @@
 import { fileURLToPath } from 'node:url';
 import { batchExecutor, spawn } from '@rasm/nx/runtime';
-import { Array, Effect, Equal, FileSystem, Function, Option, Path, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Equal, FileSystem, Function, Option, Path, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Outcomes = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, startTime: Schema.Finite, endTime: Schema.Finite })));
+const Outcomes = Schema.fromJsonString(
+    Schema.Struct({
+        projects: Schema.Record(Schema.String, Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, startTime: Schema.Finite, endTime: Schema.Finite })),
+        batchErrors: Schema.String,
+    }),
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -55,9 +60,19 @@ const execute = batchExecutor(
                         </Project>`,
                     );
                     const run = spawn(['dotnet', verb, file, ...switches, `-bl:${log}`, ...words], { cwd: root });
-                    const output = yield* Effect.catchTag(run, 'UnknownError', (error) => Effect.mapError(Effect.as(fs.access(log), error.message), Function.constant(error)));
-                    const outcomes = yield* Effect.flatMap(spawn(['dotnet', fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll')), 'results', root, log], { cwd: root, env: { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1' } }), Schema.decodeEffect(Outcomes));
-                    return Array.zipWith(group, projects, ({ id: task }, project) => ({ task, result: outcomes[project] ?? { success: false, terminalOutput: output } }));
+                    const built = yield* run.pipe(
+                        Effect.map(Result.succeed),
+                        Effect.catchTag('UnknownError', (error) => Effect.mapError(Effect.as(fs.access(log), Result.fail(error.message)), Function.constant(error))),
+                    );
+                    const { projects: outcomes, batchErrors } = yield* Effect.flatMap(spawn(['dotnet', fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll')), 'results', root, log], { cwd: root, env: { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1' } }), Schema.decodeEffect(Outcomes));
+                    const output = Result.merge(built);
+                    const unattributed = Result.isFailure(built) && projects.every((project) => outcomes[project]?.success === true);
+                    const batchOutput = batchErrors || (unattributed ? output : '');
+                    return Array.zipWith(group, projects, ({ id: task }, project) => {
+                        const outcome = outcomes[project];
+                        const result = String.isNonEmpty(batchOutput) ? { ...outcome, success: false, terminalOutput: [outcome?.terminalOutput ?? '', batchOutput].filter(String.isNonEmpty).join('\n') } : (outcome ?? { success: false, terminalOutput: output });
+                        return { task, result };
+                    });
                 }, Effect.scoped),
             ),
             Stream.flattenIterable,

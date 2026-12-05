@@ -65,7 +65,7 @@ package struct Lockfile: Sendable {
         }
         guard let watched = opened else { return }
         let held: Stat
-        do { held = try FileDescriptor(rawValue: watched.fileDescriptor).stat() } catch { throw FileFailure(file: url, reason: .filesystem(error)) }
+        do { held = try FileDescriptor(rawValue: watched.fileDescriptor).stat() } catch { throw FileFailure(file: url, reason: .filesystem(error as NSError)) }
         let remaining: Duration = Duration(held.st_mtim) + stale - .seconds(Date.now.timeIntervalSince1970)
         guard remaining > .zero else { return }
         let wake: C.Instant = min(ends, clock.now.advanced(by: remaining))
@@ -109,16 +109,33 @@ private struct Lock: Sendable {
             }
             try create(lockfile.url)
         }
+        let path = lockfile.url.filePath
+        let descriptor: FileDescriptor
         do throws(FileFailure) {
-            let path = FilePath(lockfile.url.path(percentEncoded: false))
-            guard let stat = try read(lockfile.url),
-                let descriptor = try FileFailure.ifPresent(lockfile.url, { () throws -> FileDescriptor in try FileDescriptor.open(path, .readOnly, options: [.eventOnly, .closeOnExec]) })
-            else { throw FileFailure(file: lockfile.url, reason: .compromised) }
+            guard let opened = try FileFailure.ifPresent(lockfile.url, { () throws -> FileDescriptor in try FileDescriptor.open(path, .readOnly, options: [.eventOnly, .closeOnExec]) }) else {
+                throw FileFailure(file: lockfile.url, reason: .compromised)
+            }
+            descriptor = opened
+        } catch {
+            if !error.reason.is(\.compromised) {
+                try Result { () throws(FileFailure) in try remove(lockfile.url) }
+                    .mapError { cleanup in FileFailure(file: lockfile.url, reason: .filesystem(AggregateError(first: error, remaining: [cleanup]) as NSError)) }.get()
+            }
+            throw error
+        }
+        do throws(FileFailure) {
+            let stat: Stat
+            do { stat = try descriptor.stat() } catch { throw FileFailure(file: lockfile.url, reason: .filesystem(error as NSError)) }
+            guard stat.type == .directory else { throw FileFailure(file: lockfile.url, reason: .compromised) }
             return Self(url: lockfile.url, descriptor: descriptor, inode: stat.inode, modified: Duration(stat.st_mtim))
         } catch {
-            try Result { () throws(FileFailure) in try remove(lockfile.url) }
-                .mapError { cleanup in FileFailure(file: lockfile.url, reason: .filesystem(AggregateError(first: error, remaining: [cleanup]))) }.get()
-            throw error
+            let closed = Result { try descriptor.close() }.mapError { closeError in FileFailure(file: lockfile.url, reason: .filesystem(closeError as NSError)) }
+            var failures: [FileFailure] = [error]
+            if case .failure(let closeFailure) = closed { failures.append(closeFailure) }
+            if !error.reason.is(\.compromised), case .failure(let cleanup) = Result(catching: { () throws(FileFailure) in try remove(lockfile.url) }) {
+                failures.append(cleanup)
+            }
+            throw failures.count == 1 ? error : FileFailure(file: lockfile.url, reason: .filesystem(AggregateError(first: failures[0], remaining: Array(failures.dropFirst())) as NSError))
         }
     }
 
@@ -135,7 +152,7 @@ private struct Lock: Sendable {
 
     func update() throws(FileFailure) -> Self {
         guard try held() else { throw FileFailure(file: url, reason: .compromised) }
-        guard futimens(descriptor.rawValue, nil) == 0 else { throw FileFailure(file: url, reason: .filesystem(Errno(rawValue: errno))) }
+        guard futimens(descriptor.rawValue, nil) == 0 else { throw FileFailure(file: url, reason: .filesystem(Errno(rawValue: errno) as NSError)) }
         guard let current = try Self.read(url), current.inode == inode else { throw FileFailure(file: url, reason: .compromised) }
         return Self(url: url, descriptor: descriptor, inode: inode, modified: Duration(current.st_mtim))
     }
@@ -145,18 +162,18 @@ private struct Lock: Sendable {
             guard try held() else { throw FileFailure(file: url, reason: .compromised) }
             try Self.remove(url)
         }
-        let closed: Result<Void, FileFailure> = Result { try descriptor.close() }.mapError { (error: any Error) -> FileFailure in FileFailure(file: url, reason: .filesystem(error)) }
+        let closed: Result<Void, FileFailure> = Result { try descriptor.close() }.mapError { error in FileFailure(file: url, reason: .filesystem(error as NSError)) }
         switch (removed, closed) {
             case (.success, .success): return
             case (.failure(let failure), .success), (.success, .failure(let failure)): throw failure
-            case (.failure(let removal), .failure(let closing)): throw FileFailure(file: url, reason: .filesystem(AggregateError(first: removal, remaining: [closing])))
+            case (.failure(let removal), .failure(let closing)): throw FileFailure(file: url, reason: .filesystem(AggregateError(first: removal, remaining: [closing]) as NSError))
         }
     }
 
     private static func create(_ url: URL) throws(FileFailure) {
         guard unsafe mkdir(url.path(percentEncoded: false), FilePermissions.ownerReadWriteExecute.rawValue) != 0 else { return }
         let error = Errno(rawValue: errno)
-        throw FileFailure(file: url, reason: error == .fileExists ? .held : .filesystem(error))
+        throw FileFailure(file: url, reason: error == .fileExists ? .held : .filesystem(error as NSError))
     }
 
     private static func remove(_ url: URL) throws(FileFailure) {

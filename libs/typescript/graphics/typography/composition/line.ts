@@ -27,7 +27,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
         return Line.make({
             runs: Array.zipWith(finished, items, ({ shaped, ratios }, { level }) => ({ shaped, ratios, level })),
             direction,
-            offset: slack * Direction.fromLeft(direction, aligned),
+            offset: slack * Direction.toLeftFraction(direction, aligned),
             slack,
             addedWidths: Record.map(Struct.Record(MECHANISMS, 0), (_, mechanism) => Math.sumPrecise(finished.map(({ added }) => added[mechanism] ?? 0))),
         });

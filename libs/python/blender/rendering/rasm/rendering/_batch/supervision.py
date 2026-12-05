@@ -31,7 +31,7 @@ from opentelemetry.trace import Status, StatusCode
 from tenacity import retry_if_result, Retrying, stop_after_attempt
 from wakepy import keep
 
-from rasm.records import accumulated, Case, Fault, Faults, Outcome, paired, Reason, RecordFile, removed
+from rasm.records import accumulated, Case, ContentHash, Fault, Faults, Outcome, paired, Reason, RecordFile, removed
 from rasm.rendering._batch.queue import Ending, observed, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue
 from rasm.telemetry import relayed
 
@@ -80,6 +80,10 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
     def path(self, key: str, file: RunFile) -> Path:
         """Returns path of the run file of a plan or queue key."""
         return Path(self.folder, f"{key}{file}")
+
+    def resumed(self, key: ContentHash) -> Outcome[Progress]:
+        """Reads unfinished progress with the queue's key."""
+        return observed(self.path(key.hex(), RunFile.PROGRESS)).map(lambda found: Progress.resumed(found, key, os.getpid()))
 
     def pruned(self, kept: Callable[[tuple[str, ...]], Collection[str]], /) -> Outcome[None]:
         """Removes every file of the runs `kept` leaves out of the run keys it receives newest first, rotated logs and lock files with them, a run as new as its newest file.
@@ -157,15 +161,10 @@ class LocalMachine(Case, frozen=True, kw_only=True):
             graph.done(step)
         return tuple(steps)
 
-    def sent(self, queue: RenderQueue, host: HostCommands) -> Outcome[tuple[Outcome[str], ...]]:
+    def sent(self, queue: RenderQueue, host: HostCommands) -> Outcome[str]:
         """Writes queue file, then starts detached supervisor over the file, returning log path."""
         log = host.path(queue.stem, RunFile.LOG)
-        return (
-            RecordFile(path=host.path(queue.stem, RunFile.QUEUE), decoder=RENDER_QUEUE_DECODER)
-            .written(queue)
-            .bind(lambda path: spawned(host.argv(RunCommand.SUPERVISE, Run(queue=str(path), target=self)), detached=True))
-            .map(lambda _: (Ok(str(log)),))
-        )
+        return Run(queue=str(host.path(queue.stem, RunFile.QUEUE)), target=self).started(queue, host).map(lambda _: str(log))
 
 
 class Run(Case, frozen=True, kw_only=True):
@@ -173,6 +172,23 @@ class Run(Case, frozen=True, kw_only=True):
 
     queue: str
     target: LocalMachine
+
+    @property
+    def stem(self) -> str:
+        """Persisted queue stem shared by its progress record and log."""
+        return Path(self.queue).stem
+
+    def started(self, queue: RenderQueue, host: HostCommands) -> Outcome[subprocess.Popen[bytes]]:
+        """Writes the queue file and starts the background supervisor."""
+        return RecordFile(path=Path(self.queue), decoder=RENDER_QUEUE_DECODER).written(queue).bind(lambda _: spawned(host.argv(RunCommand.SUPERVISE, self), detached=True))
+
+    def key_for(self, queue: RenderQueue, host: HostCommands) -> ContentHash:
+        """Retains a generated queue's saved key and hashes queues opened from job files."""
+        return (
+            catch(lambda: msgspec.convert(bytes.fromhex(self.stem), type=ContentHash), exception=ValueError)().default_with(lambda _: queue.key)
+            if Path(self.queue) == host.path(self.stem, RunFile.QUEUE)
+            else queue.key
+        )
 
 
 class Program(Case, frozen=True, kw_only=True):
@@ -188,7 +204,7 @@ class Program(Case, frozen=True, kw_only=True):
 
 
 def argument(record: msgspec.Struct) -> str:
-    """Returns the command argument holding record, base64 JSON that no shell, worker, or host argument parser rewrites."""
+    """Returns the record as a base64-encoded JSON command argument."""
     return base64.b64encode(msgspec.json.encode(record)).decode("ascii")
 
 
@@ -234,13 +250,14 @@ def spawned(argv: tuple[str, ...], *, detached: bool = False) -> Outcome[subproc
 # --- [SUPERVISION]
 
 
-def supervise(target: LocalMachine, queue: RenderQueue, host: HostCommands, interval: timedelta, /) -> Outcome[Progress]:
+def supervise(run: Run, queue: RenderQueue, host: HostCommands, interval: timedelta, /) -> Outcome[Progress]:
     """Renders remaining frames one job group per process through `HostCommands.run`, touching the progress record every `interval` and restarting a render that exits with a code other than 1."""
-    records = RecordFile(path=host.path(queue.stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
-    run = Run(queue=str(host.path(queue.stem, RunFile.QUEUE)), target=target)
-    schedule = target.schedule(queue)
+    key = run.key_for(queue, host)
+    stem = key.hex()
+    records = RecordFile(path=host.path(stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
+    schedule = run.target.schedule(queue)
     restarted = Retrying(
-        stop=stop_after_attempt(target.retries + 1),
+        stop=stop_after_attempt(run.target.retries + 1),
         retry=retry_if_result(lambda answer: any(isinstance(fault.cause, subprocess.CalledProcessError) and fault.cause.returncode != 1 for fault in answer.swap().default_value(()))),
         retry_error_callback=lambda state: state.outcome and state.outcome.result(),
     )
@@ -265,7 +282,7 @@ def supervise(target: LocalMachine, queue: RenderQueue, host: HostCommands, inte
             match (
                 records
                 .written(msgspec.structs.replace(progress, pending=pending))
-                .bind(lambda _: restarted(lambda: host.run(queue.stem, argv, waited)))
+                .bind(lambda _: restarted(lambda: host.run(stem, argv, waited)))
                 .bind(lambda _: records.revised(lambda held: msgspec.structs.replace(held, pending=())))
             ):
                 case Ok(held):
@@ -282,7 +299,7 @@ def supervise(target: LocalMachine, queue: RenderQueue, host: HostCommands, inte
     def completed(progress: Progress) -> Outcome[Progress]:
         return records.written(progress).bind(lambda _: rendered(progress).bind(lambda _: ended(Ending.SUCCEEDED)).or_else_with(failed))
 
-    return observed(records.path).map(lambda found: Progress.resumed(found, queue, os.getpid())).bind(completed)
+    return host.resumed(key).bind(completed)
 
 
 def stop(progress: Progress) -> Outcome[None]:
@@ -292,9 +309,9 @@ def stop(progress: Progress) -> Outcome[None]:
     return catch(os.kill, exception=OSError)(-progress.process, signal.SIGTERM).map_error(partial(Fault.of, Reason.FAILED, f"{os.kill.__name__}(-{progress.process})"))
 
 
-def cleared(queue: RenderQueue, host: HostCommands) -> Outcome[None]:
+def cleared(stem: str, host: HostCommands) -> Outcome[None]:
     """Deletes every run file of a finished run's queue key: its queue, progress, and log with the log's rotated files and lock."""
-    return host.pruned(lambda keys: frozenset(keys) - {queue.stem})
+    return host.pruned(lambda keys: frozenset(keys) - {stem})
 
 
 # --- [POWER]

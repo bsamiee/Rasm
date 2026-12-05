@@ -13,16 +13,26 @@ struct AccountRemovalAlert: ViewModifier {
     let store: AccountStore
     @Binding var model: AccountModel?
 
+    static func canRemove(_ model: AccountModel?, store: AccountStore) -> Bool {
+        guard let model, !model.isBusy else { return false }
+        return model.account.provider != .antigravity || (!store.isReadingAntigravity && store.authentication?.provider != .antigravity)
+    }
+
     func body(content: Content) -> some View {
         content.alert(Self.title, item: $model) { model in
             Button("Cancel", role: .cancel) {}
                 .keyboardShortcut(.defaultAction)
             Button(Self.title, role: .destructive) { store.remove(model.account.id) }
         } message: { model in
-            Text(
-                model.isActive
-                    ? "Removal deletes \(model.account.identity.email) credential and signs \(model.account.provider.tool) out" : "Removal deletes \(model.account.identity.email) credential"
-            )
+            let email = model.account.identity.email
+            let tool = model.account.provider.tool
+            if model.account.provider == .antigravity {
+                Text("Relay will stop tracking usage for \(email).")
+            } else if model.isActive {
+                Text("Removal deletes \(email) credential and signs \(tool) out")
+            } else {
+                Text("Removal deletes \(email) credential")
+            }
         }
     }
 }
@@ -33,15 +43,15 @@ struct AccountMenuItems: View {
     let remove: () -> Void
 
     var body: some View {
-        if let index = store.accounts.firstIndex(where: { other in other.account.id == model.account.id }) {
-            Button("Move Up") { store.moveAccounts(from: [index], to: index - 1) }
+        if let index = store.accounts.firstIndex(where: { stored in stored === model }) {
+            Button("Move Up") { store.moveAccount(model, toward: .top) }
                 .disabled(index == store.accounts.startIndex)
-            Button("Move Down") { store.moveAccounts(from: [index], to: index + 2) }
+            Button("Move Down") { store.moveAccount(model, toward: .bottom) }
                 .disabled(index == store.accounts.endIndex - 1)
         }
         Divider()
         Button(AccountRemovalAlert.title, role: .destructive, action: remove)
-            .disabled(model.isBusy)
+            .disabled(!AccountRemovalAlert.canRemove(model, store: store))
     }
 }
 
@@ -94,16 +104,14 @@ struct MenuBarExtraContent: View {
         Group {
             switch store {
                 case .success(let store) where store.storageState != .loading:
-                    VStack(spacing: 24) {
+                    VStack {
                         if store.accounts.isEmpty {
                             Button("Add Account", action: showSettings)
                                 .disabled(!store.canAddAccount)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
                         } else {
-                            ForEach(store.accounts, id: \.account.id) { model in
-                                AccountCard(model: model, store: store, now: now, remove: { accountToRemove = model })
-                            }
+                            AccountCards(store: store, now: now, showSettings: showSettings, accountToRemove: $accountToRemove)
                         }
                     }
                     .onAppear { store.setMenuBarExtraVisible(true) }
@@ -132,10 +140,102 @@ struct MenuBarExtraContent: View {
     }
 }
 
+private struct AccountCards: View {
+    private struct Drag {
+        let id: UUID
+        let source: Int
+        let destination: Int
+        let distance: CGFloat
+        let stride: CGFloat
+
+        func offset(at index: Int) -> CGFloat {
+            switch index {
+                case source: distance
+                case _ where source < index && index < destination: -stride
+                case _ where destination <= index && index < source: stride
+                default: 0
+            }
+        }
+    }
+
+    let store: AccountStore
+    let now: Date
+    let showSettings: () -> Void
+    @Binding var accountToRemove: AccountModel?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
+    @Namespace private var coordinates
+    @GestureState private var drag: Drag?
+    @State private var frames: [UUID: CGRect] = [:]
+    @State private var viewport: CGRect = .null
+
+    private let spacing: CGFloat = 24
+    private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.14) }
+
+    var body: some View {
+        VStack(spacing: spacing) {
+            ForEach(store.accounts.enumerated(), id: \.element.account.id) { index, model in
+                let id = model.account.id
+                let lifted = drag?.id == id
+                let displacement = drag?.offset(at: index) ?? 0
+                AccountCard(model: model, store: store, now: now, showSettings: showSettings, remove: { accountToRemove = model })
+                    .background {
+                        if lifted {
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(Color(nsColor: .windowBackgroundColor))
+                                .padding(-6)
+                                .transition(.identity)
+                        }
+                    }
+                    .compositingGroup()
+                    .offset(y: displacement)
+                    .animation(lifted ? nil : motion, value: lifted ? 0 : displacement)
+                    .onGeometryChange(for: CGRect.self) { [coordinates] proxy in
+                        proxy.frame(in: .named(coordinates))
+                    } action: { frame in
+                        frames[id] = frame
+                    }
+                    .gesture(reorder(id), isEnabled: store.accounts.count > 1)
+                    .zIndex(lifted ? 1 : 0)
+            }
+        }
+        .coordinateSpace(.named(coordinates))
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.bounds(of: .scrollView(axis: .vertical)) ?? .null
+        } action: { frame in
+            viewport = frame
+        }
+    }
+
+    private func reorder(_ id: UUID) -> some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .named(coordinates))
+            .updating($drag) { value, drag, transaction in
+                transaction.animation = nil
+                drag = placement(of: id, distance: value.translation.height)
+            }
+            .onEnded { value in
+                guard viewport.contains(value.location), let moved = placement(of: id, distance: value.translation.height),
+                    moved.destination != moved.source, moved.destination != moved.source + 1
+                else { return }
+                withAnimation(motion) {
+                    store.moveAccounts(from: [moved.source], to: moved.destination)
+                }
+            }
+    }
+
+    private func placement(of id: UUID, distance: CGFloat) -> Drag? {
+        guard let frame = frames[id], let source = store.accounts.firstIndex(where: { model in model.account.id == id }) else { return nil }
+        let center = frame.midY + distance
+        let destination = store.accounts.firstIndex { model in frames[model.account.id].map { frame in center < frame.midY } ?? false } ?? store.accounts.endIndex
+        return Drag(id: id, source: source, destination: destination, distance: distance, stride: frame.height + spacing)
+    }
+}
+
 private struct AccountCard: View {
     let model: AccountModel
     let store: AccountStore
     let now: Date
+    let showSettings: () -> Void
     let remove: () -> Void
 
     private var note: String? {
@@ -184,24 +284,35 @@ private struct AccountCard: View {
                 }
             }
         }
+        .contentShape(.interaction, .rect)
         .contextMenu { AccountMenuItems(store: store, model: model, remove: remove) }
     }
 
     private var providerGlyph: some View {
-        Button {
+        let isAntigravity = model.account.provider == .antigravity
+        let canActivate = model.canActivate && (!isAntigravity || store.canAddAccount)
+        let help: LocalizedStringKey =
+            switch (model.isActive, isAntigravity) {
+                case (true, _): "Active account"
+                case (false, true): "Switch account with Google sign-in"
+                case (false, false): "Switch account"
+            }
+        return Button {
+            guard !model.isActive, canActivate else { return }
             store.activate(model.account.id)
+            if isAntigravity { showSettings() }
         } label: {
             Image(model.account.provider.symbol)
         }
         .buttonStyle(.accessoryBar)
         .foregroundStyle(model.isActive ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
-        .disabled(!model.isActive && !model.canActivate)
+        .disabled(!model.isActive && !canActivate)
         .overlay(alignment: .center) {
             if model.running?.kind == .activate { ProgressView().controlSize(.mini) }
         }
         .accessibilityLabel(model.account.provider.name)
         .accessibilityAddTraits(model.isActive ? .isSelected : [])
-        .help(model.isActive ? "Active account" : "Switch account")
+        .help(Text(help))
     }
 
     @ViewBuilder

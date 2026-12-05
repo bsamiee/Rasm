@@ -171,7 +171,7 @@ from rasm.extension.render._sessions.members import (
 )
 from rasm.extension.render._sessions.plans import Dispatch, Dispatcher, JobScope, LocalRun, Observed, Plan, PrepareArguments, Queued, QueuePreferences, QueueState, ranged, RenderScope, Sent
 from rasm.extension.render._sessions.preflight import Preflight, Shader, shader_kinds, shader_rows
-from rasm.extension.render._sessions.queue import cancel_shutdown, dispatch, install_job_type, open_log, pack, post_test_notice, QueueRun, read_manager, resume, stop
+from rasm.extension.render._sessions.queue import cancel_shutdown, dispatch, open_log, pack, post_test_notice, QueueRun, resume, stop
 from rasm.extension.render._sessions.renders import Isolation, Launch, Render, RenderBinding, RenderCall, RenderOverride, RenderSlots, TargetSlot
 from rasm.extension.render._sessions.sets import Converting, render_set_convert, RenderSet
 from rasm.extension.render._sessions.setups import Capture, CategorySettings, EffectSetup, EffectSetups, ENTRY_LOCKS, EntryLocks, LockRequest, Toggle, WHOLE
@@ -543,7 +543,6 @@ __all__ = [
     "ids_export",
     "ids_recolor",
     "image_formats",
-    "install_job_type",
     "lattice",
     "lattice_of",
     "latticed",
@@ -582,7 +581,6 @@ __all__ = [
     "radial",
     "ranged",
     "rate",
-    "read_manager",
     "reaimed",
     "recorded",
     "rectangular",

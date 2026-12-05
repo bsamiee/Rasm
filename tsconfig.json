@@ -33,6 +33,9 @@
             "path": "./libs/typescript/data/database"
         },
         {
+            "path": "./libs/typescript/graphics/iconography"
+        },
+        {
             "path": "./libs/typescript/graphics/icons"
         },
         {
@@ -91,9 +94,6 @@
         },
         {
             "path": "./tests/e2e/portfolio"
-        },
-        {
-            "path": "./products/apps/adobe/atelier/server"
         },
         {
             "path": "./products/apps/adobe/indesign/atelier"

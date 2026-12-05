@@ -79,6 +79,7 @@
         "*.py": "${capture}.py.lock",
         ".gitignore": ".gitattributes, .gitmodules",
         "Cargo.toml": "Cargo.lock, rust-toolchain.toml",
+        "ClangSharp.targets": "ClangSharp.NativeLibrary.cs",
         "CLAUDE.md": "AGENTS.md",
         "clippy.toml": "deny.toml, nextest.toml, rustfmt.toml",
         "CMakeLists.txt": ".clang-format, .clang-tidy, .clangd, *.cmake, CMakePresets.json, vcpkg.json",

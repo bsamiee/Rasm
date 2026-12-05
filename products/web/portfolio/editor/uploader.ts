@@ -1,5 +1,5 @@
 import { MediaError } from '@rasm/media/error';
-import { processUploads, selectUploadState } from '@rasm/media/uploads';
+import { Uploader } from '@rasm/media/uploader';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import AwsS3 from '@uppy/aws-s3';
 import Uppy, { type Body, type Meta, type UppyEventMap, type UppyFile } from '@uppy/core';
@@ -31,27 +31,30 @@ const signed = Effect.fn('signed')(function* (request: unknown) {
     const client = yield* HttpApiClient.make(Api);
     return yield* client.assets.sign({ payload: yield* Schema.decodeUnknownEffect(ObjectStorage.Request)(request) });
 }, Effect.provide(FetchHttpClient.layer));
-const uppy = Atom.make((get) => {
-    const uploader: Uppy<UploadMeta, Body> = new Uppy<UploadMeta, Body>({
-        restrictions: { maxFileSize: ByteSize.toNumberUnsafe(uploadLimit), allowedFileTypes: [...Asset.mediaTypes] },
-        onBeforeFileAdded: (file, queued) => {
-            const target = get.registry.get(nextDestination);
-            if (Destination.$is('Hero')(target) && Object.values(queued).some((item) => Destination.$is('Hero')(item.meta.destination) && item.progress.uploadComplete !== true)) {
-                uploader.info('Finish or remove queued hero file first', 'info');
-                return false;
+const media = new Uploader<UploadMeta, Body>(
+    (get) => {
+        const uploader: Uppy<UploadMeta, Body> = new Uppy<UploadMeta, Body>({
+            restrictions: { maxFileSize: ByteSize.toNumberUnsafe(uploadLimit), allowedFileTypes: [...Asset.mediaTypes] },
+            onBeforeFileAdded: (file, queued) => {
+                const target = get.registry.get(nextDestination);
+                if (Destination.$is('Hero')(target) && Object.values(queued).some((item) => Destination.$is('Hero')(item.meta.destination) && item.progress.uploadComplete !== true)) {
+                    uploader.info('Finish or remove queued hero file first', 'info');
+                    return false;
+                }
+                return { ...file, meta: { ...file.meta, destination: target } };
+            },
+        }).use(AwsS3<UploadMeta, Body>, { shouldUseMultipart: true, limit: 3, generateObjectKey: (file: UppyFile<UploadMeta, Body>) => file.meta.prepared?.key ?? file.id, signRequest: (request) => Effect.runPromise(signed(request)) });
+        uploader.on('complete', () => get.registry.refresh(recoveryRequest));
+        uploader.on('file-removed', (file) => {
+            if (file.meta.prepared !== undefined && file.progress.uploadComplete !== true) {
+                get.registry.refresh(recoveryRequest);
             }
-            return { ...file, meta: { ...file.meta, destination: target } };
-        },
-    }).use(AwsS3<UploadMeta, Body>, { shouldUseMultipart: true, limit: 3, generateObjectKey: (file: UppyFile<UploadMeta, Body>) => file.meta.prepared?.key ?? file.id, signRequest: (request) => Effect.runPromise(signed(request)) });
-    uploader.on('complete', () => get.registry.refresh(recoveryRequest));
-    uploader.on('file-removed', (file) => {
-        if (file.meta.prepared !== undefined && file.progress.uploadComplete !== true) {
-            get.registry.refresh(recoveryRequest);
-        }
-    });
-    get.addFinalizer(() => uploader.destroy());
-    return uploader;
-}).pipe(Atom.keepAlive);
+        });
+        return uploader;
+    },
+    { keepAlive: true },
+);
+const uppy = media.atom;
 const unreadableMessage = Match.type<string>().pipe(
     Match.when(Match.is(...PdfAsset.fields.mime.literals), () => 'Browser cannot read PDF. Remove it and add new export'),
     Match.when(Match.is(...VideoAsset.fields.mime.literals), () => 'Browser cannot play video. Remove it and add H.264 MP4 or VP9 WebM export'),
@@ -122,8 +125,10 @@ const placed = Effect.fnUntraced(
     },
     Effect.mapError((error): UploadFailure => ({ name: error._tag, message: Match.valueTags(error, { ...refused, NoSuchElementError: () => 'File lost its prepared details. Remove it and add it again', SchemaError: () => 'Server answered in an unknown form. Retry' }) })),
 );
-const preprocessing = PortfolioClient.runtime.atom((get) => processUploads(get(uppy), { prepare, finish: placed }, { concurrency: 2, message: 'Reading file' }).pipe(Effect.provide(Layer.merge(SecureRandom.layerWebCrypto, FetchHttpClient.layer)))).pipe(Atom.keepAlive);
-const queue = selectUploadState(uppy, Struct.get('files'));
+const preprocessing = PortfolioClient.runtime
+    .atom((get) => Uploader.process(get(uppy), { prepare: { run: prepare, message: 'Reading file' }, finish: { run: placed, message: 'Saving file' } }, { concurrency: 2 }).pipe(Effect.provide(Layer.merge(SecureRandom.layerWebCrypto, FetchHttpClient.layer))))
+    .pipe(Atom.keepAlive);
+const queue = media.select(Struct.get('files'));
 const pendingUploads = Atom.make((get) => Array.filterMap(Object.values(get(queue)), (file) => (file.progress.uploadComplete === true ? Result.failVoid : Result.succeed(file.meta.destination)))).pipe(Atom.withEquality(Equivalence.Array(Equivalence.strictEqual<Destination>())));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

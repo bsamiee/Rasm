@@ -201,7 +201,7 @@ internal static partial class QueueRuns {
                          .Bracket()).As())
          select unit).Bracket().Fork().Bind(static forked => forked.Await);
 
-    public static bool Stopping(Error error) =>
+    private static bool Stopping(Error error) =>
         error.Is(Errors.Cancelled) || error.AsIterable().Exists(static cause => cause is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Exited);
 
     private static IO<ForkIO<Unit>> Heartbeat(QueueContext context, QueueHeartbeat heartbeat) =>

@@ -1,6 +1,6 @@
 # [RELAY]
 
-Relay shows Claude and OpenAI weekly subscription usage in the menu bar and switches each provider's active account.
+Relay shows Claude, OpenAI, and Antigravity subscription usage in the menu bar. Claude and OpenAI switch local credentials. Antigravity switches through Google sign-in.
 
 ## [01]-[STATE]
 
@@ -14,7 +14,7 @@ One store owns every trigger and account state change, views call it and provide
 - Store reads alone mark an account for sign-in: no login, a login its tool ended, a past end date, or another account in an inactive store
 - Active stores holding another account move the active account and mark none
 - Launches under another accounts directory rename Claude logins' Keychain items before any read, then record the directory in `accounts.json` once all succeed
-- Active accounts read usage at most every 3 minutes, inactive accounts every 30 minutes, and every account at its next window reset
+- Claude and OpenAI read usage at most every 3 minutes for active accounts, every 30 minutes for inactive accounts, and at each account's next window reset
 - Log metadata marks account ids public and emails and paths private, errors pass as `error:`, failures hold no token
 - Pending and failed `accounts.json` loads start no trigger, a failed load leaves the file unwritten
 
@@ -65,23 +65,35 @@ Relay drives `codex app-server` over JSON lines on stdio, one server per `CODEX_
 - Usage reads map rate-limit windows of a week or longer, Relay models no shorter window
 - Lines read with no length limit, since a `config/read` reply holds the whole effective configuration and outgrows the 128 KiB Subprocess default
 
-## [04]-[PROCESSES]
+## [04]-[ANTIGRAVITY]
 
-Relay spawns one login shell at launch, `claude`, `codex app-server`, and `security` alone:
+Antigravity supplies the email, plan and quota together through the CLI status line:
+- Track Current Antigravity Account enrolls the signed-in email. Refresh Current Account reads the shared CLI login and updates its existing account
+- Opening the menu checks the current CLI login once, then uses recent live readings. Later opens recheck when the current reading is due or the last login check is 30 minutes old. Automatic checks are at least three minutes apart
+- Add Account and Use Account run `agy acp --login` and read the signed-in CLI after Google completes sign-in
+- The native CLI identifies the active account. Interactive sessions report their own email and quota through the capture helper and can keep reporting after an account switch
+- Changed quota reaches Relay immediately. Repeated reports matching the displayed quota advance its observation time at most once a minute per account
+- If the native read times out or yields no usable quota, Relay asks the CLI to list sessions in its temporary directory. ACP's authentication-required response identifies a missing login. The CLI handles credential renewal
+- Each model group's five-hour and weekly gauges show the percentage used. An epoch reset timestamp means no reset is scheduled
+- Remove Account stops tracking that email in Relay. Google owns the shared sign-in
+
+## [05]-[PROCESSES]
+
+Relay spawns one login shell at launch and drives each provider through its native tools:
 - Every child except `codex app-server` runs under a timeout, the server puts one on each request
 - Later children and file locations take the login shell's exports in place of the launch environment
 - Failed login shell reads stop launch and show in the menu bar extra and Settings
 
-## [05]-[INTERFACE]
+## [06]-[INTERFACE]
 
 Menu bar extra and Settings use system controls, semantic colors, and fonts:
 - Cards name their provider after the email, as one email can hold a Claude and an OpenAI account
-- Readings dim after a failed read alone, a reading `accounts.json` holds loads as current
+- Gauges dim after a failed usage read. A stored reading loads as current unless the account requires sign-in
 - Windows past their reset show no reading and block nothing until the next read
 - Past sign-in expiry shows as the card note, a future one as the card date
 - Cards marked for sign-in state the cause: no login, a login the tool ended, or another account
 
-## [06]-[TELEMETRY]
+## [07]-[TELEMETRY]
 
 Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<output.dir>/relay/logs/Relay.log`, one logger label per owning type:
 - File records are OpenTelemetry log records as JSON lines, `info` and above for `Relay` scopes and `warn` and above for every other scope

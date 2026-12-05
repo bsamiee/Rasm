@@ -14,18 +14,15 @@ internal sealed partial class DarkroomReason : IFaultReason {
     public static readonly DarkroomReason Padded = new("differs from the padded frame size");
     public static readonly DarkroomReason Lights = new("flare anchor needs scene lights");
     public static readonly DarkroomReason ColorDepth = new("file format has no such color depth");
-    public static readonly DarkroomReason WorkerTag = new("not a GUID");
     public static readonly DarkroomReason Address = new("not an absolute URI");
     public static readonly DarkroomReason ProcessId = new("not a process id");
     public static readonly DarkroomReason Unset = new("environment variable unset");
-    public static readonly DarkroomReason Scripted = new("mode refused, command runs from scripts alone");
     public static readonly DarkroomReason Empty = new("render queue has no entry turned on");
     public static readonly DarkroomReason Unqueued = new("numbers no render queue entry");
     public static readonly DarkroomReason Unplanned = new("entry cannot be planned");
     public static readonly DarkroomReason Beyond = new("frame past the entry's frame count");
     public static readonly DarkroomReason SunStudy = new("document has no sun study");
     public static readonly DarkroomReason Running = new("process already runs the render queue");
-    public static readonly DarkroomReason Untitled = new("document never saved");
     public static readonly DarkroomReason Unrendered = new("rendering failed");
     public static readonly DarkroomReason Unsaved = new("rendering ended unsaved");
     public static readonly DarkroomReason SystemCall = new("system call failed");
@@ -45,7 +42,6 @@ internal sealed partial class DarkroomReason : IFaultReason {
     public static readonly DarkroomReason Uncopied = new("file outside the document copy");
     public static readonly DarkroomReason Reserve = new("free bytes under the reserve");
     public static readonly DarkroomReason Space = new("free bytes under the document copy size");
-    public static readonly DarkroomReason JobType = new("job type missing from the Flamenco manager");
     public static readonly DarkroomReason Refused = new("server refused the request");
     public static readonly DarkroomReason Request = new("request failed");
 

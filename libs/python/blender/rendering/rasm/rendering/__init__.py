@@ -1,7 +1,7 @@
-"""Render management: render queues and farm targets, background render supervision, light rigs and sun positions, and output naming."""
+"""Render queues, background-render supervision, light rigs, sun positions, and output naming."""
 
 from rasm.rendering._batch import supervision
-from rasm.rendering._batch.notices import Cancelled, Completed, Estimated, Failed, Listener, Notice, published, Started, Test
+from rasm.rendering._batch.notices import Cancelled, Completed, Endpoint, Estimated, Failed, Listener, Notice, published, Started, Test
 from rasm.rendering._batch.queue import (
     Ending,
     FixedCamera,
@@ -14,7 +14,6 @@ from rasm.rendering._batch.queue import (
     MarkedCamera,
     Marker,
     observed,
-    PackedFile,
     Progress,
     PROGRESS_DECODER,
     RENDER_QUEUE_DECODER,
@@ -22,7 +21,7 @@ from rasm.rendering._batch.queue import (
     RenderQueue,
 )
 from rasm.rendering._batch.supervision import argued, argument, awake, cleared, HostCommands, LocalMachine, Program, Run, RunCommand, RunFile, shutdown, shutdown_cancelled, spawned, supervise
-from rasm.rendering._batch.targets import Endpoint, Flamenco, JobFile, Manager, Renderon, Session, Target
+from rasm.rendering._batch.targets import JobFile, Renderon, Target
 from rasm.rendering._lighting.references import Blinds, Dapple, Gel, Highlight, ReferenceDistribution, ReferenceImage, REFERENCES, Rim
 from rasm.rendering._lighting.rigs import AmbientLight, Arranged, Background, Disk, Light, LightRole, Matched, PlacedLight, PlacedRig, Point, Rig, RIGS, Spot, Sun
 from rasm.rendering._lighting.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
@@ -51,7 +50,6 @@ __all__ = [
     "Field",
     "Fields",
     "FixedCamera",
-    "Flamenco",
     "Forecast",
     "FrameTime",
     "Frames",
@@ -66,7 +64,6 @@ __all__ = [
     "Listener",
     "Liveness",
     "LocalMachine",
-    "Manager",
     "MarkedCamera",
     "Marker",
     "Matched",
@@ -75,7 +72,6 @@ __all__ = [
     "NumberKey",
     "Output",
     "OutputName",
-    "PackedFile",
     "PlacedLight",
     "PlacedRig",
     "Point",
@@ -92,7 +88,6 @@ __all__ = [
     "Run",
     "RunCommand",
     "RunFile",
-    "Session",
     "Site",
     "SolarDay",
     "Spot",

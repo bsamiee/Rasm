@@ -26,8 +26,6 @@ extension PlatformOptions {
                 guard suspended == 0 else { throw Errno(rawValue: suspended) }
             }
             for descriptor in descriptors {
-                let flags = fcntl(descriptor.rawValue, F_GETFD)
-                guard flags >= 0, fcntl(descriptor.rawValue, F_SETFD, flags & ~FD_CLOEXEC) == 0 else { throw Errno(rawValue: errno) }
                 let inherited = unsafe posix_spawn_file_actions_addinherit_np(&actions, descriptor.rawValue)
                 guard inherited == 0 else { throw Errno(rawValue: inherited) }
             }

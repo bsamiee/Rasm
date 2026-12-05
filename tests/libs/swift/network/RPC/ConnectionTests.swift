@@ -55,13 +55,13 @@ struct ConnectionTests {
             async let second = connection.request(.sum, params: [10, 20], returning: Int.self)
             let requests = [try await peer.sent(), try await peer.sent()]
             for request in requests.reversed() {
-                let total: Double = if case .array(let terms)? = request["params"] { terms.reduce(0) { sum, term in if case .number(let value) = term { sum + value } else { sum } } } else { 0 }
-                try peer.reply(["id": try #require(request["id"]), "result": .number(total)])
+                let total: Int64 = if case .array(let terms)? = request["params"] { terms.reduce(0) { sum, term in if case .integer(let value) = term { sum + value } else { sum } } } else { 0 }
+                try peer.reply(["id": try #require(request["id"]), "result": .integer(total)])
             }
             return (try await [first, second], Set(requests.map { request in [request["method"], request["params"]] }))
         }
         expectNoDifference(totals, [5, 30])
-        expectNoDifference(sent, [[.string("sum"), .array([.number(2), .number(3)])], [.string("sum"), .array([.number(10), .number(20)])]])
+        expectNoDifference(sent, [[.string("sum"), .array([.integer(2), .integer(3)])], [.string("sum"), .array([.integer(10), .integer(20)])]])
     }
 
     @Test
@@ -134,15 +134,15 @@ struct ConnectionTests {
         let reply = try await Peer.connect(
             handler: { (method: String, params: JSONValue?) async throws(RPCError) -> JSONValue in
                 guard method == Method.sum.rawValue, case .array(let terms)? = params else { throw RPCError(code: -32_601, message: method) }
-                return .number(terms.reduce(0) { total, term in if case .number(let value) = term { total + value } else { total } })
+                return .integer(terms.reduce(0) { total, term in if case .integer(let value) = term { total + value } else { total } })
             },
             { _, peer in
-                try peer.reply(["id": .number(7), "method": .string("sum"), "params": .array([.number(1), .number(2)])])
+                try peer.reply(["id": .integer(7), "method": .string("sum"), "params": .array([.integer(1), .integer(2)])])
                 return try await peer.sent()
             },
         )
-        expectNoDifference(reply["id"], .number(7))
-        expectNoDifference(reply["result"], .number(3))
+        expectNoDifference(reply["id"], .integer(7))
+        expectNoDifference(reply["result"], .integer(3))
     }
 
     @Test

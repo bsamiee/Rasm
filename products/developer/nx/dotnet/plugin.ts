@@ -138,7 +138,7 @@ const findDependencies = (nodes: readonly Node[], projects: Readonly<Record<stri
 
 const metadata = (verb: string) => ({ help: { command: `dotnet ${verb} --help`, example: { args: ['--verbosity', 'detailed'] } } });
 
-const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option<string>): Record<string, TargetConfiguration> => {
+const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option<string>, replay: NonNullable<TargetConfiguration['inputs']>): Record<string, TargetConfiguration> => {
     const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
     const root = dirname(node.file);
     const project = posix.join('{projectRoot}', basename(node.file));
@@ -153,7 +153,8 @@ const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option
         ...Option.toArray(paths).map((at) => ({ runtime: `git hash-object --no-filters --stdin-paths < ${quoteShellArg(at)}` })),
     ];
     const configure = (options: (mode: Node['evaluated']) => object) => ({ options: options(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), options(mode)] as const) });
-    const compile = (sources: string, run: (mode: Node['evaluated']) => object) => ({ executor: 'build', ...configure((mode) => ({ project, ...run(mode) })), cache: true, inputs: readInputs(inputs, sources, '^default', 'platform') });
+    const compileInputs = (sources: string) => readInputs(inputs, sources, '^default', 'platform', ...replay);
+    const compile = (sources: string, run: (mode: Node['evaluated']) => object) => ({ executor: 'build', ...configure((mode) => ({ project, ...run(mode) })), cache: true, inputs: compileInputs(sources) });
     const restyle = (...commands: readonly (readonly string[])[]) => ({ executor: 'format', options: { project, commands, ...(node.frameworks.length > 1 && { frameworks: node.frameworks }) }, dependsOn: ['build--dotnet'], inputs: readInputs(inputs, 'default', '^default') });
     return {
         'build--dotnet': {
@@ -171,7 +172,7 @@ const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option
         'check--dotnet-build': {
             executor: 'nx:noop',
             dependsOn: ['build--dotnet'],
-            inputs: readInputs(inputs, 'default', '^default', 'platform'),
+            inputs: compileInputs('default'),
             metadata: metadata('build'),
         },
         'check--dotnet-format': {
@@ -250,6 +251,8 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...P
         Graph.filterEdges(mutable, ({ versioned }) => !versioned);
     });
     const reach = (graph: typeof references, index: number) => graph.pipe(Graph.dfs({ start: [index] }), Graph.values, Array.fromIterable);
+    const analyzer = normalizePath(relative(workspaceRoot, dirname(ANALYZER)));
+    const replay = isContainedRelativePath(analyzer) ? [{ fileset: posix.join('{workspaceRoot}', analyzer, '*.{dll,json}'), includeIgnored: true }, posix.join('{workspaceRoot}', posix.dirname(analyzer), '**/*.cs')] : [];
     const projects = yield* Effect.forEach(
         nodes,
         Effect.fnUntraced(function* (node, index) {
@@ -264,7 +267,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...P
             const project = {
                 name: node.name,
                 metadata: { technologies: ['dotnet', node.language] },
-                targets: inferTargets(node, reach(references, index), listed),
+                targets: inferTargets(node, reach(references, index), listed, replay),
                 ...(node.versioned && { release: { version: { versionActionsOptions: { manifest: basename(node.file), releases: reach(unreleased, index).flatMap(({ releases }) => Array.fromNullishOr(releases)) } } } }),
                 ...(node.tags.length > 0 && { tags: [...node.tags] }),
             };

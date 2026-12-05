@@ -20,6 +20,7 @@
 
     <ItemGroup Label="Bindings" Condition="'@(BindingHeader)' != ''">
         <NxRuntimeInput Include="mise current dotnet:ClangSharpPInvokeGenerator;clang++ -dumpversion" />
+        <Compile Include="$(MSBuildThisFileDirectory)ClangSharp.NativeLibrary.cs" Condition="'$(NativeMember)' != ''" />
         <_BindingToolchainInput Include="$(MSBuildThisFileFullPath)" />
         <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.lock" Condition="Exists('$(RepositoryRoot).config/mise.lock')" />
         <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.toml" Condition="Exists('$(RepositoryRoot).config/mise.toml')" />
@@ -120,7 +121,7 @@
         <Exec Command="cmake -P &quot;$(MSBuildThisFileDirectory)cmake/digest.cmake&quot;" WorkingDirectory="$(RepositoryRoot)$(NativeMember)" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" PropertyName="_InterfaceDigest" />
         </Exec>
-        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" Lines="@(_BindingSet->HasMetadata('LibraryPath')->'namespace %(Namespace)%3B');internal static partial class NativeMethods { public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" Lines="@(_BindingSet->HasMetadata('LibraryPath')->'namespace %(Namespace)%3B');internal static partial class NativeMethods {;@(_BindingSet->HasMetadata('LibraryPath')->'    public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B');@(_BindingSet->HasMetadata('LibraryPath')->'    static NativeMethods() => global::Rasm.ClangSharp.BundledNativeLibrary.Register(typeof(NativeMethods).Assembly, &quot;%(LibraryPath)&quot;)%3B');}" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <Touch Files="$(_InterfaceDigestStamp)" AlwaysCreate="true" />
         <ItemGroup>
             <Compile Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" />

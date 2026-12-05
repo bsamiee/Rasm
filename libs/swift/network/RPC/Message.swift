@@ -42,7 +42,7 @@ extension Message: Encodable where Payload: Encodable, Fault: Encodable {}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-package struct RPCError: Error, Codable, CustomStringConvertible {
+package struct RPCError: Error, Codable, Equatable, CustomStringConvertible {
     package let code: Int
     let message: String
     let data: JSONValue?

@@ -4,9 +4,7 @@
 name              = "rasm-records"
 version           = "0.1.0"
 description       = "Record model every Rasm Python package builds on: fault results, field domains, record files and stores, and keyed record trees"
-readme            = "README.md"
 license           = "MIT"
-license-files     = ["LICENSE"]
 authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
 classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Software Development :: Libraries"]
 requires-python   = ">=3.13"

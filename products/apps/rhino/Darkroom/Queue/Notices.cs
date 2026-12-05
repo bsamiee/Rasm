@@ -25,10 +25,6 @@ internal abstract partial record QueueEvent {
         public override string Description(DateTimeZone zone) => LocalText.Of("{0} frames across {1} entries", Frames, Entries).Local;
     }
 
-    public sealed record Submitted(Uri Job) : QueueEvent(NtfyPriority.Default, None, "{0} render queue sent to Flamenco") {
-        public override string Description(DateTimeZone zone) => LocalText.Of("Flamenco job {0}", Job).Local;
-    }
-
     public sealed record Estimate(QueueEstimate Reading) : QueueEvent(NtfyPriority.Default, "hourglass", "{0} render queue estimate") {
         public override string Description(DateTimeZone zone) => Reading.Description(zone);
     }

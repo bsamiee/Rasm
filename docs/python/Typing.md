@@ -40,16 +40,16 @@ Options and runs of mypy and refurb:
 ## [04]-[TY]
 
 Configuration lookup of ty:
-- `@rasm/nx-uv` runs one `ty check` per uv root, from that root over every member root, in an environment holding every package of its workspace
+- `@rasm/nx-uv` runs one `ty check` over each uv root and its members outside that root, using the workspace's locked environment. The check includes files outside member directories and fails on warnings.
 - `ty` walks up to the first `pyproject.toml` holding `[tool.ty]`, or a `ty.toml`, and merges no parent table
 - `ty` has no `extends`, and each uv root restates `environment`, `project-manager`, and `rules`
 - `TY_CONFIG_FILE` replaces project options whole and shares no table across roots
 - `ty` takes its Python version from the `requires-python` beside its table, a uv root's for each of its members
 - `ty` overrides hold `rules` and `analysis` alone, with no `environment`
-- `src.exclude` keeps a root `ty check` with no paths off Blender roots, and command-line paths bypass it
+- `src.exclude` keeps a direct repository-root `ty check` out of the Blender workspaces. Nx derives the paths for each check from uv workspace membership.
 - `project-manager.project = "uv"` makes ty ask uv for the workspace root and environment, as preview rule `missing-direct-dependency` needs both under `all = "error"`, and a set `TY_UV` overrides it
 - `project-manager.script = "uv"` makes ty check each PEP 723 script in its own environment, and an inline `[tool.ty]` table of a script replaces root options whole
-- Step `ty-scripts` of hk runs `uv lock --check` before `ty` on each script, as ty rewrites a stale script lock
+- The hk `ty-scripts` step checks PEP 723 scripts. It runs `uv lock --check` before `ty`, which can rewrite a stale script lock.
 
 ## [05]-[RUFF]
 

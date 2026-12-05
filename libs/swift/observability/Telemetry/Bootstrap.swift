@@ -372,10 +372,10 @@ extension ProgramIdentity {
         ]
         .compactMapValues(\.self)
         let positive: (ConfigKey) -> Int? = { key in settings.int(forKey: unrecognized.key(key, accepting: ["greater than 0"]), as: Positive.self)?.configInt }
-        var file = RotatingFile(logs.appending(path: "\(process.processName).log", directoryHint: .notDirectory))
-        file.size = positive("log.size").map { bytes in UInt(bytes) } ?? file.size
-        file.age = positive("log.age").map { seconds in .seconds(seconds) } ?? age ?? file.age
-        file.backups = positive("log.backups").map { count in UInt(count) } ?? file.backups
+        let size: UInt = positive("log.size").map { bytes in UInt(bytes) } ?? 8 << 20
+        let retention: Duration = positive("log.age").map { seconds in .seconds(seconds) } ?? age ?? .seconds(86_400)
+        let backups: UInt = positive("log.backups").map { count in UInt(count) } ?? 7
+        let file = RotatingFile(logs.appending(path: "\(process.processName).log", directoryHint: .notDirectory), size: size, age: retention, backups: backups)
         let target = settings.string(forKey: unrecognized.key("log.target", accepting: LogTarget.allCases.map(\.rawValue)), as: LogTarget.self, default: .file)
         let interactive = target == .file && isatty(STDERR_FILENO) == 1
         let keys = OTel.Configuration.LoggingMetadataProviderConfiguration.default

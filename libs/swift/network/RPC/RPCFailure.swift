@@ -1,17 +1,17 @@
 package import CasePaths
 package import Encoding
-import Foundation
+package import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-package struct RPCFailure: ModuleError {
+package struct RPCFailure: ModuleError, Equatable {
     @CasePathable
-    package enum Reason: Sendable {
-        case transport(any Error)
+    package enum Reason: Equatable, Sendable {
+        case transport(NSError)
         case closed
-        case unreadable(DecodingError)
-        case malformed(DecodingError)
-        case unencodable(EncodingError)
+        case unreadable(NSError)
+        case malformed(NSError)
+        case unencodable(NSError)
         case refused(RPCError)
         case timedOut(Duration)
         case cancelled
@@ -22,7 +22,9 @@ package struct RPCFailure: ModuleError {
 
     package var errorUserInfo: [String: Any] {
         switch reason {
-            case .transport(let error), .unreadable(let error as any Error), .malformed(let error as any Error), .unencodable(let error as any Error), .refused(let error as any Error):
+            case .transport(let error), .unreadable(let error), .malformed(let error), .unencodable(let error):
+                [NSUnderlyingErrorKey: error]
+            case .refused(let error):
                 [NSUnderlyingErrorKey: error]
             case .closed, .timedOut, .cancelled: [:]
         }
@@ -34,10 +36,10 @@ extension RPCFailure {
         self.subject = subject
         reason =
             switch cause {
-                case let error as DecodingError: .unreadable(error)
-                case let error as EncodingError: .unencodable(error)
+                case let error as DecodingError: .unreadable(error as NSError)
+                case let error as EncodingError: .unencodable(error as NSError)
                 case is CancellationError: .cancelled
-                default: .transport(cause)
+                default: .transport(cause as NSError)
             }
     }
 }

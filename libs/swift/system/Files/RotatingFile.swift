@@ -1,26 +1,74 @@
+import Darwin
+import Dispatch
 package import Foundation
+import Synchronization
 import System
-import os
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package struct RotatingFile: Sendable {
+package final class RotatingFile: Sendable {
+    // --- [STATE]
+
+    private struct State {
+        var writer: (descriptor: FileDescriptor, inode: Inode)?
+        var failure: FileFailure?
+    }
+
     package let url: URL
-    package var size: UInt = 8 << 20
-    package var age: Duration = .seconds(86_400)
-    package var backups: UInt = 7
+    package let size: UInt
+    package let age: Duration
+    package let backups: UInt
     private let path: FilePath
-    private let state = OSAllocatedUnfairLock<(writer: (descriptor: FileDescriptor, inode: Inode)?, failure: FileFailure?)>(initialState: (nil, nil))
+    private let queue: DispatchQueue
+    private let state = Mutex<State>(State())
 
-    package init(_ url: URL) { (self.url, path) = (url, FilePath(url.path(percentEncoded: false))) }
-}
+    package init(_ url: URL, size: UInt = 8 << 20, age: Duration = .seconds(86_400), backups: UInt = 7) {
+        self.url = url
+        self.size = size
+        self.age = age
+        self.backups = backups
+        path = url.filePath
+        queue = DispatchQueue(label: "\(String(reflecting: RotatingFile.self)).\(url.lastPathComponent)")
+    }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    deinit {
+        let descriptor = state.withLock { state in state.writer.take()?.descriptor }
+        if let descriptor { _ = Darwin.close(descriptor.rawValue) }
+    }
 
-extension RotatingFile {
+    // --- [OPERATIONS]
+
     package var urls: [URL] { stride(from: backups, through: 0, by: -1).map(file) }
 
     package var failure: FileFailure? { state.withLock { held in held.failure } }
+
+    package func append(_ data: Data, at now: Date = .now) throws(FileFailure) {
+        let expiry: Duration = .seconds(now.timeIntervalSince1970) - age
+        let outcome: Result<Void, FileFailure> = queue.sync {
+            let outcome: Result<Void, FileFailure> = Result { () throws in
+                let found = try url.ifPresent { () throws(Errno) in try path.stat() }
+                let existing = state.withLock { held in held.writer.take() }
+                let opened: (descriptor: FileDescriptor, stat: Stat) =
+                    switch (existing, found) {
+                        case (let writer?, let stat?) where writer.inode == stat.inode: (writer.descriptor, stat)
+                        case (let writer?, _): try writer.descriptor.closeAfter { try open() }
+                        case (nil, _): try rotate(adding: data.count, before: expiry)
+                    }
+                let current =
+                    if needsRotation(opened.stat, adding: data.count, before: expiry) {
+                        try opened.descriptor.closeAfter { try rotate(adding: data.count, before: expiry) }
+                    } else {
+                        opened
+                    }
+                state.withLock { held in held.writer = (current.descriptor, current.stat.inode) }
+                try current.descriptor.writeAll(data)
+            }
+            .mapError { error in FileFailure(file: url, reason: .filesystem(error as NSError)) }
+            state.withLock { held in held.failure = if case .failure(let failure) = outcome { failure } else { nil } }
+            return outcome
+        }
+        try outcome.get()
+    }
 
     private func file(_ index: UInt) -> URL { index == 0 ? url : url.appendingPathExtension(String(index)) }
 
@@ -46,41 +94,20 @@ extension RotatingFile {
         try locked.descriptor.closeAfter {
             let shifting = try needsRotation(locked.stat, adding: count, before: expiry) && url.ifPresent({ () throws(Errno) in try path.stat().inode }) == locked.stat.inode
             for index in stride(from: backups, through: shifting ? 0 : 1, by: -1) {
-                let source = FilePath(file(index).path(percentEncoded: false))
-                let kept = try (index < backups || !shifting) && file(index).ifPresent({ () throws(Errno) in try source.stat().st_mtim }).map { modified in Duration(modified) > expiry } == true
-                guard shifting || !kept else { continue }
-                _ = try file(index).ifPresent { () throws(Errno) -> Void in
-                    guard !kept else { return try source.rename(to: FilePath(file(index + 1).path(percentEncoded: false))) }
-                    guard unsafe unlink(source.string) == 0 else { throw Errno(rawValue: errno) }
-                }
+                try pruneOrShift(index: index, shifting: shifting, before: expiry)
             }
         }
         return try open()
     }
 
-    package func append(_ data: Data, at now: Date = .now) throws(FileFailure) {
-        let expiry: Duration = .seconds(now.timeIntervalSince1970) - age
-        try state.withLock { held -> Result<Void, FileFailure> in
-            let outcome = Result { () throws in
-                let found = try url.ifPresent { () throws(Errno) in try path.stat() }
-                let opened: (descriptor: FileDescriptor, stat: Stat) =
-                    switch (held.writer.take(), found) {
-                        case (let writer?, let stat?) where writer.inode == stat.inode: (writer.descriptor, stat)
-                        case (let writer?, _): try writer.descriptor.closeAfter { try open() }
-                        case (nil, _): try rotate(adding: data.count, before: expiry)
-                    }
-                let current =
-                    if needsRotation(opened.stat, adding: data.count, before: expiry) {
-                        try opened.descriptor.closeAfter { try rotate(adding: data.count, before: expiry) }
-                    } else {
-                        opened
-                    }
-                held.writer = (current.descriptor, current.stat.inode)
-                try current.descriptor.writeAll(data)
-            }
-            .mapError { error in FileFailure(file: url, reason: .filesystem(error)) }
-            held.failure = if case .failure(let failure) = outcome { failure } else { nil }
-            return outcome
-        }.get()
+    private func pruneOrShift(index: UInt, shifting: Bool, before expiry: Duration) throws {
+        let target = file(index)
+        let source = target.filePath
+        let kept = try (index < backups || !shifting) && target.ifPresent({ () throws(Errno) in try source.stat().st_mtim }).map { modified in Duration(modified) > expiry } == true
+        guard shifting || !kept else { return }
+        _ = try target.ifPresent { () throws(Errno) -> Void in
+            guard !kept else { return try source.rename(to: file(index + 1).filePath) }
+            guard unsafe unlink(source.string) == 0 else { throw Errno(rawValue: errno) }
+        }
     }
 }

@@ -1,21 +1,43 @@
 """Queue notices posted to ntfy."""
 
 import datetime
-from http import HTTPMethod
+from email.utils import parsedate_to_datetime
 from typing import ClassVar, override
 
-from expression import Ok, option, Some
+from expression import Error, Ok, option
+from expression.extra.result import catch
+import httpx2
 import msgspec
+from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
+from tenacity import retry_if_result, RetryCallState, Retrying, stop_after_attempt, stop_before_delay, wait_exponential_jitter
 
-from rasm.records import Outcome
+from rasm.records import Fault, Outcome, Reason
 from rasm.rendering._batch.queue import Forecast
-from rasm.rendering._batch.targets import Endpoint
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Notice = Started | Estimated | Completed | Cancelled | Failed | Test
 
 # --- [MODELS] ---------------------------------------------------------------------------
+
+
+class Endpoint(msgspec.Struct, frozen=True, kw_only=True):
+    """ntfy server address, timeout for an attempt, and deadline for starting retries."""
+
+    url: str
+    timeout: datetime.timedelta = datetime.timedelta(seconds=10)
+    deadline: datetime.timedelta = datetime.timedelta(minutes=1)
+
+    def __post_init__(self) -> None:
+        """Validates an HTTP or HTTPS URL with a host and positive durations."""
+        try:
+            address = httpx2.URL(self.url)
+        except httpx2.InvalidURL as error:
+            raise ValueError(self.url) from error
+        if address.scheme not in {"http", "https"} or not address.host:
+            raise ValueError(self.url)
+        if min(self.timeout, self.deadline) <= datetime.timedelta():
+            raise ValueError(self.timeout, self.deadline)
 
 
 class Listener(msgspec.Struct, frozen=True, kw_only=True):
@@ -111,17 +133,40 @@ def _whole(span: datetime.timedelta) -> datetime.timedelta:
     return span - span % datetime.timedelta(seconds=1)
 
 
-def published(listener: Listener, notice: Notice) -> Outcome[None]:
-    """Posts notice titled by its case when the listener holds a topic."""
+def _awaited(state: RetryCallState, /) -> float:
+    """Returns the delay from Retry-After or the jittered exponential wait."""
+    stated = option.of_optional(state.outcome).map(lambda outcome: outcome.result().headers.get("retry-after", "")).default_value("")
     return (
-        option
-        .of_optional(listener.topic)
-        .map(lambda topic: _Publication(topic=topic, title=f"Render {type(notice).__name__}", message=notice.message, priority=notice.priority, tags=notice.tags))
-        .map(lambda publication: listener.server.opened(lambda session: session.sent(HTTPMethod.POST, "/", Some(publication)).map(lambda _: None)))
-        .default_value(Ok(None))
+        float(stated)
+        if stated.isdecimal()
+        else catch(parsedate_to_datetime, exception=ValueError)(stated)
+        .map(lambda moment: max((moment.replace(tzinfo=moment.tzinfo or datetime.UTC) - datetime.datetime.now(datetime.UTC)).total_seconds(), 0.0))
+        .default_with(lambda _: wait_exponential_jitter()(state))
     )
+
+
+def published(listener: Listener, notice: Notice) -> Outcome[None]:
+    """Posts a notice when the listener holds a topic and retries server replies of 429 or 503."""
+    if listener.topic is None:
+        return Ok(None)
+    publication = _Publication(topic=listener.topic, title=f"Render {type(notice).__name__}", message=notice.message, priority=notice.priority, tags=notice.tags)
+    payload = msgspec.structs.asdict(publication)
+    server = listener.server
+    attempted = Retrying(
+        stop=stop_after_attempt(6) | stop_before_delay(server.deadline.total_seconds()),
+        retry=retry_if_result(lambda response: response.status_code in {httpx2.codes.TOO_MANY_REQUESTS, httpx2.codes.SERVICE_UNAVAILABLE}),
+        wait=_awaited,
+        retry_error_callback=lambda state: state.outcome and state.outcome.result(),
+    )
+    try:
+        with httpx2.Client(base_url=server.url, timeout=server.timeout.total_seconds()) as client:
+            HTTPX2ClientInstrumentor.instrument_client(client)
+            attempted(client.post, "/", json=payload).raise_for_status()
+    except (httpx2.RequestError, httpx2.HTTPStatusError) as error:
+        return Error(Fault.of(Reason.FAILED, str(error.request.url), error))
+    return Ok(None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Cancelled", "Completed", "Estimated", "Failed", "Listener", "Notice", "Started", "Test", "published"]
+__all__ = ["Cancelled", "Completed", "Endpoint", "Estimated", "Failed", "Listener", "Notice", "Started", "Test", "published"]

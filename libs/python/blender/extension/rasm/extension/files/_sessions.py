@@ -5,14 +5,13 @@ from contextlib import ExitStack
 from functools import partial
 from itertools import starmap
 import os
-from pathlib import Path, PurePath, PurePosixPath
+from pathlib import Path, PurePath
 from types import MappingProxyType
-from typing import Final, Literal, override, Self
+from typing import Literal, override, Self
 
 from blender_asset_tracer.blendfile.exceptions import BlendFileError
-from blender_asset_tracer.file_usage import FileInfo, Options
-from blender_asset_tracer.hashing import get_hasher
-from blender_asset_tracer.pack import BATPacker, BATPackReporter, FileTransferProtocol
+from blender_asset_tracer.file_usage import Options
+from blender_asset_tracer.pack import BATPacker, BATPackReporter
 from blender_asset_tracer.path_rewriting_process import BackgroundProcessNotRunningError
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Result, Some
@@ -27,11 +26,6 @@ from rasm.extension.data._rna.descriptors import Value
 from rasm.extension.data._rna.paths import RnaPath
 from rasm.extension.data._rna.snapshots import assigned
 from rasm.records import accumulated, Fault, Faults, folder_made, Outcome, Reason
-from rasm.rendering import PackedFile
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-OPTIONS: Final = Options()
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -152,12 +146,28 @@ class _PackReport(BATPackReporter):
 
 
 class Packing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Started blender-asset-tracer pack with its reporter, abort scope, and finish step, stepped by the reports queue or drained at once."""
+    """Active pack with its reporter, abort scope, and finish step."""
 
     packer: BATPacker
     report: _PackReport
     release: ExitStack
     finished: Callable[[Outcome[Pack]], Outcome[object]]
+
+    @classmethod
+    def started(cls, target: Path, project: Path, finished: Callable[[Outcome[Pack]], Outcome[object]], /) -> Outcome[Self]:
+        """Starts copying the saved session and its dependencies, holding abort until completion."""
+        report = _PackReport()
+        packer = BATPacker(project, Options(), report, pack_target_dir=target)
+        release = ExitStack()
+        release.callback(packer.abort)
+        return (
+            option
+            .of_optional(bpy.data.filepath or None)
+            .filter(lambda _: not bpy.data.is_dirty)
+            .to_result_with(lambda: Fault.of(Refusal.REQUIRED, "saved session file"))
+            .bind(lambda _: _bat_called(packer.start).map_error(partial(Fault.of, Reason.UNREADABLE, project)).or_else_with(partial(_released, release)))
+            .map(lambda _: cls(packer=packer, report=report, release=release, finished=finished))
+        )
 
     @property
     def pack(self) -> Pack:
@@ -175,69 +185,6 @@ class Packing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             case Error(faults):
                 self.release.close()
                 return self.finished(Error(faults)).map(lambda _: NOTHING)
-
-    def drained(self) -> Outcome[Pack]:
-        """Runs every remaining step in one call, the form a background run takes, aborting at a refusal."""
-        return (
-            _bat_called(lambda: tuple(iter(self.packer.step, False)))
-            .map_error(partial(Fault.of, Reason.UNREADABLE, self.packer.project_root))
-            .or_else_with(partial(_released, self.release))
-            .map(lambda _: self.pack)
-        )
-
-
-class FarmTransfer(FileTransferProtocol):
-    """blender-asset-tracer transfer placing each traced file on disk at its pack path with its SHA-256, copying nothing for a farm upload to send."""
-
-    __slots__ = ("_placed",)
-    _placed: tuple[PackedFile, tuple[PackedFile, ...]]
-
-    @property
-    def placed(self) -> tuple[PackedFile, tuple[PackedFile, ...]]:
-        """Placement of the session blend and of every traced file, which exist once the packer started the transfer."""
-        return self._placed
-
-    @override
-    def start(self, batpacker: BATPacker) -> None:
-        """Places the session blend and every traced file present on disk, reporting each missing one."""
-        hasher = get_hasher()
-
-        def placement(info: FileInfo) -> tuple[Path, PurePath]:
-            match info.relpath_in_pack:
-                case PurePath() as relative:
-                    return info.path_to_pack, relative
-                case _:
-                    raise TypeError(info)
-
-        def placed(path: Path, relative: PurePath) -> PackedFile:
-            return PackedFile(source=str(path), path=relative.as_posix(), digest=bytes.fromhex(hasher(path)))
-
-        infos = tuple((*placement(info), info.path_to_pack.exists()) for info in batpacker.all_files_to_copy().values())
-        for path, relative, present in infos:
-            if not present:
-                batpacker.reporter.on_missing_file(path, relative)
-        self._placed = (placed(*placement(batpacker.source_file_info())), tuple(placed(path, relative) for path, relative, present in infos if present))
-
-    @override
-    def step(self) -> bool:
-        """Places nothing further, every placement made at start."""
-        return False
-
-    @override
-    def blendfile_location_in_pack(self) -> PurePosixPath:
-        """Path of the session blend in the pack."""
-        return PurePosixPath(self.placed[0].path)
-
-    @override
-    def blendfile_location_abspath(self) -> Path:
-        """Local file the pack sends as the session blend, its paths rewritten to the pack."""
-        return Path(self.placed[0].source)
-
-    @override
-    def num_files_to_transfer(self) -> tuple[int, int]:
-        """Total and placed file counts, equal once started."""
-        count = len(self.placed[1])
-        return count, count
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -303,36 +250,6 @@ def _bat_called[T](step: Callable[[], T]) -> Result[T, OSError | BlendFileError 
         return Ok(step())
     except (OSError, BlendFileError, BackgroundProcessNotRunningError) as error:
         return Error(error)
-
-
-def pack_started(target: Path | FileTransferProtocol, project: Path, options: Options, finished: Callable[[Outcome[Pack]], Outcome[object]], /) -> Outcome[Packing]:
-    """Starts a packer copying into a pack folder or handing each traced file to a transfer, its abort held until the pack finishes.
-
-    Args:
-        target: Pack folder, or the transfer placing each traced file in place of a copy.
-        project: Root whose relative layout the pack keeps.
-        options: blender-asset-tracer trace options.
-        finished: Step reading the finished pack or the refusal that aborted it.
-
-    Returns:
-        Started pack, required fault for an unsaved or modified session, unreadable fault for an unreadable file.
-    """
-    report = _PackReport()
-    match target:
-        case Path():
-            packer = BATPacker(project, options, report, pack_target_dir=target)
-        case _:
-            packer = BATPacker(project, options, report, file_transfer=target)
-    release = ExitStack()
-    release.callback(packer.abort)
-    return (
-        option
-        .of_optional(bpy.data.filepath or None)
-        .filter(lambda _: not bpy.data.is_dirty)
-        .to_result_with(lambda: Fault.of(Refusal.REQUIRED, "saved session file"))
-        .bind(lambda _: _bat_called(packer.start).map_error(partial(Fault.of, Reason.UNREADABLE, project)).or_else_with(partial(_released, release)))
-        .map(lambda _: Packing(packer=packer, report=report, release=release, finished=finished))
-    )
 
 
 # --- [PROJECTS]
@@ -405,4 +322,4 @@ def project_reconciled(project: Project) -> Outcome[None]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["OPTIONS", "BlendFile", "FarmTransfer", "Pack", "Packing", "Project", "Rebased", "TemplateVariable", "pack_started", "project_reconciled", "relinked", "saved"]
+__all__ = ["BlendFile", "Pack", "Packing", "Project", "Rebased", "TemplateVariable", "project_reconciled", "relinked", "saved"]

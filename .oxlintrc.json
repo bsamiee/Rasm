@@ -261,14 +261,13 @@
             }
         },
         {
-            "files": ["**/*.js"], // Scripts a host runs as written (Flamenco job types, Claude Code workflows), as TypeScript holds every module
+            "files": ["**/*.js"], // Claude Code and Tree-sitter supply untyped arguments and globals to their scripts
             "rules": {
-                "import/unambiguous": "off", // Classic scripts, no modules
-                "typescript/no-unsafe-argument": "off", // Scripts pass untyped host globals (`job`, `args`, `agent` results)
-                "typescript/no-unsafe-assignment": "off", // Scripts read untyped host globals (`job`)
-                "typescript/no-unsafe-call": "off", // Scripts read untyped host globals (`job`)
-                "typescript/no-unsafe-member-access": "off", // Scripts read untyped host globals (`job`)
-                "typescript/no-unsafe-return": "off" // Scripts read untyped host globals (`job`)
+                "typescript/no-unsafe-argument": "off",
+                "typescript/no-unsafe-assignment": "off",
+                "typescript/no-unsafe-call": "off",
+                "typescript/no-unsafe-member-access": "off",
+                "typescript/no-unsafe-return": "off"
             }
         },
         {

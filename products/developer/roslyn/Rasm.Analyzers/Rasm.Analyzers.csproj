@@ -16,7 +16,6 @@
 
     <PropertyGroup Label="Package Files">
         <IncludeBuildOutput>false</IncludeBuildOutput>
-        <PackageReadmeFile>README.md</PackageReadmeFile>
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackAnalyzers</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
@@ -35,7 +34,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Package Files">
-        <None Include="README.md" Pack="true" PackagePath="/" />
         <None Include="$(PkgMicrosoft_CodeAnalysis_AnalyzerUtilities)/lib/$(TargetFramework)/*.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     </ItemGroup>
 

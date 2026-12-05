@@ -34,7 +34,8 @@ let modules: [Target] = [
         dependencies: [
             "Concurrency", "Encoding", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "OTelSemanticConventions", package: "swift-otel-semantic-conventions"),
-            .product(name: "Tracing", package: "swift-distributed-tracing"),
+            .product(name: "Subprocess", package: "swift-subprocess"), .product(name: "Tracing", package: "swift-distributed-tracing"),
+            .product(name: "W3CTraceContext", package: "swift-w3c-trace-context"),
         ],
         path: "libs/swift/network/RPC",
     ),
@@ -162,7 +163,7 @@ let applications: [Target] = [
             .product(name: "Subprocess", package: "swift-subprocess"), .product(name: "Tracing", package: "swift-distributed-tracing"),
         ],
         path: "products/macos/relay",
-        exclude: ["AGENTS.md", "AppIcon.icon", "CLAUDE.md", "Info.plist", "Relay.entitlements", "Relay.xcodeproj"],
+        exclude: ["AGENTS.md", "AppIcon.icon", "CLAUDE.md", "Helpers", "Info.plist", "Relay.entitlements", "Relay.xcodeproj"],
         resources: [.process("Assets.xcassets")],
         swiftSettings: [.defaultIsolation(MainActor.self)],
     ),
@@ -258,7 +259,7 @@ let package = Package(
 
         // --- [SYSTEM]
 
-        .package(url: "https://github.com/apple/swift-configuration", from: "1.5.0"),
+        .package(url: "https://github.com/apple/swift-configuration", from: "1.5.0", traits: [.defaults, "PropertyList", "Reloading", "Logging"]),
         .package(url: "https://github.com/swift-server/swift-service-lifecycle", from: "2.13.0"),
         .package(url: "https://github.com/swiftlang/swift-subprocess", from: "1.0.2"),
 
@@ -269,6 +270,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-metrics", from: "2.13.1"),
         .package(url: "https://github.com/swift-otel/swift-otel", from: "1.6.1", traits: ["OTLPHTTP"]),
         .package(url: "https://github.com/swift-otel/swift-otel-semantic-conventions", .upToNextMinor(from: "1.44.0"), traits: [.defaults, "Experimental"]),
+        .package(url: "https://github.com/swift-otel/swift-w3c-trace-context", from: "1.0.0"),
 
         // --- [DISTRIBUTION]
 

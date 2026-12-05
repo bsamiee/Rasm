@@ -20,7 +20,7 @@ extension ProcessInstance: RawRepresentable, CustomStringConvertible {
 
     package init?(rawValue: String) {
         let parts = rawValue.split(separator: "@", omittingEmptySubsequences: false)
-        guard parts.count == 2, let pid = pid_t(parts[0]), let started = UInt64(parts[1]) else { return nil }
+        guard parts.count == 2, let pid = pid_t(parts[0]), pid > 0, let started = UInt64(parts[1]) else { return nil }
         self.init(pid: pid, started: started)
     }
 }
@@ -49,7 +49,7 @@ extension ProcessInstance {
         } catch  where error == .noSuchProcess {
             return true
         } catch {
-            preconditionFailure("KERN_PROC_PID of \(pid) failed with \(error)")
+            return false
         }
     }
 
@@ -83,14 +83,20 @@ extension ProcessInstance {
     }
 
     private static func pids(_ filter: Int32 = PROC_ALL_PIDS, of id: UInt32 = 0) throws(Errno) -> [pid_t] {
+        errno = 0
         let capacity = proc_listpids(UInt32(filter), id, nil, 0)
+        if capacity == 0 {
+            let code = errno
+            guard code == 0 else { throw Errno(rawValue: code) }
+            return []
+        }
         guard capacity > 0 else { throw Errno(rawValue: errno) }
         var status: Int32 = 0
         let listed = unsafe [pid_t](unsafeUninitializedCapacity: Int(capacity) / MemoryLayout<pid_t>.size) { buffer, count in
             errno = 0
             let written = unsafe proc_listpids(UInt32(filter), id, buffer.baseAddress, Int32(buffer.count * MemoryLayout<pid_t>.size))
-            status = written == 0 ? errno : 0
-            count = Int(written) / MemoryLayout<pid_t>.size
+            status = written <= 0 ? errno : 0
+            count = written > 0 ? Int(written) / MemoryLayout<pid_t>.size : 0
         }
         guard status == 0 else { throw Errno(rawValue: status) }
         return listed
@@ -150,8 +156,8 @@ extension ProcessInstance {
             guard status == 0 else { throw Errno(rawValue: status) }
             return area
         }
-        guard let argumentCount = area.span.bytes.loadUnaligned(fromByteOffset: 0, as: Int32.self).map({ (count: Int32) -> Int in Int(count) }) else {
-            preconditionFailure("KERN_PROCARGS2 of \(rawValue) wrote \(area.count) bytes")
+        guard let argumentCount = area.span.bytes.loadUnaligned(fromByteOffset: 0, as: Int32.self).map({ count in Int(count) }), argumentCount >= 0 else {
+            throw .invalidArgument
         }
         let pathLength: Int = area.dropFirst(MemoryLayout<Int32>.size).prefix { (byte: UInt8) -> Bool in byte != 0 }.count
         let strings = area.dropFirst(MemoryLayout<Int32>.size + (pathLength / MemoryLayout<user_addr_t>.size + 1) * MemoryLayout<user_addr_t>.size)
@@ -280,12 +286,8 @@ extension ProcessInstance {
 
     package func listeningPorts() throws(Errno) -> [in_port_t] {
         try read(exited: .noSuchProcess) { () throws(Errno) -> [in_port_t] in
-            let capacity = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
-            guard capacity > 0 else { throw Errno(rawValue: errno) }
-            let descriptors = unsafe [proc_fdinfo](unsafeUninitializedCapacity: Int(capacity) / MemoryLayout<proc_fdinfo>.stride) { buffer, count in
-                count = Int(max(unsafe proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer.baseAddress, Int32(buffer.count * MemoryLayout<proc_fdinfo>.stride)), 0)) / MemoryLayout<proc_fdinfo>.stride
-            }
-            let ports = descriptors.compactMap { (descriptor: proc_fdinfo) -> in_port_t? in
+            let descriptors = try fileDescriptors(of: pid)
+            let ports = descriptors.compactMap { descriptor -> in_port_t? in
                 var socket = socket_fdinfo()
                 let size = Int32(MemoryLayout<socket_fdinfo>.size)
                 guard descriptor.proc_fdtype == PROX_FDTYPE_SOCKET, unsafe proc_pidfdinfo(pid, descriptor.proc_fd, PROC_PIDFDSOCKETINFO, &socket, size) == size else { return nil }
@@ -378,6 +380,30 @@ func information<Info: BitwiseCopyable>(of process: pid_t, _ flavor: Int32, _ em
         case (size, _): return info
         case (0, 0): throw .noSuchProcess
         case (0, let code): throw Errno(rawValue: code)
-        default: preconditionFailure("proc_pidinfo flavor \(flavor) of \(process) wrote \(written) of \(size) bytes")
+        default: throw written < 0 ? Errno(rawValue: errno) : .ioError
     }
+}
+
+func fileDescriptors(of pid: pid_t) throws(Errno) -> [proc_fdinfo] {
+    errno = 0
+    let capacity = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+    if capacity == 0 {
+        let code = errno
+        guard code == 0 else { throw Errno(rawValue: code) }
+        return []
+    }
+    guard capacity > 0 else { throw Errno(rawValue: errno) }
+    var status: Int32 = 0
+    let descriptors = unsafe [proc_fdinfo](unsafeUninitializedCapacity: Int(capacity) / MemoryLayout<proc_fdinfo>.stride) { buffer, count in
+        errno = 0
+        let listed = unsafe proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer.baseAddress, Int32(buffer.count * MemoryLayout<proc_fdinfo>.stride))
+        if listed < 0 {
+            status = errno
+            count = 0
+        } else {
+            count = Int(listed) / MemoryLayout<proc_fdinfo>.stride
+        }
+    }
+    guard status == 0 else { throw Errno(rawValue: status) }
+    return descriptors
 }

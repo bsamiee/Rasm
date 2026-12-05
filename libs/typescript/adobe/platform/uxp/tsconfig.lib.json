@@ -3,16 +3,16 @@
     "exclude": ["dist", "**/*.shared.ts", "**/*.node.ts"],
     "references": [
         {
-            "path": "../../../observability/telemetry"
+            "path": "../../../observability/telemetry/tsconfig.lib.json"
         },
         {
-            "path": "../object-model/tsconfig.lib.json"
+            "path": "../../../data/search"
         },
         {
             "path": "../../../network/rpc"
         },
         {
-            "path": "../../../data/search"
+            "path": "../object-model/tsconfig.lib.json"
         },
         {
             "path": "./tsconfig.shared.json"

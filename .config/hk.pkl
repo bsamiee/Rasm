@@ -78,6 +78,14 @@ steps {
       effect = "read"
     }
   }
+  ["dotnet-file-apps"] {
+    glob = "**/*.cs"
+    check = new CommandSpec {
+      command =
+        #"rg --files-with-matches --null '^#!.*\bdotnet\b|^#:' -- {{files}} | xargs -0 -r -n 1 dotnet build --tl:off"#
+      effect = "write"
+    }
+  }
   ["dotnet-format"] {
     glob = "**/*.cs"
     check = new CommandSpec {
@@ -255,11 +263,18 @@ steps {
     }
   }
   ["ty-scripts"] {
-    glob = "**/*.py"
+    glob = List("**/*.py", "**/*.py.lock")
     depends = "ruff-format"
     check = new CommandSpec {
       command =
-        #"grep -l '^# /// script$' {{files}} | xargs -r -n 1 sh -c 'uv lock --quiet --check --script "$0" && ty check --output-format concise "$0"'"#
+        #"""
+        {
+          rg --files-with-matches --null '^# /// script$' -- {{files}} || [ "$?" -eq 1 ]
+          for file in {{files}}; do
+            case "$file" in *.py.lock) printf '%s\0' "${file%.lock}" ;; esac
+          done
+        } | sort -zu | xargs -0 -r -n 1 sh -c 'uv lock --quiet --check --script "$0" && ty check --error-on-warning --output-format concise "$0"'
+        """#
       effect = "read"
     }
   }

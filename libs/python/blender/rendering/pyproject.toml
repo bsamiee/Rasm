@@ -3,10 +3,8 @@
 [project]
 name              = "rasm-rendering"
 version           = "0.1.0"
-description       = "Render management: render queues and farm targets, background-render supervision, light rigs, sun positions, and output naming"
-readme            = "README.md"
+description       = "Render queues, background-render supervision, light rigs, sun positions, and output naming"
 license           = "MIT"
-license-files     = ["LICENSE"]
 authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
 classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics :: 3D Rendering"]
 requires-python   = ">=3.13"
@@ -19,12 +17,11 @@ dependencies = [
     "expression",                          # Results, options, and collections of every module
     "msgspec",                             # Records, tagged unions, and field bounds
     "opentelemetry-api",                   # Span around each program a run starts, and trace context written into its environment
-    "opentelemetry-instrumentation-httpx", # Client span and trace context header of each request to a render farm server
+    "opentelemetry-instrumentation-httpx", # Client span and trace context of each notice request
     "opentelemetry-semantic-conventions",  # `error.type` of a failed program span
     "rasm-imaging",                        # Image analysis the light rigs read
     "rasm-records",                        # Fault model, field domains, and record files
     "rasm-telemetry",                      # Program output relayed as records through the handler of a run log
-    "typing-extensions",                   # Runtime `TypeForm` schemas where `typing` lacks `TypeForm`
     "tzdata",                              # IANA time zones for zoneinfo on platforms without a database
 
     # --- [MATHEMATICS]
@@ -39,8 +36,8 @@ dependencies = [
 
     # --- [HTTP]
 
-    "httpx2",                              # HTTP for batch render targets and notices
-    "tenacity",                            # Batch target retries over configured domain retry policies
+    "httpx2",                              # HTTP for queue notices
+    "tenacity",                            # Notice delivery and background-render retries
 
     # --- [POWER]
 

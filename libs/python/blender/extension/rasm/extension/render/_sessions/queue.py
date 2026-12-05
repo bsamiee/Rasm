@@ -1,17 +1,14 @@
-"""Render queue registration, dispatch, progress, controls, and farm setup."""
+"""Render queue registration, dispatch, progress, and controls."""
 
 from collections.abc import Callable
 import datetime
 from functools import cached_property, partial
-import importlib.resources
 from itertools import groupby
 from pathlib import Path
-import shutil
 from typing import ClassVar, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.extra.result import catch
 import msgspec
 
 from rasm.extension.commands.invocations import Popup
@@ -20,7 +17,7 @@ from rasm.extension.data._lifecycle.identity import Identity, Key
 from rasm.extension.data._lifecycle.registration import Acquisitions, CliCommand, Declaration, Startup
 from rasm.extension.data._rna.paths import rooted
 from rasm.extension.data._rna.snapshots import assigned
-from rasm.extension.files._sessions import OPTIONS, Pack, pack_started, saved
+from rasm.extension.files._sessions import Pack, Packing, saved
 from rasm.extension.render._outputs.framing import FrameSize
 from rasm.extension.render._outputs.results import RENDER_ORIGINS
 from rasm.extension.render._sessions.plans import (
@@ -56,10 +53,8 @@ from rasm.rendering import (
     Cancelled,
     Ending,
     FixedCamera,
-    Flamenco,
     Liveness,
     LocalMachine,
-    Manager,
     MarkedCamera,
     Program,
     Progress,
@@ -71,7 +66,6 @@ from rasm.rendering import (
     shutdown_cancelled,
     spawned,
     supervision,
-    Target,
     Test,
 )
 
@@ -101,8 +95,8 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
         def summary(dispatcher: Dispatcher, context: bpy.types.Context, properties: Dispatch) -> Outcome[tuple[str, ...]]:
             def counted(plan: Plan, preferences: QueuePreferences) -> Outcome[tuple[str, ...]]:
-                return paired(accumulated(scene_of(scope.scene).map(lambda scene: len(ranged(scene).numbers)) for scope in plan.scopes), preferences.target).map(
-                    lambda found: (type(found[1]).__name__, f"{len(plan.scopes)} jobs, {sum(found[0])} frames")
+                return accumulated(scene_of(scope.scene).map(lambda scene: len(ranged(scene).numbers)) for scope in plan.scopes).map(
+                    lambda frames: (type(preferences.target).__name__, f"{len(plan.scopes)} jobs, {sum(frames)} frames")
                 )
 
             return paired(dispatcher.planned(context, properties, datetime.datetime.now(datetime.UTC), revising=dispatcher.planning), dispatcher.preference.read(dispatcher.identity)).bind(
@@ -118,19 +112,22 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
             draw=Some(partial(confirmed, self.bound, summary, ("scope",))),
         )(BoundBody(self.bound, dispatch))
 
-    def _stepped(self, *steps: tuple[Callable[[Dispatcher, Call[Empty]], Outcome[Done]], "rna_enums.IconItems"]) -> tuple[Operator[Empty], ...]:
-        """Commands running each step over the bound dispatcher under its icon, in step order."""
-        return tuple(Operator.of(Empty, icon=Some(icon), options=frozenset())(BoundBody(self.bound, step)) for step, icon in steps)
-
     @cached_property
     def controls(self) -> tuple[Operator[Empty], ...]:
         """Run control and packing commands in section order."""
-        return self._stepped((resume, "PLAY"), (stop, "CANCEL"), (open_log, "TEXT"), (cancel_shutdown, "QUIT"), (pack, "PACKAGE"))
+        steps: tuple[tuple[Callable[[Dispatcher, Call[Empty]], Outcome[Done]], rna_enums.IconItems], ...] = (
+            (resume, "PLAY"),
+            (stop, "CANCEL"),
+            (open_log, "TEXT"),
+            (cancel_shutdown, "QUIT"),
+            (pack, "PACKAGE"),
+        )
+        return tuple(Operator.of(Empty, icon=Some(icon), options=frozenset())(BoundBody(self.bound, step)) for step, icon in steps)
 
     @cached_property
-    def setup(self) -> tuple[Operator[Empty], ...]:
-        """Manager reads, job type install, and notice test in preferences order."""
-        return self._stepped((read_manager, "FILE_REFRESH"), (install_job_type, "IMPORT"), (post_test_notice, "INFO"))
+    def notice_test(self) -> Operator[Empty]:
+        """Notice delivery test in preferences."""
+        return Operator.of(Empty, icon=Some("INFO"), options=frozenset())(BoundBody(self.bound, post_test_notice))
 
     # --- [BINDING]
 
@@ -191,8 +188,8 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
     @cached_property
     def preference(self) -> Preference[QueuePreferences]:
-        """Queue preferences with Manager reads, job type install, and notice test after the fields."""
-        return Preference(key=self.key, form=QueuePreferences, rows=(rows.Layout(rows=tuple(rows.OperatorButton(target=command) for command in self.setup), container=Some(rows.aligned)),))
+        """Queue preferences with a notice test after the fields."""
+        return Preference(key=self.key, form=QueuePreferences, rows=(rows.OperatorButton(target=self.notice_test),))
 
     # --- [REGISTRATION]
 
@@ -203,7 +200,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
     def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
         """Registers commands and the queue observation started after each registration and file load."""
-        return self.bound(identity).map(lambda dispatcher: (QUEUES, *self.cli(dispatcher), self.dispatching, *self.controls, *self.setup, self.preference, Startup(body=dispatcher.watched)))
+        return self.bound(identity).map(lambda dispatcher: (QUEUES, *self.cli(dispatcher), self.dispatching, *self.controls, self.notice_test, self.preference, Startup(body=dispatcher.watched)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -240,14 +237,7 @@ def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Done]:
             option.of_optional(scope.layer).map(lambda name: layer_of(scene, name).map(lambda _: None)).default_value(Ok(None)),
         ).map(lambda _: None)
 
-    def gated(plan: Plan, preferences: QueuePreferences) -> Outcome[Target]:
-        return paired(
-            file_audit(),
-            accumulated(scene_of(scope.scene).bind(partial(audited, scope)) for scope in plan.scopes),
-            preferences.target.bind(lambda target: (Dispatcher.connected() if isinstance(target, Flamenco) else Ok(None)).map(lambda _: target)),
-        ).map(lambda found: found[2])
-
-    def written(plan: Plan, preferences: QueuePreferences, manager: bpy.types.WindowManager, target: Target) -> Outcome[Done]:
+    def written(plan: Plan, preferences: QueuePreferences, manager: bpy.types.WindowManager) -> Outcome[Done]:
         stem = content_hash(Plan, plan).hex()
         return (
             accumulated(scene_of(scope.scene) for scope in plan.scopes)
@@ -256,7 +246,7 @@ def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Done]:
             .bind(lambda _: dispatcher.host.pruned(lambda keys: keys[: preferences.kept]))
             .bind(lambda _: assigned(dispatcher.queued.struct(manager), {("plan",): stem}))
             .bind(lambda _: saved(Path(bpy.data.filepath), bpy.ops.wm.save_mainfile))
-            .bind(lambda source: spawned(dispatcher.host.argv(RunCommand.PREPARE, PrepareArguments(plan=stem, target=target), Some(str(source))), detached=True))
+            .bind(lambda source: spawned(dispatcher.host.argv(RunCommand.PREPARE, PrepareArguments(plan=stem, target=preferences.target), Some(str(source))), detached=True))
             .map(partial(dispatcher.state.started, stem))
             .map(lambda _: identity.reports.logger.info("Plan sent", plan=stem, jobs=len(plan.scopes)))
             .map(lambda _: Done(notes=(("INFO", f"{len(plan.scopes)} jobs preparing, logs in {identity.reports.logs}"),)))
@@ -264,7 +254,7 @@ def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Done]:
 
     return (
         paired(dispatcher.planned(context, call.properties, moment, revising=dispatcher.preparing), dispatcher.preference.read(identity), rooted(bpy.types.WindowManager, context))
-        .bind(lambda parts: gated(parts[0], parts[1]).bind(partial(written, *parts)))
+        .bind(lambda parts: paired(file_audit(), accumulated(scene_of(scope.scene).bind(partial(audited, scope)) for scope in parts[0].scopes)).bind(lambda _: written(*parts)))
         .bind(lambda done: dispatcher.watched().map(lambda _: done))
     )
 
@@ -279,11 +269,9 @@ def resume(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
         phase = run.progress.phase(run.beat, datetime.datetime.now(datetime.UTC), preferences.stale)
         resumable = Liveness.STOPPED, Ending.FAILED, Ending.CANCELLED
         return (
-            run.target.sent(run.queue, dispatcher.host).map(
-                lambda issued: Done(notes=tuple(("INFO", value) for answer in issued for value in answer.to_option().to_list()), skipped=accumulated(issued).swap().default_value(()))
-            )
+            run.command.started(run.queue, dispatcher.host).map(lambda _: Done(notes=(("INFO", str(dispatcher.host.path(run.command.stem, RunFile.LOG))),)))
             if phase in resumable
-            else Error(Fault.of(Reason.OUTSIDE, dispatcher.host.path(run.queue.stem, RunFile.PROGRESS), phase.name, member=", ".join(value.name for value in resumable)))
+            else Error(Fault.of(Reason.OUTSIDE, dispatcher.host.path(run.command.stem, RunFile.PROGRESS), phase.name, member=", ".join(value.name for value in resumable)))
         )
 
     return paired(dispatcher.local_run(), dispatcher.preference.read(call.identity)).bind(lambda pair: resent(*pair)).bind(lambda done: dispatcher.watched().map(lambda _: done))
@@ -294,8 +282,8 @@ def stop(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
 
     def halted(run: LocalRun, preferences: QueuePreferences) -> Outcome[Done]:
         def ended(_: None) -> Outcome[Done]:
-            persisted = RecordFile(path=dispatcher.host.path(run.queue.stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER).revised(lambda held: msgspec.structs.replace(held, ending=Ending.CANCELLED))
-            return paired(persisted, dispatcher.posted(preferences.listener, Cancelled(frames=len(run.progress.marks)))).map(lambda _: Done(notes=(("INFO", f"Stopped {run.queue.stem}"),)))
+            persisted = RecordFile(path=dispatcher.host.path(run.command.stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER).revised(lambda held: msgspec.structs.replace(held, ending=Ending.CANCELLED))
+            return paired(persisted, dispatcher.posted(preferences.listener, Cancelled(frames=len(run.progress.marks)))).map(lambda _: Done(notes=(("INFO", f"Stopped {run.command.stem}"),)))
 
         return supervision.stop(run.progress).bind(ended)
 
@@ -309,8 +297,8 @@ def open_log(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
         log = (
             dispatcher.state.observed
             .bind(lambda held: held.sent)
-            .filter(lambda record: isinstance(record.target, LocalMachine))
-            .map(lambda record: dispatcher.host.path(record.queue.stem, RunFile.LOG))
+            .bind(lambda record: record.local(dispatcher.host))
+            .map(lambda run: dispatcher.host.path(run.stem, RunFile.LOG))
             .default_value(call.identity.reports.logs)
         )
         return called(bpy.ops.wm.path_open, {"filepath": str(log)}).map(lambda _: Done())
@@ -342,43 +330,12 @@ def pack(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
         return pack.bind(lambda held: accumulated(Error((found,)) for found in held.skipped).map(lambda _: None))
 
     def started(target: Path) -> Outcome[Done]:
-        return pack_started(target, Path(bpy.data.filepath).parent, OPTIONS, finished).bind(call.identity.reports.queued).map(lambda _: Done(notes=(("INFO", f"Packing into {target}"),)))
+        return Packing.started(target, Path(bpy.data.filepath).parent, finished).bind(call.identity.reports.queued).map(lambda _: Done(notes=(("INFO", f"Packing into {target}"),)))
 
     return (
         rooted(bpy.types.Scene, call.context)
         .bind(lambda scene: dispatcher.routing.pathed.path(scene, moment.date()))
         .bind(lambda path: started(path.base / "packs" / f"{Path(bpy.data.filepath).stem}_{moment:%Y%m%d-%H%M%S}"))
-    )
-
-
-def read_manager(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
-    """Reads Manager storage, worker tags, and job types, reporting each worker tag."""
-
-    def noted(manager: Manager) -> Done:
-        return Done(notes=(("INFO", f"Job type {'installed' if manager.job_type.is_some() else 'missing'}"), *(("INFO", f"Worker tag {tag.name}") for tag in manager.tags)))
-
-    return (
-        dispatcher.preference
-        .read(call.identity)
-        .bind(lambda preferences: preferences.target.bind(partial(typed, Flamenco, preferences)))
-        .bind(lambda target: Dispatcher.connected().bind(lambda _: target.server.opened(Manager.queried)))
-        .map(noted)
-    )
-
-
-def install_job_type(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
-    """Copies the job type script into the Manager scripts folder."""
-
-    def copied(folder: str) -> Outcome[Done]:
-        @catch(exception=OSError)
-        def written() -> Path:
-            with importlib.resources.as_file(importlib.resources.files(Flamenco.__module__).joinpath(Flamenco.script)) as script:
-                return Path(shutil.copy(script, Path(folder) / Flamenco.script))
-
-        return written().map_error(partial(Fault.of, Reason.UNWRITABLE, folder)).map(lambda path: Done(notes=(("INFO", str(path)),)))
-
-    return dispatcher.preference.read(call.identity).bind(
-        lambda preferences: preferences.scripts.map(copied).default_with(lambda: Error(Fault.of(Reason.ABSENT, call.context.preferences, member="scripts")))
     )
 
 
@@ -389,4 +346,4 @@ def post_test_notice(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["QueueRun", "cancel_shutdown", "dispatch", "install_job_type", "open_log", "pack", "post_test_notice", "read_manager", "resume", "stop"]
+__all__ = ["QueueRun", "cancel_shutdown", "dispatch", "open_log", "pack", "post_test_notice", "resume", "stop"]

@@ -28,7 +28,7 @@ interface Placed extends Unit {
 interface Facing {
     readonly preceding: Placed;
     readonly following: Placed;
-    readonly direction: typeof Direction.Type;
+    readonly direction: Direction;
     readonly scriptFamily: typeof ScriptFamily.Type;
     readonly size: number;
 }
@@ -61,7 +61,7 @@ class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('
     }
 }
 class Session extends Data.Class<{ readonly text: string; readonly runs: Array.NonEmptyReadonlyArray<Run>; readonly settings: Kerning }> {
-    readonly #levels = new Map<typeof Direction.Type | undefined, readonly number[]>();
+    readonly #levels = new Map<Direction | undefined, readonly number[]>();
     readonly #offsets = new Map<number, readonly number[]>();
     readonly #visuals = new Map<readonly number[], { readonly order: readonly number[]; readonly position: ReadonlyMap<number, number>; readonly nearest: Record<'left' | 'right', readonly Option.Option<{ readonly at: number; readonly unit: Placed }>[]> }>();
     readonly #outlines = new Map<Face, Map<number, ReturnType<typeof Profile.outline>>>();
@@ -133,9 +133,9 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
             Option.flatMap(({ settings, size }) => {
                 const { order, position, nearest } = this.visual(settings.direction, owners);
                 const direction = Levels.direction(Array.getUnsafe(this.levels(settings.direction), point - 1));
-                const trailing = Direction.physical(direction, 'end');
+                const trailing = Direction.toPhysical(direction, 'end');
                 return Option.fromUndefinedOr(position.get(point - 1)).pipe(
-                    Option.flatMap((at) => Option.all({ near: Option.flatten(Array.get(nearest[Direction.physical(direction, 'start')], at)), far: Option.flatten(Array.get(nearest[trailing], trailing === 'right' ? at + 1 : at - 1)) })),
+                    Option.flatMap((at) => Option.all({ near: Option.flatten(Array.get(nearest[Direction.toPhysical(direction, 'start')], at)), far: Option.flatten(Array.get(nearest[trailing], trailing === 'right' ? at + 1 : at - 1)) })),
                     Option.filter(({ near, far }) => near.unit.span.start < point && far.unit.span.start >= point),
                     Option.flatMap(({ near, far }) => {
                         const separator = Array.sort(order.slice(Math.min(near.at, far.at) + 1, Math.max(near.at, far.at)), Order.Number)
@@ -185,11 +185,11 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
             };
         });
     }
-    pair(preceding: Placed, following: Placed, direction: typeof Direction.Type, adjacent: boolean): Pair {
+    pair(preceding: Placed, following: Placed, direction: Direction, adjacent: boolean): Pair {
         const bandsPerEm = Math.max(preceding.face.unitsPerEm, following.face.unitsPerEm);
         const scale = Array.getUnsafe(this.runs, preceding.run).size / Array.getUnsafe(this.runs, following.run).size;
-        const [left, right] = Direction.visual(direction, this.profile(preceding, bandsPerEm, scale), this.profile(following, bandsPerEm, 1));
-        return { text: this.text, preceding, following, left, right, side: Direction.physical(direction, 'end'), stated: adjacent && preceding.face === following.face && scale === 1 ? this.readStated(preceding, following) : 0, scale };
+        const [left, right] = Direction.toVisual(direction, this.profile(preceding, bandsPerEm, scale), this.profile(following, bandsPerEm, 1));
+        return { text: this.text, preceding, following, left, right, side: Direction.toPhysical(direction, 'end'), stated: adjacent && preceding.face === following.face && scale === 1 ? this.readStated(preceding, following) : 0, scale };
     }
     readStated(preceding: Placed, following: Placed) {
         const [, placed] = Array.mapAccum(Array.range(preceding.run, following.run), 0, (at, index) => {

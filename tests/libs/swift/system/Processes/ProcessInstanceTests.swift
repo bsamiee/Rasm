@@ -113,17 +113,17 @@ struct ProcessInstanceTests {
         #expect(try ProcessInstance(of: getpid()).runsInstalledCode())
     }
 
-    @Test(
-        arguments: [
-            (.exited(.signaled(SIGSEGV), detail: []), true),
-            (.exited(.signaled(SIGABRT), detail: []), true),
-            (.exited(.signaled(SIGXCPU), detail: []), false),
-            (.exited(.signaled(SIGXFSZ), detail: []), false),
-            (.exited(.signaled(SIGKILL), detail: []), false),
-            (.exited(.exited(0), detail: [.codeSigning]), true),
-            (.statusWithheld(detail: []), nil),
-        ] as [(ProcessExit, Bool?)]
-    )
+    private static let crashReportCases: [(ProcessExit, Bool?)] = [
+        (.exited(.signaled(SIGSEGV), detail: []), true),
+        (.exited(.signaled(SIGABRT), detail: []), true),
+        (.exited(.signaled(SIGXCPU), detail: []), false),
+        (.exited(.signaled(SIGXFSZ), detail: []), false),
+        (.exited(.signaled(SIGKILL), detail: []), false),
+        (.exited(.exited(0), detail: [.codeSigning]), true),
+        (.statusWithheld(detail: []), nil),
+    ]
+
+    @Test(arguments: crashReportCases)
     func expectsACrashReportFromACrashingSignalOrACodeSigningKillAlone(exit: ProcessExit, reports: Bool?) {
         expectNoDifference(exit.producesReport, reports)
     }

@@ -4,9 +4,7 @@
 name              = "rasm-foundry"
 version           = "0.1.0"
 description       = "Command-line release of Persian and Arabic font faces: builds a declared set from its originals with rasm-typography, then checks, approves, and publishes it"
-readme            = "README.md"
 license           = "MIT"
-license-files     = ["LICENSE"]
 authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
 classifiers       = ["Environment :: Console", "Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Text Processing :: Fonts"]
 requires-python   = ">=3.15"

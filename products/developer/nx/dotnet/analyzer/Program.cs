@@ -1,14 +1,17 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Locator;
 using Microsoft.Build.Logging;
+using BuildScope = (int Project, int Target);
 
 namespace MsbuildAnalyzer;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Outcome(bool Success, string TerminalOutput, long StartTime, long EndTime);
+internal sealed record BatchOutcome(ImmutableDictionary<string, Outcome> Projects, string BatchErrors);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -51,46 +54,80 @@ internal static class Program {
     private static int Results(string log) {
         using BuildEventArgsReader reader = BinaryLogReplayEventSource.OpenBuildEventsReader(log);
         Seq<BuildEventArgs> raised = toSeq(LanguageExt.List.unfold(reader, static held => Optional(held.Read()).Map(read => (read, held)))).Strict();
-        ILookup<string, (bool Error, string Text)> lines = raised
+        FrozenDictionary<int, ProjectStartedEventArgs> started = raised
+            .Choose(static read => read is ProjectStartedEventArgs { BuildEventContext: { } at } begun ? Some((at.ProjectContextId, Event: begun)) : None)
+            .AsEnumerable()
+            .ToFrozenDictionary(static begun => begun.ProjectContextId, static begun => begun.Event);
+        FrozenDictionary<BuildScope, TargetStartedEventArgs> targets = raised
+            .Choose(static read => read is TargetStartedEventArgs { BuildEventContext: { } at } begun ? Some((Key: Scope(at), Event: begun)) : None)
+            .AsEnumerable()
+            .ToFrozenDictionary(static begun => begun.Key, static begun => begun.Event);
+        FrozenSet<int> requested = started
+            .Where(row => row.Value.ParentProjectBuildEventContext is { } parent
+                && started.TryGetValue(parent.ProjectContextId, out ProjectStartedEventArgs? root)
+                && root.ParentProjectBuildEventContext?.ProjectContextId == BuildEventContext.InvalidProjectContextId
+                && targets.TryGetValue(Scope(parent), out TargetStartedEventArgs? target)
+                && target.TargetName.Equals(row.Value.TargetNames, StringComparison.OrdinalIgnoreCase))
+            .Select(static row => row.Key)
+            .ToFrozenSet();
+        ILookup<(int Project, string Name), BuildScope> named = targets.ToLookup(static row => (row.Key.Project, row.Value.TargetName.ToUpperInvariant()), static row => row.Key);
+        IEnumerable<BuildScope> CallingTargets(BuildScope scope, string? target) =>
+            target is null ? [] : named[(scope.Project, target.ToUpperInvariant())];
+        ILookup<BuildScope, BuildScope> links = raised
+            .Choose(static read => read is ProjectStartedEventArgs { BuildEventContext: { } at, ParentProjectBuildEventContext: { ProjectContextId: not BuildEventContext.InvalidProjectContextId } parent }
+                ? Some((From: ProjectScope(at.ProjectContextId), To: Scope(parent)))
+                : None)
+            .AsEnumerable()
+            .Concat(from target in targets
+                    from parent in CallingTargets(target.Key, target.Value.ParentTarget)
+                    select (From: target.Key, To: parent))
+            .Concat(from skipped in raised.Choose(static read => read is TargetSkippedEventArgs { OriginalBuildEventContext: { } original, BuildEventContext: { } at } cached
+                        ? Some((Original: Scope(original), Here: Scope(at), cached.ParentTarget))
+                        : None)
+                    from caller in CallingTargets(skipped.Here, skipped.ParentTarget).DefaultIfEmpty(ProjectScope(skipped.Here.Project))
+                    select (From: skipped.Original, To: caller))
+            .ToLookup(static link => link.From, static link => link.To);
+        ILookup<Option<int>, (bool Error, string Text)> lines = raised
             .Choose(static read => read switch {
-                BuildErrorEventArgs { ProjectFile: { } project } error => Some((Project: project, Line: (Error: true, Text: string.Create(CultureInfo.InvariantCulture, $"{error.File}({error.LineNumber},{error.ColumnNumber}): error {error.Code}: {error.Message}")))),
-                BuildWarningEventArgs { ProjectFile: { } project } warning => Some((Project: project, Line: (Error: false, Text: string.Create(CultureInfo.InvariantCulture, $"{warning.File}({warning.LineNumber},{warning.ColumnNumber}): warning {warning.Code}: {warning.Message}")))),
+                BuildErrorEventArgs error => Some((error.BuildEventContext, Line: (Error: true, Text: string.Create(CultureInfo.InvariantCulture, $"{error.File}({error.LineNumber},{error.ColumnNumber}): error {error.Code}: {error.Message}")))),
+                BuildWarningEventArgs warning => Some((warning.BuildEventContext, Line: (Error: false, Text: string.Create(CultureInfo.InvariantCulture, $"{warning.File}({warning.LineNumber},{warning.ColumnNumber}): warning {warning.Code}: {warning.Message}")))),
                 _ => None,
             })
             .AsEnumerable()
-            .ToLookup(static said => said.Project, static said => said.Line, StringComparer.Ordinal);
-        ILookup<string, DateTime> started = raised
-            .Choose(static read => read is ProjectStartedEventArgs { ProjectFile: { } project } begun ? Some((Project: project, begun.Timestamp)) : None)
+            .SelectMany(said => Owners(said.BuildEventContext, links, requested).Select(Some).DefaultIfEmpty(), static (said, owner) => (Owner: owner, said.Line))
+            .ToLookup(static said => said.Owner, static said => said.Line);
+        ImmutableDictionary<string, Outcome> projects = raised
+            .Choose(read => read is ProjectFinishedEventArgs { ProjectFile: { } project, BuildEventContext: { } at } finished && requested.Contains(at.ProjectContextId) ? Some((Project: project, at.ProjectContextId, finished.Succeeded, finished.Timestamp)) : None)
             .AsEnumerable()
-            .ToLookup(static begun => begun.Project, static begun => begun.Timestamp, StringComparer.Ordinal);
-        FrozenDictionary<(int Project, int Target), string> targets = raised
-            .Choose(static read => read is TargetStartedEventArgs { BuildEventContext: { } at } begun ? Some((Key: (at.ProjectContextId, at.TargetId), begun.TargetName)) : None)
-            .AsEnumerable()
-            .ToFrozenDictionary(static begun => begun.Key, static begun => begun.TargetName);
-        FrozenSet<int> roots = raised
-            .Choose(static read => read is ProjectStartedEventArgs { ParentProjectBuildEventContext.ProjectContextId: BuildEventContext.InvalidProjectContextId, BuildEventContext: { } at } ? Some(at.ProjectContextId) : None)
-            .AsEnumerable()
-            .ToFrozenSet();
-        FrozenSet<int> requested = raised
-            .Choose(read => read is ProjectStartedEventArgs { ParentProjectBuildEventContext: { } parent, BuildEventContext: { } at } begun
-                && roots.Contains(parent.ProjectContextId)
-                && targets.TryGetValue((parent.ProjectContextId, parent.TargetId), out string? named)
-                && named.Equals(begun.TargetNames, StringComparison.OrdinalIgnoreCase)
-                    ? Some(at.ProjectContextId)
-                    : None)
-            .AsEnumerable()
-            .ToFrozenSet();
-        Console.Out.Write(JsonSerializer.Serialize(
-            raised
-                .Choose(read => read is ProjectFinishedEventArgs { ProjectFile: { } project, BuildEventContext: { } at } finished && requested.Contains(at.ProjectContextId) ? Some((Project: project, finished.Succeeded, finished.Timestamp)) : None)
-                .AsEnumerable()
-                .GroupBy(static finished => finished.Project, StringComparer.Ordinal)
-                .Where(finished => finished.All(static each => each.Succeeded) || lines[finished.Key].Any(static line => line.Error))
-                .ToDictionary(
-                    static finished => finished.Key,
-                    finished => new Outcome(finished.All(static each => each.Succeeded), string.Join('\n', lines[finished.Key].Select(static line => line.Text).Distinct(StringComparer.Ordinal)), new DateTimeOffset(started[finished.Key].Min()).ToUnixTimeMilliseconds(), new DateTimeOffset(finished.Max(static each => each.Timestamp)).ToUnixTimeMilliseconds()),
-                    StringComparer.Ordinal),
-            Json));
+            .GroupBy(static finished => finished.Project, StringComparer.Ordinal)
+            .Select(group => (group.Key, Finished: group, Lines: group.SelectMany(finished => lines[Some(finished.ProjectContextId)]).ToImmutableArray(), Succeeded: group.All(static finished => finished.Succeeded)))
+            .Where(static group => group.Succeeded || group.Lines.Any(static line => line.Error))
+            .ToImmutableDictionary(
+                static group => group.Key,
+                group => new Outcome(
+                    group.Succeeded && !group.Lines.Any(static line => line.Error),
+                    string.Join('\n', group.Lines.Select(static line => line.Text).Distinct(StringComparer.Ordinal)),
+                    new DateTimeOffset(group.Finished.Min(finished => started[finished.ProjectContextId].Timestamp)).ToUnixTimeMilliseconds(),
+                    new DateTimeOffset(group.Finished.Max(static finished => finished.Timestamp)).ToUnixTimeMilliseconds()),
+                StringComparer.Ordinal);
+        string batchErrors = string.Join('\n', lines[None].Where(static line => line.Error).Select(static line => line.Text).Distinct(StringComparer.Ordinal));
+        Console.Out.Write(JsonSerializer.Serialize(new BatchOutcome(projects, batchErrors), Json));
         return 0;
     }
+
+    private static IEnumerable<int> Owners(BuildEventContext? context, ILookup<BuildScope, BuildScope> links, FrozenSet<int> requested) {
+        if (context is null) yield break;
+        System.Collections.Generic.HashSet<BuildScope> visited = [];
+        Stack<BuildScope> pending = new([Scope(context)]);
+        while (pending.TryPop(out BuildScope scope)) {
+            if (!visited.Add(scope)) continue;
+            if (scope.Target != BuildEventContext.InvalidTargetId) pending.Push(ProjectScope(scope.Project));
+            else if (requested.Contains(scope.Project)) yield return scope.Project;
+            foreach (BuildScope next in links[scope]) pending.Push(next);
+        }
+    }
+
+    private static BuildScope Scope(BuildEventContext at) => (at.ProjectContextId, at.TargetId);
+
+    private static BuildScope ProjectScope(int project) => (project, BuildEventContext.InvalidTargetId);
 }
