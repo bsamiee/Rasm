@@ -1,7 +1,7 @@
 import { Array, Data, Effect, Equal, Option, Order, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Feature } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
-import { behaviors, type Calibration, kerningSettings, type Pair, type Unit } from '#/script-families/behavior';
+import { ScriptBehavior } from '#/script-families/behavior';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Bidi } from '#/shaping/bidi';
 import { Profile } from '#/shaping/profile';
@@ -12,6 +12,9 @@ import type { TextStyle } from '#/style/text';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Calibration = Effect.Success<ReturnType<(typeof ScriptBehavior.byFamily)[typeof ScriptFamily.Type]['kerning']['calibrate']>>;
+type Pair = Parameters<Calibration['kern']>[0];
+type Unit = Pair['preceding'];
 interface Run {
     readonly span: Span;
     readonly face: Face;
@@ -44,7 +47,7 @@ const CALIBRATIONS = new WeakMap<Face, Map<typeof ScriptFamily.Type, Calibration
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('Kerning')(kerningSettings) {
+class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('Kerning')(ScriptBehavior.kerningFields) {
     kerns(text: string, runs: Array.NonEmptyReadonlyArray<Run>) {
         return Stream.suspend(() => {
             const session = new Session({ text, runs, settings: this });
@@ -87,7 +90,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
             const clusters = new Set(this.shape(index, item, level).glyphs.map(Struct.get('cluster')));
             const covered = new Set(Span.numerals(this.text, item).flatMap(({ start, end }) => Array.range(start, end - 1)));
             const spans = Span.words(this.text, item).flatMap((word) => {
-                const family = Option.match(scriptFamily, { onNone: Array.empty, onSome: (each) => behaviors[each].kerning.units(this.text, word) });
+                const family = Option.match(scriptFamily, { onNone: Array.empty, onSome: (each) => ScriptBehavior.byFamily[each].kerning.units(this.text, word) });
                 return Array.sortWith([...Span.numerals(this.text, word), ...family.filter(({ start }) => !covered.has(start))], Struct.get('start'), Order.Number).map((span) => ({ span, word }));
             });
             const [, grouped] = Array.mapAccum(spans, { group: 0, end: -1 }, (open, { span, word }) => {
@@ -226,10 +229,10 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
 const calibrationOf = (face: Face, family: typeof ScriptFamily.Type) =>
     Option.match(Option.fromUndefinedOr(CALIBRATIONS.get(face)?.get(family)), {
         onSome: Effect.succeed,
-        onNone: () => Effect.map(behaviors[family].kerning.calibrate(face), (held) => CALIBRATIONS.getOrInsertComputed(face, () => new Map()).getOrInsertComputed(family, () => held)),
+        onNone: () => Effect.map(ScriptBehavior.byFamily[family].kerning.calibrate(face), (held) => CALIBRATIONS.getOrInsertComputed(face, () => new Map()).getOrInsertComputed(family, () => held)),
     });
 const familyOf = (preceding: Placed, following: Placed, separator: string) =>
-    Option.firstSomeOf([preceding.scriptFamily, following.scriptFamily]).pipe(Option.filter((family) => behaviors[family].kerning.separators.test(separator) && (separator.length === 0 || Equal.equals(preceding.scriptFamily, following.scriptFamily))));
+    Option.firstSomeOf([preceding.scriptFamily, following.scriptFamily]).pipe(Option.filter((family) => ScriptBehavior.byFamily[family].kerning.separators.test(separator) && (separator.length === 0 || Equal.equals(preceding.scriptFamily, following.scriptFamily))));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

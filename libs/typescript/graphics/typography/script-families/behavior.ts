@@ -3,7 +3,7 @@ import type { Justification } from '#/composition/justification';
 import type { Kerning } from '#/composition/kerning';
 import type { TypographyError } from '#/font/error';
 import type { Face } from '#/font/face';
-import { latinKerning } from '#/script-families/latin';
+import { LatinKerning } from '#/script-families/latin';
 import { Joining } from '#/script-families/perso-arabic/joining';
 import { KashidaJustification } from '#/script-families/perso-arabic/kashida';
 import type { ScriptFamily } from '#/script-families/script-family';
@@ -56,12 +56,18 @@ interface Behavior {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const behaviors: Readonly<Record<typeof ScriptFamily.Type, Behavior>> = {
-    latin: { kerning: latinKerning },
-    'perso-arabic': { joins: Joining.find, justification: KashidaJustification, kerning: Joining.kerning },
+const kerningFields = { joins: Joining.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed(Joining.make({})))) } as const;
+const ScriptBehavior: {
+    readonly byFamily: Readonly<Record<typeof ScriptFamily.Type, Behavior>>;
+    readonly kerningFields: typeof kerningFields;
+} = {
+    byFamily: {
+        latin: { kerning: LatinKerning },
+        'perso-arabic': { joins: Joining.find, justification: KashidaJustification, kerning: Joining.kerning },
+    },
+    kerningFields,
 };
-const kerningSettings = { joins: Joining.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed(Joining.make({})))) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Behavior, behaviors, type Calibration, type JustificationBehavior, type KerningBehavior, kerningSettings, type Mechanism, type Pair, type Unit };
+export { ScriptBehavior };

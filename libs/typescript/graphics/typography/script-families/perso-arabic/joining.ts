@@ -1,7 +1,7 @@
 import { Array, Effect, Option, Order, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { CodePointMapData8, JoiningGroup, JoiningType } from 'icu';
 import { TypographyError } from '#/font/error';
-import type { KerningBehavior, Pair } from '#/script-families/behavior';
+import type { ScriptBehavior } from '#/script-families/behavior';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Profile } from '#/shaping/profile';
 import { ShapedText } from '#/shaping/shaped-text';
@@ -9,6 +9,8 @@ import { Span } from '#/shaping/span';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type KerningBehavior = (typeof ScriptBehavior.byFamily)['perso-arabic']['kerning'];
+type Pair = Parameters<Effect.Success<ReturnType<KerningBehavior['calibrate']>>['kern']>[0];
 interface JoiningState {
     readonly offset: number;
     readonly joins: readonly Span[];

@@ -2,7 +2,7 @@ import { Array, Data, Function, Number, Option, Order, Record, Result, Struct } 
 import { Feature, type Font } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
-import { type Behavior, behaviors, type Mechanism } from '#/script-families/behavior';
+import { ScriptBehavior } from '#/script-families/behavior';
 import type { ScriptFamily } from '#/script-families/script-family';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Span } from '#/shaping/span';
@@ -10,6 +10,8 @@ import { TextStyle } from '#/style/text';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Behavior = (typeof ScriptBehavior.byFamily)[typeof ScriptFamily.Type];
+type Mechanism = ReturnType<NonNullable<Behavior['justification']>['mechanisms']>[number];
 interface Item {
     readonly face: Face;
     readonly run: typeof ShapedText.Run.Type;
@@ -24,7 +26,7 @@ const WORD_SPACE = /^[\u{20}\u{A0}]$/u;
 const SPACE_SEPARATOR = /^\p{Zs}$/u;
 const BY_SPAN_START = Order.mapInput(Order.Number, (span: Span) => span.start);
 const SPACINGS = Struct.keys(TextStyle.fields.spacing.schema.fields);
-const MECHANISMS = [...SPACINGS, 'alternates', ...Array.filterMap(Record.values(behaviors), ({ justification }) => (justification === undefined ? Result.failVoid : Result.succeed(justification.mechanism)))];
+const MECHANISMS = [...SPACINGS, 'alternates', ...Array.filterMap(Record.values(ScriptBehavior.byFamily), ({ justification }) => (justification === undefined ? Result.failVoid : Result.succeed(justification.mechanism)))];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -93,7 +95,7 @@ class Justification extends Data.Class<
 
 // --- [MEASURES]
 
-const behaviorOf = <K extends keyof Behavior>(scriptFamily: Item['scriptFamily'], hook: K) => Option.flatMapNullishOr(scriptFamily, (family): Behavior[K] => behaviors[family][hook]);
+const behaviorOf = <K extends keyof Behavior>(scriptFamily: Item['scriptFamily'], hook: K) => Option.flatMapNullishOr(scriptFamily, (family): Behavior[K] => ScriptBehavior.byFamily[family][hook]);
 const alternate = (settings: TextStyle) => Option.filter(Record.get(settings.features, Layout.justificationAlternates), Number.isGreaterThan(0));
 const rescaled = (glyph: ShapedText['glyphs'][number], ratio: number): ShapedText['glyphs'][number] => ({ ...glyph, xOffset: glyph.xOffset * ratio, scale: glyph.scale * ratio, extents: Option.map(glyph.extents, (box) => ({ ...box, xBearing: box.xBearing * ratio, width: box.width * ratio })) });
 const isWordSpace = (text: string, cluster: number) => WORD_SPACE.test(text.charAt(cluster));

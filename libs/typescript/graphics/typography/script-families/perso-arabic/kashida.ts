@@ -4,7 +4,6 @@ import type { JoiningGroup } from 'icu';
 import type { Justification } from '#/composition/justification';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
-import type { JustificationBehavior } from '#/script-families/behavior';
 import { Joining } from '#/script-families/perso-arabic/joining';
 import { Kashida } from '#/script-families/perso-arabic/style';
 import { ScriptFamily } from '#/script-families/script-family';
@@ -197,7 +196,7 @@ const KashidaJustification = {
     prepare: prepareKashida,
     ranks: kashidaRanks,
     mechanisms: kashidaMechanisms,
-} as const satisfies JustificationBehavior & { readonly tatweel: string; readonly isSupported: (face: Face, text: string) => boolean };
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

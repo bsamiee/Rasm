@@ -1,12 +1,14 @@
 import { Array, Effect, Option, Order, Record, Result, UndefinedOr } from 'effect';
 import type { Face } from '#/font/face';
-import type { Calibration, KerningBehavior } from '#/script-families/behavior';
+import type { ScriptBehavior } from '#/script-families/behavior';
 import { Profile } from '#/shaping/profile';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Span } from '#/shaping/span';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type KerningBehavior = (typeof ScriptBehavior.byFamily)['latin']['kerning'];
+type Calibration = Effect.Success<ReturnType<KerningBehavior['calibrate']>>;
 type Zone = readonly [low: number, high: number];
 type Scales = readonly [left: number, right: number];
 
@@ -171,8 +173,8 @@ const calibrate = (face: Face): Calibration => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const latinKerning: KerningBehavior = { units: Span.graphemes, separators: /^$/u, calibrate: (face) => Effect.sync(() => calibrate(face)) };
+const LatinKerning: KerningBehavior = { units: Span.graphemes, separators: /^$/u, calibrate: (face) => Effect.sync(() => calibrate(face)) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { latinKerning };
+export { LatinKerning };
