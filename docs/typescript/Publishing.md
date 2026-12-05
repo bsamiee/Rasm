@@ -31,15 +31,15 @@ Emit and bundle rules:
 - Rolldown `checks` emit warnings, and every Vite build includes plugin `checks` of `@rasm/vite/checks`
 - Plugin `checks` fails a build on each warning that marks wrong output, and `PLUGIN_TIMINGS` stays a warning
 - Server and CLI bundles set `noExternal: true`, and the runtime libraries Rolldown inlines sit in `devDependencies`
-- Server, CLI, and plug-in builds minify with `mangle: false`, as stack frames name functions, and browser and Workers builds mangle
-- Workers deploys upload their maps, and Node bundles write a hidden map without sources beside each file
+- Server, CLI, and plugin builds minify with `mangle: false`, as stack frames name functions, and browser and Workers builds mangle
+- Workers deploys upload their maps, and Node bundles write linked maps without sources beside each file
 - `@rasm/telemetry` maps each logged stack frame through `module.SourceMap`, read on the first error
 - `--enable-source-maps` stays off, as it parses the whole map at start and Effect reads stacks at module load
+- Targets reading another package's `dist` depend on its build (`^build`)
 
 Single executables `@rasm/vite/single-executable` builds:
 - Generated `main.mjs` enables the compile cache per package under `NODE_COMPILE_CACHE`, else the temp folder, and flushes it after import
-- `strip -x` drops local symbols between `--build-sea` and `codesign`, and the `NODE_SEA` segment survives
-- Targets reading another package's `dist` depend on its build (`^build`)
+- On macOS, `strip -x` drops local symbols between `--build-sea` and `codesign`, and the `NODE_SEA` segment survives
 
 ## [03]-[PACKAGE_CONTENTS]
 
