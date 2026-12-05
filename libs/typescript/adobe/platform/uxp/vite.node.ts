@@ -2,9 +2,12 @@ import { isBuiltin } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream } from '@exodus/bytes/encoding-lite.js';
-import { paint } from '@rasm/icons';
+import { Frame } from '@rasm/iconography/rendering/frame';
+import { Palette } from '@rasm/iconography/rendering/palette';
+import { Renderer } from '@rasm/iconography/rendering/renderer';
+import { Master } from '@rasm/iconography/source/master';
 import { checks } from '@rasm/vite/checks';
-import { Array, Cause, Effect, FileSystem, Path, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Layer, Path, Record, Result, Schema, String, Struct } from 'effect';
 import { Url } from 'effect/http';
 import { applyEdits, type JSONPath, modify } from 'jsonc-parser';
 import Macros from 'unplugin-macros/vite';
@@ -18,19 +21,22 @@ const SCALES = [1, 2];
 const ENCODING_INJECT = Record.map({ TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream }, (_, name): [string, string] => [fileURLToPath(import.meta.resolve('@exodus/bytes/encoding-lite.js')), name]);
 const TONES = Array.groupBy(Struct.keys(UxpManifest.themes), (theme): string => UxpManifest.themes[theme]);
 
+const SERVICES = Layer.provideMerge(Renderer.layer, layer);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const renderIcons = (app: UxpManifest['host']['app'], species: keyof typeof UxpManifest.iconSizes, stem: string, drawing: string) =>
-    Record.collect(TONES, (tone, theme) => {
-        const side = UxpManifest.iconSizes[species];
-        const color = UxpManifest.fill(app, Array.headNonEmpty(theme));
-        return {
-            row: { width: side, height: side, path: `icons/${stem}-${tone}.png`, scale: SCALES, theme, species: [species] },
-            files: Effect.forEach(SCALES, (factor) => Effect.map(paint([drawing], { color }, { width: side * factor }), (source) => ({ fileName: `icons/${stem}-${tone}@${factor}x.png`, source })), {
-                concurrency: 'unbounded',
-            }),
-        };
-    });
+const renderIcons = (app: UxpManifest['host']['app'], species: keyof typeof UxpManifest.iconSizes, stem: string, drawing: string) => {
+    const side = UxpManifest.iconSizes[species];
+    return {
+        rows: Record.collect(TONES, (tone, theme) => ({ width: side, height: side, path: `icons/${stem}-${tone}.png`, scale: SCALES, theme, species: [species] })),
+        files: Effect.gen(function* () {
+            const [renderer, master] = yield* Effect.all([Renderer, Master.fromFile(drawing)]);
+            const palettes = yield* Effect.forEach(Record.toEntries(TONES), ([tone, theme]) => Effect.map(Schema.decodeEffect(Palette)({ color: UxpManifest.fill(app, Array.headNonEmpty(theme)) }), (palette) => ({ tone, palette })));
+            const variants = palettes.flatMap(({ tone, palette }) => SCALES.map((factor) => ({ fileName: `icons/${stem}-${tone}@${factor}x.png`, palette, width: side * factor })));
+            return yield* Effect.forEach(variants, ({ fileName, palette, width }) => Effect.map(renderer.png(master, { palette, frame: Frame.cases.PixelGrid.make({ width }) }), (source) => ({ fileName, source })), { concurrency: 'unbounded' });
+        }),
+    };
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -78,19 +84,13 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mar
                         );
                         const plugin = renderIcons(host.app, 'pluginList', 'plugin', path.resolve(root, mark));
                         const panels = Array.filterMap(entrypoints, (entrypoint, index) => (UxpManifest.fields.entrypoints.value.guards.panel(entrypoint) ? Result.succeed({ index, icons: renderIcons(host.app, 'toolbar', entrypoint.id, path.join(root, 'icons', `${entrypoint.id}.svg`)) }) : Result.failVoid));
-                        const edits: readonly (readonly [JSONPath, unknown])[] = [
-                            [['main'], entry.fileName],
-                            [['icons'], Array.map(plugin, Struct.get('row'))],
-                            ...Array.map(panels, ({ index, icons }): readonly [JSONPath, unknown] => [['entrypoints', index, 'icons'], Array.map(icons, Struct.get('row'))]),
-                            [['featureFlags', 'unhandledRejection'], true],
-                            ...linkEdits,
-                        ];
-                        const icons = yield* Effect.forEach([...plugin, ...Array.flatMap(panels, Struct.get('icons'))], Struct.get('files'), { concurrency: 'unbounded' });
+                        const edits: readonly (readonly [JSONPath, unknown])[] = [[['main'], entry.fileName], [['icons'], plugin.rows], ...Array.map(panels, ({ index, icons }): readonly [JSONPath, unknown] => [['entrypoints', index, 'icons'], icons.rows]), [['featureFlags', 'unhandledRejection'], true], ...linkEdits];
+                        const icons = yield* Effect.forEach([plugin, ...Array.map(panels, Struct.get('icons'))], Struct.get('files'), { concurrency: 'unbounded' });
                         this.emitFile({ type: 'asset', fileName: UxpManifest.file, source: edits.reduce((text, [jsonPath, value]) => applyEdits(text, modify(text, jsonPath, value, { formattingOptions: { insertSpaces: true, tabSize: 4 } })), source) });
                         Array.flatten(icons).forEach((file) => {
                             this.emitFile({ type: 'asset', ...file });
                         });
-                    }).pipe(Effect.provide(layer), Effect.runPromise);
+                    }).pipe(Effect.provide(SERVICES), Effect.runPromise);
                 },
             } satisfies Plugin,
         ],

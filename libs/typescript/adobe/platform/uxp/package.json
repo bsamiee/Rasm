@@ -58,7 +58,7 @@
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@exodus/bytes": "catalog:",
-        "@rasm/icons": "workspace:*",
+        "@rasm/iconography": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/rpc": "workspace:*",
         "@rasm/search": "workspace:*",

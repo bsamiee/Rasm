@@ -20,7 +20,7 @@
     ],
     "nx": {
         "sync": {
-            "ignoredDependencies": ["@rasm/icons", "@rasm/vite"]
+            "ignoredDependencies": ["@rasm/iconography", "@rasm/vite"]
         }
     }
 }

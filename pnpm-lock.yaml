@@ -105,6 +105,9 @@ catalogs:
     '@effect/wa-sqlite':
       specifier: 0.1.2
       version: 0.1.2
+    '@electric-sql/pglite':
+      specifier: 0.5.17
+      version: 0.5.17
     '@exodus/bytes':
       specifier: 1.16.0
       version: 1.16.0
@@ -1403,6 +1406,9 @@ importers:
       '@effect/wa-sqlite':
         specifier: 'catalog:'
         version: 0.1.2
+      '@electric-sql/pglite':
+        specifier: 'catalog:'
+        version: 0.5.17
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
