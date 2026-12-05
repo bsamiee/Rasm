@@ -1,30 +1,26 @@
 import { Array, Effect, ErrorReporter, type LogLevel, Schema, Struct } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Finding = ReconcileError['findings'][number];
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const refusals = {
     unbounded: 'Schema.Number without isFinite stores differently per engine',
     mixed: 'union mixes encoded kinds one column type cannot store',
-    reserved: 'names a SQLite rowid alias',
+    reserved: 'column names a SQLite rowid alias',
     generatedKey: 'generated column unsupported in key or reference',
-    tenant: 'tenant scope needs PostgreSQL row security',
-    search: 'FTS5 search needs one integer key column as rowid',
-    casefold: 'SQLite NOCASE folds ASCII alone, declare isAscii',
+    tenant: 'tenant scope requires PostgreSQL row security',
+    search: 'FTS5 search requires one integer key column as rowid',
+    casefold: 'SQLite NOCASE folds ASCII only; declare isAscii',
     opclass: 'index method has no operator class for column kind',
     generated: 'rebuild drops undeclared generated column',
     retained: 'rebuild drops undeclared column constraints',
     invalid: 'default or predicate value fails its column schema',
-    mergeTree: 'MergeTree options need ClickHouse',
-    reference: 'ClickHouse has no foreign key',
-    unique: 'ClickHouse has no unique, partial, or gist index',
-    fulltext: 'text search needs SQLite or PostgreSQL',
-    collection: 'ClickHouse collection column takes no Nullable, default, or JSON path expression',
-    mergeTreeColumn: 'mergeTree expires takes an instant column, version an integer or instant, codecs a stored one',
-    mergeTreeExpires: 'mergeTree expires needs finite positive duration',
+    mergeTree: 'MergeTree options require ClickHouse',
+    reference: 'ClickHouse does not support foreign keys',
+    unique: 'ClickHouse does not support unique, partial, or GiST indexes',
+    fulltext: 'engine does not support full-text search',
+    collection: 'ClickHouse collection column accepts no Nullable, default, or JSON path expression',
+    mergeTreeColumn: 'mergeTree expires requires an instant column, version an integer or instant, and codecs a stored column',
+    mergeTreeExpires: 'mergeTree expires requires a finite positive duration',
     duplicateTable: 'catalog declares table name more than once',
     duplicateColumn: 'table declares column name more than once after naming transform',
     duplicateIndex: 'table declares index identifier more than once',
@@ -37,26 +33,25 @@ const Reason = Schema.TaggedUnion({ Unsupported: { refusal: Schema.Literals(Stru
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class ReconcileError extends Schema.TaggedError<ReconcileError, { readonly brand: unique symbol }>()('ReconcileError', {
+class ReconciliationError extends Schema.TaggedError<ReconciliationError, { readonly brand: unique symbol }>()('ReconciliationError', {
     findings: Schema.NonEmptyArray(Schema.Struct({ table: Schema.String, columns: Schema.NonEmptyArray(Schema.String), reason: Reason })),
     message: Schema.String,
 }) {
     static readonly #describe = Reason.match({
         Unsupported: ({ refusal }) => refusals[refusal],
-        Required: () => 'required, add default for existing rows',
-        Retype: () => 'stored definition differs, declare retype',
+        Required: () => 'required column needs a default for existing rows',
+        Retype: () => 'stored definition differs; declare retype',
         RetainedReference: ({ target }) => `references dropped table ${target}`,
     });
-    static readonly #finding = (table: string, columns: readonly string[], reason: Finding['reason']): readonly Finding[] => Array.match(Array.dedupe(columns), { onEmpty: () => [], onNonEmpty: (named) => [{ table, columns: named, reason }] });
-    static readonly unsupported = (table: string, refusal: keyof typeof refusals, columns: readonly string[]): readonly Finding[] => ReconcileError.#finding(table, columns, Reason.cases.Unsupported.make({ refusal }));
-    static readonly required = (table: string, columns: readonly string[]): readonly Finding[] => ReconcileError.#finding(table, columns, Reason.cases.Required.make({}));
-    static readonly retype = (table: string, columns: readonly string[]): readonly Finding[] => ReconcileError.#finding(table, columns, Reason.cases.Retype.make({}));
-    static readonly retainedReference = (table: string, columns: readonly string[], target: string): readonly Finding[] => ReconcileError.#finding(table, columns, Reason.cases.RetainedReference.make({ target }));
-    static readonly raise = (findings: readonly Finding[]): Effect.Effect<void, ReconcileError> =>
-        Array.isReadonlyArrayNonEmpty(findings) ? ReconcileError.make({ findings, message: findings.map(({ table, columns, reason }) => `${table} (${columns.join(', ')}) ${ReconcileError.#describe(reason)}`).join('\n') }) : Effect.void;
-    override get [ErrorReporter.severity](): LogLevel.Severity {
-        return 'Error';
-    }
+    static readonly #finding = (table: string, columns: readonly string[], reason: ReconciliationError['findings'][number]['reason']): readonly ReconciliationError['findings'][number][] =>
+        Array.match(Array.dedupe(columns), { onEmpty: Array.empty, onNonEmpty: (named) => [{ table, columns: named, reason }] });
+    static readonly unsupported = (table: string, refusal: keyof typeof refusals, columns: readonly string[]) => ReconciliationError.#finding(table, columns, Reason.cases.Unsupported.make({ refusal }));
+    static readonly required = (table: string, columns: readonly string[]) => ReconciliationError.#finding(table, columns, Reason.cases.Required.make({}));
+    static readonly retype = (table: string, columns: readonly string[]) => ReconciliationError.#finding(table, columns, Reason.cases.Retype.make({}));
+    static readonly retainedReference = (table: string, columns: readonly string[], target: string) => ReconciliationError.#finding(table, columns, Reason.cases.RetainedReference.make({ target }));
+    static readonly raise = (findings: readonly ReconciliationError['findings'][number][]): Effect.Effect<void, ReconciliationError> =>
+        Array.isReadonlyArrayNonEmpty(findings) ? ReconciliationError.make({ findings, message: findings.map(({ table, columns, reason }) => `${table} (${columns.join(', ')}) ${ReconciliationError.#describe(reason)}`).join('\n') }) : Effect.void;
+    override readonly [ErrorReporter.severity]: LogLevel.Severity = 'Error';
     override get [ErrorReporter.attributes](): { readonly findings: number; readonly tables: readonly string[] } {
         return { findings: this.findings.length, tables: Array.dedupe(this.findings.map(Struct.get('table'))) };
     }
@@ -64,4 +59,4 @@ class ReconcileError extends Schema.TaggedError<ReconcileError, { readonly brand
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ReconcileError };
+export { ReconciliationError };
