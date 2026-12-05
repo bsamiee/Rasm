@@ -27,7 +27,6 @@ const Direction = Object.assign(Schema.Literals(Struct.keys(DIRECTIONS)), {
     toVisual: <A>(direction: keyof typeof DIRECTIONS, preceding: A, following: A) => DIRECTIONS[direction].toVisual(preceding, following),
     step: (direction: keyof typeof DIRECTIONS, index: number) => index + DIRECTIONS[direction].step,
 });
-type Direction = typeof Direction.Type;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -28,7 +28,7 @@ interface Placed extends Unit {
 interface Facing {
     readonly preceding: Placed;
     readonly following: Placed;
-    readonly direction: Direction;
+    readonly direction: typeof Direction.Type;
     readonly scriptFamily: typeof ScriptFamily.Type;
     readonly size: number;
 }
@@ -61,7 +61,7 @@ class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('
     }
 }
 class Session extends Data.Class<{ readonly text: string; readonly runs: Array.NonEmptyReadonlyArray<Run>; readonly settings: Kerning }> {
-    readonly #levels = new Map<Direction | undefined, readonly number[]>();
+    readonly #levels = new Map<typeof Direction.Type | undefined, readonly number[]>();
     readonly #offsets = new Map<number, readonly number[]>();
     readonly #visuals = new Map<readonly number[], { readonly order: readonly number[]; readonly position: ReadonlyMap<number, number>; readonly nearest: Record<'left' | 'right', readonly Option.Option<{ readonly at: number; readonly unit: Placed }>[]> }>();
     readonly #outlines = new Map<Face, Map<number, ReturnType<typeof Profile.outline>>>();
@@ -184,7 +184,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
             };
         });
     }
-    pair(preceding: Placed, following: Placed, direction: Direction, adjacent: boolean): Pair {
+    pair(preceding: Placed, following: Placed, direction: typeof Direction.Type, adjacent: boolean): Pair {
         const bandsPerEm = Math.max(preceding.face.unitsPerEm, following.face.unitsPerEm);
         const scale = Array.getUnsafe(this.runs, preceding.run).size / Array.getUnsafe(this.runs, following.run).size;
         const [left, right] = Direction.toVisual(direction, this.profile(preceding, bandsPerEm, scale), this.profile(following, bandsPerEm, 1));
