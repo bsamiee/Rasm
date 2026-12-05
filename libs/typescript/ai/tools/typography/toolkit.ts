@@ -7,7 +7,7 @@ import { Line } from '@rasm/typography/composition/line';
 import { CharacterSets } from '@rasm/typography/font/character-sets';
 import { Face } from '@rasm/typography/font/face';
 import type { FontSource } from '@rasm/typography/font/source';
-import { drawsKashida, TATWEEL } from '@rasm/typography/script-families/perso-arabic/kashida';
+import { KashidaJustification } from '@rasm/typography/script-families/perso-arabic/kashida';
 import { Quran } from '@rasm/typography/script-families/perso-arabic/quran';
 import { ShapedText } from '@rasm/typography/shaping/shaped-text';
 import { Span } from '@rasm/typography/shaping/span';
@@ -173,8 +173,8 @@ const TypographyTools = {
                             const host = yield* typesetter;
                             const elongating = Option.exists(Option.flatMapNullishOr(settings, Struct.get('kashida')), TextStyle.fields.kashida.schema.elongated);
                             const featured = Option.isSome(Option.flatMapNullishOr(settings, Struct.get('features')));
-                            const faces = elongating || featured ? yield* Effect.flatMap(host.runs(target), ({ runs, start, length }) => openFaces(host, runs, Span.make({ start, end: start + length }), elongating ? String.fromCodePoint(TATWEEL) : '')) : [];
-                            const broken = elongating ? faces.filter(({ face, group }) => !drawsKashida(face, group.map(Struct.get('text')).join(''))) : [];
+                            const faces = elongating || featured ? yield* Effect.flatMap(host.runs(target), ({ runs, start, length }) => openFaces(host, runs, Span.make({ start, end: start + length }), elongating ? KashidaJustification.tatweel : '')) : [];
+                            const broken = elongating ? faces.filter(({ face, group }) => !KashidaJustification.isSupported(face, group.map(Struct.get('text')).join(''))) : [];
                             yield* Array.match(broken, {
                                 onEmpty: () => Effect.void,
                                 onNonEmpty: (fonts) => new Cause.IllegalArgumentError(`kashida: no tatweel advance or jalt in ${Report.format.list(fonts.map(Struct.get('font')), 'disjunction')}, set None or apply a face with either`),
