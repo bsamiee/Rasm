@@ -84,18 +84,17 @@
         "@pulumi/cloudflare": "catalog:",
         "@pulumi/command": "catalog:",
         "@pulumi/pulumi": "catalog:",
+        "@rasm/color": "workspace:*",
         "@rasm/database": "workspace:*",
         "@rasm/iconography": "workspace:*",
         "@rasm/object-storage": "workspace:*",
         "@rasm/telemetry": "workspace:*",
-        "@types/culori": "catalog:",
         "@types/node": "catalog:",
         "@types/react": "catalog:",
         "@types/react-dom": "catalog:",
         "@types/web-app-manifest": "catalog:",
         "@vite-pwa/assets-generator": "catalog:",
         "cf": "catalog:",
-        "culori": "catalog:",
         "effect": "catalog:",
         "lightningcss": "catalog:",
         "miniflare": "catalog:",
@@ -110,6 +109,7 @@
         "@pulumi/cloudflare": "catalog:peers",
         "@pulumi/command": "catalog:peers",
         "@pulumi/pulumi": "catalog:peers",
+        "@rasm/color": "workspace:^",
         "@rasm/database": "workspace:^",
         "@rasm/iconography": "workspace:^",
         "@rasm/object-storage": "workspace:^",
@@ -117,7 +117,6 @@
         "@types/web-app-manifest": "catalog:peers",
         "@vite-pwa/assets-generator": "catalog:peers",
         "cf": "catalog:peers",
-        "culori": "catalog:peers",
         "effect": "catalog:peers",
         "lightningcss": "catalog:peers",
         "miniflare": "catalog:peers",
@@ -144,6 +143,9 @@
         "@pulumi/pulumi": {
             "optional": true
         },
+        "@rasm/color": {
+            "optional": true
+        },
         "@rasm/database": {
             "optional": true
         },
@@ -163,9 +165,6 @@
             "optional": true
         },
         "cf": {
-            "optional": true
-        },
-        "culori": {
             "optional": true
         },
         "lightningcss": {

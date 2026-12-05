@@ -11,5 +11,5 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
     build: { target: 'esnext', sourcemap: true, rolldownOptions: { output: { sourcemapExcludeSources: true } } },
-    plugins: [checks(), react({ compiler: { panicThreshold: 'all_errors' } }), pdfjs(), nxReadySignal(), siteAssets({ stylesheet: 'site/theme.css', fill: '--color-accent', background: '--color-background' }), cloudflare({ types: { generate: false } }), nodeServer('./server/main.ts')],
+    plugins: [checks(), react({ compiler: { panicThreshold: 'all_errors' } }), pdfjs(), nxReadySignal(), siteAssets({ stylesheet: 'site/theme.css', fill: '--color-accent', background: '--color-background', icon: 'icons/mark.svg' }), cloudflare({ types: { generate: false } }), nodeServer('./server/main.ts')],
 });
