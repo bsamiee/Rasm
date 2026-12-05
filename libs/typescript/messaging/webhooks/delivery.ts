@@ -1,6 +1,6 @@
-import { ATTR_ERROR_TYPE, ERROR_TYPE_VALUE_OTHER } from '@opentelemetry/semantic-conventions';
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME } from '@opentelemetry/semantic-conventions/incubating';
-import { Cause, Duration, Effect, Exit, Formatter, Metric, Option, Predicate, Record, Result, type Schema, String } from 'effect';
+import { OperationMetrics } from '@rasm/telemetry/operation-metrics';
+import { Cause, Duration, Effect, Formatter, type Metric, Option, Predicate, Result, type Schema, String } from 'effect';
 import { Host } from 'effect/net';
 import { PersistedQueue } from 'effect/persistence';
 
@@ -44,34 +44,21 @@ class Delivery {
     readonly duration: Metric.Histogram<Duration.Duration>;
     readonly #operation: 'receive' | 'send';
     readonly #withSpan: <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
-    readonly #messages: Metric.Metric<number, Metric.CounterState<number>>;
-    readonly #duration: Metric.Metric<Duration.Duration, Metric.HistogramState>;
+    readonly #metrics: OperationMetrics<Metric.Counter<number>>;
 
     constructor(span: string, operation: 'receive' | 'send', messages: { readonly name: string; readonly description: string }, duration: { readonly name: string; readonly description: string }) {
         const attributes = { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: operation };
-        this.messages = Metric.counter(messages.name, { description: messages.description, incremental: true });
-        this.duration = Metric.mapInput(Metric.histogram(duration.name, { description: duration.description, boundaries: [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10] }), Duration.toSeconds);
+        this.#metrics = OperationMetrics.make({ duration, count: messages, attributes });
+        this.messages = this.#metrics.count;
+        this.duration = this.#metrics.duration;
         this.#operation = operation;
         this.#withSpan = Effect.withSpan(span, { attributes }, { captureStackTrace: false });
-        this.#messages = Metric.withAttributes(this.messages, attributes);
-        this.#duration = Metric.withAttributes(this.duration, attributes);
     }
 
     // --- [OPERATIONS]
 
     measure<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
-        return Effect.clockWith((clock) => {
-            const start = clock.monotonicTimeNanosUnsafe();
-            return Effect.onExit(effect, (exit) => {
-                const record = Effect.andThen(Metric.update(this.#messages, 1), Metric.update(this.#duration, Duration.nanos(clock.monotonicTimeNanosUnsafe() - start)));
-                if (Exit.isSuccess(exit)) {
-                    return record;
-                }
-                const squashed = Cause.squash(exit.cause);
-                const tag = Predicate.hasProperty(squashed, '_tag') && Predicate.isString(squashed._tag) ? squashed._tag : ERROR_TYPE_VALUE_OTHER;
-                return Effect.updateService(record, Metric.CurrentMetricAttributes, Record.set(ATTR_ERROR_TYPE, Cause.hasInterruptsOnly(exit.cause) ? 'cancelled' : tag));
-            });
-        }).pipe(this.#withSpan);
+        return this.#metrics.measure(effect).pipe(this.#withSpan);
     }
 
     startWorkers<S extends Schema.Constraint, Item, E, R, EDL = never, RDL = never>(
