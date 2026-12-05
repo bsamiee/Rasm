@@ -1,10 +1,11 @@
+import type { Report } from '@rasm/agent-report';
 import type { Editor } from '@rasm/shell/edit';
 import type { Invocation } from '@rasm/shell/invocation';
 import type { Script } from '@rasm/shell/script';
 import { Shell } from '@rasm/shell/shell';
 import { Array, Cause, Combiner, ConfigProvider, Data, Effect, Equal, Exit, type FileSystem, Filter, HashSet, Match, Number, Option, Order, Ordering, Path, Predicate, Record, Reducer, Ref, Stream, Struct } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
-import { Action, Decision, Outcome } from '#/action';
+import { Action } from '#/action';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,7 +13,23 @@ type Kind = Action['_tag'];
 type NonShell = Exclude<Kind, 'Shell'>;
 type Requirements = Shell | FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner;
 type Verdicts<V> = readonly V[] | Effect.Effect<readonly V[], Cause.YieldableError, Requirements>;
-type Said = Omit<Parameters<typeof Outcome.of>[1], 'reason'>;
+interface Finding {
+    readonly rules: Array.NonEmptyReadonlyArray<string>;
+    readonly subject: string;
+    readonly reason: string;
+    readonly values: Readonly<Record<string, string>>;
+    readonly next: Option.Option<NonNullable<Report['next']>>;
+}
+interface Reported {
+    readonly notes: readonly Finding[];
+    readonly faults: readonly string[];
+}
+type Decision = Data.TaggedEnum<{
+    Allow: Reported;
+    Deny: Reported & { readonly reasons: Array.NonEmptyReadonlyArray<Finding> };
+    Rewrite: Reported & { readonly action: Action; readonly rules: readonly string[] };
+}>;
+type Said = Pick<Finding, 'subject'> & { readonly values?: Finding['values']; readonly next?: NonNullable<Report['next']> };
 interface Denial extends Said {
     readonly deny: string;
 }
@@ -24,7 +41,7 @@ interface Note extends Said {
     readonly once: 'session' | 'agent' | 'call';
 }
 interface Heard {
-    readonly outcome: Outcome;
+    readonly outcome: Finding;
     readonly once: Note['once'];
 }
 interface Move extends Pick<typeof Action.cases.Shell.Type, 'run'> {
@@ -78,7 +95,7 @@ interface Result extends Pick<Tally, 'faults' | 'notes' | 'reasons'> {
 
 const byRun = Order.mapInput(Number.Order, ({ run }: Pick<typeof Action.cases.Shell.Type, 'run'>) => Action.cases.Shell.fields.run.literals.indexOf(run));
 const Tally = Struct.makeReducer({
-    reasons: Array.getReadonlyReducerConcat<Outcome>(),
+    reasons: Array.getReadonlyReducerConcat<Finding>(),
     notes: Array.getReadonlyReducerConcat<Heard>(),
     faults: Array.getReadonlyReducerConcat<string>(),
     edits: Array.getReadonlyReducerConcat<Edit & { readonly rule: string }>(),
@@ -95,14 +112,17 @@ const Compiled = Struct.makeReducer({
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Decision = Data.taggedEnum<Decision>();
 const Scope = Data.taggedEnum<Scope>();
 const scopes: Record<Tally['notes'][number]['once'], (heard: Pick<Action, 'agent'>) => Scope> = { session: () => Scope.Session(), agent: Scope.Agent, call: () => Scope.Call() };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Policy {
+    static readonly Decision = Decision;
+
     readonly #compiled: Compiled;
-    readonly #told = Ref.makeUnsafe(HashSet.empty<{ readonly said: Omit<Outcome, 'rules'>; readonly scope: Scope }>());
+    readonly #told = Ref.makeUnsafe(HashSet.empty<{ readonly said: Omit<Finding, 'rules'>; readonly scope: Scope }>());
 
     constructor(...tables: Table[]) {
         const rules = Record.filter(Record.makeReducerUnion<string, Table[string]>(Combiner.last()).combineAll(tables), Predicate.isNotNull);
@@ -154,6 +174,13 @@ class Policy {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const makeFinding = (rules: Array.NonEmptyReadonlyArray<string>, { subject, reason, values = {}, next }: Said & Pick<Finding, 'reason'>): Finding => ({
+    rules,
+    subject,
+    reason,
+    values,
+    next: Option.fromUndefinedOr(next),
+});
 const isFrom =
     (rules: readonly string[]) =>
     ({ outcome }: Heard): boolean =>
@@ -162,9 +189,9 @@ const withdraw = (rules: readonly string[], move: Move, fallback: Move): Move =>
 const message = <E>(cause: Cause.Cause<E>) => Cause.prettyErrors(cause).map(Struct.get('message')).join('; ');
 const evaluate = (rule: string) => {
     const lift = Match.type<Verdict<Kind> | FlagEdit>().pipe(
-        Match.when({ deny: Match.string }, ({ deny, ...said }): Partial<Tally> => ({ reasons: [Outcome.of([rule], { ...said, reason: deny })] })),
-        Match.when({ run: Match.string }, ({ run, note, ...said }): Partial<Tally> => ({ move: { run, notes: [{ outcome: Outcome.of([rule], { ...said, reason: note }), once: 'call' }] } })),
-        Match.when({ note: Match.string }, ({ note, once, ...said }): Partial<Tally> => ({ notes: [{ outcome: Outcome.of([rule], { ...said, reason: note }), once }] })),
+        Match.when({ deny: Match.string }, ({ deny, ...said }): Partial<Tally> => ({ reasons: [makeFinding([rule], { ...said, reason: deny })] })),
+        Match.when({ run: Match.string }, ({ run, note, ...said }): Partial<Tally> => ({ move: { run, notes: [{ outcome: makeFinding([rule], { ...said, reason: note }), once: 'call' }] } })),
+        Match.when({ note: Match.string }, ({ note, once, ...said }): Partial<Tally> => ({ notes: [{ outcome: makeFinding([rule], { ...said, reason: note }), once }] })),
         Match.when({ edit: Predicate.isFunction }, ({ edit }): Partial<Tally> => ({ edits: [{ rule, edit }] })),
         Match.when({ ensure: Match.defined }, (ensure): Partial<Tally> => ({ ensure: [ensure] })),
         Match.orElse((stated): Partial<Tally> => stated),
@@ -305,7 +332,7 @@ const decideShell = Effect.fnUntraced(function* <E, R>(action: Call['action'], r
         return Match.value({ denied: Array.isReadonlyArrayNonEmpty(sum.reasons), rewritten: Option.getOrUndefined(rewritten), cycled: new Set(sources).size < sources.length, endless: trail.length >= editors.length * Math.max(1, words) + 2, moved: held.move.run !== reached.run }).pipe(
             Match.when(
                 { denied: true },
-                () => [[{ ...held, notes: sum.notes, script, rules: [], reasons: Array.match(before, { onEmpty: () => sum.reasons, onNonEmpty: (rules) => [Outcome.of(rules, { subject: 'call', reason: 'refused after rewrite', values: { rewrite: script.source } }), ...sum.reasons] }) }], Option.none()] as const,
+                () => [[{ ...held, notes: sum.notes, script, rules: [], reasons: Array.match(before, { onEmpty: () => sum.reasons, onNonEmpty: (rules) => [makeFinding(rules, { subject: 'call', reason: 'refused after rewrite', values: { rewrite: script.source } }), ...sum.reasons] }) }], Option.none()] as const,
             ),
             Match.when({ rewritten: Match.defined, cycled: true }, () => revert(`undo each other (${sources.join(' then ')})`)),
             Match.when({ rewritten: Match.defined, endless: true }, () => revert(`never settle (${trail.length} rounds, last ${sources.at(-1)})`)),

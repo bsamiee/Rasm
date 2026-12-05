@@ -1,18 +1,8 @@
-import type { Report } from '@rasm/agent-report';
-import { type Array, Data, Option, Schema } from 'effect';
+import { Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Action = typeof Action.Type;
-interface Told {
-    readonly notes: readonly Outcome[];
-    readonly faults: readonly string[];
-}
-type Decision = Data.TaggedEnum<{
-    Allow: Told;
-    Deny: Told & { readonly reasons: Array.NonEmptyReadonlyArray<Outcome> };
-    Rewrite: Told & { readonly action: Action; readonly rules: readonly string[] };
-}>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,18 +17,7 @@ const Action = Schema.TaggedUnion({
     Spawn: { ...caller, prompt: Schema.String, model: Schema.Option(Schema.String) },
     Output: { ...caller, tool: Schema.String, text: Schema.String, readOnly: Schema.Boolean },
 });
-class Outcome extends Data.Class<{
-    readonly rules: Array.NonEmptyReadonlyArray<string>;
-    readonly subject: string;
-    readonly reason: string;
-    readonly values: Readonly<Record<string, string>>;
-    readonly next: Option.Option<NonNullable<Report['next']>>;
-}> {
-    static readonly of = (rules: Array.NonEmptyReadonlyArray<string>, { subject, reason, values = {}, next }: Pick<Outcome, 'subject' | 'reason'> & { readonly values?: Outcome['values']; readonly next?: NonNullable<Report['next']> }) =>
-        new Outcome({ rules, subject, reason, values, next: Option.fromUndefinedOr(next) });
-}
-const Decision = Data.taggedEnum<Decision>();
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Action, Decision, Outcome };
+export { Action };

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { type Action, Outcome } from '@rasm/agent-policy/action';
+import type { Action } from '@rasm/agent-policy/action';
 import { Policy, type Table } from '@rasm/agent-policy/policy';
 import { Shell } from '@rasm/shell/shell';
 import { Array, Cause, Deferred, Effect, Exit, Fiber, FileSystem, Layer, MutableRef, Option, Stream } from 'effect';
@@ -119,7 +119,10 @@ it.layer(Layer.provideMerge(Layer.effect(Shell, Shell.make({ processor })), laye
             assert.deepStrictEqual(told, [['each agent', 'the session', 'same'], [], ['each agent', 'same']]);
             assert.deepStrictEqual(forgotten, [['each agent', 'same'], []]);
             assert.deepStrictEqual(cleared, ['each agent', 'the session', 'same']);
-            assert.deepStrictEqual(moved.notes, [Outcome.of(['first'], { subject: 'sleep', reason: 'first' }), Outcome.of(['second'], { subject: 'sleep', reason: 'second' })]);
+            assert.deepStrictEqual(moved.notes, [
+                { rules: ['first'], subject: 'sleep', reason: 'first', values: {}, next: Option.none() },
+                { rules: ['second'], subject: 'sleep', reason: 'second', values: {}, next: Option.none() },
+            ]);
         }),
     );
     suite.effect('a later table replaces a row by name and removes one with null', () =>
@@ -127,7 +130,7 @@ it.layer(Layer.provideMerge(Layer.effect(Shell, Shell.make({ processor })), laye
             const policy = new Policy(stated, replaced);
             const refused = yield* policy.decide(shell('git revert HEAD'), environment());
             assert.deepStrictEqual([yield* ran(new Policy(stated), 'git stash'), yield* ran(policy, 'git stash')], [['Deny'], ['Allow']]);
-            assert.deepStrictEqual(refused, { _tag: 'Deny', reasons: [Outcome.of(['git.revert'], { subject: 'git revert', reason: 'is replaced', values: { instead: 'read the new row' } })], notes: [], faults: [] });
+            assert.deepStrictEqual(refused, { _tag: 'Deny', reasons: [{ rules: ['git.revert'], subject: 'git revert', reason: 'is replaced', values: { instead: 'read the new row' }, next: Option.none() }], notes: [], faults: [] });
         }),
     );
     suite.effect('a decision interrupted inside a rule ends interrupted and runs no later rule', () =>
@@ -143,7 +146,7 @@ it.layer(Layer.provideMerge(Layer.effect(Shell, Shell.make({ processor })), laye
         Effect.gen(function* () {
             const policy = new Policy(kinds);
             const refused = yield* policy.decide({ ...caller, _tag: 'Read', path: '/held' }, environment());
-            assert.deepStrictEqual(refused, { _tag: 'Deny', reasons: [Outcome.of(['look'], { subject: 'held file', reason: 'is held', values: { instead: 'read another' } })], notes: [], faults: [] });
+            assert.deepStrictEqual(refused, { _tag: 'Deny', reasons: [{ rules: ['look'], subject: 'held file', reason: 'is held', values: { instead: 'read another' }, next: Option.none() }], notes: [], faults: [] });
             assert.deepStrictEqual([policy.appliesTo('Read'), policy.appliesTo('Shell')], [true, false]);
         }),
     );

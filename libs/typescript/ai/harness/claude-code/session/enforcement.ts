@@ -1,5 +1,5 @@
-import { Action, Decision, type Outcome } from '@rasm/agent-policy/action';
-import type { Policy } from '@rasm/agent-policy/policy';
+import { Action } from '@rasm/agent-policy/action';
+import { Policy } from '@rasm/agent-policy/policy';
 import { Report } from '@rasm/agent-report';
 import { Shell } from '@rasm/shell/shell';
 import type { Frozen, NextBudget, ToolCallInput, ToolCallResult } from 'claude-code';
@@ -10,10 +10,14 @@ import type { Mod } from '#/mod';
 import { Bash } from '#/session/bash';
 import { Ledger } from '#/session/ledger';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Finding = ReturnType<typeof Policy.Decision.Allow>['notes'][number];
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const RESERVE = 500;
-const ALLOW = Decision.Allow({ notes: [], faults: [] });
+const ALLOW = Policy.Decision.Allow({ notes: [], faults: [] });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -37,9 +41,9 @@ const ToolCall = Schema.Union([
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const line = ({ subject, reason, values, next }: Outcome): Report['rows'][number] => ({ head: [subject], value: reason, facts: Record.collect(values, (label, value) => `${label} ${value}`), ...Option.getOrUndefined(Option.map(next, (call) => ({ call }))) });
-const report = (outcome: Outcome) => new Report({ rows: [line(outcome)] }).render();
-const attach = (result: ToolCallResult, notes: readonly Outcome[]): ToolCallResult => (result.deny !== undefined || notes.length === 0 ? result : { ...result, context: [...(result.context ?? []), ...notes.map(report)] });
+const line = ({ subject, reason, values, next }: Finding): Report['rows'][number] => ({ head: [subject], value: reason, facts: Record.collect(values, (label, value) => `${label} ${value}`), ...Option.getOrUndefined(Option.map(next, (call) => ({ call }))) });
+const report = (finding: Finding) => new Report({ rows: [line(finding)] }).render();
+const attach = (result: ToolCallResult, notes: readonly Finding[]): ToolCallResult => (result.deny !== undefined || notes.length === 0 ? result : { ...result, context: [...(result.context ?? []), ...notes.map(report)] });
 const decide = (policy: Policy, action: Action, budget: Option.Option<NextBudget>) =>
     Bash.use((bash) => bash.shell(action.agent)).pipe(
         Effect.flatMap(({ environment, path }) => Effect.provideService(policy.decide(action, environment), Path.Path, path)),
@@ -66,7 +70,7 @@ const monitor = Effect.fnUntraced(function* (e: Frozen<ToolCallInput>, command: 
 });
 const judge = Effect.fnUntraced(function* (policy: Policy, e: Frozen<ToolCallInput>, next: Proceed<'tool.call'>, action: Action) {
     const decision = yield* decide(policy, action, Option.some(next.budget));
-    const result: ToolCallResult = yield* Decision.$match(decision, {
+    const result: ToolCallResult = yield* Policy.Decision.$match(decision, {
         Deny: ({ reasons }) => Effect.succeed<ToolCallResult>({ deny: new Report({ rows: [{ head: ['call refused'], facts: ['none of it ran'] }, ...reasons.map(line)] }).render() }),
         Allow: () => next(e),
         Rewrite: ({ action: restated, rules }) =>
