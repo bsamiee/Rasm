@@ -7,9 +7,9 @@ import { UxpManifest } from '#/manifest.shared';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ADOBE: Partial<Record<NodeJS.Platform, (path: Path.Path) => Effect.Effect<string, Config.ConfigError>>> = {
-    darwin: (path) => Effect.sync(() => path.join(homedir(), 'Library', 'Application Support', 'Adobe')),
-    win32: (path) => Config.map(Config.String('APPDATA'), (roaming) => path.join(roaming, 'Adobe')),
+const ADOBE: Partial<Record<NodeJS.Platform, Effect.Effect<string, Config.ConfigError, Path.Path>>> = {
+    darwin: Path.Path.useSync((path) => path.join(homedir(), 'Library', 'Application Support', 'Adobe')),
+    win32: Path.Path.use((path) => Config.map(Config.String('APPDATA'), (roaming) => path.join(roaming, 'Adobe'))),
 };
 const MACHINE: Partial<Record<NodeJS.Platform, string>> = { darwin: '/Library/Application Support/Adobe' };
 const LOCAL_PLUGINS = '$localPlugins';
@@ -28,11 +28,7 @@ const PluginsInfo = Object.assign(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const adobeFolder = Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const resolve = yield* Effect.fromOption(Option.fromNullishOr(ADOBE[platform]), () => new Cause.NoSuchElementError(`${platform} holds no per-user Adobe folder`));
-    return yield* resolve(path);
-});
+const adobeFolder = Effect.flatten(Effect.fromOption(Option.fromNullishOr(ADOBE[platform]), () => new Cause.NoSuchElementError(`${platform} holds no per-user Adobe folder`)));
 const readRegistry = Effect.fnUntraced(function* (file: string) {
     const fs = yield* FileSystem.FileSystem;
     const text = yield* Effect.catchReason(fs.readFileString(file), 'PlatformError', 'NotFound', () => Effect.succeed(UNLISTED));
@@ -45,17 +41,15 @@ const planInstall = Effect.fnUntraced(function* ({ id, name, version, host }: ty
     const externalFolder = path.join(root, 'UXP', 'Plugins', 'External');
     const folderName = `${id}_${SemVer.format(version)}`;
     const readExternal = fs.readDirectory(externalFolder).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
-    const readPlan = UxpManifest.hosts[host.app].pluginsInfo ? Effect.asSome(readRegistry(registryFile)) : Effect.succeedNone;
-    const [registryState, folders] = yield* Effect.all([readPlan, readExternal], { concurrency: 'unbounded' });
+    const [registryState, folders] = yield* Effect.all([UxpManifest.hosts[host.app].pluginsInfo ? Effect.asSome(readRegistry(registryFile)) : Effect.succeedNone, readExternal], { concurrency: 'unbounded' });
     const target = path.join(externalFolder, folderName);
     const existing = Option.flatMap(registryState, ({ plugins }) => Array.findFirstWithIndex(plugins, ({ pluginId }) => pluginId === id));
-    const baseRow = { hostMinVersion: SemVer.format(host.minVersion), name, path: `${LOCAL_PLUGINS}/External/${folderName}`, pluginId: id, status: 'enabled', type: 'uxp', versionString: SemVer.format(version) };
     const registry = Option.map(registryState, ({ text, plugins }) => {
         const [previous, index] = Option.getOrElse(existing, () => [undefined, plugins.length] as const);
-        return { file: registryFile, text: applyEdits(text, modify(text, ['plugins', index], { ...previous, ...baseRow }, {})) };
+        const row = { ...previous, hostMinVersion: SemVer.format(host.minVersion), name, path: `${LOCAL_PLUGINS}/External/${folderName}`, pluginId: id, status: 'enabled', type: 'uxp', versionString: SemVer.format(version) };
+        return { file: registryFile, text: applyEdits(text, modify(text, ['plugins', index], row, {})) };
     });
-    const registeredPath = Option.flatMapNullishOr(existing, ([row]) => row.path);
-    const earlier = [...folders.filter((each) => each.startsWith(`${id}_`)).map((each) => path.join(externalFolder, each)), ...Option.toArray(Option.map(registeredPath, (entryPath) => entryPath.replace(LOCAL_PLUGINS, path.dirname(externalFolder)))), path.join(root, 'CEP', 'extensions', id)];
+    const earlier = [...folders.filter((each) => each.startsWith(`${id}_`)).map((each) => path.join(externalFolder, each)), ...Option.toArray(Option.flatMapNullishOr(existing, ([row]) => row.path?.replace(LOCAL_PLUGINS, () => path.dirname(externalFolder)))), path.join(root, 'CEP', 'extensions', id)];
     return { target, registry, earlier: Array.dedupe(earlier).filter((entryPath) => path.relative(entryPath, target) !== '') };
 });
 const listInstalled = Effect.fnUntraced(function* (app: UxpManifest['host']['app']) {

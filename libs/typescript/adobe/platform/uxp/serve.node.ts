@@ -50,16 +50,14 @@ const decodeFrame = (text: string) => Effect.catchTag(Effect.map(Schema.decodeEf
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const serve = Effect.fn('serve')(function* (folder: string, { answerTimeout = '5 seconds', reloadDebounce = '1 second' }: { readonly answerTimeout?: Duration.Input | undefined; readonly reloadDebounce?: Duration.Input | undefined } = {}) {
+const serve = Effect.fn('serve')(function* (folder: string, { answerTimeout, reloadDebounce }: { readonly answerTimeout: Duration.Duration; readonly reloadDebounce: Duration.Duration }) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const timeout = Duration.fromInputUnsafe(answerTimeout);
-    const readManifest = Effect.flatMap(fs.readFileString(path.join(folder, UxpManifest.file)), Schema.decodeEffect(UxpManifest.Package));
     const readPrefs = UxpPackage.adobeFolder.pipe(
         Effect.flatMap((adobe) => fs.readFileString(path.join(adobe, ...SERVICE.prefs))),
         Effect.flatMap(Schema.decodeEffect(Prefs)),
         Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({ port: SERVICE.port })),
     );
-    const [{ id: plugin, host }, { port }] = yield* Effect.all([readManifest, readPrefs], { concurrency: 'unbounded' });
+    const [{ id: plugin, host }, { port }] = yield* Effect.all([Effect.flatMap(fs.readFileString(path.join(folder, UxpManifest.file)), Schema.decodeEffect(UxpManifest.Package)), readPrefs], { concurrency: 'unbounded' });
     const service = new URL(SERVICE.path, `ws://${Host.formatHostPort(Host.hostPortUnsafe(SERVICE.server, port))}`).href;
     const unavailable = HostError.of({ _tag: 'Unavailable' }, `UXP Developer Tools at ${service}`);
     const socket = yield* Effect.provide(Socket.makeWebSocket(service), Socket.layerWebSocketConstructorGlobal);
@@ -70,7 +68,7 @@ const serve = Effect.fn('serve')(function* (folder: string, { answerTimeout = '5
         const [requestId, answer] = yield* Effect.all([nextRequestId, Deferred.make<typeof Reply.Type>()]);
         const reply = yield* Effect.acquireUseRelease(
             Ref.update(pending, HashMap.set(requestId, answer)),
-            () => Effect.andThen(sendPluginAction(requestId, client, action, fields), Deferred.await(answer)).pipe(Effect.timeoutOrElse({ duration: timeout, orElse: () => new Cause.TimeoutError(`Plugin/${action} unanswered within ${Duration.format(timeout)}`) })),
+            () => Effect.andThen(sendPluginAction(requestId, client, action, fields), Deferred.await(answer)).pipe(Effect.timeoutOrElse({ duration: answerTimeout, orElse: () => new Cause.TimeoutError(`Plugin/${action} unanswered within ${Duration.format(answerTimeout)}`) })),
             () => Ref.update(pending, HashMap.remove(requestId)),
         );
         return yield* Option.match(reply.error, { onNone: () => Effect.succeed(reply), onSome: HostError.refused(`Plugin/${action}`) });
@@ -87,22 +85,18 @@ const serve = Effect.fn('serve')(function* (folder: string, { answerTimeout = '5
             Effect.flatMap(Schema.decodeUnknownEffect(LoadReply)),
             Effect.tap(({ pluginSessionId }) => Ref.update(activeSessions, HashMap.set(client, { client, app, id: pluginSessionId }))),
             Effect.andThen(Effect.logInfo(`${plugin} reloaded in ${app.appName}`)),
-            Effect.catchCause((cause) => Effect.logError(`${plugin} failed to reload in ${app.appName}`, cause)),
+            Effect.ignoreCause({ log: 'Error', message: `${plugin} failed to reload in ${app.appName}` }),
         );
     const unloadSession = ({ client, id }: Session) => Effect.flatMap(nextRequestId, (requestId) => Effect.ignore(sendPluginAction(requestId, client, 'unload', { pluginSessionId: id })));
     const handleFrame = Frame.to.match({
-        reply: (frame) =>
-            Ref.get(pending).pipe(
-                Effect.map(HashMap.get(frame.requestId)),
-                Effect.flatMap(
-                    Option.match({
-                        onNone: () => Effect.logDebug('ignored reply with no pending request').pipe(Effect.annotateLogs({ requestId: frame.requestId })),
-                        onSome: (answer) => Deferred.succeed(answer, frame),
-                    }),
-                ),
-            ),
+        reply: Effect.fnUntraced(function* (frame) {
+            return yield* Option.match(HashMap.get(yield* Ref.get(pending), frame.requestId), {
+                onNone: () => Effect.logDebug('ignored reply with no pending request').pipe(Effect.annotateLogs({ requestId: frame.requestId })),
+                onSome: (answer) => Deferred.succeed(answer, frame),
+            });
+        }),
         didCompleteConnection: () => Effect.andThen(ready.open, Effect.logInfo(`connected to UXP Developer Tools at ${service}, loading ${plugin} into ${host.app} hosts`)),
-        didAddRuntimeClient: ({ id, app }) => (app.appId === host.app ? FiberMap.run(loaders, id, loadPlugin(id, app).pipe(Effect.tapCause((cause) => Effect.logError(`${plugin} failed to load in ${app.appName}`, cause)))).pipe(Effect.asVoid) : Effect.void),
+        didAddRuntimeClient: ({ id, app }) => (app.appId === host.app ? FiberMap.run(loaders, id, loadPlugin(id, app).pipe(Effect.ignoreCause({ log: 'Error', message: `${plugin} failed to load in ${app.appName}` }))).pipe(Effect.asVoid) : Effect.void),
         didRemoveRuntimeClient: ({ id, app }) => (app.appId === host.app ? FiberMap.remove(loaders, id).pipe(Effect.andThen(Ref.update(activeSessions, HashMap.remove(id))), Effect.andThen(Effect.logInfo(`${app.appName} disconnected`))) : Effect.void),
         didPluginUnloaded: ({ plugin: { pluginId, hostPlugInSessionId, appInfo } }) =>
             pluginId === plugin

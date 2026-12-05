@@ -65,21 +65,12 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
                 },
                 (effect) => effect.pipe(logFailure, Effect.forkScoped, Effect.asVoid),
             );
-            const [runningCommands, panelHandlers] = yield* Effect.all([
-                FiberMap.make<string, unknown, F>(),
-                Effect.all(
-                    Record.map(
-                        panels,
-                        Effect.fnUntraced(function* (body) {
-                            const slot = yield* ScopedRef.fromAcquire(Effect.void);
-                            return {
-                                show: (root?: unknown): Promise<void> => runPanel(Effect.flatMap(decodeElement(root), (element) => ScopedRef.set(slot, mountPanel(body, element)))),
-                                hide: (): Promise<void> => runPanel(ScopedRef.set(slot, Effect.void)),
-                            };
-                        }),
-                    ),
-                ),
-            ]).pipe(Scope.provide(runtime.scope));
+            const makePanel = (body: (typeof panels)[string]) =>
+                Effect.map(ScopedRef.fromAcquire(Effect.void), (slot) => ({
+                    show: (root?: unknown): Promise<void> => runPanel(Effect.flatMap(decodeElement(root), (element) => ScopedRef.set(slot, mountPanel(body, element)))),
+                    hide: (): Promise<void> => runPanel(ScopedRef.set(slot, Effect.void)),
+                }));
+            const [runningCommands, panelHandlers] = yield* Effect.all([FiberMap.make<string, unknown, F>(), Effect.all(Record.map(panels, makePanel))]).pipe(Scope.provide(runtime.scope));
             const commandHandlers = Record.map(commands, (command, id) => ({
                 run: () => runtime.runPromise(FiberMap.run(runningCommands, id, logFailure(command)).pipe(Effect.flatMap(Fiber.join))),
                 cancel: () => runtime.runPromise(FiberMap.remove(runningCommands, id)),

@@ -15,9 +15,7 @@ import { UxpManifest } from '#/manifest.shared';
 
 const HOST_MODULE = /^adobe:/u;
 const SCALES = [1, 2];
-const DEFAULT_MARK = fileURLToPath(import.meta.resolve('#/icons/mark.svg'));
-const ENCODING_MODULE = fileURLToPath(import.meta.resolve('@exodus/bytes/encoding-lite.js'));
-const ENCODING_INJECT = Record.map({ TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream }, (_, name): [string, string] => [ENCODING_MODULE, name]);
+const ENCODING_INJECT = Record.map({ TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream }, (_, name): [string, string] => [fileURLToPath(import.meta.resolve('@exodus/bytes/encoding-lite.js')), name]);
 const TONES = Array.groupBy(Struct.keys(UxpManifest.themes), (theme): string => UxpManifest.themes[theme]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -36,7 +34,7 @@ const renderIcons = (app: UxpManifest['host']['app'], species: keyof typeof UxpM
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const uxpConfig = ({ link, mark = DEFAULT_MARK }: { readonly link?: URL | undefined; readonly mark?: string | undefined } = {}): UserConfig => {
+const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mark.svg')) }: { readonly link?: URL | undefined; readonly mark?: string | undefined } = {}): UserConfig => {
     const linkEdits: readonly (readonly [JSONPath, unknown])[] =
         link === undefined
             ? []
@@ -78,9 +76,8 @@ const uxpConfig = ({ link, mark = DEFAULT_MARK }: { readonly link?: URL | undefi
                             Array.findFirst(Record.values(bundle), (chunk) => chunk.type === 'chunk' && chunk.isEntry),
                             () => new Cause.NoSuchElementError('UXP bundle emits no entry chunk'),
                         );
-                        const isPanel = UxpManifest.fields.entrypoints.value.guards.panel;
                         const plugin = renderIcons(host.app, 'pluginList', 'plugin', path.resolve(root, mark));
-                        const panels = Array.filterMap(entrypoints, (entrypoint, index) => (isPanel(entrypoint) ? Result.succeed({ index, icons: renderIcons(host.app, 'toolbar', entrypoint.id, path.join(root, 'icons', `${entrypoint.id}.svg`)) }) : Result.failVoid));
+                        const panels = Array.filterMap(entrypoints, (entrypoint, index) => (UxpManifest.fields.entrypoints.value.guards.panel(entrypoint) ? Result.succeed({ index, icons: renderIcons(host.app, 'toolbar', entrypoint.id, path.join(root, 'icons', `${entrypoint.id}.svg`)) }) : Result.failVoid));
                         const edits: readonly (readonly [JSONPath, unknown])[] = [
                             [['main'], entry.fileName],
                             [['icons'], Array.map(plugin, Struct.get('row'))],
@@ -89,7 +86,7 @@ const uxpConfig = ({ link, mark = DEFAULT_MARK }: { readonly link?: URL | undefi
                             ...linkEdits,
                         ];
                         const icons = yield* Effect.forEach([...plugin, ...Array.flatMap(panels, Struct.get('icons'))], Struct.get('files'), { concurrency: 'unbounded' });
-                        this.emitFile({ type: 'asset', fileName: UxpManifest.file, source: Array.reduce(edits, source, (text, [jsonPath, value]) => applyEdits(text, modify(text, jsonPath, value, { formattingOptions: { insertSpaces: true, tabSize: 4 } }))) });
+                        this.emitFile({ type: 'asset', fileName: UxpManifest.file, source: edits.reduce((text, [jsonPath, value]) => applyEdits(text, modify(text, jsonPath, value, { formattingOptions: { insertSpaces: true, tabSize: 4 } })), source) });
                         Array.flatten(icons).forEach((file) => {
                             this.emitFile({ type: 'asset', ...file });
                         });
