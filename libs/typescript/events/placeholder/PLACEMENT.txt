@@ -1,0 +1,2 @@
+Transport-agnostic event specifications, envelope standards, and schema contracts naming no broker or vendor join here
+Each standard or contract domain takes a folder of its own beside cloudevents and contracts, portable across runtimes where possible
