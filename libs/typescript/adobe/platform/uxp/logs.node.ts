@@ -29,8 +29,8 @@ const findUxpLogs = Effect.fnUntraced(function* ({ name, version }: { readonly n
         return Array.empty<{ readonly url: URL; readonly glob: string }>();
     }
     const hostFolder = join(root, Array.max(matches, Order.mapInput(Order.Number, String.length)));
-    const versionFolder = Option.map(version, (release) => join(hostFolder, release.split('.').slice(0, 2).join('.'))).pipe(Option.filter((candidate) => candidate !== hostFolder));
-    const folder = Option.isSome(versionFolder) && (yield* files.exists(versionFolder.value)) ? versionFolder.value : hostFolder;
+    const versionFolder = Option.map(version, (release) => join(hostFolder, release.split('.', 2).join('.'))).pipe(Option.filter((candidate) => candidate !== hostFolder));
+    const folder = Option.getOrElse(yield* Effect.findFirst(Option.toArray(versionFolder), files.exists), () => hostFolder);
     return [{ url: pathToFileURL(folder), glob: GLOB }];
 });
 

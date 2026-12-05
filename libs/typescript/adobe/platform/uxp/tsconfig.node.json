@@ -1,8 +1,8 @@
 {
-    "extends": "./tsconfig.json",
+    "extends": "../../../../../tsconfig.base.json",
     "compilerOptions": {
         "types": ["node"]
     },
     "include": ["**/*.node.ts"],
-    "references": [{ "path": "./tsconfig.shared.json" }, { "path": "../../../graphics/icons" }, { "path": "../../../developer/vite" }]
+    "references": [{ "path": "./tsconfig.shared.json" }, { "path": "../object-model/tsconfig.lib.json" }, { "path": "../../../graphics/icons" }, { "path": "../../../developer/vite" }]
 }
