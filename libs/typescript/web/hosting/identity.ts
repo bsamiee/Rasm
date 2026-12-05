@@ -1,4 +1,4 @@
-import { Cause, Config, Context, Effect, Layer, Option, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
+import { Cause, Config, Context, Effect, Function, Layer, Option, Predicate, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
 import { SecureRandom, Signature } from 'effect/crypto';
 import { FetchHttpClient, Headers, HttpMethod, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { HttpApiError } from 'effect/http-api';
@@ -48,16 +48,14 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/identity',
         const [configured, addresses] = yield* Effect.all([Config.option(Config.schema(AccessJson, ENV.access)), Config.schema(Addresses, ENV.allowed).pipe(Config.withDefault(allowed))]);
         const normalized = new Set(addresses.map(String.toLowerCase));
         if (Option.isSome(configured)) {
-            const source = configured.value;
-            const read = yield* Access.match(source, {
-                Cloudflare: verifyCloudflare,
-                Forwarded: (names) => Effect.succeed(User.pipe(Schema.encodeKeys(Struct.pick(names, ['id', 'email'])), HttpServerRequest.schemaHeaders)),
+            const { read, logout } = yield* Access.match(configured.value, {
+                Cloudflare: (cloudflare) => Effect.map(verifyCloudflare(cloudflare), (verify) => ({ read: verify, logout: CLOUDFLARE.logout })),
+                Forwarded: ({ id, email, logout: signOut }) => Effect.succeed({ read: User.pipe(Schema.encodeKeys({ id, email }), HttpServerRequest.schemaHeaders), logout: signOut }),
             });
-            const logout = source._tag === 'Cloudflare' ? CLOUDFLARE.logout : source.logout;
             const routes = Layer.mergeAll(HttpRouter.add('*', Session.paths.signin, redirectBack), HttpRouter.add('*', Session.paths.signout, noStore(HttpServerResponse.redirect(logout))));
             return { read: resolveUser(read), allowed: normalized, routes };
         }
-        if ((import.meta.env as ImportMetaEnv | undefined)?.DEV === true) {
+        if (Predicate.hasProperty(import.meta, 'env') && Predicate.hasProperty(import.meta.env, 'DEV') && import.meta.env.DEV) {
             const readCookie = HttpServerRequest.schemaCookies(DevelopmentCookie).pipe(Effect.map(Struct.get(DEVELOPMENT.cookie)));
             const routes = Layer.mergeAll(
                 HttpRouter.add('GET', Session.paths.signin, noStore(HttpServerResponse.html(DEVELOPMENT.page))),
@@ -84,15 +82,14 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/identity',
     static readonly layer = (allowed: readonly string[]) => Layer.effect(Identity, Identity.make(allowed));
     static readonly routes = Layer.unwrap(Effect.map(Identity, Struct.get('routes')));
     static readonly user = Identity.use(({ read }) => read);
-    static readonly session: Effect.Effect<typeof Session.Type, HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.use(
-        Effect.fnUntraced(function* ({ read, allowed }) {
-            const signed = yield* read;
-            if (Option.isNone(signed)) {
-                return 'signedOut' as const;
-            }
-            return Option.exists(signed.value.email, (email) => allowed.has(String.toLowerCase(email))) ? ('allowed' as const) : ('signedIn' as const);
-        }),
-    ).pipe(Effect.withSpan('Identity.session'));
+    static readonly session: Effect.Effect<typeof Session.Type, HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Effect.gen(function* () {
+        const { read, allowed } = yield* Identity;
+        const signed = yield* read;
+        if (Option.isNone(signed)) {
+            return 'signedOut';
+        }
+        return Option.exists(signed.value.email, (email) => allowed.has(String.toLowerCase(email))) ? 'allowed' : 'signedIn';
+    }).pipe(Effect.withSpan('Identity.session'));
     static readonly env = Effect.fnUntraced(function* (access: typeof Access.Encoded, allowed?: readonly string[]) {
         const decoded = yield* Schema.decodeEffect(Access)(access);
         const serialized = yield* Schema.encodeEffect(AccessJson)(decoded);
@@ -106,27 +103,34 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/identity',
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const redirectBack = Effect.gen(function* () {
-    const returned = yield* Session.ReturnTo.pipe(HttpServerRequest.schemaSearchParams, Effect.option);
-    const parsed = Option.flatMapNullishOr(returned, ({ return_to }) => URL.parse(return_to, LOCAL_ORIGIN));
-    const safe = Option.filter(parsed, ({ origin, pathname }) => origin === LOCAL_ORIGIN && !pathname.startsWith('//'));
-    const location = Option.match(safe, { onNone: () => '/', onSome: ({ pathname, search, hash }) => `${pathname}${search}${hash}` });
-    return noStore(HttpServerResponse.redirect(location));
-});
+const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe(
+    Effect.option,
+    Effect.map(
+        Function.flow(
+            Option.flatMapNullishOr(({ return_to }) => URL.parse(return_to, LOCAL_ORIGIN)),
+            Option.filter(({ origin, pathname }) => origin === LOCAL_ORIGIN && !pathname.startsWith('//')),
+            Option.match({ onNone: () => '/', onSome: ({ pathname, search, hash }) => `${pathname}${search}${hash}` }),
+            HttpServerResponse.redirect,
+            noStore,
+        ),
+    ),
+);
 const verifyCloudflare = ({ teamDomain, audience }: typeof Access.cases.Cloudflare.Type) =>
     Effect.map(
-        Layer.build(Layer.mergeAll(Jwks.layerRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: 'manual' }))), Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)))),
+        Layer.build(Layer.mergeAll(Jwks.layerRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Layer.provide(FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: 'manual' }))))), Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)))),
         (keys) =>
-            Effect.gen(function* () {
-                const request = yield* HttpServerRequest.HttpServerRequest;
-                const header = Headers.get(request.headers, CLOUDFLARE.header);
-                const token = yield* Effect.fromOption(Option.isSome(header) ? header : Record.get(request.cookies, CLOUDFLARE.cookie));
-                if (token.length > CLOUDFLARE.maxTokenLength) {
-                    return yield* new Cause.NoSuchElementError();
-                }
-                const verified = yield* Jwt.verifyWithKeySet(Claims, token, { issuer: teamDomain.origin, audience, algorithms: [CLOUDFLARE.algorithm], requiredClaims: ['exp'] }).pipe(Effect.provideContext(keys));
-                return verified.claims;
-            }),
+            HttpServerRequest.HttpServerRequest.pipe(
+                Effect.flatMap(({ headers, cookies }) =>
+                    Headers.get(headers, CLOUDFLARE.header).pipe(
+                        Option.orElse(() => Record.get(cookies, CLOUDFLARE.cookie)),
+                        Option.filter((value) => value.length <= CLOUDFLARE.maxTokenLength),
+                        Effect.fromOption,
+                    ),
+                ),
+                Effect.flatMap((token) => Jwt.verifyWithKeySet(Claims, token, { issuer: teamDomain.origin, audience, algorithms: [CLOUDFLARE.algorithm], requiredClaims: ['exp'] })),
+                Effect.map(Struct.get('claims')),
+                Effect.provideContext(keys),
+            ),
     );
 const resolveUser = (read: Effect.Effect<typeof User.Type, Cause.NoSuchElementError | Schema.SchemaError | JoseError.JoseError, HttpServerRequest.HttpServerRequest>) =>
     read.pipe(
