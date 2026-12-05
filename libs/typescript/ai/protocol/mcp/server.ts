@@ -145,21 +145,23 @@ class Server extends Context.Service<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [MIDDLEWARE]
+
 const operationMetrics = OperationMetrics.make({
     duration: {
         name: METRIC_MCP_SERVER_OPERATION_DURATION,
-        description: 'Seconds',
+        description: 'MCP request or notification duration as observed on the receiver from the time it was received until the result or ack is sent.',
         boundaries: [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 120, 300],
     },
-    exitAttributes: (exit) =>
-        Exit.match(exit, {
-            onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: 'tool_error' } : {}),
-            onFailure: (cause) =>
-                Option.match(Option.filter(Cause.findErrorOption(cause), isCodedError), {
-                    onNone: () => OperationMetrics.failureAttributes(exit),
-                    onSome: ({ code }) => ({ [ATTR_ERROR_TYPE]: `${code}` }),
-                }),
+    exitAttributes: Exit.match({
+        onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: 'tool_error' } : {}),
+        onFailure: (cause) => ({
+            [ATTR_ERROR_TYPE]: Option.match(Option.filter(Cause.findErrorOption(cause), isCodedError), {
+                onNone: () => OperationMetrics.errorType(cause),
+                onSome: ({ code }) => `${code}`,
+            }),
         }),
+    }),
 });
 const operations: Readonly<Partial<Record<McpServer.MiddlewareMethod, (target: string) => Readonly<Record<string, string>>>>> = {
     'tools/call': (target) => ({ [ATTR_GEN_AI_TOOL_NAME]: target, [ATTR_GEN_AI_OPERATION_NAME]: GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL }),
@@ -168,11 +170,13 @@ const operations: Readonly<Partial<Record<McpServer.MiddlewareMethod, (target: s
     'completion/complete': () => ({}),
 };
 const handleMiddleware = McpServer.middleware<{ provides: Handle }>()((effect) => Effect.provideService(effect, Handle, handleState));
-const metricsMiddleware = McpServer.middleware((effect, { method, target }) =>
-    UndefinedOr.match(operations[method], {
-        onUndefined: () => effect,
-        onDefined: (attributing) => operationMetrics.measure(effect, { [ATTR_MCP_METHOD_NAME]: method, ...attributing(target) }),
-    }),
+const metricsMiddleware = McpServer.middleware(
+    (effect, { method, target }) =>
+        UndefinedOr.match(operations[method], {
+            onUndefined: () => effect,
+            onDefined: (attributing) => operationMetrics.measure(effect, { [ATTR_MCP_METHOD_NAME]: method, ...attributing(target) }),
+        }),
+    { global: true },
 );
 const rankCompletions =
     <C, R>(complete: (input: string, context: C) => Effect.Effect<McpSchema.CompleteResult, McpSchema.InternalError, R>) =>
@@ -186,7 +190,6 @@ const hostValidation = (allowed: ReadonlySet<string>) => {
     return HttpRouter.middleware((next) => HttpServerRequest.HttpServerRequest.use((request) => (Option.exists(HttpServerRequest.toURL(request), isAllowed) ? next : Effect.succeed(HttpServerResponse.empty({ status: 403 })))), { global: true });
 };
 const notFoundError = () => HttpApiError.NotFound.make();
-const pressError = (error: Cause.NoSuchElementError | Cause.UnknownError) => (Cause.isUnknownError(error) ? HttpApiError.ServiceUnavailable.make() : HttpApiError.NotFound.make());
 const handlesApiLayer = (served: Server['Service']) =>
     HttpApiBuilder.layer(HandlesApi).pipe(
         Layer.provide(
@@ -194,7 +197,11 @@ const handlesApiLayer = (served: Server['Service']) =>
                 handlers.handleAll({
                     bind: () => served.bind,
                     poll: ({ params, query }) => Effect.mapError(served.poll(params.handle, query), notFoundError),
-                    press: ({ params }) => served.press(params.handle, params.key).pipe(Effect.tapErrorTag('UnknownError', Effect.logWarning), Effect.mapError(pressError)),
+                    press: ({ params }) =>
+                        served.press(params.handle, params.key).pipe(
+                            Effect.tapErrorTag('UnknownError', Effect.logWarning),
+                            Effect.mapError((error) => (Cause.isUnknownError(error) ? HttpApiError.ServiceUnavailable.make() : HttpApiError.NotFound.make())),
+                        ),
                     release: ({ params }) => Effect.mapError(served.release(params.handle), notFoundError),
                 }),
             ),
@@ -306,15 +313,19 @@ const endCall = (row: TxSubscriptionRef.TxSubscriptionRef<HandleState>, limit: n
             const after = { ...before, ...change };
             yield* TxRef.set(callEnd, after);
             const completed = Option.filter(Option.all({ exit: after.exit, own: after.detached }), () => Option.isNone(before.exit) || Option.isNone(before.detached));
-            yield* Option.match(completed, {
-                onSome: ({ exit, own }) =>
-                    Exit.isFailure(exit) && Option.exists(Cause.findErrorOption(exit.cause), Cause.isNoSuchElementError) ? TxSubscriptionRef.update(row, removeRunning(own.call)) : Effect.flatMap(nextSequence, (sequence) => TxSubscriptionRef.update(row, recordCompletion(limit, sequence, own, exit))),
-                onNone: () =>
-                    Option.match(
-                        Option.filter(after.detached, () => Option.isNone(after.exit)),
-                        { onNone: () => Effect.void, onSome: (own) => TxSubscriptionRef.update(row, attachRunning(own)) },
-                    ),
-            });
+            if (Option.isSome(completed)) {
+                const { exit, own } = completed.value;
+                if (Exit.isFailure(exit) && Option.exists(Cause.findErrorOption(exit.cause), Cause.isNoSuchElementError)) {
+                    yield* TxSubscriptionRef.update(row, removeRunning(own.call));
+                    return;
+                }
+                const sequence = yield* nextSequence;
+                yield* TxSubscriptionRef.update(row, recordCompletion(limit, sequence, own, exit));
+                return;
+            }
+            if (Option.isSome(after.detached) && Option.isNone(after.exit)) {
+                yield* TxSubscriptionRef.update(row, attachRunning(after.detached.value));
+            }
         }),
     );
 const takePending = (budget: number) => (held: HandleState) => {
@@ -358,9 +369,9 @@ const buildCallResult = Effect.fnUntraced(function* (outcome: McpSchema.CallTool
 
 const lookupHandle = (live: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, TxSubscriptionRef.TxSubscriptionRef<HandleState>>>) =>
     Effect.fnUntraced(function* (id: string) {
-        const entry = yield* Effect.all({ id: Effect.succeed(id), row: TxSubscriptionRef.make(EMPTY_HANDLE), fibers: FiberSet.make() });
-        yield* Effect.acquireRelease(TxSubscriptionRef.update(live, Record.set(id, entry.row)), () => TxSubscriptionRef.update(live, Record.remove(id)));
-        return entry;
+        const [row, fibers] = yield* Effect.all([TxSubscriptionRef.make(EMPTY_HANDLE), FiberSet.make()]);
+        yield* Effect.acquireRelease(TxSubscriptionRef.update(live, Record.set(id, row)), () => TxSubscriptionRef.update(live, Record.remove(id)));
+        return { id, row, fibers };
     });
 const restoreEntry = (handles: RcMap.RcMap<string, Effect.Success<ReturnType<ReturnType<typeof lookupHandle>>>>) =>
     Effect.fnUntraced(function* ({ handle, body }: HandleStore['entries'][number]) {
@@ -414,7 +425,7 @@ const openServerState = Effect.fnUntraced(function* ({
     const nextSequence = TxRef.modify(sequence, (count) => [count + 1, count + 1]);
     yield* Effect.forEach(Array.flatten(interrupted), interruptRestored(limit, nextSequence), { discard: true });
     const key = yield* Effect.orDie(Jwk.importSecret(store.secret, 'dir'));
-    yield* Layer.build(metricsMiddleware.layerGlobal);
+    yield* Layer.build(metricsMiddleware);
     const retentionText = Duration.format(retention);
     const handleArgument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle a result gave, omit to start one; a handle idle for ${retentionText} ends` })) });
     const handleProperties = Record.map(handleArgument.fields, (field) => Schema.toJsonSchemaDocument(field).schema);
