@@ -22,6 +22,7 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <os/log.h>
+#include <paths.h>
 #include <sys/errno.h>
 #include <sys/proc.h>
 #include <sys/proc_info.h>
@@ -36,7 +37,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <format>
 #include <print>
 #include <span>
@@ -49,10 +49,31 @@
 
 #define FORMAT "%{public}s"
 
+static_assert(sizeof(void*) == 8, "node:ffi pointers require 64-bit Darwin");
+static_assert(sizeof(CFIndex) == 8 && sizeof(mach_port_t) == 4 && sizeof(pid_t) == 4, "Darwin FFI scalar widths mismatch");
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+namespace {
+
+struct SectionLocation {
+    std::string_view segment;
+    std::string_view section;
+};
+
+struct OsLogDescriptor {
+    std::ptrdiff_t argument_offset;
+    std::array<std::uint8_t, __builtin_os_log_format_buffer_size(FORMAT, static_cast<const char*>(FORMAT))> buffer;
+};
+
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+namespace {
+
 template <typename Type>
-consteval auto type_name() -> std::string_view {
+consteval auto type_name() noexcept -> std::string_view {
     using Plain = std::remove_cv_t<Type>;
     if constexpr (std::is_void_v<Plain>) {
         return "void";
@@ -74,10 +95,23 @@ consteval auto type_name() -> std::string_view {
 }
 
 template <typename Field>
-consteval auto cstring_size() -> std::size_t {
+consteval auto cstring_size() noexcept -> std::size_t {
     static_assert(std::is_bounded_array_v<Field> && std::is_same_v<std::remove_cv_t<std::remove_extent_t<Field>>, char>, "CSTRING requires a bounded char array");
     return sizeof(Field);
 }
+
+consteval auto split_section(const std::string_view location) noexcept -> SectionLocation {
+    const auto first = location.find(',');
+    if (first == std::string_view::npos) {
+        return {.segment = {}, .section = {}};
+    }
+    const auto second = location.find(',', first + 1);
+    const auto end = second == std::string_view::npos ? location.size() : second;
+    return {.segment = location.substr(0, first), .section = location.substr(first + 1, end - first - 1)};
+}
+
+constexpr SectionLocation os_log_section = split_section(OS_LOG_STRING_SECTION);
+static_assert(!os_log_section.segment.empty() && !os_log_section.section.empty(), "OS_LOG_STRING_SECTION must name segment,section");
 
 auto entry(const std::string_view name, const std::string_view value) -> std::string { return std::format("{:?}: {}", name, value); }
 
@@ -98,10 +132,22 @@ auto number(const Value value) -> std::string {
 auto text(const std::string_view value) -> std::string { return std::format("{:?}", value); }
 
 auto text(const CFStringRef value) -> std::string {
+    const CFIndex length = CFStringGetLength(value);
+    if (length < 0) {
+        __builtin_verbose_trap("sdk", "CFStringGetLength returned a negative length");
+    }
+    CFIndex used = 0;
+    const CFRange range = CFRangeMake(0, length);
+    if (CFStringGetBytes(value, range, kCFStringEncodingUTF8, 0, false, nullptr, 0, &used) != length || used < 0) {
+        __builtin_verbose_trap("sdk", "CFStringGetBytes holds no UTF-8 spelling of a key");
+    }
     std::string spelling;
-    spelling.resize_and_overwrite(CFStringGetMaximumSizeForEncoding(CFStringGetLength(value), kCFStringEncodingUTF8) + 1, [value](char* const bytes, const std::size_t size) {
-        return CFStringGetCString(value, bytes, static_cast<CFIndex>(size), kCFStringEncodingUTF8) ? std::strlen(bytes)
-                                                                                                   : (__builtin_verbose_trap("sdk", "CFStringGetCString holds no UTF-8 spelling of a key"), 0UZ);
+    spelling.resize_and_overwrite(static_cast<std::size_t>(used), [value, range, length](char* const bytes, const std::size_t size) {
+        CFIndex written = 0;
+        if (CFStringGetBytes(value, range, kCFStringEncodingUTF8, 0, false, reinterpret_cast<UInt8*>(bytes), static_cast<CFIndex>(size), &written) != length || written < 0) {
+            __builtin_verbose_trap("sdk", "CFStringGetBytes failed to write UTF-8 key");
+        }
+        return static_cast<std::size_t>(written);
     });
     return text(spelling);
 }
@@ -113,6 +159,22 @@ auto signature(Result (*)(Parameters...)) -> std::string {
 
 template <typename Result, typename... Parameters>
 auto signature(Result (*)(Parameters..., ...)) -> std::string = delete("node:ffi calls no variadic function");
+
+auto os_log_descriptor() noexcept -> OsLogDescriptor {
+    const char* const argument = FORMAT;
+    OsLogDescriptor descriptor{.argument_offset = 0, .buffer = {}};
+    __builtin_os_log_format(descriptor.buffer.data(), FORMAT, argument);
+    const auto bytes = std::as_writable_bytes(std::span{descriptor.buffer});
+    const auto slot = std::ranges::search(bytes, std::as_bytes(std::span{&argument, 1}));
+    if (slot.empty()) {
+        __builtin_verbose_trap("sdk", "__builtin_os_log_format holds no argument pointer");
+    }
+    descriptor.argument_offset = slot.begin() - bytes.begin();
+    std::ranges::fill(slot, std::byte{});
+    return descriptor;
+}
+
+}
 
 // --- [TABLES] --------------------------------------------------------------------------
 
@@ -134,18 +196,7 @@ auto signature(Result (*)(Parameters..., ...)) -> std::string = delete("node:ffi
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 int main() {
-    const char* const argument = FORMAT;
-    std::array<std::uint8_t, __builtin_os_log_format_buffer_size(FORMAT, argument)> buffer{};
-    __builtin_os_log_format(buffer.data(), FORMAT, argument);
-    const auto bytes = std::as_writable_bytes(std::span{buffer});
-    const auto slot = std::ranges::search(bytes, std::as_bytes(std::span{&argument, 1}));
-    if (slot.empty()) {
-        __builtin_verbose_trap("sdk", "__builtin_os_log_format holds no argument pointer");
-    }
-    std::ranges::fill(slot, std::byte{});
-    constexpr std::string_view location = OS_LOG_STRING_SECTION;
-    const auto segment = location.substr(0, location.find(','));
-    const auto section = location.substr(segment.size() + 1, location.find(',', segment.size() + 1) - segment.size() - 1);
+    const auto os_log = os_log_descriptor();
     const auto sdk = object(
         GROUP(
             structs,
@@ -286,6 +337,7 @@ int main() {
               CONSTANT(kCFAbsoluteTimeIntervalSince1970),
               CONSTANT(kIOPSTimeRemainingUnknown),
               CONSTANT(kIOPSTimeRemainingUnlimited),
+              CONSTANT(OS_LOG_TYPE_DEFAULT),
               CONSTANT(OS_LOG_TYPE_INFO),
               CONSTANT(OS_LOG_TYPE_DEBUG),
               CONSTANT(OS_LOG_TYPE_ERROR),
@@ -466,15 +518,18 @@ int main() {
                     CONSTANT(kSecCodeSignatureHashSHA384),
                     CONSTANT(kSecCodeSignatureHashSHA512))),
         GROUP(strings,
-              GROUP(CFBundle, TEXT(kCFBundleIdentifierKey)),
+              GROUP(paths, TEXT(_PATH_STDPATH)),
+              GROUP(CFBundle, TEXT(kCFBundleIdentifierKey), TEXT(kCFBundleVersionKey), TEXT(kCFBundleNameKey), TEXT(kCFBundleExecutableKey)),
               GROUP(launchd,
+                    TEXT(LAUNCH_JOBKEY_LABEL),
                     TEXT(LAUNCH_JOBKEY_BUNDLEPROGRAM),
                     TEXT(LAUNCH_JOBKEY_PROGRAM),
                     TEXT(LAUNCH_JOBKEY_PROGRAMARGUMENTS),
                     TEXT(LAUNCH_JOBKEY_EXITTIMEOUT),
                     TEXT(LAUNCH_JOBKEY_SOCKETS),
                     TEXT(LAUNCH_JOBSOCKETKEY_NODENAME),
-                    TEXT(LAUNCH_JOBSOCKETKEY_SERVICENAME)),
+                    TEXT(LAUNCH_JOBSOCKETKEY_SERVICENAME),
+                    TEXT(LAUNCH_JOBSOCKETKEY_PATHNAME)),
               GROUP(notify,
                     TEXT(kIOPSNotifyLowBattery),
                     TEXT(kIOPSNotifyTimeRemaining),
@@ -682,11 +737,11 @@ int main() {
                     KEY(kSecUseAuthenticationUI, TEXT(kSecUseAuthenticationUISkip)),
                     KEY(kSecUseDataProtectionKeychain))),
         GROUP(os_log,
-              entry("segment", text(segment)),
-              entry("section", text(section)),
+              entry("segment", text(os_log_section.segment)),
+              entry("section", text(os_log_section.section)),
               entry("format", text(FORMAT)),
-              entry("argument", number(slot.begin() - bytes.begin())),
-              entry("buffer", std::format("{}", buffer))),
+              entry("argument", number(os_log.argument_offset)),
+              entry("buffer", std::format("{}", os_log.buffer))),
         GROUP(functions,
               FUNCTION(CFRetain),
               FUNCTION(CFRelease),

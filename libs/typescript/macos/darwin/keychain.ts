@@ -1,4 +1,4 @@
-import { Array, Context, Effect, Layer, Option, Predicate, Record, Result } from 'effect';
+import { Array, Context, Effect, Layer, Option, type PlatformError, Predicate, Record, Result } from 'effect';
 import { CoreFoundation } from '#/core-foundation';
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
@@ -14,8 +14,8 @@ type Attributes = { readonly [Key in keyof typeof sdk.strings.SecItem]?: keyof (
 const SEC_CLASS = sdk.strings.SecItem.kSecClass;
 const TYPE_RAW_KEY = sdk.strings.SecItem.kSecAttrType.key;
 const KEY_CLASS_RAW_KEY = sdk.strings.SecItem.kSecAttrKeyClass.key;
-const ITEM_KEYS = Record.map(sdk.strings.SecItem, ({ key, values }) => {
-    const entries = Object.entries<string>(values);
+const ITEM_KEYS = Record.map(sdk.strings.SecItem, ({ key, values }: { readonly key: string; readonly values: Record.ReadonlyRecord<string, string> }) => {
+    const entries = Record.toEntries(values);
     return { value: key, encoded: new Map(entries), decoded: new Map(Array.map(entries, ([name, text]) => [text, name] as const)) };
 });
 const ENCODED_KEYS: ReadonlyMap<string, { readonly value: string; readonly encoded: ReadonlyMap<string, string> }> = new Map(Record.toEntries(ITEM_KEYS));
@@ -31,17 +31,20 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
         const { errSecSuccess, errSecItemNotFound } = sdk.constants;
         const fail = (method: string, syscall: string, status: number) => failSecurity({ module: Keychain.key, method, syscall }, status);
         const encode = (attributes: Attributes, stack: DisposableStack) => cf.createValue(encodeAttributes(attributes), stack);
+        const withEncoded = <A>(attributes: Attributes, run: (encoded: bigint, stack: DisposableStack) => Effect.Effect<A, PlatformError.PlatformError>) =>
+            Effect.suspend(() => {
+                using stack = new DisposableStack();
+                return Result.match(encode(attributes, stack), {
+                    onFailure: Effect.fail,
+                    onSuccess: (encoded) => run(encoded, stack),
+                });
+            });
         const decodeResult = (ref: bigint, keyClass: boolean) => (ref === 0n ? Option.none<Value>() : Option.map(cf.readValue(ref), (value) => decodeItem(value, keyClass)));
         return {
             copyMatching: (query: Attributes) =>
-                Effect.suspend(() => {
-                    using stack = new DisposableStack();
-                    const encoded = encode(query, stack);
-                    if (Result.isFailure(encoded)) {
-                        return encoded.failure;
-                    }
+                withEncoded(query, (encoded, stack) => {
                     const result = new BigUint64Array(1);
-                    const status = native.SecItemCopyMatching(encoded.success, result);
+                    const status = native.SecItemCopyMatching(encoded, result);
                     const [found = 0n] = result;
                     const adopted = found === 0n ? 0n : stack.adopt(found, native.CFRelease);
                     if (status === errSecSuccess) {
@@ -50,15 +53,10 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
                     return status === errSecItemNotFound ? Effect.succeedNone : fail('copyMatching', 'SecItemCopyMatching', status);
                 }),
             add: (attributes: Attributes) =>
-                Effect.suspend(() => {
-                    using stack = new DisposableStack();
-                    const encoded = encode(attributes, stack);
-                    if (Result.isFailure(encoded)) {
-                        return encoded.failure;
-                    }
+                withEncoded(attributes, (encoded, stack) => {
                     const wantsResult = attributes.kSecReturnData === true || attributes.kSecReturnAttributes === true || attributes.kSecReturnPersistentRef === true;
                     const result = wantsResult ? new BigUint64Array(1) : null;
-                    const status = native.SecItemAdd(encoded.success, result);
+                    const status = native.SecItemAdd(encoded, result);
                     const added = result?.[0] ?? 0n;
                     const adopted = added === 0n ? 0n : stack.adopt(added, native.CFRelease);
                     return status === errSecSuccess ? Effect.succeed(decodeResult(adopted, expectsKeyClass(attributes))) : fail('add', 'SecItemAdd', status);
@@ -66,25 +64,17 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
             update: (query: Attributes, attributes: Attributes) =>
                 Effect.suspend(() => {
                     using stack = new DisposableStack();
-                    const encodedQuery = encode(query, stack);
-                    if (Result.isFailure(encodedQuery)) {
-                        return encodedQuery.failure;
-                    }
-                    const encodedAttributes = encode(attributes, stack);
-                    if (Result.isFailure(encodedAttributes)) {
-                        return encodedAttributes.failure;
-                    }
-                    const status = native.SecItemUpdate(encodedQuery.success, encodedAttributes.success);
-                    return status === errSecSuccess ? Effect.void : fail('update', 'SecItemUpdate', status);
+                    return Result.match(Result.all([encode(query, stack), encode(attributes, stack)]), {
+                        onFailure: Effect.fail,
+                        onSuccess: ([encodedQuery, encodedAttributes]) => {
+                            const status = native.SecItemUpdate(encodedQuery, encodedAttributes);
+                            return status === errSecSuccess ? Effect.void : fail('update', 'SecItemUpdate', status);
+                        },
+                    });
                 }),
             delete: (query: Attributes) =>
-                Effect.suspend(() => {
-                    using stack = new DisposableStack();
-                    const encoded = encode(query, stack);
-                    if (Result.isFailure(encoded)) {
-                        return encoded.failure;
-                    }
-                    const status = native.SecItemDelete(encoded.success);
+                withEncoded(query, (encoded) => {
+                    const status = native.SecItemDelete(encoded);
                     return status === errSecSuccess ? Effect.void : fail('delete', 'SecItemDelete', status);
                 }),
         };
@@ -110,7 +100,7 @@ const isKeyItem = (value: Record.ReadonlyRecord<string, Value>, keyClass: boolea
 };
 const encodeAttributes = (attributes: Attributes): Record.ReadonlyRecord<string, PropertyList> =>
     Record.fromEntries(
-        Array.filterMap(Object.entries<PropertyList | undefined>(attributes), ([key, held]) => {
+        Array.filterMap(Record.toEntries(attributes as Record.ReadonlyRecord<string, PropertyList | undefined>), ([key, held]) => {
             const spec = ENCODED_KEYS.get(key);
             if (held === undefined || spec === undefined) {
                 return Result.failVoid;

@@ -83,7 +83,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                 ),
             ),
             advisory: Effect.gen(function* () {
-                const stack = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
+                const stack = yield* Ffi.scopedStack;
                 const detailed = native.IOCopySystemLoadAdvisoryDetailed();
                 if (detailed === 0n) {
                     return yield* PlatformError.systemError({ _tag: 'Unknown', ...call('advisory', 'IOCopySystemLoadAdvisoryDetailed') });
@@ -93,7 +93,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
             }).pipe(Effect.scoped),
             lowPowerMode: Effect.sync(() => send.isLowPowerModeEnabled(processInfo) === 1),
             power: Effect.gen(function* () {
-                const stack = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
+                const stack = yield* Ffi.scopedStack;
                 const blob = native.IOPSCopyPowerSourcesInfo();
                 if (blob === 0n) {
                     return yield* PlatformError.systemError({ _tag: 'Unknown', ...call('power', 'IOPSCopyPowerSourcesInfo') });
@@ -109,7 +109,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                 const sources = yield* Effect.forEach(descriptions, (description) => cf.readDictionary(description, IOPSGetPowerSourceDescription, call('power', 'IOPSGetPowerSourceDescription')));
                 const type = yield* Effect.fromOption(cf.readValue(native.IOPSGetProvidingPowerSourceType(blob)).pipe(Option.filter(Predicate.isString)), () => PlatformError.systemError({ _tag: 'InvalidData', ...call('power', 'IOPSGetProvidingPowerSourceType'), description: 'returned no CFString' }));
                 const rawAdapter = native.IOPSCopyExternalPowerAdapterDetails();
-                const adapter = rawAdapter === 0n ? Option.none() : Option.some(yield* cf.readDictionary(stack.adopt(rawAdapter, native.CFRelease), IOPSCopyExternalPowerAdapterDetails, call('power', 'IOPSCopyExternalPowerAdapterDetails')));
+                const adapter = yield* Effect.transposeOption(Option.map(rawAdapter === 0n ? Option.none() : Option.some(stack.adopt(rawAdapter, native.CFRelease)), (ref) => cf.readDictionary(ref, IOPSCopyExternalPowerAdapterDetails, call('power', 'IOPSCopyExternalPowerAdapterDetails'))));
                 return {
                     providing: yield* Ffi.decodeEnum(IOPSGetProvidingPowerSourceType, type, call('power', 'IOPSGetProvidingPowerSourceType')),
                     warning: yield* Ffi.decodeEnum(IOPSLowBatteryWarningLevel, native.IOPSGetBatteryWarningLevel(), call('power', 'IOPSGetBatteryWarningLevel')),
@@ -119,19 +119,23 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                 };
             }).pipe(Effect.scoped),
         };
+        const pressure = Effect.all({ memory: readers.memory, thermal: readers.thermal, advisory: readers.advisory, lowPowerMode: readers.lowPowerMode });
         const state = Effect.all(readers);
-        const changes = Stream.unwrap(
-            Effect.gen(function* () {
-                const bridge = `${moduleKey()}/${yield* random.uuidV7()}`;
-                const posted = yield* notification.watch([bridge, 'com.apple.system.lowpowermode', ...Record.values(notify)]);
-                yield* acquirePressureSource(bridge);
-                return Stream.concat(
-                    Stream.fromEffect(state),
-                    Stream.mapEffect(posted, () => state),
-                ).pipe(Stream.changes);
-            }),
-        );
-        return { ...readers, state, changes };
+        const observe = <A, E>(names: readonly string[], read: Effect.Effect<A, E>) =>
+            Stream.unwrap(
+                Effect.gen(function* () {
+                    const bridge = `${moduleKey()}/${yield* random.uuidV7()}`;
+                    const posted = yield* notification.watch([bridge, 'com.apple.system.lowpowermode', ...names]);
+                    yield* acquirePressureSource(bridge);
+                    return Stream.concat(
+                        Stream.fromEffect(read),
+                        Stream.mapEffect(posted, () => read),
+                    ).pipe(Stream.changes);
+                }),
+            );
+        const pressureChanges = observe([notify.kIOSystemLoadAdvisoryNotifyName, thermal], pressure);
+        const changes = observe(Record.values(notify), state);
+        return { ...readers, pressure, state, pressureChanges, changes };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide([CoreFoundation.layer, DarwinNotification.layer, Ffi.layer]));

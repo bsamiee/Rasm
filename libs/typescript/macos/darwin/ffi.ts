@@ -32,6 +32,7 @@ interface Send extends Struct.Lambda {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LITTLE_ENDIAN = endianness() === 'LE';
+const SCALAR_SIZES = { i8: 1, u8: 1, i16: 2, u16: 2, i32: 4, u32: 4, i64: 8, u64: 8, f32: 4, f64: 8 } as const;
 const READERS = {
     i8: (view, offset) => view.getInt8(offset),
     u8: (view, offset) => view.getUint8(offset),
@@ -87,6 +88,9 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
         });
         const location = native.__error();
         const readErrno = () => ffi.getInt32(location);
+        const clearErrno = () => {
+            ffi.setInt32(location, 0, 0);
+        };
         const failPosix = (call: Call, code = readErrno()) => {
             const name = ERRNO_NAMES.get(code);
             const buffer = Buffer.alloc(256);
@@ -137,13 +141,17 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             return PlatformError.systemError({
                 _tag: SECURITY_TAGS.get(status) ?? 'Unknown',
                 ...call,
-                ...(Option.isSome(description) ? { description: description.value } : {}),
+                ...Record.getSomes({ description }),
             });
         };
-        return { ffi, native, symbols, send, readErrno, failPosix, failMach, failSecurity, readCFString, describeCFError };
+        return { ffi, native, symbols, send, readErrno, clearErrno, failPosix, failMach, failSecurity, readCFString, describeCFError };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
+    static readonly littleEndian = LITTLE_ENDIAN;
+    static readonly scopedStack = Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
+    static readonly minBytes = (fields: Record.ReadonlyRecord<string, Field>): number => Array.reduce(Record.values(fields), 0, (end, field) => Math.max(end, field.offset + (field.type === 'cstring' ? field.size : SCALAR_SIZES[field.type])));
+    static readonly readInt32 = (buffer: Uint8Array, offset = 0): number => new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength).getInt32(offset, LITTLE_ENDIAN);
     static readonly decodeStruct =
         <Fields extends Record.ReadonlyRecord<string, Field>>(fields: Fields) =>
         (record: Uint8Array | DataView) => {

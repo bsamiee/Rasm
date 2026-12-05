@@ -47,14 +47,13 @@ const SigningNumbers = Schema.Struct({
 
 class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
     make: Effect.gen(function* () {
-        const [{ ffi, native, symbols, readErrno, failPosix, failMach, failSecurity }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
+        const [{ ffi, native, symbols, readErrno, clearErrno, failPosix, failMach, failSecurity }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
         const { CTL_KERN, KERN_PROC, KERN_PROC_PID, KERN_PROCARGS2, PROC_PIDVNODEPATHINFO, PROC_PIDARCHINFO, PROC_PIDPATHINFO_MAXSIZE, RUSAGE_INFO_V6, TASK_AUDIT_TOKEN, TASK_AUDIT_TOKEN_COUNT, errSecSuccess } = sdk.constants;
         const { kinfo_proc: kinfo, proc_vnodepathinfo: vnodepathinfo, proc_archinfo: archinfo, rusage_info_v6: rusage } = sdk.structs;
         const { p_stat, ri_flags: usageFlags, SecCodeSignatureFlags, kSecCodeInfoStatus, SecCSDigestAlgorithm } = sdk.enumerations;
         const call = (method: string, syscall: string, pathOrDescriptor: number | string): Call => ({ module: Processes.key, method, syscall, pathOrDescriptor });
         const { mach_task_self_: machTaskSelf } = symbols;
         const task = ffi.getUint32(machTaskSelf);
-        const errnoLocation = native.__error();
         const timebase = new Uint32Array(2);
         const timed = native.mach_timebase_info(timebase);
         if (timed !== 0) {
@@ -86,7 +85,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
         const instance = Effect.fnUntraced(function* (pid: number) {
             const record = yield* Effect.fromOption(yield* kernel(pid, 'instance'), () => PlatformError.systemError({ _tag: 'NotFound', ...call('instance', 'sysctl', pid), description: `no process ${pid}` }));
             const path = Buffer.alloc(PROC_PIDPATHINFO_MAXSIZE);
-            ffi.setInt32(errnoLocation, 0, 0);
+            clearErrno();
             const length = native.proc_pidpath(pid, path, path.length);
             const error = length > 0 ? 0 : readErrno();
             if (error !== 0 && error !== constants.errno.ENOENT && error !== constants.errno.ESRCH) {
@@ -110,7 +109,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             return found;
         });
         const list: Effect.Effect<readonly ProcessSnapshot[], PlatformError.PlatformError> = Effect.suspend(() => {
-            ffi.setInt32(errnoLocation, 0, 0);
+            clearErrno();
             const initial = native.proc_listallpids(null, 0);
             if (initial <= 0) {
                 const error = readErrno();
@@ -119,7 +118,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             let pids = new Int32Array(Math.max(initial + 32, 64));
             let listed = 0;
             for (let attempt = 0; attempt < 4; attempt += 1) {
-                ffi.setInt32(errnoLocation, 0, 0);
+                clearErrno();
                 listed = native.proc_listallpids(pids, pids.byteLength);
                 if (listed <= 0) {
                     const error = readErrno();
@@ -130,6 +129,9 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 }
                 if (listed < pids.length) {
                     break;
+                }
+                if (attempt === 3) {
+                    return PlatformError.systemError({ _tag: 'InvalidData', ...call('list', 'proc_listallpids', 'all'), description: `proc_listallpids filled ${listed} pid buffer` });
                 }
                 pids = new Int32Array(pids.length * 2);
             }
@@ -149,7 +151,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 }
             });
         const acquireCode = Effect.fnUntraced(function* (target: string | ProcessIdentity, method: string): Effect.fn.Return<bigint, PlatformError.PlatformError, Scope.Scope> {
-            const stack = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
+            const stack = yield* Ffi.scopedStack;
             const held = new BigUint64Array(1);
             if (Predicate.isString(target)) {
                 const representation = Buffer.from(target);
@@ -208,6 +210,21 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             }
             return ref;
         }, Effect.scoped);
+        const readFixedPidInfo = Effect.fnUntraced(function* (process: ProcessIdentity, method: string, flavor: number, size: number) {
+            const info = Buffer.alloc(size);
+            clearErrno();
+            const written = native.proc_pidinfo(process.pid, flavor, 0n, info, info.length);
+            if (written <= 0) {
+                const error = readErrno();
+                yield* verify(process, method);
+                return yield* error === 0 ? PlatformError.systemError({ _tag: 'NotFound', ...call(method, 'proc_pidinfo', process.pid), description: `no process ${process.pid}` }) : failPosix(call(method, 'proc_pidinfo', process.pid), error);
+            }
+            if (written !== info.length) {
+                return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call(method, 'proc_pidinfo', process.pid), description: `proc_pidinfo wrote ${written} of ${info.length} bytes` });
+            }
+            yield* verify(process, method);
+            return info;
+        });
         const code = (target: string | ProcessIdentity, method: string) => Effect.acquireRelease(acquireCode(target, method), releaseRef).pipe(Effect.tap(() => (Predicate.isString(target) ? Effect.void : verify(target, method))));
         return {
             list,
@@ -218,7 +235,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 if (native.sysctl(mib, 3, null, length, null, 0n) !== 0) {
                     return yield* failPosix(call('invocation', 'sysctl', process.pid));
                 }
-                let area = Buffer.alloc(Number(length[0] ?? 0n));
+                let area = Buffer.alloc(Math.max(Number(length[0] ?? 0n), 1024));
                 let filled = area;
                 for (let attempt = 0; attempt < 4; attempt += 1) {
                     length[0] = BigInt(area.byteLength);
@@ -230,13 +247,13 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                     if (errno !== constants.errno.ENOMEM || attempt === 3) {
                         return yield* failPosix(call('invocation', 'sysctl', process.pid), errno);
                     }
-                    area = Buffer.alloc(Math.max(area.byteLength * 2, Number(length[0])));
+                    area = Buffer.alloc(Math.max(area.byteLength * 2, Number(length[0]), 1024));
                 }
                 yield* verify(process, 'invocation');
                 if (filled.byteLength < Int32Array.BYTES_PER_ELEMENT) {
                     return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call('invocation', 'sysctl', process.pid), description: 'KERN_PROCARGS2 truncated before argc' });
                 }
-                const count = filled.readInt32LE(0);
+                const count = Ffi.readInt32(filled, 0);
                 const zero = filled.indexOf(0, Int32Array.BYTES_PER_ELEMENT);
                 if (count < 0 || zero === -1) {
                     return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call('invocation', 'sysctl', process.pid), description: 'KERN_PROCARGS2 malformed exec path' });
@@ -270,27 +287,11 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 return { arguments: args, environment };
             }),
             workingDirectory: Effect.fnUntraced(function* (process: ProcessIdentity) {
-                const info = Buffer.alloc(vnodepathinfo.size);
-                const written = native.proc_pidinfo(process.pid, PROC_PIDVNODEPATHINFO, 0n, info, info.length);
-                if (written <= 0) {
-                    return yield* failPosix(call('workingDirectory', 'proc_pidinfo', process.pid));
-                }
-                if (written !== info.length) {
-                    return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call('workingDirectory', 'proc_pidinfo', process.pid), description: `proc_pidinfo wrote ${written} of ${info.length} bytes` });
-                }
-                yield* verify(process, 'workingDirectory');
+                const info = yield* readFixedPidInfo(process, 'workingDirectory', PROC_PIDVNODEPATHINFO, vnodepathinfo.size);
                 return decodeVnodePath(info)['pvi_cdir.vip_path'];
             }),
             architecture: Effect.fnUntraced(function* (process: ProcessIdentity) {
-                const info = Buffer.alloc(archinfo.size);
-                const written = native.proc_pidinfo(process.pid, PROC_PIDARCHINFO, 0n, info, info.length);
-                if (written <= 0) {
-                    return yield* failPosix(call('architecture', 'proc_pidinfo', process.pid));
-                }
-                if (written !== info.length) {
-                    return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call('architecture', 'proc_pidinfo', process.pid), description: `proc_pidinfo wrote ${written} of ${info.length} bytes` });
-                }
-                yield* verify(process, 'architecture');
+                const info = yield* readFixedPidInfo(process, 'architecture', PROC_PIDARCHINFO, archinfo.size);
                 const { p_cputype: type, p_cpusubtype: subtype } = decodeArchitecture(info);
                 const name = ffi.toString(native.macho_arch_name_for_cpu_type(type, subtype));
                 return name ?? (yield* PlatformError.systemError({ _tag: 'InvalidData', ...call('architecture', 'macho_arch_name_for_cpu_type', process.pid), description: `cpu type ${type} subtype ${subtype} names no architecture` }));
@@ -311,7 +312,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 };
             }),
             signingInformation: Effect.fnUntraced(function* <Target extends string | ProcessIdentity>(target: Target, kinds: readonly SigningInfoFlag<Target>[]) {
-                const stack = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
+                const stack = yield* Ffi.scopedStack;
                 const copied = new BigUint64Array(1);
                 const called = call('signingInformation', 'SecCodeCopySigningInformation', subject(target));
                 const status = native.SecCodeCopySigningInformation(yield* code(target, 'signingInformation'), mask(SIGNING_INFO_FLAGS, kinds), copied);
@@ -321,20 +322,20 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                     return yield* failSecurity(called, status);
                 }
                 const signed = yield* cf.readDictionary(adopted, sdk.strings.SecCodeCopySigningInformation, called);
-                const numbers = yield* Schema.decodeUnknownEffect(SigningNumbers)(signed);
+                const numbers = yield* Schema.decodeEffect(SigningNumbers)(signed);
                 const algorithm = (value: number) => Ffi.decodeEnum(SecCSDigestAlgorithm, value, called);
-                const decodedAlgorithm = numbers.kSecCodeInfoDigestAlgorithm === undefined ? undefined : yield* algorithm(numbers.kSecCodeInfoDigestAlgorithm);
-                const decodedAlgorithms = numbers.kSecCodeInfoDigestAlgorithms === undefined ? undefined : yield* Effect.forEach(numbers.kSecCodeInfoDigestAlgorithms, algorithm);
+                const kSecCodeInfoDigestAlgorithm = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(numbers.kSecCodeInfoDigestAlgorithm), algorithm));
+                const kSecCodeInfoDigestAlgorithms = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(numbers.kSecCodeInfoDigestAlgorithms), (values) => Effect.forEach(values, algorithm)));
                 return {
                     ...signed,
-                    ...(numbers.kSecCodeInfoFlags === undefined ? {} : { kSecCodeInfoFlags: decodeFlags(SecCodeSignatureFlags, numbers.kSecCodeInfoFlags) }),
-                    ...(numbers.kSecCodeInfoStatus === undefined ? {} : { kSecCodeInfoStatus: decodeFlags(kSecCodeInfoStatus, numbers.kSecCodeInfoStatus) }),
-                    ...(decodedAlgorithm === undefined ? {} : { kSecCodeInfoDigestAlgorithm: decodedAlgorithm }),
-                    ...(decodedAlgorithms === undefined ? {} : { kSecCodeInfoDigestAlgorithms: decodedAlgorithms }),
+                    ...Option.getOrUndefined(Option.map(Option.fromUndefinedOr(numbers.kSecCodeInfoFlags), (bits) => ({ kSecCodeInfoFlags: decodeFlags(SecCodeSignatureFlags, bits) }))),
+                    ...Option.getOrUndefined(Option.map(Option.fromUndefinedOr(numbers.kSecCodeInfoStatus), (bits) => ({ kSecCodeInfoStatus: decodeFlags(kSecCodeInfoStatus, bits) }))),
+                    ...Option.getOrUndefined(Option.map(kSecCodeInfoDigestAlgorithm, (value) => ({ kSecCodeInfoDigestAlgorithm: value }))),
+                    ...Option.getOrUndefined(Option.map(kSecCodeInfoDigestAlgorithms, (values) => ({ kSecCodeInfoDigestAlgorithms: values }))),
                 };
             }, Effect.scoped),
             checkValidity: Effect.fnUntraced(function* <Target extends string | ProcessIdentity>(target: Target, checks: readonly Validity<Target>[], requirement?: string) {
-                const stack = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
+                const stack = yield* Ffi.scopedStack;
                 const held = yield* code(target, 'checkValidity');
                 const errors = new BigUint64Array(1);
                 const created = new BigUint64Array(1);

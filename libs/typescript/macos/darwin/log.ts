@@ -18,7 +18,7 @@ const LOG_TYPES = {
     Trace: sdk.constants.OS_LOG_TYPE_DEBUG,
     Debug: sdk.constants.OS_LOG_TYPE_DEBUG,
     Info: sdk.constants.OS_LOG_TYPE_INFO,
-    Warn: sdk.constants.OS_LOG_TYPE_ERROR,
+    Warn: sdk.constants.OS_LOG_TYPE_DEFAULT,
     Error: sdk.constants.OS_LOG_TYPE_ERROR,
     Fatal: sdk.constants.OS_LOG_TYPE_FAULT,
 } as const satisfies Record<LogLevel.Severity, number>;
@@ -111,7 +111,7 @@ const UnifiedLog = Layer.effect(
     SystemLog,
     Effect.gen(function* () {
         const bindings = yield* Ffi;
-        const handles = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
+        const handles = yield* Ffi.scopedStack;
         const formatSite = findFormatSite(bindings);
         return { open: openSubsystem(bindings, handles, formatSite) };
     }),

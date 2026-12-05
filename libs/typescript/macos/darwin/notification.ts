@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { closeSync } from 'node:fs';
 import { Socket } from 'node:net';
-import { Array, Cause, Context, Effect, Function, Layer, PlatformError, Queue, Record, Stream } from 'effect';
+import { Array, Cause, Context, Effect, Function, Layer, Option, PlatformError, Queue, Stream } from 'effect';
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
@@ -27,7 +27,10 @@ class DarwinNotification extends Context.Service<DarwinNotification>()('@rasm/da
                     yield* invoke(method, name, fn, ...args, token);
                     return token[0] ?? -1;
                 }),
-                (token) => Effect.orDie(invoke(method, name, native.notify_cancel, token)),
+                (token) =>
+                    Effect.sync(() => {
+                        native.notify_cancel(token);
+                    }),
             );
         const duplicateSocket = (fd: number) =>
             Effect.acquireRelease(
@@ -72,11 +75,18 @@ class DarwinNotification extends Context.Service<DarwinNotification>()('@rasm/da
             yield* Effect.forEach(unique, (name) => Effect.scoped(acquireToken('watch', name, native.notify_register_check, name)));
             const descriptor = Int32Array.of(-1);
             const tokens = yield* Effect.forEach(unique, (name, index) => acquireToken('watch', name, native.notify_register_file_descriptor, name, descriptor, index === 0 ? 0 : NOTIFY_REUSE));
-            const named = Record.fromEntries(Array.zip(unique, tokens));
+            const byToken: ReadonlyMap<number, string> = new Map(Array.zip(tokens, unique));
             const [held = -1] = descriptor;
             const { fd, socket } = yield* duplicateSocket(held);
             const read = call('watch', 'read', fd);
-            return streamTokens(socket, read).pipe(Stream.mapEffect((token) => Ffi.decodeEnum(named, token, read)));
+            return streamTokens(socket, read).pipe(
+                Stream.mapEffect((token) =>
+                    Option.match(Option.fromUndefinedOr(byToken.get(token)), {
+                        onNone: () => PlatformError.systemError({ _tag: 'InvalidData', ...read, description: `token ${token} matches no watched notification` }),
+                        onSome: Effect.succeed,
+                    }),
+                ),
+            );
         });
         return { post, register, watch };
     }),
