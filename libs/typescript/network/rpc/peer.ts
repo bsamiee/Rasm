@@ -1,4 +1,4 @@
-import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Function, Latch, Layer, Number, Option, Predicate, Record, Ref, Result, Schedule, Schema, Scope, Semaphore, Stream, SubscriptionRef } from 'effect';
+import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Function, Latch, Layer, Number, Option, Predicate, Record, Ref, Result, Schedule, Schema, Scope, Stream, TxRef, TxSubscriptionRef } from 'effect';
 import { Headers, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerRespondable, HttpServerResponse, Url, UrlParams } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { type Rpc, RpcClient, type RpcClientError, type RpcGroup, type RpcSerialization, RpcServer } from 'effect/rpc';
@@ -15,29 +15,22 @@ interface Peer<Rpcs extends Rpc.Any, Identity = undefined, Flatten extends boole
     readonly serves: <Sub extends Rpc.Any>(group: RpcGroup.RpcGroup<Sub>) => boolean;
     readonly disconnect: (close?: Socket.CloseEvent) => Effect.Effect<void>;
 }
-type SocketOptions = NonNullable<Parameters<typeof Socket.makeWebSocket>[1]>;
-type ServerOptions = NonNullable<Parameters<typeof RpcServer.layer>[1]>;
-type DialOptions<E = never, R = never> = SocketOptions &
-    ServerOptions & {
+type DialOptions<E = never, R = never> = NonNullable<Parameters<typeof Socket.makeWebSocket>[1]> &
+    NonNullable<Parameters<typeof RpcServer.layer>[1]> & {
         readonly url: URL;
         readonly peer?: Effect.Effect<UrlParams.Input, E, R> | undefined;
         readonly redial?: Duration.Input | Schedule.Schedule<unknown, Socket.SocketError> | undefined;
     };
-type ProtocolOptions = Omit<NonNullable<Parameters<typeof RpcClient.makeProtocolSocket>[0]>, 'retryPolicy' | 'retryTransientErrors' | 'onTransientError'>;
-type ClientOptions<Flatten extends boolean> = Omit<NonNullable<Parameters<typeof RpcClient.make>[1]>, 'flatten'> & {
-    readonly flatten?: Flatten | undefined;
-};
-type Authorize<EAuth = never, RAuth = never> = (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<void, EAuth, RAuth | HttpRouter.Provided>;
-type PeerHook<Rpcs extends Rpc.Any, Identity, Flatten extends boolean> = (peer: Peer<Rpcs, Identity, Flatten>) => Effect.Effect<void>;
-type ListenBase<Rpcs extends Rpc.Any, Identity, Flatten extends boolean, EAuth = never, RAuth = never> = ProtocolOptions &
-    ClientOptions<Flatten> & {
+type ListenBase<Rpcs extends Rpc.Any, Identity, Flatten extends boolean, EAuth = never, RAuth = never, EHook = never> = Omit<NonNullable<Parameters<typeof RpcClient.makeProtocolSocket>[0]>, 'retryPolicy' | 'retryTransientErrors' | 'onTransientError'> &
+    Omit<NonNullable<Parameters<typeof RpcClient.make>[1]>, 'flatten'> & {
+        readonly flatten?: Flatten | undefined;
         readonly path: HttpRouter.PathInput;
         readonly origin?: string | Predicate.Predicate<Option.Option<string>> | undefined;
-        readonly authorize?: Authorize<EAuth, RAuth> | undefined;
-        readonly onConnect?: PeerHook<NoInfer<Rpcs>, NoInfer<Identity>, NoInfer<Flatten>> | undefined;
-        readonly onDisconnect?: PeerHook<NoInfer<Rpcs>, NoInfer<Identity>, NoInfer<Flatten>> | undefined;
+        readonly authorize?: ((request: HttpServerRequest.HttpServerRequest) => Effect.Effect<void, EAuth, RAuth | HttpRouter.Provided>) | undefined;
+        readonly onConnect?: ((peer: NoInfer<Peer<Rpcs, Identity, Flatten>>) => Effect.Effect<void, EHook>) | undefined;
+        readonly onDisconnect?: ((peer: NoInfer<Peer<Rpcs, Identity, Flatten>>) => Effect.Effect<void, EHook>) | undefined;
     };
-interface ListenIdentified<Rpcs extends Rpc.Any, Identity, RD, Flatten extends boolean, EAuth = never, RAuth = never> extends ListenBase<Rpcs, Identity, Flatten, EAuth, RAuth> {
+interface ListenIdentified<Rpcs extends Rpc.Any, Identity, RD, Flatten extends boolean, EAuth = never, RAuth = never, EHook = never> extends ListenBase<Rpcs, Identity, Flatten, EAuth, RAuth, EHook> {
     readonly peer: Schema.ConstraintCodec<Identity, Record.ReadonlyRecord<string, string | readonly string[] | undefined>, RD, unknown>;
     readonly key: (identity: NoInfer<Identity>) => string;
 }
@@ -52,7 +45,6 @@ interface Listener<Rpcs extends Rpc.Any, Identity, Flatten extends boolean> {
 }
 type RouteRequirements<Rpcs extends Rpc.Any, RD = never, EI = never, RAuth = never> = HttpRouter.HttpRouter | RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | RD | RAuth | HttpRouter.Request.From<'Error', HttpServerError.HttpServerError | EI>;
 type PeerState<Rpcs extends Rpc.Any, Identity, Flatten extends boolean> = { readonly _tag: 'Pending' } | { readonly _tag: 'Connected'; readonly peer: Peer<Rpcs, Identity, Flatten> } | { readonly _tag: 'Disconnected' };
-type RedialStep = Effect.Success<ReturnType<typeof Schedule.toStep<unknown, Socket.SocketError, never, never>>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -63,25 +55,20 @@ const REQUESTS = 'requests';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const openError = (cause: unknown) => Socket.SocketError.make({ reason: Socket.SocketOpenError.make({ kind: 'Unknown', cause }) });
 const isOpenError = (error: unknown): error is Socket.SocketError => Socket.isSocketError(error) && Schema.is(Socket.SocketOpenError)(error.reason);
-const ensureOpenError = (error: Socket.SocketError) => (Schema.is(Socket.SocketOpenError)(error.reason) ? error : openError(error));
+const ensureOpenError = (error: Socket.SocketError) => (Schema.is(Socket.SocketOpenError)(error.reason) ? error : Socket.SocketError.make({ reason: Socket.SocketOpenError.make({ kind: 'Unknown', cause: error }) }));
 
-const originAllowed = (origin: ListenBase<Rpc.Any, unknown, boolean>['origin'], headers: Headers.Headers) => {
-    if (origin === undefined) {
-        return true;
-    }
-    const header = Headers.get(headers, 'origin');
-    return Predicate.isString(origin) ? Option.contains(header, origin) : origin(header);
-};
+const servesGroup =
+    <Sub extends Rpc.Any>(group: RpcGroup.RpcGroup<Sub>) =>
+    ({ requests }: { readonly requests: ReadonlySet<string> }) =>
+        requests.isSupersetOf(group.requests);
 
-const runPeerHook = <Rpcs extends Rpc.Any, Identity, Flatten extends boolean>(name: string, hook: PeerHook<Rpcs, Identity, Flatten> | undefined, peer: Peer<Rpcs, Identity, Flatten>): Effect.Effect<void> =>
+const runPeerHook = <Rpcs extends Rpc.Any, Identity, Flatten extends boolean, EHook>(name: string, hook: ((peer: Peer<Rpcs, Identity, Flatten>) => Effect.Effect<void, EHook>) | undefined, peer: Peer<Rpcs, Identity, Flatten>): Effect.Effect<void> =>
     hook === undefined
         ? Effect.void
-        : Effect.catchCauseIf(
-              Effect.suspend(() => hook(peer)),
-              Predicate.not(Cause.hasInterruptsOnly),
-              (cause) => Effect.ignoreCause(Effect.failCause(cause), { log: 'Unhandled', message: `Peer ${name} failed` }),
+        : Effect.suspend(() => hook(peer)).pipe(
+              Effect.catchCauseIf(Cause.hasInterruptsOnly, () => Effect.void),
+              Effect.ignoreCause({ log: 'Unhandled', message: `Peer ${name} failed` }),
           );
 
 const buildRedialSchedule = <X>(redial: Duration.Input | Schedule.Schedule<unknown, Socket.SocketError>) => {
@@ -96,19 +83,20 @@ const buildRedialSchedule = <X>(redial: Duration.Input | Schedule.Schedule<unkno
         };
     }
     const makeStep = Effect.sync(() => {
-        let current: Option.Option<RedialStep> = Option.none();
-        const acquireAndStep = (now: number, error: Socket.SocketError) =>
-            Effect.flatMap(Schedule.toStep(redial), (step) => {
-                current = Option.some(step);
-                return step(now, error);
-            });
+        let current: Effect.Success<ReturnType<typeof Schedule.toStep<unknown, Socket.SocketError, never, never>>> | null = null;
         return (now: number, input: Exit.Exit<boolean, X | Socket.SocketError>) => {
-            const open = Option.filter(Exit.findErrorOption(input), isOpenError);
-            if (Option.isNone(open)) {
-                current = Option.none();
+            const open = input.pipe(Exit.findErrorOption, Option.filter(isOpenError), Option.getOrUndefined);
+            if (open === undefined) {
+                current = null;
                 return Effect.succeed<[unknown, Duration.Duration]>([undefined, Duration.zero]);
             }
-            return Option.isSome(current) ? current.value(now, open.value) : acquireAndStep(now, open.value);
+            if (current !== null) {
+                return current(now, open);
+            }
+            return Effect.flatMap(Schedule.toStep(redial), (step) => {
+                current = step;
+                return step(now, open);
+            });
         };
     });
     return {
@@ -118,7 +106,7 @@ const buildRedialSchedule = <X>(redial: Duration.Input | Schedule.Schedule<unkno
 };
 
 const connect = Effect.fnUntraced(
-    function* <A, X, Y>(href: string, options: SocketOptions, handler: (socket: Socket.Socket) => Effect.Effect<A, X, Y>) {
+    function* <A, X, Y>(href: string, options: NonNullable<Parameters<typeof Socket.makeWebSocket>[1]>, handler: (socket: Socket.Socket) => Effect.Effect<A, X, Y>) {
         const { reader, writer } = yield* Socket.makeWebSocket(href, options);
         const [opened, superseded] = yield* Effect.all([Effect.mapError(reader, ensureOpenError), Ref.make(false)]);
         const pull = Effect.tapError(opened.pull, ({ reason }) => Ref.set(superseded, Schema.is(Socket.SocketCloseError)(reason) && reason.code === SUPERSEDED.code));
@@ -130,8 +118,8 @@ const connect = Effect.fnUntraced(
 );
 
 const dial = <Rpcs extends Rpc.Any, E = never, R = never>(group: RpcGroup.RpcGroup<Rpcs>, { url, peer, redial = Duration.seconds(1), openTimeout, protocols, headers, highWaterMark, disableFatalDefects = true, ...serverOptions }: DialOptions<E, R>) => {
-    const socketOptions: SocketOptions = { openTimeout, protocols, headers, highWaterMark };
-    const advertised = [...group.requests.keys()].map((tag): readonly [string, string] => [REQUESTS, tag]);
+    const socketOptions = { openTimeout, protocols, headers, highWaterMark };
+    const advertised = globalThis.Array.from(group.requests.keys(), (tag): readonly [string, string] => [REQUESTS, tag]);
     const target =
         peer === undefined
             ? Effect.succeed(Url.modifyUrlParams(url, (existing) => existing.pipe(UrlParams.remove(REQUESTS), UrlParams.appendAll(advertised))).href)
@@ -151,7 +139,7 @@ const dial = <Rpcs extends Rpc.Any, E = never, R = never>(group: RpcGroup.RpcGro
                     Stream.takeUntil(isSuperseded),
                     Stream.map((exit) => Option.map(Option.filter(Exit.getCause(exit), Predicate.not(Cause.hasInterruptsOnly)), Cause.pretty)),
                     Stream.changes,
-                    Stream.runForEach(Option.match({ onNone: () => Effect.void, onSome: (failure) => Effect.logError(`${url.href}: peer failed, redial at once after a close, ${label}`, failure) })),
+                    Stream.runForEach(Option.match({ onNone: Function.constant(Effect.void), onSome: (failure) => Effect.logError(`${url.href}: peer failed, redial at once after a close, ${label}`, failure) })),
                 );
                 const replaced = yield* Ref.get(superseded);
                 yield* Effect.logInfo(replaced ? `${url.href}: peer ended, newer peer of its key connected` : `${url.href}: peer ended, redial schedule exhausted`);
@@ -164,10 +152,10 @@ const dial = <Rpcs extends Rpc.Any, E = never, R = never>(group: RpcGroup.RpcGro
     return RpcServer.layer(group, { disableFatalDefects, ...serverOptions }).pipe(Layer.provide(RpcServer.layerProtocolSocketServer), Layer.provide(Layer.effect(SocketServer.SocketServer)(server)));
 };
 
-const accept = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI, RD, EAuth, RAuth, const Flatten extends boolean>(
+const accept = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI, RD, EAuth, RAuth, EHook, const Flatten extends boolean>(
     group: RpcGroup.RpcGroup<Rpcs>,
-    options: ListenBase<Rpcs, Identity, Flatten, EAuth, RAuth>,
-    links: SubscriptionRef.SubscriptionRef<Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>>,
+    options: ListenBase<Rpcs, Identity, Flatten, EAuth, RAuth, EHook>,
+    links: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>>,
     identify: Effect.Effect<{ readonly key: string; readonly identity: Identity }, EI, HttpServerRequest.ParsedSearchParams | RD>,
     request: HttpServerRequest.HttpServerRequest,
 ) {
@@ -178,45 +166,52 @@ const accept = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI, 
         }
     }
     const [{ key: name, identity }, params, scope] = yield* Effect.all([identify, HttpServerRequest.ParsedSearchParams, Effect.scope]);
-    const [socket, made, state, ended, hookScope] = yield* Effect.all([request.upgrade, Deferred.make<Peer<Rpcs, Identity, Flatten>>(), Ref.make<PeerState<Rpcs, Identity, Flatten>>({ _tag: 'Pending' }), Latch.make(), Scope.fork(scope)]);
-    const transition = Semaphore.makeUnsafe(1);
+    const [socket, made, state, ended, hookScope] = yield* Effect.all([request.upgrade, Deferred.make<Peer<Rpcs, Identity, Flatten>>(), TxRef.make<PeerState<Rpcs, Identity, Flatten>>({ _tag: 'Pending' }), Latch.make(), Scope.fork(scope)]);
     const writer = yield* socket.writer;
-    const requests: ReadonlySet<string> = new Set(Option.match(Record.get(params, REQUESTS), { onNone: Array.empty, onSome: Array.ensure }));
-    const replacePeer = (entry: Peer<Rpcs, Identity, Flatten>) => (held: Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>) => [Record.get(held, name), Record.set(held, name, entry)] as const;
-    const removePeer = (peer: Peer<Rpcs, Identity, Flatten>) => (held: Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>) => (held[name] === peer ? Record.remove(held, name) : held);
-    const enterConnected = Effect.fnUntraced(function* (entry: Peer<Rpcs, Identity, Flatten>) {
-        const current = yield* Ref.get(state);
-        if (current._tag !== 'Pending') {
-            return Option.none<Option.Option<Peer<Rpcs, Identity, Flatten>>>();
-        }
-        yield* Ref.set(state, { _tag: 'Connected', peer: entry });
-        const stale = yield* SubscriptionRef.modify(links, replacePeer(entry));
-        yield* Effect.logInfo('peer connected');
-        yield* runPeerHook('onConnect', options.onConnect, entry).pipe(Effect.interruptible, Effect.forkIn(hookScope, { startImmediately: true }));
-        return Option.some(stale);
-    }, Effect.uninterruptible);
-    const leaveConnected = Effect.gen(function* () {
-        const previous = yield* Ref.getAndSet(state, { _tag: 'Disconnected' });
-        if (previous._tag !== 'Connected') {
-            return Option.none<Peer<Rpcs, Identity, Flatten>>();
-        }
-        yield* SubscriptionRef.update(links, removePeer(previous.peer));
-        return Option.some(previous.peer);
-    });
+    const requests: ReadonlySet<string> = new Set(Array.ensure(params[REQUESTS] ?? []));
     const hooks = {
         onConnect: Effect.gen(function* () {
             const entry = yield* Deferred.await(made);
-            const joined = yield* transition.withPermits(1)(enterConnected(entry));
-            if (Option.isSome(joined)) {
-                yield* Effect.transposeOption(Option.map(joined.value, (previous) => previous.disconnect(SUPERSEDED)));
+            const joined = yield* Effect.tx(
+                Effect.gen(function* () {
+                    const current = yield* TxRef.get(state);
+                    if (current._tag !== 'Pending') {
+                        return null;
+                    }
+                    yield* TxRef.set(state, { _tag: 'Connected', peer: entry });
+                    const held = yield* TxSubscriptionRef.get(links);
+                    yield* TxSubscriptionRef.set(links, Record.set(held, name, entry));
+                    return { stale: held[name] };
+                }),
+            );
+            if (joined === null) {
+                return;
+            }
+            yield* Effect.logInfo('peer connected');
+            yield* runPeerHook('onConnect', options.onConnect, entry).pipe(Effect.interruptible, Effect.forkIn(hookScope, { startImmediately: true }));
+            if (joined.stale !== undefined) {
+                yield* joined.stale.disconnect(SUPERSEDED);
             }
         }),
         onDisconnect: Effect.gen(function* () {
-            const removed = yield* transition.withPermits(1)(leaveConnected);
-            if (Option.isSome(removed)) {
+            const removed = yield* Effect.tx(
+                Effect.gen(function* () {
+                    const previous = yield* TxRef.get(state);
+                    yield* TxRef.set(state, { _tag: 'Disconnected' });
+                    if (previous._tag !== 'Connected') {
+                        return null;
+                    }
+                    const held = yield* TxSubscriptionRef.get(links);
+                    if (held[name] === previous.peer) {
+                        yield* TxSubscriptionRef.set(links, Record.remove(held, name));
+                    }
+                    return previous.peer;
+                }),
+            );
+            if (removed !== null) {
                 yield* Scope.close(hookScope, Exit.void);
                 yield* Effect.logInfo('peer disconnected');
-                yield* runPeerHook('onDisconnect', options.onDisconnect, removed.value);
+                yield* runPeerHook('onDisconnect', options.onDisconnect, removed);
             }
             yield* ended.open;
         }),
@@ -230,65 +225,68 @@ const accept = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI, 
     return yield* Effect.as(ended.await, HttpServerResponse.empty());
 });
 
-const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI, RD, EAuth, RAuth, const Flatten extends boolean>(
+const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI, RD, EAuth, RAuth, EHook, const Flatten extends boolean>(
     group: RpcGroup.RpcGroup<Rpcs>,
-    options: ListenBase<Rpcs, Identity, Flatten, EAuth, RAuth>,
+    options: ListenBase<Rpcs, Identity, Flatten, EAuth, RAuth, EHook>,
     identify: (nextId: Effect.Effect<string>) => Effect.Effect<{ readonly key: string; readonly identity: Identity }, EI, HttpServerRequest.ParsedSearchParams | RD>,
 ) {
     const [router, links, counter, services, maybeScope] = yield* Effect.all([
         HttpRouter.HttpRouter,
-        SubscriptionRef.make<Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>>({}),
+        TxSubscriptionRef.make<Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>>({}),
         Ref.make(0),
         Effect.context<RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | RD | RAuth>(),
         Effect.serviceOption(Scope.Scope),
     ]);
     if (Option.isSome(maybeScope)) {
-        yield* Scope.addFinalizer(maybeScope.value, SubscriptionRef.get(links).pipe(Effect.flatMap((held) => Effect.forEach(Record.values(held), (entry) => entry.disconnect(GOING_AWAY), { discard: true, concurrency: 'unbounded' }))));
+        const disconnectAll = Effect.flatMap(TxSubscriptionRef.get(links), (held) => Effect.forEach(Record.values(held), (entry) => entry.disconnect(GOING_AWAY), { discard: true, concurrency: 'unbounded' }));
+        yield* Scope.addFinalizer(maybeScope.value, disconnectAll);
     }
+    const { origin } = options;
+    const matchOrigin = Predicate.isString(origin) ? Option.contains(origin) : origin;
+    const isOriginAllowed = matchOrigin === undefined ? Function.constTrue : (headers: Headers.Headers) => matchOrigin(Headers.get(headers, 'origin'));
     const nextId = Effect.map(Ref.updateAndGet(counter, Number.increment), String);
     const resolved = identify(nextId);
-    yield* router.add('GET', options.path, (request) =>
-        originAllowed(options.origin, request.headers) ? Effect.updateContext(accept(group, options, links, resolved, request), (context: Context.Context<HttpRouter.Provided>) => Context.merge(services, context)) : Effect.succeed(HttpServerResponse.empty({ status: 403 })),
-    );
-    const changes = Stream.map(SubscriptionRef.changes(links), Record.values);
-    const findPeer = (match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>) =>
-        changes.pipe(
-            Stream.filterMap((entries) => Result.fromOption(Array.findFirst(entries, match), Function.constVoid)),
-            Stream.runHead,
-            Effect.flatMap(Effect.fromOption),
-            Effect.orDie,
+    yield* router.add('GET', options.path, (request) => (isOriginAllowed(request.headers) ? Effect.updateContext(accept(group, options, links, resolved, request), (context: Context.Context<HttpRouter.Provided>) => Context.merge(services, context)) : Effect.succeed(HttpServerResponse.empty({ status: 403 }))));
+    const awaitMatch = (match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>): Effect.Effect<Peer<Rpcs, Identity, Flatten>> =>
+        TxSubscriptionRef.get(links).pipe(
+            Effect.flatMap((held) => Option.match(Array.findFirst(Record.values(held), match), { onSome: Effect.succeed, onNone: () => Effect.txRetry })),
+            Effect.tx,
         );
     function waitFor(match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>): Effect.Effect<Peer<Rpcs, Identity, Flatten>>;
     function waitFor(match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>, timeout: Duration.Input): Effect.Effect<Peer<Rpcs, Identity, Flatten>, RpcError>;
     function waitFor(match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>, timeout?: Duration.Input): Effect.Effect<Peer<Rpcs, Identity, Flatten>, RpcError> {
-        const immediate = Effect.map(SubscriptionRef.get(links), (held) => Array.findFirst(Record.values(held), match));
         if (timeout === undefined) {
-            return Effect.flatMap(immediate, Option.match({ onSome: Effect.succeed, onNone: () => findPeer(match) }));
+            return awaitMatch(match);
         }
         const duration = Duration.fromInputUnsafe(timeout);
         if (!Duration.isFinite(duration)) {
-            return Effect.flatMap(immediate, Option.match({ onSome: Effect.succeed, onNone: () => findPeer(match) }));
+            return awaitMatch(match);
         }
         const expired = RpcError.of({ _tag: 'DeadlineExceeded', duration }, options.path);
-        const awaited = Duration.isLessThanOrEqualTo(duration, Duration.zero) ? expired() : Effect.timeoutOrElse(findPeer(match), { duration, orElse: expired });
-        return Effect.flatMap(immediate, Option.match({ onSome: Effect.succeed, onNone: Function.constant(awaited) }));
+        if (Duration.isLessThanOrEqualTo(duration, Duration.zero)) {
+            return TxSubscriptionRef.get(links).pipe(Effect.flatMap((held) => Effect.fromOption(Array.findFirst(Record.values(held), match), expired)));
+        }
+        return Effect.timeoutOrElse(awaitMatch(match), { duration, orElse: expired });
     }
     return {
-        peers: Effect.map(SubscriptionRef.get(links), Record.values),
-        changes,
-        get: (key: string) => Effect.map(SubscriptionRef.get(links), Record.get(key)),
+        peers: Effect.map(TxSubscriptionRef.get(links), Record.values),
+        changes: Stream.map(TxSubscriptionRef.changesStream(links), Record.values),
+        get: (key: string) => Effect.map(TxSubscriptionRef.get(links), Record.get(key)),
         waitFor,
     };
 });
 
-function listen<Rpcs extends Rpc.Any, Identity, RD, EAuth = never, RAuth = never, const Flatten extends boolean = false>(
+function listen<Rpcs extends Rpc.Any, Identity, RD, EAuth = never, RAuth = never, const Flatten extends boolean = false, EHook = never>(
     group: RpcGroup.RpcGroup<Rpcs>,
-    options: ListenIdentified<Rpcs, Identity, RD, Flatten, EAuth, RAuth>,
+    options: ListenIdentified<Rpcs, Identity, RD, Flatten, EAuth, RAuth, EHook>,
 ): Effect.Effect<Listener<Rpcs, Identity, Flatten>, never, RouteRequirements<Rpcs, RD, Schema.SchemaError, RAuth>>;
-function listen<Rpcs extends Rpc.Any, EAuth = never, RAuth = never, const Flatten extends boolean = false>(group: RpcGroup.RpcGroup<Rpcs>, options: ListenBase<Rpcs, undefined, Flatten, EAuth, RAuth>): Effect.Effect<Listener<Rpcs, undefined, Flatten>, never, RouteRequirements<Rpcs, never, never, RAuth>>;
-function listen<Rpcs extends Rpc.Any, Identity, RD, EAuth = never, RAuth = never, const Flatten extends boolean = false>(
+function listen<Rpcs extends Rpc.Any, EAuth = never, RAuth = never, const Flatten extends boolean = false, EHook = never>(
     group: RpcGroup.RpcGroup<Rpcs>,
-    options: ListenIdentified<Rpcs, Identity, RD, Flatten, EAuth, RAuth> | ListenBase<Rpcs, undefined, Flatten, EAuth, RAuth>,
+    options: ListenBase<Rpcs, undefined, Flatten, EAuth, RAuth, EHook>,
+): Effect.Effect<Listener<Rpcs, undefined, Flatten>, never, RouteRequirements<Rpcs, never, never, RAuth>>;
+function listen<Rpcs extends Rpc.Any, Identity, RD, EAuth = never, RAuth = never, const Flatten extends boolean = false, EHook = never>(
+    group: RpcGroup.RpcGroup<Rpcs>,
+    options: ListenIdentified<Rpcs, Identity, RD, Flatten, EAuth, RAuth, EHook> | ListenBase<Rpcs, undefined, Flatten, EAuth, RAuth, EHook>,
 ): Effect.Effect<Listener<Rpcs, Identity, Flatten> | Listener<Rpcs, undefined, Flatten>, never, RouteRequirements<Rpcs, RD, Schema.SchemaError, RAuth>> {
     if ('peer' in options) {
         return register(group, options, () => HttpServerRequest.schemaSearchParams(options.peer).pipe(Effect.map((identity) => ({ key: options.key(identity), identity }))));
@@ -301,10 +299,7 @@ function listen<Rpcs extends Rpc.Any, Identity, RD, EAuth = never, RAuth = never
 const Peer = {
     dial,
     listen,
-    serves:
-        <Sub extends Rpc.Any>(group: RpcGroup.RpcGroup<Sub>) =>
-        ({ requests }: { readonly requests: ReadonlySet<string> }) =>
-            requests.isSupersetOf(group.requests),
+    serves: servesGroup,
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,6 +1,26 @@
-import { Array, Duration, Effect, ErrorReporter, Function, Option, pipe, Record, Schema, String } from 'effect';
+import { Array, Duration, Effect, ErrorReporter, Function, pipe, Record, Schema, String } from 'effect';
 import { Headers, HttpServerRespondable, HttpServerResponse, HttpStatus, ProblemDetails } from 'effect/http';
 import type { OpenRpc } from 'effect/rpc';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const SPEC = {
+    Unauthorized: { code: -32_001, status: 'Unauthorized' },
+    Forbidden: { code: -32_003, status: 'Forbidden' },
+    NotFound: { code: -32_004, status: 'NotFound' },
+    InvalidArgument: { code: -32_602, status: 'BadRequest' },
+    DeadlineExceeded: { code: -32_054, status: 'GatewayTimeout' },
+    RateLimited: { code: -32_029, status: 'TooManyRequests' },
+    Unavailable: { code: -32_053, status: 'ServiceUnavailable' },
+} as const satisfies Record<RpcError['reason']['_tag'], { readonly code: number; readonly status: HttpStatus.Literal }>;
+
+const RESPONSES: Readonly<Record<RpcError['reason']['_tag'], HttpServerResponse.HttpServerResponse>> = Record.map(SPEC, ({ status }) =>
+    ProblemDetails.toResponse({
+        type: ProblemDetails.blankType,
+        status: HttpStatus.fromLiteral(status),
+        title: String.noCase(status, { transform: String.capitalize }),
+    }),
+);
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -24,56 +44,36 @@ class RpcError
     static readonly of = (reason: RpcError['reason'], subject: string) => () =>
         RpcError.make({
             reason,
-            code: spec[reason._tag].code,
+            code: SPEC[reason._tag].code,
             subject,
             message: [subject, String.noCase(reason._tag), ...formatReason(reason)].map(String.trim).filter(String.isNonEmpty).join(' '),
         });
 
-    static get openRpcErrors(): readonly OpenRpc.OpenRPCError[] {
-        return openRpcErrorDescriptors;
-    }
+    static readonly openRpcErrors: readonly OpenRpc.OpenRPCError[] = Record.collect(SPEC, (tag, { code }) => ({
+        code,
+        message: String.noCase(tag, { transform: String.capitalize }),
+    }));
 
     get status(): number {
-        return HttpStatus.fromLiteral(spec[this.reason._tag].status);
+        return RESPONSES[this.reason._tag].status;
     }
 
     override get [ErrorReporter.ignore](): boolean {
         return this.status < 500;
     }
 
-    override get [ErrorReporter.severity]() {
-        return this.status >= 500 ? ('Error' as const) : ('Warn' as const);
+    override get [ErrorReporter.severity](): 'Error' | 'Warn' {
+        return this.status >= 500 ? 'Error' : 'Warn';
     }
 
     [HttpServerRespondable.symbol](): Effect.Effect<HttpServerResponse.HttpServerResponse> {
-        return Effect.succeed(withRetryAfter(responses[this.reason._tag], retryDelay(this.reason)));
+        const base = RESPONSES[this.reason._tag];
+        const delay = retryDelay(this.reason);
+        return Effect.succeed(delay !== undefined && Duration.isFinite(delay) ? HttpServerResponse.setHeader(base, 'retry-after', pipe(delay, Headers.retryAfterDuration, Headers.formatRetryAfter)) : base);
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const spec = {
-    Unauthorized: { code: -32_001, status: 'Unauthorized' },
-    Forbidden: { code: -32_003, status: 'Forbidden' },
-    NotFound: { code: -32_004, status: 'NotFound' },
-    InvalidArgument: { code: -32_602, status: 'BadRequest' },
-    DeadlineExceeded: { code: -32_054, status: 'GatewayTimeout' },
-    RateLimited: { code: -32_029, status: 'TooManyRequests' },
-    Unavailable: { code: -32_053, status: 'ServiceUnavailable' },
-} as const satisfies Record<RpcError['reason']['_tag'], { readonly code: number; readonly status: HttpStatus.Literal }>;
-
-const openRpcErrorDescriptors: readonly OpenRpc.OpenRPCError[] = Record.toEntries(spec).map(([tag, { code }]) => ({
-    code,
-    message: String.noCase(tag, { transform: String.capitalize }),
-}));
-
-const responses: Readonly<Record<RpcError['reason']['_tag'], HttpServerResponse.HttpServerResponse>> = Record.map(spec, ({ status }) =>
-    ProblemDetails.toResponse({
-        type: ProblemDetails.blankType,
-        status: HttpStatus.fromLiteral(status),
-        title: String.noCase(status, { transform: String.capitalize }),
-    }),
-);
 
 const formatRetry = (value: Duration.Duration) => `retry after ${Duration.format(value)}`;
 
@@ -89,21 +89,11 @@ const formatReason = RpcError.fields.reason.match({
 
 const retryDelay = RpcError.fields.reason.matchOrElse(
     {
-        RateLimited: ({ retryAfter }) => Option.some(retryAfter),
-        Unavailable: ({ retryAfter }) => Option.fromUndefinedOr(retryAfter),
+        RateLimited: ({ retryAfter }) => retryAfter,
+        Unavailable: ({ retryAfter }) => retryAfter,
     },
-    Option.none,
+    Function.constUndefined,
 );
-
-const withRetryAfter = (base: HttpServerResponse.HttpServerResponse, delay: Option.Option<Duration.Duration>) =>
-    pipe(
-        delay,
-        Option.filter(Duration.isFinite),
-        Option.match({
-            onNone: Function.constant(base),
-            onSome: (value) => HttpServerResponse.setHeader(base, 'retry-after', pipe(value, Headers.retryAfterDuration, Headers.formatRetryAfter)),
-        }),
-    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

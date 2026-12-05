@@ -84,7 +84,7 @@ describe('Middleware', () => {
             });
             const raw = yield* RpcTest.makeClient(SlowRpcs).pipe(Effect.provide(handlers));
             const breakerLayer = CircuitBreaker.layer({ tripPolicy: CircuitBreaker.consecutive(2), openDuration: Duration.seconds(5) }).pipe(Layer.provide(CircuitBreaker.layerStoreMemory()));
-            const client = yield* Middleware.CircuitBreaker.wrapClient(raw).pipe(Effect.provide(breakerLayer));
+            const client = yield* Middleware.circuitBreaker(raw).pipe(Effect.provide(breakerLayer));
 
             yield* Effect.flip(client.failUnavailable());
             yield* Effect.flip(client.failUnavailable());
