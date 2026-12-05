@@ -28,19 +28,15 @@ const read = Effect.fnUntraced(function* (bytes: Uint8Array, container: 'ico' | 
     if (!Bytes.Equivalence(bytes.subarray(0, PNG_SIGNATURE.byteLength), PNG_SIGNATURE)) {
         return yield* IconographyError.of({ _tag: 'Unsupported', detail: `${container} entry must be png` }, subject)();
     }
-    if (bytes.byteLength < PNG_SIGNATURE.byteLength + PNG_IEND.byteLength || !Bytes.Equivalence(bytes.subarray(-PNG_IEND.byteLength), PNG_IEND)) {
+    if (!Bytes.Equivalence(bytes.subarray(-PNG_IEND.byteLength), PNG_IEND)) {
         return yield* IconographyError.of({ _tag: 'Unreadable', detail: 'incomplete png stream' }, subject)();
     }
     const fail = IconographyError.of({ _tag: 'Unreadable', detail: 'invalid png stream' }, subject);
     const image = yield* Effect.try({ try: () => sharp(bytes, { failOn: 'error' }), catch: fail });
     const { format, width, height } = yield* Effect.tryPromise({ try: () => image.metadata(), catch: fail });
-    if (format !== 'png' || width <= 0 || height <= 0) {
-        return yield* IconographyError.of({ _tag: 'Unreadable', detail: 'invalid png header' }, subject)();
-    }
-    const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const bitDepth = header.getUint8(IHDR_BIT_DEPTH_OFFSET);
-    const colorType = header.getUint8(IHDR_BIT_DEPTH_OFFSET + 1);
-    if (!isColorType(colorType)) {
+    const bitDepth = bytes[IHDR_BIT_DEPTH_OFFSET];
+    const colorType = bytes[IHDR_BIT_DEPTH_OFFSET + 1];
+    if (format !== 'png' || width <= 0 || height <= 0 || bitDepth === undefined || !isColorType(colorType)) {
         return yield* IconographyError.of({ _tag: 'Unreadable', detail: 'invalid png header' }, subject)();
     }
     yield* checkDimensions(width, height);
