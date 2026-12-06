@@ -725,6 +725,7 @@ peerDependencyRules:
     allowedVersions:
         '@adobe/eslint-plugin-premierepro>eslint': ^10.0.0 # Oxlint loads the plugin's syntactic rules through jsPlugins, whose @typescript-eslint/utils reads ESLint 10's classes alike
         '@axe-core/playwright>playwright-core': '>=1.0.0-0' # Semver keeps the catalog's Playwright alpha out of `>= 1.0.0`, a range stating any release
+        '@effect/sql-sqlite-wasm>@effect/wa-sqlite': ^0.2.1 # Its peer range stops below 0.2, while the package builds and tests on wa-sqlite 0.2.1
         stylelint-use-nesting>stylelint: ^18.0.0 # Its peer range `> 18` reads as 19 and up, while the plugin builds and tests on Stylelint 18
 
 # --- [BUILDS] ---------------------------------------------------------------------------
