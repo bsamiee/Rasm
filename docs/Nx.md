@@ -23,7 +23,7 @@ Plugin rules, globs, `targetDefaults` rows, and what Nx does with each:
 - `targetDefaults` keys take an array of rows with `filter.projects`, tags included, and merge into inferred targets without creating one
 - Configuration options merge over a target's default options, so plugins state an option in each configuration its default value is wrong for
 - Outputs vary per configuration through `{options.<name>}` alone, and `nx:run-commands` warns of an object option only where a command forwards arguments
-- `"..."` in a `targetDefaults` `dependsOn` keeps the entries a plugin inferred
+- Add independently declared runners to `dependsOn` for `test` or `bench` aggregates and keep inferred entries with `"..."`
 - `dependsOn` entries naming projects, by name or pattern, warn "misconfigured" on each task they plan no dependency for
 - `dependsOn` strings of form `<project>:<target>` naming no project warn as a target name holding `:` no project holds
 - `^<target>` entries plan over graph edges alone and never warn, so one naming a target a platform lacks plans nothing there

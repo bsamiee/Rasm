@@ -83,13 +83,17 @@ const resolveImports = (workspaceRoot: string, files: readonly string[], seen: R
 
 const aggregates = (targets: Readonly<Record<string, TargetConfiguration>>): Record<string, TargetConfiguration> => {
     const rows = Record.toEntries(targets).filter(([name]) => name.includes('--'));
-    return Record.map(
-        Array.groupBy(rows, ([name]) => name.slice(0, name.indexOf('--'))),
-        (members, verb) => ({
-            dependsOn: [{ target: `${verb}--*`, params: 'forward' }],
-            inputs: Array.dedupe(['...', ...members.flatMap(([, { inputs = ['default', '^default'] }]) => inputs).map((entry) => (Predicate.hasProperty(entry, 'dependentTasksOutputFiles') ? { ...entry, transitive: true } : entry))]),
-        }),
-    );
+    const groups = Array.groupBy(rows, ([name]) => name.slice(0, name.indexOf('--')));
+    return Record.filterMap(groups, (members, verb) => {
+        const selective = verb === 'test' || verb === 'bench';
+        const included = selective ? members.filter(([, { metadata }]) => metadata?.['standalone'] !== true) : members;
+        return Array.isReadonlyArrayNonEmpty(included)
+            ? Result.succeed<TargetConfiguration>({
+                  dependsOn: selective ? ['...', ...included.map(([target]) => ({ target, params: 'forward' as const }))] : [{ target: `${verb}--*`, params: 'forward' }],
+                  inputs: Array.dedupe(['...', ...included.flatMap(([, { inputs = ['default', '^default'] }]) => inputs).map((entry) => (Predicate.hasProperty(entry, 'dependentTasksOutputFiles') ? { ...entry, transitive: true } : entry))]),
+              })
+            : Result.failVoid;
+    });
 };
 
 const openCache = Effect.fnUntraced(function* (module: string, worker: readonly string[], workspaceRoot: string, owner: PackageJson) {

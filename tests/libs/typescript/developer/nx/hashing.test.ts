@@ -1,14 +1,20 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, utimesSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { DependencyType, type TargetConfiguration } from '@nx/devkit';
+import { DependencyType, parseJson, type TargetConfiguration } from '@nx/devkit';
 import { infer } from '@rasm/nx/inference';
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { it } from '@rasm/testing/nx';
 import { Cause, Effect, Record } from 'effect';
+import type { GraphJson } from 'nx/src/command-line/graph/graph';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
+
+const AGGREGATES = ['test', 'bench'];
+const LINKED_ROOT = 'linked';
 
 const provider = {
     'package.json': '{ "name": "repo", "private": true, "workspaces": ["app", "tools/*"] }',
@@ -61,6 +67,21 @@ const linking = (sourceFile: string) =>
 const { createNodes: refusing } = infer(import.meta.url, '**/project.json', function* (files, workspace) {
     return yield* workspace.forEach(files, (file) => (file.startsWith('refused/') ? new Cause.NoSuchElementError(file) : Effect.sync(() => ({ projects: { [dirname(file)]: { metadata: { description: workspace.input(dirname(file)) } } } }))));
 });
+
+const linked = (scope: string) => `${LINKED_ROOT}/${scope}.txt`;
+
+const linkedFiles = (files: readonly string[]) => files.filter((file) => file.startsWith(`${LINKED_ROOT}/`)).toSorted();
+
+const scopedPlugin = (scope: string) => {
+    const targets = Record.fromIterableWith(AGGREGATES, (verb) => [`${verb}--${scope}`, { command: 'node --version', inputs: [`{workspaceRoot}/${linked(scope)}`], metadata: { standalone: scope === 'host' } }]);
+    return [
+        `./${scope}.mjs`,
+        `import { infer } from ${JSON.stringify(import.meta.resolve('@rasm/nx/inference'))};
+export const { createNodes } = infer(import.meta.url, 'app/package.json', function* (files) {
+    return files.map((file) => [file, { projects: { app: { targets: ${JSON.stringify(targets)} } } }]);
+});\n`,
+    ] as const;
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -153,6 +174,38 @@ describe('cache passes', () => {
 });
 
 describe('inferred projects', () => {
+    it.for(AGGREGATES)('keeps standalone %s targets reachable without creating or joining an aggregate', async (verb, { workspace }) => {
+        const hosted = { [`${verb}--host`]: { command: 'false', metadata: { standalone: true } } };
+        const host = await workspace.write(provider).graph(stating(hosted));
+        const mixed = await workspace.graph(stating({ ...hosted, [`${verb}--ordinary`]: { command: 'true' } }));
+
+        expect(workspace.context(host, 'app', verb).taskGraph).toBeUndefined();
+        expect(workspace.context(host, 'app', `${verb}--host`).taskGraph?.roots).toStrictEqual([`app:${verb}--host`]);
+        expect(workspace.context(mixed, 'app', verb).taskGraph?.roots).toStrictEqual([`app:${verb}--ordinary`]);
+    });
+
+    it('plans ordinary tests, benchmarks and linked inputs across plugin scopes without a standalone task or input', async ({ workspace }) => {
+        const scopes = ['first', 'host', 'second'];
+        const modules = Record.fromIterableWith(scopes, scopedPlugin);
+        workspace.install(import.meta.resolve('nx/package.json')).write({
+            ...provider,
+            ...modules,
+            ...Record.fromIterableWith(scopes, (scope) => [linked(scope), scope]),
+            'nx.json': JSON.stringify({ plugins: Object.keys(modules) }),
+        });
+
+        const nx = fileURLToPath(import.meta.resolve('nx/bin/nx'));
+        const json = execFileSync(...workspace.spawned(execPath, [nx, 'run-many', '-t', AGGREGATES.join(','), '--projects=app', '--graph=stdout'], { encoding: 'utf-8' }, { NX_ISOLATE_PLUGINS: 'false' }));
+
+        const { graph, tasks } = parseJson<GraphJson>(json);
+        expect(Object.keys(tasks?.tasks ?? {}).toSorted()).toStrictEqual(['app:bench', 'app:bench--first', 'app:bench--second', 'app:test', 'app:test--first', 'app:test--second']);
+        const inputs = await Promise.all(AGGREGATES.map((verb) => workspace.planned(graph, 'app', verb)));
+        expect(inputs.map(({ files }) => linkedFiles(files))).toStrictEqual([
+            ['linked/first.txt', 'linked/second.txt'],
+            ['linked/first.txt', 'linked/second.txt'],
+        ]);
+    });
+
     it('keeps the projects of every other file beside each file it refuses or whose manifest Nx cannot read, under the root and named inputs of its Nx context', async ({ workspace }) => {
         workspace.write({ 'nested/broken/project.json': '{', 'lib/project.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }', 'nested/nx.json': '{}', 'nested/lib/project.json': '{ "namedInputs": { "production": ["{projectRoot}/src/**"] } }' });
 
