@@ -1,11 +1,9 @@
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
-using Xunit.MicrosoftTestingPlatform;
 
 namespace Tests;
 
@@ -13,58 +11,44 @@ namespace Tests;
 
 public static partial class RhinoProcess {
 
-    private static readonly ManualResetEventSlim Requesting = new();
-
-    [STAThread]
-    private static void Main(string[] args) {
-        Resolver.Initialize();
-        ImmutableArray<string> runtimes = [.. Directory.EnumerateDirectories(Path.GetFullPath(Path.Join(Resolver.RhinoSystemDirectory, "..", "Plug-ins")), "net*.*", new EnumerationOptions { RecurseSubdirectories = true, MatchType = MatchType.Simple })];
+    private static partial IDisposable? Prepare(string application) {
+        if (!File.Exists(application))
+            throw new FileNotFoundException("Rhino core DLL is missing.", application);
+        Resolver.Initialize(new FileInfo(application).DirectoryName ?? throw new InvalidOperationException($"Rhino core DLL has no parent folder: {application}."));
+        string plugIns = Path.GetFullPath(Path.Join(Resolver.RhinoSystemDirectory, "..", "Plug-ins"));
+        ImmutableArray<string> runtimes = [.. Directory.EnumerateDirectories(plugIns, "net*.*", new EnumerationOptions { RecurseSubdirectories = true, MatchType = MatchType.Simple })];
         AssemblyLoadContext.Default.Resolving += (context, name) =>
             runtimes
                 .Select(folder => Path.Combine(folder, $"{name.Name}.dll"))
                 .Where(File.Exists)
                 .Select(context.LoadFromAssemblyPath)
                 .FirstOrDefault();
-        Task tests = Task.Run(async () => TerminateProcess(GetCurrentProcess(), (uint)await TestPlatformTestFramework.RunAsync(args, SelfRegisteredExtensions.AddSelfRegisteredExtensions).ConfigureAwait(false)), CancellationToken.None);
-        WaitHandle.WaitAny([Requesting.WaitHandle, ((IAsyncResult)tests).AsyncWaitHandle]);
-        if (Requesting.IsSet)
-            Pumped(Booted, tests);
-        ((IAsyncResult)tests).AsyncWaitHandle.WaitOne();
+        return null;
     }
+
+    private static partial IDisposable? Reserve() => null;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Pumped(TaskCompletionSource booted, Task tests) {
-        RhinoCore core;
-        try {
-            core = new RhinoCore(["/batchmode", "/nosplash", "/notemplate"], Mode is RhinoMode.Interface ? WindowStyle.Hidden : WindowStyle.NoWindow);
-            Captured();
-        } catch (Exception exception) {
-            booted.SetException(exception);
-            return;
-        }
-        booted.SetResult();
-        while (!((IAsyncResult)tests).AsyncWaitHandle.WaitOne(TimeSpan.FromMilliseconds(10))) {
+    private static partial void Pump(RhinoCore core, Task tests) {
+        WaitHandle completed = ((IAsyncResult)tests).AsyncWaitHandle;
+        while (!completed.WaitOne(TimeSpan.FromMilliseconds(10))) {
             core.DoEvents();
-            Eto.Forms.Application.Instance.RunIteration();
+            Eto.Forms.Application.Instance?.RunIteration();
         }
-    }
-
-    private static partial Task RequestedAsync() {
-        Requesting.Set();
-        return Task.CompletedTask;
     }
 
     public static partial RhinoDoc? Untitled() => RhinoDoc.Create(modelTemplateFileName: null);
 
     public static partial void Close(RhinoDoc doc) {
+        if (doc.IsHeadless) {
+            doc.Dispose();
+            return;
+        }
+
+        uint serial = doc.RuntimeSerialNumber;
         doc.Modified = false;
-        doc.Dispose();
+        using RhinoDoc replacement = RhinoDoc.Create(modelTemplateFileName: null);
+        if (RhinoDoc.OpenDocuments().Any(open => open.RuntimeSerialNumber == serial))
+            throw new InvalidOperationException("Rhino did not close the replaced viewed test document.");
     }
-
-    [LibraryImport("kernel32")]
-    private static partial nint GetCurrentProcess();
-
-    [LibraryImport("kernel32")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool TerminateProcess(nint process, uint status);
 }

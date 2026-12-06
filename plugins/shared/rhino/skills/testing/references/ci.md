@@ -63,10 +63,10 @@ apt-get update && apt-get install -y "rhino3d=<version>" && apt-mark hold rhino3
 1. Checkout without persisted credentials
 2. .NET SDK install, `global.json` selecting Microsoft.Testing.Platform for `dotnet test`
 3. NuGet cache keyed on project files
-4. Test run without Rhino, passing where each task hits a cache keyed on the installer URL
-5. Rhino install where that run fails
-6. Build once in Release
-7. `dotnet test --no-build --results-directory <dir>` with `RHINO_TOKEN` on this step alone
+4. Install a Rhino no older than `RhinoSdkVersion` on Windows, or use the signed-in macOS installation
+5. Verify the installed build and core path before starting the host
+6. Build the test project in `Headless` or `Interface` according to the suite
+7. `dotnet test --configuration <mode> --no-build --results-directory <absolute-dir>` with `RHINO_TOKEN` on the Windows Server step
 8. Upload the results folder with `if: ${{ !cancelled() }}`, keeping dumps of failures and crashes
 9. Report the TRX files to checks and the job summary
 10. Package and publish in a separate job with `needs` on the test job
@@ -94,10 +94,11 @@ Job settings:
 
 | [INDEX] | [SYMPTOM]                                   | [CAUSE]                                             |
 | :-----: | :------------------------------------------ | :-------------------------------------------------- |
-|  [01]   | `ResolveRhinoApplication` build error       | Rhino or its .NET runtime absent at build           |
+|  [01]   | `ResolveRhinoApplication` launch error      | Rhino or its .NET runtime absent at launch          |
 |  [02]   | `NotLicensedException`, `PAL_SEHException`  | `RHINO_TOKEN` absent from the test step             |
 |  [03]   | `Unsupported platform` on macOS             | `setup-rhino3d@v2`                                  |
 |  [04]   | Rhino 8 installed for a Rhino 9 project     | `setup-rhino3d` `major-version: 8`                  |
 |  [05]   | Job killed at timeout without dumps         | Job timeout below hang dump timeout                 |
 |  [06]   | Locked `.rhp` or `.gha` on self-hosted runs | Rhino process left from an earlier run              |
 |  [07]   | Linux tests break after an image rebuild    | Unpinned `rhino3d` package moved to a newer nightly |
+|  [08]   | Host refuses a Rhino older than RhinoCommon | Installed Rhino predates `RhinoSdkVersion`          |

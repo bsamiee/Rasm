@@ -37,7 +37,7 @@ Pick host by platform and by what the code under test touches:
 
 Logic with no Rhino type belongs in a Rhino-free project tested everywhere, and Rhino-bound tests stay few and deep. Running Rhino (rhinocode, an MCP server, a launched app) suits interactive checks, never a test suite: rhinocode reports success on queuing a script, before it finishes.
 
-Template host boots Rhino once on the process main thread and runs tests on a worker: macOS loads Rhino's frameworks into the test process (`Darwin.cs`, `[02.2]-[BOOT]`), Windows starts `RhinoCore` through Rhino.Inside (`Windows.cs`, `[02.5]-[WINDOWS]`), and both end the process once results are written.
+The template host resolves the installed Rhino through Rhino.Inside and starts `RhinoCore` once on the process main thread. The test framework runs on a worker and requests startup when its assembly fixture runs. Listing tests does not start Rhino.
 
 ### [01.2]-[COMMANDS]
 
@@ -54,12 +54,14 @@ Template host boots Rhino once on the process main thread and runs tests on a wo
 ```bash
 dotnet test --project Tests/Tests.csproj
 dotnet test --project Tests/Tests.csproj -- --filter-class 'Tests.SlabTests' --filter-method '*Undo*'
-dotnet test --project Tests/Tests.csproj --configuration Release --no-build --results-directory <dir>
-dotnet test --project Tests/Tests.csproj '-p:TestingPlatformCommandLineArguments=--report-trx --hangdump --hangdump-timeout 90s'
+dotnet test --project Tests/Tests.csproj --configuration Headless --no-build --results-directory <absolute-dir>
+dotnet test --project Tests/Tests.csproj -p:TestingPlatformCommandLineArguments= --list-tests
+dotnet test --project Tests/Tests.csproj --configuration Headless '-p:TestingPlatformCommandLineArguments=--filter-not-trait RhinoMode=Interface' --list-tests
 ```
 
 - `TestingPlatformCommandLineArguments` precede every run's arguments, an option given twice fails with exit code 5, and `-p:` replaces the project value
-- `--filter-trait`, `--filter-namespace`, `--filter-not-*`, and `--filter-query` select tests, `--list-tests` lists them without running
+- `--filter-trait`, `--filter-namespace`, `--filter-not-*`, and `--filter-query` select tests
+- `--list-tests` lists selected tests without booting Rhino. Replace the default runner arguments for discovery because `--report-trx` and `--minimum-expected-tests` conflict with listing
 - Runs print one summary line per assembly, failed tests with their captured command window lines, and the TRX path
 
 Exit codes decide what to read next:
@@ -68,9 +70,10 @@ Exit codes decide what to read next:
 | :-----: | :----: | :---------------------------- | :------------------------------------------------------ |
 |  [01]   |  `0`   | Every test passed             | Nothing                                                 |
 |  [02]   |  `2`   | One or more tests failed      | Failure messages, `Standard output` of each failed test |
-|  [03]   |  `5`   | Invalid command line          | Option named in the message                             |
-|  [04]   |  `7`   | Test host exited unexpectedly | Crash sequence log, crash report, macOS `.ips` report   |
-|  [05]   |  `8`   | Zero tests ran                | Filter or test discovery                                |
+|  [03]   |  `3`   | Test run canceled             | Cancellation or watchdog log                            |
+|  [04]   |  `5`   | Invalid command line          | Option named in the message                             |
+|  [05]   |  `7`   | Test host exited unexpectedly | Crash sequence log, crash report, macOS `.ips` report   |
+|  [06]   |  `8`   | Zero tests ran                | Filter or test discovery                                |
 
 ### [01.3]-[RHINO_TESTING]
 
@@ -130,24 +133,22 @@ tail -n +2 ~/Library/Logs/DiagnosticReports/dotnet-<time>.ips | jq -r '.exceptio
 
 ### [02.1]-[INSTALL]
 
-- Rhino for Mac installs as `Rhino <major>.app` in `/Applications` or `~/Applications`, and the host takes the major from the RhinoCommon pin
+- Rhino for Mac installs as `Rhino <major>.app` in `/Applications` or `~/Applications`, and the host takes the major from `RhinoSdkVersion`
 - Rhino for Mac licenses through the Rhino account signed in to the app once by hand, with no token or scripted license key
 - `RHINO_TOKEN` licenses Windows Server and Linux alone, and a single-computer key binds one machine for good
 - Rhino ships its .NET host at `Rhino <major>.app/Contents/Frameworks/RhCore.framework/Resources/dotnet/<arch>/dotnet`, the runtime Rhino itself runs on
 
 ### [02.2]-[BOOT]
 
-Rhino for Mac boots inside the test process, with the process main thread running Rhino's run loop:
-- `Main` calls `RhinoInside.Resolver.Initialize(rhinoApp)` before discovery, connecting `libxamarin-dotnet-coreclr.dylib` and assembly resolution
-- `Main` adds a CoreFoundation run loop source, starts the test framework on a worker, and runs `CFRunLoopRun()`
-- Assembly fixtures signal that source, and Rhino boots on the main thread
-- Boot pre-opens Rhino's framework libraries with `RTLD_GLOBAL` and calls `RhSetBatchMode(true)` (`_Z14RhSetBatchModeb`) for unattended batch mode
-- Configuration `Headless` (`dotnet test -c Headless`), the CI mode, constructs `new RhinoCore()` through Rhino.Inside (`RhinoMacLibraryStart(1)`)
-- Default mode `Interface` registers `RhSetDotNetStartProc`, creates `MRDocumentController`, `MRApplication`, and `AppController`, and calls `RhinoMacLibraryStart(0)`
-- Interface teardown clears `Modified` and closes the `MRDocument` via `documentFromRuntimeSerialNumber:` and `close`, as `RhinoDoc.Dispose()` skips non-headless docs
-- Booted main threads run `NSApplication.Run()`, and `RhinoApp.InvokeOnUiThread`, Eto `InvokeAsync`, and `SwitchToMainThreadAsync` reach them
-- `InvokeOnUiThread` returns at once whether or not the main thread is busy, `InvokeAndWait` blocks and shares static state across callers
-- End with `_exit` after results are written: teardown crashes in static destructors, and Cycles and RhinoCode threads hang a normal return
+Rhino for Mac boots through Rhino.Inside. Rhino 9.2.26335 and Rhino.Inside 9.0.26322.17400-beta supply the macOS library entry point:
+- Call `Resolver.Initialize(rhinoApp)` before discovery. Construct `RhinoCore` only after the assembly fixture requests startup, on the process main thread
+- `WindowStyle.NoWindow` runs `Headless`; `WindowStyle.Hidden` runs `Interface`. Run unattended and assert the requested mode on the main thread
+- Subscribe to `RhinoApp.LicenseStateChanged` before constructing the core. Require an already-authorized `CanSave` snapshot or a `CallingRhinoCommonAllowed` event before releasing the worker, and treat later revocation as a host fault. On macOS the headless constructor initializes licensing, but the windowed constructor leaves it to the desktop launch callback. If the embedded windowed core cannot save, load the isolated profile’s installed license with `RhinoApp.RefreshRhinoLicense()` before releasing the worker. Writing a 3DM file can succeed without that grant
+- Run `CFRunLoop.Main` on the main thread. Post `Stop` through the main dispatch queue once the fixture requests shutdown or the framework task finishes. The full AppKit launch expects an application bundle and interprets the test runner’s arguments as documents
+- A viewed fixture owns its AppKit document. Clear `Modified` and close that document; `RhinoDoc.Dispose()` closes headless documents only
+- The assembly fixture waits for the main thread to dispose `RhinoCore` and check for Rhino faults. xUnit reports any failure before Microsoft.Testing.Platform sends the run status
+- On macOS, call `_exit` with that status after the test runner has written its reports. Rhino's foreground threads can survive disposal and cause a native abort during normal process termination
+- `RhinoApp.InvokeOnUiThread` posts work to Rhino. Await the result on the test worker; `InvokeAndWait` shares static state across callers
 
 Headless Rhino for Mac behaves in ways tests meet:
 - Every document is headless, `RhinoDoc.Create` included, and headless documents raise no `RhinoDoc` events
@@ -157,16 +158,14 @@ Headless Rhino for Mac behaves in ways tests meet:
 
 ### [02.3]-[PROFILE]
 
-Each boot writes Rhino's profile under `HOME`: cloned `settings-*.xml`, RhinoCycles, RhinoCode, and Grasshopper 2 logs, and on first boot template files, Grasshopper 2 resources, and plug-in install scans. The host keeps every run off the user's profile:
-- `Main` copies `RegInfo.json`, `License Manager`, and `keypairs` into a per-PID temp `HOME`, prunes dead-PID folders, and deletes its folder on exit
-- `keypairs` decrypts the cached Cloud Zoo lease, and a profile lacking it deadlocks boot in `GetCloudZooLease` on the main thread
-- `cfprefsd` ignores both, and the background library moves the host process's domain and `com.mcneel.rhinoceros` domains into the scratch profile
-- Background library (`Background.m`) prohibits activation, orders `MRDocument*` windows off-screen at zero alpha for `DisplayPipeline`, and blocks dialogs
-- It answers `NSAlert.runModal` and `runModalForWindow:` with abort and logs their text to `RHINO_TEST_ALERTS`, and the host fails the test that raised one
-- One Rhino runs per machine, as Rhino processes sharing one Cloud Zoo license raise a license prompt in each, failing the test
-- Hosts fail fast when `com.mcneel.rhinoceros.<major>` is running and serialize test processes through a kernel-held exclusive lockfile (`FileShare.None`)
-- Boot runs from the assembly fixture with a two-minute limit, out of reach of `--timeout` and hang dumps, and a boot stuck in licensing fails every test
-- Attached managed debuggers lift the boot limit, as a stop during boot outlasts it
+Rhino writes settings, logs, templates, and plug-in registration under its profile:
+- The test launcher creates a scratch home and precreates `Library/Application Support`. Copy only `RegInfo.json`, `License Manager`, and `keypairs` from the licensed profile, not preferences or installed plug-ins
+- Set `HOME`, `CFFIXED_USER_HOME`, and the working directory before the resolver runs. Set the managed and native environment: .NET maintains a separate process environment cache on Unix
+- The dump-controller child uses its parent's scratch path. The parent deletes it after the child exits. The scratch environment stays in effect until each process exits
+- `cfprefsd` ignores the redirected home. `Background.m` diverts the Rhino preference domains, prohibits activation, and keeps document windows offscreen while preserving their display pipelines
+- Refuse interactive modal prompts and record the reason in the scratch profile. During license refresh, allow the nonblocking native progress session to run without showing its window. Fail on any refused prompt
+- Test processes hold an exclusive file lease until the native host process exits. If an interactive Rhino already owns the same Cloud Zoo license, fail without closing it
+- The fixture waits up to two minutes for startup, or indefinitely with an attached debugger. A blocked native call can outlive the fixture wait. The hang-dump watchdog bounds that process when enabled
 
 ### [02.4]-[MSBUILD]
 
@@ -175,7 +174,7 @@ Template project holds every setting below:
 | [INDEX] | [SETTING]                                       | [VALUE]                       | [EFFECT]                                               |
 | :-----: | :---------------------------------------------- | :---------------------------- | :----------------------------------------------------- |
 |  [01]   | `RhinoCommon`, `Grasshopper`, `Grasshopper2`    | `ExcludeAssets="runtime"`     | Compile against packages, load installed copies        |
-|  [02]   | `RhinoVersion` property                         | RhinoCommon pin               | Package rows, Rhino path, runtime, license seed        |
+|  [02]   | `RhinoSdkVersion`, `RhinoInsideVersion`         | Package versions              | Oldest Rhino the tests accept, and the resolver        |
 |  [03]   | `TargetFrameworks`, `EnableWindowsTargeting`    | `net10.0;net10.0-windows`     | Rhino 9's runtime, both built on every OS              |
 |  [04]   | `Compile Remove` per framework                  | `Windows.cs`, `Darwin.cs`     | One boot file and its references compile per framework |
 |  [05]   | `IsTestProject`, `IsTestingPlatformApplication` | `false` off framework's OS    | `net10.0` tests on macOS, `-windows` on Windows        |
@@ -184,10 +183,11 @@ Template project holds every setting below:
 |  [08]   | `AllowUnsafeBlocks`                             | `true`                        | `LibraryImport` generator, function pointers           |
 |  [09]   | `Configurations`, `RhinoMode` option            | `Interface;Headless;Debug`    | `Interface` default and in `Debug`, `Headless` in CI   |
 |  [10]   | `RuntimeEnvironmentVariable`                    | `DYLD_INSERT_LIBRARIES`       | Background library loaded into every macOS test run    |
-|  [11]   | `TestingPlatformCommandLineArguments`           | TRX per run, hang, crash dump | Options every run but `Debug` starts with              |
+|  [11]   | `TestingPlatformCommandLineArguments`           | TRX, hang dump, crash dump    | `Debug` keeps TRX and disables dumps                   |
 |  [12]   | `CsCheck`, `CsCheck_Threads`                    | `1`                           | Property samples on one thread                         |
 |  [13]   | `RunCommand`, `RunArguments`                    | Rhino's host, `exec <dll>`    | Tests run on the runtime Rhino uses                    |
 
+- `RhinoSdkVersion` without its prerelease suffix becomes runtime option `RhinoSdkBuild`, RhinoCommon's assembly version, and the host refuses an older `RhinoApp.Version`, as it lacks members the tests compile against
 - `RhinoApplication` names `Rhino <major>.app` on macOS and `CoreDllPath` under `HKLM\SOFTWARE\McNeel\Rhinoceros\<major>.0\Install` on Windows
 - Target `FilterRhinoRuntimeAssets` drops copy-local assemblies Rhino includes when installed, so SDK-only builds succeed without Rhino
 - Target `ResolveRhinoApplication` runs before `ComputeRunArguments`, rejects missing Rhino or stale copies, and sets `RunCommand` and `DYLD_INSERT_LIBRARIES`
@@ -197,11 +197,11 @@ Template project holds every setting below:
 
 ### [02.5]-[WINDOWS]
 
-- `Resolver.Initialize()` of Rhino.Inside finds Rhino by its own major through `HKLM\SOFTWARE\McNeel\Rhinoceros\<major>.0\Install`
+- Resolve `CoreDllPath` from `HKLM\SOFTWARE\McNeel\Rhinoceros\<major>.0\Install` and pass its parent directory to `Resolver.Initialize`
 - Rhino.Inside resolves from `System`, `System\netcore`, and `Plug-ins\Grasshopper` alone, and Grasshopper 2 sits in `Plug-ins\Grasshopper2\net8.0`
 - `Main` resolves the rest from each .NET folder under `Plug-ins` (`net*.*`, never `net48`), as xUnit discovery loads exported types before boot
 - `Main` runs tests on a worker and constructs `RhinoCore` on main with `["/batchmode", "/nosplash", "/notemplate"]` (`NoWindow` or `Hidden`)
-- Main threads then pump Rhino with `RhinoCore.DoEvents()` and Eto with `Application.Instance.RunIteration()` until tests finish, and end with `TerminateProcess`, as native teardown calls into a stopped runtime
+- The main thread pumps Rhino with `RhinoCore.DoEvents()` and Eto with `Application.Instance.RunIteration()`. Fixture teardown requests disposal of `RhinoCore` on that thread before the runner reports the result
 - `DoEvents` dispatches messages only while a Rhino window is active, none under `NoWindow`, so Eto `InvokeAsync` and `SwitchToMainThreadAsync` wait forever without `RunIteration`
 - Tests run on the system .NET host, its folder read from `InstallLocation` under `HKLM\SOFTWARE\dotnet\Setup\InstalledVersions\<arch>` (32-bit view) for the OS architecture
 - Windows Server licenses Rhino through `RHINO_TOKEN` alone, and Windows desktops through the signed-in account
@@ -227,7 +227,7 @@ Tests prove the code under test decides correctly, RhinoCommon's own behavior is
 - `RhinoMath.ZeroTolerance` and `RhinoMath.SqrtEpsilon` bound floating error of exact arithmetic, never modeling tolerance
 - Generators place values on the model tolerance grid inside a model's range (integers times `0.001`), arbitrary doubles reach denormals no model holds
 - Angle comparisons stay above `Vector3d.VectorAngle` noise (about `1e-8` rad for near-equal unit vectors)
-- `Transform.GetQuaternion` returns true with a NaN quaternion for turns at or past about 177.4°, rotations interpolate through Silk.NET.Maths `Quaternion<double>`
+- `Transform.GetQuaternion` returns true with a NaN quaternion for turns at or past about 177.4°, so rotation cases include turns on each side of that limit
 - `Mesh.SolidOrientation` reads a cached flag that `Flip` leaves and `DuplicateMesh` copies, a flipped result is a new `Mesh` filled by `Append` and then flipped, and tests read orientation from face normals
 - Units stay explicit: set `ModelUnitSystem` on documents a test creates and convert with `RhinoMath.UnitScale`
 
@@ -251,7 +251,7 @@ Tests prove the code under test decides correctly, RhinoCommon's own behavior is
 - Properties sample on one thread (`RuntimeEnvironmentVariable` `CsCheck_Threads` `1`), as RhinoCommon and documents are single-threaded
 - Properties draw new inputs each run, a failure is a defect the code always held: rerun its printed seed, pin the shrunk input as a `[Fact]`, fix the cause
 - Properties that mutate a document create a headless document per sample, as a shared one carries state into later samples and shrinks
-- Mode-specific tests skip through `[Fact(Skip = "<reason>", SkipUnless = nameof(<property>))]`, before any setup runs
+- Mark tests requiring views, commands, or document events with `[Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]`. Select tests with `--filter-not-trait RhinoMode=Interface` in `Headless`; exclude them at discovery instead of skipping
 - Formatting uses invariant culture, and limits count iterations in place of time
 - Timeouts guard waits (Grasshopper 2 solutions, hang dumps), never pacing
 

@@ -49,15 +49,16 @@ public sealed class SlabTests {
         try {
             var placed = await RhinoTestHost.OnMainThread(() => {
                 using RhinoDoc doc = RhinoDoc.CreateHeadless(null);
+                using TextLog audit = new();
                 Guid[] ids = Slabs.Place(doc, [slab, slab.DuplicateBrep()], "Slabs");
-                bool valid = doc.Audit(new TextLog(), attemptRepair: false);
+                bool valid = doc.Audit(audit, attemptRepair: false);
                 string[] undo = [.. doc.GetUndoRecords().Select(static record => record.Description)];
                 bool written = doc.Write3dmFile(file, new FileWriteOptions { SuppressDialogBoxes = true });
                 bool undone = doc.Undo();
-                return (ids, valid, undo, written, undone, remaining: doc.Objects.ObjectCount(new ObjectEnumeratorSettings()));
+                return (ids, valid, log: audit.ToString(), undo, written, undone, remaining: doc.Objects.ObjectCount(new ObjectEnumeratorSettings()));
             });
             Assert.All(placed.ids, static id => Assert.NotEqual(Guid.Empty, id));
-            Assert.True(placed.valid);
+            Assert.True(placed.valid, placed.log);
             Assert.Equal(["Place Slabs"], placed.undo);
             Assert.True(placed.undone);
             Assert.Equal(0, placed.remaining);
@@ -72,31 +73,26 @@ public sealed class SlabTests {
 
     // --- [INTERFACE]
 
-    public static bool Interfaced => RhinoProcess.Mode is RhinoMode.Interface;
-
-    [Fact(Skip = "configuration Headless runs Rhino without views", SkipUnless = nameof(Interfaced))]
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task PlacedSlabChangesTheViewItIsDrawnIn() {
         Brep slab = Assert.IsType<Brep>(Slabs.Extrude(new Rectangle3d(Plane.WorldXY, 4, 2).ToNurbsCurve(), 1, Tolerance));
-        var (doc, view) = await RhinoTestHost.OnMainThread(() => {
+        var (id, empty, drawn) = await RhinoTestHost.OnMainThread(() => {
             RhinoDoc doc = RhinoProcess.Untitled() ?? throw new InvalidOperationException("untitled document");
-            RhinoView view = doc.Views.Add(nameof(PlacedSlabChangesTheViewItIsDrawnIn), DefinedViewportProjection.Perspective, new Rectangle(0, 0, 600, 400), floating: true);
-            view.ActiveViewport.ZoomBoundingBox(slab.GetBoundingBox(accurate: true));
-            view.Redraw();
-            return (doc, view);
+            try {
+                RhinoView view = doc.Views.Add(nameof(PlacedSlabChangesTheViewItIsDrawnIn), DefinedViewportProjection.Perspective, new Rectangle(0, 0, 600, 400), floating: true);
+                view.ActiveViewport.ZoomBoundingBox(slab.GetBoundingBox(accurate: true));
+                view.Redraw();
+                int[] before = Pixels(view);
+                Guid id = Assert.Single(Slabs.Place(doc, [slab], "Slabs"));
+                view.Redraw();
+                return (id, before, Pixels(view));
+            } finally {
+                RhinoProcess.Close(doc);
+            }
         });
-        int[] empty = await RhinoTestHost.OnMainThread(() => Pixels(view));
-        Guid placed = await RhinoTestHost.OnMainThread(() => {
-            Guid id = Assert.Single(Slabs.Place(doc, [slab], "Slabs"));
-            view.Redraw();
-            return id;
-        });
-        int[] drawn = await RhinoTestHost.OnMainThread(() => {
-            doc.Modified = false;
-            return Pixels(view);
-        });
-        Assert.False(RhinoApp.IsRunningHeadless);
-        Assert.NotEqual(Guid.Empty, placed);
-        Assert.NotEqual(0, empty.Zip(drawn).Count(static pair => pair.First != pair.Second));
+        Assert.NotEqual(Guid.Empty, id);
+        Assert.Contains(empty.Zip(drawn), static pair => pair.First != pair.Second);
     }
 
     private static int[] Pixels(RhinoView view) {
